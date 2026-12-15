@@ -319,13 +319,10 @@ unsafe extern "C" fn instance(
         let &[body, env] = slots else {
             return allocation_result(exec, None, false);
         };
-        if body & TAG_MASK as usize != CALLABLE_TAG as usize || objects.layout(body).is_some() {
+        let Some(version) = (unsafe { pinned_body_version(body) }) else {
             exec.pending = exec.type_error;
             return 0;
-        }
-        let descriptor =
-            std::ptr::with_exposed_provenance::<Callable>(body - CALLABLE_TAG as usize);
-        let version = unsafe { (*descriptor).version };
+        };
         objects.closure(
             egcl_closure_entry as *const () as usize,
             env,
@@ -880,6 +877,21 @@ const _: () = {
     assert!(std::mem::offset_of!(Callable, version) == CALLABLE_VERSION_OFFSET as usize);
     assert!(size_of::<Callable>() == CLOSURE_BODY_OFFSET as usize);
 };
+
+// Safety: the native caller supplies a valid tagged value and no GC
+// can run here. Both callable forms start with the same aligned header.
+// Only a four-word pinned body is a legal closure target. A movable
+// closure has a fifth word pointing back to its pinned body.
+unsafe fn pinned_body_version(body: usize) -> Option<u64> {
+    if body & TAG_MASK as usize != CALLABLE_TAG as usize {
+        return None;
+    }
+    let descriptor = std::ptr::with_exposed_provenance::<Callable>(body - CALLABLE_TAG as usize);
+    if unsafe { (*descriptor).header } != header(CALLABLE_LAYOUT, 4).unwrap() {
+        return None;
+    }
+    Some(unsafe { (*descriptor).version })
+}
 
 struct Body {
     name: Option<String>,
@@ -2212,4 +2224,24 @@ impl Drop for Window {
         // Exclusive ownership and synchronous invocation exclude active PCs.
         unsafe { munmap(self.base.as_ptr(), WINDOW) };
     }
+}
+
+#[test]
+fn only_pinned_callables_can_supply_a_closure_body() {
+    let descriptor = Callable {
+        header: header(CALLABLE_LAYOUT, 4).unwrap(),
+        entry: AtomicUsize::new(0),
+        environment: 0,
+        version: 42,
+    };
+    let body = std::ptr::from_ref(&descriptor).expose_provenance() + CALLABLE_TAG as usize;
+    let mut heap = ConsSpace::new(16);
+    let nil = heap.nil();
+    let mut roots = [heap.objects.closure(0, nil, 42, body).unwrap()];
+    // The descriptor stays live and collection updates the movable root.
+    assert_eq!(unsafe { pinned_body_version(body) }, Some(42));
+    assert_eq!(unsafe { pinned_body_version(nil) }, None);
+    assert_eq!(unsafe { pinned_body_version(roots[0]) }, None);
+    heap.collect(&mut roots, false).unwrap();
+    assert_eq!(unsafe { pinned_body_version(roots[0]) }, None);
 }

@@ -60,6 +60,37 @@ pub(super) enum Object {
     Slots(super::storage::Storage<Block>),
 }
 
+// Read-only access to both page-backed closures and independently owned
+// objects. The collector and image writer must trace the same words.
+pub(super) enum View<'a> {
+    Double(&'a [Block]),
+    String(&'a PackedString),
+    PackedVector(&'a [Block]),
+    Slots(&'a [Block]),
+}
+
+impl View<'_> {
+    pub(super) fn bounds(&self) -> std::ops::Range<usize> {
+        match self {
+            Self::Slots(words) => Object::slot_bounds(words[0].0[0]),
+            _ => 0..0,
+        }
+    }
+
+    // No header or alignment padding is ever part of the root set.
+    pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
+        let words: &[Block] = match self {
+            Self::Slots(words) => words,
+            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => &[],
+        };
+        words
+            .iter()
+            .flat_map(|block| block.0)
+            .take(self.bounds().end)
+            .skip(self.bounds().start)
+    }
+}
+
 pub(super) enum Field {
     Element(usize),
     SymbolHome,
@@ -111,25 +142,15 @@ impl Object {
     // Only the environment is movable in a closure. Its dispatch stub,
     // version and pinned body descriptor are outside the traced interval.
     pub(super) fn bounds(&self) -> std::ops::Range<usize> {
-        let header = self.header().unwrap_or(0);
+        Self::slot_bounds(self.header().unwrap_or(0))
+    }
+
+    pub(super) fn slot_bounds(header: usize) -> std::ops::Range<usize> {
         match header as u32 {
             CALLABLE_LAYOUT => 2..3,
             SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT => 2..header >> SIZE_SHIFT,
             _ => 1..header >> SIZE_SHIFT,
         }
-    }
-
-    // No header or alignment padding is ever part of the root set.
-    pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
-        let words: &[Block] = match self {
-            Self::Slots(words) => words,
-            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => &[],
-        };
-        words
-            .iter()
-            .flat_map(|block| block.0)
-            .take(self.bounds().end)
-            .skip(self.bounds().start)
     }
 
     fn field(&mut self, index: usize) -> Option<&mut usize> {
@@ -152,7 +173,6 @@ impl Object {
 struct Fresh {
     index: AddressMap<usize>,
     owners: Vec<Object>,
-    live: usize,
 }
 
 impl Fresh {
@@ -165,27 +185,26 @@ impl Fresh {
         let previous = self.index.insert(value, self.owners.len());
         debug_assert!(previous.is_none());
         self.owners.push(object);
-        self.live += 1;
     }
 
     fn get(&self, value: &usize) -> Option<&Object> {
-        self.owners[..self.live].get(*self.index.get(value)?)
+        self.owners.get(*self.index.get(value)?)
     }
 
     fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
-        self.owners[..self.live].get_mut(*self.index.get(value)?)
+        self.owners.get_mut(*self.index.get(value)?)
     }
 
     fn clear(&mut self) {
         self.index.clear();
         self.owners.clear();
-        self.live = 0;
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Objects {
-    fresh: Nursery,
+    fresh: Fresh,
+    closures: ClosurePages,
     survivors: AddressMap<Object>,
     pub(super) old: AddressMap<Object>,
     pub(super) sizes: HashMap<u32, u32>,
@@ -197,38 +216,98 @@ pub(crate) struct Objects {
     pub string_moves: usize,
 }
 
+// The closure ABI fixes the size, including the padding word. Each page
+// reserves its full capacity before exposing addresses to generated code.
+type Closure = [Block; 3];
+const PER_PAGE: usize = 1024;
+
 #[derive(Default)]
-struct Nursery {
-    ordinary: Fresh,
-    closures: Fresh,
+struct ClosurePages {
+    pages: Vec<Box<[Closure]>>,
+    // Sorted by tagged base. The index into pages stays in allocation order.
+    bases: Vec<(usize, usize)>,
+    live: usize,
 }
 
-impl Nursery {
-    fn get(&self, value: &usize) -> Option<&Object> {
-        if value & TAG_MASK as usize == CALLABLE_TAG as usize {
-            self.closures.get(value)
-        } else {
-            self.ordinary.get(value)
+impl ClosurePages {
+    fn push(&mut self, words: Closure) -> Option<usize> {
+        let i = self.live / PER_PAGE;
+        if i == self.pages.len() {
+            self.pages.try_reserve(1).ok()?;
+            self.bases.try_reserve(1).ok()?;
+            let mut page = Vec::<Closure>::new();
+            page.try_reserve_exact(PER_PAGE).ok()?;
+            page.resize(PER_PAGE, Closure::default());
+            let page = page.into_boxed_slice();
+            let base = page.as_ptr().expose_provenance() + CALLABLE_TAG as usize;
+            let pos = self.bases.partition_point(|&(start, _)| start < base);
+            self.bases.insert(pos, (base, i));
+            self.pages.push(page);
         }
+        let slot = &mut self.pages[i][self.live % PER_PAGE];
+        *slot = words;
+        self.live += 1;
+        Some(std::ptr::from_mut(slot).expose_provenance() + CALLABLE_TAG as usize)
     }
 
-    fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
-        if value & TAG_MASK as usize == CALLABLE_TAG as usize {
-            self.closures.get_mut(value)
-        } else {
-            self.ordinary.get_mut(value)
+    fn position(&self, value: usize) -> Option<(usize, usize)> {
+        if value & TAG_MASK as usize != CALLABLE_TAG as usize {
+            return None;
         }
+        // Pinned function descriptors also carry CALLABLE_TAG. Most are
+        // outside the nursery range.
+        if value < self.bases.first()?.0
+            || value.saturating_sub(self.bases.last()?.0) >= PER_PAGE * size_of::<Closure>()
+        {
+            return None;
+        }
+        let end = self.bases.partition_point(|&(base, _)| base <= value);
+        let (base, i) = *self.bases.get(end - 1)?;
+        let offset = value - base;
+        let slot = offset / size_of::<Closure>();
+        (slot < PER_PAGE
+            && i * PER_PAGE + slot < self.live
+            && offset.is_multiple_of(size_of::<Closure>()))
+        .then_some((i, slot))
+    }
+
+    fn get(&self, value: usize) -> Option<&Closure> {
+        let (page, slot) = self.position(value)?;
+        self.pages[page].get(slot)
+    }
+
+    fn get_mut(&mut self, value: usize) -> Option<&mut Closure> {
+        let (page, slot) = self.position(value)?;
+        self.pages[page].get_mut(slot)
     }
 
     fn clear(&mut self) {
-        self.ordinary.clear();
-        // Only the live prefix is visible to lookup and the barrier.
-        // Release a burst's storage when demand falls below half.
-        let pool = &mut self.closures;
-        if pool.live < pool.owners.len().div_ceil(2) {
-            *pool = Fresh::default();
-        } else {
-            pool.live = 0;
+        let used = self.live.div_ceil(PER_PAGE);
+        if used < self.pages.len().div_ceil(2) {
+            self.pages.truncate(used);
+            self.bases.retain(|&(_, i)| i < used);
+        }
+        self.live = 0;
+    }
+}
+
+enum Source<'a> {
+    Object(&'a mut Object),
+    Closure(&'a mut Closure),
+}
+
+impl Source<'_> {
+    fn first_block(&mut self) -> &mut [usize; 2] {
+        match self {
+            Self::Object(object) => object.first_block(),
+            Self::Closure(words) => &mut words[0].0,
+        }
+    }
+
+    fn copy(&self) -> Object {
+        match self {
+            Self::Object(object) => (**object).clone(),
+            Self::Closure(words) => Object::Slots(words.to_vec().into_boxed_slice().into()),
         }
     }
 }
@@ -236,9 +315,9 @@ impl Nursery {
 impl Objects {
     fn insert(&mut self, object: Object) -> Option<usize> {
         let value = object.tagged();
-        self.fresh.ordinary.reserve_one()?;
+        self.fresh.reserve_one()?;
         self.allocated = self.allocated.checked_add(object.bytes())?;
-        self.fresh.ordinary.insert(value, object);
+        self.fresh.insert(value, object);
         Some(value)
     }
 
@@ -426,27 +505,7 @@ impl Objects {
             Block([body, 0]),
         ];
         let allocated = self.allocated.checked_add(size_of_val(&data))?;
-        // Evacuation copies survivors into independent storage. Refill
-        // the same address and index only after all roots and identity
-        // hashes have been forwarded. Replace even the forwarding header.
-        let pool = &mut self.fresh.closures;
-        let value = if let Some(slot) = pool.owners.get_mut(pool.live) {
-            let Object::Slots(words) = slot else {
-                unreachable!()
-            };
-            words.copy_from_slice(&data);
-            pool.live += 1;
-            slot.tagged()
-        } else {
-            pool.reserve_one()?;
-            let mut words = Vec::new();
-            words.try_reserve_exact(3).ok()?;
-            words.extend_from_slice(&data);
-            let slot = Object::Slots(words.into_boxed_slice().into());
-            let value = slot.tagged();
-            pool.insert(value, slot);
-            value
-        };
+        let value = self.closures.push(data)?;
         self.allocated = allocated;
         Some(value)
     }
@@ -501,7 +560,6 @@ impl Objects {
 
     pub(super) fn string_bytes(&self) -> usize {
         self.fresh
-            .ordinary
             .owners
             .iter()
             .chain(self.survivors.values())
@@ -522,14 +580,17 @@ impl Objects {
 
     // Only the collector uses this lookup. From-space objects remain
     // keyed by the original tagged address even after header replacement.
-    fn source(&mut self, value: usize) -> Option<(&mut Object, bool)> {
+    fn source(&mut self, value: usize) -> Option<(Source<'_>, bool)> {
         if !Self::object_tag(value) {
             return None;
         }
+        if let Some(words) = self.closures.get_mut(value) {
+            return Some((Source::Closure(words), true));
+        }
         self.fresh
             .get_mut(&value)
-            .map(|obj| (obj, true))
-            .or_else(|| self.survivors.get_mut(&value).map(|obj| (obj, false)))
+            .map(|obj| (Source::Object(obj), true))
+            .or_else(|| self.survivors.get_mut(&value).map(|obj| (Source::Object(obj), false)))
     }
 
     pub(super) fn forwarded(&mut self, value: usize) -> Option<usize> {
@@ -547,9 +608,22 @@ impl Objects {
     }
 
     pub(super) fn is_young(&self, value: usize) -> bool {
-        self.young(value).is_some()
+        self.closures.get(value).is_some() || self.young(value).is_some()
     }
 
+    pub(super) fn view(&self, value: usize) -> Option<View<'_>> {
+        if let Some(words) = self.closures.get(value) {
+            return Some(View::Slots(words));
+        }
+        Some(match self.get(value)? {
+            Object::Double(words) => View::Double(words),
+            Object::String(text) => View::String(text),
+            Object::PackedVector(words) => View::PackedVector(words),
+            Object::Slots(words) => View::Slots(words),
+        })
+    }
+
+    // Independently owned objects only. Use view for all live objects.
     pub(super) fn get(&self, value: usize) -> Option<&Object> {
         self.young(value).or_else(|| self.old.get(&value))
     }
@@ -585,6 +659,13 @@ impl Objects {
     }
 
     pub(crate) fn layout(&self, value: usize) -> Option<u32> {
+        if value & TAG_MASK as usize == CALLABLE_TAG as usize {
+            // Ordinary fresh allocations never carry a callable tag.
+            return (self.closures.get(value).is_some()
+                || self.survivors.contains_key(&value)
+                || self.old.contains_key(&value))
+                .then_some(CALLABLE_LAYOUT);
+        }
         Some(self.get(value)?.header()? as u32)
     }
 
@@ -624,6 +705,9 @@ impl Objects {
     }
 
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
+        if let Some(words) = self.closures.get(value) {
+            return (index == 0).then_some(words[1].0[0]);
+        }
         let obj = self.get(value)?;
         if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
             return None;
@@ -659,7 +743,7 @@ impl Objects {
             self.prefer_old_writes = true;
             let young = nursery_cons
                 || (Self::object_tag(new)
-                    && (self.fresh.get(&new).is_some() || self.survivors.contains_key(&new)));
+                    && (self.closures.get(new).is_some() || self.fresh.index.contains_key(&new) || self.survivors.contains_key(&new)));
             (obj, young)
         } else {
             let skipped_fresh = self.prefer_old_writes;
@@ -734,14 +818,14 @@ impl Copies {
         work: &mut Vec<super::Destination>,
     ) -> bool {
         let value = *slot;
-        let Some((source, fresh)) = space.source(value) else {
+        let Some((mut source, fresh)) = space.source(value) else {
             return false;
         };
         if let [0, target] = *source.first_block() {
             *slot = target;
             return fresh;
         }
-        let copy = source.clone();
+        let copy = source.copy();
         let target = copy.tagged();
         // Publish before tracing children so aliases and cycles see the
         // same destination. The copy has its original header and payload.
@@ -776,6 +860,7 @@ impl Copies {
 
     pub fn finish(self, space: &mut Objects) {
         space.fresh.clear();
+        space.closures.clear();
         space.allocated = 0;
         space.survivors = self.survivors;
     }
@@ -903,8 +988,8 @@ mod tests {
                 assert_eq!(heap.element(roots[0], 1), Some(roots[0]));
                 let child = heap.element(roots[0], 0).unwrap();
                 assert_eq!(heap.element(child, 0), Some(count * 2));
-                assert!(heap.objects.fresh.ordinary.owners.is_empty());
-                assert!(heap.objects.fresh.ordinary.index.is_empty());
+                assert!(heap.objects.fresh.owners.is_empty());
+                assert!(heap.objects.fresh.index.is_empty());
             }
         }
     }
@@ -1006,6 +1091,34 @@ mod tests {
     }
 
     #[test]
+    fn closure_pages_check_boundaries_and_shrink_after_a_burst() {
+        let mut heap = ConsSpace::new(16);
+        let mut slots = Vec::new();
+        for n in 0..3 * super::PER_PAGE + 1 {
+            let value = heap.objects.closure(1, n * 2, 3, 4).unwrap();
+            slots.push(value);
+        }
+        for (i, &value) in slots.iter().enumerate() {
+            assert_eq!(heap.objects.read(value, 0), Some(i * 2));
+            assert_eq!(heap.objects.layout(value + 16), None);
+            assert_eq!(heap.objects.layout(value + 32), None);
+        }
+        let last = *slots.last().unwrap();
+        assert_eq!(heap.objects.layout(last + size_of::<super::Closure>()), None);
+        let mut roots = [slots[0], slots[super::PER_PAGE], last, last];
+        heap.collect(&mut roots, true).unwrap();
+        assert_eq!(roots[2], roots[3]);
+        assert_eq!(heap.objects.read(roots[1], 0), Some(2 * super::PER_PAGE));
+        assert_eq!(heap.objects.read(roots[2], 0), Some(6 * super::PER_PAGE));
+        assert!(slots.iter().all(|&slot| heap.objects.view(slot).is_none()));
+        assert_eq!(heap.objects.closure(9, 10, 11, 12), Some(slots[0]));
+        assert_eq!(heap.objects.layout(slots[1]), None);
+        heap.collect(&mut roots, false).unwrap();
+        assert_eq!(heap.objects.closures.pages.len(), 1);
+        assert_eq!(heap.objects.closures.bases.len(), 1);
+    }
+
+    #[test]
     fn closure_reuse_resets_forwarding_and_identity() {
         let mut heap = ConsSpace::new(16);
         let first = heap.objects.closure(1, 2, 3, 4).unwrap();
@@ -1022,7 +1135,7 @@ mod tests {
         let next = heap.objects.closure(9, 10, 11, 12).unwrap();
         assert_eq!(next, first);
         assert_ne!(heap.identity_hash(next), Some(hash));
-        assert!(heap.objects.get(dead).is_none());
+        assert!(heap.objects.layout(dead).is_none());
         let reused = heap.objects.closure(13, 14, 15, 16).unwrap();
         assert_eq!(reused, dead);
         assert_ne!(heap.identity_hash(reused), Some(dead_hash));
@@ -1041,7 +1154,7 @@ mod tests {
                 Some((22, 24))
             );
         }
-        assert!(heap.objects.fresh.closures.owners.is_empty());
+        assert!(heap.objects.closures.pages.is_empty());
     }
 
     #[test]
@@ -1078,7 +1191,7 @@ mod tests {
                 assert_ne!(roots[0], prior);
             }
             assert_eq!(heap.identity_hash(roots[0]), Some(hash));
-            let fields: Vec<_> = heap.objects.get(roots[0]).unwrap().fields().collect();
+            let fields: Vec<_> = heap.objects.view(roots[0]).unwrap().fields().collect();
             assert_eq!(fields.len(), 2);
             // Older allocations can be reused after a collection. Compare
             // only against the source of this particular evacuation.

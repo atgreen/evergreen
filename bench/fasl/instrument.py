@@ -335,10 +335,18 @@ if "--collections" in sys.argv[2:]:
     objects = src / "heap/objects.rs"
     change(objects, "fn finish(self, space: &mut Objects) {",
            "fn finish(self, space: &mut Objects) -> (usize, usize, u128, u128) {")
-    fresh = "space.fresh.owners" if "struct Fresh {" in objects.read_text() else "space.fresh"
-    change(objects, "space.fresh.clear();", f"""let counts = ({fresh}.len(), space.survivors.len());
+    source = objects.read_text()
+    clear = "space.fresh.clear();"
+    if "struct ClosurePages {" in source:
+        fresh = "space.fresh.owners.len() + space.closures.live"
+        clear += "\n        space.closures.clear();"
+    elif "struct Nursery {" in source:
+        fresh = "space.fresh.ordinary.owners.len() + space.fresh.closures.live"
+    else:
+        fresh = "space.fresh.owners.len()" if "struct Fresh {" in source else "space.fresh.len()"
+    change(objects, clear, f"""let counts = ({fresh}, space.survivors.len());
         let start = std::time::Instant::now();
-        space.fresh.clear();
+        {clear}
         let cleared = start.elapsed();""")
     change(objects, "space.survivors = self.survivors;", """space.survivors = self.survivors;
         (counts.0, counts.1, cleared.as_nanos(), (start.elapsed()-cleared).as_nanos())""")
@@ -392,12 +400,16 @@ if "--census" in sys.argv[2:]:
     if "--collections" not in sys.argv:
         raise ValueError("--census requires --collections")
     objects = src / "heap/objects.rs"
-    change(objects, "self.fresh.insert(value, object);", """
-        crate::timing::object_bytes(object.bytes());
-        self.fresh.insert(value, object);""")
+    source = objects.read_text()
+    insert = "self.fresh.ordinary.insert(value, object);" if "struct Nursery {" in source else "self.fresh.insert(value, object);"
+    change(objects, insert, f"crate::timing::object_bytes(object.bytes());\n        {insert}")
+    if "self.allocated = allocated;" in source:
+        change(objects, "self.allocated = allocated;",
+               "crate::timing::object_bytes(allocated - self.allocated);\n        self.allocated = allocated;")
     change(objects, "pub(super) packed_moves: usize,", """pub(super) packed_moves: usize,
     pub(super) moved: [usize; 8],""")
-    change(objects, "let copy = source.clone();", """let copy = source.clone();
+    copy = "let copy = source.copy();" if "struct ClosurePages {" in source else "let copy = source.clone();"
+    change(objects, copy, copy + """
         let kind = match &copy {
             Object::PackedVector(_) => 0,
             Object::String(_) => 1,
@@ -415,11 +427,13 @@ if "--census" in sys.argv[2:]:
         let cleanup = evacuation.objects.finish(&mut self.objects);""")
     change(src / "code/files.rs", "let file = match File::open(path) {",
            """let file = match File::open(&path) {""")
-    change(src / "code/files.rs", "self.register(file)\n    }", """if path.ends_with(".fasl") {
+    files = src / "code/files.rs"
+    arg = "Source::Disk(file)" if "Source::Disk(file)" in files.read_text() else "file"
+    register = f"self.register({arg})\n    }}"
+    change(files, register, """if path.ends_with(".fasl") {
             crate::timing::opened(&path);
         }
-        self.register(file)
-    }""")
+        """ + register)
     with (src / "timing.rs").open("a") as f:
         f.write("""
 thread_local! {

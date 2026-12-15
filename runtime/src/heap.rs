@@ -296,7 +296,7 @@ impl ConsSpace {
     }
 
     pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
-        if self.objects.get(v).is_none() {
+        if self.objects.view(v).is_none() {
             self.fields(v)?;
         }
         Some(self.ensure_hash(v))
@@ -354,7 +354,7 @@ impl ConsSpace {
                 }
                 *self.old_pair(i)
             } else {
-                if let Some(object) = self.objects.get(v)
+                if let Some(object) = self.objects.view(v)
                     && objects.insert(v)
                 {
                     work.extend(object.fields());
