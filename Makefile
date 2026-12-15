@@ -57,7 +57,7 @@ packages: $(EGCL) ## Build the x86-64 .deb and source RPM (see packaging/linux)
 s390x: ## Cross-build target/s390x-unknown-linux-gnu/release/egcl (needs QEMU)
 	compiler/bootstrap/build-cross.sh s390x
 
-packages-s390x: ## Package the s390x build as .deb and .rpm
+packages-s390x: ## Package the s390x build, and egcl-target-s390x-linux for x86-64
 	packaging/linux/build-cross.sh s390x
 
 clean: ## Remove Cargo output and built images

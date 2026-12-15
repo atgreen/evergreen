@@ -13,6 +13,11 @@ Run `sha256sum -c SHA256SUMS`, then install one package for your distribution.
 
 The **egcl-linux-s390x** artifact holds the same packages for IBM Z:
 `egcl_*_s390x.deb` for Debian or Ubuntu and `egcl-*.s390x.rpm` for Fedora.
+It also holds `egcl-target-s390x-linux` for x86-64 hosts, as a `.deb` and
+an `.x86_64.rpm`. It installs the s390x executable with the few glibc
+and libgcc libraries it needs, and an `egcl-s390x-linux` command that
+runs it under QEMU user-mode emulation (`qemu-user` or
+`qemu-user-static`). Use it to try s390x code without IBM Z hardware.
 All jobs run in parallel: the x86-64 .deb, the x86-64 RPM rebuilt from
 its SRPM, and both s390x packages.
 

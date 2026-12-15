@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-# Package a cross-built egcl as a .deb and a binary .rpm.
+# Package a cross-built egcl as a .deb and a binary .rpm for the target,
+# and as egcl-target-TARGET-linux for x86-64 hosts, which runs it under
+# QEMU through the egcl-TARGET-linux command.
 #   compiler/bootstrap/build-cross.sh s390x
 #   packaging/linux/build-cross.sh s390x
 # The packages land in target/packages. The executable is installed as
@@ -65,4 +67,71 @@ sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$rpm_arch/" \
     packaging/linux/egcl-prebuilt.spec >"$tmp/rpm/egcl.spec"
 rpmbuild -bb --quiet --target "$rpm_arch" --define "_topdir $tmp/rpm" "$tmp/rpm/egcl.spec"
 mv -f "$tmp"/rpm/RPMS/"$rpm_arch"/*.rpm "$out/"
-ls -1 "$debfile" "$out"/egcl-"${version}"*."$rpm_arch".rpm
+
+# The x86-64 target package: the executable, the libraries its loader
+# needs from the cross root, and the launcher. lib64 points at lib so
+# both Fedora's and Debian's loader search paths find them.
+name=$target-linux
+if [[ -e /usr/$target-linux-gnu/lib/ld64.so.1 ]]; then
+    libs=/usr/$target-linux-gnu/lib
+else
+    libs=build/cross/$target/root/lib64
+fi
+libs=${EGCL_CROSS_LIBS:-$libs}
+stage=$tmp/stage
+dir=$stage/usr/libexec/egcl/$name
+install -Dm755 "$bin" "$dir/egcl"
+mkdir -p "$dir/sysroot/lib"
+ln -s lib "$dir/sysroot/lib64"
+interp=$(readelf -l "$bin" | sed -n 's/.*interpreter: \(.*\)]/\1/p')
+for lib in "${interp##*/}" $(readelf -d "$bin" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+    found=
+    for d in "$libs" "${libs%/lib64}/lib" "${libs%/lib}/lib64"; do
+        if [[ -e $d/$lib ]]; then found=$d/$lib; break; fi
+    done
+    [[ $found ]] || { echo "Missing $lib for the $name sysroot in $libs." >&2; exit 2; }
+    cp -L "$found" "$dir/sysroot/lib/$lib"
+done
+install -Dm755 packaging/linux/egcl-cross "$stage/usr/bin/egcl-$name"
+install -Dm644 LICENSE "$stage/usr/share/licenses/egcl-target-$name/LICENSE"
+install -Dm644 LICENSE.classpath-exception \
+    "$stage/usr/share/licenses/egcl-target-$name/LICENSE.classpath-exception"
+
+tdeb=$tmp/tdeb
+mkdir -p "$tdeb/DEBIAN" "$tdeb/usr/share/doc/egcl-target-$name"
+cp -a "$stage/usr/bin" "$stage/usr/libexec" "$tdeb/usr/"
+cp "$stage/usr/share/licenses/egcl-target-$name"/* "$tdeb/usr/share/doc/egcl-target-$name/"
+cat >"$tdeb/DEBIAN/control" <<CONTROL
+Package: egcl-target-$name
+Version: $version-1
+Architecture: amd64
+Section: lisp
+Priority: optional
+Maintainer: Anthony Green <green@moxielogic.com>
+Homepage: https://github.com/atgreen/evergreen
+Depends: qemu-user | qemu-user-static
+Description: Evergreen Common Lisp for $name, run under QEMU
+ The $name build of the Evergreen Common Lisp development preview,
+ with ASDF and UIOP bundled. The egcl-$name command runs it under QEMU
+ user-mode emulation. This test build is intended for trusted code.
+CONTROL
+tdebfile=$out/egcl-target-${name}_${version}-1_amd64.deb
+if command -v dpkg-deb >/dev/null; then
+    dpkg-deb --root-owner-group --build "$tdeb" "$tdebfile"
+else
+    mkdir -p "$tmp/tar"
+    (cd "$tdeb/DEBIAN" && tar --owner=0 --group=0 -czf "$tmp/tar/control.tar.gz" ./control)
+    (cd "$tdeb" && tar --owner=0 --group=0 --exclude=./DEBIAN -czf "$tmp/tar/data.tar.gz" ./usr)
+    printf '2.0\n' >"$tmp/tar/debian-binary"
+    rm -f "$tdebfile"
+    (cd "$tmp/tar" && ar rc "$tdebfile" debian-binary control.tar.gz data.tar.gz)
+fi
+
+mkdir -p "$tmp/trpm/SOURCES"
+tar --owner=0 --group=0 -cf "$tmp/trpm/SOURCES/stage.tar" -C "$stage" usr
+sed -e "s/@VERSION@/$version/" -e "s/@TARGET@/$name/g" -e "s/@ARCH@/$target/g" \
+    packaging/linux/egcl-target.spec >"$tmp/trpm/egcl-target.spec"
+rpmbuild -bb --quiet --target x86_64 --define "_topdir $tmp/trpm" "$tmp/trpm/egcl-target.spec"
+mv -f "$tmp"/trpm/RPMS/x86_64/*.rpm "$out/"
+ls -1 "$debfile" "$out"/egcl-"${version}"*."$rpm_arch".rpm "$tdebfile" \
+    "$out"/egcl-target-"$name"-"${version}"*.x86_64.rpm
