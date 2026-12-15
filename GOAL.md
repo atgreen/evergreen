@@ -3,8 +3,10 @@
 high-performance, self-hosting implementation of ANSI Common Lisp,
 following the architecture and implementation plan in this repository.
 
-Continue working autonomously through the implementation milestones
-until the implementation is complete, validated, and ready for release.
+The current priority is the quality of the native code T2 generates
+on x86-64 Linux. Make ordinary Lisp run faster after automatic
+promotion. Compare it with optimized SBCL on the same workloads.
+Continue working autonomously toward a validated release.
 
 PROJECT IDENTITY
 
@@ -163,10 +165,38 @@ IMPLEMENTATION ORDER
 
 Use Beads as the authoritative implementation dependency graph.
 
-The top priority is self-hosting. Work through these goals in order.
-Choose ready work that advances the earliest unfinished goal. Implement
-shared language and runtime features as the active goal requires them.
-Keep existing regression tests running throughout.
+Choose ready work that improves T2 generated code. Keep compile and
+load time tuning paused. Keep the other backends as follow-up work
+unless a shared correctness issue requires attention.
+
+Start by investigating redundant register moves between arithmetic
+operations. In (+ (- 7 x) 7), look for a result copied out of RAX
+and immediately back into it. Check whether the allocator can keep
+the value in place while preserving the original operands on overflow.
+Fix the general cause wherever it occurs in the compiler.
+
+For each optimization, follow this cycle.
+
+1. Find a hot function in a running Lisp workload. Confirm its tier
+   and inspect the installed instructions alongside optimized SBCL.
+   Identify which instructions execute on the common path and which
+   belong to cold recovery paths.
+2. Pick the largest measured cost. Look for spills and reloads,
+   repeated guards, boxing, allocation, missed inlining and calls
+   inside loops. Consider live-range splitting, register coalescing
+   and instruction selection where the assembly warrants them.
+3. Add a focused regression test for the generated code and test the
+   fallback paths. Preserve GC maps, OSR and deoptimization state.
+4. Measure the same workload before and after automatic promotion
+   on both builds. Verify the result, report uncertainty and check
+   sensitivity to code placement. Record the assembly change and
+   timing evidence in Beads. Use the remaining costs to pick the
+   next change.
+
+RELEASE MILESTONES
+
+Preserve these requirements and their regression tests throughout
+T2 work. Follow their dependency order for broader release work.
 
 1. Self-host EGCL on x86-64 Linux (eg2-amd).
 
@@ -236,7 +266,7 @@ approval.
 SPECULATIVE OPTIMIZATION IN T2
 
 Make ordinary undeclared Common Lisp competitive with carefully
-type-declared code. Start with general guard elimination on x86-64
+type-declared code. Build on general guard elimination on x86-64
 (eg2-wjsf). Use the original Evergreen compiler's structural facts
 and integer loop peeling designs as references. Keep EGCL's native
 T1 recovery points and shared calling convention.
@@ -271,16 +301,18 @@ PERFORMANCE OBJECTIVES
 The central engineering objective is to produce a Common Lisp
 implementation capable of outperforming SBCL on meaningful workloads.
 
-Prioritize T2 code quality and compiler throughput. Keep the time
-to load cached Babel FASLs and first use Babel in a fresh ASDF-enabled
-process as an end-to-end regression check. Measure an empty-cache
-build separately and attribute compiler, output and dependency load
-costs. Use bench/fasl/babel.py to compare EGCL and SBCL on the same
-pinned library sources.
-Keep the UTF-8 checks and verify cached files remain unchanged.
+Use steady-state execution time after automatic T2 promotion as
+the primary metric. Report warmup separately. Compare both ordinary
+and type-declared Lisp with SBCL compiled for speed. Record compiler
+versions, optimization settings, safety policy and type declarations.
+Match declarations and safety within each comparison. Label forced
+T2 and hand-built Core measurements as diagnostic results. Confirm
+gains on source-level Lisp before claiming an application speedup.
 
-Measure performance continuously, beginning with the earliest native
-execution experiments.
+Keep compiler throughput, startup and FASL load times as regression
+checks. Use bench/fasl/babel.py with pinned sources to distinguish
+empty-cache builds from cached first use. Preserve the UTF-8 checks
+and verify cached files remain unchanged.
 
 Follow docs/validation.md and preserve its statistical methodology.
 
