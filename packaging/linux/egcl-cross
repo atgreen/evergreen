@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+# Run a foreign-architecture egcl on this host under QEMU user mode.
+# The installed command name selects the target: egcl-s390x-linux runs
+# /usr/libexec/egcl/s390x-linux/egcl with its bundled sysroot.
+# Arguments pass through unchanged.
+set -eu
+target=${0##*/}
+target=${target#egcl-}
+root=${EGCL_CROSS_ROOT:-/usr/libexec/egcl}
+directory=$root/$target
+case "$target" in
+    s390x-linux) arch=s390x ;;
+    *) echo "Unknown EGCL cross target: $target" >&2; exit 2 ;;
+esac
+if [ ! -f "$directory/egcl" ]; then
+    echo "Missing EGCL runtime $directory/egcl; reinstall egcl-target-$target." >&2
+    exit 1
+fi
+for runner in "qemu-$arch" "qemu-$arch-static"; do
+    if command -v "$runner" >/dev/null 2>&1; then
+        exec "$runner" -L "$directory/sysroot" "$directory/egcl" "$@"
+    fi
+done
+echo "Missing qemu-$arch; install QEMU user-mode emulation for $arch." >&2
+exit 1

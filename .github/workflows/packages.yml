@@ -140,6 +140,13 @@ jobs:
               target/s390x-check/usr/bin/egcl --no-userinit >result
           grep -Fx '(42 "S390X" T)' result
 
+      - name: Install the x86-64 target package and run egcl-s390x-linux
+        run: |
+          sudo apt-get install -y ./target/packages/egcl-target-s390x-linux_*_amd64.deb
+          echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
+            env -u QEMU_LD_PREFIX PATH=/usr/bin:/bin egcl-s390x-linux --no-userinit >result
+          grep -Fx '(42 "S390X" T)' result
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: egcl-linux-s390x
