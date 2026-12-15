@@ -593,6 +593,13 @@ fn display(w: &Window, v: usize, depth: usize) -> Result<String, String> {
             format!("{value}d0")
         });
     }
+    if let Some([real, imag]) = unsafe { egcl_runtime::data::complex_parts(v) } {
+        return Ok(format!(
+            "#C({} {})",
+            display(w, real, depth + 1)?,
+            display(w, imag, depth + 1)?
+        ));
+    }
     match unsafe { exact(v) } {
         Some(r) if r.is_integer() => Ok(r.num.to_radix(10)),
         Some(r) => Ok(format!("{}/{}", r.num.to_radix(10), r.den.to_radix(10))),

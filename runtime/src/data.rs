@@ -554,20 +554,21 @@ impl Real {
     }
 }
 
+/// Borrow the two tagged components without converting their numeric formats.
+///
 /// # Safety
-/// The argument and its fields are live tagged managed values.
-pub(crate) unsafe fn complex_key(value: usize) -> Option<[Real; 2]> {
-    if value & TAG_MASK as usize != HEAP_TAG as usize {
-        return None;
-    }
-    let p = std::ptr::with_exposed_provenance::<usize>(value - HEAP_TAG as usize);
+/// Heap-tagged inputs and their fields must remain live through use of both results.
+pub unsafe fn complex_parts(value: usize) -> Option<[usize; 2]> {
+    let p = unsafe { heap_words(value, COMPLEX_LAYOUT) }?;
     if unsafe { p.read() } != header(COMPLEX_LAYOUT, 3).ok()? as usize {
         return None;
     }
-    unsafe {
-        Some([
-            Real::decode(p.add(1).read())?,
-            Real::decode(p.add(2).read())?,
-        ])
-    }
+    Some(unsafe { [p.add(1).read(), p.add(2).read()] })
+}
+
+/// # Safety
+/// The argument and its fields are live tagged managed values.
+pub(crate) unsafe fn complex_key(value: usize) -> Option<[Real; 2]> {
+    let [real, imag] = unsafe { complex_parts(value) }?;
+    unsafe { Some([Real::decode(real)?, Real::decode(imag)?]) }
 }
