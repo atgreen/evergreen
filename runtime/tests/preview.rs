@@ -840,7 +840,8 @@ fn scalar_character_access() {
         for index in ["-1", "17", "1/2"] {
             let report =
                 format!("unhandled TYPE-ERROR: The value {index} is not of type (INTEGER 0 (17))");
-            let expected = if cfg!(target_arch = "x86_64") {
+            // s390x T1 still reports the fatal error instead of signalling.
+            let expected = if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
                 report.as_str()
             } else {
                 "type error"
@@ -2420,7 +2421,11 @@ fn float_conditions() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/conditions.lisp"
     );
-    let expected = "(+ T T)\n-\n*\n(/ T)\n/\n:INTEGER\n(:BAD RATIONAL)\n(T RATIONAL)\nNUMERATOR\nDENOMINATOR\n(* * *)\nT\n";
+    // Fixnum overflow and rational parts beyond fixnums are exact bignums.
+    let expected = concat!(
+        "(+ T T)\n-\n*\n(/ T)\n/\n4611686018427387904\n(:BAD RATIONAL)\n(T RATIONAL)\n",
+        "4611686018427387905\n6917529027641081859\n(* * *)\nT\n",
+    );
     for tier in ["T1", "allocated"] {
         checked_with_gc(
             &[
@@ -2491,8 +2496,9 @@ fn arithmetic_conditions() {
     );
     let expected = concat!(
         "(T NUMBER)\nT\n(:BAD NUMBER)\n(2 T)\n",
-        "(+ (4611686018427387903 1))\n(- (-4611686018427387904 1))\n",
-        "(* (4611686018427387903 2))\n5/2\n7\n",
+        // Fixnum overflow yields the exact bignum.
+        "4611686018427387904\n-4611686018427387905\n",
+        "9223372036854775806\n5/2\n7\n",
     );
     for tier in ["T1", "allocated"] {
         checked_with_gc(

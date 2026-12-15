@@ -255,7 +255,8 @@
           (:character
            (egcl.abi::a64-load-constant c 0 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
           ((:car :cdr :require-cons)
-           (egcl.abi::a64-check-tag c egcl.abi::+list-tag+ bad-list)
+           (egcl.abi::a64-check-tag c egcl.abi::+list-tag+
+                                    (egcl.abi::unary-failure-label c 0 (third args) bad-list))
            (if (eq op :require-cons)
                (progn (egcl.abi::a64-compare-nil c 0) (egcl.abi::a64-branch c :eq bad-arity))
                (egcl.abi::a64-ldr c 0 0 (- (if (eq op :car) egcl.abi::+car-offset+
@@ -268,8 +269,10 @@
           (:tag-test (egcl.abi::a64-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
           (:fixnum-test (egcl.abi::a64-fixnum-test c (fourth args) (fifth args)
                                                    (lambda () (input 0 (second inputs)))))
-          (:char-code (egcl.abi::a64-char-code c bad-list))
-          (:code-char (egcl.abi::a64-code-char c bad-list))
+          (:char-code
+           (egcl.abi::a64-char-code c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
+          (:code-char
+           (egcl.abi::a64-code-char c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
           ((:single-bits :bits-single) (egcl.abi::a64-single-cast c op bad-list))
           ((:logand :ash-right)
            (input 9 (second inputs))
@@ -348,7 +351,7 @@
                   (encode-aarch64-leaf (gethash id (move-schedule-leaves schedule))
                                        bad-number c homes load store))
                  (:numeric
-                  (destructuring-bind (kind overflow transfer) bad-number
+                  (destructuring-bind (kind overflow transfer failure) bad-number
                     (declare (ignore overflow))
                     (let ((leaf (gethash id (move-schedule-leaves schedule))))
                       ;; Overflow recovers LHS and joins the helper,
@@ -364,7 +367,7 @@
                         (egcl.abi::a64-branch c :vs undo)
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
-                        (push (list miss done id kind transfer undo) numeric-stubs)))))
+                        (push (list miss done id kind transfer undo failure) numeric-stubs)))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -417,7 +420,7 @@
                         do (encode-assigned-move-aarch64 c homes load store reg slot)))
                  (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
-                  (loop for (miss done site kind transfer undo) in numeric-stubs
+                  (loop for (miss done site kind transfer undo failure) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. X9 still
                     ;; holds RHS, so the tag-miss path sees both originals.
@@ -427,13 +430,24 @@
                         (egcl.abi::a64-add c 0 0 9))
                     (egcl.abi::mark-label c miss)
                     (moves saves)
-                    ;; Noncollecting arithmetic(exec, lhs, rhs, op).
+                    ;; Noncollecting arithmetic(exec, lhs, rhs, op). The
+                    ;; host helper clobbers its inputs, so a failure edge
+                    ;; keeps them below SP for the Lisp call.
+                    (when failure (egcl.abi::a64 c #xa9bf27e0))      ; STP X0,X9,[SP,#-16]!
                     (egcl.abi::a64-mov c 2 9)
                     (egcl.abi::a64-mov c 1 0)
                     (egcl.abi::a64-mov c 0 egcl.abi::+a64-exec+)
                     (egcl.abi::a64-movz c 3 (if (eq kind :add) 0 1))
                     (egcl.abi::a64-call-helper c egcl.abi::+exec-arithmetic+)
-                    (egcl.abi::a64-pending c transfer)
+                    (if failure
+                        (let ((ok (gensym)))
+                          (egcl.abi::a64-ldr c 16 egcl.abi::+a64-exec+ egcl.abi::+exec-pending+)
+                          (egcl.abi::a64-cbz c 16 ok)
+                          (egcl.abi::a64 c #xa8c107e0)                ; LDP X0,X1,[SP],#16
+                          (egcl.abi::a64-branch c :al failure)
+                          (egcl.abi::mark-label c ok)
+                          (egcl.abi::a64-add-imm c egcl.abi::+a64-sp+ egcl.abi::+a64-sp+ 16))
+                        (egcl.abi::a64-pending c transfer))
                     (loop for (slot reg) in saves
                           do (encode-assigned-move-aarch64 c homes load store reg slot))
                     (egcl.abi::a64-branch c :al done))

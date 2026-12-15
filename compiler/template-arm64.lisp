@@ -628,16 +628,24 @@
         (a64-cbz c 0 transfer))))                         ; zero means transfer
 
 (defun a64-vector-access (c op load-index failure
-                          &key strings store-word store-character load-byte logical)
+                          &key strings store-word store-character load-byte logical svref-slot)
   ;; Both vector layouts have a tagged length. No interior address
   ;; survives a poll. Only tagged writes need the remembered-set helper.
-  (let ((words (gensym)) (done (gensym)))
+  (let ((words (gensym)) (done (gensym)) (index-failure failure))
+    (when svref-slot
+      ;; SVREF reports the owner and the index it was given.
+      (assert (eq op :svref))
+      (let ((labels (or (assoc svref-slot (body-code-svref-failures c))
+                        (let ((entry (list svref-slot (gensym) (gensym))))
+                          (push entry (body-code-svref-failures c))
+                          entry))))
+        (setf failure (second labels) index-failure (third labels))))
     (labels ((if-layout (layout label)
                ;; X9 holds the resolved index; test the layout in W6.
                (a64-layout c 0 +heap-tag+ 6)
                (a64-cmp-w-imm c 6 layout)
                (a64-branch c :eq label))
-             (index () (a64-check-array-index c (lambda ()) failure)))
+             (index () (a64-check-array-index c (lambda ()) index-failure)))
       (case op
         (:array-size (a64-unwrap-vector c done logical) (a64-check-tag c +heap-tag+ failure))
         ((:svref :svstore) (a64-check-tag c +heap-tag+ failure) (funcall load-index))
@@ -1026,6 +1034,75 @@
            (mark-label c ready)
            (funcall store dst 1)))
 
+;;; Failures forwarded to Lisp. A failed check calls the operation's
+;;; Lisp function with the original operands, which signals the
+;;; condition. No normal continuation can resume the operation, so the
+;;; callee's values become this frame's results. Dynamic landing sites
+;;; already require canonical frame homes.
+
+(defun a64-failure-call (c slot count transfer)
+  (a64-count c count)
+  (a64-named-dispatch c slot transfer nil)
+  (a64-epilogue c +status-normal+))
+
+(defun a64-unary-failures (c transfer)
+  ;; Each source register needs one cold move into the first argument.
+  (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
+    (mark-label c label)
+    (unless (= reg 0) (a64-mov c 0 reg))
+    (a64-failure-call c slot 1 transfer)))
+
+(defun a64-svref-failures (c transfer)
+  ;; X0 holds the owner and X9 the tagged index. Supply a safe tagged
+  ;; zero when the owner failed before the index was loaded.
+  (loop for (slot owner index) in (body-code-svref-failures c) do
+    (mark-label c owner)
+    (a64-movz c 9 0)
+    (mark-label c index)
+    (a64-mov c 1 9)
+    (a64-failure-call c slot 2 transfer)))
+
+(defun a64-indexed-failures (c transfer load-home)
+  ;; Displacement can overwrite X0 and X9. Recover the original tagged
+  ;; operands only on failure and share dispatch for each link.
+  (let ((targets nil))
+    (loop for (label slot owner index value) in (body-code-indexed-failures c) do
+      (mark-label c label)
+      (funcall load-home 0 owner)
+      (funcall load-home 1 index)
+      (when value (funcall load-home 2 value))
+      (let* ((count (if value 3 2))
+             (key (cons slot count))
+             (target (assoc key targets :test #'equal)))
+        (if target
+            (a64-branch c :al (cdr target))
+            (let ((call (gensym)))
+              (push (cons key call) targets)
+              (mark-label c call)
+              (a64-failure-call c slot count transfer)))))))
+
+(defun a64-numeric-failures (c transfer load-home)
+  ;; The helper can overwrite the argument registers. Reload the
+  ;; original operands only on the failure edge.
+  (loop for (label lhs rhs target) in (body-code-numeric-inputs c) do
+    (mark-label c label)
+    (funcall load-home 0 lhs)
+    (when rhs (funcall load-home 1 rhs))
+    (a64-branch c :al target))
+  (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
+    (mark-label c label)
+    ;; Overflow comes here directly. Consume only the numeric sentinel
+    ;; from the host helper, never an allocation failure.
+    (let ((invoke (gensym)))
+      (a64-ldr c 16 +a64-exec+ +exec-pending+)
+      (a64-cbz c 16 invoke)
+      (a64-ldr c 17 +a64-exec+ sentinel)
+      (a64-cmp c 16 17)
+      (a64-branch c :ne transfer)
+      (a64-str c +a64-zr+ +a64-exec+ +exec-pending+)
+      (mark-label c invoke))
+    (a64-failure-call c slot count transfer)))
+
 (defun a64-combine-values (c groups slot transfer frame &optional site invoke)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
@@ -1262,7 +1339,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
           (:leaf
            (if (member op '(:add :sub))
-               (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
+               (funcall shuffle :numeric id c #'load-home #'store-home
+                        (list op bad-number transfer (numeric-error-label c (fourth operands))))
                (funcall shuffle :leaf id c #'load-home #'store-home
                         (list op operands bad-list bad-arity bad-number))))
           (:inline-keep (assert shuffle))
@@ -1362,9 +1440,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           ((:car :cdr :require-cons)
            (destructuring-bind (dst src &optional failure)
                (if (eq op :require-cons) (cons nil operands) operands)
-             (declare (ignore failure))
              (load-home 0 src)
-             (a64-check-tag c +list-tag+ bad-list)
+             (a64-check-tag c +list-tag+ (unary-failure-label c 0 failure bad-list))
              (cond ((eq op :require-cons)
                     (a64-compare-nil c 0)
                     (a64-branch c :eq bad-arity))
@@ -1406,13 +1483,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-branch c (if (eq op :short-group) :lo :hs) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
-             (declare (ignore slot))
              (load-home 1 a)
              (load-home 2 b)
              (a64-mov c 0 +a64-exec+)
              (a64-movz c 3 6)
              (a64-call-helper c +exec-arithmetic+)
-             (a64-pending c transfer)
+             (a64-pending c (numeric-miss c transfer slot a b +exec-type-error+))
              (a64-cmp-imm c 0 0)
              (decision :ge done id)))
           ((:exit-ge :exit-lt)
@@ -1426,7 +1502,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (decision (if (eq op :exit-ge) :ge :lt) done id)))
           (:logand
            (destructuring-bind (dst a b &optional slot) operands
-             (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 0 a)
                (load-home 1 b)
@@ -1434,7 +1509,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-and c 0 0 1)
                (a64-branch c :al done)
                (mark-label c slow)
-               (a64-integer-helper c 7 transfer)
+               (a64-integer-helper c 7 (numeric-miss c transfer slot a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 0))))
           (:character
@@ -1444,9 +1519,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           (:char-code
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 0 value)
-             (a64-char-code c bad-list)
+             (a64-char-code c (unary-failure-label c 0 failure bad-list))
              (store-home dst 0)))
           (:cons-ref
            ;; Only materialize a derived address inside the final load.
@@ -1502,8 +1576,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (store-home dst 0)))))
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
-             (declare (ignore slot))
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym)))
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
+                   (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
                (load-home 0 lhs)
                (load-home 1 rhs)
                (when (eq t *profile-t1*) (a64-profile c +profile-tags+ id))
@@ -1534,7 +1608,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-mov c 0 +a64-exec+)
                (a64-movz c 3 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
                (a64-call-helper c +exec-arithmetic+)
-               (a64-pending c transfer)
+               (a64-pending c (or miss transfer))
                (mark-label c done)
                (store-home dst 0))))
           (:ash-right
@@ -1695,29 +1769,29 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (control +ctrl-throw+ tag)
              (a64-branch c :al transfer)))
           (:aref
-           (destructuring-bind (dst array index &optional failure) operands
-             (declare (ignore failure))
+           (destructuring-bind (dst array index &optional slot) operands
              (load-home 0 array)
              (when (eq t *profile-t1*) (a64-profile c +profile-layout+ id))
-             (a64-vector-access c :aref (lambda () (load-home 9 index)) bad-list :strings t)
+             (a64-vector-access c :aref (lambda () (load-home 9 index))
+                                (indexed-miss c bad-list slot array index) :strings t)
              (store-home dst 0)))
           ((:char :schar)
-           (destructuring-bind (dst owner index &optional failure) operands
-             (declare (ignore failure))
-             (load-home 0 owner)
-             (when (eq op :schar) (a64-check-simple-string c bad-list))
-             (a64-string-ref c (lambda () (load-home 9 index)) bad-list)
+           (destructuring-bind (dst owner index &optional slot) operands
+             (let ((miss (indexed-miss c bad-list slot owner index)))
+               (load-home 0 owner)
+               (when (eq op :schar) (a64-check-simple-string c miss))
+               (a64-string-ref c (lambda () (load-home 9 index)) miss))
              (store-home dst 0)))
           ((:array-size :svref)
-           (destructuring-bind (dst owner &optional index failure) operands
-             (declare (ignore failure))
+           (destructuring-bind (dst owner &optional index slot) operands
              (load-home 0 owner)
-             (a64-vector-access c op (lambda () (load-home 9 index)) bad-list)
+             (a64-vector-access c op (lambda () (load-home 9 index)) bad-list
+                                :svref-slot (and (eq op :svref) slot))
              (store-home dst 0)))
           ((:store :svstore :char-store :schar-store)
-           (destructuring-bind (dst owner index value &optional failure) operands
-             (declare (ignore failure))
-             (a64-vector-call c op (list owner index value) homes bad-list transfer)
+           (destructuring-bind (dst owner index value &optional slot) operands
+             (a64-vector-call c op (list owner index value) homes
+                              (indexed-miss c bad-list slot owner index value) transfer)
              (store-home dst 0)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands
@@ -1738,7 +1812,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:environment (assert (eql id (caar operations))))
           ((:real-compare :rational-divide :rational-numerator :rational-denominator)
            (destructuring-bind (dst lhs &optional rhs slot) operands
-             (declare (ignore slot))
+             ;; Unary forms carry the slot in RHS's position.
+             (unless (member op '(:real-compare :rational-divide))
+               (setf slot rhs rhs nil))
              ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
              (load-home 1 lhs)
              (if (member op '(:real-compare :rational-divide))
@@ -1748,7 +1824,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-movz c 3 (ecase op (:real-compare 6) (:rational-divide 2)
                              (:rational-numerator 3) (:rational-denominator 4)))
              (a64-call-helper c +exec-arithmetic+)
-             (a64-pending c transfer)
+             (a64-pending c (numeric-miss c transfer slot lhs rhs
+                                          (if (eq op :real-compare) +exec-type-error+
+                                              +exec-number-error+)))
              (store-home dst 0)))
           ((:words-double :make-complex)
            (destructuring-bind (dst a b) operands
@@ -1779,9 +1857,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           (:code-char
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 0 value)
-             (a64-code-char c bad-list)
+             (a64-code-char c (unary-failure-label c 0 failure bad-list))
              (store-home dst 0)))
           (:cell-store (a64-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
@@ -1801,6 +1878,10 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))
+      (a64-numeric-failures c transfer #'load-home)
+      (a64-unary-failures c transfer)
+      (a64-svref-failures c transfer)
+      (a64-indexed-failures c transfer #'load-home)
       ;; Resolve symbols only after argument evaluation and packing. X7
       ;; holds the designator and X9 its low tag. X6 and X0-X5 survive.
       (loop for (miss . entry) in symbol-calls do
