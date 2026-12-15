@@ -649,7 +649,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                            (guarded-range-safe-p machine op block))))
             (unless (zerop mask)
               (assert (and (<= 1 mask 3) (= 2 (length args))
-                           (or (member code '(:guard-add :guard-sub))
+                           (or (member code '(:guard-add :guard-sub :generic-arithmetic))
                                (and (eq code :template)
                                     (member (instruction-op (machine-op-source op))
                                             '(:exit-lt :exit-ge))))))
@@ -796,7 +796,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct assigned-comparison left right fixnum-mask)
 
-(defstruct assigned-leaf inputs output)
+(defstruct assigned-leaf inputs output (fixnum-mask 0))
 
 (defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
@@ -833,6 +833,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                   (assert (null (rest (machine-op-outputs op))))
                   (setf (gethash (instruction-id inst) (move-schedule-leaves schedule))
                         (make-assigned-leaf
+                         :fixnum-mask (machine-op-fixnum-mask op)
                          :inputs (append (loop for name in (machine-op-inputs op)
                                                collect (assigned-location allocation name at))
                                          (when (machine-op-immediate op)
