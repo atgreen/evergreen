@@ -348,6 +348,70 @@ Temporary evaluation helpers have no such record. The registry strongly
 retains published definitions for the image lifetime, including older
 versions that application code might still hold.
 
+### Worker startup on Linux x86-64 (eg2-xa8m)
+
+Both background policies default to `EGCL_WORKER_START=lazy`.
+The owner opens the executable and creates the compiler thread before
+entering managed code. That thread waits on a separate one-shot channel
+before loading its private code window and heap. A boundary submission,
+eligible live entry or OSR checkpoint wakes it once. An entry waits for
+a later checkpoint to submit work after restore. OSR and boundary jobs
+can queue immediately. Closing the channel at EOF without sending lets
+the thread exit without loading the image. The existing job channel,
+identity checks and join protocol still apply.
+
+Session setup alone accounted for over 500,000 %EQL calls on a profiled
+image with empty input. The stepped REPL yields after initialization,
+before reading the first form, using the same resume value as an input
+boundary. It cannot yield with an active thread team. Lazy mode skips
+live promotion during that setup invocation. No ordinary boundary job
+is submitted at this first yield. Cumulative diagnostic counters still
+include initialization. Use `EGCL_WORKER_START=eager` for a prestarted
+worker, including live admission during setup. Unprofiled release builds
+do not use this worker.
+
+Run the following on a profiled bundle with the loop-worker preload
+and the pinned Babel ports. Each trial starts a fresh process.
+
+```sh
+taskset -c 6,7 python3 bench/fasl/worker_start.py target/release/egcl --babel
+```
+
+With `EGCL_TRACE_ENTRY_COST=1`, restore-us measures time from the
+wake request (or eager spawn) through readiness. On Linux with readable
+thread schedstat, restore-cpu-us measures running time on the worker
+alone. It excludes descheduling. The benchmark also records total child
+CPU through shutdown, non-owner CPU during LOAD including compilation,
+and the iteration count reached in T1 before a cold OSR transfer.
+
+[Two batches of six trials](../bench/fasl/worker-start.csv) rotated
+the mode order on CPUs 6 and 7. These are pooled medians in ms. Answer
+includes startup for tiny and loop cases. For Babel it measures only
+LOAD on the same 51 cached files within each batch. Total includes
+shutdown. CPU includes both threads. The second batch also sampled
+non-owner CPU within LOAD, including compilation. Timing varied widely
+between processes, with worker restores sometimes taking about half
+the median CPU time. Small timing differences are inconclusive.
+
+| Workload | Mode | Answer | Total | CPU | Restore wall | Restore CPU |
+|---|---|---:|---:|---:|---:|---:|
+| (+ 3 4) | T1 | 534 | 623 | 613 | — | — |
+| | Eager | 530 | 1103 | 1148 | 474 | 468 |
+| | Lazy | 528 | 621 | 610 | — | — |
+| 100M trips | T1 | 1503 | 1577 | 1562 | — | — |
+| | Eager | 1260 | 1437 | 1884 | 476 | 470 |
+| | Lazy | 1290 | 1470 | 1927 | 488 | 471 |
+| Cached Babel | T1 | 888 | 1531 | 1515 | — | — |
+| | Eager | 903 | 1648 | 2226 | 487 | 478 |
+| | Lazy | 927 | 1676 | 2287 | 495 | 488 |
+
+For tiny inputs the saving comes at shutdown. All adaptive loop trials
+entered T2, but the cold median transfer moved from 44.9M to 49.4M
+backedges. Prewarm when first-loop latency matters. Both policies
+restored the worker on Babel. Its CPU time was close to restore wall
+time, so scheduling delay alone cannot explain the cost. No Babel
+speedup is established.
+
 ### Experimental adaptive scheduling
 
 Use `EGCL_AUTO_T2=adaptive` with the same profiled bundle. This runs
@@ -555,6 +619,28 @@ T2 code. The median paired ranked/adaptive LOAD ratio was 1.002 with
 a 95% percentile bootstrap interval of [0.903, 1.086] (10,000 paired
 resamples). There is no demonstrated elapsed-time gain. Leave this
 experiment opt-in. Worker startup is tracked separately in eg2-xa8m.
+
+To interpret that percentage, the denominator is all owner-thread
+user CPU samples during LOAD, including runtime code. It is neither
+a percentage of functions compiled nor a measurement of the regular
+release image. In a separate four-process repeat on 93375cd with
+ranked admission, resolving all named ranges from EGCL_PERF_MAP and
+the remaining PCs by executable or shared library gave these counts.
+
+| Owner sample location | Samples | Share |
+|---|---:|---:|
+| T1 | 6021 | 50.1% |
+| Runtime executable | 4674 | 38.9% |
+| Shared libraries | 893 | 7.4% |
+| T2 | 307 | 2.6% |
+| Unresolved | 116 | 1.0% |
+
+This corresponds to 4.9% of the samples in identified Lisp bodies
+running in T2. The largest runtime symbol was Objects::write with
+868 samples. Neither the time spent restoring the compiler on its own
+thread nor the cost of application startup appears in these shares.
+The worker can still affect coverage by finishing too late to promote
+an entry while it is useful.
 
 ### Resident OSR target generation
 

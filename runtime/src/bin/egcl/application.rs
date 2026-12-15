@@ -158,8 +158,16 @@ fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
 }
 type Response = Result<Vec<u8>, String>;
 
+// Linux schedstat counts time actually running, excluding the startup
+// wait and time descheduled. Read only for explicit cost tracing.
+fn thread_cpu_us() -> Option<u64> {
+    let stats = fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    Some(stats.split_whitespace().next()?.parse::<u64>().ok()? / 1000)
+}
+
 pub(super) struct Worker {
     started: Instant,
+    start_cpu: Option<u64>,
     trace: bool,
     service: Arc<std::sync::atomic::AtomicU64>,
     restored: Arc<AtomicBool>,
@@ -179,6 +187,9 @@ impl Worker {
                 "T2-cost\trestore-us\t{}",
                 self.started.elapsed().as_micros()
             );
+            if let (Some(start), Some(end)) = (self.start_cpu, thread_cpu_us()) {
+                eprintln!("T2-cost\trestore-cpu-us\t{}", end.saturating_sub(start));
+            }
         }
         self.restored.store(true, Ordering::Release);
         while let Ok(request) = self.requests.recv() {
@@ -240,6 +251,7 @@ struct Pending {
 // Keep the ticket and all managed pointers on the application thread.
 // A single outstanding request bounds both queues, including on shutdown.
 struct Background {
+    wake: Option<std::sync::mpsc::SyncSender<Instant>>,
     service: Arc<std::sync::atomic::AtomicU64>,
     restored: Arc<AtomicBool>,
     sender: Option<std::sync::mpsc::Sender<Request>>,
@@ -252,7 +264,20 @@ struct Background {
 }
 
 impl Background {
+    // The thread is created outside managed code. The first eligible
+    // checkpoint only sends a timestamp through a one-shot channel.
+    fn ensure_started(&mut self) {
+        if let Some(wake) = self.wake.take() {
+            let _ = wake.send(Instant::now());
+        }
+    }
+
     fn start() -> Result<Self, String> {
+        let lazy = match std::env::var("EGCL_WORKER_START").as_deref() {
+            Ok("eager") => false,
+            Ok("lazy") | Err(std::env::VarError::NotPresent) => true,
+            _ => return Err("EGCL_WORKER_START must be eager or lazy".into()),
+        };
         let mut file = File::open("/proc/self/exe").map_err(|e| e.to_string())?;
         let (offset, true) = Window::application_footer(&mut file)
             .map_err(|e| e.to_string())?
@@ -264,24 +289,38 @@ impl Background {
         let (results, receiver) = std::sync::mpsc::channel();
         let restored = Arc::new(AtomicBool::new(false));
         let service = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let worker = Worker {
-            started: Instant::now(),
-            trace: std::env::var_os("EGCL_TRACE_ENTRY_COST").is_some(),
-            service: service.clone(),
-            restored: restored.clone(),
-            requests,
-            results,
-        };
+        let (wake, start) = std::sync::mpsc::sync_channel(1);
+        let trace = std::env::var_os("EGCL_TRACE_ENTRY_COST").is_some();
+        let worker_service = service.clone();
+        let worker_restored = restored.clone();
+        let spawned = Instant::now();
         let thread = std::thread::Builder::new()
             .name("egcl-t2".into())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
+                let started = if lazy {
+                    // EOF before a compilation opportunity cancels the restore.
+                    let Ok(time) = start.recv() else { return };
+                    time
+                } else {
+                    spawned
+                };
+                let worker = Worker {
+                    started,
+                    start_cpu: if trace { thread_cpu_us() } else { None },
+                    trace,
+                    service: worker_service,
+                    restored: worker_restored,
+                    requests,
+                    results,
+                };
                 if let Err(e) = load(file, offset, false, Some(worker)) {
                     eprintln!("T2 worker failed: {e}");
                 }
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            wake: lazy.then_some(wake),
             restored,
             service,
             sender: Some(sender),
@@ -306,6 +345,7 @@ impl Background {
             .map_err(load_error)?;
         let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
         let (definition, revision) = (meta.definition, meta.revision);
+        self.ensure_started();
         self.sender
             .as_ref()
             .unwrap()
@@ -340,6 +380,7 @@ impl Background {
         // cross to the worker, never tagged words or addresses.
         let data = unsafe { w.helper_input(input, &ticket, true) }.map_err(load_error)?;
         let bytes = copy_object(w, &[data], &name)?;
+        self.ensure_started();
         self.sender
             .as_ref()
             .unwrap()
@@ -436,6 +477,7 @@ impl Background {
 
 impl Drop for Background {
     fn drop(&mut self) {
+        drop(self.wake.take());
         drop(self.sender.take());
         if self.thread.take().unwrap().join().is_err() {
             eprintln!("T2 worker panicked");
@@ -469,12 +511,14 @@ fn eligible(name: &str) -> bool {
 #[test]
 fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let (sender, requests) = std::sync::mpsc::channel();
+    let (wake, start) = std::sync::mpsc::sync_channel(1);
     let restored = Arc::new(AtomicBool::new(false));
     let mut owner = ResidentTiering {
         compiler: 0,
         entries: None,
         adaptive: Some(Policy::new(std::time::Instant::now())),
         background: Some(Background {
+            wake: Some(wake),
             service: Default::default(),
             restored: restored.clone(),
             sender: Some(sender),
@@ -496,7 +540,14 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
         epoch: 1,
     };
     let name = "EGCL-HASH::%EQL";
+    assert!(owner.prepare_session());
     assert!(owner.check(request, name).is_none());
+    assert!(start.try_recv().is_ok());
+    assert!(!owner.prepare_session());
+    assert!(matches!(
+        start.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
     assert!(matches!(
         requests.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Empty)
@@ -594,6 +645,9 @@ impl ResidentTiering {
         {
             return None;
         }
+        // Entry jobs must observe readiness before submission, so the
+        // restore signal must precede the readiness check. OSR can queue now.
+        bg.ensure_started();
         // Only the matching callback may link a reply. A different hot
         // site can still free the compiler slot when a burst ends.
         if let Some(i) = bg.completed.iter().position(|(key, _)| *key == request) {
@@ -695,6 +749,10 @@ impl ResidentTiering {
                 None
             }
         }
+    }
+
+    pub(super) fn prepare_session(&self) -> bool {
+        self.live() && self.background.as_ref().is_some_and(|bg| bg.wake.is_some())
     }
 
     pub(super) fn live(&self) -> bool {

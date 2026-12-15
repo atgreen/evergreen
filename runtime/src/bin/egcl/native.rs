@@ -1135,7 +1135,10 @@ fn execute(
         let started = trace.then(|| (std::time::Instant::now(), process_cpu_ns()));
         // The trusted entry owns all live argument roots during invocation.
         let result = unsafe {
-            if let Some(owner) = resident_tiering.as_mut().filter(|owner| owner.live()) {
+            if let Some(owner) = resident_tiering
+                .as_mut()
+                .filter(|owner| owner.live() && (repl_step != 1 || !owner.prepare_session()))
+            {
                 w.invoke_live(
                     entry,
                     &argv,
@@ -1198,7 +1201,11 @@ fn execute(
         if let Some(owner) = &mut resident_tiering
             && matches!(&result, Ok(v) if v.as_slice() == [1 << 1])
         {
-            owner.promote(w, &names);
+            // Compiler setup is a one-time burst of internal lookups.
+            // Start live admission with the first user input.
+            if repl_step != 1 {
+                owner.promote(w, &names);
+            }
             repl_step = 2;
             continue;
         }
