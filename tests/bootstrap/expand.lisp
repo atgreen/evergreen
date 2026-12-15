@@ -124,6 +124,14 @@
 (let* ((s (new-session)) (w (session-world s)) (env (environment s)))
   (flet ((parse (text) (with-input-from-string (in text) (read-target w in)))
          (source (text) (with-input-from-string (in text) (process-source s in))))
+    ;; An expansion can contain a private GO tag. Reuse that exact
+    ;; object on every call and reject extra arguments.
+    (let* ((jump (list (parse "go") (gensym)))
+           (fn (build-expander s nil (list (list 'quote jump)) nil env)))
+      (assert (eq jump (invoke-expander fn '(finish) env)))
+      (assert (eq jump (invoke-expander fn '(finish) env)))
+      (assert (handler-case (progn (invoke-expander fn '(finish 1) env) nil)
+                (error () t))))
     (source "(defmacro inspect-environment (x &environment e)
                (if (constantp x e) (macroexpand x e) -1))
              (define-compiler-macro call-it (x) (list '+ x 1))
