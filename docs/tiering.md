@@ -1599,6 +1599,40 @@ counter marker in R11. It does not publish the general transition
 descriptor or support asynchronous inspection during the copy,
 unboxed materialization. Inline expansion uses a separate exit sequence.
 
+### Reconstructing shared objects at an x86-64 guard
+
+Consider a reader that returns a field of a nested object.
+
+```lisp
+(defun dig (box) (car (cdr (svref box 1))))
+(defun package-values (x y)
+  (let* ((child (cons x y))
+         (pair (cons child child)))
+    (dig (vector child pair))))
+```
+
+When the binding of DIG still matches its analyzed body, T2 can return
+X directly. Redefining DIG to return BOX makes all three objects visible.
+In particular, both halves of PAIR must be EQ to element zero of BOX.
+
+The compiler's version 1 materialization recipe records tagged input
+homes and a sequence of constructors and aliases in dependency order.
+Each constructor defines a fresh home. Every copy reuses the existing
+object. The compiler emits the recipe as native code on the failure
+path, so the object format and the runtime stack walker stay unchanged.
+
+On a miss, T2 restores the inputs to their mapped homes, builds CHILD,
+then PAIR, then BOX. At each allocation poll, all completed objects are
+already rooted. The next step reloads any references updated by GC.
+The exit resumes T1 immediately before the original call to DIG.
+
+This optimization requires an acyclic sequence of conses, copies and
+simple vector literals ending in a single call. The reader must reduce
+to a tagged input through proven projections. Unknown effects, mutation,
+out-of-bounds accesses and NOTINLINE decline the optimization. Explicit
+OSR compilation can supply a resolver for the reader. The live OSR
+linker still excludes speculative linkage dependencies.
+
 ### Sharing binding checks within a group on x86-64
 
 In the single-mutator window, a successful binding check can cover

@@ -1463,7 +1463,7 @@
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site)
+                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1525,7 +1525,7 @@
                    (branch cc target)))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
-             (poll (disabled id)
+             (poll (disabled id &optional restored)
                ;; Assigned T2 publishes register roots only on the slow edge.
                (let ((return (fresh-label)))
                  ;; The execution owns this helper slot. Load the call
@@ -1533,7 +1533,7 @@
                  (octets-5 c #x49 #x83 #x7f +exec-poll+ 0)
                  (branch #x84 disabled)
                  (octets-4 c #x49 #x8b #x47 +exec-poll+)
-                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
+                 (when (and shuffle (not restored)) (funcall shuffle :save-poll id c #'load-home #'store-home))
                  (octets-3 c #x4c #x89 #xff) ; exec
                  (octets-3 c #x48 #x89 #xee) ; FP
                  (octets-3 c #x48 #x8d #x15) ; exact return PC
@@ -1546,7 +1546,7 @@
                  ;; A slow allocation resumes before the bump. All tagged
                  ;; inputs are still in their collector-updated homes.
                  (resume id 2)
-                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home))))
+                 (when (and shuffle (not restored)) (funcall shuffle :after-poll id c #'load-home #'store-home))))
              (helper (offset) (emit-helper c offset))
              (control (action &optional key landing (index 0) (literal 0))
                (emit-control-call c action (if landing (length (push landing landings)) index)
@@ -2087,6 +2087,27 @@
         (emit #x48 #x8d #xa5)
         (little c (- frame) 4)
         (branch nil bad-list))
+      ;; Cold materialization starts with all sources restored to tagged
+      ;; homes. Polling must not spill the now obsolete register assignment.
+      (when recovery
+        (assert (not (or return-roots minimum)))
+        (flet ((cold-poll (disabled id) (poll disabled id t)))
+          (funcall recovery c #'load-home #'store-home
+                   (lambda (op)
+                     (destructuring-bind (id kind &rest operands) op
+                       (resume id 0)
+                       (ecase kind
+                         (:cons (emit-heap-cons c id operands exhausted #'branch #'cold-poll
+                                               #'load-home #'store-home))
+                         (:copy (load-home 0 (second operands)) (store-home (first operands) 0))
+                         (:poll (let ((done (fresh-label)))
+                                  (cold-poll done id)
+                                  (mark-label c done)))
+                         (:vector-call
+                          (assert (eq (second operands) :elements))
+                          (emit-vector-call c :elements (cddr operands) homes bad-list transfer)
+                          (store-home (first operands) 0))
+                         (:resume nil)))))))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)
