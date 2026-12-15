@@ -8,6 +8,23 @@
                        :if-exists :supersede)
     (write-sequence (emit-baseline definition revision arity homes operations minimum rest-p) out)))
 
+;; The compiler macro must decline unsupported widths by identity.
+;; Expansions evaluate every argument in order before changing the cursor.
+(let ((expand (compiler-macro-function 'octets)))
+  (loop for width from 0 to 7
+        for args = (loop for i below width collect i)
+        for form = (list* 'octets 'code args)
+        for result = (funcall expand form nil)
+        do (if (<= 1 width 5)
+               (assert (equal result
+                              (list* (nth width '(nil octets-1 octets-2 octets-3 octets-4 octets-5))
+                                     'code args)))
+               (assert (eq result form)))))
+(let ((code (make-body-code)) (i 0))
+  (octets (progn (incf i) code) (incf i) (incf i) (incf i) (incf i)
+          (progn (assert (zerop (pc code))) (incf i)))
+  (assert (equalp #(2 3 4 5 6) (subseq (body-code-bytes code) 0 (pc code)))))
+
 ;; The first binding is at byte zero. A second mark must still fail,
 ;; and a distinct uninterned symbol must remain unresolved.
 (let ((code (make-body-code)) (label (make-symbol "L")))
