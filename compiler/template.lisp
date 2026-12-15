@@ -1134,7 +1134,9 @@
   (let* ((fixups (length (body-code-fixups c)))
          (calls (length (body-code-calls c)))
          (resumes (length (body-code-resumes c)))
+         ;; Only the x86-64 loader reads compact records.
          (small (and *compact-object-records*
+                     (eql *object-target* +linux-x64+)
                      (typep (pc c) '(unsigned-byte 16))
                      (loop for row in (body-code-fixups c)
                            always (and (typep (second row) '(unsigned-byte 8))

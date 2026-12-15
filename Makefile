@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build profile repl test test-library test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-all lint clean help
+        test-preview test-asdf test-all lint packages s390x packages-s390x clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -51,10 +51,19 @@ lint: ## Run Clippy and check the generated library helper table
 	cargo clippy --release --locked --offline
 	sbcl --script compiler/bootstrap/library-helpers.lisp --check
 
+packages: $(EGCL) ## Build the x86-64 .deb and source RPM (see packaging/linux)
+	packaging/linux/build.sh
+
+s390x: ## Cross-build target/s390x-unknown-linux-gnu/release/egcl (needs QEMU)
+	compiler/bootstrap/build-cross.sh s390x
+
+packages-s390x: ## Package the s390x build as .deb and .rpm
+	packaging/linux/build-cross.sh s390x
+
 clean: ## Remove Cargo output and built images
 	cargo clean
 	rm -rf build
 
 help: ## List these targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | \
 	    awk -F ':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'

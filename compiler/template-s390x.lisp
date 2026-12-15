@@ -66,6 +66,15 @@
       (progn (s390-ril c #xc0e r (ldb (byte 32 32) value)) ; LLIHF
              (s390-ril c #xc09 r (ldb (byte 32 0) value))))) ; IILF
 
+;;; Load 2*(VALUE-BASE) modulo 2^64, as LITTLE-TAGGED-DIFFERENCE does
+;;; on x86-64. Each half fits a target fixnum, though the tagged value
+;;; and the unsigned span in general do not.
+(defun s390-load-tagged-difference (c r value &optional (base 0))
+  (let* ((lo (- (ldb (byte 31 0) value) (ldb (byte 31 0) base)))
+         (hi (- (- (ash value -31) (ash base -31)) (if (minusp lo) 1 0))))
+    (s390-ril c #xc0e r (ldb (byte 32 0) hi))           ; LLIHF
+    (s390-ril c #xc09 r (ldb (byte 32 0) (+ lo lo)))))  ; IILF
+
 (defun s390-branch (c mask label)
   ;; BRCL with a relative fixup. Mask 15 always branches.
   (octets c #xc0 (logior (ash mask 4) 4))
@@ -304,11 +313,11 @@
   (assert (<= low high))
   (s390-ri c #xa71 2 +fixnum-mask+)                      ; TMLL
   (s390-branch c 7 miss)
-  (unless (and (= low (- (ash 1 62))) (= high (1- (ash 1 62))))
+  (unless (and (= low -4611686018427387904) (= high 4611686018427387903))
     (unless (zerop low)
-      (s390-load-constant c 8 (ldb (byte 64 0) (* low 2)))
+      (s390-load-tagged-difference c 8 low)
       (s390-rre c #xb909 2 8))                           ; SGR
-    (s390-load-constant c 8 (ldb (byte 64 0) (* (- high low) 2)))
+    (s390-load-tagged-difference c 8 high low)
     (s390-rre c #xb921 8 2)                              ; CLGR
     (s390-branch c 4 miss)))
 
@@ -1165,7 +1174,9 @@
           (:constant
            (destructuring-bind (dst number) operands
              (check-type number (signed-byte 63))
-             (s390-load-constant c 2 (ldb (byte 64 0) (ash number 1)))
+             (if (typep number '(signed-byte 31))
+                 (s390-load-constant c 2 (ash number 1))
+                 (s390-load-tagged-difference c 2 number))
              (store-home dst 2)))
           (:copy
            (destructuring-bind (dst src) operands
