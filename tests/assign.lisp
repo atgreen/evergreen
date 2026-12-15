@@ -79,7 +79,7 @@
                                  (schedule-assignment machine)))))
   ;; A bounded interval still needs a range comparison. Returning the
   ;; predicate or its truth input keeps the corresponding value live.
-  (assert (null (branches 42 0)))
+  (assert (equal (cdr (gethash 3 (branches 42 0))) '(-4611686018427387904 42)))
   (assert (null (branches 4611686018427387903 2)))
   (let ((both (branches 4611686018427387903 0))
         (keep-truth (branches 4611686018427387903 1)))
