@@ -36,6 +36,17 @@ with tempfile.TemporaryDirectory() as directory:
         assert result.stdout.splitlines() == [f'"{expected}"', '"3.3.7"'], result
         assert not result.stderr, result
 
+    # Alternate register-only results with a scratch tail. Grow the
+    # scratch vector while both kinds of saved results are suspended.
+    packets = subprocess.run([standalone], cwd=work, env=env, text=True, input="""
+(multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5) (values 10)))
+(multiple-value-list (multiple-value-prog1 (values 42) (values 1 2 3 4 5 6)))
+(multiple-value-list (multiple-value-prog1 (values) (values 1 2 3 4 5 6)))
+(multiple-value-list (multiple-value-prog1 (values 1 2 3 4) (values 1 2 3 4 5 6 7 8)))
+""", capture_output=True, check=True, timeout=10)
+    assert packets.stdout.splitlines() == ["(1 2 3 4 5)", "(42)", "NIL", "(1 2 3 4)"], packets
+    assert not packets.stderr, packets
+
     def run(forms):
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,
                            capture_output=True, timeout=90)
