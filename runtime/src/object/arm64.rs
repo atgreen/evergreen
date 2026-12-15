@@ -157,6 +157,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             #[cfg(target_arch = "aarch64")]
             slot: None,
             direct_call: None,
+            direct_bind: false,
+            live_results: false,
         });
         prev = Some((operation, pc));
     }
@@ -235,6 +237,8 @@ mod tests {
         let v = verify(&bytes).unwrap();
         assert_eq!(v.target, Target::LinuxArm64);
         assert_eq!(v.metadata.arity, 0..=0);
+        let resume = &v.metadata.resumes[0];
+        assert!(!resume.direct_bind && !resume.live_results);
         assert!(matches!(v.patches[..], [(20, Destination::Local(28))]));
     }
 
