@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_live_graph(&files);
     check_graph_exit(&files);
     check_downward_capture(&files);
     check_borrowed_instances(&files);
@@ -716,6 +717,65 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
     }
 }
 
+fn check_live_graph(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::code::{LiveRequest, LiveWorker};
+    struct Worker<'a> {
+        bytes: &'a [u8],
+        offered: bool,
+        accepted: bool,
+        published: bool,
+    }
+    impl LiveWorker for Worker<'_> {
+        fn check(&mut self, req: LiveRequest, _: &str) -> Option<Vec<u8>> {
+            assert_eq!(req.definition, 2);
+            (!std::mem::replace(&mut self.offered, true)).then(|| self.bytes.to_vec())
+        }
+        fn admitted(&mut self, _: LiveRequest, _: &str) {
+            self.accepted = true;
+        }
+        fn published(&mut self, _: usize, _: u32, _: u32, _: u64) {
+            self.published = true;
+        }
+    }
+
+    for (osr, stale) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut w = Window::reserve(2).unwrap();
+        let body = |key: &str| verify(&files[key]).unwrap();
+        let read = w.install(body("GRAPH-READ")).unwrap();
+        w.bind(0, read).unwrap();
+        let base = w
+            .install(body(if osr { "GRAPH-BASE" } else { "GRAPH-COUNT" }))
+            .unwrap();
+        w.name_body(base, "GRAPH", false);
+        w.bind(1, base).unwrap();
+        let driver = w.install(body("GRAPH-DRIVE")).unwrap();
+        let escape = w.install(body("PAIR-ESCAPE")).unwrap();
+        if stale {
+            w.bind(0, escape).unwrap();
+        }
+        let mut worker = Worker {
+            bytes: &files[if osr { "GRAPH-OSR" } else { "GRAPH-HOT" }],
+            offered: false,
+            accepted: false,
+            published: false,
+        };
+        let (entry, count) = if osr { (base, 20) } else { (driver, 2 * 32769) };
+        let got = unsafe { w.invoke_live(entry, &[42, count], &mut worker, false) }.unwrap();
+        assert!(worker.offered);
+        assert_eq!(worker.accepted, !stale);
+        assert_eq!(worker.published, osr && !stale);
+        if stale {
+            assert!(w.conses.element(got[0], 0).is_some());
+            continue;
+        }
+        assert_eq!(got, [42]);
+        w.bind(0, escape).unwrap();
+        let out = unsafe { w.invoke_values(driver, &[44, 2], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 1);
+        let child = w.conses.element(out[0], 0).unwrap();
+        assert_eq!(w.conses.fields(child), Some((44, 2)));
+    }
+}
 fn check_graph_exit(files: &HashMap<String, Vec<u8>>) {
     for osr in [false, true] {
         let mut w = Window::reserve(2).unwrap();

@@ -82,6 +82,10 @@
 (defun compile-linked-osr (definition revision)
   (let ((core (linked-core definition revision)))
     (when core
+      (when (= revision 1)
+        (let ((hot (guarded-graph-reader core definition #'linked-core
+                                         :osr t :bank (register-bank :x64))))
+          (when hot (return-from compile-linked-osr (coerce hot 'simple-vector)))))
       (let ((machine (build-osr-machine core definition revision :x64 (register-bank :x64))))
         (coerce (emit-osr-target machine (osr-edges machine)) 'simple-vector)))))
 

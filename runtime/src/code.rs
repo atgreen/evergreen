@@ -2267,17 +2267,28 @@ impl Window {
         assert!(chain.empty(), "native return left live dynamic records");
         let installed = context
             .and_then(|c| c.live)
-            .map(|live| live.installed)
+            .map(|live| {
+                self.next = live.start;
+                live.installed
+            })
             .unwrap_or_default();
-        for (body, epoch) in installed {
+        for (body, pending) in installed {
             let owner = body.osr_baseline.unwrap();
-            self.next = body.start + body.len.next_multiple_of(PAGE);
+            let dependencies: Vec<_> = pending
+                .guards
+                .iter()
+                .map(|&(slot, _)| (slot, slot as usize))
+                .collect();
             let candidate = self.bodies.len();
             self.bodies.push(body);
             if !self.bodies[candidate].metadata.osr_entries.is_empty()
                 && exec.deopts == 0
-                && self.epochs[owner].get() == epoch
-                && let Ok(ticket) = self.begin_compilation(owner as u32, owner, &[])
+                && self.epochs[owner].get() == pending.owner_epoch
+                && pending
+                    .guards
+                    .iter()
+                    .all(|&(slot, epoch)| self.epochs[slot as usize].get() == epoch)
+                && let Ok(ticket) = self.begin_compilation(owner as u32, owner, &dependencies)
             {
                 let _ = self.promote(ticket, candidate);
             }

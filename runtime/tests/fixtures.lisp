@@ -428,6 +428,12 @@
                            (4 :add 2 2 3) (5 :branch-eq 2 1 done)
                            (6 :jump head) (7 :label done) (8 :cons 4 0 2)) (cdr tail)))))
   (egcl.abi::save-test "GRAPH-READ" 1 1 1 5 (core-function-operations reader))
+  (let ((egcl.abi::*profile-t1* :heat))
+    (egcl.abi::save-test "GRAPH-COUNT" 2 1 2 8 tail))
+  (egcl.abi::save-test "GRAPH-DRIVE" 3 1 2 5
+    '((1 :constant 2 1) (2 :constant 3 0) (3 :label again)
+      (4 :call 4 1 0 1) (5 :sub 1 1 2) (6 :branch-eq 1 3 done)
+      (7 :jump again) (8 :label done) (9 :return 4)))
   (egcl.abi::save-test "GRAPH-CALL" 2 1 2 8 tail)
   (flet ((resolve (id rev) (assert (= id rev 1)) reader))
     (save-body (pathname (second sb-ext:*posix-argv*)) "GRAPH-HOT"

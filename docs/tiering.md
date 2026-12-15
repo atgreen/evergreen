@@ -1630,8 +1630,13 @@ This optimization requires an acyclic sequence of conses, copies and
 simple vector literals ending in a single call. The reader must reduce
 to a tagged input through proven projections. Unknown effects, mutation,
 out-of-bounds accesses and NOTINLINE decline the optimization. Explicit
-OSR compilation can supply a resolver for the reader. The live OSR
-linker still excludes speculative linkage dependencies.
+OSR compilation can supply a resolver for the reader. The live worker
+uses the retained revision-one Core. The owner checks each expected
+callable against its original binding, seals the identity after the
+native text and tracks the binding epoch. A live OSR target becomes
+the entry for future calls only when the owner and dependency epochs
+still match and the invocation had no deoptimizations. Published code
+checks the current binding at each guarded use.
 
 ### Sharing binding checks within a group on x86-64
 
