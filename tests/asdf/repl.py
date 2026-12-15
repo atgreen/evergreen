@@ -32,6 +32,18 @@ with tempfile.TemporaryDirectory() as directory:
                 stdin='(error "unexpected stdin")')
     assert batch.returncode == 0 and not batch.stderr, batch
     assert batch.stdout.splitlines()[-2:] == ["42", '"3.3.7"'], batch
+    (work / "setup.lisp").write_text('(write-line "loaded")')
+    loaded = cli("--load", "setup.lisp", stdin='(error "unexpected stdin")')
+    assert (loaded.returncode, loaded.stdout, loaded.stderr) == (0, "loaded\n", ""), loaded
+    path = work / 'setup "two".lisp'
+    path.write_text('(in-package :batch) (defparameter *answer* (+ 2 cl-user::*seed*))')
+    ordered = cli("--no-init", "--eval", "(defparameter *seed* 40) (defpackage :batch (:use :cl))",
+                  "--load", path.name, "--load", "setup.lisp", "-e", "batch::*answer*")
+    assert ordered.returncode == 0 and not ordered.stderr, ordered
+    assert ordered.stdout.splitlines()[-2:] == ["loaded", "42"], ordered
+    assert cli("--load").returncode == 1
+    missing = cli("--load", "missing.lisp", "--eval", "(uiop:quit 42)")
+    assert missing.returncode == 1 and missing.stderr, missing
     registry = ('(asdf:initialize-source-registry (list :source-registry '
                 '(list :directory (uiop:getcwd)) :ignore-inherited-configuration))')
     quit_result = cli("--no-init", "--eval", registry, "--eval", "(uiop:quit 17)")
@@ -200,6 +212,8 @@ with tempfile.TemporaryDirectory() as directory:
     bounds.write_text("(defun octet (x) (declare (type (unsigned-byte 8) x)) x)")
     run('(compile-file "bounds.lisp")')
     bounds.unlink()
+    loaded = cli("--load", "bounds.fasl", "--eval", "(octet 42)")
+    assert (loaded.returncode, loaded.stdout, loaded.stderr) == (0, "42\n", ""), loaded
     assert run("""(load "bounds.fasl")
 (octet 255)
 (handler-case (octet 256) (type-error (c) (type-error-expected-type c)))

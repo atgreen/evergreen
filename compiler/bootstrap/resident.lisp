@@ -243,7 +243,9 @@
       (let ((arg (pop args)))
         (cond ((equal arg "--") (return))
               ((equal arg "--no-init") (setf sysinit nil userinit nil))
-              ((or (equal arg "--eval") (equal arg "-e")) (push (pop args) inputs))
+              ((or (equal arg "--eval") (equal arg "-e"))
+               (push (cons :eval (pop args)) inputs))
+              ((equal arg "--load") (push (cons :load (pop args)) inputs))
               ((equal arg "--noinform") (setf noinform t))
               ((equal arg "--no-sysinit") (setf sysinit nil))
               ((equal arg "--no-userinit") (setf userinit nil))
@@ -286,19 +288,21 @@
         (when file (load-init-file file (not (eq userinit :default)) reporter))))))
 
 (defun resident-batch (s inputs reporter)
-  ;; Read only after the previous form has installed its packages and
-  ;; macros. Keep stdin available to the program and echo each option's
-  ;; final values, as in the original Evergreen CLI.
+  ;; Earlier actions may install packages and macros needed by the
+  ;; next reader. Pass paths directly to LOAD, including quotes and spaces.
   (handler-case
-      (dolist (source inputs)
-        (with-input-from-string (in source)
-          (let ((end (gensym)) (results nil))
-            (loop
-              (prepare-resident-input s)
-              (let ((item (read-target (session-world s) in nil end)))
-                (when (eq item end) (return))
-                (setf results (resident-eval s item))))
-            (when results (fresh-line) (print-resident-results results)))))
+      (loop for (action . source) in inputs do
+        (ecase action
+          (:load (load-in-session s source))
+          (:eval
+           (with-input-from-string (in source)
+             (let ((end (gensym)) (results nil))
+               (loop
+                 (prepare-resident-input s)
+                 (let ((item (read-target (session-world s) in nil end)))
+                   (when (eq item end) (return))
+                   (setf results (resident-eval s item))))
+               (when results (fresh-line) (print-resident-results results)))))))
     (error (c)
       (write-line (condition-text c reporter) *error-output*)
       (finish-output *error-output*)

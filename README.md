@@ -98,11 +98,13 @@ Like SBCL with `~/.sbclrc`, the REPL loads `/etc/egclrc` and then
 `--repl` session has no `LOAD` yet, so it does not read init files.
 
 Use `--no-init` to skip both init files. The bundled executable also
-accepts repeated `--eval` (or `-e`) options. Batch mode skips startup
-files and evaluates each argument in the same ASDF session. It prints
-the final values of each argument and exits on the first unhandled error.
+accepts repeated `--load FILE` and `--eval FORM` (or `-e FORM`) options.
+Batch mode skips init files and runs these actions in order in the same
+ASDF session. It loads Lisp source or native FASLs, prints the final
+values of each eval option and exits on the first unhandled error.
 
 ```sh
+egcl --load setup.lisp
 egcl --no-init --eval '(defparameter *x* 40)' --eval '(+ *x* 2)'
 ```
 
@@ -152,7 +154,7 @@ Explicit ASDF registries take precedence. If you move the executable,
 
 ### Inspect optimized code
 
-The `--script` and `--eval` commands use SBCL at run time. On Linux x86-64,
+The explicit compiler modes `--script` and `--tier T1 --eval` use SBCL at run time. On Linux x86-64,
 compare T1 with the general T2 compiler by selecting `--tier allocated`.
 This forces T2 to assign registers and emit native code without waiting
 for the loop to get hot.
