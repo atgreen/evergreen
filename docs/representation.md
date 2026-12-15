@@ -190,3 +190,28 @@ This covers construction and decomposition. Complex arithmetic and
 reader syntax are separate.
 
 For bootstrap, fold only through target-defined correctly rounded software operations with identical exception behavior. If no such implementation exists, leave the operation for runtime. Never call host libm to fold transcendental functions. Both tiers call the same target math routine. Encode bits directly, including signed zero. Run `sbcl --script tests/float.lisp` as a reference, then compare raw bits and conditions across both native tiers and forced transitions between multiply and add. Include subnormals, infinities, NaNs, conversions and changed rounding modes. Inspect instructions to reject accidental contraction.
+
+### Native card scanning
+
+The x86-64 barrier marks one byte per physical 1 KiB region. A 1 MiB
+table covers 1 GiB before wrapping. Independently allocated objects
+and private image mappings can share a byte. The table never identifies
+a unique owner.
+
+Promotion and image restore index the old vector and instance slots
+by physical region. Each index entry names an owner by its position
+in a dense array of old object descriptors and a
+512-byte logical card measured from its header. A logical card that
+straddles a physical boundary appears in both buckets. Young owners
+need no index because evacuation traces every live young object.
+
+A major sweep compacts the descriptor array and rebuilds both address
+and card indexes before resolving pending marks. The backing buffers
+stay at their original addresses. At a minor
+collection, clear the physical marks and merge all matching logical
+cards with those from Rust stores and surviving edges. Sort by owner
+position and logical card for locality. Deduplicate
+before scanning so forwarding never processes a slot twice. The ordinary
+layout bounds exclude headers, alignment padding and raw fields. Retain
+cards that still point into the new nursery. Extra aliases increase work
+but cannot hide a reference. Neither marks nor addresses are serialized.

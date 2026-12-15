@@ -282,6 +282,22 @@ store cannot introduce a reference. The return value stays tagged.
 The primitive version prevents mixing code and runtimes that disagree
 on the literal flag.
 
+Primitive version 53 adds a per-heap byte table pointer at execution
+offset 416 and moves the x86-64 floating-point region accessor to 424.
+Rebuild images and FASLs. Both x86-64 tiers load the table through R15.
+A checked vector or ordinary structure store uses the physical slot
+address, shifts right by 10, masks to 20 bits and writes byte 1 before
+publishing the reference. No call, yield or safepoint separates the mark
+and the store. All executions borrowing this heap share the same fixed
+buffer under the single-mutator handoff. A parallel collector or concurrent
+mutators would require a separate synchronization protocol.
+
+A fixnum skips marking without clearing any earlier mark. Bounded
+integer structure writers can omit the barrier after the field guard.
+Mixed layouts retain the checked helper for tagged fields so no native
+tagged store can enter their raw suffix. Unboxed writes remain untraced.
+See [card scanning](representation.md#native-card-scanning).
+
 Primitive version 13 adds the undefined-function transfer at execution
 offset 304. The bootstrap symbol's second word at offset 8 holds the
 address of its canonical linkage slot or zero. This address is raw,
@@ -689,7 +705,7 @@ With a floating operand, modes 0, 1, 2 and 5 convert both operands
 to the wider floating precision and perform a single operation.
 On Linux x86-64, enabled [FP traps](conditions.md#floating-point-traps-on-linux-x86-64)
 use the numeric error path. Primitive version 51 adds the region accessor
-at execution offset 416. It returns a per-thread record containing the
+at execution offset 416 (424 since primitive version 53). It returns a per-thread record containing the
 start and recovery PCs at 0 and 8, desired and saved MXCSR at 16 and 20,
 scalar status at 24 and hardware availability at 28. No calls, yields
 or polls are allowed while the record is active. Singles return as

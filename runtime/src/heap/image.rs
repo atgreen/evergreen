@@ -307,7 +307,8 @@ impl ConsSpace {
             relocate(&mut p.0)?;
             relocate(&mut p.1)?;
         }
-        heap.objects.old.reserve(no);
+        heap.objects.old.index.reserve(no);
+        heap.objects.old.owners.reserve(no);
         for mut object in objects {
             let bounds = object.bounds();
             if let Object::Slots(b) = &mut object {
@@ -322,6 +323,9 @@ impl ConsSpace {
                     b[2].0[0] = body;
                 }
             }
+            heap.objects
+                .slot_cards
+                .register(heap.objects.old.owners.len(), &object);
             heap.objects.old.insert(object.tagged(), object);
         }
         for h in table[nr..].chunks_exact(2) {
@@ -457,8 +461,15 @@ mod tests {
         assert!(first.instance(FIRST_INSTANCE_LAYOUT + 1, &[0, 0]).is_none());
         let young = first.cons(84, first.nil()).unwrap();
         assert!(first.store(a[0], false, young));
-        assert!(first.store_element(a[1], 0, young));
-        assert_eq!(first.collect(&mut a, false).unwrap().scanned_cards, 2);
+        // Simulate a generated store into the restored private mapping.
+        let Object::Slots(words) = first.objects.old.get_mut(&a[1]).unwrap() else {
+            unreachable!()
+        };
+        let slot = &mut words[1].0[0];
+        let card = (std::ptr::from_mut(slot).addr() >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
+        unsafe { *first.objects.slot_cards.base().add(card) = 1 };
+        *slot = young;
+        assert!(first.collect(&mut a, false).unwrap().scanned_cards >= 2);
         let moved = first.fields(a[0]).unwrap().0;
         assert_ne!(moved, young);
         assert_eq!(first.element(a[1], 0), Some(moved));

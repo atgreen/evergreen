@@ -93,6 +93,7 @@ fn native_pipeline() {
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
+    check_native_cards(&files);
     check_octet_guard(&files);
     array::check(&mut Window::reserve(1).unwrap(), |w, id| {
         let body = |tier| verify(&files[&format!("ARRAY-{tier}-{id}")]).unwrap();
@@ -3778,6 +3779,69 @@ fn check_layout_guard(bytes: &[u8]) {
                 assert_eq!(result, Err(2));
             }
         }
+    }
+}
+
+fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::abi::{EXEC_SLOT_CARDS, EXEC_STORE_SLOT};
+    use iced_x86::{Decoder, DecoderOptions, Register};
+
+    let mut w = Window::reserve(1).unwrap();
+    // The general AREF writer also handles simple vectors.
+    let base = w.install(verify(&files["OCTET-STORE"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    for target in [base, hot] {
+        let offsets = Decoder::new(64, w.text(target).unwrap(), DecoderOptions::NONE)
+            .into_iter()
+            .filter(|i| i.memory_base() == Register::R15)
+            .map(|i| i.memory_displacement64())
+            .collect::<Vec<_>>();
+        assert!(offsets.contains(&u64::from(EXEC_SLOT_CARDS)));
+        assert!(!offsets.contains(&u64::from(EXEC_STORE_SLOT)));
+        let mut roots = [w.conses.vector(400, 0).unwrap()];
+        for _ in 0..2 {
+            w.conses.collect(&mut roots, false).unwrap();
+        }
+        let child = w.conses.vector(1, 84).unwrap();
+        for i in [0, 61, 62, 399] {
+            let result = unsafe { w.invoke(target, &[roots[0], i * 2, child]) }.unwrap();
+            assert_eq!(result[1], child);
+            assert_eq!(w.last_deopts, 0);
+        }
+        // An immediate overwrite leaves the marks for its neighbors intact.
+        unsafe { w.invoke(target, &[roots[0], 2, 42]) }.unwrap();
+        for _ in 0..2 {
+            w.conses.collect(&mut roots, false).unwrap();
+            let moved = w.conses.element(roots[0], 0).unwrap();
+            assert_eq!(w.conses.element(moved, 0), Some(84));
+            for i in [61, 62, 399] {
+                assert_eq!(w.conses.element(roots[0], i), Some(moved));
+            }
+        }
+    }
+
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["STORE-REF"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["STORE-REF-T2"]).unwrap(), base, &[])
+        .unwrap();
+    for target in [base, hot] {
+        let mut roots = [w.conses.instance(FIRST_INSTANCE_LAYOUT, &[0]).unwrap()];
+        for _ in 0..2 {
+            w.conses.collect(&mut roots, false).unwrap();
+        }
+        let child = w.conses.vector(1, 42).unwrap();
+        assert_eq!(
+            unsafe { w.invoke(target, &[roots[0], child]) }.unwrap()[1],
+            child
+        );
+        assert_eq!(w.last_deopts, 0);
+        w.conses.collect(&mut roots, false).unwrap();
+        let moved = w.conses.slot(roots[0], 0).unwrap();
+        assert_ne!(moved, child);
+        assert_eq!(w.conses.element(moved, 0), Some(42));
     }
 }
 
