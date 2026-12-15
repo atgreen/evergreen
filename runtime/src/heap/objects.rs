@@ -47,7 +47,7 @@ const BUDGET: usize = 64 * 1024;
 const COMPILER_NURSERY: usize = 8 << 20;
 const MIN_PROMOTION: usize = 32 << 20;
 const MAX_PROMOTION: usize = 128 << 20;
-const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
+pub(super) const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
 
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
@@ -362,15 +362,16 @@ impl SlotCards {
 pub(crate) struct Objects {
     fresh: Owners,
     closures: ClosurePages,
-    survivors: AddressMap<Object>,
+    pub(super) survivors: AddressMap<Object>,
     pub(super) old: Owners,
     pub(super) sizes: HashMap<u32, u32>,
     pub(super) dirty: HashSet<(usize, usize)>,
     pub(crate) slot_cards: SlotCards,
+    pub(super) marking: bool,
     prefer_old_writes: bool,
     compiler_promotion_budget: Option<usize>,
     pub(super) allocated: usize,
-    promoted: usize,
+    pub(super) promoted: usize,
     pub string_moves: usize,
 }
 
@@ -462,7 +463,12 @@ impl Source<'_> {
         }
     }
 
-    fn copy(&self) -> Object {
+    fn copy(&self, arena: Option<&mut super::g1::Arena>) -> Object {
+        if let (Some(arena), Self::Object(obj)) = (arena, self)
+            && let Some(copy) = arena.copy(obj)
+        {
+            return copy;
+        }
         match self {
             Self::Object(object) => (**object).clone(),
             Self::Closure(words) => Object::Slots(words.to_vec().into_boxed_slice().into()),
@@ -755,16 +761,20 @@ impl Objects {
             // promoting the survivors we just copied.
             self.allocated >= COMPILER_NURSERY
         } else {
-            self.allocated >= BUDGET || self.major_due()
+            self.allocated >= BUDGET || (!self.marking && self.major_due())
         }
     }
 
     pub(super) fn major_due(&self) -> bool {
-        self.promoted >= self.compiler_promotion_budget.unwrap_or(BUDGET)
+        self.promoted >= self.promotion_budget()
     }
 
-    pub(super) fn account_promoted_conses(&mut self, count: usize) {
-        if self.compiler_heap() {
+    pub(super) fn promotion_budget(&self) -> usize {
+        self.compiler_promotion_budget.unwrap_or(BUDGET)
+    }
+
+    pub(super) fn account_promoted_conses(&mut self, count: usize, concurrent: bool) {
+        if concurrent || self.compiler_heap() {
             self.promoted += count * super::STRIDE;
         }
     }
@@ -952,9 +962,12 @@ impl Objects {
             (obj, false)
         } else if let Some(obj) = self.old.get_mut(&value) {
             self.prefer_old_writes = true;
-            let young = nursery_cons
+            let young = self.marking
+                || nursery_cons
                 || (Self::object_tag(new)
-                    && (self.closures.get(new).is_some() || self.fresh.index.contains_key(&new) || self.survivors.contains_key(&new)));
+                    && (self.closures.get(new).is_some()
+                        || self.fresh.index.contains_key(&new)
+                        || self.survivors.contains_key(&new)));
             (obj, young)
         } else {
             let skipped_fresh = self.prefer_old_writes;
@@ -1009,18 +1022,22 @@ impl Objects {
         self.dirty.retain(|(word, _)| marked.contains(word));
         // Compaction changes owner ordinals. Rebuild both indexes before
         // resolving pending physical marks against the remaining objects.
-        self.old.index.clear();
-        self.slot_cards.reset_index();
-        for (i, obj) in self.old.owners.iter().enumerate() {
-            self.old.index.insert(obj.tagged(), i);
-            self.slot_cards.register(i, obj);
-        }
+        self.reindex();
         // Amortize full scans over approximately one live old generation
         // of new promotions. Cap growth even for large compiler sessions.
         if self.compiler_heap() {
             self.compiler_promotion_budget = Some(live.clamp(MIN_PROMOTION, MAX_PROMOTION));
         }
         self.promoted = 0;
+    }
+
+    pub(super) fn reindex(&mut self) {
+        self.old.index.clear();
+        self.slot_cards.reset_index();
+        for (i, obj) in self.old.owners.iter().enumerate() {
+            self.old.index.insert(obj.tagged(), i);
+            self.slot_cards.register(i, obj);
+        }
     }
 }
 
@@ -1034,6 +1051,7 @@ impl Copies {
     pub fn forward_slot(
         &mut self,
         space: &mut Objects,
+        arena: Option<&mut super::g1::Arena>,
         slot: &mut usize,
         work: &mut Vec<super::Destination>,
     ) -> bool {
@@ -1045,7 +1063,7 @@ impl Copies {
             *slot = target;
             return fresh;
         }
-        let copy = source.copy();
+        let copy = source.copy(if fresh { None } else { arena });
         let target = copy.tagged();
         // Publish before tracing children so aliases and cycles see the
         // same destination. The copy has its original header and payload.
@@ -1485,9 +1503,9 @@ mod tests {
         for live in [0, 64 << 20, 256 << 20, 0] {
             objects.sweep(&Default::default(), &mut Default::default(), live);
             let limit = live.clamp(super::MIN_PROMOTION, super::MAX_PROMOTION);
-            objects.account_promoted_conses(limit / super::super::STRIDE - 1);
+            objects.account_promoted_conses(limit / super::super::STRIDE - 1, false);
             assert!(!objects.due());
-            objects.account_promoted_conses(1);
+            objects.account_promoted_conses(1, false);
             assert!(objects.major_due());
         }
     }

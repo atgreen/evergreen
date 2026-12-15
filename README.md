@@ -204,6 +204,7 @@ establish hardware performance or feature parity. See the
 | [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Inlining, deoptimization and on-stack replacement |
 | [Object representation](docs/representation.md) and [Lisp ABI](docs/abi.md) | Tags, native calls and multiple values |
 | [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, stacks, fibers and native files |
+| [Experimental G1 collector](docs/concurrent-gc.md) | Concurrent marking and selective evacuation on Linux x86-64 |
 | [Conditions](docs/conditions.md) and [tooling](docs/tooling.md) | Error handling, debugging and native listings |
 | [Extensions](docs/extensions.md) and [FFI](docs/ffi.md) | Compatibility plans and implementation boundaries |
 
