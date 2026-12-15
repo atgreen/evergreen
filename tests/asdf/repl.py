@@ -132,6 +132,23 @@ with tempfile.TemporaryDirectory() as directory:
         "READ-LATER", "LATER", "WRITE-LATER", "21", "(7 21)", "42", "21",
         "LATER", "10", "LATER", ":MISSING",
     ]
+    # Share standard operator identities across bodies, but resolve
+    # reader package changes and user definitions in source order.
+    operators = work / "operators.lisp"
+    operators.write_text("""
+(defun standard-length (v) (length v))
+(defpackage #:operator-test (:use #:cl) (:shadow #:length))
+(in-package #:operator-test)
+(defun length (v) (+ 10 (cl:length v)))
+(defun custom-length (v) (length v))
+""")
+    run('(compile-file "operators.lisp")')
+    operators.unlink()
+    assert run("""
+(load "operators.fasl")
+(list (cl-user::standard-length #(1 2)) (operator-test::custom-length #(1 2)))
+""") == ["T", "(2 12)"]
+
     forward = work / "forward.lisp"
     forward.write_text("(defun read-forward () *forward-value*)")
     run('(compile-file "forward.lisp")')

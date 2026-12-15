@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Compare COMPILE-FILE separately from ASDF planning and dependency loads."""
+import argparse
+import csv
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+
+from alexandria import DRIVER, SBCL, request
+
+MEASURE = """(defun measure-file (n)
+  (dotimes (i n t)
+    (unless (compile-file "sample.lisp" :output-file "out.fasl" :verbose nil :print nil)
+      (error "Compilation failed"))))"""
+
+
+def measure(binary, order):
+    cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"] if binary == "sbcl" else [
+        Path(binary).resolve()]
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "sample.lisp"
+        output = Path(tmp) / "out.fasl"
+        with subprocess.Popen(cmd, cwd=tmp, stdin=-1, stdout=-1, stderr=-1, bufsize=0) as p:
+            try:
+                request(p, MEASURE, "MEASURE-FILE")
+                source.write_text("(defun warmup (x) (+ x 1))\n")
+                request(p, "(measure-file 1)", "T")
+                for n in order:
+                    source.write_text("".join(
+                        f"(defun probe-{i} (x) (+ x {i + 1}))\n" for i in range(n)))
+                    output.unlink()
+                    repeats = 10 if n <= 1 else 3
+                    ms = request(p, f"(measure-file {repeats})", "T")
+                    yield n, repeats, round(ms / repeats, 4), output.stat().st_size
+            finally:
+                p.stdin.close()
+            p.wait(timeout=30)
+        if p.returncode:
+            raise RuntimeError(p.returncode)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="+", help="paths to EGCL binaries or sbcl")
+    parser.add_argument("--pairs", type=int, default=21)
+    args = parser.parse_args()
+    rng = random.Random(690)
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["sample", "binary", "definitions", "repeats", "ms_per_file", "bytes"])
+    for sample in range(args.pairs):
+        order = rng.sample([0, 1, 20, 100], 4)
+        for i in rng.sample(range(len(args.binary)), len(args.binary)):
+            for row in measure(args.binary[i], order):
+                writer.writerow([sample, i, *row])
+            sys.stdout.flush()

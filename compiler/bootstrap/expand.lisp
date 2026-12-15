@@ -7,6 +7,7 @@
 (defstruct (session (:constructor %session (world)))
   ;; Native lowering copies the session to isolate pools and FASL definitions.
   (expansion-owner (list nil))
+  operator-groups
   world helper-installer function-publisher native-file-p on-action load-initializer function-removal-p seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))

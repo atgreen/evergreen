@@ -28,7 +28,7 @@ def measure(name, form, path="fasl", *, multiple=False):
     phases.append(name)
     keep = "multiple-value-prog1" if multiple else "prog1"
     # SBCL also loads the template source and has no EGCL-PRIM package.
-    guard = "#+egcl " if path in ("../template", "literals") else ""
+    guard = "#+egcl " if path in ("../template", "literals", "metadata") else ""
     change(lab / f"compiler/bootstrap/{path}.lisp", form,
            f"(progn {guard}(egcl-prim:install-code 0 {len(phases)-1}) "
            f"({keep} {form} {guard}(egcl-prim:install-code 0 0)))")
@@ -61,11 +61,23 @@ measure("resolve", """(dotimes (j (length links))
 measure("retain", "(setf (gethash fn *loaded-core*) (cons name body))")
 measure("load", "(load-native-file s file)", "resident")
 measure("source", "(source-text file)")
-measure("process", "(process-source s in)")
+# Keep the process CPU total in phases.py distinct from the source walk.
+measure("process_source", "(process-source s in)")
 measure("action_build", "(fasl-action s form data symbols)")
 measure("encode", "(encode-metadata (session-world s) program symbols)")
 measure("emit", "(emit-seed core 1 1)", "helpers")
 measure("write", "(write-native-file path data)")
+if "--compiler" in sys.argv:
+    measure("graph", "(literal-graph world root (if symbols :fasl t))", "metadata")
+    measure("lower", """(lower-seed unit definition #'slot :lift #'lift
+                             :helper-slot (unless closed-layouts #'special-slot))""", "helpers")
+    measure("finish", "(finish-object c definition revision frame homes arity minimum rest-p)",
+            "../template")
+    # Only the collection path in COMPILE-FILE, excluding layout relocation.
+    path = lab / "compiler/bootstrap/fasl.lisp"
+    change(path, "(let ((fields (fasl-core-fields core)))",
+           "(let ((fields (progn (fasl-core-fields core))))")
+    measure("pack_core", "(progn (fasl-core-fields core))")
 
 if request:
     # Only wrap primary-value or discarded results in ASDF. These are
@@ -219,13 +231,13 @@ change(src / "bin/egcl/main.rs", "let result = native::run();",
 # scope. Only collector time has a separate timer.
 install_timer = '' if load_only else (
     'let _timer = crate::timing::enter(if pools == heap.nil() {"preflight"} else {"install"});')
-change(src / "code/helpers.rs", "arena.install(heap, code, pools, bounds)", """
+change(src / "code/helpers.rs", "let installed = arena.install(heap, code, pools, bounds)?;", """
         if code == 0 {
             crate::timing::mark(pools >> 1);
             return Ok(heap.nil());
         }
         """ + install_timer + """
-        arena.install(heap, code, pools, bounds)""")
+        let installed = arena.install(heap, code, pools, bounds)?;""")
 if not load_only:
     if "--reuse" in sys.argv[2:]:
         change(src / "code/helpers.rs", "self.link_verified(obj, Some((heap, pools)))?",
@@ -393,11 +405,11 @@ if "--cpu" in sys.argv:
     change(timing, "pub fn enter(name: &'static str) -> Scope {", """
 fn cpu_now() -> Duration {
     unsafe extern "C" {
-        fn clock_gettime(clock: i32, ts: *mut i64) -> i32;
+        fn clock_gettime(clock: i32, ts: *mut [i64; 2]) -> i32;
     }
     let mut ts = [0i64; 2];
     // Linux x86-64 timespec contains two signed 64-bit words.
-    assert_eq!(unsafe { clock_gettime(3, ts.as_mut_ptr()) }, 0);
+    assert_eq!(unsafe { clock_gettime(3, &mut ts) }, 0);
     Duration::new(ts[0] as u64, ts[1] as u32)
 }
 

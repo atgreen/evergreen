@@ -3,6 +3,16 @@
 
 (in-package #:egcl.xc)
 
+;; A file shares stable operator identities across body sessions only.
+(let* ((s (new-session))
+       (prim (lookup-package (session-world s) "EGCL-PRIM"))
+       (pin (find-symbol "PINNED-SYMBOL-INDEX" prim))
+       (groups (lowering-operators s pin)))
+  (setf (session-operator-groups s) groups)
+  (assert (eq groups (lowering-operators (copy-session s) pin)))
+  (assert (not (eq groups (lowering-operators s (make-symbol "OTHER-PIN")))))
+  (assert (not (eq groups (lowering-operators (new-session) pin)))))
+
 (let ((s (new-session)))
   (flet ((ops (source &optional slots)
            (with-input-from-string (in source)

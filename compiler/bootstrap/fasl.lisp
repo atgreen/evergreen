@@ -283,6 +283,7 @@
     (setf (session-root s) root (environment-session root) s
           (session-function-publisher s) nil
           (session-native-file-p s) t
+          (session-operator-groups s) nil
           (session-layouts s) (fasl-table (session-layouts parent))
           (session-layout-order s) (make-array (length (session-layout-order parent)) :adjustable t
                                               :fill-pointer t :initial-contents (session-layout-order parent))
