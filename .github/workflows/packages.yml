@@ -154,3 +154,55 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  linux-aarch64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Install the aarch64 cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl rpm \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross libgcc-s1-arm64-cross \
+            qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-aarch64 || true
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+          rustup target add aarch64-unknown-linux-gnu
+
+      # The cold image, core and ASDF bundle build under QEMU.
+      - name: Cross-build aarch64 egcl and package it
+        run: |
+          cargo fetch --locked
+          make aarch64 packages-aarch64
+          (cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
+
+      - name: Run the packaged aarch64 egcl under QEMU
+        run: |
+          dpkg-deb --info target/packages/egcl_*_arm64.deb
+          rpm -qpi target/packages/egcl-*.aarch64.rpm
+          mkdir -p target/aarch64-check
+          dpkg-deb -x target/packages/egcl_*_arm64.deb target/aarch64-check
+          echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
+            env QEMU_LD_PREFIX=/usr/aarch64-linux-gnu PATH=/nonexistent \
+              target/aarch64-check/usr/bin/egcl --no-userinit >result
+          grep -Fx '(42 "ARM64" T)' result
+
+      - name: Install the x86-64 target package and run egcl-aarch64-linux
+        run: |
+          sudo apt-get install -y ./target/packages/egcl-target-aarch64-linux_*_amd64.deb
+          echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
+            env -u QEMU_LD_PREFIX PATH=/usr/bin:/bin egcl-aarch64-linux --no-userinit >result
+          grep -Fx '(42 "ARM64" T)' result
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-linux-aarch64
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

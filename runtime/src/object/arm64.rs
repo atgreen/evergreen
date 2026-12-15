@@ -8,24 +8,53 @@
 use super::{Destination, LoadError, Metadata, Phase, Reader, Resume, Verified};
 use crate::{
     abi::*,
-    verify::{self, Frame, Target},
+    verify::{self, Frame, Location, Map, Site, Target},
 };
+use std::collections::HashSet;
 
 /// STP X29,X30,[SP,#-16]!; MOV X29,SP.
 const LINK: [u32; 2] = [0xa9bf7bfd, 0x910003fd];
 /// SUB SP,SP,X16,UXTX #4 after MOVZ X16,#(SIZE/16).
 const RESERVE: u32 = 0xcb3073ff;
-/// B.NE with a zero immediate, the arity branch.
-const BRANCH_NE: u32 = 0x54000001;
+/// SUB SP,X29,X16,UXTX #4 after MOVZ X16,#(SIZE/16).
+const RESTORE: u32 = 0xcb3073bf;
+/// LDUR X9,[X7,#(ENTRY-CALLABLE)]; BLR X9. The mapped return follows.
+const CALL: [u32; 2] = [
+    0xf8400000 | (((ENTRY_OFFSET - CALLABLE_TAG) & 0x1ff) << 12) | (7 << 5) | 9,
+    0xd63f0120,
+];
+/// The normal epilogue, which a forwarding call reaches with the
+/// callee's results and count untouched.
+const RETURN: [u32; 4] = [0xd2800008, 0x910003bf, 0xa8c17bfd, 0xd65f03c0];
+/// MOV X0,X28; MOV X1,X29 before ADR X2,return; BLR X16.
+const POLL_ARGS: [u32; 2] = [0xaa1c03e0, 0xaa1d03e1];
+const BLR_X16: u32 = 0xd63f0200;
+/// capture(exec, a, b, n, c): MOV X4,X2; MOV X3,X6; MOV X2,X1; MOV X1,X0;
+/// MOV X0,X28; then the helper call through X16.
+const CAPTURE: [u32; 7] = [
+    0xaa0203e4,
+    0xaa0603e3,
+    0xaa0103e2,
+    0xaa0003e1,
+    0xaa1c03e0,
+    ldr(16, 28, EXEC_CAPTURE),
+    BLR_X16,
+];
 
-fn word(text: &[u8], pc: usize) -> Option<u32> {
-    let bytes = text.get(pc..pc.checked_add(4)?)?;
-    Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+/// LDR Xt,[Xn,#offset] with a scaled unsigned offset.
+const fn ldr(rt: u32, rn: u32, offset: u32) -> u32 {
+    0xf9400000 | ((offset / 8) << 10) | (rn << 5) | rt
 }
 
 /// MOVZ Xd,#imm16 with no shift.
-fn movz(rd: u32, imm: u32) -> u32 {
+const fn movz(rd: u32, imm: u32) -> u32 {
     0xd2800000 | (imm << 5) | rd
+}
+
+fn words(text: &[u8]) -> Vec<u32> {
+    text.chunks_exact(4)
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .collect()
 }
 
 /// B, B.cond, CBZ or CBNZ whose PC-relative field is zero.
@@ -33,6 +62,159 @@ pub(crate) fn relative_branch(insn: u32) -> bool {
     insn == 0x14000000
         || (insn & 0xff00_0010 == 0x5400_0000 && insn & 0x0f < 14 && insn & 0x00ff_ffe0 == 0)
         || (insn & 0xfe00_0000 == 0xb400_0000 && insn & 0x00ff_ffe0 == 0 && insn & 31 != 31)
+}
+
+/// ADR Xd with a zero immediate.
+fn adr(insn: u32, rd: u32) -> bool {
+    insn == 0x10000000 | rd
+}
+
+/// ADRP Xr with a zero immediate, then LDR Xr,[Xr,#0].
+fn root_load(code: &[u32], at: usize, reg: u32) -> bool {
+    code.get(at) == Some(&(0x90000000 | reg))
+        && code.get(at + 1) == Some(&(0xf9400000 | (reg << 5) | reg))
+}
+
+/// A store of X0 to a home: STUR X0,[X29,#-8(H+1)], or MOVN X17 with
+/// the negated offset and STR X0,[X29,X17]. Returns its length in words.
+fn home_store(code: &[u32], homes: u32) -> Option<usize> {
+    home_access(code, homes, false, 0).map(|(_, n)| n)
+}
+
+/// The home index and length of a load or store of REG on FP.
+fn home_access(code: &[u32], homes: u32, load: bool, reg: u32) -> Option<(u32, usize)> {
+    let first = *code.first()?;
+    let (disp, len) = if first & 0xffe0_0c00 == if load { 0xf840_0000 } else { 0xf800_0000 }
+        && (first >> 5) & 31 == 29
+        && first & 31 == reg
+    {
+        (((first << 11) as i32) >> 23, 1)
+    } else if first & 0xff80_001f == 0x9280_0011 && first & 0x0060_0000 == 0 {
+        let op = if load { 0xf871_6ba0 } else { 0xf831_6ba0 };
+        if *code.get(1)? != op | reg {
+            return None;
+        }
+        (-(((first >> 5) & 0xffff) as i32) - 1, 2)
+    } else {
+        return None;
+    };
+    if disp >= 0 || disp % WORD as i32 != 0 {
+        return None;
+    }
+    let home = (disp.unsigned_abs() / WORD).checked_sub(1)?;
+    (home < homes).then_some((home, len))
+}
+
+/// The value a MOVZ or MOVN followed by MOVKs leaves in REG, and the
+/// number of words.
+fn constant(code: &[u32], reg: u32) -> Option<(u64, usize)> {
+    let first = *code.first()?;
+    if first & 31 != reg {
+        return None;
+    }
+    let hw = (first >> 21) & 3;
+    let imm = u64::from((first >> 5) & 0xffff) << (16 * hw);
+    let mut value = match first & 0xff80_0000 {
+        0xd280_0000 => imm,
+        0x9280_0000 => !imm,
+        _ => return None,
+    };
+    let mut n = 1;
+    while let Some(&k) = code.get(n)
+        && k & 0xff80_001f == 0xf280_0000 | reg
+    {
+        let shift = 16 * ((k >> 21) & 3);
+        value = (value & !(0xffff << shift)) | (u64::from((k >> 5) & 0xffff) << shift);
+        n += 1;
+    }
+    Some((value, n))
+}
+
+/// CMP X6 with an immediate or with a constant in X16. Returns the
+/// value and the number of words.
+fn count_compare(code: &[u32]) -> Option<(u64, usize)> {
+    let first = *code.first()?;
+    if first & 0xffc0_03ff == 0xf100_00df {
+        return Some((u64::from((first >> 10) & 0xfff), 1));
+    }
+    let (value, n) = constant(code, 16)?;
+    (code.get(n) == Some(&0xeb1000df)).then_some((value, n + 1))
+}
+
+/// Follow the local relocations in the symbol fallback. X7 holds the
+/// designator and X9 its low tag. A successful lookup rejoins the
+/// original call with X6 and X0-X5 intact.
+fn symbol_dispatch(
+    code: &[u32],
+    patches: &[(u32, Destination)],
+    start: u32,
+    call: u32,
+    size: u32,
+) -> Option<()> {
+    let mut pc = start as usize / 4;
+    let local = |at: usize| -> Option<u32> {
+        let i = patches
+            .binary_search_by_key(&(at as u32 * 4), |(p, _)| *p)
+            .ok()?;
+        match patches[i].1 {
+            Destination::Local(target) => Some(target),
+            _ => None,
+        }
+    };
+    fn expect(code: &[u32], pc: &mut usize, seq: &[u32]) -> Option<()> {
+        (code.get(*pc..*pc + seq.len())? == seq).then(|| *pc += seq.len())
+    }
+    expect(code, &mut pc, &[ldr(16, 28, EXEC_NIL), 0xeb1000ff])?; // CMP X7,X16
+    let undefined = local(pc).filter(|_| code[pc] == 0x54000000)?;
+    pc += 1;
+    expect(
+        code,
+        &mut pc,
+        &[0xf1000000 | (HEAP_TAG << 10) | (9 << 5) | 31],
+    )?;
+    let invalid = local(pc).filter(|_| code[pc] == 0x54000001)?;
+    pc += 1;
+    expect(
+        code,
+        &mut pc,
+        &[0xb8400000 | (((-(HEAP_TAG as i32)) as u32 & 0x1ff) << 12) | (7 << 5) | 9],
+    )?;
+    expect(
+        code,
+        &mut pc,
+        &[0x7100001f | (SYMBOL_LAYOUT << 10) | (9 << 5)],
+    )?;
+    if local(pc).filter(|_| code[pc] == 0x54000001)? != invalid {
+        return None;
+    }
+    pc += 1;
+    expect(
+        code,
+        &mut pc,
+        &[0xf8400000 | (((SYMBOL_LINK_OFFSET - HEAP_TAG) & 0x1ff) << 12) | (7 << 5) | 7],
+    )?;
+    if local(pc).filter(|_| code[pc] == 0xb4000007)? != undefined {
+        return None;
+    }
+    pc += 1;
+    expect(code, &mut pc, &[ldr(7, 7, 0)])?;
+    if local(pc).filter(|_| code[pc] == 0xb4000007)? != undefined {
+        return None;
+    }
+    pc += 1;
+    if local(pc).filter(|_| code[pc] == 0x14000000)? != call {
+        return None;
+    }
+    let restore = [movz(16, size / 16), RESTORE];
+    for target in [undefined, invalid] {
+        let cold = code.get(target as usize / 4..)?.strip_prefix(&restore)?;
+        if target == undefined {
+            cold.strip_prefix(&[ldr(0, 28, EXEC_UNDEFINED_FUNCTION)])?;
+        } else {
+            cold.strip_prefix(&[0x14000000])?;
+        }
+    }
+    (undefined != invalid).then_some(())
 }
 
 pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
@@ -50,16 +232,16 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let size = r.word()?;
     let layout = r.word()?;
     let homes = layout & 0xffff;
-    // Optional and rest entries arrive with their templates.
-    if layout & 0x8000_0000 != 0 {
-        return Err(LoadError::Format);
-    }
-    let incoming_words = (layout >> 16) & 0x7fff;
-    let storage = homes * WORD;
+    let ranged = layout & 0x8000_0000 != 0;
+    let width = (layout >> 16) & 0x7fff;
+    let incoming_words = if ranged { 0 } else { width };
+    let rest_start = if ranged { width.checked_sub(1) } else { None };
+    let storage = (homes + u32::from(ranged)) * WORD;
     let len = r.word()?;
     let fixes = r.word()?;
     let calls = r.word()?;
     let states = r.word()?;
+    // Compact records and dense return masks are x86-64 only.
     if definition == 0
         || revision == 0
         || homes > HOME_LIMIT
@@ -67,44 +249,77 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         || (incoming_words != 0 && incoming_words + 6 > homes)
         || states == 0
         || size != storage.next_multiple_of(ALIGNMENT)
+        || size / 16 > 0xffff
         || !len.is_multiple_of(4)
-        // Call and poll maps arrive with the first call template.
-        || calls != 0
+        || fixes >> 31 != 0
+        || calls >> 31 != 0
     {
         return Err(LoadError::Format);
     }
-    let required = 12 * u64::from(fixes) + 12 * u64::from(states) + u64::from(len);
+    let required =
+        12 * u64::from(fixes) + 4 * u64::from(calls) + 12 * u64::from(states) + u64::from(len);
     if required != r.0.len() as u64 {
         return Err(LoadError::Bounds);
     }
     let text = &bytes[bytes.len() - len as usize..];
+    let code = words(text);
     // The walker relies on the exact link sequence and frame size. Both
     // precede the full count check and any access to incoming words.
-    if word(text, 0) != Some(LINK[0])
-        || word(text, 4) != Some(LINK[1])
-        || word(text, 8) != Some(movz(16, size / 16))
-        || word(text, 12) != Some(RESERVE)
-    {
+    if code.get(..4) != Some(&[LINK[0], LINK[1], movz(16, size / 16), RESERVE]) {
         return Err(LoadError::Format);
     }
-    let insn = word(text, 16).ok_or(LoadError::Format)?;
-    let (arity, branch) = if insn & 0xffc0_03ff == 0xf100_00df {
-        // CMP X6,#arity
-        ((insn >> 10) & 0xfff, 20)
-    } else if insn & 0xffe0_001f == 0xd280_0010 && word(text, 20) == Some(0xeb1000df) {
-        // MOVZ X16,#arity; CMP X6,X16
-        ((insn >> 5) & 0xffff, 24)
+    let (arity, arity_branches) = if ranged {
+        // CMP X6,MIN and B.LO; CMP X6,MAX and B.HI; then STR X6,[SP]
+        // spills the raw count at the frame bottom.
+        let (min, a) = count_compare(&code[4..]).ok_or(LoadError::Format)?;
+        let (max, b) = count_compare(&code[5 + a..]).ok_or(LoadError::Format)?;
+        let low = 4 + a;
+        let high = 5 + a + b;
+        if code.get(low) != Some(&0x54000003)
+            || code.get(high) != Some(&0x54000008)
+            || code.get(high + 1) != Some(&0xf90003e6)
+        {
+            return Err(LoadError::Format);
+        }
+        let (min, max) = (
+            u32::try_from(min).map_err(|_| LoadError::Format)?,
+            u32::try_from(max).map_err(|_| LoadError::Format)?,
+        );
+        if let Some(start) = rest_start {
+            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
+                return Err(LoadError::Format);
+            }
+        } else if min >= max || max >= homes {
+            return Err(LoadError::Format);
+        }
+        (min..=max, vec![low, high])
     } else {
-        return Err(LoadError::Format);
+        let (arity, n) = count_compare(&code[4..]).ok_or(LoadError::Format)?;
+        let arity = u32::try_from(arity).map_err(|_| LoadError::Format)?;
+        // Beyond the stack argument limit one word holds the packed vector.
+        let expected = if arity > STACK_ARGUMENT_LIMIT {
+            1
+        } else {
+            arity.saturating_sub(6)
+        };
+        if code.get(4 + n) != Some(&0x54000001) || arity > homes || expected != incoming_words {
+            return Err(LoadError::Format);
+        }
+        (arity..=arity, vec![4 + n])
     };
-    if word(text, branch) != Some(BRANCH_NE)
-        || arity > homes
-        || arity > STACK_ARGUMENT_LIMIT
-        || arity.saturating_sub(6) != incoming_words
-    {
-        return Err(LoadError::Format);
-    }
+    let restore = [movz(16, size / 16), RESTORE];
+    // After a call the status test may follow a stack restore.
+    let result_start = |at: usize| -> Option<usize> {
+        let cleanup = if code.get(at..at + 2) == Some(&restore) {
+            2
+        } else {
+            0
+        };
+        (code.get(at + cleanup) == Some(&0xb5000008)).then_some(at + cleanup + 1)
+    };
     let mut patches = Vec::new();
+    let mut sites = Vec::new();
+    let mut symbol_calls = Vec::new();
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -114,53 +329,193 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             return Err(LoadError::Fixup);
         }
         end = pos + 4;
-        let insn = word(text, pos as usize).ok_or(LoadError::Fixup)?;
+        let at = pos as usize / 4;
+        let insn = code[at];
+        let local = value < len && value.is_multiple_of(4);
         let destination = match kind {
-            0 if value < len && value.is_multiple_of(4) && relative_branch(insn) => {
+            0 if local && relative_branch(insn) => Destination::Local(value),
+            // Roots load into X0 and go straight to a home.
+            2 | 9 | 10 | FUNCTION_SLOT
+                if root_load(&code, at, 0) && home_store(&code[at + 2..], homes).is_some() =>
+            {
+                match kind {
+                    2 => Destination::Symbol(value),
+                    9 => Destination::String(value),
+                    10 => Destination::Literal(value),
+                    _ => Destination::Slot(value),
+                }
+            }
+            // A named call loads the callable from its slot into X7 and
+            // calls the entry it holds.
+            1 if root_load(&code, at, 7)
+                && code.get(at + 2..at + 4) == Some(&CALL)
+                && result_start(at + 4).is_some() =>
+            {
+                sites.push((pos + 16, Site::Return));
+                Destination::Slot(value)
+            }
+            // A computed call tests the callable it loaded into X7. A miss
+            // resolves a symbol designator in the fallback stub.
+            INVOKE_GUARD
+                if local
+                    && insn == 0x54000001
+                    && at >= 4
+                    && (home_access(&code[at - 3..at - 2], homes, true, 7).is_some()
+                        || home_access(&code[at - 4..at - 2], homes, true, 7)
+                            .is_some_and(|(_, n)| n == 2))
+                    && code[at - 2..at]
+                        == [0x92400ce9, 0xf100001f | (CALLABLE_TAG << 10) | (9 << 5)]
+                    && code.get(at + 1..at + 3) == Some(&CALL)
+                    && result_start(at + 3).is_some() =>
+            {
+                sites.push((pos + 12, Site::Return));
+                symbol_calls.push((value, pos + 4));
+                Destination::Local(value)
+            }
+            // poll(exec, fp, pc) receives the exact mapped return address.
+            3 if adr(insn, 2)
+                && value == pos + 8
+                && at >= 4
+                && code[at - 2..at] == POLL_ARGS
+                && code[at - 4] == ldr(16, 28, EXEC_POLL)
+                && code[at - 3] & 0xff00_001f == 0xb400_0010
+                && code.get(at + 1) == Some(&BLR_X16)
+                && code.get(at + 2) == Some(&0xb5000000) =>
+            {
+                sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
             _ => return Err(LoadError::Fixup),
         };
         patches.push((pos, destination));
     }
-    if !patches.iter().any(|&(pos, _)| pos as usize == branch) {
-        return Err(LoadError::Fixup);
+    // Every arity branch is local.
+    for at in arity_branches {
+        if !patches.iter().any(|&(p, _)| p as usize == 4 * at) {
+            return Err(LoadError::Fixup);
+        }
+    }
+    // The poll's CBZ and status CBNZ are ordinary local branches.
+    for &(pc, site) in &sites {
+        let at = pc as usize / 4;
+        let needed = match site {
+            Site::Poll => [at - 5, at],
+            Site::Return => {
+                let s = result_start(at).ok_or(LoadError::Fixup)?;
+                [s - 1, s - 1]
+            }
+        };
+        for n in needed {
+            if !matches!(
+                patches.binary_search_by_key(&(4 * n as u32), |(p, _)| *p),
+                Ok(i) if matches!(patches[i].1, Destination::Local(_))
+            ) {
+                return Err(LoadError::Fixup);
+            }
+        }
+    }
+    for (start, call) in symbol_calls {
+        symbol_dispatch(&code, &patches, start, call, size).ok_or(LoadError::Fixup)?;
     }
     let frame = Frame {
         tagged_end: homes * WORD,
-        scalar_end: storage,
-        control_end: storage,
+        scalar_end: if ranged { size } else { storage },
+        control_end: if ranged { size } else { storage },
         size,
         outgoing_bytes: 0,
         incoming_words,
     };
-    verify::maps(Target::LinuxArm64, frame, len, &[], &[]).map_err(LoadError::Abi)?;
+    // Every home is tagged at every safepoint.
+    let live: Vec<_> = (1..=homes)
+        .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
+        .collect();
+    let mut returns = Vec::new();
+    let mut polls = Vec::new();
+    let mut maps = Vec::new();
+    for _ in 0..calls {
+        let word = r.word()?;
+        let pc = word & 0x7fff_ffff;
+        let site = if word == pc {
+            returns.push(pc);
+            Site::Return
+        } else {
+            polls.push(pc);
+            Site::Poll
+        };
+        maps.push(Map {
+            pc,
+            site,
+            live: &live,
+        });
+    }
+    sites.sort_by_key(|&(pc, _)| pc);
+    verify::maps(Target::LinuxArm64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
+    // A forwarding call falls from its status test into the normal
+    // epilogue with the callee's results. It has no after-call point.
+    let mut pending = returns.iter().filter(|&&pc| {
+        result_start(pc as usize / 4)
+            .is_none_or(|start| code.get(start..start + RETURN.len()) != Some(&RETURN))
+    });
     let mut resumes = Vec::new();
+    let mut keys = HashSet::new();
     let mut prev: Option<(u32, u32)> = None;
     for _ in 0..states {
         let operation = r.word()?;
         let kind = r.word()?;
         let pc = r.word()?;
-        if kind != 0
-            || pc >= len
+        let phase = match kind {
+            0 => Phase::Before,
+            1 => Phase::AfterCall,
+            2 => Phase::AfterPoll,
+            _ => return Err(LoadError::Resume),
+        };
+        if pc >= len
             || !pc.is_multiple_of(4)
-            || prev.is_some_and(|(op, p)| pc < p || op == operation)
+            || prev.is_some_and(|(_, p)| pc < p)
+            || !keys.insert((operation, phase))
         {
             return Err(LoadError::Resume);
         }
+        if phase == Phase::AfterPoll {
+            // The landing follows the status test of a mapped poll in
+            // the same operation.
+            let ret = pc.checked_sub(4).ok_or(LoadError::Resume)?;
+            if prev.is_none_or(|(op, start)| op != operation || start >= ret)
+                || polls.binary_search(&ret).is_err()
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        let mut packet = false;
+        if phase == Phase::AfterCall {
+            // After the status branch the primary result store or the
+            // packet capture completes before the landing.
+            let call = *pending.next().ok_or(LoadError::Resume)?;
+            let start = result_start(call as usize / 4).ok_or(LoadError::Resume)?;
+            let result = code.get(start..pc as usize / 4).ok_or(LoadError::Resume)?;
+            packet = result == CAPTURE;
+            if prev.is_none_or(|(op, p)| op != operation || p >= call)
+                || !(packet || home_store(result, homes) == Some(result.len()))
+            {
+                return Err(LoadError::Resume);
+            }
+        }
         resumes.push(Resume {
             operation,
-            phase: Phase::Before,
-            pc,
             primary_register: None,
-            packet: false,
-            #[cfg(target_arch = "aarch64")]
-            slot: None,
-            direct_call: None,
+            phase,
+            pc,
+            packet,
             direct_bind: false,
             live_results: false,
+            direct_call: None,
+            #[cfg(target_arch = "aarch64")]
+            slot: None,
         });
         prev = Some((operation, pc));
+    }
+    if pending.next().is_some() {
+        return Err(LoadError::Resume);
     }
     Ok(Verified {
         target: Target::LinuxArm64,
@@ -170,12 +525,12 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             checkpoints: Vec::new(),
             definition,
             revision,
-            arity: arity..=arity,
-            rest_start: None,
+            arity,
+            rest_start,
             frame,
-            returns: Vec::new(),
+            returns,
             return_masks: vec![],
-            polls: Vec::new(),
+            polls,
             resumes,
         },
         text,
@@ -225,7 +580,7 @@ mod tests {
             movz(16, 2),
             RESERVE,
             0xf10000df, // CMP X6,#0
-            BRANCH_NE,  // to the arity tail
+            0x54000001, // B.NE to the arity tail
             movz(6, 1),
             0xd65f03c0, // RET
         ]
@@ -255,8 +610,26 @@ mod tests {
             bad[at] = insn;
             assert!(verify(&object(&bad, &[[20, 0, 28]], &[[1, 0, 24]])).is_err());
         }
-        // Only Before states, at aligned and ordered PCs.
-        assert!(verify(&object(&text, &[[20, 0, 28]], &[[1, 1, 24]])).is_err());
+        // Only known phases, at aligned and ordered PCs.
+        assert!(verify(&object(&text, &[[20, 0, 28]], &[[1, 5, 24]])).is_err());
         assert!(verify(&object(&text, &[[20, 0, 28]], &[[1, 0, 26]])).is_err());
+    }
+
+    #[test]
+    fn decodes_constants_and_home_accesses() {
+        assert_eq!(constant(&[movz(16, 5)], 16), Some((5, 1)));
+        // MOVN X16,#0 then MOVK X16,#1: all ones but the low halfword.
+        assert_eq!(
+            constant(&[0x92800010, 0xf2800030], 16),
+            Some((0xffff_ffff_ffff_0001, 2))
+        );
+        // STUR X0,[X29,#-8] is home 0; MOVN X17,#263 and STR X0,[X29,X17]
+        // reach home 32.
+        assert_eq!(home_store(&[0xf81f83a0], 3), Some(1));
+        assert_eq!(
+            home_access(&[0x928020f1, 0xf8316ba0], 40, false, 0),
+            Some((32, 2))
+        );
+        assert_eq!(home_store(&[0xf81f83a0], 0), None);
     }
 }

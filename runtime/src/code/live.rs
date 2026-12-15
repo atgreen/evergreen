@@ -96,7 +96,8 @@ impl Live<'_> {
                 _ => return Err(LoadError::Fixup),
             };
             let p = pos as usize;
-            relative_field(start + p, target, &mut text[p..p + 4])?;
+            let end = (p + 8).min(text.len());
+            relative_field(start + p, target, &mut text[p..end])?;
         }
         // SAFETY: this is the page-aligned unused suffix of the pinned
         // window. No other primary-window installation can run in enter.

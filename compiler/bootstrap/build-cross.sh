@@ -3,52 +3,65 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 # Cross-build a complete egcl for another Linux architecture on x86-64.
-#   compiler/bootstrap/build-cross.sh s390x
+#   compiler/bootstrap/build-cross.sh s390x|aarch64
 # The target runtime is cross-compiled. Its cold image, core and bundled
 # ASDF REPL are built by running that runtime under QEMU user emulation,
 # with this host's SBCL as the compiler host. The result is
 #   target/TRIPLE/release/egcl and build/TARGET/compiler.cold[.core].
 #
-# Requirements for s390x: SBCL, rustup target s390x-unknown-linux-gnu,
-# qemu-user-static with binfmt for s390x, and a cross toolchain:
-#   Fedora: gcc-s390x-linux-gnu and sysroot-s390x-fc44-glibc. libgcc_s
-#     is fetched with dnf download unless EGCL_S390X_LIBGCC names it.
-#   Debian/Ubuntu: gcc-s390x-linux-gnu and libgcc-s1-s390x-cross.
+# Requirements: SBCL, the rustup target TARGET-unknown-linux-gnu,
+# qemu-user-static with binfmt for TARGET, and a cross toolchain:
+#   Fedora: gcc-TARGET-linux-gnu and sysroot-TARGET-fc44-glibc. libgcc_s
+#     is fetched with dnf download unless EGCL_<TARGET>_LIBGCC names it.
+#   Debian/Ubuntu: gcc-TARGET-linux-gnu and libgcc-s1-TARGET-cross
+#     (libgcc-s1-arm64-cross for aarch64).
+# EGCL_<TARGET>_SYSROOT overrides the Fedora sysroot, for example
+# EGCL_S390X_SYSROOT or EGCL_AARCH64_SYSROOT.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 target=${1:-}
 case "$target" in
     s390x)
-        triple=s390x-unknown-linux-gnu
-        sysroot=${EGCL_S390X_SYSROOT:-/usr/s390x-redhat-linux/sys-root/fc44}
-        linker=s390x-linux-gnu-gcc
         loader=ld64.so.1
         template=(template-s390x)
         resident=(select select-s390x regalloc live assign assigned-s390x osr osr-s390x)
         ;;
-    *) echo "usage: $0 s390x" >&2; exit 2 ;;
+    aarch64)
+        loader=ld-linux-aarch64.so.1
+        template=(template-arm64)
+        # AArch64 has T1 only, so the image carries no optimizing tier.
+        resident=(select regalloc live assign)
+        ;;
+    *) echo "usage: $0 s390x|aarch64" >&2; exit 2 ;;
 esac
+triple=$target-unknown-linux-gnu
+linker=$target-linux-gnu-gcc
+env_name=${target^^}
+sysroot_var=EGCL_${env_name}_SYSROOT
+libgcc_var=EGCL_${env_name}_LIBGCC
+sysroot=${!sysroot_var:-/usr/$target-redhat-linux/sys-root/fc44}
 [[ $(uname -m) == x86_64 ]] || { echo "Cross builds run on x86-64 Linux." >&2; exit 2; }
 command -v "$linker" >/dev/null || { echo "Missing $linker." >&2; exit 2; }
 upper=${triple^^}
 upper=${upper//-/_}
 cross=$root/build/cross/$target
-if [[ -z ${EGCL_S390X_SYSROOT:-} && -e /usr/s390x-linux-gnu/lib/$loader ]]; then
-    # Debian and Ubuntu: gcc-s390x-linux-gnu and libgcc-s1-s390x-cross
-    # install a multiarch root that QEMU can use directly.
-    qroot=/usr/s390x-linux-gnu
+if [[ -z ${!sysroot_var:-} && -e /usr/$target-linux-gnu/lib/$loader ]]; then
+    # Debian and Ubuntu: the cross gcc and libgcc packages install a
+    # multiarch root that QEMU can use directly.
+    qroot=/usr/$target-linux-gnu
     rustflags=
 else
     # Fedora: the sysroot keeps libraries under usr/, and libgcc_s comes
     # separately. Assemble a QEMU root from both.
     [[ -e $sysroot/usr/lib/$loader ]] || { echo "Missing $target sysroot at $sysroot." >&2; exit 2; }
-    libgcc=${EGCL_S390X_LIBGCC:-$cross/libgcc}
+    libgcc=${!libgcc_var:-$cross/libgcc}
     if [[ ! -e $libgcc/libgcc_s.so.1 ]]; then
         mkdir -p "$cross/rpm" "$libgcc"
         (cd "$cross/rpm" && dnf download -q --forcearch="$target" libgcc)
         (cd "$cross/rpm" && rpm2cpio ./libgcc-*."$target".rpm | cpio -idm --quiet)
-        cp -a "$cross"/rpm/usr/lib64/libgcc_s* "$libgcc/"
+        # s390x ships it in usr/lib64, aarch64 in lib64.
+        find "$cross/rpm" -name 'libgcc_s*' -exec cp -a -t "$libgcc" {} +
         ln -sf libgcc_s.so.1 "$libgcc/libgcc_s.so"
     fi
     qroot=$cross/root

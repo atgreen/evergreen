@@ -193,9 +193,10 @@
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
          (cltl2 (find-package "EGCL-CLTL2")))
     (setf (world-features world)
-          (if (eq egcl.abi::*target-architecture* :s390x)
-              '(:egcl :common-lisp :unix :linux :s390x :64-bit :big-endian)
-              '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian))
+          (case egcl.abi::*target-architecture*
+            (:s390x '(:egcl :common-lisp :unix :linux :s390x :64-bit :big-endian))
+            (:aarch64 '(:egcl :common-lisp :unix :linux :arm64 :64-bit :little-endian))
+            (t '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian)))
           (world-cl-package world) cl
           (world-keyword-package world) keywords
           (gethash "CL" (world-packages world)) cl
