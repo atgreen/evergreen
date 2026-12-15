@@ -2955,3 +2955,40 @@ On lower_cost.py's clean Babel request, total calls fell from 3,522,818
 to 962,967. Lowering went from 2,784,795 to 942,555 and expansion from
 680,073 to 15,816. These counts exclude startup. This probe measures
 lookup frequency only and was absent from the timing comparisons.
+
+### Control operator membership
+
+LOWER-SEED used to search ten names on each control form test. Reuse
+the target symbols in the session's lowering groups. The previous
+entry's count probe on the isolated change dropped from 962,967 to
+38,907 STANDARD-NAME calls on a clean request, including 942,555 to
+18,035 in lowering.
+
+Both comparisons below use Linux x86-64, SBCL 2.6.10-1.fc44 and the
+paired resampling procedure from the binary comparison. The first
+isolates control membership on 9661a5ed0, before the independent
+GENSYM bignum fix. The second compares 827785b75 with both resident
+name resolution and control membership on that same bignum baseline.
+Use compiler_cost.py for 21 triples and babel_compare.py for the
+indicated number of triples, pinned to CPU 4 and CPU 3 respectively
+for the two experiments.
+
+| Experiment and request | Before ms | After ms | SBCL ms | Ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Control [100 definitions](control-compile.csv) | 24.005 | 22.879 | 17.918 | 0.930 (0.796–0.986) |
+| Control [clean Babel, 11 triples](babel-control.csv) | 3908 | 3684 | 2062 | 0.948 (0.856–1.002) |
+| Control [cached Babel](babel-control.csv) | 266 | 264 | 181 | 1.006 (0.910–1.084) |
+| Combined [100 definitions](combined-compile.csv) | 23.301 | 21.606 | 17.288 | 0.945 (0.923–0.954) |
+| Combined [clean Babel, 15 triples](babel-combined.csv) | 4175 | 3316 | 2125 | 0.801 (0.765–0.809) |
+| Combined [cached Babel](babel-combined.csv) | 261 | 258 | 177 | 0.973 (0.964–0.992) |
+
+The isolated 100-definition compile improved. Both isolated Babel
+intervals include 1. The combined clean improvement is larger than the
+individual results suggest. The runs differ in placement and machine
+load, so the combined result cannot assign a percentage to either
+change. Cached effects were small and inconsistent across experiments.
+
+The ordinary combined builds produced 11,138,518 and 11,142,932 bytes
+across 51 FASLs. For each comparison separately, rerun the sorted
+encoding control described above. All payloads after the 52-byte
+header matched, including 779 metadata graphs and 1,056 native bodies.
