@@ -903,20 +903,26 @@
                            ;; which returns a bignum instead of failing.
                            (undo (gensym)))
                       (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
-                        (let ((b (or (x64-assigned-register rhs) 11)))
-                          (moves (list (list '(:reg 0) lhs) (list (list :reg b) rhs)))
+                        (let* ((b (or (x64-assigned-register rhs) 11))
+                               ;; Reuse a dying LHS only when its register is the
+                               ;; assigned result. Undo needs an untouched RHS.
+                               (a (or (and (equal lhs (assigned-leaf-output leaf))
+                                           (not (eql (x64-assigned-register lhs) b))
+                                           (x64-assigned-register lhs))
+                                      0)))
+                          (moves (list (list (list :reg a) lhs) (list (list :reg b) rhs)))
                           ;; Keep RHS in its register until the helper needs RDX.
-                          (loop for r in (list 0 b) for bit from 0
+                          (loop for r in (list a b) for bit from 0
                                 unless (logbitp bit (assigned-leaf-fixnum-mask leaf)) do
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
-                          (x64-rr c (if (eq kind :add) #x01 #x29) 0 b)
+                          (x64-rr c (if (eq kind :add) #x01 #x29) a b)
                           (egcl.abi::octets c #x0f #x80)
                           (egcl.abi::reference c 0 (or undo overflow))
                           (egcl.abi::mark-label c done)
-                          (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
-                          (push (list miss done id kind transfer b undo failure) numeric-stubs))))))
+                          (moves (list (list (assigned-leaf-output leaf) (list :reg a))))
+                          (push (list miss done id kind transfer a b undo failure) numeric-stubs))))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -1024,14 +1030,15 @@
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))
                     (emit-guard-exit stub cfg c load store inline-encoder exits return-roots))
-                  (loop for (miss done site kind transfer b undo failure) in numeric-stubs
+                  (loop for (miss done site kind transfer a b undo failure) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. RHS is
                     ;; untouched, so the tag-miss path sees both originals.
                     (egcl.abi::mark-label c undo)
-                    (x64-rr c (if (eq kind :add) #x29 #x01) 0 b)
+                    (x64-rr c (if (eq kind :add) #x29 #x01) a b)
                     (egcl.abi::mark-label c miss)
                     (moves saves)
+                    (unless (zerop a) (x64-rr c #x89 0 a))
                     (unless (= b 2) (x64-rr c #x89 2 b))
                     (x64-rr c #x89 6 0)
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
@@ -1044,6 +1051,7 @@
                     (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
                     (egcl.abi::reference c 0 (or failure transfer))
                     (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
+                    (unless (zerop a) (x64-rr c #x89 a 0))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))

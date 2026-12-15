@@ -4311,14 +4311,21 @@ fn bind_throughput() {
 }
 
 fn check_seven(w: &mut Window, files: &HashMap<String, Vec<u8>>) {
-    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, Register};
     let id = w.install(verify(&files["GENERIC-SEVEN"]).unwrap()).unwrap();
     let code = w.text(id).unwrap();
     let ops = Decoder::new(64, code, DecoderOptions::NONE)
         .into_iter()
         .take_while(|op| op.mnemonic() != Mnemonic::Ret)
-        .map(|op| op.mnemonic())
+        .map(|op| {
+            // The second operation can overwrite its dying left operand.
+            if op.mnemonic() == Mnemonic::Add {
+                assert_ne!(op.op0_register(), Register::RAX);
+            }
+            op.mnemonic()
+        })
         .collect::<Vec<_>>();
+    assert!(ops.contains(&Mnemonic::Add));
     assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Test).count(), 2);
     assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Jo).count(), 2);
     let single = |f: f32| ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize;
