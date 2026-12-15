@@ -595,8 +595,9 @@
                 (setf (gethash id roots) mask))))))
       ;; Core may retain unreachable calls that have no SSA block.
       ;; The object directory still needs an entry for each emitted PC.
-      (when (and (plusp (hash-table-count roots))
-                 (= (hash-table-count roots) (count :call ops :key #'second)))
+      ;; A leaf with no polls or calls needs no roots on its hot path.
+      ;; The empty table still requests dense T1 homes on guard exits.
+      (when (= (hash-table-count roots) (count :call ops :key #'second))
         roots))))
 
 (defun x64-enter-fp-region (c slow)
