@@ -149,6 +149,43 @@ with tempfile.TemporaryDirectory() as directory:
 (list (cl-user::standard-length #(1 2)) (operator-test::custom-length #(1 2)))
 """) == ["T", "(2 12)"]
 
+    # Each new block completes a scalar begun at the end of the last
+    # one. Compare source load and FASL load in separate processes.
+    block = 16384
+    text = bytearray()
+    expected = []
+    for char in "é€🌲":
+        for split in range(1, len(char.encode("utf-8"))):
+            prefix = f'(defun scalar-{len(expected)} () "'.encode()
+            pad = block - len(text) % block - split - len(prefix)
+            text.extend(b";" + b"x" * (pad - 2) + b"\n" + prefix)
+            assert (len(text) + split) % block == 0
+            text.extend(char.encode("utf-8") + b'z")\n')
+            expected.append(f'"{char}z"')
+    source = work / "scalars.lisp"
+    source.write_bytes(text)
+    calls = "".join(f"(scalar-{i})\n" for i in range(len(expected)))
+    assert run('(load "scalars.lisp")\n' + calls) == ["T", *expected]
+    run('(compile-file "scalars.lisp")')
+    source.unlink()
+    assert run('(load "scalars.fasl")\n' + calls) == ["T", *expected]
+
+    # Invalid bytes in a trailing comment still invalidate the entire
+    # source before any of its top-level definitions are installed.
+    bad = work / "invalid.lisp"
+    start = b"(defun early-effect () 1)\n;"
+    invalid = [b"\x80", b"\xc0\xaf", b"\xe0\x80\x80", b"\xed\xa0\x80",
+               b"\xf0\x80\x80\x80", b"\xf4\x90\x80\x80", b"\xf5\x80\x80\x80",
+               b"\xe2!", b"\xc2", b"\xe2\x82", b"\xf0\x9f\x8c"]
+    for suffix in invalid:
+        bad.write_bytes(start.ljust(block - 1, b"x") + suffix)
+        assert run("""
+(handler-case (load "invalid.lisp") (error () :invalid))
+(fboundp 'early-effect)
+(handler-case (compile-file "invalid.lisp") (error () :invalid))
+""") == [":INVALID", "NIL", ":INVALID"], suffix
+        assert not (work / "invalid.fasl").exists()
+
     forward = work / "forward.lisp"
     forward.write_text("(defun read-forward () *forward-value*)")
     run('(compile-file "forward.lisp")')

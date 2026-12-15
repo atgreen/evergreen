@@ -2725,3 +2725,76 @@ these same homes gave 1.0003 (0.9769–1.0104). This is a clean build
 improvement on this workstation. The validation allocation saving
 is a fraction of total request consing, which decreased from 476.89
 to 439.64 MB in the diagnostic builds.
+
+## Reading source in blocks
+
+SBCL's [compiler](https://github.com/sbcl/sbcl/blob/20b0efd7435de7768f3463786617cd56062ebf6c/src/compiler/main.lisp#L875-L936)
+opens a form-tracking character stream and reads one form at a time.
+Its [UTF-8 input routine](https://github.com/sbcl/sbcl/blob/20b0efd7435de7768f3463786617cd56062ebf6c/src/code/external-formats/enc-basic.lisp#L838-L881)
+fills a character buffer and tracks byte widths. Unicode builds on
+supported 64-bit little-endian targets have a SIMD path for ASCII runs.
+The [semicolon reader](https://github.com/sbcl/sbcl/blob/20b0efd7435de7768f3463786617cd56062ebf6c/src/code/reader.lisp#L809-L827)
+scans to a newline without building a line string on ANSI streams.
+
+EGCL reads and validates the complete UTF-8 source before processing
+the first form. This prevents a malformed suffix from leaving earlier
+compile-time effects. The previous path ran READ-BYTE and WRITE-CHAR
+for every ASCII byte. Each WRITE-CHAR made a one-character string and
+linked it onto the output stream. Disk reads were already buffered.
+The new Lisp decoder uses READ-SEQUENCE into a reusable 16 KiB octet
+vector and writes directly into strings, one per block. Only unfinished
+UTF-8 state carries into the next block. The reader still consumes a
+whole string and READ-LINE still copies semicolon comments.
+
+[21 randomized triples](source-comments.csv) used Linux x86-64, CPU 3,
+the release build of b2207e241, the same tree with the source change
+and SBCL 2.6.10-1.fc44 with its default optimization policy.
+
+```sh
+taskset -c 3 python3 bench/fasl/compiler_cost.py --source BEFORE AFTER sbcl
+```
+
+Both 64 KiB inputs consist of 1,024 semicolon comment lines. The mixed
+file has fewer characters for the same byte count. These medians include
+COMPILE-FILE setup, comment skipping, output and the amortized driver
+round trip. They measure the source path without generating function
+bodies. See the COMPILE-FILE procedure above for the paired bootstrap.
+
+| Input | Before ms | After ms | SBCL ms | Paired after/before (95% interval) |
+|---|---:|---:|---:|---:|
+| Empty | 0.549 | 0.514 | 0.024 | 0.967 (0.925–0.985) |
+| ASCII | 34.512 | 3.321 | 0.238 | 0.096 (0.094–0.100) |
+| Mixed UTF-8 | 24.772 | 8.479 | 0.231 | 0.345 (0.330–0.354) |
+
+[Eleven randomized triples on the pinned Babel ports](babel-source-blocks.csv)
+used the same binaries. Each binary in each block gets a fresh temporary
+home followed by one fresh process with the same cache. All 51 files
+retained their sizes and timestamps and every UTF-8 check passed.
+The ASDF request includes loading dependencies. The implementations
+have different ASDF builds and reader features. SBCL emitted style
+warnings about the ported sources, including HANDLE-ERROR. This is
+an application benchmark with the two implementations' normal policies.
+
+```sh
+taskset -c 3 python3 bench/fasl/babel_compare.py BEFORE AFTER
+```
+
+| ASDF request | Before ms | After ms | SBCL ms | Paired after/before (95% interval) |
+|---|---:|---:|---:|---:|
+| Clean | 5,304 | 4,546 | 1,943 | 0.839 (0.823–0.891) |
+| Cached | 263 | 258 | 180 | 0.975 (0.964–0.998) |
+
+All eleven clean requests improved. The cache still goes through ASDF,
+and the source decoder does not decode native FASLs. We cannot attribute
+the small cached difference to source decoding. The separate controlled
+comparison using a sorted encoding list as above matched all payloads
+after excluding compiler IDs. With unmodified ports build_pair.py
+reported a difference in strings.fasl.
+
+The [before](source-before.csv) and [after](source-after.csv)
+disposable probes used the preceding macro validation procedure.
+SOURCE-TEXT took 364 ms and 25 ms of thread CPU respectively over
+51 files. Cons allocation there fell from 101,398,144 to 11,152 bytes.
+These counts exclude string and vector storage. Whole-request
+consing fell from 439.66 to 337.35 MB, and collections outside loading
+fell from 111 to 87. Treat these as single diagnostic observations.
