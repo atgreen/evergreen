@@ -374,3 +374,52 @@ matched all 51 files after compiler fingerprint normalization.
 In a [separate CPU 3 comparison](babel-dense-cpu3.csv) using babel.py,
 cached medians were 291.90 ms for EGCL and 152.62 ms for SBCL. Single
 clean requests including dependencies took 7.57 and 1.54 seconds.
+
+## Address lookup for assigned identity hashes
+
+Compare 27b22657d and the same runtime using the collector's address
+map for the weak identity table. The address mixer selects where to
+look for a stored identity. It does not change the serial that supplies
+the Lisp hash. The two compiler cores contained byte-identical tables
+of 12,803 encoded object and hash pairs. The build fingerprints and
+checksums differ.
+
+[Lookup samples](identity-lookup.csv) use the same
+`identity_lookup_after_promotion` test source linked against each
+release library. Run it with
+`cargo test --release --test heap identity_lookup_after_promotion -- --ignored --nocapture`.
+On Linux x86-64 CPU 3, run 21 pairs in fresh processes, ordering each
+with Python Random(690) sampling before and after without replacement.
+After assigning hashes and checking them again after two collections,
+each run performs 4,194,304 lookups per size. The timer includes
+ConsSpace's public key validation and the sum used to check results.
+Intervals use the loader report's 10,000 paired bootstrap resamples.
+
+| Promoted cons keys | Before ns/lookup | After ns/lookup | Median after/before (95% interval) |
+|---:|---:|---:|---:|
+| 1,024 | 12.08 | 5.67 | 0.4693 (0.4648–0.4739) |
+| 65,536 | 17.19 | 10.01 | 0.5819 (0.5713–0.5843) |
+
+[Seven paired Babel builds](babel-identity-build.csv) followed the
+same CPU and ordering procedure with a fresh home per binary per
+block. Median clean build and load time was 5,939 versus 5,885 ms,
+paired ratio 0.9751 (0.9436–1.0557). A separate
+[21-pair cached run](babel-identity-cached.csv) with
+`loader_pair.py --babel` gave a load ratio of 0.9937
+(0.8746–1.0111) and 0.9944 (0.8757–1.0114) with the UTF-8 check.
+Each cache kept all 51 FASLs unchanged. Neither comparison
+establishes an end-to-end timing change.
+
+Four more pairs alternated order on CPU 3 using the empty-cache
+procedure in `request_samples.py`. Count samples from user cycles
+in `ConsSpace::ensure_hash` during LOAD-SYSTEM, including both
+new assignments and repeat lookups. Its aggregate count fell from
+5,041 to 4,502 (10.7%). All user samples fell from 188,638 to 186,247.
+This measures where cycles were spent, independently of wall time.
+
+| Pair | First | Total before | Total after | Helper before | Helper after |
+|---|---|---:|---:|---:|---:|
+| 1 | Before | 47,902 | 46,222 | 1,321 | 1,064 |
+| 2 | After | 46,756 | 46,606 | 1,266 | 1,122 |
+| 3 | Before | 47,305 | 46,376 | 1,248 | 1,130 |
+| 4 | After | 46,675 | 47,043 | 1,206 | 1,186 |
