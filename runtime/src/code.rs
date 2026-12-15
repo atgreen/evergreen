@@ -54,6 +54,11 @@ core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
     include_str!("entry-s390x.S")
 );
+// build.rs assembles entry-ppc64le.S, which also provides this.
+#[cfg(target_arch = "powerpc64")]
+unsafe extern "C" {
+    fn egcl_sync_text(begin: *mut u8, end: *mut u8);
+}
 
 const WINDOW: usize = 7 << 28;
 const PAGE: usize = 4096;
@@ -64,7 +69,10 @@ const PAGE: usize = 4096;
 /// halfwords from the instruction start, two bytes before the field, in
 /// big-endian order. AArch64 fills the zero immediate of the word at
 /// FIELD: a branch or ADR, or an ADRP whose following LDR or ADD
-/// receives the low twelve bits.
+/// receives the low twelve bits. ppc64le fills the zero field of the
+/// word at FIELD relative to the word itself for B, or for ADDIS and
+/// ADDI relative to the MFLR before them, which reads the address a BCL
+/// 20,31 left. The LD after an ADDIS receives the low sixteen bits.
 fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), LoadError> {
     if cfg!(target_arch = "s390x") {
         let delta = target as i64 - (field as i64 - 2);
@@ -73,6 +81,44 @@ fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), L
         }
         let halfwords = i32::try_from(delta / 2).map_err(|_| LoadError::Fixup)?;
         bytes[..4].copy_from_slice(&halfwords.to_be_bytes());
+    } else if cfg!(target_arch = "powerpc64") {
+        let word =
+            |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let insn = word(bytes, 0);
+        let patched = match insn >> 26 {
+            18 if insn & 0x03ff_ffff == 0 => {
+                let delta = target as i64 - field as i64;
+                if delta % 4 != 0 || !(-(1 << 25)..1 << 25).contains(&delta) {
+                    return Err(LoadError::Fixup);
+                }
+                insn | (delta as u32 & 0x03ff_fffc)
+            }
+            14 | 15 if insn & 0xffff == 0 => {
+                let delta = target as i64 - (field as i64 - 4);
+                if insn >> 26 == 14 {
+                    if !(-(1 << 15)..1 << 15).contains(&delta) {
+                        return Err(LoadError::Fixup);
+                    }
+                    insn | (delta as u32 & 0xffff)
+                } else {
+                    // LD takes a signed DS field, so ADDIS rounds.
+                    let low = (delta as i16) as i64;
+                    let high = (delta - low) >> 16;
+                    let next = word(bytes.get(..8).ok_or(LoadError::Fixup)?, 4);
+                    if low % 4 != 0
+                        || !(-(1 << 15)..1 << 15).contains(&high)
+                        || next >> 26 != 58
+                        || next & 0xffff != 0
+                    {
+                        return Err(LoadError::Fixup);
+                    }
+                    bytes[4..8].copy_from_slice(&(next | (low as u32 & 0xffff)).to_le_bytes());
+                    insn | (high as u32 & 0xffff)
+                }
+            }
+            _ => return Err(LoadError::Fixup),
+        };
+        bytes[..4].copy_from_slice(&patched.to_le_bytes());
     } else if cfg!(target_arch = "aarch64") {
         let word =
             |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
@@ -126,12 +172,13 @@ fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), L
 }
 
 fn protection_granule() -> usize {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(target_arch = "aarch64", target_arch = "powerpc64"))]
     {
         unsafe extern "C" {
             fn getpagesize() -> i32;
         }
         // Linux may use 4, 16 or 64 KiB pages. ADRP always uses 4 KiB.
+        // ppc64le kernels commonly use 64 KiB.
         unsafe { getpagesize() as usize }
     }
     #[cfg(any(target_arch = "x86_64", target_arch = "s390x"))]
@@ -1566,6 +1613,8 @@ impl Window {
             Some(Target::LinuxS390x)
         } else if cfg!(target_arch = "aarch64") {
             Some(Target::LinuxArm64)
+        } else if cfg!(target_arch = "powerpc64") {
+            Some(Target::LinuxPpc64le)
         } else {
             None
         };
@@ -1808,6 +1857,8 @@ impl Window {
             // No entry can be observed until after cache maintenance.
             #[cfg(target_arch = "aarch64")]
             arm64::sync_text(dest, dest.add(text.len()));
+            #[cfg(target_arch = "powerpc64")]
+            egcl_sync_text(dest, dest.add(text.len()));
             dest
         };
         if !packed && let Err(e) = self.protect(page, n, RX) {

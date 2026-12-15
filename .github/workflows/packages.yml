@@ -209,6 +209,58 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  linux-ppc64le:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Install the ppc64le cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl rpm \
+            gcc-powerpc64le-linux-gnu libc6-dev-ppc64el-cross libgcc-s1-ppc64el-cross \
+            qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-ppc64le || true
+          test -e /proc/sys/fs/binfmt_misc/qemu-ppc64le
+          rustup target add powerpc64le-unknown-linux-gnu
+
+      # The cold image, core and ASDF bundle build under QEMU.
+      - name: Cross-build ppc64le egcl and package it
+        run: |
+          cargo fetch --locked
+          make ppc64le packages-ppc64le
+          (cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
+
+      - name: Run the packaged ppc64le egcl under QEMU
+        run: |
+          dpkg-deb --info target/packages/egcl_*_ppc64el.deb
+          rpm -qpi target/packages/egcl-*.ppc64le.rpm
+          mkdir -p target/ppc64le-check
+          dpkg-deb -x target/packages/egcl_*_ppc64el.deb target/ppc64le-check
+          echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
+            env QEMU_LD_PREFIX=/usr/powerpc64le-linux-gnu PATH=/nonexistent \
+              target/ppc64le-check/usr/bin/egcl --no-userinit >result
+          grep -Fx '(42 "PPC64LE" T)' result
+
+      - name: Install the x86-64 target package and run egcl-ppc64le-linux
+        run: |
+          sudo apt-get install -y ./target/packages/egcl-target-ppc64le-linux_*_amd64.deb
+          echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
+            env -u QEMU_LD_PREFIX PATH=/usr/bin:/bin egcl-ppc64le-linux --no-userinit >result
+          grep -Fx '(42 "PPC64LE" T)' result
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-linux-ppc64le
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   android-aarch64:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

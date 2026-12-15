@@ -44,4 +44,52 @@ fn main() {
     }
     .expect("SBCL or EGCL_HOST_LISP is required to generate the bootstrap ABI");
     assert!(status.success(), "invalid ABI schema");
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("powerpc64") {
+        assemble_ppc64le(std::path::Path::new(&out_dir));
+    }
+}
+
+/// Stable Rust has no PowerPC global_asm!, so the target's C compiler
+/// assembles the entry stubs after the generated ABI constants. The
+/// compiler is CC_<triple>, else the Cargo linker, else the GNU cross
+/// compiler. Its own ar packs the object for rustc.
+fn assemble_ppc64le(out: &std::path::Path) {
+    println!("cargo::rerun-if-changed=src/entry-ppc64le.S");
+    let triple = env::var("TARGET").unwrap();
+    let key = triple.replace('-', "_");
+    println!("cargo::rerun-if-env-changed=CC_{key}");
+    let linker = format!("CARGO_TARGET_{}_LINKER", key.to_uppercase());
+    println!("cargo::rerun-if-env-changed={linker}");
+    let cc = env::var(format!("CC_{key}"))
+        .or_else(|_| env::var(&linker))
+        .unwrap_or_else(|_| "powerpc64le-linux-gnu-gcc".into());
+    // .S runs the C preprocessor, which removes the // comments GNU as
+    // rejects on PowerPC.
+    let source = out.join("entry-ppc64le.S");
+    let text = std::fs::read_to_string(out.join("abi.inc")).unwrap()
+        + &std::fs::read_to_string("src/entry-ppc64le.S").unwrap();
+    std::fs::write(&source, text).unwrap();
+    let object = out.join("entry-ppc64le.o");
+    let run = |command: &mut Command| {
+        let status = command.status().unwrap_or_else(|e| panic!("{command:?}: {e}"));
+        assert!(status.success(), "{command:?} failed");
+    };
+    run(Command::new(&cc).arg("-c").arg(&source).arg("-o").arg(&object));
+    // TRIPLE-gcc pairs with TRIPLE-ar. Otherwise ask the compiler.
+    let ar = cc
+        .strip_suffix("gcc")
+        .map(|prefix| format!("{prefix}ar"))
+        .filter(|ar| Command::new(ar).arg("--version").output().is_ok())
+        .unwrap_or_else(|| {
+            let ar = Command::new(&cc).arg("-print-prog-name=ar").output().unwrap();
+            String::from_utf8(ar.stdout).unwrap().trim().to_owned()
+        });
+    let archive = out.join("libegcl_entry.a");
+    let _ = std::fs::remove_file(&archive);
+    run(Command::new(ar)
+        .arg("crs")
+        .arg(&archive)
+        .arg(&object));
+    println!("cargo::rustc-link-search=native={}", out.display());
+    println!("cargo::rustc-link-lib=static=egcl_entry");
 }

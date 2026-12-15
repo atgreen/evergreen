@@ -3,20 +3,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 # Cross-build a complete egcl for another Linux architecture on x86-64.
-#   compiler/bootstrap/build-cross.sh s390x|aarch64|android
+#   compiler/bootstrap/build-cross.sh s390x|aarch64|ppc64le|android
 # The target runtime is cross-compiled. Its cold image, core and bundled
 # ASDF REPL are built by running that runtime under QEMU user emulation,
 # with this host's SBCL as the compiler host. The result is
 #   target/TRIPLE/release/egcl and build/TARGET/compiler.cold[.core].
 #
-# Requirements: SBCL, the rustup target TARGET-unknown-linux-gnu,
+# Requirements: SBCL, the rustup target TARGET-unknown-linux-gnu
+# (powerpc64le-unknown-linux-gnu for ppc64le),
 # qemu-user-static with binfmt for TARGET, and a cross toolchain:
 #   Fedora: gcc-TARGET-linux-gnu and sysroot-TARGET-fc44-glibc. libgcc_s
 #     is fetched with dnf download unless EGCL_<TARGET>_LIBGCC names it.
 #   Debian/Ubuntu: gcc-TARGET-linux-gnu and libgcc-s1-TARGET-cross
-#     (libgcc-s1-arm64-cross for aarch64).
+#     (libgcc-s1-arm64-cross for aarch64; gcc-powerpc64le-linux-gnu and
+#     libgcc-s1-ppc64el-cross for ppc64le).
 # EGCL_<TARGET>_SYSROOT overrides the Fedora sysroot, for example
-# EGCL_S390X_SYSROOT or EGCL_AARCH64_SYSROOT.
+# EGCL_S390X_SYSROOT, EGCL_AARCH64_SYSROOT or EGCL_PPC64LE_SYSROOT.
 #
 # android builds a static bionic AArch64 egcl for API 28 and later, as
 # target/aarch64-linux-android/release/egcl. It needs the rustup target
@@ -39,11 +41,20 @@ case "$target" in
         # AArch64 has T1 only, so the image carries no optimizing tier.
         resident=(select regalloc live assign)
         ;;
-    *) echo "usage: $0 s390x|aarch64|android" >&2; exit 2 ;;
+    ppc64le)
+        loader=ld64.so.2
+        template=(template-ppc64le)
+        # ppc64le has T1 only, so the image carries no optimizing tier.
+        resident=(select regalloc live assign)
+        ;;
+    *) echo "usage: $0 s390x|aarch64|ppc64le|android" >&2; exit 2 ;;
 esac
 arch=$target os=linux
-triple=$target-unknown-linux-gnu
-linker=$target-linux-gnu-gcc
+# Rust and GNU spell ppc64le as powerpc64le; Fedora keeps ppc64le.
+gnu=$target
+[[ $target == ppc64le ]] && gnu=powerpc64le
+triple=$gnu-unknown-linux-gnu
+linker=$gnu-linux-gnu-gcc
 if [[ $target == android ]]; then
     arch=aarch64 os=android
     triple=aarch64-linux-android
@@ -64,21 +75,22 @@ if [[ $target == android ]]; then
     # Static bionic: QEMU needs no library root.
     qroot=
     rustflags="-C target-feature=+crt-static"
-elif [[ -z ${!sysroot_var:-} && -e /usr/$target-linux-gnu/lib/$loader ]]; then
+elif [[ -z ${!sysroot_var:-} && -e /usr/$gnu-linux-gnu/lib/$loader ]]; then
     # Debian and Ubuntu: the cross gcc and libgcc packages install a
     # multiarch root that QEMU can use directly.
-    qroot=/usr/$target-linux-gnu
+    qroot=/usr/$gnu-linux-gnu
     rustflags=
 else
     # Fedora: the sysroot keeps libraries under usr/, and libgcc_s comes
     # separately. Assemble a QEMU root from both.
-    [[ -e $sysroot/usr/lib/$loader ]] || { echo "Missing $target sysroot at $sysroot." >&2; exit 2; }
+    # ppc64le keeps its loader in usr/lib64.
+    [[ -e $sysroot/usr/lib/$loader || -e $sysroot/usr/lib64/$loader ]] || { echo "Missing $target sysroot at $sysroot." >&2; exit 2; }
     libgcc=${!libgcc_var:-$cross/libgcc}
     if [[ ! -e $libgcc/libgcc_s.so.1 ]]; then
         mkdir -p "$cross/rpm" "$libgcc"
         (cd "$cross/rpm" && dnf download -q --forcearch="$target" libgcc)
         (cd "$cross/rpm" && rpm2cpio ./libgcc-*."$target".rpm | cpio -idm --quiet)
-        # s390x ships it in usr/lib64, aarch64 in lib64.
+        # s390x and ppc64le ship it in usr/lib64, aarch64 in lib64.
         find "$cross/rpm" -name 'libgcc_s*' -exec cp -a -t "$libgcc" {} +
         ln -sf libgcc_s.so.1 "$libgcc/libgcc_s.so"
     fi

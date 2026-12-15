@@ -5,8 +5,8 @@
 # Package a cross-built egcl as a .deb and a binary .rpm for the target,
 # and as egcl-target-TARGET-linux for x86-64 hosts, which runs it under
 # QEMU through the egcl-TARGET-linux command.
-#   compiler/bootstrap/build-cross.sh s390x|aarch64|android
-#   packaging/linux/build-cross.sh s390x|aarch64|android
+#   compiler/bootstrap/build-cross.sh s390x|aarch64|ppc64le|android
+#   packaging/linux/build-cross.sh s390x|aarch64|ppc64le|android
 # Android has no .deb or .rpm consumer, so its static executable ships
 # as egcl-aarch64-android-VERSION.tar.gz beside egcl-target-aarch64-android.
 # The packages land in target/packages. The executable is installed as
@@ -17,10 +17,14 @@ target=${1:-}
 case "$target" in
     s390x) deb_arch=s390x loader=ld64.so.1 ;;
     aarch64) deb_arch=arm64 loader=ld-linux-aarch64.so.1 ;;
+    ppc64le) deb_arch=ppc64el loader=ld64.so.2 ;;
     android) ;;
-    *) echo "usage: $0 s390x|aarch64|android" >&2; exit 2 ;;
+    *) echo "usage: $0 s390x|aarch64|ppc64le|android" >&2; exit 2 ;;
 esac
-triple=$target-unknown-linux-gnu
+# Rust and GNU spell ppc64le as powerpc64le; RPM and QEMU keep ppc64le.
+gnu=$target
+[[ $target == ppc64le ]] && gnu=powerpc64le
+triple=$gnu-unknown-linux-gnu
 rpm_arch=$target
 name=$target-linux
 if [[ $target == android ]]; then
@@ -96,8 +100,8 @@ fi
 # both Fedora's and Debian's loader search paths find them.
 if [[ $target == android ]]; then
     libs=
-elif [[ -e /usr/$target-linux-gnu/lib/$loader ]]; then
-    libs=/usr/$target-linux-gnu/lib
+elif [[ -e /usr/$gnu-linux-gnu/lib/$loader ]]; then
+    libs=/usr/$gnu-linux-gnu/lib
 else
     libs=build/cross/$target/root/lib64
 fi

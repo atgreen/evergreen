@@ -109,6 +109,8 @@ impl Live<'_> {
             dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             #[cfg(target_arch = "aarch64")]
             super::arm64::sync_text(dest, dest.add(text.len()));
+            #[cfg(target_arch = "powerpc64")]
+            super::egcl_sync_text(dest, dest.add(text.len()));
             if mprotect(dest.cast(), size, RX) != 0 {
                 mprotect(dest.cast(), size, NONE);
                 return Err(LoadError::Memory);
