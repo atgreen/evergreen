@@ -97,6 +97,15 @@ Like SBCL with `~/.sbclrc`, the REPL loads `/etc/egclrc` and then
 `--sysinit FILE` or `--userinit FILE` to change that. The ASDF-free
 `--repl` session has no `LOAD` yet, so it does not read init files.
 
+Use `--no-init` to skip both init files. The bundled executable also
+accepts repeated `--eval` (or `-e`) options. Batch mode skips startup
+files and evaluates each argument in the same ASDF session. It prints
+the final values of each argument and exits on the first unhandled error.
+
+```sh
+egcl --no-init --eval '(defparameter *x* 40)' --eval '(+ *x* 2)'
+```
+
 ### Load a library with ASDF
 
 Try `(asdf:asdf-version)` in the REPL. It returns `"3.3.7"`. For a local

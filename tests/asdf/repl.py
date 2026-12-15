@@ -21,6 +21,30 @@ with tempfile.TemporaryDirectory() as directory:
     for name in ["egcl-asdf-probe.asd", "package.lisp", "consumer.lisp"]:
         shutil.copyfile(here / name, work / name)
 
+    # Batch forms share the installed ASDF image. Read the next form
+    # only after the prior one has created packages and definitions.
+    def cli(*args, stdin=""):
+        return subprocess.run([binary, *args], cwd=work, env=env, text=True,
+                              input=stdin, capture_output=True, timeout=30)
+
+    batch = cli("--no-init", "--eval", '(defpackage :batch (:use :cl))',
+                "-e", '(defparameter batch::*x* 40) (values (+ batch::*x* 2) (asdf:asdf-version))',
+                stdin='(error "unexpected stdin")')
+    assert batch.returncode == 0 and not batch.stderr, batch
+    assert batch.stdout.splitlines()[-2:] == ["42", '"3.3.7"'], batch
+    registry = ('(asdf:initialize-source-registry (list :source-registry '
+                '(list :directory (uiop:getcwd)) :ignore-inherited-configuration))')
+    quit_result = cli("--no-init", "--eval", registry, "--eval", "(uiop:quit 17)")
+    assert quit_result.returncode == 17 and not quit_result.stderr, quit_result
+    failed = cli("--eval", '(error "stop here")', "--eval", "(uiop:quit 42)")
+    assert failed.returncode == 1 and "stop here" in failed.stderr, failed
+    assert cli("--no-init", "--eval").returncode != 0
+    assert cli("--eval", "(").returncode != 0
+    init = work / "cli-init.lisp"
+    init.write_text('(write-line "startup")')
+    quiet = cli("--userinit", str(init), "--no-init", stdin="(+ 1 2)\n")
+    assert quiet.returncode == 0 and quiet.stdout.splitlines() == ["3"], quiet
+
     # The same movable executable must still dispatch runtime flags.
     standalone = work / "renamed-egcl"
     shutil.copy2(binary, standalone)

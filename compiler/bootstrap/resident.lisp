@@ -215,7 +215,10 @@
         (in-package (setf *package* (world-current (session-world s))
                           results (list *package*)))))
     (setf *** ** ** * * (first results))
-    (dolist (v results) (write-resident-value v 8) (terpri))))
+    results))
+
+(defun print-resident-results (results)
+  (dolist (v results) (write-resident-value v 8) (terpri)))
 
 ;;; The text the REPL prints for an unhandled condition.
 (defun condition-text (c reporter)
@@ -226,19 +229,21 @@
       "Evaluation failed"))
 
 ;;; SBCL's startup options, read from the raw command line. Return
-;;; NOINFORM and the sysinit and userinit files, each :DEFAULT or NIL.
+;;; NOINFORM, the two init files and the ordered batch inputs.
 (defun startup-options ()
   (let ((args (cdr (egcl-ext:raw-command-line-arguments)))
-        (noinform nil) (sysinit :default) (userinit :default))
+        (noinform nil) (sysinit :default) (userinit :default) (inputs nil))
     (loop while args do
       (let ((arg (pop args)))
         (cond ((equal arg "--") (return))
+              ((equal arg "--no-init") (setf sysinit nil userinit nil))
+              ((or (equal arg "--eval") (equal arg "-e")) (push (pop args) inputs))
               ((equal arg "--noinform") (setf noinform t))
               ((equal arg "--no-sysinit") (setf sysinit nil))
               ((equal arg "--no-userinit") (setf userinit nil))
               ((equal arg "--sysinit") (setf sysinit (pop args)))
               ((equal arg "--userinit") (setf userinit (pop args))))))
-    (values noinform sysinit userinit)))
+    (values noinform sysinit userinit (nreverse inputs))))
 
 (defun repl-banner ()
   (format t "Evergreen Common Lisp ~A (~A, ~A)~%"
@@ -274,6 +279,25 @@
                       userinit)))
         (when file (load-init-file file (not (eq userinit :default)) reporter))))))
 
+(defun resident-batch (s inputs reporter)
+  ;; Read only after the previous form has installed its packages and
+  ;; macros. Keep stdin available to the program and echo each option's
+  ;; final values, as in the original Evergreen CLI.
+  (handler-case
+      (dolist (source inputs)
+        (with-input-from-string (in source)
+          (let ((end (gensym)) (results nil))
+            (loop
+              (prepare-resident-input s)
+              (let ((item (read-target (session-world s) in nil end)))
+                (when (eq item end) (return))
+                (setf results (resident-eval s item))))
+            (when results (fresh-line) (print-resident-results results)))))
+    (error (c)
+      (write-line (condition-text c reporter) *error-output*)
+      (finish-output *error-output*)
+      (egcl::%exit 1))))
+
 (defun resident-repl (interactive reporter step)
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil))
@@ -282,6 +306,10 @@
             (session-root s) (apply-declarations (session-root s) '((special * ** ***))))
       ;; As SBCL does: the banner, then sysinit and userinit, then input.
       ;; Piped input stays quiet, like the prompts.
+      (let ((inputs (nth-value 3 (startup-options))))
+        (when inputs
+          (resident-batch s inputs reporter)
+          (return-from resident-repl nil)))
       (when (and interactive (not (startup-options))) (repl-banner))
       (load-init-files reporter)
       ;; Return once after setup, before the first input. A team started
@@ -313,7 +341,7 @@
                   (unless item (setf pending (subseq pending start)) (return))
                   (when (eq (car item) end) (setf pending nil) (return))
                   (when (eq (car item) :quit) (return-from resident-repl nil))
-                  (resident-eval s (car item)))))
+                  (print-resident-results (resident-eval s (car item))))))
           (error (c)
             (setf pending nil)
             (write-line (condition-text c reporter) *error-output*)))
