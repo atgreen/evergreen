@@ -154,6 +154,46 @@
              (values next (not (eq form next)) name)))
           (t (values form nil nil)))))
 
+(defun direct-extent-call (s form env named)
+  ;; A single call immediately inside the definition scope needs no
+  ;; closure or captured cells. Never substitute source at a different
+  ;; lexical depth or expand a macro twice to discover references.
+  (when (and (consp (third form)) (eq (car (third form)) 'declare)
+             (= (length form) 4) (consp (second form)) (null (cdr (second form)))
+             (consp (first (second form))) (consp (fourth form)))
+    (let* ((binding (first (second form))) (name (first binding))
+           (call (fourth form)) (init (second binding))
+           (fn (if named binding
+                   (if (and (consp init) (eq (car init) 'function) (= 2 (length init)))
+                       (second init) init))))
+      (when (and (symbolp name) name (not (keywordp name)) (not (eq name t))
+                 (equal (third form)
+                        (list 'declare (list 'dynamic-extent
+                                             (if named (list 'function name) name))))
+                 (if named
+                     (and (eq name (car call))
+                          (not (member name (environment-notinline env))))
+                     (and (= 2 (length binding)) (consp fn) (eq 'lambda (car fn))
+                          (not (globally-special-p s name))
+                          (not (eq :special (second (variable-entry env name))))
+                          (eq (car call) (standard-name s "FUNCALL"))
+                          (not (assoc (car call) (environment-local-functions env)))
+                          (not (assoc (car call) (environment-macros env)))
+                          (not (member (car call) (environment-notinline env)))
+                          (eq (second call) name))))
+        (let ((args (second fn)) (actuals (if named (cdr call) (cddr call))))
+          (when (and (cdr fn) (listp args) (= (length args) (length actuals))
+                     (= (length args) (length (remove-duplicates args)))
+                     (every (lambda (x) (and (symbolp x) (not (member x lambda-list-keywords)))) args)
+                     ;; No argument can take a reference to the removed binding.
+                     (every (lambda (x)
+                              (and (atom x) (or named (not (eq x name)))
+                                   (not (eq :symbol-macro (second (variable-entry env x))))))
+                            actuals))
+            (list* 'let (mapcar #'list args actuals)
+                   (if named (named-function-body name (cddr fn) (standard-name s "BLOCK"))
+                       (definition-body (cddr fn))))))))))
+
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
     (cond ((and (eq op (standard-name s "DEFUN"))
@@ -168,7 +208,9 @@
                (function (lambda ,parameters
                            ,@(named-function-body name body (standard-name s "BLOCK")))))))
           ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
-           (local-function-form s form))
+           (or (and (eq op (standard-name s "FLET")) (direct-extent-call s form env t))
+               (local-function-form s form)))
+          ((eq op 'let) (or (direct-extent-call s form env nil) form))
           ((null functions) form)
           ((eq op 'function)
            (or (second (assoc (second form) functions :test #'equal)) form))

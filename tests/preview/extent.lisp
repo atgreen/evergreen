@@ -1,0 +1,56 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun prefix (x &rest xs)
+  (declare (dynamic-extent xs))
+  (values x (car xs) (car (cdr xs))))
+
+(defun pair (x y)
+  (let ((p (cons x y)))
+    (declare (dynamic-extent p))
+    (setq x 99 y 88)
+    (values (car p) (cdr p))))
+
+(defun local (x y)
+  (flet ((add (a) (return-from add (+ x a))))
+    (declare (dynamic-extent (function add)))
+    (add y)))
+
+(defun closed (x y)
+  (let ((f #'(lambda (a) (setq x (+ x a)) (values x a))))
+    (declare (dynamic-extent f))
+    (funcall f y)))
+
+(defun observe (p q) (values (eq p q) (car q)))
+(defun opaque (x)
+  (let ((p (cons x nil)))
+    (declare (dynamic-extent p))
+    (observe p p)))
+
+(defun replace-rest (&rest xs)
+  (declare (dynamic-extent xs))
+  (setq xs (cons 17 nil))
+  (car xs))
+
+(defun protected-pair (x)
+  (let ((p (cons (cons x nil) (cons 2 nil))))
+    (declare (dynamic-extent p))
+    (catch 'done
+      (unwind-protect (throw 'done (car (car p)))
+        (cons (cdr p) nil)))))
+
+(defun captured (&rest xs)
+  (declare (dynamic-extent xs))
+  (let ((f #'(lambda () (car xs))))
+    (funcall f)))
+
+(defun wide ()
+  (let ((args nil))
+    (dotimes (i 257) (setq args (cons i args)))
+    (apply #'prefix args)))
+
+(defun main ()
+  (multiple-value-call #'list
+    (prefix 1) (prefix 1 2) (prefix 1 2 3 4 5 6 7 8)
+    (pair 4 5) (local 4 5) (closed 4 5) (opaque 4) (replace-rest 1 2)
+    (protected-pair 11) (captured 12 13) (wide)))
