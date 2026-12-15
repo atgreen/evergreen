@@ -2570,3 +2570,78 @@ using `loader_pair.py --babel` gave a load ratio of 0.9944
 (0.9904–0.9971) and 0.9937 (0.9905–0.9967) including first use.
 All 51 files retained their timestamps. The observed load improvement
 was about one millisecond.
+
+## Sharing compiler setup across definitions
+
+SBCL's [top-level compiler](https://github.com/sbcl/sbcl/blob/20b0efd74/src/compiler/main.lisp#L1438-L1472)
+can merge pending top-level initialization lambdas into one component.
+It flushes when the pending count exceeds 20, on an explicit flush or
+after a package environment change. This inspired a narrower question
+for EGCL. How much setup do we repeat for each ordinary definition?
+
+[One diagnostic build of Babel](babel-compiler-phases.csv) on 5c90a8516
+took 6,178 ms of process CPU. The timers separate nested phases. The
+1,096 calls from helper installation into LOWER-SEED took 1,960 ms.
+T1 emission took 1,178 ms plus 128 ms finishing objects. GC outside
+loading took 891 ms. Building 779 metadata graphs took 199 ms, encoding
+took 212 ms and packing Core took 74 ms. The graph walk alone was 3.2%
+of CPU. We therefore kept individual actions and their order intact.
+Instead, the compiler shares lists of standard and private operator
+symbols across bodies in a file. Lexical environments, macro expansion,
+literal pools and relocation indices remain specific to each body.
+
+To reproduce the profile, run the updated instrument.py on a disposable
+archive of the baseline with `--cpu --request --compiler`, then run
+`make` there. With PYTHONPATH=bench/fasl, call
+`phases.trial(parent, empty_home, "egcl", archive_name, True)` with
+absolute Path arguments for the directories and the archive directory
+name relative to parent. The probe now times the source walk separately
+from the process CPU total and accounts for the install event hook.
+Use uninstrumented release binaries for comparisons.
+
+[COMPILE-FILE samples](compiler-cost.csv) on Linux x86-64, CPU 3, used
+the following binary order. Each sample starts fresh processes in
+random order, warms each compiler, then visits the same randomized
+file sizes. The timed request includes writing the output and one REPL
+round trip per batch of 10 small or 3 larger files. Functions add a
+different integer constant to one argument. SBCL used default policy.
+
+```sh
+taskset -c 3 python3 bench/fasl/compiler_cost.py BEFORE AFTER sbcl
+```
+
+| Functions | Before ms | After ms | SBCL ms | Paired after/before (95% interval) |
+|---:|---:|---:|---:|---:|
+| 0 | 0.494 | 0.502 | 0.032 | 1.011 (0.998–1.018) |
+| 1 | 0.852 | 0.866 | 0.305 | 1.028 (0.973–1.432) |
+| 20 | 8.561 | 8.228 | 3.474 | 0.950 (0.766–0.974) |
+| 100 | 33.964 | 32.212 | 17.932 | 0.937 (0.906–0.953) |
+
+Times are medians. Ratios are medians of 21 within-pair ratios with
+10,000 bootstrap resamples using Python Random(2026) per row, sorted
+indices 249 and 9749. Small files show no clear benefit. At 100 functions
+EGCL still takes about 1.8 times as long as SBCL.
+
+In the unmodified ports, only Babel's strings.fasl differed in a
+build_pair.py comparison after excluding the compiler ID. In a separate
+copy we changed the default ENCODINGS of INSTANTIATE-CONCRETE-MAPPINGS
+in src/encodings.lisp to
+`(sort (hash-table-keys *abstract-mappings*) #'string< :key #'symbol-name)`.
+This fixes the order in which that macro emits encoders and decoders.
+All 51 payloads then matched byte for byte. Timing runs used the original
+ports throughout.
+
+[Seven fresh Babel pairs](babel-operator-builds.csv) used the direct
+binding procedure on CPU 3 with a new temporary HOME per binary and
+pair. Five improved. Median ASDF time went from 5,543 to 5,370 ms.
+The paired ratio of 0.969 (0.915–1.028) leaves the effect uncertain.
+The last pair took 5.28 and 10.07 seconds. Its cached requests both
+took about 505 ms versus roughly 265 ms normally. We retained the
+outlier. The workstation was shared.
+
+[21 cached pairs](babel-operator-cached.csv) with
+`loader_pair.py --babel` retained all 51 timestamps and passed the
+UTF-8 check. Load and load plus first use had paired ratios of 0.9997
+(0.9915–1.0102) and 0.9995 (0.9903–1.0110). Individual times shifted
+between two ranges during the run, so comparing unpaired medians alone
+would substantially overstate the effect.

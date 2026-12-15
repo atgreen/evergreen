@@ -102,6 +102,12 @@
 (defun install-cold-helper (s form env &optional collect-body closed-layouts published-name)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
+  ;; Each body receives a session copy. Build these read-only lists on
+  ;; the file session so sibling and nested definitions can share them.
+  (when (and collect-body (not (session-operator-groups s)))
+    (let ((pkg (lookup-package (session-world s) "EGCL-PRIM")))
+      (setf (session-operator-groups s)
+            (lowering-operators s (find-symbol "PINNED-SYMBOL-INDEX" pkg)))))
   (let* ((unit (copy-session s))
          (view (copy-environment (checked-environment s env)))
          (*source-environment* view))

@@ -350,6 +350,72 @@ slots. Assign each ID before following any edge, including backedges."
       (assert (null stack))
       (forward-local-results (delete-if-not #'second ops)))))
 
+;; The private library packages and standard CL operator identities
+;; are fixed for a file. Never cache user bindings or macro expansions.
+(defstruct operator-groups
+  pinned-index require-ops env-ops cell-ops key-ops vector-functions array-operators)
+
+(defun lowering-operators (s pinned-index)
+  (let ((groups (session-operator-groups s)))
+    (when (and groups (eq pinned-index (operator-groups-pinned-index groups)))
+      (return-from lowering-operators groups)))
+  (let* ((world (session-world s))
+         (library (world-vector-package world))
+         (hashes (world-hash-package world))
+         (streams (world-stream-package world))
+         (sequences (world-sequence-package world))
+         (packages (world-package-library world))
+         (require-ops
+           (cons *require-result*
+                 (loop for pkg in (list library hashes sequences streams
+                                        (world-mop-package world) (world-input-package world)
+                                        (world-number-package world) (world-condition-package world)
+                                        packages)
+                       when pkg collect (intern "%REQUIRE" pkg))))
+         (env-ops (when packages
+                    (append (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
+                                  collect (intern op packages))
+                            (let ((input (world-input-package world)))
+                              (when input
+                                (append (loop for name in '("%OPEN-INPUT" "%NEXT-OCTET" "%SEEK-INPUT" "%RELEASE-INPUT")
+                                              collect (intern name input))
+                                        (list (intern "%REMOVE-DIRECTORY" packages)
+                                              (intern "%STDIN-LINE" input)
+                                              (intern "%STDOUT" streams)
+                                              (intern "%STDERR" streams)
+                                              (intern "%PROCESS-ARGV" packages)
+                                              (intern "%CAPTURE-PROCESS" packages)
+                                              (intern "%CANONICAL-PATH" packages)
+                                              (intern "%MODIFIED-SECONDS" packages)
+                                              (intern "%CREATE-DIRECTORY" packages)
+                                              (intern "%OPEN-OUTPUT" input)
+                                              (intern "%FILE-WRITE" input)
+                                              (intern "%FILE-CHARACTER" input)
+                                              (intern "%UNLINK" packages)
+                                              (intern "%RENAME" packages)
+                                              (intern "%TTY-INPUT" input)
+                                              (intern "%DIRECTORY-ENTRIES" packages)
+                                              (intern "%NATIVE-REQUEST" packages)
+                                              (intern "%EVENT-CONTROL" packages)
+                                              (intern "%NATIVE-BODY" packages)
+                                              (intern "%EMBEDDED-LIBRARY" packages))))))))
+         (cell-ops (when packages
+                     (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
+                                                 "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
+                                   collect (intern name packages))
+                             (list pinned-index (intern "%READ-FUNCTION" packages)
+                                   (intern "%CLEAR-FUNCTION" packages) (intern "%RESTORE-FUNCTION" packages)))))
+         (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
+         (vector-functions (mapcar (lambda (name) (standard-name s name))
+                                   '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
+                                     "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
+         (array-operators (mapcar (lambda (name) (standard-name s name))
+                                  '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF"))))
+    (make-operator-groups :pinned-index pinned-index
+                          :require-ops require-ops :env-ops env-ops :cell-ops cell-ops
+                          :key-ops key-ops :vector-functions vector-functions
+                          :array-operators array-operators)))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -378,19 +444,16 @@ slots. Assign each ID before following any edge, including backedges."
                          (condition-symbol s "%WRITE-DIAGNOSTIC")))
            (text-op (when streams (intern "%TEXT-OP" streams)))
            (sequences (world-sequence-package (session-world s)))
-           (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes sequences streams (world-mop-package (session-world s)) (world-input-package (session-world s)) (world-number-package (session-world s)) (world-condition-package (session-world s))
-                                                      (world-package-library (session-world s)))
-                                    when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
-           (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" (lookup-package (session-world s) "EGCL-PRIM")))
-           (copy-octets (find-symbol "COPY-OCTETS" (lookup-package (session-world s) "EGCL-PRIM")))
+           (primitives (lookup-package (session-world s) "EGCL-PRIM"))
+           (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" primitives))
+           (copy-octets (find-symbol "COPY-OCTETS" primitives))
            (thread-op (when packages (intern "%THREAD-OP" packages)))
-           (run-worker (intern "%CALL-ON-WORKER" (lookup-package (session-world s) "EGCL-PRIM")))
-           (adler (find-symbol "ADLER32-BLOCK" (lookup-package (session-world s) "EGCL-PRIM")))
-           (installer (find-symbol "INSTALL-CODE" (lookup-package (session-world s) "EGCL-PRIM")))
+           (run-worker (intern "%CALL-ON-WORKER" primitives))
+           (adler (find-symbol "ADLER32-BLOCK" primitives))
+           (installer (find-symbol "INSTALL-CODE" primitives))
            (numeric-primitives
-             (let ((pkg (lookup-package (session-world s) "EGCL-PRIM"))
+             (let ((pkg primitives)
                    (numbers (world-number-package (session-world s))))
                (append (list (cons *ash-right* :ash-right))
                        (when numbers
@@ -409,46 +472,14 @@ slots. Assign each ID before following any edge, including backedges."
                              (cons (find-symbol "WORDS-DOUBLE" pkg) :words-double)
                              (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
                              (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high)))))
-           (env-ops (when packages
-                      (append (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
-                                    collect (intern op packages))
-                              (let ((input (world-input-package (session-world s))))
-                                (when input
-                                  (append (loop for name in '("%OPEN-INPUT" "%NEXT-OCTET" "%SEEK-INPUT" "%RELEASE-INPUT")
-                                                collect (intern name input))
-                                          (list (intern "%REMOVE-DIRECTORY" packages)
-                                                (intern "%STDIN-LINE" input)
-                                                (intern "%STDOUT" streams)
-                                                (intern "%STDERR" streams)
-                                                (intern "%PROCESS-ARGV" packages)
-                                                (intern "%CAPTURE-PROCESS" packages)
-                                                (intern "%CANONICAL-PATH" packages)
-                                                (intern "%MODIFIED-SECONDS" packages)
-                                                (intern "%CREATE-DIRECTORY" packages)
-                                                (intern "%OPEN-OUTPUT" input)
-                                                (intern "%FILE-WRITE" input)
-                                                (intern "%FILE-CHARACTER" input)
-                                                (intern "%UNLINK" packages)
-                                                (intern "%RENAME" packages)
-                                                (intern "%TTY-INPUT" input)
-                                                (intern "%DIRECTORY-ENTRIES" packages)
-                                                (intern "%NATIVE-REQUEST" packages)
-                                                (intern "%EVENT-CONTROL" packages)
-                                                (intern "%NATIVE-BODY" packages)
-                                                (intern "%EMBEDDED-LIBRARY" packages))))))))
-           (cell-ops (when packages
-                       (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
-                                                   "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
-                                     collect (intern name packages))
-                               (list pinned-index (intern "%READ-FUNCTION" packages)
-                                     (intern "%CLEAR-FUNCTION" packages) (intern "%RESTORE-FUNCTION" packages)))))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
-           (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
-           (vector-functions (mapcar (lambda (name) (standard-name s name))
-                                     '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
-                                       "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
-           (array-operators (mapcar (lambda (name) (standard-name s name))
-                                    '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF")))
+           (groups (lowering-operators s pinned-index))
+           (require-ops (operator-groups-require-ops groups))
+           (env-ops (operator-groups-env-ops groups))
+           (cell-ops (operator-groups-cell-ops groups))
+           (key-ops (operator-groups-key-ops groups))
+           (vector-functions (operator-groups-vector-functions groups))
+           (array-operators (operator-groups-array-operators groups))
            (notinline nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
