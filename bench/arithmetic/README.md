@@ -755,3 +755,44 @@ Across eight x86-64 AUTO processes the median fell to 13 instructions
 and 1.492 cycles per element. Preview SPEC took 15 and 1.807. Median
 wall times were 0.299 and 0.362 ns. Installed AUTO text grew from 821
 to 1,886 bytes. Two blocks cannot pass the timing gate.
+
+## Automatic loop register reuse
+
+Use two profile bundles built with the same source and toolchain. Save
+the baseline executable before rebuilding. Run from the repository root.
+
+```sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+python3 tests/asdf/loop-worker.py
+taskset -c 3 python3 bench/arithmetic/loop.py /path/to/baseline target/release/egcl
+```
+
+The benchmark trains ACCUMULATE-STEP with 20,000 iterations, waits for
+background promotion, warms the installed code for 10 million iterations,
+then times one REPL request with 1.25 billion iterations. It checks tier
+2 before and after timing, the result 2,500,000,001 and the entry offset
+and size from perf jitdump. CPU time uses Linux process ticks. Wall time
+uses Python's monotonic clock. Startup and training are outside the timer.
+Pass `sbcl` as the first argument for an undeclared SBCL control at speed
+3, safety 1, debug 0. SBCL 2.6.10 emitted generic calls for comparison
+and both additions. This loop isolates repeated arithmetic on runtime
+inputs. It does not measure general application performance.
+
+Against 9715c9b96 on Linux 7.3.4 x86-64, Core Ultra 7 255H, CPU 3,
+powersave governor, the linked compiler's register preference removed
+two moves per iteration. The sum remains in RDX across the backedge.
+The overflow branch still restores the original sum before T1 resumes.
+Installed text shrank from 668 to 662 bytes. For the second placement
+only, both builds used `install_compilation_at_offset(&job, body, 16)`
+in the saved application's publish function instead of the default
+page-aligned installation. The measured low six address bits verified
+each placement. Allocation and hardware counters were not collected.
+
+| Entry mod 64 | Baseline median | Candidate median | Paired wall ratio (95% interval) |
+| --- | ---: | ---: | ---: |
+| [0](linked-ties-0.csv) | 270.51 ms | 265.37 ms | 0.9813 [0.9741, 0.9894] |
+| [16](linked-ties-16.csv) | 270.92 ms | 265.55 ms | 0.9820 [0.9770, 0.9861] |
+
+Each row uses 21 randomized fresh-process pairs and 10,000 bootstrap
+resamples of the median paired ratio, seed 771. Both builds used the
+release runtime and the same instrumented Lisp image sources.

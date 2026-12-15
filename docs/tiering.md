@@ -1479,8 +1479,10 @@ ranges across the two components is disjoint. When the highest-priority
 member comes up, try a register free for the entire chain. If none fits,
 fall back to the original component order. The policy never merges SSA
 names or recovery records. When an in-place guarded operation overflows,
-the cold path reverses it before restoring the pre-commit inputs. Keep the
-preference off by default pending [placement measurements](../bench/arithmetic/README.md).
+the cold path reverses it before restoring the pre-commit inputs. The resident
+x86-64 compiler enables this preference in the general linked T2 path.
+Other callers retain their own policy. See the [automatic loop
+measurements](../bench/arithmetic/README.md#automatic-loop-register-reuse).
 
 Color spills in a separate tagged pool.
 At each block entry, first give carried names their incoming slots
