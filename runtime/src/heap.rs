@@ -9,7 +9,7 @@ mod objects;
 pub(crate) mod storage;
 use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::atomic::{AtomicU8, Ordering},
 };
 
@@ -78,7 +78,9 @@ pub struct ConsSpace {
     occupied: Vec<bool>,
     free: Vec<usize>,
     cards: Vec<AtomicU8>,
-    hashes: HashMap<usize, u32>,
+    // The address selects a bucket only. The assigned identity moves with
+    // the object and is the only hash persisted in an image.
+    hashes: objects::AddressMap<u32>,
     // Weak keys in from-space. Track each on first assignment only.
     // Old, mapped and pinned keys stay in the main table across minors.
     young_hashes: Vec<usize>,
@@ -117,7 +119,7 @@ impl ConsSpace {
             occupied: Vec::new(),
             free: Vec::new(),
             cards: Vec::new(),
-            hashes: HashMap::new(),
+            hashes: objects::AddressMap::default(),
             young_hashes: Vec::new(),
             serial: 0,
         }

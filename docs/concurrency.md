@@ -265,11 +265,14 @@ and restored objects use the old-space table until the next full trace.
 This list never contributes roots, and a failed promotion preflight
 leaves it intact.
 
-The collector indexes variable-sized objects by runtime-owned tagged
-words. These internal maps use the
-SplitMix64 finalizer to distribute aligned addresses. Rebuild the
-index at the actual mapped addresses on image restore. The mixer
-never supplies a Lisp identity hash or selects buckets for user keys.
+The collector indexes variable-sized objects and the identity hash
+table by runtime-owned tagged words. These internal maps use the
+SplitMix64 finalizer to distribute aligned addresses. The address
+selects a bucket only. Moving an object changes its key and preserves
+the assigned hash. Images store that hash with the encoded object
+ordinal and rebuild the table at the actual mapped addresses. The
+mixer never supplies a Lisp identity hash or selects buckets for user
+keys.
 
 During a stop in the single-mutator collector, copy a headered young
 object before replacing the first two words of its source with zero

@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{abi::*, data::PackedString};
 use std::{
+    collections::HashMap,
     fs::File,
     hash::{DefaultHasher, Hasher},
     io::{Seek, SeekFrom, Write},
@@ -351,6 +352,7 @@ mod tests {
         let object = h.instance(FIRST_INSTANCE_LAYOUT, &[vector]).unwrap();
         assert!(h.store(cell, true, object));
         let id = h.identity_hash(cell).unwrap();
+        let vector_id = h.identity_hash(vector).unwrap();
         let pinned = 0x1007;
         let pin_hash = h.ensure_hash(pinned);
         let nil_hash = h.identity_hash(h.nil()).unwrap();
@@ -408,6 +410,14 @@ mod tests {
         assert_eq!(code, b"code");
         assert_ne!(a[0], b[0]);
         assert_ne!(a[1], b[1]);
+        // Check both independent mappings before any lookup can assign
+        // a missing identity. No bucket from the dumping heap is reusable.
+        for (heap, roots) in [(&first, &a), (other, &b)] {
+            assert_eq!(heap.hashes.get(&roots[0]), Some(&id));
+            assert_eq!(heap.hashes.get(&roots[1]), Some(&vector_id));
+            assert_eq!(heap.hashes.get(&roots[5]), Some(&pin_hash));
+            assert_eq!(heap.hashes.get(&roots[6]), Some(&nil_hash));
+        }
         assert_eq!(first.identity_hash(a[0]), Some(id));
         assert_eq!(first.identity_hash(first.nil()), Some(nil_hash));
         assert_eq!(first.ensure_hash(a[5]), pin_hash);

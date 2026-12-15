@@ -505,3 +505,40 @@ fn pending_slot_buffers_survive_worklist_growth_and_forwarding_hits() {
         }
     }
 }
+
+/// Keep allocation and collection outside the lookup timer. Run the same
+/// test source against both runtime libraries for a paired comparison.
+#[test]
+#[ignore = "manual identity table lookup benchmark"]
+fn identity_lookup_after_promotion() {
+    for count in [1024, 65536] {
+        let mut heap = ConsSpace::new(count);
+        let mut roots: Vec<_> = (0..count)
+            .map(|i| heap.cons(i * 2, heap.nil()).unwrap())
+            .collect();
+        let ids: Vec<_> = roots
+            .iter()
+            .map(|&v| heap.identity_hash(v).unwrap())
+            .collect();
+        heap.collect(&mut roots, false).unwrap();
+        heap.collect(&mut roots, false).unwrap();
+        for (&key, &id) in roots.iter().zip(&ids) {
+            assert_eq!(heap.identity_hash(key), Some(id));
+        }
+
+        // An odd stride visits each element once per pass over a power of two.
+        let lookups = 1usize << 22;
+        let start = std::time::Instant::now();
+        let mut sum = 0u64;
+        for i in 0..lookups {
+            let key = roots[(i.wrapping_mul(4051)) & (count - 1)];
+            sum += u64::from(heap.identity_hash(key).unwrap());
+        }
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(
+            sum,
+            ids.iter().map(|&v| u64::from(v)).sum::<u64>() * (lookups / count) as u64
+        );
+        println!("lookup {count} {lookups} {elapsed}");
+    }
+}
