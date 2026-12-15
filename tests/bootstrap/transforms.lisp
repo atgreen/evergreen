@@ -9,6 +9,15 @@
              (mapcar #'second
                      (core-function-operations
                       (lower-seed s (read-target (session-world s) in) slots))))))
+    ;; Known results bind directly into fresh homes. A cleanup or
+    ;; shared label still needs a packet at the merge.
+    (dolist (source '("(defun f () (car (tagbody start)))"
+                      "(defun f (x) (multiple-value-bind (a b c) (values x x) (values b c a)))"
+                      "(defun f () (multiple-value-bind (a) (values) a))"))
+      (assert (not (intersection (ops source) '(:save-values :bind-values)))))
+    (dolist (source '("(defun f (x) (multiple-value-bind (a) (if x (values x) (values)) a))"
+                      "(defun f (x) (multiple-value-bind (a) (unwind-protect (values x) (car x)) a))"))
+      (assert (member :bind-values (ops source))))
     (dolist (form '("(defun f (x) (tagbody a (if x (go b)) (go a) b))"
                     "(defun f (x) (block b (if x (return-from b (values x x x x))) nil))"
                     "(defun f (x) (return-from f x))"

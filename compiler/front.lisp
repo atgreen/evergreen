@@ -744,6 +744,16 @@ slots. Assign each ID before following any edge, including backedges."
                                        (in-context (declarations body vars) scope context)))))))
            (binding (form vars &optional save)
              (in-scope env (lambda () (binding-body form vars save))))
+           (bind-fresh-results (homes)
+             ;; OPS is still reversed. Only consume a literal SAVE-VALUES
+             ;; at the very end, never across a label, cleanup or call.
+             ;; INPUTS already evaluated even the unused arguments. New
+             ;; homes cannot alias the sources, so copies can run in order.
+             (if (eq (second (car ops)) :save-values)
+                 (let ((sources (cddr (pop ops))))
+                   (dolist (home homes)
+                     (if sources (emit :copy home (pop sources)) (emit :nil home))))
+                 (apply #'emit :bind-values homes)))
            (value-binding (form vars context)
              (destructuring-bind (names producer &rest body) (cdr form)
                (mapc #'check-var names)
@@ -754,7 +764,7 @@ slots. Assign each ID before following any edge, including backedges."
                (save-expanded (expand-for-core producer env) vars)
                (let ((homes (loop repeat (length names) collect (prog1 next (incf next))))
                      (cleanup (and (eq context :return) (binding-specials body names))))
-                 (apply #'emit :bind-values homes)
+                 (bind-fresh-results homes)
                  (prog1 (in-scope env (lambda ()
                                         (binding-body (list* 'let names body) vars
                                                       (if cleanup :save context) homes)))
@@ -1073,7 +1083,9 @@ slots. Assign each ID before following any edge, including backedges."
                ((eq (car x) (standard-name s "MULTIPLE-VALUE-BIND")) (value-binding x vars nil))
                ((or (control-form-p (car x)) (spread-call-p x))
                 (save-expanded x vars)
-                (new :bind-values))
+                (let ((home (prog1 next (incf next))))
+                  (bind-fresh-results (list home))
+                  home))
                ((eq (car x) (standard-name s "VALUES"))
                 (let ((hs (inputs (cdr x) vars))) (or (first hs) (constant nil))))
                ((eq (car x) 'the)

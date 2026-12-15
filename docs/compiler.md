@@ -130,6 +130,16 @@ or use of the results. For example, an early return of five values
 can bypass the shared block exit, while the same block in argument
 position still needs its primary-value consumer.
 
+When lowering a primary result or MULTIPLE-VALUE-BIND, inspect the
+last operation before allocating any code for the consumer. If it is
+SAVE-VALUES, all the expressions have already run in order, including
+unused ones. Replace that save and the adjacent binding with copies
+into fresh homes and NIL for any missing values. For example,
+`(multiple-value-bind (a b) (values x) ...)` copies x into a and
+sets b to NIL. The fresh homes cannot overwrite later sources. Even
+a label prevents this rewrite because a second producer may enter
+there. Enclosing saved results stay on the packet stack.
+
 ## Baseline algorithm
 
 Core is a compact arena of blocks, typed operands and explicit edges. Each operation records source span, value context (discard, primary, fixed count, all), exceptional successor and effect flags (allocate, call, signal, mutate, transfer). Required forms reduce to constants, reads, writes, bind/unbind, closure creation, branches, calls, result packing, dynamic record operations, landing blocks, polls and returns. Preserve left-to-right evaluation. One shared core feeds both tiers. The baseline never executes this representation.

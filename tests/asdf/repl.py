@@ -71,6 +71,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert exits == ["8", "(1 2 3 4 5)", "NIL", "(2 3)", "1", "(8 1)", "17", "1",
                      "1", "(2 3)", "(4 5)"], exits
 
+    known = run("""
+(let ((x 1)) (multiple-value-bind (a b c) (values x (incf x)) (list a b c x)))
+(let ((x 0)) (multiple-value-bind (a) (values (incf x) (incf x)) (list a x)))
+(let ((x 0)) (multiple-value-bind () (values (incf x)) x))
+(multiple-value-bind (a b) (values) (list a b))
+(multiple-value-bind (a b c d e) (values 1 2 3 4 5) (list e d c b a))
+(multiple-value-list (multiple-value-prog1 (values 8 9) (tagbody end)))
+""")
+    assert known == ["(1 2 NIL 2)", "(1 2)", "1", "(NIL NIL)", "(5 4 3 2 1)", "(8 9)"], known
+
     # An indirect call can return a short prefix or a tail while an
     # outer packet remains live. Padding must not read stale tail data.
     bound = run("""
