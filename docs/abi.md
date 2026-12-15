@@ -86,7 +86,8 @@ result in register r at an after-call PC. Require a nonzero allocatable
 register from the x86-64 root mask and exactly the matching 64-bit MOV
 from RAX between the carry check and the PC. Preserve the ordinary
 after-call key for duplicate detection. Kind 1 retains the full home
-store or packet capture. Older readers reject the new kinds. The
+store, packet capture or direct binding recovery entry described below.
+Older readers reject the new kinds. The
 installer rejects canonical after-call transfers to or from register
 records, including inline reconstruction into such a continuation.
 The suspended GC map still uses the return PC before the carry check.
@@ -123,6 +124,32 @@ a live-location directory against independently supplied safepoint PCs.
 An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
 It does not decode machine code or provide an untrusted module sandbox.
+
+## Adjacent result binding on Linux x86-64
+
+For T1 SAVE-CALL or SAVE-INVOKE immediately followed by BIND-VALUES,
+the normal edge skips the 25-byte packet restore with a short jump
+after the carry check. There is no packet reservation. Bind RAX
+(already NIL for zero results), RDX and R8, substituting NIL when
+RCX is too small. Check RCX before reading each additional word from
+scratch. No helper, allocation or poll can intervene before the last
+destination is written. Any intervening Core operation, including a
+label or checkpoint, keeps the ordinary packet path.
+
+The kind 1 after-call and before-bind resume PCs both point to the
+restore helper that the normal edge skips. T2 can resume here with a
+published packet. The verifier recognizes the jump only with the exact
+helper displacement and count and result loads. The restored registers
+then flow through the same binding code as a normal return.
+
+Inline reconstruction enters the parent's actual CALL instruction
+with the child still active. The high two bits of the x86-64 inline
+arity word encode the parent's convention. 00 means primary, 10 means
+a reserved packet and 01 means direct binding. Reject 11, either
+packet convention on a leaf, or a mismatch with the installed T1
+caller. A direct parent contributes one fewer packet than its logical
+after-call state until the child returns. The flattened inline path
+publishes a packet at that return for the ordinary T2 consumer.
 
 ## Native multiple-value calls
 

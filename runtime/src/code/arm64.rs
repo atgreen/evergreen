@@ -695,6 +695,7 @@ fn resume_points(code: &[u32], records: &[u32]) -> Result<Vec<crate::object::Res
             phase: Phase::Before,
             slot: direct_call.map(|_| records[(i + 1) * 3 + 2]),
             packet,
+            direct_bind: false,
             direct_call,
         });
     }

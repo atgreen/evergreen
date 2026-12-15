@@ -1481,7 +1481,10 @@ impl Window {
                         .iter()
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
-                    if label.primary_register.is_some() || label.packet != t.packet {
+                    if label.primary_register.is_some()
+                        || label.packet != t.packet
+                        || label.direct_bind != t.direct_bind
+                    {
                         return Err(LoadError::Resume);
                     }
                     staging = staging.max(t.total as usize);

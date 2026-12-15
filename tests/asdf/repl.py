@@ -71,6 +71,22 @@ with tempfile.TemporaryDirectory() as directory:
     assert exits == ["8", "(1 2 3 4 5)", "NIL", "(2 3)", "1", "(8 1)", "17", "1",
                      "1", "(2 3)", "(4 5)"], exits
 
+    # An indirect call can return a short prefix or a tail while an
+    # outer packet remains live. Padding must not read stale tail data.
+    bound = run("""
+(defun bind-indirect (fn)
+  (multiple-value-bind (a b c d e) (funcall fn)
+    (list a b c d e)))
+(bind-indirect (lambda () (values 1 2 3 4 5 6)))
+(bind-indirect (lambda () (values :a :b)))
+(bind-indirect (lambda () (values)))
+(multiple-value-list
+  (multiple-value-prog1 (values 1 2 3 4 5)
+    (bind-indirect (lambda () (values :a :b :c :d :e)))))
+""")
+    assert bound == ["BIND-INDIRECT", "(1 2 3 4 5)", "(:A :B NIL NIL NIL)",
+                     "(NIL NIL NIL NIL NIL)", "(1 2 3 4 5)"], bound
+
     # A shared return can have both a direct edge and a saved edge.
     forwarded = run("""
 (defun emit-many () (values 1 2 3 4 5))
