@@ -14,24 +14,25 @@ request = "--request" in sys.argv[2:]
 load_only = "--load-only" in sys.argv[2:]
 
 
-def change(path, old, new):
+def change(path, old, new, count=1):
     text = path.read_text()
-    assert text.count(old) == 1, old
+    assert text.count(old) == count, old
     path.write_text(text.replace(old, new))
 
 
-def measure(name, form, path="fasl", *, multiple=False):
+def measure(name, form, path="fasl", *, multiple=False, count=1):
     if load_only and name != "load":
         return
     # The noncollecting adapter never accepts a fixnum for a code vector.
     # Probe-only positive operation indices push timers, zero pops one.
-    phases.append(name)
+    if name not in phases:
+        phases.append(name)
     keep = "multiple-value-prog1" if multiple else "prog1"
     # SBCL also loads the template source and has no EGCL-PRIM package.
-    guard = "#+egcl " if path in ("../template", "literals", "metadata") else ""
+    guard = "#+egcl " if path in ("../template", "../front", "environment", "literals", "metadata") else ""
     change(lab / f"compiler/bootstrap/{path}.lisp", form,
-           f"(progn {guard}(egcl-prim:install-code 0 {len(phases)-1}) "
-           f"({keep} {form} {guard}(egcl-prim:install-code 0 0)))")
+           f"(progn {guard}(egcl-prim:install-code 0 {phases.index(name)}) "
+           f"({keep} {form} {guard}(egcl-prim:install-code 0 0)))", count)
 
 
 measure("read", "(read-sequence data file)")
@@ -78,6 +79,33 @@ if "--compiler" in sys.argv:
     change(path, "(let ((fields (fasl-core-fields core)))",
            "(let ((fields (progn (fasl-core-fields core))))")
     measure("pack_core", "(progn (fasl-core-fields core))")
+
+if "--lower" in sys.argv:
+    if "--compiler" not in sys.argv or load_only:
+        raise ValueError("--lower needs --compiler without --load-only")
+    # These LOWER-SEED call sites consume only the primary expansion.
+    # Keep the markers outside each call to include argument processing.
+    for expr in ("test", "source", "function", "(car (last xs))",
+                 "protected", "yes", "no", "(car (last body))"):
+        measure("expand", f"(expand-for-core {expr} env)", "../front")
+    measure("expand", "(expand-for-core producer env)", "../front", count=5)
+    measure("expand", "(expand-for-core result env)", "../front", count=2)
+    measure("lexical", "(assoc x vars)", "../front", count=3)
+    # Time slot resolution at the caller so RETURN-FROM SLOT-FOR cannot
+    # bypass a marker. Exclude the local function definition itself.
+    for expr in ("(list (guard-error-name s op))", "(list (intern name library))",
+                 '(list (intern "%REALIZE-PATHS" packages))',
+                 '(list (standard-name s "FDEFINITION"))', "form", "x"):
+        measure("slot", f"(slot-for {expr})", "../front")
+    measure("slot", "(slot-for (list name))", "../front", count=2)
+    measure("core_push", "(push (list* (incf id) op operands) ops)", "../front")
+    measure("lexical_pass", "(when lift (finish-lexicals))", "../front")
+    measure("exit_pass", "(lower-local-exits ops)", "../front")
+    # Support the baseline for paired probes without relaxing the site count.
+    source = (lab / "compiler/bootstrap/environment.lisp").read_text()
+    validator = "validate-expansion" if "(validate-expansion " in source else "literal-graph"
+    measure("validate_other", f"({validator} (session-world s) next)", "environment")
+    phases.append("validate_expansion")
 
 if request:
     # Only wrap primary-value or discarded results in ASDF. These are
@@ -433,3 +461,13 @@ pub fn enter(name: &'static str) -> Scope {
     change(timing, "stack.push((labels[index], enter(labels[index])));",
            """stack.push((labels[index], enter(labels[index])));
             if labels[index] == "load" { DEPTH.set(DEPTH.get() + 1); }""")
+
+if "--lower" in sys.argv:
+    # The expander also runs at top level. Separate validation on the
+    # LOWER-SEED path from validation in other contexts.
+    change(src / "timing.rs", "STACK.with_borrow_mut(|stack| {", f"""
+    STACK.with_borrow_mut(|stack| {{
+        let index = if index == {phases.index("validate_other")}
+            && stack.iter().any(|(name, _)| *name == "expand") {{
+            {phases.index("validate_expansion")}
+        }} else {{ index }};""")

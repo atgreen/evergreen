@@ -119,6 +119,25 @@ Edges are indices. Assign an index before traversing any children."
       (visit object)
       (coerce nodes 'simple-vector))))
 
+(defun validate-expansion (world form)
+  ;; Expansion needs the literal checks, but no wire IDs or snapshot.
+  ;; Remember pairs before descending so cycles and shared tails are
+  ;; visited once. Leave unusual literals to the full graph encoder,
+  ;; starting at the root in case they point back into the form.
+  (let ((seen (make-hash-table :test #'eq)))
+    (labels ((walk (x)
+               (loop
+                 (cond ((consp x)
+                        (when (gethash x seen) (return t))
+                        (setf (gethash x seen) t)
+                        (unless (walk (car x)) (return nil))
+                        (setf x (cdr x)))
+                       ((symbolp x) (symbol-home world x) (return t))
+                       (t (return (or (integerp x) (characterp x)
+                                      (typep x 'simple-string))))))))
+      (unless (walk form) (literal-graph world form))))
+  nil)
+
 (defun materialize-keyword (w name)
   ;; A previous action may have uninterned the registered symbol. A
   ;; detached keyword or an imported symbol needs fresh resolution.
