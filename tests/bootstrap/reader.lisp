@@ -109,6 +109,13 @@
     (let ((form (parse "`(1 ,(+ 1 1) ,@'(3 4) . 5)")))
       (assert (equal (eval form) '(1 2 3 4 . 5))))
     (assert (equal (eval (eval (parse "``(,,(+ 1 1))"))) '(2)))
+    ;; Feature expressions default to KEYWORD for symbols. Numeric
+    ;; tokens inside a read-time computation keep their normal types.
+    (setf (world-evaluator w)
+          (lambda (form)
+            (assert (equal form '(:choose 64 1/2 2.5 :|64|)))
+            '(:and)))
+    (assert (equal (parse "(#+#.(choose 64 1/2 2.5 |64|) 42)") '(42)))
     (setf (world-evaluator w) (lambda (form) (assert (equal form '(+ 2 3))) 5))
     (assert (= (parse "#.(+ 2 3)") 5))
     (let ((*read-eval* nil))
