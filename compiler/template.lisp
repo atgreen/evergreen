@@ -1747,6 +1747,27 @@
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
                (reference c 0 target))
+             (resolver-probe (symbol resolver miss)
+               ;; Put the shared miss branch before the probe so all the
+               ;; tag checks can reach it with a short backward branch.
+               (let ((retry (fresh-label)) (probe (fresh-label)))
+                 (branch nil probe)
+                 (mark-label c retry)
+                 (branch nil miss)
+                 (mark-label c probe)
+                 (flet ((check (tag)
+                          (emit #x44 #x8d #x58 (ldb (byte 8 0) (- tag))
+                                #x41 #xf6 #xc3 +tag-mask+)
+                          (emit-loop-backedge c #x85 retry)))
+                   (load-home 0 resolver)
+                   (check +callable-tag+)
+                   (emit #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
+                   ;; Environment -> captured cell -> state -> ticket -> name.
+                   (loop repeat 4 do
+                     (check +list-tag+)
+                     (emit #x48 #x8b #x40 (ldb (byte 8 0) (- +car-offset+ +list-tag+))))
+                   (memory #x3b 0 symbol)
+                   (branch #x85 miss))))
              (symbol-binding (bad-call unbound-call)
                (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +symbol-layout+)
                (branch #x85 bad-call)
@@ -2173,11 +2194,15 @@
                (store-home dst 0)))
             ((:format :key-call :process-env :install-code :symbol-cell)
              (destructuring-bind (dst plan &rest inputs) operands
-               (if (and (eq op :symbol-cell) (eql plan 13) (= (length inputs) 1))
+               (if (and (eq op :symbol-cell)
+                        (or (and (eql plan 13) (= (length inputs) 1))
+                            (and (eql plan 14) (= (length inputs) 2))))
                    ;; Read the current callable without a poll. A removed
                    ;; prelinked name may already point at an error thunk.
                    (let ((miss (fresh-label)) (done (fresh-label)))
-                     (load-home 0 (first inputs))
+                     (if (eql plan 14)
+                         (resolver-probe (first inputs) (second inputs) miss)
+                         (load-home 0 (first inputs)))
                      (check-rax-tag c +heap-tag+ miss)
                      (symbol-binding miss miss)
                      (branch nil done)

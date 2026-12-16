@@ -282,6 +282,10 @@ pub(super) unsafe extern "C" fn symbol_cell(
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
+    // A missed optional inline probe always runs the session resolver.
+    if mode == 14 && len == 2 {
+        return exec.nil;
+    }
     // The resolver needs only the ordinary (non-SETF) function.
     // Targets without an inline symbol-link load use READ-FUNCTION.
     let ordinary;

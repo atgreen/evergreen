@@ -2717,3 +2717,33 @@ interval (10,000 resamples, seed 1).
 
 The symbol case repeats one name with no helper override. The binding
 itself is never cached. Tests exercise removal and redefinition separately.
+
+### Inline symbol resolution (eg2-9k6j)
+
+Compare ffc2aa633 with the checked x86-64 session probe. Repeat the
+preceding dispatch.py procedure on CPU 4, increasing both symbol rows
+to 120M iterations to clear the 200 ms timing floor. Function-object
+rows remain at 160M. Both tiers emit the probe. These measurements
+require automatic T2 promotion of the caller and callee.
+
+| Designator | Main ns | Candidate ns | Faster pairs | Ratio and 95% interval |
+|---|---:|---:|---:|---:|
+| Symbol | 5.561 | 2.420 | 12/12 | 0.436 [0.385, 0.437] |
+| Function | 1.530 | 1.525 | 8/12 | 0.997 [0.988, 1.006] |
+
+Using separate homes for the resolver, probe and fallback grew the loop
+frame from 112 to 128 bytes and slowed the function control to about
+1.69 ns. Sharing their home restored the original frame size. A CPU 5
+perf stat sample measured 197 to 103 instructions per symbol iteration
+and 58 on both builds for function objects. The worker test checks
+the installed T2 probe and exercises argument effects, allocation,
+helper insertion, removal, redefinition and multiple values.
+
+On CPU 5, dispatch.py with SBCL 2.6.10 (speed 3, safety 1, debug 0)
+first and the candidate second used 175M iterations each, 24 warmup
+batches and nine pairs per process pair. EGCL took 2.424 ns versus
+SBCL's 2.310 for one repeated symbol and 1.524 versus 2.099 for a
+function object. SBCL retired 68 and 57 instructions respectively.
+Alternating symbols and positive helper lookups can still miss every
+time and pay the extra probe cost. These numbers measure steady
+repeated calls only.
