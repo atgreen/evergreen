@@ -2122,14 +2122,17 @@ slots. Assign each ID before following any edge, including backedges."
                    (if (eq egcl.abi::*machine-target* :x64)
                        ;; The resolver, probe and fallback outputs never
                        ;; overlap. Preserve the designator until a hit.
-                       (let ((miss (gensym)) (ready (gensym))
+                       ;; Copy in each arm: RESULT is then written before
+                       ;; it is read in both regions and never crosses the
+                       ;; join, so PACK-LOCAL-HOMES can share its slot.
+                       (let ((miss (gensym))
                              (result (new :function slot)))
                          (emit :symbol-cell result 14 target result)
                          (emit :branch-nil result miss)
-                         (emit :jump ready)
+                         (emit :copy target result)
+                         (emit :jump done)
                          (emit :label miss)
                          (emit :call result slot target)
-                         (emit :label ready)
                          (emit :copy target result))
                        (emit :copy target (new :call slot target))))
                  (emit :label done)))
@@ -2810,8 +2813,10 @@ slots. Assign each ID before following any edge, including backedges."
 (defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region
   ;; early, but cannot bypass a definition and resume within the region.
-  ;; Share only temporaries written before any read and confined to one
-  ;; region. Keep arguments, the environment and typed homes distinct.
+  ;; Share only temporaries written before any read in each region that
+  ;; mentions them. Such a home is dead at every label, so each region's
+  ;; use is a separate value with its own slot. Keep arguments, the
+  ;; environment and typed homes distinct.
   (let* ((n (core-function-homes core))
          (owner (make-array n :initial-element nil))
          (index (make-array n :initial-element nil))
@@ -2829,29 +2834,34 @@ slots. Assign each ID before following any edge, including backedges."
         (incf block))
       (flet ((visit (i write)
                (let ((prior (aref owner i)))
-                 (unless (eql prior block)
-                   (setf (aref owner i) (if (and write (null prior)) block :fixed)))
-                 (setf (aref last-use i) instruction))))
+                 (cond ((eql prior block) (setf (car (aref last-use i)) instruction))
+                       ((and write (not (eq prior :fixed)))
+                        (setf (aref owner i) block)
+                        (push instruction (aref last-use i)))
+                       (t (setf (aref owner i) :fixed))))))
         (multiple-value-bind (reads dst outputs) (egcl.abi::decode-operands contract args n)
           (dolist (i reads) (visit i nil))
           (when dst (visit dst t))
           (dolist (i outputs) (visit i t)))))
     (dotimes (i n)
-      (when (eq :fixed (aref owner i))
-        (setf (aref index i) width)
-        (incf width)))
-    ;; Allocate on first mention. Retire a slot only after the complete
-    ;; instruction, including every packet output and repeated operand.
+      (if (eq :fixed (aref owner i))
+          (setf (aref index i) width width (1+ width))
+          (setf (aref last-use i) (nreverse (aref last-use i)))))
+    ;; Allocate on the first mention in a region. Retire a slot only after
+    ;; the complete instruction, including every packet output and
+    ;; repeated operand.
     (loop for instruction in ops
-          for retire = nil do
+          for retire = nil for ended = nil do
       (flet ((home (i)
                (let ((slot (or (aref index i)
                                (setf (aref index i) (if free (pop free) (prog1 width (incf width)))))))
-                 (when (and (integerp (aref owner i)) (eq instruction (aref last-use i)))
-                   (setf (aref last-use i) nil)
+                 (when (and (integerp (aref owner i)) (eq instruction (first (aref last-use i))))
+                   (pop (aref last-use i))
+                   (push i ended)
                    (push slot retire))
                  slot)))
         (map-core-homes instruction #'home))
+      (dolist (i ended) (setf (aref index i) nil))
       (setf free (nconc retire free)))
     ;; Fixed slots remain distinct but may move past packed temporaries.
     (setf (core-function-types core)
