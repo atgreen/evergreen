@@ -338,3 +338,23 @@ with tempfile.TemporaryDirectory() as tmp:
 (pair-values)
 (funcall #'cons 1 2)
 """, work) == ["T", "(11 . 22)", "(1 . 2)"]
+
+    # Load in a new process. The second file must reuse all three
+    # dispatcher shapes even after collection, with fresh literal pools.
+    for name, value, args in (("first-entry", 10, ""), ("second-entry", 20, "x y z")):
+        (work / f"{name}.lisp").write_text(f"""
+(defmethod {name} ((x integer)) (+ x {value}))
+(defmethod (setf {name}) (v (x integer)) (list {value} v x))
+(defmethod {name}-rest ({args}) (list {value} {args}))
+""")
+        run(f'(compile-file "{name}.lisp")\n', work)
+    entries = run("""(load "first-entry.fasl")
+(progn (setf (fdefinition 'egcl.xc::compile-generic-entry)
+             (lambda (&rest args) (declare (ignore args)) (error "Redundant lowering")))
+       (egcl-ext:gc :full t) :ready)
+(load "second-entry.fasl")
+(list (first-entry 1) (second-entry 2) (first-entry-rest) (second-entry-rest 1 2 3))
+(list (funcall #'(setf first-entry) 3 4) (funcall #'(setf second-entry) 5 6))
+""", work)
+    assert entries == ["T", ":READY", "T", "(11 22 (10) (20 1 2 3))",
+                       "((10 3 4) (20 5 6))"], entries

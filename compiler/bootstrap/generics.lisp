@@ -132,13 +132,10 @@
         ;; Its literal pool roots the live plan across method replacement.
         (let* ((profile (funcall (gethash (mop-symbol s "%ENSURE-RECEIVER-PROFILE")
                                           (session-helpers s)) name))
-               (form (live-generic-entry s plan profile)))
-          ;; Keep Core under the same callable identity as an ordinary DEFUN.
-          ;; The live method plan stays in the owner’s traced literal pool.
-          (let ((entry (funcall (session-helper-installer s) s form nil nil nil name :generic)))
-            (funcall publish s name entry)
-            (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
-                     entry state)))
+               (entry (funcall (session-generic-installer s) s plan profile)))
+          (funcall publish s name entry)
+          (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
+                   entry state))
         (let* ((invoke (gethash dispatch (session-helpers s)))
                (link (gethash name (session-helper-links s)))
                (fn (lambda (&rest args)

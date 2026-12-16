@@ -194,6 +194,8 @@
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)
                                       (coerce (session-literal-roots unit) 'simple-vector))))
+                   (when (and name (eq kind :generic))
+                     (return-from install (list bytes pools (packed-core-fields core))))
                    (if collect-body (funcall collect-body bytes pools core descriptors)
                        (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
@@ -239,6 +241,46 @@
                  published-name)))))
 
 #+egcl
+(defun compile-generic-entry (s arity writer)
+  ;; Lower with distinct placeholders. The cache must never retain the
+  ;; first generic's methods or assume a particular literal pool order.
+  (let* ((name (if writer (list 'setf (gensym)) (gensym)))
+         (state (list nil)) (profile (vector nil))
+         (plan (make-generic-plan :name name :state state :arity arity))
+         (form (live-generic-entry s plan profile))
+         (code (install-cold-helper s form nil nil nil name :generic))
+         (pools (second code)) (roots (aref pools 3))
+         (name-index (position name (if writer roots (aref pools 1))))
+         (state-index (position state roots)) (profile-index (position profile roots)))
+    (assert (and name-index state-index profile-index))
+    (list code name-index state-index profile-index)))
+
+#+egcl
+(defun make-generic-installer ()
+  ;; Only the one- and two-argument entries specialize dispatch. All
+  ;; other arities take the same &REST path. SETF names use the literal
+  ;; pool instead of the symbol pool. Share within one resident world.
+  (let ((cache (make-array 6 :initial-element nil)))
+    (lambda (s plan profile)
+      (let* ((name (generic-plan-name plan)) (writer (consp name))
+             (arity (generic-plan-arity plan))
+             (key (+ (if writer 3 0) (if (member arity '(1 2)) arity 0)))
+             (recipe (or (aref cache key)
+                         (setf (aref cache key) (compile-generic-entry s arity writer)))))
+        (destructuring-bind ((bytes template core) name-index state-index profile-index) recipe
+          (let* ((pools (copy-seq template)) (roots (copy-seq (aref pools 3))))
+            (setf (aref pools 3) roots)
+            (unless writer (setf (aref pools 1) (copy-seq (aref pools 1))))
+            (setf (aref (if writer roots (aref pools 1)) name-index) name
+                  (aref roots state-index) (generic-plan-state plan)
+                  (aref roots profile-index) profile)
+            ;; Install separately for independent heat counters, publication,
+            ;; debugging and T2 replacement. Packed Core refers to pool indices.
+            (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
+              (retain-loaded-core fn name (vector pools core))
+              fn)))))))
+
+#+egcl
 (defun cold-session ()
   (let* ((world (%world)) (cl (find-package "CL"))
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
@@ -278,7 +320,8 @@
           (gethash cltl2 (world-names world)) "EGCL-CLTL2"
           (world-current world) user)
     (let ((session (new-session world)))
-      (setf (session-helper-installer session) #'install-cold-helper)
+      (setf (session-helper-installer session) #'install-cold-helper
+            (session-generic-installer session) (make-generic-installer))
       (install-conditionals session)
       session)))
 

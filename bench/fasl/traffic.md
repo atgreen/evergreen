@@ -721,3 +721,43 @@ probe instructions after normalizing relocations.
 
 The reader effect is small and code placement changed. Both hash
 intervals include parity. These runs establish no application speedup.
+
+### Reuse generic dispatch entries during FASL loading
+
+The [Pure-TLS probe](pure-tls.lisp) times ASDF:LOAD-SYSTEM inside a
+fresh process, excluding startup. It separately totals the inclusive
+time in CL-SOURCE-FILE load actions and counts compile actions. A warm
+ASDF cache can still leave EGCL compiling dispatchers for DEFGENERIC
+and DEFMETHOD while installing definitions.
+
+Build main (061508553) and the candidate with make -B on x86-64 Linux.
+With the same OCICL configuration in /tmp, run each binary once to
+populate its own XDG_CACHE_HOME. Repeat with the same cache, retaining
+only successful zero-compile runs. SBCL used its existing warm cache.
+Both implementations resolved pure-tls-9c733ea and ironclad-cc43462.
+Their dependency graphs differ, so the SBCL timing is contextual.
+
+```sh
+cd /tmp
+XDG_CACHE_HOME="$cache" taskset -c 4 "$binary" < "$repo/bench/fasl/pure-tls.lisp"
+taskset -c 4 sbcl --noinform < "$repo/bench/fasl/pure-tls.lisp"
+```
+
+[Raw microseconds](pure-tls.csv), 11 rounds on CPU 4, each ordered by
+Python Random(1011).sample over main, cached, sbcl with one generator
+for the experiment. Medians in seconds follow.
+
+| Build | LOAD-SYSTEM | Load actions | Files | Compiles |
+|---|---:|---:|---:|---:|
+| Main | 2.794 | 2.351 | 219 | 0 |
+| Cached dispatch | 1.797 | 1.352 | 219 | 0 |
+| SBCL 2.6.10 | 0.424 | 0.271 | 266 | 0 |
+
+Paired cached/main median ratios were 0.640 [0.630, 0.674] overall
+and 0.573 [0.561, 0.611] for load actions (95% percentile bootstrap,
+10000 resamples of paired ratios, seed 12345). In separate diagnostic
+runs timing INSTALL-HELPER-GENERIC under the 103 Ironclad file loads,
+325 installations fell from 635 to 13 ms. LIVE-GENERIC-ENTRY ran
+325 times before and once after. Other shapes had already been cached.
+Every generic still installs its own callable with independent counters,
+method state and receiver profile. No FASL format change is required.
