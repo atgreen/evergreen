@@ -3,6 +3,7 @@
 
 """Transfer a macro provider and its consumer between isolated EGCL processes."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,9 @@ import zlib
 root = Path(__file__).resolve().parents[2]
 binary = root / "target/release/egcl"
 image = Path(sys.argv[1]).resolve()
+# The header carries the primitive version from the ABI schema.
+primitive = int(re.search(r"\(primitive-version (\d+)\)",
+                          (root / "abi/schema.sexp").read_text()).group(1))
 
 
 def run(directory, driver):
@@ -48,7 +52,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[4] == 4 and original[10:12] == bytes([50, 11])
+    assert original[4] == 4 and original[10:12] == bytes([primitive, 11]), original[:13]
     for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         if name == "version":

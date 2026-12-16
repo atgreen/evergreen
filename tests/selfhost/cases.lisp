@@ -15,6 +15,7 @@
                                  (:empty '(nil))
                                  ((:src :out :dst) (list i))
                                  ((:inputs :outputs :parameters) '(7 4 6))
+                                 (:out-list '((3 5)))
                                  ((:parameter :u32 :imm :failure-slot) (list (+ i 7)))))))
         (format t "(~S ~S)~%" name args)))
     (write-line "))")))
