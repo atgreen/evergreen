@@ -1650,6 +1650,7 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
 fn check_publication(files: &HashMap<String, Vec<u8>>) {
     check_direct_recursion(files);
     check_frameless_return(files);
+    check_key_hash(files);
     check_sparse_return_maps(files);
     check_register_result(files, "RESULT-T2");
     check_register_result(files, "RESULT-DENSE");
@@ -2164,6 +2165,32 @@ fn check_register_result(files: &HashMap<String, Vec<u8>>, name: &str) {
         assert_eq!(result, [expected]);
         assert_eq!(w.last_deopts, exits);
     }
+}
+
+fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let a = w.install(verify(&files["KEY-HASH-T1"]).unwrap()).unwrap();
+    let b = w.install(verify(&files["KEY-HASH-T2"]).unwrap()).unwrap();
+    for body in [a, b] {
+        let code = w.text(body).unwrap();
+        let multiplies = code
+            .windows(4)
+            .filter(|w| *w == [0x48, 0x0f, 0xaf, 0xc2])
+            .count();
+        assert_eq!(multiplies, 2);
+    }
+    let edges = [0, 2, 42, usize::MAX - 1, 1 << 63, (1 << 63) - 2, 1 << 48];
+    for key in edges.into_iter().chain((1..64).map(|bit| 1usize << bit)) {
+        let expected = egcl_runtime::data::fixnum_hash(key);
+        assert!(expected > 0 && expected & 1 == 0);
+        for body in [a, b] {
+            assert_eq!(unsafe { w.invoke(body, &[key]) }.unwrap()[1], expected);
+        }
+    }
+    let pair = w.conses.cons(42, w.conses.nil()).unwrap();
+    let hash = unsafe { w.invoke(a, &[pair]) }.unwrap()[1];
+    assert_ne!(hash, 0);
+    assert_eq!(unsafe { w.invoke(b, &[pair]) }.unwrap()[1], hash);
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {

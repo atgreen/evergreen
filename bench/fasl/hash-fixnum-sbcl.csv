@@ -1,0 +1,11 @@
+pair,order,binary,first,hit_ms,miss_ms
+0,0,after,hit,19.13511,19.83155
+0,1,before,hit,5.593125,6.071064
+1,0,before,miss,5.580304,6.15633
+1,1,after,miss,19.044339,19.551636
+2,0,before,hit,5.557933,6.04352
+2,1,after,hit,19.318923,19.743057
+3,0,after,miss,18.876745,19.895927
+3,1,before,miss,5.576152,6.134821
+4,0,after,hit,19.264469,19.951851
+4,1,before,hit,5.59206,6.117259

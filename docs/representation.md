@@ -153,6 +153,15 @@ Choose lazy, stable 32-bit identity hashes in sparse per-span side tables indexe
 
 EQ uses identity for heap keys. EQL uses equality-compatible numeric and character hashes, including separately allocated equal numbers, and identity elsewhere. Internal table placement is distinct from the CL SXHASH contract and compiler reproducibility. Preserve assigned hashes in saved worlds, rebuild process-dependent buckets on restore and never embed runtime hashes in FASLs. Stress concurrent first use, forced copying, promotion, cons mutation, weak tables, equal bignums and address reuse. No ordinary minor collection may require a whole identity table rehash.
 
+For a fixnum, mix its tagged unsigned 64-bit word with the first two
+xor-shift and multiply rounds of SplitMix64. Take the high 32 bits of
+the second product, add one and tag the result. This keeps zero out of
+the helper result and folds high bits into small power-of-two tables.
+The x86-64 emitter and runtime use the same algorithm. Other keys keep
+the existing helper path. This changes internal bucket placement.
+Saved heaps check the executable fingerprint before admitting existing
+buckets. FASL table literals reconstruct entries from keys and values.
+
 ## Derived pointers
 
 ABI map version 1 prohibits live managed interior pointers across polls, calls, OSR, exits, suspension and deoptimization. Represent array and string cursors as a tagged owner plus checked scalar byte offset. Keep both as SSA recovery uses. Split live ranges and recompute the address after relocation. A displaced array requires the underlying storage owner. Recheck layout, bounds and storage generation after mutations. Ban disguising interior pointers as integers. Tag raw temporaries with provenance and reject a managed-derived live range at map lowering and verifier tests. A future derived-root encoding requires an ABI version change. Stable foreign memory has its own lifetime protocol. Force nursery moves at every backedge, poison old pages and compare resumed scans against baseline.

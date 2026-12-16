@@ -1032,6 +1032,20 @@
         (octets c #x48 #x85 #xc0 #x0f #x84))
     (reference c 0 transfer)))
 
+(defun emit-fixnum-hash (c)
+  ;; RAX holds the tagged word. Mix high and low bits before taking
+  ;; the upper half of the second product, as in runtime key_operation.
+  ;; Split the multipliers into halves that fit target fixnums.
+  (flet ((mix (shift lo hi)
+           (octets c #x48 #x89 #xc2              ; mov rdx, rax
+                   #x48 #xc1 #xea shift           ; shr rdx, shift
+                   #x48 #x31 #xd0 #x48 #xba)     ; xor rax, rdx / movabs rdx, ...
+           (little c lo 4) (little c hi 4)
+           (octets c #x48 #x0f #xaf #xc2)))       ; imul rax, rdx
+    (mix 30 #x1ce4e5b9 #xbf58476d)
+    (mix 27 #x133111eb #x94d049bb))
+  (octets c #x48 #xc1 #xe8 32 #x48 #x8d #x44 #x00 2)) ; tag(hash + 1)
+
 (defun box-raw-double (c transfer)
   ;; RAX is the raw payload. Pass two tagged words to the existing
   ;; non-collecting constructor. No interior pointer survives the call.
@@ -2298,7 +2312,18 @@
                (store-home dst 0)))
             ((:format :key-call :process-env :install-code :symbol-cell)
              (destructuring-bind (dst plan &rest inputs) operands
-               (if (and (eq op :symbol-cell)
+               (cond
+                 ((and (eq op :key-call) (eql plan 0) (= (length inputs) 1))
+                  (let ((slow (fresh-label)) (done (fresh-label)))
+                    (load-home 0 (first inputs))
+                    (emit #xa8 1)
+                    (branch #x85 slow)
+                    (emit-fixnum-hash c)
+                    (branch nil done)
+                    (mark-label c slow)
+                    (emit-buffer-call c +exec-key+ plan inputs homes transfer)
+                    (mark-label c done)))
+                 ((and (eq op :symbol-cell)
                         (or (and (eql plan 13) (= (length inputs) 1))
                             (and (eql plan 14) (= (length inputs) 2))))
                    ;; Read the current callable without a poll. A removed
@@ -2314,12 +2339,13 @@
                            (branch nil done)))
                      (mark-label c miss)
                      (emit #x49 #x8b #x47 +exec-nil+)
-                     (mark-label c done))
-                   (emit-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                     (mark-label c done)))
+                 (t
+                  (emit-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
                                               (:process-env +exec-process-env+)
                                               (:install-code +exec-install-code+)
                                               (:symbol-cell +exec-symbol-cell+))
-                                     plan inputs homes transfer))
+                                    plan inputs homes transfer)))
                (store-home dst 0)))
             (:environment (assert (eql id (caar operations))))
             (:cell-store (emit-buffer-call c +exec-store-slot+ 0 operands homes transfer))

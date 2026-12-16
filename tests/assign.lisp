@@ -751,6 +751,10 @@
 (save-assigned "ROOT-LARGE-READ"
                (build-assigned-machine
                 (test-core 2 102 '((1 :svref 101 0 1 0) (2 :return 101))) 962 1))
+(let ((ops '((1 :key-call 1 0 0) (2 :return 1))))
+  (egcl.abi::save-test "KEY-HASH-T1" 970 1 1 2 ops)
+  (save-assigned "KEY-HASH-T2" (build-assigned-machine (test-core 1 2 ops) 971 1)))
+
 (save-assigned "ROOT-MIXED-READ"
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))

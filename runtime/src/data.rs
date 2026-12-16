@@ -89,6 +89,17 @@ pub fn fixnum(n: i128) -> Option<usize> {
         .then_some(((n as i64) << 1) as usize)
 }
 
+/// Tagged internal table hash for a tagged fixnum. Use the upper half
+/// of the second product of the SplitMix64 mixer. Keep EMIT-FIXNUM-HASH
+/// in sync so native lookups find entries created by the runtime.
+#[inline]
+pub fn fixnum_hash(key: usize) -> usize {
+    debug_assert_eq!(key & 1, 0);
+    let x = (key ^ (key >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let y = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((y >> 32) + 1) << 1
+}
+
 /// # Safety
 /// A heap-tagged word must reference a live object with a valid header.
 unsafe fn heap_words(v: usize, layout: u32) -> Option<*const usize> {
