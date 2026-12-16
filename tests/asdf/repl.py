@@ -173,6 +173,30 @@ with tempfile.TemporaryDirectory() as directory:
     assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
 """) == ["(0 0 10)"]
 
+    # Nested definitions execute at load time and respect the surrounding guard.
+    (work / "guarded.lisp").write_text("""
+(unless (boundp '+guarded+)
+  (defconstant +guarded+ (coerce '(42) '(vector (unsigned-byte 16)))))
+(when (boundp 'never-bound) (defconstant +absent+ (error "unreachable")))
+""")
+    run('(compile-file "guarded.lisp")')
+    assert run("""(load "guarded.fasl")
+(defparameter *saved-guarded* +guarded+)
+(load "guarded.fasl")
+(list (eq *saved-guarded* +guarded+) (aref +guarded+ 0) (boundp '+absent+) (constantp '+guarded+))
+(coerce '(1 4294967295) '(vector (unsigned-byte 32)))
+""") == ["T", "*SAVED-GUARDED*", "T", "(T 42 NIL T)", "#(1 4294967295)"]
+
+    (work / "early-layout.lisp").write_text("""
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defstruct early-layout value))
+""")
+    run('(compile-file "early-layout.lisp")')
+    assert run("""(load "early-layout.fasl")
+(let ((item (make-early-layout :value 17)))
+  (list (typep item 'early-layout) (early-layout-value item)))
+""") == ["T", "(T 17)"]
+
     # Preserve the private positional slot in both a lifted closure and
     # a rest entry at the boundary between register and stack arguments.
     (work / "forward.lisp").write_text("""

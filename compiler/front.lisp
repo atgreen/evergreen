@@ -1593,6 +1593,18 @@ slots. Assign each ID before following any edge, including backedges."
                  (if (eq name 'not) :null (tag-kind s name #'second)))))
            (expanded-expr (x vars)
              (cond
+               ((and (consp x) (world-resident (session-world s))
+                     (eq (car x) (standard-name s "DEFCONSTANT")))
+                (destructuring-bind (op name init &optional doc) x
+                  (declare (ignore op))
+                  (unless (and name (symbolp name) (symbol-package name)
+                               (not (member (symbol-home (session-world s) name)
+                                            '("COMMON-LISP" "KEYWORD") :test #'equal))
+                               (or (null doc) (stringp doc)))
+                    (error 'program-error))
+                  (expr `(,(intern "ADD-NESTED-CONSTANT"
+                                   (lookup-package (session-world s) "EGCL.XC"))
+                          ',name ,init) vars)))
                ((and (consp x) (world-mop-package (session-world s))
                      (eq (car x) (standard-name s "DEFMETHOD")))
                 (expr (nested-method-form s x) vars))

@@ -521,6 +521,12 @@
   (when (session-function-publisher s) (set name value))
   (setf (gethash name (session-constants s)) value))
 
+;; A guarded definition publishes only when its enclosing branch runs.
+#+egcl
+(defun add-nested-constant (name value)
+  (install-target-constant (resident-session) name value)
+  name)
+
 (defun install-definition (s form now loadp)
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
@@ -743,13 +749,19 @@
                (now (and mode (runtime-registration-p s "%REGISTER-STRUCTURE"))))
            (when (and (or now later) (user-home-p w name))
              (let* ((mop (world-mop-package w))
-                    (test (intern (format nil "%STRUCTURE-TEST-~D-~A"
-                                          (incf (world-replacement-count w)) name)
-                                  mop))
-                    (object (make-symbol "OBJECT")))
-               (install-definition s (list (standard-name s "DEFUN") test (list object)
-                                           (list '%structure-p name object))
-                                   now later)
+                    (object (make-symbol "OBJECT"))
+                    (body (list '%structure-p name object))
+                    ;; COMPILE-FILE has no publisher for private DEFUNs.
+                    ;; An immediate initializer needs its own predicate.
+                    (local (and now (not (session-function-publisher s))))
+                    (test (if local
+                              (list 'lambda (list object) body)
+                              (intern (format nil "%STRUCTURE-TEST-~D-~A"
+                                              (incf (world-replacement-count w)) name)
+                                      mop))))
+               (unless local
+                 (install-definition s (list (standard-name s "DEFUN") test (list object) body)
+                                     now later))
                (process-top-level s (list (intern "%REGISTER-STRUCTURE" mop)
                                           (list 'quote name)
                                           (list 'quote (structure-lineage layouts name))
