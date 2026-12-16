@@ -597,9 +597,19 @@ unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> u
 
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        // An execution without a team, such as a synchronous worker,
+        // has no other threads. Locking code asks; answer it.
+        if args == [48] {
+            return exec.nil;
+        }
         exec.pending = 3;
         return exec.nil;
     };
+    // Synchronized tables and the package lock ask this on every access.
+    // Answer from the atomic worker count without the state mutex.
+    if args == [48] {
+        return if team.busy() { 0 } else { exec.nil };
+    }
     let mut state = team.state.lock().unwrap();
     state.threads.entry(0).or_insert_with(|| Record {
         name: exec.nil,

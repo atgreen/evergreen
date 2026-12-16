@@ -222,10 +222,30 @@
 (defun %descriptor-package (row)
   (%new (first row) (second row) nil (fourth row) (fifth row)))
 
+(defun %call-with-registry-lock (fn)
+  ;; A recursive runtime lock keyed by the shared registry's identity.
+  (loop
+    (let ((seen (%thread-op 26)))
+      (when (%thread-op 8 *registry* t) (return))
+      (%thread-op 25 seen)))
+  (unwind-protect (funcall fn)
+    (%thread-op 9 *registry*)))
+
+;;; Changes to the package graph lock the registry while other threads
+;;; run, like SBCL's package graph lock. Package tables are synchronized,
+;;; so readers such as FIND-SYMBOL need no lock.
 (defun %package-entries (pkg)
   (let ((entries (%package-index pkg)))
+    (cond ((hash-table-p entries) entries)
+          ((%thread-op 24)
+           ;; Two threads must not each build and publish a table.
+           (%call-with-registry-lock (lambda () (%build-package-entries pkg))))
+          (t (%build-package-entries pkg)))))
+
+(defun %build-package-entries (pkg)
+  (let ((entries (%package-index pkg)))
     (if (hash-table-p entries) entries
-        (let ((symbols (make-hash-table :test 'equal :size (length entries))))
+        (let ((symbols (make-hash-table :test 'equal :size (length entries) :synchronized t)))
           (dolist (entry entries)
             (setf (gethash (first entry) symbols) (cddr entry)))
           (setf (%package-index pkg) symbols)))))
@@ -239,16 +259,22 @@
   ;; Keep the original entries independently of name-index materialization.
   ;; Imported symbols have only one home, even if several packages list them.
   (let ((rows (%registry-home-index registry)))
+    (if (or (hash-table-p rows) (not (%thread-op 24)))
+        (%build-registry-homes registry)
+        (%call-with-registry-lock (lambda () (%build-registry-homes registry))))))
+
+(defun %build-registry-homes (registry)
+  (let ((rows (%registry-home-index registry)))
     (if (hash-table-p rows) rows
-        (let ((homes (make-hash-table :test 'eq)))
+        (let ((homes (make-hash-table :test 'eq :synchronized t)))
           (dolist (row rows)
             (%install-homes (cdr row) (car row) homes))
           (setf (%registry-home-index registry) homes)))))
 
 (defun %load (descriptors &optional startup)
-  (let ((table (make-hash-table :test 'equal)) (homes nil)
-        (pending (make-hash-table :test 'equal)))
-    (let ((packages nil) (docs (make-hash-table :test 'equal)))
+  (let ((table (make-hash-table :test 'equal :synchronized t)) (homes nil)
+        (pending (make-hash-table :test 'equal :synchronized t)))
+    (let ((packages nil) (docs (make-hash-table :test 'equal :synchronized t)))
       (dolist (row descriptors)
         (let ((name (first row)))
           (if (and startup (not (member name startup :test #'equal)))
@@ -339,9 +365,14 @@
   (%new-symbol (%copy-name name) nil))
 
 (defun %intern (name &optional (designator *package*))
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%intern-unlocked name designator)))
+      (%intern-unlocked name designator)))
+
+(defun %intern-unlocked (name &optional (designator *package*))
   (let ((pkg (%resolve designator)))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
-      (when status (return-from %intern (values symbol status))))
+      (when status (return-from %intern-unlocked (values symbol status))))
     (let* ((key (%copy-name name))
            (symbol (%new-symbol key (%package-canonical pkg)))
            (status (if (eq pkg (find-package "KEYWORD")) :external :internal)))
@@ -567,6 +598,11 @@
     (cdr head)))
 
 (defun %unuse-package (names &optional (designator *package*))
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%unuse-package-unlocked names designator)))
+      (%unuse-package-unlocked names designator)))
+
+(defun %unuse-package-unlocked (names &optional (designator *package*))
   (let ((pkg (%resolve designator)))
     (loop for parent in (%parents names) do
       (when (member parent (%package-uses pkg))
@@ -594,6 +630,11 @@
                    (setf (gethash name proposed) entry)))))))))))
 
 (defun %use-package (names &optional (designator *package*))
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%use-package-unlocked names designator)))
+      (%use-package-unlocked names designator)))
+
+(defun %use-package-unlocked (names &optional (designator *package*))
   (let ((pkg (%resolve designator)) (proposed (make-hash-table :test 'equal))
         (additions nil))
     (loop for parent in (%parents names) do
@@ -622,10 +663,15 @@
     (setf (%package-shadows pkg) keep)))
 
 (defun %unintern (symbol &optional (designator *package*))
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%unintern-unlocked symbol designator)))
+      (%unintern-unlocked symbol designator)))
+
+(defun %unintern-unlocked (symbol &optional (designator *package*))
   (let* ((pkg (%resolve designator)) (name (symbol-name symbol))
          (entry (gethash name (%package-entries pkg)))
          (uses (%package-uses pkg)) (prior nil))
-    (unless (and entry (eq symbol (cdr entry))) (return-from %unintern nil))
+    (unless (and entry (eq symbol (cdr entry))) (return-from %unintern-unlocked nil))
     ;; Removing a shadow can expose two distinct inherited symbols.
     (loop while uses do
       (let ((other (gethash name (%package-entries (car uses)))))
@@ -673,6 +719,11 @@
         (setf (%package-shadows pkg) (cons symbol (%package-shadows pkg)))))))
 
 (defun %mutate (mode items designator)
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%mutate-unlocked mode items designator)))
+      (%mutate-unlocked mode items designator)))
+
+(defun %mutate-unlocked (mode items designator)
   (let ((pkg (%resolve designator)))
     (unless (listp items) (setf items (list items)))
     (loop while items do
@@ -682,6 +733,11 @@
 (defun %import (symbols &optional (pkg *package*)) (%mutate :import symbols pkg))
 (defun %export (symbols &optional (pkg *package*)) (%mutate :export symbols pkg))
 (defun %unexport (symbols &optional (designator *package*))
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%unexport-unlocked symbols designator)))
+      (%unexport-unlocked symbols designator)))
+
+(defun %unexport-unlocked (symbols &optional (designator *package*))
   (let ((pkg (%resolve designator)) (pending nil))
     (dolist (symbol (if (listp symbols) symbols (list symbols)))
       (let ((name (symbol-name symbol)))
@@ -697,8 +753,13 @@
   (%mutate :shadowing-import symbols pkg))
 
 (defun %delete-package (designator)
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%delete-package-unlocked designator)))
+      (%delete-package-unlocked designator)))
+
+(defun %delete-package-unlocked (designator)
   (when (and (packagep designator) (not (%package-canonical designator)))
-    (return-from %delete-package nil))
+    (return-from %delete-package-unlocked nil))
   (let* ((pkg (%resolve designator)) (names (%registry-names *registry*))
          (entries (%package-entries pkg)))
     (when (or (%package-users pkg) (eq pkg (find-package "COMMON-LISP"))
@@ -733,11 +794,16 @@
     (not (eq i (length b)))))
 
 (defun %make-package (name &key nicknames use)
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%make-package-unlocked name :nicknames nicknames :use use)))
+      (%make-package-unlocked name :nicknames nicknames :use use)))
+
+(defun %make-package-unlocked (name &key nicknames use)
   (let* ((canonical (string name))
          (pending (%registry-pending *registry*))
          (row (gethash canonical pending))
          (pkg (if row (%descriptor-package row)
-                  (%new canonical nil nil (make-hash-table :test 'equal) nil))))
+                  (%new canonical nil nil (make-hash-table :test 'equal :synchronized t) nil))))
     (%register pkg name nicknames use t)
     (when row
       (when (sixth row) (setf (gethash (cons pkg t) (%registry-docs *registry*)) (sixth row)))
@@ -746,12 +812,22 @@
     pkg))
 
 (defun %publish-package (name)
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%publish-package-unlocked name)))
+      (%publish-package-unlocked name)))
+
+(defun %publish-package-unlocked (name)
   (let ((row (gethash name (%registry-pending *registry*))))
     (if row
         (%make-package name :nicknames (second row) :use (third row))
         (%resolve name))))
 
 (defun %rename-package (designator new-name &optional nicknames)
+  (if (%thread-op 24)
+      (%call-with-registry-lock (lambda () (%rename-package-unlocked designator new-name nicknames)))
+      (%rename-package-unlocked designator new-name nicknames)))
+
+(defun %rename-package-unlocked (designator new-name &optional nicknames)
   (%register (%resolve designator) new-name nicknames nil nil))
 
 (defun %register (pkg new-name nicknames use creating)
