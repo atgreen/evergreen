@@ -132,6 +132,22 @@ with tempfile.TemporaryDirectory() as directory:
     assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
 """) == ["(0 0 10)"]
 
+    # The FASL resolver must see the loading session's current helpers.
+    (work / "designator.lisp").write_text("(defun resolve-late (fn arg) (funcall fn arg))")
+    run('(compile-file "designator.lisp")')
+    assert run("""(load "designator.fasl")
+(defun late (x) (+ x 1))
+(resolve-late 'late 3)
+(resolve-late 'late 3)
+(defparameter *h* (egcl.xc::session-helpers (egcl.xc::resident-session)))
+(progn (setf (gethash 'late *h*) (lambda (x) (values x :new))) nil)
+(multiple-value-list (resolve-late 'late 3))
+(remhash 'late *h*)
+(resolve-late 'late 3)
+(defun late (x) (+ x 2))
+(resolve-late 'late 3)
+""") == ["T", "LATE", "4", "4", "*H*", "NIL", "(3 :NEW)", "T", "4", "LATE", "5"]
+
     # A restored session must remember the embedded compiler's DEFVARs.
     # An ordinary lexical binding would be invisible in the reader function.
     assert run("""(defun read-ties () egcl.xc::*prefer-ties*)

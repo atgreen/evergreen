@@ -6,7 +6,22 @@
 ;;; pages contain 1024 heads. Both pages and directories are simple
 ;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
-  test capacity buckets entries (count 0) free shared)
+  test capacity buckets entries (count 0) free shared symbol-miss)
+
+(defun %designator-resolver (table)
+  ;; Only the compiler's EQUAL helper table uses this negative cache.
+  ;; A miss returns the symbol itself. The native fallback then reads its
+  ;; current binding, including replacements and FMAKUNBOUND.
+  (lambda (fn)
+    (let ((ticket (%table-symbol-miss table)))
+      (cond ((and fn (eq fn (car ticket))) fn)
+            ((symbolp fn)
+             (unless ticket
+               (setf ticket (cons nil nil) (%table-symbol-miss table) ticket))
+             (multiple-value-bind (helper present) (%gethash fn table)
+               (unless present (setf (car ticket) fn))
+               (or helper fn)))
+            (t fn)))))
 
 (defun %copy-slots (slots)
   (let ((out (make-array (length slots))))
@@ -212,7 +227,12 @@
                 (svref page (+ at 2)) value
                 (svref page (+ at 3)) (svref heads j)
                 (svref heads j) offset
-                (%table-count table) (+ count 1)))))
+                (%table-count table) (+ count 1))
+          ;; Retire the ticket rather than clearing its key. An older
+          ;; lookup may still be filling it. Only insertion can turn
+          ;; an absent symbol into a present one in an EQUAL table.
+          (when (and (symbolp key) (%table-symbol-miss table))
+            (setf (%table-symbol-miss table) nil)))))
     value))
 
 (defun %fill-literal-table (table objects edges)

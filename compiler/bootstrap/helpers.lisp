@@ -223,7 +223,8 @@
                  (link (cond (collect-body kind)
                              ((consp kind) (layout-miss-helper s kind))
                              (t (ecase kind
-                                  (:resolve (lambda (fn) (helper-designator s fn)))
+                                  (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
+                                                     (session-helpers s)))
                                   (:read #'symbol-value)
                                   (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body

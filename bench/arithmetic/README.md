@@ -2674,3 +2674,28 @@ SBCL 2.6.10 used speed 3, safety 1, debug 0 and --sbcl-iterations
 175000000. Seven pairs within one process pair per designator on CPU 5
 gave 1.53 vs 2.10 ns (EGCL vs SBCL) for functions and 43.74 vs 2.31 ns
 for symbols. The latter still pays the resolver cost (eg2-mk71).
+
+### Remember a missing symbol override (eg2-mk71)
+
+Use the eg2-7t4k protocol against 4938cb171 with both bundles promoted
+automatically. For --funcall symbol, measure 6M iterations on main and
+45M on the candidate, using --baseline-iterations for the first binary
+and --iterations for the second. Reverse those counts when reversing
+launch order. The function control uses 160M on both. Each row uses
+12 independent pairs on CPU 4, in ns per iteration.
+
+| Designator | Before | After | Faster pairs | Ratio and 95% interval |
+|---|---:|---:|---:|---:|
+| Symbol | 45.27 | 6.00 | 12/12 | 0.137 [0.127, 0.184] |
+| Function | 1.530 | 1.521 | 9/12 | 0.993 [0.991, 1.004] |
+
+CPU 5 perf stat measured 1126 to 202 instructions per symbol iteration
+(55M trips) and 58 on both builds for function objects. Seven pairs in
+one process pair per designator on CPU 5 measured EGCL vs SBCL 2.6.10
+(speed 3, safety 1, debug 0, 175M iterations) at 5.96 vs 2.31 ns for
+symbols and 1.52 vs 2.10 for function objects.
+
+The symbol loop repeatedly uses one user-defined name. A single cached
+miss belongs to the session's helper table. Alternating names can evict
+each other and positive helper matches still pay for lookup. Native
+dispatch continues to read the current function cell on every miss.
