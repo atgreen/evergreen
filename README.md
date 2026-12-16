@@ -196,6 +196,10 @@ The [early SBCL comparison](bench/early.md)
 covers selected kernels on one machine. See the [validation plan](docs/validation.md)
 for broader performance and FASL loading goals.
 
+The Ironclad port can use EGCL-EXT block operations for AES, GHASH, SHA-2
+and Keccak. The AES implementation uses secret-dependent table lookups.
+Avoid these primitives where timing or cache side channels are a concern.
+
 ## Garbage collection
 
 **Timber** is the default generational collector. It pauses Lisp during

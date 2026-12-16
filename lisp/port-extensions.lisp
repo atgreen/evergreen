@@ -105,4 +105,38 @@
 
 (import '(cas string-to-octets octets-to-string inflate) :egcl-ext)
 (export '(cas string-to-octets octets-to-string inflate) :egcl-ext)
+;;; Ironclad owns the state vectors. These operations update them in
+;;; place and return NIL. The numeric selectors match code/crypto.rs.
+(defmacro define-block-operation (name mode &rest args)
+  ;; Signal a catchable PROGRAM-ERROR for missing or extra arguments
+  ;; even on callers whose fixed-arity ABI check would terminate the call.
+  `(defun ,name (&optional ,@(loop for arg in args collect
+                                  `(,arg (error 'program-error))) &rest extra)
+     (when extra (error 'program-error))
+     (unless (egcl-prim:crypto-block ,mode ,@args)
+       (error 'simple-type-error :datum :redacted :expected-type nil
+              :format-control "Invalid arguments to ~S" :format-arguments (list ',name)))
+     nil))
+
+(define-block-operation crypto-aes-encrypt-block 0 keys rounds src start dst offset)
+(define-block-operation crypto-aes-decrypt-block 1 keys rounds src start dst offset)
+(define-block-operation crypto-ghash-mul 2 accumulator key)
+(define-block-operation crypto-sha256-block 3 state data start)
+(define-block-operation crypto-sha256-words 4 state words)
+(define-block-operation crypto-sha512-block 5 state data start)
+(define-block-operation crypto-sha512-words 6 state words)
+(define-block-operation crypto-keccak-f1600 7 state)
+(define-block-operation crypto-keccak-absorb 8 state rate data start)
+
+(let ((names '(crypto-aes-encrypt-block
+               crypto-aes-decrypt-block
+               crypto-ghash-mul
+               crypto-sha256-block
+               crypto-sha256-words
+               crypto-sha512-block
+               crypto-sha512-words
+               crypto-keccak-f1600
+               crypto-keccak-absorb)))
+  (import names :egcl-ext)
+  (export names :egcl-ext))
 (in-package :cl-user)

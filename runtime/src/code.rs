@@ -8,6 +8,7 @@ mod control;
 mod embedded;
 mod ffi;
 mod sockets;
+mod crypto;
 mod environment;
 mod events;
 mod files;
