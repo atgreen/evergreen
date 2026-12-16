@@ -425,6 +425,23 @@
   (dolist (name '("WITH-ACCESSORS" "WITH-SLOTS"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-instance-bindings s form))))
+  ;; Sample before formatting, so output allocation and CPU time stay
+  ;; outside the measured interval. MULTIPLE-VALUE-PROG1 preserves even
+  ;; zero values without converting them to a list.
+  (setf (gethash (standard-name s "TIME") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op expression) form
+            (declare (ignore op))
+            (let ((clock (target-symbol (session-world s) "EGCL-PRIM" "CLOCK"))
+                  (real (gensym)) (cpu (gensym)) (bytes (gensym)) (gc (gensym)))
+              `(let ((,gc (,clock 6)) (,bytes (,clock 5))
+                     (,cpu (,clock 1)) (,real (,clock 0)))
+                 (,(standard-name s "MULTIPLE-VALUE-PROG1") ,expression
+                   (,(standard-name s "FORMAT") ,(standard-name s "*TRACE-OUTPUT*")
+                    "~&~D us elapsed, ~D us CPU, ~D us GC, ~D bytes allocated~%"
+                    (- (,clock 0) ,real) (- (,clock 1) ,cpu)
+                    (- (,clock 6) ,gc) (- (,clock 5) ,bytes))))))))
   (setf (gethash (standard-name s "WITH-COMPILATION-UNIT") (session-macros s))
         (lambda (form env) (declare (ignore env)) (compilation-unit-form s form)))
   (setf (gethash (standard-name s "WITH-STANDARD-IO-SYNTAX") (session-macros s))

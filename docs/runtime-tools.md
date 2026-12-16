@@ -6,7 +6,16 @@ built in. The Java and Python systems are optional.
 
 ## Find where time went
 
-Start before the workload and stop before printing results. In the REPL,
+For a single expression, use `(time (asdf:load-system :babel))`.
+`TIME` evaluates the form once, writes a report to `*trace-output*` on
+normal return and preserves all returned values. The three durations
+are in microseconds. Elapsed time includes waiting. CPU time covers the
+whole process, so other threads can push it above elapsed time. GC time
+covers collection pauses on the current heap. Allocated bytes include
+fresh Lisp objects and conses, excluding collector copies and native
+buffers. For small operations, time a loop to reduce clock overhead.
+
+For a breakdown by runtime event, start before the workload and stop before printing results. In the REPL,
 each form itself requires compilation, so an empty experiment can include
 code installation.
 
