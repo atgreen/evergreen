@@ -622,23 +622,34 @@
            (when src (input 0 src))
            (ecase op
              (:structure
-              ;; RAX holds the object. Preserve the supplied true value
-              ;; until both its tag and one of its layouts have matched.
-              (destructuring-bind (kind operand variants) (second args)
-                (declare (ignore operand))
-                (assert (eq kind :test))
-                (let ((miss (gensym)) (hit (gensym)) (done (gensym)))
-                  (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
-                  (dolist (row variants)
-                    (emit #x81 #x78 (ldb (byte 8 0) (- egcl.abi::+instance-tag+)))
-                    (egcl.abi::little c (first row) 4)
-                    (branch #x84 hit))
-                  (egcl.abi::mark-label c miss)
-                  (emit #x49 #x8b #x47 egcl.abi::+exec-nil+ #xe9)
-                  (egcl.abi::reference c 0 done)
-                  (egcl.abi::mark-label c hit)
-                  (input 0 (second inputs))
-                  (egcl.abi::mark-label c done))))
+              (destructuring-bind (kind index variants) (second args)
+                (flet ((compare-layout (id)
+                         (emit #x81 #x78 (ldb (byte 8 0) (- egcl.abi::+instance-tag+)))
+                         (egcl.abi::little c id 4)))
+                  (ecase kind
+                    (:test
+                     (let ((miss (gensym)) (hit (gensym)) (done (gensym)))
+                       (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
+                       (dolist (row variants)
+                         (compare-layout (first row))
+                         (branch #x84 hit))
+                       (egcl.abi::mark-label c miss)
+                       (emit #x49 #x8b #x47 egcl.abi::+exec-nil+ #xe9)
+                       (egcl.abi::reference c 0 done)
+                       (egcl.abi::mark-label c hit)
+                       (input 0 (second inputs))
+                       (egcl.abi::mark-label c done)))
+                    (:read
+                     ;; Both failures need the original object in RAX.
+                     (let* ((id (caar variants))
+                            (slot (and egcl.abi::*structure-error-link*
+                                       (funcall egcl.abi::*structure-error-link* id nil)))
+                            (miss (egcl.abi::unary-failure-label c 0 slot bad-list)))
+                       (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
+                       (compare-layout id)
+                       (branch #x85 miss)
+                       (emit #x48 #x8b #x80)
+                       (egcl.abi::little c (- (* 8 (1+ index)) egcl.abi::+instance-tag+) 4)))))))
              (:character (egcl.abi::emit-character c (second args)))
              (:tag-test (egcl.abi::emit-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
              (:fixnum-test (egcl.abi::emit-fixnum-test c (fourth args) (fifth args)

@@ -4095,6 +4095,17 @@ fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
         }
     }
     let mut w = Window::reserve(1).unwrap();
+    let reader = w.install(verify(&files["LAYOUT-READ"]).unwrap()).unwrap();
+    let object = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[2, 44]).unwrap();
+    let wrong = w.conses.instance(FIRST_INSTANCE_LAYOUT + 1, &[0]).unwrap();
+    assert_eq!(
+        unsafe { w.invoke(reader, &[object, 88]) }.unwrap(),
+        [3, 44, object, 88]
+    );
+    for bad in [42, w.conses.nil(), wrong] {
+        assert_eq!(unsafe { w.invoke(reader, &[bad, 88]) }, Err(2));
+    }
+    let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["STORE-SLOT"]).unwrap()).unwrap();
     let hot = w
         .install_specialized(verify(&files["STORE-SLOT-T2"]).unwrap(), base, &[])

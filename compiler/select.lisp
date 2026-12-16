@@ -154,9 +154,14 @@
                         :clobbers '(:slow-arithmetic :flags)))
       ((and *select-leaves* (or analysis guard-fixnums)
             (or (leaf-operation-p op target)
-                ;; Structure predicates have no signaling or allocating edge.
                 (and (eq target :x64) (eq op :structure)
-                     (eq (first (instruction-immediate inst)) :test)))
+                     (destructuring-bind (kind index variants) (instruction-immediate inst)
+                       (declare (ignore index))
+                       ;; A single ordinary tagged field needs no boxing
+                       ;; and the unary failure exits the frame.
+                       (or (eq kind :test)
+                           (and (eq kind :read) variants (not (cdr variants))
+                                (null (second (first variants))))))))
             ;; A bignum operand needs the resumable template helper.
             ;; Leaf exits never rejoin, so require proven fixnum inputs.
             (or (not (member op '(:logand :ash-right)))
