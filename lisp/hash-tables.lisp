@@ -6,7 +6,10 @@
 ;;; pages contain 1024 heads. Both pages and directories are simple
 ;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
-  test capacity buckets entries (count 0) free shared symbol-miss weakness synchronized)
+  test capacity buckets entries (count 0) free shared symbol-miss weakness synchronized
+  ;; Odd while a locked writer changes a synchronized table. Readers
+  ;; retry when it is odd or has changed across their probe.
+  (version 0))
 
 ;;; A :SYNCHRONIZED table serializes every operation while other threads
 ;;; run, as in SBCL. The runtime keys the recursive lock by the table's
@@ -277,8 +280,66 @@
 
 (defun %gethash-synchronized (key table default)
   (if (%thread-op 24)
-      (%gethash-locked key table default)
+      (%gethash-optimistic key table default)
       (%gethash-unlocked key table default)))
+
+;;; Lock-free read of a synchronized table while other threads run, as a
+;;; seqlock: accept a probe only if the version was even and unchanged
+;;; across it. On x86-64 loads are not reordered with loads, nor stores
+;;; with stores, so the writer's version stores bracket its changes.
+;;; Weak tables, and readers that keep losing to writers, take the lock.
+(defun %gethash-optimistic (key table default)
+  (if (%table-weakness table)
+      (%gethash-locked key table default)
+      (let ((hash (%hash table key)))
+        (dotimes (i 64)
+          (let ((before (%table-version table)))
+            (when (evenp before)
+              (multiple-value-bind (value found complete) (%probe table key hash)
+                (when (and complete (eq before (%table-version table)))
+                  (return-from %gethash-optimistic
+                    (if found (values value t) (values default nil))))))))
+        (%gethash-locked key table default))))
+
+;;; Find KEY without trusting the table to stay consistent: check every
+;;; index before use and bound the chain walk. The third value is NIL if
+;;; the probe saw an inconsistent table and must be retried.
+(defun %probe (table key hash)
+  (let ((capacity (%table-capacity table))
+        (buckets (%table-buckets table))
+        (pages (%table-entries table))
+        (test (%table-test table)))
+    (unless (and (typep capacity 'fixnum) (> capacity 0)
+                 (simple-vector-p buckets) (simple-vector-p pages))
+      (return-from %probe (values nil nil nil)))
+    (let* ((index (logand hash (- capacity 1)))
+           (row (ash index -10)))
+      (unless (< row (length buckets)) (return-from %probe (values nil nil nil)))
+      (let ((heads (svref buckets row)) (column (logand index 1023)) (steps 0) (entry nil))
+        (when heads
+          (unless (and (simple-vector-p heads) (< column (length heads)))
+            (return-from %probe (values nil nil nil)))
+          (setf entry (svref heads column)))
+        (loop while entry do
+          (unless (and (typep entry 'fixnum) (>= entry 0) (< (ash entry -10) (length pages)))
+            (return-from %probe (values nil nil nil)))
+          (let ((page (svref pages (ash entry -10))) (at (logand entry 1023)))
+            (unless (and (simple-vector-p page) (< (+ at 3) (length page)))
+              (return-from %probe (values nil nil nil)))
+            (let ((candidate (svref page (+ at 1))))
+              (when (or (eq key candidate)
+                        (and (eq hash (svref page at)) (%matches test key candidate)))
+                (return-from %probe (values (svref page (+ at 2)) t t)))
+              (setf entry (svref page (+ at 3)))
+              (when (> (setf steps (+ steps 1)) (+ capacity 1))
+                (return-from %probe (values nil nil nil))))))
+        (values nil nil t)))))
+
+;;; Bracket a locked change to a synchronized table for optimistic readers.
+(defun %call-changing-table (table fn)
+  (setf (%table-version table) (+ (%table-version table) 1))
+  (unwind-protect (funcall fn)
+    (setf (%table-version table) (+ (%table-version table) 1))))
 
 ;;; Keep closures out of the unlocked paths, which allocate none.
 (defun %gethash-locked (key table default)
@@ -328,7 +389,7 @@
       (%put-unlocked key table default value)))
 
 (defun %put-locked (key table default value)
-  (%call-with-table-lock table (lambda () (%put-unlocked key table default value))))
+  (%call-with-table-lock table (lambda () (%call-changing-table table (lambda () (%put-unlocked key table default value))))))
 
 (defun %put-unlocked (key table default value)
   (declare (ignore default))
@@ -411,7 +472,7 @@
       (%remhash-unlocked key table)))
 
 (defun %remhash-locked (key table)
-  (%call-with-table-lock table (lambda () (%remhash-unlocked key table))))
+  (%call-with-table-lock table (lambda () (%call-changing-table table (lambda () (%remhash-unlocked key table))))))
 
 (defun %remhash-unlocked (key table)
   (when (%table-shared table) (%detach-table table))
@@ -478,7 +539,7 @@
       (%clrhash-unlocked table)))
 
 (defun %clrhash-locked (table)
-  (%call-with-table-lock table (lambda () (%clrhash-unlocked table))))
+  (%call-with-table-lock table (lambda () (%call-changing-table table (lambda () (%clrhash-unlocked table))))))
 
 (defun %clrhash-unlocked (table)
   (%retire-designators table)

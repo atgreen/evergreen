@@ -141,6 +141,14 @@ impl<'a> Chain<'a> {
         std::mem::swap(&mut self.target, &mut local.target);
     }
 
+    /// This thread's PROGV binding of a heap symbol, if any.
+    pub(super) fn fresh_binding(&self, symbol: usize) -> Option<usize> {
+        self.records.iter().rev().find_map(|r| match r.kind {
+            Kind::Fresh([name, cell]) if name == symbol => Some(cell),
+            _ => None,
+        })
+    }
+
     /// Whether `symbol` is an image symbol with a global value word.
     pub(super) fn pinned(&self, symbol: usize) -> bool {
         self.index(symbol).is_some()
