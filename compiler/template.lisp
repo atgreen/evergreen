@@ -2150,10 +2150,12 @@
                (branch #x80 slow)
                (store-home dst 0)))
             ((:store :svstore :char-store :schar-store)
-             (destructuring-bind (dst owner index value &optional slot) operands
-               (emit-vector-call c op (list owner index value) homes
-                                 (indexed-miss c bad-list slot owner index value) transfer)
-               (store-home dst 0)))
+             (unless (and shuffle (eq op :svstore)
+                          (funcall shuffle :svstore id c #'load-home #'store-home operands))
+               (destructuring-bind (dst owner index value &optional slot) operands
+                 (emit-vector-call c op (list owner index value) homes
+                                   (indexed-miss c bad-list slot owner index value) transfer)
+                 (store-home dst 0))))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
                (emit-vector-call c mode inputs homes bad-list transfer)

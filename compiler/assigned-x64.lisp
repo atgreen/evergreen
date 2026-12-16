@@ -515,35 +515,73 @@
 (defun x64-vector-displacement (index)
   (+ (- 16 egcl.abi::+heap-tag+) (* 8 index)))
 
-(defun x64-repeated-vector-reads (machine schedule)
+(defun x64-store-plan (machine op index copies schedule proofs)
+  ;; SETF commonly ends with three private copies into the template
+  ;; homes. Consume their sources directly if nothing intervenes.
+  (let* ((inst (machine-op-source op))
+         (args (machine-op-inputs op))
+         (plan (machine-function-assignment machine))
+         (positions (live-plan-positions (machine-function-liveness machine)))
+         (before (move-schedule-before schedule))
+         (after (move-schedule-after schedule))
+         (sources nil))
+    (when (and (every (lambda (copy) (and copy (eq :copy (machine-op-opcode copy)))) copies)
+               (not (gethash (instruction-id inst) before))
+               (loop for copy in copies
+                     for id = (instruction-id (machine-op-source copy))
+                     for dst = (first (machine-op-outputs copy))
+                     for src = (first (machine-op-inputs copy))
+                     always (and (member dst args) (not (member src args))
+                                 (not (mask-member-p (ssa-name-variable dst)
+                                                     (instruction-live-after inst)))
+                                 (not (gethash id after)) (not (gethash id before)))))
+      (dolist (copy copies)
+        (setf (gethash (instruction-id (machine-op-source copy)) proofs) :omit)
+        (push (cons (first (machine-op-outputs copy))
+                    (assigned-location plan (first (machine-op-inputs copy))
+                                       (gethash copy positions))) sources)))
+    (flet ((source (arg)
+             (or (cdr (assoc arg sources)) (list :slot (ssa-name-variable arg)))))
+      (list index (source (first args)) (source (third args))))))
+
+(defun x64-vector-access-proofs (machine schedule)
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
-  ;; Keep only facts from blocks that dominate the current read.
+  ;; Keep only facts from blocks that dominate the current access.
   (let ((blocks (machine-function-blocks machine)) proofs known)
     (dolist (block (cfg-blocks (machine-function-cfg machine)))
-      (let (prior)
+      (let (oldest previous prior)
         (dolist (op (aref blocks (bb-index block)))
-          (when (svref-leaf-p op)
+          (when (or (svref-leaf-p op)
+                    (and known (eq :svstore (instruction-op (machine-op-source op)))))
             (unless known (setf known (make-hash-table :test #'eq)))
             (let* ((owner (copy-source (first (machine-op-inputs op))))
                    (index (literal-step (second (machine-op-inputs op))))
                    (path (gethash owner known)))
               (loop while (and path (not (dominates-block-p (caar path) block)))
                     do (pop path))
-              (let ((high (if path (cdar path) -1)))
-                (when path
+              (let* ((high (if path (cdar path) -1))
+                     (bounded (and index (<= 0 index high)))
+                     (direct (and bounded (typep (x64-vector-displacement index) '(signed-byte 32))))
+                     (read (svref-leaf-p op)))
+                ;; A store needs the full proof. Partial facts can still
+                ;; remove a read's layout or bounds checks independently.
+                (when (and path (or read direct))
                   (unless proofs (setf proofs (make-hash-table)))
                   (setf (gethash (instruction-id (machine-op-source op)) proofs)
-                        (cond ((not (and index (<= 0 index high))) :layout)
-                              ((not (typep (x64-vector-displacement index) '(signed-byte 32))) :bounds)
+                        (cond ((not read)
+                               (x64-store-plan machine op index (list oldest previous prior)
+                                               schedule proofs))
+                              ((not bounded) :layout)
+                              ((not direct) :bounds)
                               (t
                                (when (private-index-literal-p prior op schedule)
                                  (setf (gethash (instruction-id (machine-op-source prior)) proofs) :omit))
                                index))))
-                (when (or (null path) (and index (> index high)))
+                (when (and read (or (null path) (and index (> index high))))
                   (push (cons block (max high (or index -1))) path))
                 (setf (gethash owner known) path))))
-          (setf prior op))))
+          (setf oldest previous previous prior prior op))))
     proofs))
 
 (defun encode-x64-leaf (leaf context c homes load store vector-proof)
@@ -1306,7 +1344,7 @@
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine)) (register-call nil)
          (vector-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
-                          (x64-repeated-vector-reads machine schedule)))
+                          (x64-vector-access-proofs machine schedule)))
          (zero-branches (unless (or force-exit (cfg-origins cfg))
                           (x64-zero-branches machine schedule)))
          (fixnum-branches (unless (or force-exit (cfg-origins cfg))
@@ -1405,6 +1443,16 @@
                  (emit-recipe-exit c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
+                 (:svstore
+                  (let ((proof (and vector-proofs (gethash id vector-proofs))))
+                    (when proof
+                      (destructuring-bind (index owner value) proof
+                        ;; RAX is reserved. Copy the owner before writing RDX.
+                        (encode-assigned-move c homes load store '(:reg 0) owner)
+                        (encode-assigned-move c homes load store '(:reg 2) value)
+                        (egcl.abi::emit-tagged-store c (x64-vector-displacement index) nil)
+                        (funcall store (first detail) 2)
+                        t))))
                  (:leaf
                   (let ((source (and fixnum-branches (gethash id fixnum-branches))))
                     (cond ((eq source :omit) nil)

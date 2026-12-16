@@ -256,8 +256,36 @@
   (let* ((ops `((1 :constant 1 ,index) (2 :svref 2 0 1)
                 (3 :constant 3 ,index) (4 :svref 4 0 3) (5 :return 2 4)))
          (machine (build-assigned-machine (test-core 1 5 ops) 928 1 :target :x64))
-         (proofs (x64-repeated-vector-reads machine (schedule-assignment machine))))
+         (proofs (x64-vector-access-proofs machine (schedule-assignment machine))))
     (assert (eql (gethash 4 proofs) (if (< index 268435455) index :bounds)))))
+
+(flet ((store-proof (ops)
+         (let* ((machine (build-assigned-machine (test-core 2 7 ops) 928 1 :target :x64))
+                (proofs (x64-vector-access-proofs machine (schedule-assignment machine))))
+           (and proofs (gethash 6 proofs)))))
+  ;; A dominating read covers lower slots of the same SSA vector only.
+  (dolist (case '((0 0 t) (0 2 t) (0 3 nil) (0 -1 nil) (1 1 nil)))
+    (destructuring-bind (owner index expected) case
+      (let ((proof (store-proof
+                    `((1 :constant 2 2) (2 :svref 3 0 2) (3 :copy 4 ,owner)
+                      (4 :constant 5 ,index) (6 :svstore 6 4 5 3) (7 :return 6)))))
+        (assert (eql (not (null proof)) expected))
+        (when proof (assert (= (first proof) index))))))
+  ;; The taken edge never checked the vector.
+  (assert (not (store-proof '((1 :constant 2 1) (2 :branch-nil 1 join)
+                              (3 :svref 3 0 2) (4 :label join)
+                              (6 :svstore 6 0 2 1) (7 :return 6))))))
+
+(dolist (live '(nil t))
+  ;; All three copies can disappear only if none is read after the store.
+  (let* ((ops `((1 :constant 2 1) (2 :svref 3 0 2)
+                (3 :copy 4 1) (4 :copy 5 0) (5 :copy 6 2)
+                (6 :svstore 7 5 6 4) (7 :return 7 ,(if live 4 3))))
+         (machine (build-assigned-machine (test-core 2 8 ops) 928 1 :target :x64))
+         (proofs (x64-vector-access-proofs machine (schedule-assignment machine))))
+    (assert (= 1 (first (gethash 6 proofs))))
+    (dolist (id '(3 4 5))
+      (assert (eq (gethash id proofs) (unless live :omit))))))
 
 (dolist (source '((:constant 2 -1) (:copy 2 1)))
   (let* ((core (test-core 2 4 `((1 ,@source) (2 :svref 3 0 2) (3 :return 3))))
