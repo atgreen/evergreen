@@ -1500,6 +1500,29 @@ def warm_linked_reader(call, work):
     assert call("(loop-worker::read-item *row*)") == "(71)"
 
 
+def check_linked_optionals(call):
+    # Both functions come from the saved image. Promote with all arguments
+    # present, then change arity without rebuilding or replaying a default.
+    step = "loop-worker::optional-step"
+    stack = "loop-worker::optional-stack"
+    for name, args in ((step, "i 3"), (stack, "1 2 3 4 5 6 i")):
+        tier = f"(egcl-ext:function-tier '{name})"
+        assert call(tier) == "1"
+        deadline = time.monotonic() + 30
+        while call(tier) != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 100000) ({name} {args}))") == "NIL"
+            time.sleep(.01)
+    assert call("loop-worker::*optional-defaults*") == "0"
+    assert call(f"(multiple-value-list ({step} 10))") == "(11 NIL)"
+    assert call(f"(multiple-value-list ({step} 10 2))") == "(12 T)"
+    assert call(f"(multiple-value-list ({step} 1/2 2))") == "(5/2 T)"
+    assert call("loop-worker::*optional-defaults*") == "1"
+    assert call(f"(multiple-value-list ({stack} 1 2 3 4 5 6))") == "(1 NIL)"
+    assert call(f"(multiple-value-list ({stack} 1 2 3 4 5 6 nil))") == "(NIL T)"
+    assert call(f"(multiple-value-list ({stack} 1 2 3 4 5 6 7))") == "(7 T)"
+
+
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
@@ -1528,6 +1551,7 @@ def check_linked_reader(work):
             warm_linked_reader(call, work)
             check_errors("2")
             assert call("(loop-worker::read-item *row*)") == "(71)"
+            check_linked_optionals(call)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
         finally:

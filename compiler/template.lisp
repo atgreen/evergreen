@@ -1988,11 +1988,12 @@
                 (clear-local-homes c (if environment (1+ arity) arity) homes #'store-home nil))))
         (when *profile-t1*
           (emit-profile c +profile-entry+ 0)
-          ;; At fixed-arity T1 entry all arguments have homes. Every 16K
+          ;; Fixed and optional entries have published the arguments and
+          ;; the ranged count before this non-collecting check. Every 16K
           ;; calls let the owner exchange a job without walking the stack.
           ;; R11 points at the counter. Mark it odd to distinguish it from
           ;; an aligned frame pointer at a collecting checkpoint.
-          (unless (or minimum selected shuffle)
+          (unless (or rest-p selected shuffle)
             (let ((done (fresh-label)))
               (emit #xf7 #xc3) (little c #x3fff 4)
               (branch #x85 done)

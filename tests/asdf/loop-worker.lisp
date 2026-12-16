@@ -36,3 +36,12 @@
 (defun read-item-indirect (x)
   (declare (notinline reader-record-item))
   (list (reader-record-item x)))
+
+(defvar *optional-defaults* 0)
+
+(defun optional-step (x &optional (y (incf *optional-defaults*) supplied))
+  (values (+ x y) supplied))
+
+(defun optional-stack (a b c d e f &optional (g a supplied))
+  (declare (ignore b c d e f))
+  (values g supplied))

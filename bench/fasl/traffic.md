@@ -158,3 +158,25 @@ used the same command with `sbcl` as BEFORE and `--pairs 5`. SBCL
 2.6.10-1.fc44 took 5.57 and 6.08 ms versus EGCL's 28.77 and 31.01 ms.
 This workload measures dense fixnum keys. Weak and synchronized tables
 were checked separately for correctness.
+
+### Optional entry promotion (eg2-dq08c)
+
+Use the same adaptive command, CPU, 13 pairs and estimator as the
+wide-map comparison. Both bundles preload the same loop-worker
+fixtures, with 1f8bdbdb8 as BEFORE. The saved %GETHASH wrapper takes
+two required arguments and an optional default. A separate jitdump
+showed its T2 entry checking counts 2 and 3, saving the raw count
+and guarding the original %TABLE-SYNCHRONIZED reader before loading
+the field. The timing harness verifies promotion of the caller and
+bucket probe. It does not require a particular wrapper tier.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 28.67 | 27.96 | 0.972 | 0.967–0.987 |
+| Misses | 31.04 | 30.46 | 0.989 | 0.974–0.998 |
+
+These [paired differences](hash-optional.csv) are small enough for
+code placement to matter. [Five pairs with speed 3 SBCL](hash-optional-sbcl.csv)
+gave medians of 5.56 and 6.18 ms for SBCL and 28.06 and 30.89 ms
+for EGCL. Separate checks exercised weak and synchronized tables
+with both the wrapper and bucket probe installed in T2.

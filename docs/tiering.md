@@ -462,8 +462,12 @@ counts alone cannot establish that the optimized code ran during LOAD.
 
 ### Live entry promotion on x86-64
 
-Every 16,384 calls, a profiled fixed-arity T1 prologue can notify
-the owner after spilling arguments. An odd second argument to the
+Every 16,384 calls, a profiled T1 prologue with fixed or bounded
+optional arity can notify the owner after spilling arguments. Optional
+entries also save the actual count before the checkpoint. New calls
+enter T2 through the full arity check and evaluate defaults exactly
+once. Rest entries and ranged OSR remain excluded from this path.
+An odd second argument to the
 checkpoint callback identifies a pinned entry counter plus one. The
 third argument holds the definition number. This path never walks the
 stack, collects or calls Lisp. Ordinary checkpoints pass an aligned
