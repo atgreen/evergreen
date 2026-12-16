@@ -283,9 +283,10 @@
                   (multiple-value-list (apply function arguments)))))
     (cond ((null values) +skip+) (*suppress* nil) (t (car values)))))
 
-(defun read-target (w stream &optional (eof-error-p t) eof-value consume-space suppress)
+(defun read-target (w stream &optional (eof-error-p t) eof-value consume-space suppress recursive)
   (let ((*labels* (make-hash-table)) (*suppress* suppress)
-        (*depth* 0) (*feature-expression* nil) (boundary nil))
+        (*depth* (if (and recursive (boundp '*depth*)) *depth* 0))
+        (*feature-expression* nil) (boundary nil))
     (labels
         ((read-token (&optional fresh radix)
            (let ((value (token w stream fresh radix)))
