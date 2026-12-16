@@ -867,6 +867,14 @@
          (save-assigned (format nil "~A-EXIT" name)
                         (build-assigned-machine core 12 1) '(12 1 1 :after-call)))
 
+;; T1 normally skips the packet restore at this converging return.
+;; A forced T2 after-call exit must instead enter that exact restore.
+(let ((ops '((1 :function 1 0) (2 :save-invoke nil 1 0)
+             (3 :jump join) (4 :label join) (5 :return-saved))))
+  (egcl.abi::save-test "JOIN-T1" 12 1 1 2 ops)
+  (save-assigned "JOIN-EXIT" (build-assigned-machine (test-core 1 2 ops) 12 1)
+                 '(12 1 2 :after-call)))
+
 ;; Select a chain through the same definition and use a high register.
 ;; The second subtraction needs the old right operand until it commits.
 (let* ((ops '((1 :constant 2 127) (2 :logand 0 0 2) (3 :logand 1 1 2)

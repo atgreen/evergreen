@@ -402,6 +402,13 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                        and "$0x2,%rcx" in prev and prev.startswith("cmp")
                        for (_, prev), (pc, op) in zip(rows, rows[1:])
                        if op.startswith("jbe ")), (tier, forwarder)
+            if forwarder == "FORWARD-ALL":
+                # Following the carry check, T1 skips a verified restore
+                # for recovery. T2 can return the live registers directly.
+                call_and_check = rb"\xff\x50\x05\x0f\x82.{4}"
+                recovery = rb"\xeb\x19.{25}" if tier == "T1" else b""
+                epilogue = rb"\xf8\x48\x8d\x65\x00\x5d\xc3"
+                assert re.search(call_and_check + recovery + epilogue, body, re.S), tier
         [body] = installed(dump, "COMMON-LISP-USER::FLEXIBLE", tier)
         rows = decode(body, work)
         for offset, jump in (("0xf8", "jbe"), ("0xe0", "ja"), ("0x90", "jbe")):
@@ -690,6 +697,8 @@ def check_rest_forwarding(call):
         for fn in ("#'many", "'many"):
             assert call(f"(multiple-value-list (forward-all {fn} 7))") == "(7 8 3 4 5 6)"
             assert call(f"(forward-first {fn} 7)") == "(7 7)"
+        assert call("(multiple-value-list (forward-all (lambda (x) (values)) 7))") == "NIL"
+        assert call("(multiple-value-list (catch 'done (forward-all #'leave-now 5)))") == "(5 :LEFT)"
         assert call("(forward-first #'list nil)") == "((NIL) (NIL))"
         assert call("(forward-first #'list 1 2)") == "((1 2) (1 2))"
         assert call("(forward-first (lambda (x) (forward-all #'list x)) '(a b))") == (
@@ -703,6 +712,12 @@ def check_rest_forwarding(call):
                     "(forward-all #'many 9)))") == "(1 2 3 4 5)"
         assert call("(handler-case (forward-all 'missing-rest-target 3) "
                     "(undefined-function (e) (cell-error-name e)))") == "MISSING-REST-TARGET"
+    # A pending cleanup must still run before the caller receives results.
+    call("(defparameter *cleaned* nil)")
+    call("(defun protected-relay (fn &rest xs) "
+         "(unwind-protect (apply fn xs) (setq *cleaned* t)))")
+    assert call("(multiple-value-list (protected-relay #'many 7))") == "(7 8 3 4 5 6)"
+    assert call("*cleaned*") == "T"
     # Capture the callee across the lifted closure's ranged entry.
     call("(defun make-forwarder (fn) (lambda (&rest xs) (apply fn xs)))")
     call("(defparameter *forwarder* (make-forwarder #'list))")
