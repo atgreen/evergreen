@@ -742,6 +742,15 @@
                              (not (null (member :all (machine-op-clobbers (live-site machine id))))))))
         (save-assigned (format nil "LEAF-~D" i) machine))
 
+(let* ((base egcl.abi::+first-instance-layout+)
+       (ops `((1 :structure 3 (:test nil ((,base nil) (,(1+ base) nil))) 0 1)
+              (2 :return 3 0 2))))
+  ;; Keep the object and an unrelated argument live across the predicate.
+  (loop for bank in '(nil (2) (12 13 14 2 8)) for i from 0
+        for machine = (build-assigned-machine (test-core 3 4 ops) 920 1 :bank bank)
+        do (assert (eq :leaf (machine-op-opcode (live-site machine 1))))
+           (save-assigned (format nil "LAYOUT-TEST-~D" i) machine)))
+
 (load "../tests/closures.lisp")
 (closure-probes
  (lambda (id arity homes ops t1 &optional rest-p)

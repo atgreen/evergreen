@@ -152,7 +152,11 @@
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
-      ((and *select-leaves* (or analysis guard-fixnums) (leaf-operation-p op target)
+      ((and *select-leaves* (or analysis guard-fixnums)
+            (or (leaf-operation-p op target)
+                ;; Structure predicates have no signaling or allocating edge.
+                (and (eq target :x64) (eq op :structure)
+                     (eq (first (instruction-immediate inst)) :test)))
             ;; A bignum operand needs the resumable template helper.
             ;; Leaf exits never rejoin, so require proven fixnum inputs.
             (or (not (member op '(:logand :ash-right)))

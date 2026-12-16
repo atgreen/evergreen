@@ -4073,6 +4073,27 @@ fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
+    for i in 0..3 {
+        let mut w = Window::reserve(1).unwrap();
+        let target = w
+            .install(verify(&files[&format!("LAYOUT-TEST-{i}")]).unwrap())
+            .unwrap();
+        let nil = w.conses.nil();
+        let mut cases = vec![(nil, nil), (42, nil)];
+        for offset in 0..3 {
+            let obj = w
+                .conses
+                .instance(FIRST_INSTANCE_LAYOUT + offset, &[0])
+                .unwrap();
+            cases.push((obj, if offset < 2 { 66 } else { nil }));
+        }
+        for (obj, expected) in cases {
+            assert_eq!(
+                unsafe { w.invoke(target, &[obj, 66, 88]) }.unwrap(),
+                [3, expected, obj, 88]
+            );
+        }
+    }
     let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["STORE-SLOT"]).unwrap()).unwrap();
     let hot = w
