@@ -280,3 +280,38 @@ the body grew from 2,441 to 2,465 bytes.
 includes parity. Code placement can affect the comparison. In [five
 pairs against optimized SBCL](hash-logand-sbcl.csv), SBCL took 5.57 and
 6.12 ms versus 17.26 and 19.36 ms for EGCL.
+
+## Sharing an entry layout check across structure readers (eg2-7itdn)
+
+Build both sides with the same `tests/asdf/loop-worker.lisp` fixture
+and `compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp`.
+The control uses 589e9354c. The linked SUM-ROW adds the two tagged fields
+of a READER-RECORD at speed 3, safety 1. For SBCL 2.6.10 use the same
+structure, SUM-ROW and policy. Run the following in CL-USER.
+
+```lisp
+(defparameter *rec* (loop-worker::make-reader-record :pad 8 :item 9))
+(defun sum-many (x n)
+  (declare (optimize (speed 3) (safety 1)))
+  (let ((sum 0))
+    (dotimes (i n sum) (incf sum (loop-worker::sum-row x)))))
+(sum-many *rec* 1048576) ; 17825792
+```
+
+On Linux x86-64, pinned to CPU 4, repeat the call 40 times before
+measuring. Require FUNCTION-TIER 2 for both functions on adaptive EGCL.
+Use the median of the last nine of 20 more request round trips per
+process. The [13 fresh triples](reader-layouts.csv) record randomized
+order with c for control, p for patched and s for SBCL. Keep outliers.
+Median times were 2.746, 2.511 and 2.438 ms respectively. Median paired
+patched/control was 0.919 (95% bootstrap interval 0.902–0.928) and
+patched/SBCL was 1.029 (1.019–1.037). The new SUM-ROW has one layout
+comparison instead of two. Its cold recovery increases total code size
+from 310 to 337 bytes.
+
+In the [hash comparison](hash-layouts.csv) with the same control revision
+and matching fixtures without SUM-ROW, %GETHASH-UNLOCKED had five layout
+comparisons before and one after, shrinking from 2465 to 2441 bytes.
+Using hash_lookup.py with adaptive promotion and requiring both %HASH
+and %GETHASH, hit and miss ratios were 0.995 (0.981–1.006) and 1.000
+(0.991–1.013). Neither establishes a lookup speedup.

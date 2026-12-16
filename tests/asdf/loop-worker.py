@@ -1518,6 +1518,57 @@ def warm_linked_reader(call, work):
     assert call("(loop-worker::read-item *row*)") == "(71)"
 
 
+def check_reader_layouts(call, work):
+    call("(defparameter *other-row* (loop-worker::make-reader-record :pad 8 :item 9))")
+    for fn, args, checks, expected in (("read-both", "*row*", 1, "(NIL 71)"),
+                                       ("read-separate", "*row* *row*", 2, "(NIL 71)"),
+                                       ("sum-row", "*other-row*", 1, "17")):
+        caller = "loop-worker::" + fn
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{caller})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (i 20000) ({caller} {args}))") == "NIL"
+            time.sleep(.01)
+        assert call(f"({caller} {args})") == expected
+        [code] = installed((work / "reader.dump").read_bytes(), caller.upper())
+        ops = [op for _, op in decode(code, work)]
+        assert sum(op.startswith("cmpl") and "-0x5(" in op for op in ops) == checks, ops
+
+    # Check two independent groups, one in an extended argument register
+    # and one on the stack. A miss on either must restore all T1 inputs.
+    wide = "loop-worker::read-wide"
+    args = "11 2 3 4 *row* 6 *other-row*"
+    deadline = time.monotonic() + 30
+    while call(f"(egcl-ext:function-tier '{wide})") != "2":
+        assert time.monotonic() < deadline
+        assert call(f"(dotimes (i 20000) ({wide} {args}))") == "NIL"
+        time.sleep(.01)
+    assert call(f"(multiple-value-list ({wide} {args}))") == "(11 NIL 9 71 8)"
+    [code] = installed((work / "reader.dump").read_bytes(), wide.upper())
+    ops = [op for _, op in decode(code, work)]
+    assert sum(op.startswith("cmpl") and "-0x5(" in op for op in ops) == 2, ops
+    for bad in (args.replace("*row*", "42"), args.replace("*other-row*", "42")):
+        assert call(f"(handler-case ({wide} {bad}) "
+                    "(type-error (c) (eq 42 (type-error-datum c))))") == "T"
+
+    # The first call can still go through the original mapped slow path.
+    # Move its argument, mutate the second field and read it afterwards.
+    pad = "loop-worker::reader-record-pad"
+    item = "loop-worker::reader-record-item"
+    call(f"(defparameter *old-pad* #'{pad})")
+    call(f"(progn (setf (fdefinition '{pad}) (lambda (x) (egcl-ext:gc :full t) "
+         f"(setf ({item} x) 82) 31)) :changed)")
+    assert call("(loop-worker::read-both *row*)") == "(31 82)"
+    call(f"(progn (setf (fdefinition '{pad}) *old-pad*) :restored)")
+    call(f"(progn (setf (fdefinition '{item}) (lambda (x) (declare (ignore x)) 17)) :changed)")
+    assert call("(loop-worker::read-both *row*)") == "(NIL 17)"
+    call(f"(progn (setf (fdefinition '{item}) *old-reader*) :restored)")
+    for args in ("42", "(loop-worker::make-other-record :item 17)"):
+        assert call(f"(let ((x {args})) (handler-case (loop-worker::read-both x) "
+                    "(type-error (c) (eq x (type-error-datum c)))))") == "T"
+    assert call("(loop-worker::read-both *row*)") == "(NIL 82)"
+
+
 def check_linked_optionals(call):
     # Both functions come from the saved image. Promote with all arguments
     # present, then change arity without rebuilding or replaying a default.
@@ -1569,6 +1620,7 @@ def check_linked_reader(work):
             warm_linked_reader(call, work)
             check_errors("2")
             assert call("(loop-worker::read-item *row*)") == "(71)"
+            check_reader_layouts(call, work)
             check_linked_optionals(call)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])

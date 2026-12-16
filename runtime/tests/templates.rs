@@ -249,6 +249,7 @@ fn native_pipeline() {
     check_exit_records(&files);
     check_assigned_guards(&files);
     check_guard_chain(&files);
+    check_reader_exit(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -2582,6 +2583,53 @@ fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.last_deopts, 1);
     assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
     assert_eq!(w.last_deopts, 0);
+}
+
+fn check_reader_exit(files: &HashMap<String, Vec<u8>>) {
+    let bytes = &files["READER-EXIT-T2"];
+    let mut w = Window::reserve(1).unwrap();
+    let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
+    w.bind(0, poll).unwrap();
+    let base = w
+        .install(verify(&files["READER-EXIT-T1"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(bytes).unwrap(), base, &[])
+        .unwrap();
+    let nil = w.conses.nil();
+    let pair = w.conses.cons(42, nil).unwrap();
+    let got = unsafe { w.invoke_values(hot, &[42, pair], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!([got[0], got[2], got[3]], [42; 3]);
+    assert_eq!(w.conses.fields(got[1]), Some((42, nil)));
+
+    // A different comparison base, different miss targets or a different
+    // recovery operation must not authorize an outlined entry exit.
+    let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let records = (60..60 + 12 * word(48) as usize).step_by(12);
+    let first = records
+        .clone()
+        .find(|&i| {
+            i + 24 <= 60 + 12 * word(48) as usize
+                && word(i + 4) == 0
+                && word(i + 16) == 0
+                && word(i + 8) == word(i + 20)
+                && word(i + 12) == word(i) + 13
+        })
+        .unwrap();
+    let exit = records
+        .into_iter()
+        .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE)
+        .unwrap();
+    let cmp = bytes
+        .windows(3)
+        .position(|b| b == [0x81, 0x7f, 0xfb])
+        .unwrap();
+    for index in [cmp + 1, first + 8, exit + 8] {
+        let mut bad = bytes.clone();
+        bad[index] ^= 3;
+        assert!(matches!(verify(&bad), Err(LoadError::Resume)));
+    }
 }
 
 fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
