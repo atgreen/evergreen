@@ -365,6 +365,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         assert any(op.startswith("mov") and op.endswith(f"{105 + 8*i:#x}(%r11),%r11")
                    for op in probe), probe
     assert any("0x9(%r11,%rcx,8),%rax" in op for op in probe), probe
+    assert any("0x11(%r11,%rcx,8),%rax" in op for op in probe), probe
     assert any("0x69(%r11,%rcx,8),%r11" in op for op in probe), probe
     for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
         [body] = installed(dump, "EGCL-MOP::" + helper)
@@ -615,6 +616,20 @@ def check_designators(call):
     call("(defparameter *helpers* (egcl.xc::session-helpers (egcl.xc::resident-session)))")
     call("(defpackage :other-designators (:use :cl))")
     call("(defun other-designators::many-results (x) (+ x 20))")
+    # Each site resolves its own designator at the point of the call.
+    call("(defun paired-lookup (left right x) (funcall right (funcall left x)))")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'paired-lookup)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (paired-lookup *adder* *old-results* i))") == "NIL"
+        time.sleep(.02)
+    pair = "(multiple-value-list (paired-lookup 'other-designators::many-results 'many-results 4))"
+    assert call(pair) == "(26 :NEW)"
+    call("(setf (gethash 'many-results *helpers*) (lambda (x) (values x :override)))")
+    assert call(pair) == "(24 :OVERRIDE)"
+    assert call("(remhash 'many-results *helpers*)") == "T"
+    assert call(pair) == "(26 :NEW)"
+    assert call("(multiple-value-list (paired-lookup 'many-results *old-results* 4))") == "(7 :SAVED)"
     # Keep allocating between probes. The closure and its ticket are
     # traced Lisp objects and no raw cache address can survive a poll.
     call("(defparameter *designator-sink* nil)")

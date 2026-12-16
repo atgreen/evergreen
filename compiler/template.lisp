@@ -825,20 +825,22 @@
       ;; Match the first two keys directly. The last ordinary name
       ;; was already checked above, so three rotating names stay fast.
       ;; Each short jump skips the remaining 12-byte probes and the
-      ;; 29-byte indexed search (5+5+2+2+3+2+5+5).
+      ;; 39-byte paired search (5+7+7+3+3+2+5+2+5).
       (dotimes (i 2)
         (let ((offset (- (+ 16 (* i 8)) +heap-tag+)))
           (octets c #x49 #x3b #x43 offset #x75 6
-                    #x4d #x8b #x5b (+ offset 96) #xeb (+ 29 (* 12 (- 1 i))))))
-      ;; RCX is free after argument homing. No poll or call can
-      ;; intervene between the key check and the matching helper load.
+                    #x4d #x8b #x5b (+ offset 96) #xeb (+ 39 (* 12 (- 1 i))))))
+      ;; The remaining ten slots form five pairs. Keep RCX at the
+      ;; even key until a hit, then select its matching payload. No
+      ;; poll intervenes between the key check and the helper load.
       (octets c #xb9 2 0 0 0                   ; mov ecx,2
-                #x49 #x3b #x44 #xcb (- 16 +heap-tag+) ; cmp rax,[r11+rcx*8+9]
-                #x74 12                       ; je hit
-                #xff #xc1 #x83 #xf9 12        ; inc ecx / cmp ecx,12
-                #x72 #xf2)                    ; jb compare
+                #x49 #x3b #x44 #xcb (- 16 +heap-tag+) #x74 22 ; even -> hit
+                #x49 #x3b #x44 #xcb (- 24 +heap-tag+) #x74 13 ; odd -> adjust
+                #x83 #xc1 2 #x83 #xf9 12      ; add ecx,2 / cmp ecx,12
+                #x72 #xea)                    ; jb compare
       (funcall branch nil miss)
-      (octets c #x4d #x8b #x5c #xcb (- 112 +heap-tag+))
+      (octets c #xff #xc1                     ; adjust: inc ecx
+                #x4d #x8b #x5c #xcb (- 112 +heap-tag+)) ; hit
       (octets c #x4d #x3b #x5f +exec-nil+)
       (funcall branch #x84 ordinary)
       (octets c #x4c #x89 #xd8)
