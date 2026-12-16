@@ -186,7 +186,7 @@ def main():
     mode.add_argument("--sum-index", action="store_true", help="sum DOTIMES indices")
     mode.add_argument("--dotimes", action="store_true", help="use DOTIMES over the vector length")
     mode.add_argument("--walk-array", action="store_true", help="count to a double vector's length")
-    parser.add_argument("--typed", action="store_true", help="declare sum bounds, list types or a FIXNUM array index")
+    parser.add_argument("--typed", action="store_true", help="declare reduction types, sum bounds or a FIXNUM array index")
     parser.add_argument("--forward", action="store_true",
                         help="compile the vector driver before defining its callee")
     args = parser.parse_args()
@@ -215,8 +215,8 @@ def main():
                 "(let ((total 0))", "(declare (type list xs)) (let ((total 0)) (declare (fixnum total))"
             ).replace("(car xs)", "(the fixnum (car xs))")
     elif args.sum_vector or args.mixed_vector:
-        if args.typed:
-            parser.error("vector reductions measure undeclared operands")
+        if args.typed and args.mixed_vector:
+            parser.error("mixed-vector reductions measure undeclared operands")
         names, expected = ["walk-array"], sum(range(-40, 60))
         sources = [
             """(defun walk-array (a)
@@ -227,6 +227,13 @@ def main():
                    (dotimes (i 100) (setf (svref v i) (- i 40)))
                    (dotimes (k n result) (incf result (walk-array v)))))""",
         ]
+        if args.typed:
+            sources[0] = """(defun walk-array (a)
+                            (declare (type simple-vector a))
+                            (let ((s 0))
+                              (declare (fixnum s))
+                              (dotimes (i (length a) s)
+                                (incf s (the fixnum (svref a i))))))"""
         if args.mixed_vector:
             expected = 7
             sources[1] = """(defun many-walk-array (n v)

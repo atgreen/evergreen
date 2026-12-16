@@ -154,6 +154,22 @@
   (assert (eq :omit (repeat-test 100)))
   (assert (consp (repeat-test 99))))
 
+(flet ((result-test (input high)
+         (let* ((core (test-core 2 7
+                        `((1 :array-size 2 0) (2 ,input 3 1) (3 :add 4 2 3)
+                          (4 :symbol 5 0) (5 :fixnum-test 6 4 5 ,+fix-low+ ,high)
+                          (6 :branch-nil 6 miss) (7 :return 4)
+                          (8 :label miss) (9 :return 0))))
+                (machine (build-assigned-machine core 939 1 :target :x64))
+                (pairs (x64-predicate-branches (machine-function-cfg machine)
+                                               (schedule-assignment machine))))
+           (gethash 6 pairs))))
+  ;; Only a full-width test of two proved inputs has an overflow-only
+  ;; miss. A smaller bound can fail even if ADD did not overflow.
+  (assert (eq :overflow (first (result-test :array-size +fix-high+))))
+  (assert (not (eq :overflow (first (result-test :array-size 127)))))
+  (assert (not (eq :overflow (first (result-test :copy +fix-high+))))))
+
 (flet ((zero-test (a b value result)
          (let* ((core (test-core 1 2
                                  `((1 :constant 1 ,value) (2 :branch-eq ,a ,b hit)
