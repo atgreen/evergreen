@@ -441,6 +441,9 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert branches and site - branches[-1][0] < 64, (tier, offset)
             destination = branches[-1][1]
             assert (destination > site if jump == "jbe" else site - 7 <= destination <= site), (tier, offset)
+    [walk] = installed(dump, "COMMON-LISP-USER::LIST-SUM")
+    hot = hot_iteration(decode(walk, work), short_backedge=True)
+    assert not any(op.startswith("jmp ") for op in hot), hot
     # A copied list retains its tag across field loads. A replacement
     # value and a join whose first access can be skipped need fresh tests.
     for suffix, count in (("PAIR", 1), ("REPLACED", 2), ("JOIN", 2)):
@@ -701,6 +704,9 @@ def check_designators(call):
 
 
 def check_repeated_reads(call):
+    call("(defun list-sum (xs) (let ((total 0)) (tagbody next "
+         "(unless xs (return-from list-sum total)) (incf total (car xs)) "
+         "(setq xs (cdr xs)) (go next))))")
     call("(defun list-pair (x) (let ((y x)) (values (car x) (cdr y))))")
     call("(defun list-replaced (x y) (let ((a (car x))) (setq x y) (values a (cdr x))))")
     call("(defun list-join (x flag) (values (if flag (car x) 0) (cdr x)))")
@@ -715,7 +721,8 @@ def check_repeated_reads(call):
     call("(defun write-choice (v w x) (let ((old (svref v 1))) "
          "(values old (setf (svref w 1) x) x)))")
     call("(defun read-new (v b) (let ((a (svref v 2))) (setq v b) (values a (svref v 1))))")
-    for name, args in (("list-pair", "'(1 . 2)"), ("list-replaced", "'(1) '(2 . 3)"),
+    for name, args in (("list-sum", "'(1 2 3)"),
+                       ("list-pair", "'(1 . 2)"), ("list-replaced", "'(1) '(2 . 3)"),
                        ("list-join", "'(1 . 2) t"), ("list-update", "(cons 3 4) i"),
                        ("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
                        ("read-join", "#(2 4 6 8) t"), ("read-update", "(vector 1 2) i"),
@@ -731,7 +738,8 @@ def check_repeated_reads(call):
     assert call("(multiple-value-list (list-pair nil))") == "(NIL NIL)"
     assert call("(multiple-value-list (list-pair '(1 . 2)))") == "(1 2)"
     assert call("(multiple-value-list (list-update (cons 1 2) 9))") == "(1 9)"
-    for form in ("(list-pair :bad)", "(list-replaced '(1) :bad)", "(list-join :bad nil)"):
+    assert call("(list (list-sum nil) (list-sum '(42)) (list-sum '(2 -5 4)))") == "(0 42 1)"
+    for form in ("(list-sum '(1 . :bad))", "(list-pair :bad)", "(list-replaced '(1) :bad)", "(list-join :bad nil)"):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == ":BAD", form
     assert call("(multiple-value-list (read-again #(2 4 6 8) 1))") == "(6 2 8 4)"
     assert call("(read-choice #(2 4) nil)") == "4"
