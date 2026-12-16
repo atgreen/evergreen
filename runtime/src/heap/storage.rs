@@ -11,6 +11,9 @@ pub(crate) struct Storage<T>(Backing<T>);
 
 enum Backing<T> {
     Owned(Box<[T]>),
+    /// Words in a space that owns them, such as eden. Dropping this
+    /// frees nothing, and a clone is an owned copy.
+    Borrowed { base: usize, count: usize },
     #[cfg(any(target_os = "linux", target_os = "android"))]
     Mapped {
         owner: Arc<Mapping>,
@@ -24,6 +27,15 @@ impl<T> From<Box<[T]>> for Storage<T> {
         Self(Backing::Owned(value))
     }
 }
+impl<T> Storage<T> {
+    /// # Safety
+    /// `base` must address `count` initialized values that stay valid,
+    /// and are accessed only through this storage, while it is alive.
+    pub(super) unsafe fn borrowed(base: usize, count: usize) -> Self {
+        Self(Backing::Borrowed { base, count })
+    }
+}
+
 impl<T: Clone> Clone for Storage<T> {
     fn clone(&self) -> Self {
         Self::from(self.to_vec().into_boxed_slice())
@@ -34,6 +46,9 @@ impl<T> Deref for Storage<T> {
     fn deref(&self) -> &[T] {
         match &self.0 {
             Backing::Owned(b) => b,
+            Backing::Borrowed { base, count } => unsafe {
+                std::slice::from_raw_parts(std::ptr::with_exposed_provenance(*base), *count)
+            },
             #[cfg(any(target_os = "linux", target_os = "android"))]
             Backing::Mapped {
                 owner,
@@ -47,6 +62,9 @@ impl<T> DerefMut for Storage<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         match &mut self.0 {
             Backing::Owned(b) => b,
+            Backing::Borrowed { base, count } => unsafe {
+                std::slice::from_raw_parts_mut(std::ptr::with_exposed_provenance_mut(*base), *count)
+            },
             #[cfg(any(target_os = "linux", target_os = "android"))]
             Backing::Mapped {
                 owner,
