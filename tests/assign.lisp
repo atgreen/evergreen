@@ -251,6 +251,14 @@
         (setf (machine-op-in-bounds op) t)
         (allocation-must-fail machine (machine-function-assignment machine))))))
 
+(dolist (index '(14 15 268435454 268435455))
+  ;; A dominated index can be in bounds yet too large for signed disp32.
+  (let* ((ops `((1 :constant 1 ,index) (2 :svref 2 0 1)
+                (3 :constant 3 ,index) (4 :svref 4 0 3) (5 :return 2 4)))
+         (machine (build-assigned-machine (test-core 1 5 ops) 928 1 :target :x64))
+         (proofs (x64-repeated-vector-reads machine (schedule-assignment machine))))
+    (assert (eql (gethash 4 proofs) (if (< index 268435455) index :bounds)))))
+
 (dolist (source '((:constant 2 -1) (:copy 2 1)))
   (let* ((core (test-core 2 4 `((1 ,@source) (2 :svref 3 0 2) (3 :return 3))))
          (machine (build-assigned-machine core 928 1 :target :x64))

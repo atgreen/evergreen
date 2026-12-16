@@ -382,8 +382,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert sum("cmpl" in op and "$0x3,-0x7(%rax)" in op for op in ops) == 1
     assert sum(op.startswith("cmp ") and "0x1(%rax),%r11" in op for op in ops) == 3
     [edges] = installed(dump, "COMMON-LISP-USER::READ-EDGES")
-    # Slot 14 fits a signed byte displacement (16 - tag 7 + 14 * 8).
-    assert any(re.match(r"mov +0x79\(%r\w+\),", op) for _, op in decode(edges, work))
+    # The first read checks slot 15. Both dominated reads use a direct
+    # load, one on each side of the signed disp8 boundary.
+    loads = [op for _, op in decode(edges, work)]
+    for offset in ("0x79", "0x81"):
+        assert any(re.match(rf"mov +{offset}\(%r\w+\),", op) for op in loads)
     # Exact arity branches past the optional defaults and entire packet loop.
     for entry_name in ("FLEXIBLE", "OPTIONAL-REST"):
         [body] = installed(dump, "COMMON-LISP-USER::" + entry_name)
