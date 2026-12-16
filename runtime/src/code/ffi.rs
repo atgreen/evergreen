@@ -415,12 +415,12 @@ impl Shape {
     #[cfg_attr(any(target_arch = "x86_64", target_arch = "s390x"), allow(dead_code))]
     fn homogeneous(&self, max: usize) -> Option<(u8, usize)> {
         let code = self.leaves.first()?.1;
-        let width = (code & 15) as usize;
+        let width = size_of(code)?;
         let n = self.size / width;
         (code & FLOATING != 0
-            && self.size % width == 0
+            && self.size.is_multiple_of(width)
             && (1..=max).contains(&n)
-            && self.leaves.iter().all(|&(at, c)| c == code && at % width == 0))
+            && self.leaves.iter().all(|&(at, c)| c == code && at.is_multiple_of(width)))
             .then_some((code, n))
     }
 }
@@ -1465,6 +1465,17 @@ mod tests {
             size,
             leaves: leaves.to_vec(),
         }
+    }
+
+    #[test]
+    fn homogeneous_float_layouts_require_valid_width_and_alignment() {
+        assert_eq!(floats_shape().homogeneous(4), Some((F32, 3)));
+        assert_eq!(quad_shape().homogeneous(4), Some((F64, 4)));
+        assert_eq!(quad_shape().homogeneous(3), None);
+        assert_eq!(mixed_shape().homogeneous(4), None);
+        assert_eq!(shape(8, &[(0, FLOATING)]).homogeneous(4), None);
+        assert_eq!(shape(6, &[(0, F32)]).homogeneous(4), None);
+        assert_eq!(shape(8, &[(2, F32)]).homogeneous(4), None);
     }
 
     fn pair_shape() -> Shape {
