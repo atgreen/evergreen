@@ -171,26 +171,32 @@ The [condition library](conditions.md) builds handler and restart behavior on th
 
 ## Roots, host calls and lifetime
 
-Linux x86-64 bootstrap objects can carry sparse return maps. Bit 31 of
-the call count selects an extra array of little-endian 32-bit masks
-after the PC array and before the resume directory. The low 31 bits
-count both arrays. Bit i selects the tagged word at RBP − 8(i + 1).
-Zero is a valid empty root set. With the flag clear, retain the dense
-scan of every tagged word. An older loader sees an impossibly large
-count and rejects the object on length. This is an extension of the
-internal object transport, independent of FASL container records.
+Linux x86-64 bootstrap objects can carry sparse root maps. The low
+30 bits of the site count give the number of PCs. Bits 31 and 30
+select the little-endian bitmap array between the PC array and the
+resume directory. This extends the internal object transport only.
 
-Require at least one return, fixed arity, no polls and no set bits
-above the tagged extent. Terminal failure calls require zero masks.
-A frame of any size may select slots 0 through 31. If even one call
-needs a higher slot, initialize and scan the entire frame at every
-site. Never truncate a live set to fit. Older loaders reject nonzero
-masks on frames larger than 32 tagged words. Verify the PC list
-against the decoded calls as usual. The trusted producer proves the
-contents of each mask by SSA liveness and assignment replay. During a
-walk, binary search the suspended caller's return PC and use the mask
-at the same index. Frame extent, argument cleanup and unwind rules stay
-unchanged. Unselected slots may contain uninitialized data.
+| Bits 31–30 | Encoding |
+| --- | --- |
+| 00 | Dense scan of every tagged word |
+| 10 | One 32-bit mask per return PC, no polls |
+| 11 | One 64-bit mask per site, including polls |
+| 01 | Invalid |
+
+Use physical PC order for both arrays, including outlined slow paths.
+Older loaders reject wide records on length. Bit i selects the tagged
+word at RBP − 8(i + 1). Zero is a valid empty set. Require fixed arity,
+at least one site, no bits beyond the tagged extent and zero masks on
+terminal failure calls. Check each register save in an outlined poll
+against the poll mask. The trusted compiler proves liveness and slot
+assignment. A single live slot beyond bit 63 requires dense maps and
+initialization throughout the function.
+
+The loader separates the masks into matching poll and return tables.
+Look up the active frame by its exact poll PC and each suspended caller
+by its exact return PC. Update the selected words in place when objects
+move. Unselected slots may contain uninitialized data. Frame extent,
+argument cleanup and unwind rules stay unchanged.
 
 For Linux x86-64 callers with either dense or sparse GC maps, resume
 kind 16 + r records a primary result in register r at an after-call PC.

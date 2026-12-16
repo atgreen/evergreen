@@ -105,7 +105,9 @@ pub struct Metadata {
     pub frame: Frame,
     pub returns: Vec<u32>,
     /// Empty for dense frames, otherwise one tagged-home bitmap per return PC.
-    pub return_masks: Vec<u32>,
+    pub return_masks: Vec<u64>,
+    /// Empty for dense frames, otherwise one physical slot bitmap per poll PC.
+    pub poll_masks: Vec<u64>,
     pub polls: Vec<u32>,
     pub resumes: Vec<Resume>,
 }
@@ -175,6 +177,7 @@ fn outlined_poll(
     before: u32,
     ret: u32,
     previous: u32,
+    mask: Option<u64>,
 ) -> Option<()> {
     let target = |at: u32| {
         let index = patches.binary_search_by_key(&at, |p| p.0).ok()?;
@@ -208,6 +211,10 @@ fn outlined_poll(
             || slots.contains(&offset)
             || !offset.is_multiple_of(WORD)
             || offset / WORD > homes
+            || mask.is_some_and(|bits| {
+                let slot = offset / WORD - 1;
+                slot >= 64 || bits & (1 << slot) == 0
+            })
         {
             return None;
         }
@@ -549,8 +556,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let fixes = encoded & 0x7fff_ffff;
     let call_header = r.word()?;
     let sparse = call_header & 0x8000_0000 != 0;
-    let calls = call_header & 0x7fff_ffff;
-    if sparse && (ranged || calls == 0) {
+    let wide = call_header & 0x4000_0000 != 0;
+    let calls = call_header & 0x3fff_ffff;
+    if (wide && !sparse) || (sparse && (ranged || calls == 0)) {
         return Err(LoadError::Format);
     }
     let states = r.word()?;
@@ -565,8 +573,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         return Err(LoadError::Format);
     }
     let stride = if compact { 5 } else { 12 };
+    let map_bytes = if wide {
+        12
+    } else if sparse {
+        8
+    } else {
+        4
+    };
     let required = stride * (u64::from(fixes) + u64::from(states))
-        + (if sparse { 8 } else { 4 }) * u64::from(calls)
+        + map_bytes * u64::from(calls)
         + u64::from(len);
     if required != r.0.len() as u64 {
         return Err(LoadError::Bounds);
@@ -1005,22 +1020,26 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         })
     };
     let mut return_masks = Vec::new();
+    let mut poll_masks = Vec::new();
     let mut selected = Vec::new();
     if sparse {
-        if !polls.is_empty() {
-            return Err(LoadError::Format);
-        }
-        for &pc in &returns {
-            let mask = r.word()?;
-            // A terminal failure has no continuation needing caller roots.
-            // Other sites can select any of the first 32 existing homes.
-            if (terminal(pc) && mask != 0) || (homes < 32 && mask >> homes != 0) {
+        // The bitmap stream follows physical PC order, including outlined polls.
+        for map in &maps {
+            let mut mask = u64::from(r.word()?);
+            if wide {
+                mask |= u64::from(r.word()?) << 32;
+            }
+            if homes < 64 && mask >> homes != 0 {
                 return Err(LoadError::Format);
             }
-            return_masks.push(mask);
+            match map.site {
+                Site::Return if mask == 0 || !terminal(map.pc) => return_masks.push(mask),
+                Site::Poll if wide => poll_masks.push(mask),
+                _ => return Err(LoadError::Format),
+            }
             selected.push(
                 live.iter()
-                    .take(32)
+                    .take(64)
                     .enumerate()
                     .filter_map(|(i, &loc)| (mask & (1 << i) != 0).then_some(loc))
                     .collect::<Vec<_>>(),
@@ -1078,7 +1097,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let phase = match kind {
             0 => Phase::Before,
             1 => Phase::AfterCall,
-            32 if !sparse => Phase::AfterCall,
+            32 => Phase::AfterCall,
             2 => Phase::AfterPoll,
             17..=31 if X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
             _ => return Err(LoadError::Resume),
@@ -1105,14 +1124,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             // The landing is exactly after the status check.
             let ret = pc.checked_sub(8).ok_or(LoadError::Resume)?;
             let (op, start) = prev.ok_or(LoadError::Resume)?;
+            let index = polls.binary_search(&ret).map_err(|_| LoadError::Resume)?;
             if let Some(before) = outlined.remove(&operation) {
-                outlined_poll(text, &patches, homes, before, ret, start)
+                let mask = poll_masks.get(index).copied();
+                outlined_poll(text, &patches, homes, before, ret, start, mask)
                     .ok_or(LoadError::Resume)?;
             } else if op != operation || start >= ret {
                 return Err(LoadError::Resume);
             }
-            if polls.binary_search(&ret).is_err()
-                || !text[ret as usize..].starts_with(&[0x85, 0xc0, 0x0f, 0x85])
+            if !text[ret as usize..].starts_with(&[0x85, 0xc0, 0x0f, 0x85])
                 || !matches!(
                     patches
                         .binary_search_by_key(&(ret + 4), |(p, _)| *p)
@@ -1435,6 +1455,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             frame,
             returns,
             return_masks,
+            poll_masks,
             polls,
             resumes,
         },

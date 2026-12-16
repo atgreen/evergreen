@@ -51,18 +51,19 @@ pub(crate) unsafe fn suspend<'a>(
             .clone()
             .find_map(|range| {
                 let offset = u32::try_from(pc.checked_sub(range.start)?).ok()?;
-                let sites = if parent_size.is_none() {
-                    &range.metadata.polls
+                let meta = range.metadata;
+                let (sites, masks) = if parent_size.is_none() {
+                    (&meta.polls, &meta.poll_masks)
                 } else {
-                    &range.metadata.returns
+                    (&meta.returns, &meta.return_masks)
                 };
                 let index = sites.binary_search(&offset).ok()?;
-                let mask = if parent_size.is_some() && !range.metadata.return_masks.is_empty() {
-                    Some(*range.metadata.return_masks.get(index)?)
-                } else {
+                let mask = if masks.is_empty() {
                     None
+                } else {
+                    Some(*masks.get(index)?)
                 };
-                Some((range.metadata, mask))
+                Some((meta, mask))
             })
             .ok_or(())?;
         if parent_size.is_some_and(|n| n != meta.frame.size as usize) {

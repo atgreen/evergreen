@@ -1012,7 +1012,7 @@
          (arity (core-function-arity (cfg-core cfg)))
          (live (machine-function-liveness machine))
          (roots (make-hash-table)))
-    ;; Only homes live across a call need bits in its suspended map.
+    ;; Each map uses physical stack slots at the exact collection point.
     (when (and *sparse-return-roots* (< arity total)
                (every (lambda (name) (< (ssa-name-variable name) arity))
                       (tagged-operands (cfg-initial cfg)))
@@ -1023,31 +1023,44 @@
                                   ;; DEFUN can leave a packet epilogue after
                                   ;; explicit returns. RESTORE has no GC point.
                                   :exit-ge :exit-lt :branch-eq :label :jump :call
-                                  :return :return-saved)))
+                                  :return :return-saved :poll :ash-right
+                                  :save-call :bind-values)))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
-          (let ((inst (machine-op-source op)))
-            (when (eq (instruction-op inst) :call)
-              (let* ((id (instruction-id inst))
-                     (point (1+ (gethash op (live-plan-positions live))))
-                     (mask 0))
-                (assert (member :all (machine-op-clobbers op)))
-                (loop for (name . segment) in
-                      (live-block-segments (aref (live-plan-blocks live) index))
-                      when (< (live-segment-start segment) point (live-segment-end segment))
-                        do (let ((home (ssa-name-variable name)))
-                             (assert (not (eql home (and forwards (gethash id forwards)))))
-                             ;; A single unrepresentable root requires dense
-                             ;; initialization and scanning for this body.
-                             (when (>= home 32) (return-from x64-return-roots nil))
-                             (setf mask (logior mask (ash 1 home)))))
-                (setf (gethash id roots) mask))))))
+          (let* ((inst (machine-op-source op)) (kind (instruction-op inst))
+                 (id (instruction-id inst)) (mask 0))
+            (flet ((mark (slot)
+                     (when (>= slot 64) (return-from x64-return-roots nil))
+                     (setf mask (logior mask (ash 1 slot)))))
+              (case kind
+                ((:call :save-call)
+                 (assert (member :all (machine-op-clobbers op)))
+                 (let ((point (1+ (gethash op (live-plan-positions live)))))
+                   (loop for (name . segment) in
+                         (live-block-segments (aref (live-plan-blocks live) index))
+                         when (< (live-segment-start segment) point (live-segment-end segment))
+                           do (let ((home (ssa-name-variable name)))
+                                (assert (not (eql home (and forwards (gethash id forwards)))))
+                                (mark home))))
+                 (setf (gethash id roots) mask))
+                (:poll
+                 ;; SAVE-POLL writes register values to their own homes.
+                 ;; Spilled values stay in the allocator's spill area.
+                 (let* ((plan (machine-function-assignment machine))
+                        (key (resume-state-key (instruction-before inst)))
+                        (recipe (gethash key (assignment-recipes plan)))
+                        (homes (core-function-homes (cfg-core cfg))))
+                   (assert (and recipe (member :slow-poll (machine-op-clobbers op))))
+                   (loop for (home src) in (frame-recipe-sources recipe)
+                         do (mark (if (eq :reg (first src)) home (x64-assigned-slot src homes)))))
+                 (setf (gethash id roots) mask)))))))
       ;; Core may retain unreachable calls that have no SSA block.
       ;; The object directory still needs an entry for each emitted PC.
       ;; A leaf with no polls or calls needs no roots on its hot path.
       ;; The empty table still requests dense T1 homes on guard exits.
-      (when (= (hash-table-count roots) (count :call ops :key #'second))
+      (when (= (hash-table-count roots)
+               (count-if (lambda (form) (member (second form) '(:call :save-call :poll))) ops))
         roots))))
 
 (defun x64-enter-fp-region (c slow)

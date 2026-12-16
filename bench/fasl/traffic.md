@@ -129,3 +129,32 @@ The hit interval spans parity. The miss difference is small relative to
 known placement effects. In [five separate pairs](hash-results-sbcl.csv)
 with SBCL as BEFORE and the same speed 3, safety 1 kernel, SBCL took
 5.57 and 6.13 ms against EGCL's 33.15 and 34.93 ms.
+
+### Wide maps for calls and loop polls (eg2-nrit)
+
+The automatic T2 %GETHASH-UNLOCKED frame has 82 words. Its highest
+live home across a call is 53. The bucket loop also has a poll, and
+the weak path receives a packet of values. Describing both the active
+poll and the suspended calls lets the collector skip unused slots.
+The prologue loses 40 clearing stores for 79 locals. The full body
+shrinks from 2,719 to 2,441 bytes. A single perf sample run per build
+over 16,777,216 hits (period 50,021 retired instructions, CPU 4) found
+36,150 then 22,856 samples on frame accesses in this function. These
+are sampled IPs, not exact operation counts.
+
+Repeat the dense-frame experiment above with 2b58015c5 as BEFORE,
+the same loop-worker preload in both binaries, and adaptive promotion.
+[Thirteen fresh pairs](hash-loop-maps.csv) gave these results per
+1,048,576 lookups. Intervals bootstrap the paired ratios as above.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 32.81 | 28.56 | 0.869 | 0.858–0.876 |
+| Misses | 34.94 | 30.81 | 0.883 | 0.874–0.886 |
+
+A separate run before finalizing loader validation gave ratios of
+0.893 and 0.909. [Five pairs with optimized SBCL](hash-loop-maps-sbcl.csv)
+used the same command with `sbcl` as BEFORE and `--pairs 5`. SBCL
+2.6.10-1.fc44 took 5.57 and 6.08 ms versus EGCL's 28.77 and 31.01 ms.
+This workload measures dense fixnum keys. Weak and synchronized tables
+were checked separately for correctness.

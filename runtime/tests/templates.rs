@@ -1736,8 +1736,15 @@ fn check_publication(files: &HashMap<String, Vec<u8>>) {
 fn check_outlined_poll(obj: &[u8]) {
     verify(obj).unwrap();
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
-    assert_eq!(word(52), 1);
-    let ret = word(60 + 12 * word(48)) & 0x7fff_ffff;
+    assert_eq!(word(52), 0xc000_0001);
+    let site = 60 + 12 * word(48);
+    let ret = word(site) & 0x7fff_ffff;
+    // Reject missing register saves and bits outside the frame.
+    for mask in [0, 1u64 << 63] {
+        let mut bad = obj.to_vec();
+        bad[site + 4..site + 12].copy_from_slice(&mask.to_le_bytes());
+        assert!(verify(&bad).is_err());
+    }
     let base = obj.len() - word(44);
     let code = &obj[base..];
     let mut test = vec![0x41, 0x80, 0xbf];
@@ -2207,7 +2214,27 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
     let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
     w.bind(0, poll).unwrap();
-    let low = w.install(verify(&files["ROOT-LARGE-LOW"]).unwrap()).unwrap();
+    let wide = w.install(verify(&files["ROOT-WIDE"]).unwrap()).unwrap();
+    let meta = w.metadata(wide).unwrap();
+    assert_eq!(meta.return_masks, [1 << 63, 1 << 63]);
+    assert_eq!(meta.poll_masks.len(), 1);
+    let spill = w
+        .install(verify(&files["ROOT-POLL-SPILL"]).unwrap())
+        .unwrap();
+    let mask = w.metadata(spill).unwrap().poll_masks[0];
+    assert_eq!(mask.count_ones(), 2);
+    assert_ne!(mask >> 6, 0);
+    for body in [wide, spill] {
+        let nil = w.conses.nil();
+        let a = w.conses.cons(42, nil).unwrap();
+        let b = w.conses.cons(84, nil).unwrap();
+        let got = unsafe { w.invoke_values(body, &[a, b], Some(&mut [])) }.unwrap();
+        assert_eq!(w.conses.fields(got[0]), Some((84, nil)));
+        assert_eq!(w.conses.fields(got[1]), Some((42, nil)));
+    }
+    let low = w
+        .install(verify(&files["ROOT-LARGE-LOW"]).unwrap())
+        .unwrap();
     assert_eq!(w.metadata(low).unwrap().return_masks, [1 << 31]);
     let pair = w.conses.cons(92, w.conses.nil()).unwrap();
     let values = unsafe { w.invoke_values(low, &[42, pair], Some(&mut [])) }.unwrap();
