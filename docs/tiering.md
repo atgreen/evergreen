@@ -1363,6 +1363,18 @@ The allocator verifier checks the claimed proof before the emitter
 uses the tagged index directly at scale four. Grouped loops and OSR
 imports retain their bounds checks.
 
+At a join, assigned x86-64 code can also use successful SVREFs from
+different arms. For example, after `(if flag (svref v 2) (svref v 1))`
+returns, `(svref v 0)` needs only a load. Index 2 still needs a bounds
+check. The proof follows the chosen vector through copies and maps
+each phi to its argument on that edge. A dynamic index proves only
+the layout. Take the smallest guaranteed upper index across all paths.
+Never reuse element contents, which can change between reads.
+
+The search shares a budget of 16 predecessor visits. A missing witness,
+an exhausted budget, a backedge or an unsupported control edge retains
+the checks. OSR and inlined bodies skip this analysis.
+
 [Fixnum analysis](../compiler/ranges.lisp) carries inclusive intervals on
 SSA edge arguments. Missing edges are unreachable. Unknown arguments
 start at top. Successful EXIT-GE comparisons constrain both operands

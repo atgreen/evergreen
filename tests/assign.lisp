@@ -405,6 +405,27 @@
   (assert (not (last-check '((1 :branch-nil 1 join) (2 :car 2 0) (3 :label join)
                              (4 :cdr 4 0) (5 :return 4))))))
 
+;; Both arms must establish the layout of the exact vector selected at
+;; the join. The shorter arm determines which indices need no check.
+(flet ((joined (index right &optional (selected 1) (distance 0))
+         (let* ((ops `((1 :branch-nil 2 other)
+                       (2 :constant 3 2) (3 :svref 4 0 3) (4 :copy 5 0) (5 :jump join)
+                       (6 :label other) ,@(unless (eq right :dynamic) '((7 :constant 3 1)))
+                       ,(if right '(8 :svref 4 1 3) '(8 :copy 4 3))
+                       ,@(loop for i below distance collect (list (+ 20 i) :label (gensym)))
+                       (9 :copy 5 ,selected) (10 :label join)
+                       (11 :constant 3 ,index) (12 :svref 6 5 3) (13 :return 6 4)))
+                (machine (build-assigned-machine (test-core 4 7 ops) 928 1 :target :x64))
+                (proofs (x64-access-proofs machine (schedule-assignment machine))))
+           (and proofs (gethash 12 proofs)))))
+  (assert (eql 1 (joined 1 t)))
+  (assert (eq :layout (joined 2 t)))
+  (assert (eq :layout (joined -1 t)))
+  (assert (eq :layout (joined 0 :dynamic)))
+  (assert (not (joined 0 t 1 20)))
+  (assert (not (joined 0 nil)))
+  (assert (not (joined 0 t 0))))
+
 (dolist (index '(14 15 268435454 268435455))
   ;; A dominated index can be in bounds yet too large for signed disp32.
   (let* ((ops `((1 :constant 1 ,index) (2 :svref 2 0 1)

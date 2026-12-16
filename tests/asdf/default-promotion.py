@@ -97,6 +97,20 @@ def check(work, disabled):
                 assert call("(list (bounded -1) (bounded 0) (bounded 100) "
                             "(bounded 101) (bounded 1.5) (bounded nil))") == "(0 1 101 0 0 0)"
                 assert call("(egcl-ext:function-tier 'bounded)") == "2"
+                # Each arm reads a different vector before the join.
+                # Either read covers index zero, only one covers index two.
+                for name, index in (("pick-low", 0), ("pick-high", 2)):
+                    assert call(f"(defun {name} (v w flag) (let ((a v)) "
+                                "(let ((x (if flag (svref v 2) "
+                                "(progn (setq a w) (svref w 1))))) "
+                                f"(values (svref a {index}) x))))") == name.upper()
+                    assert call(f"(dotimes (i 3000) ({name} #(1 2 3) #(4 5 6) (oddp i)))") == "NIL"
+                    promoted(name)
+                assert call("(multiple-value-list (pick-low #(1 2 3) #(4 5) nil))") == "(4 5)"
+                assert call("(multiple-value-list (pick-low #(1 2 3) #(4 5) t))") == "(1 3)"
+                assert call("(handler-case (pick-high #(1 2 3) #(4 5) nil) "
+                            "(error () :short))") == ":SHORT"
+                assert call("(multiple-value-list (pick-high #(1 2 3) #(4 5 6) nil))") == "(6 5)"
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"
             out, err = proc.communicate(timeout=15)
