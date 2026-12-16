@@ -141,6 +141,11 @@ impl<'a> Chain<'a> {
         std::mem::swap(&mut self.target, &mut local.target);
     }
 
+    /// Whether `symbol` is an image symbol with a global value word.
+    pub(super) fn pinned(&self, symbol: usize) -> bool {
+        self.index(symbol).is_some()
+    }
+
     fn index(&self, symbol: usize) -> Option<usize> {
         pinned_index(self.symbols, symbol)
     }

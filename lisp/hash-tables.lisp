@@ -277,8 +277,12 @@
 
 (defun %gethash-synchronized (key table default)
   (if (%thread-op 24)
-      (%call-with-table-lock table (lambda () (%gethash-unlocked key table default)))
+      (%gethash-locked key table default)
       (%gethash-unlocked key table default)))
+
+;;; Keep closures out of the unlocked paths, which allocate none.
+(defun %gethash-locked (key table default)
+  (%call-with-table-lock table (lambda () (%gethash-unlocked key table default))))
 
 (defun %gethash-unlocked (key table &optional default)
   (multiple-value-bind (page entry previous weak-value) (%find-entry table key (%hash table key))
@@ -320,8 +324,11 @@
 
 (defun %put (key table default value)
   (if (and (%table-synchronized table) (%thread-op 24))
-      (%call-with-table-lock table (lambda () (%put-unlocked key table default value)))
+      (%put-locked key table default value)
       (%put-unlocked key table default value)))
+
+(defun %put-locked (key table default value)
+  (%call-with-table-lock table (lambda () (%put-unlocked key table default value))))
 
 (defun %put-unlocked (key table default value)
   (declare (ignore default))
@@ -400,8 +407,11 @@
 
 (defun %remhash (key table)
   (if (%table-locked-p table)
-      (%call-with-table-lock table (lambda () (%remhash-unlocked key table)))
+      (%remhash-locked key table)
       (%remhash-unlocked key table)))
+
+(defun %remhash-locked (key table)
+  (%call-with-table-lock table (lambda () (%remhash-unlocked key table))))
 
 (defun %remhash-unlocked (key table)
   (when (%table-shared table) (%detach-table table))
@@ -427,8 +437,11 @@
 
 (defun %table-values (table &optional keys)
   (if (%table-locked-p table)
-      (%call-with-table-lock table (lambda () (%table-values-unlocked table keys)))
+      (%table-values-locked table keys)
       (%table-values-unlocked table keys)))
+
+(defun %table-values-locked (table &optional keys)
+  (%call-with-table-lock table (lambda () (%table-values-unlocked table keys))))
 
 (defun %table-values-unlocked (table &optional keys)
   (when (%table-weakness table) (return-from %table-values-unlocked (%weak-scan table t keys)))
@@ -447,8 +460,11 @@
 
 (defun %hash-table-count (table)
   (if (%table-locked-p table)
-      (%call-with-table-lock table (lambda () (%hash-table-count-unlocked table)))
+      (%hash-table-count-locked table)
       (%hash-table-count-unlocked table)))
+
+(defun %hash-table-count-locked (table)
+  (%call-with-table-lock table (lambda () (%hash-table-count-unlocked table))))
 
 (defun %hash-table-count-unlocked (table)
   (when (%table-weakness table) (%weak-scan table nil nil))
@@ -458,8 +474,11 @@
 (defun %hash-table-p (obj) (%table-p obj))
 (defun %clrhash (table)
   (if (%table-locked-p table)
-      (%call-with-table-lock table (lambda () (%clrhash-unlocked table)))
+      (%clrhash-locked table)
       (%clrhash-unlocked table)))
+
+(defun %clrhash-locked (table)
+  (%call-with-table-lock table (lambda () (%clrhash-unlocked table))))
 
 (defun %clrhash-unlocked (table)
   (%retire-designators table)

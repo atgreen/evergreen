@@ -1070,16 +1070,65 @@ macro_rules! locked {
 
 locked! {
     locked_arithmetic = super::arithmetic: (a: usize, b: usize, c: usize) -> usize;
-    locked_control = super::control::control: (a: usize, b: u32, c: usize, d: usize) -> usize;
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
     locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
     locked_instance = super::instance: (a: u32, b: *const usize, c: usize) -> usize;
     locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
     locked_vector = super::allocate_vector: (a: u32, b: *const usize, c: usize) -> usize;
     locked_key = super::key_operation: (a: u32, b: *const usize, c: usize) -> usize;
-    locked_symbol_cell = super::control::symbol_cell: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
-    locked_access = super::environment::access: (a: u32, b: *const usize, c: usize) -> usize;
+}
+
+/// Reading, writing or clearing the value of an image (pinned) symbol
+/// touches only this thread's bindings or an atomic global word, and the
+/// pinned index query is pure. Those skip the heap lock. Heap symbols
+/// keep their values in the object table and stay locked, as do the
+/// function-cell modes, which publish into shared tables.
+unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    let first = (len > 0).then(|| unsafe { *args });
+    let pinned = first.is_some_and(|symbol| {
+        unsafe { &*(*exec).chain.cast::<Chain>() }.pinned(symbol)
+    });
+    if mode == 8 || (matches!(mode, 0..=2) && pinned) {
+        return unsafe { super::control::symbol_cell(exec, mode, args, len) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    unsafe { super::control::symbol_cell(exec, mode, args, len) }
+}
+
+/// Dynamic bindings, catch and unwind records live in the thread's own
+/// chain, and global values are atomic words, so control operations
+/// need no lock. PROGV reads its packet through the shared object
+/// table and keeps the heap lock.
+unsafe extern "C" fn locked_control(
+    exec: *mut Execution,
+    owner: usize,
+    op: u32,
+    landing: usize,
+    key: usize,
+) -> usize {
+    if op != crate::abi::CTRL_PROGV {
+        return unsafe { super::control::control(exec, owner, op, landing, key) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    unsafe { super::control::control(exec, owner, op, landing, key) }
+}
+
+/// Environment access under the heap lock, except a compare-and-swap on
+/// a cons. Its card mark is atomic, old space grows only while the world
+/// is stopped, and SATB logging is off while threads run in parallel,
+/// so it needs no lock. Vector exchanges update the object table's
+/// dirty set and stay locked.
+unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let first = (len > 0).then(|| unsafe { *args });
+    if mode == 43 && matches!(first, Some(0 | 2)) {
+        return unsafe { super::environment::access(exec, mode, args, len) };
+    }
+    let _heap = team.lock_heap();
+    unsafe { super::environment::access(exec, mode, args, len) }
 }
 
 /// Switch the spawning execution to parallel mode before its first
