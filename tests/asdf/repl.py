@@ -153,6 +153,15 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
 
+    # ASDF embeds live class objects in generated DEFSYSTEM forms.
+    assert run("""(let* ((class (find-class 'standard-object))
+                     (items (list class)))
+                (list (eq class (eval class))
+                      (eq class (eval (list 'quote class)))
+                      (eq class (eval (list 'when t (list 'quote class))))
+                      (eq items (eval (list 'when t (list 'quote items))))))
+""") == ["(T T T T)"]
+
     shutil.copyfile(here / "function-cells.lisp", work / "function-cells.lisp")
     run('(compile-file "function-cells.lisp")')
     assert run('(load "function-cells.fasl")\n') == ["T"]
