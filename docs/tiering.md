@@ -1372,6 +1372,27 @@ cycles, then perform two narrowing sweeps. Check the resulting bounds
 against every propagated edge before using arithmetic proofs. An unknown
 generic sum may return a non-fixnum. Sampled tags provide no proof.
 
+For ASH-RIGHT with a proven fixnum dividend and a count interval
+within 0 through 62, shift each endpoint by the count that makes
+its bound conservative. For example, shifting -101 through -5 right
+by one to three bits gives -51 through -1. A subsequent increment
+cannot overflow. An unknown dividend or a possible negative count
+leaves the result unbounded.
+
+For example, warm this definition in a plain x86-64 REPL.
+
+```lisp
+(defun shifted (x) (+ 1 (ash (logand x 65535) -1)))
+(dotimes (i 24000) (shifted 99))
+```
+
+The mask bounds the result to 0 through 65535, so the sum is at
+most 32768. The installed T2 body in a Linux JIT dump shrank from
+382 bytes at 221bec9ea to 238 bytes. After the shift, the old
+register add and overflow branch became `add $0x2,%rdx` because
+the tagged representation of one is two. The mask still has its
+own fallback for an unknown input. T1 stayed at 679 bytes.
+
 The resident compiler must calculate bounds within the same signed
 63-bit domain as its inputs. Check the available distance to the relevant
 limit before adding or subtracting an endpoint. If either endpoint

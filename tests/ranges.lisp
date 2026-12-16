@@ -6,6 +6,28 @@
 (defun range-site (cfg id)
   (find id (bb-instructions (at-site cfg id)) :key #'instruction-id))
 
+;; The shift count joins from two branches. Larger counts round negative
+;; inputs up toward -1 and positive inputs down toward zero.
+(loop for (low high a b expected) in
+      '((-101 -5 1 3 (-51 . -1)) (5 101 1 3 (0 . 50))
+        (-101 101 1 3 (-51 . 50)) (-101 101 0 62 (-101 . 101))
+        (-101 101 -1 1 nil))
+      for core = (test-core 2 6
+                   `((1 :symbol 2 0) (2 :fixnum-test 3 0 2 ,low ,high)
+                     (3 :branch-nil 3 miss) (4 :branch-nil 1 other)
+                     (5 :constant 4 ,a) (6 :jump join)
+                     (7 :label other) (8 :constant 4 ,b) (9 :label join)
+                     (10 :ash-right 5 0 4) (11 :constant 4 1)
+                     (12 :add 5 5 4) (13 :return 5)
+                     (14 :label miss) (15 :return 0)))
+      for cfg = (build-loop-ssa core 11 1)
+      for add = (range-site cfg 12)
+      for analysis = (analyze-ranges cfg)
+      for imported = (analyze-ranges cfg :unknown-entries (list (at-site cfg 9))) do
+        (assert (equal expected (first (gethash add (range-analysis-inputs analysis)))))
+        (assert (eq (not (null expected)) (gethash add (range-analysis-safe analysis))))
+        (assert (not (gethash add (range-analysis-safe imported)))))
+
 ;; Hashing adds one after truncating to 32 bits. EQL and the integer
 ;; helper share the opcode but have different result representations.
 (dolist (args '((0 0) (1 0 1) (2 0 1)))
