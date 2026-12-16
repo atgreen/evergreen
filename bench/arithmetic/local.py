@@ -189,7 +189,10 @@ def main():
     parser.add_argument("--typed", action="store_true", help="declare reduction types, sum bounds or a FIXNUM array index")
     parser.add_argument("--forward", action="store_true",
                         help="compile the vector driver before defining its callee")
+    parser.add_argument("--length", type=int, help="number of elements for --sum-vector (default 100)")
     args = parser.parse_args()
+    if args.length is not None and (not args.sum_vector or args.length < 1):
+        parser.error("--length requires --sum-vector and a positive size")
     if args.forward and not (args.mixed_vector or args.sum_vector):
         parser.error("--forward needs --sum-vector or --mixed-vector")
     if args.fallback_baseline and (not args.mixed_vector or args.baseline == "sbcl"):
@@ -217,14 +220,15 @@ def main():
     elif args.sum_vector or args.mixed_vector:
         if args.typed and args.mixed_vector:
             parser.error("mixed-vector reductions measure undeclared operands")
-        names, expected = ["walk-array"], sum(range(-40, 60))
+        length = args.length or 100
+        names, expected = ["walk-array"], sum(range(-40, length - 40))
         sources = [
             """(defun walk-array (a)
                  (let ((s 0))
                    (dotimes (i (length a) s) (incf s (svref a i)))))""",
-            """(defun many-walk-array (n)
-                 (let ((result 0) (v (make-array 100)))
-                   (dotimes (i 100) (setf (svref v i) (- i 40)))
+            f"""(defun many-walk-array (n)
+                 (let ((result 0) (v (make-array {length})))
+                   (dotimes (i {length}) (setf (svref v i) (- i 40)))
                    (dotimes (k n result) (incf result (walk-array v)))))""",
         ]
         if args.typed:

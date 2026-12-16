@@ -3478,3 +3478,42 @@ the disassembly. The measurements isolate the effect of moving the
 result check in EGCL. They do not isolate the cost of polling or
 explain the full difference from SBCL. Only the vector improved
 consistently over previous T2.
+
+### Pairing checked vector iterations (eg2-bqaw)
+
+On Linux x86-64, compare the previous automatic T2 (d236fd490) and
+SBCL 2.6.10 (speed 3, safety 1, debug 0) separately with the paired
+loop. Use the same source and declarations in each process. For example,
+with a worker-enabled candidate and BASE set to sbcl or the old binary,
+
+```sh
+for n in 16 100 1024; do
+  taskset -c 4 python3 bench/arithmetic/local.py "$BASE" "$CANDIDATE" \
+    --sum-vector --typed --length "$n" --cpu --pairs 7 \
+    --iterations "$((1000000000 / n))" >"vector-$n.csv"
+done
+```
+
+Each cell gives the paired CPU time ratio (new / reference) and 95%
+interval. The placement control shifts both EGCL helper entries by
+16 bytes using the Helper link offset. SBCL retains its own placement.
+
+| Length | Offset | Against previous T2 | Against SBCL | SBCL / new median ns per sum |
+|---:|---:|---:|---:|---:|
+| 16 | 0 | .811 [.809, .813] | .845 [.845, .848] | 6.09 / 5.15 |
+| 16 | 16 | .851 [.849, .853] | .887 [.887, .887] | 6.09 / 5.40 |
+| 100 | 0 | .800 [.743, .832] | .936 [.848, .953] | 32.09 / 30.12 |
+| 100 | 16 | .797 [.795, .801] | .946 [.935, .949] | 32.06 / 30.34 |
+| 1024 | 0 | .767 [.761, 1.238] | .995 [.993, .997] | 229.67 / 228.51 |
+| 1024 | 16 | .767 [.763, .773] | .997 [.995, .999] | 229.56 / 228.86 |
+
+The first two pairs against previous T2 at 1024 and offset zero were
+noisy on this shared host. A repeat gave .767 [.766, .768]. Treat
+the sub-percent SBCL difference at 1024 as parity. These figures
+cover the typed simple-vector reduction only.
+
+Jitdump shows 1,319 bytes of T2 code (up 37) and unchanged 1,708-byte
+T1 code. Each pair executes two indexed loads, two tag checks and two
+adds with JO in source order. One poll covers the pair. LEA computes
+the tagged next index for the pair test. A final single element branches
+directly to the second copy. Both copies share the original failure paths.
