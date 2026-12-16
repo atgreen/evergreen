@@ -1,0 +1,95 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defpackage :egcl-ports (:use :cl))
+(in-package :egcl-ports)
+
+;;; Serialize compare-and-swap operations across native threads. Keep
+;;; user argument evaluation outside the lock. The normal SETF writer
+;;; supplies any generational and concurrent collector barriers.
+(defvar *cas-lock* (egcl-thread:make-mutex :name "CAS" :recursive t))
+
+(defmacro cas (place old new &environment env)
+  (multiple-value-bind (temps values stores writer reader)
+      (get-setf-expansion place env)
+    (unless (= (length stores) 1)
+      (error "CAS requires a single-valued place: ~S" place))
+    (let ((expected (gensym)) (actual (gensym)))
+      `(let* (,@(mapcar #'list temps values)
+              (,expected ,old)
+              (,(car stores) ,new))
+         (egcl-thread:with-mutex (*cas-lock*)
+           (let ((,actual ,reader))
+             (when (eq ,expected ,actual) ,writer)
+             ,actual))))))
+
+(defun ascii-format-p (format)
+  (let ((name (and (symbolp format) (symbol-name format))))
+    (cond ((member name '("UTF-8" "UTF8" "DEFAULT") :test #'equal) nil)
+          ((member name '("ASCII" "US-ASCII") :test #'equal) t)
+          (t (error "Unsupported external format ~S" format)))))
+
+(defun codec-end (source start end)
+  (let ((limit (or end (length source))))
+    (unless (and (integerp start) (integerp limit) (<= 0 start limit (length source)))
+      (error "Invalid text conversion range ~S to ~S" start end))
+    limit))
+
+(defun string-to-octets (string &key (external-format :utf-8) (start 0) end null-terminate)
+  (check-type string string)
+  (let ((ascii (ascii-format-p external-format))
+        (limit (codec-end string start end))
+        (size (if null-terminate 1 0)))
+    (loop for i from start below limit for n = (char-code (char string i)) do
+      (incf size (cond ((< n 128) 1)
+                       (ascii (error "Cannot encode ~S as ASCII" (char string i)))
+                       ((< n 2048) 2) ((< n 65536) 3) (t 4))))
+    (let ((out (make-array size :element-type '(unsigned-byte 8))) (at 0))
+      (flet ((put (byte) (setf (aref out at) byte) (incf at)))
+        (loop for i from start below limit for n = (char-code (char string i)) do
+          (cond ((< n 128) (put n))
+                ((< n 2048) (put (+ 192 (ash n -6))))
+                ((< n 65536) (put (+ 224 (ash n -12))))
+                (t (put (+ 240 (ash n -18))) (put (+ 128 (ldb (byte 6 12) n)))))
+          (when (>= n 2048) (put (+ 128 (ldb (byte 6 6) n))))
+          (when (>= n 128) (put (+ 128 (logand n 63)))))
+        (when null-terminate (put 0)))
+      out)))
+
+(defun read-octet (vector index)
+  (let ((byte (aref vector index)))
+    (check-type byte (unsigned-byte 8))
+    byte))
+
+(defun octets-to-string (vector &key (external-format :utf-8) (start 0) end)
+  (check-type vector vector)
+  (let* ((ascii (ascii-format-p external-format))
+         (limit (codec-end vector start end))
+         (out (make-string (- limit start))) (at 0) (i start))
+    ;; Consume the longest valid prefix on malformed input. The first
+    ;; offending byte starts the next character, as in Evergreen.
+    (loop while (< i limit) do
+      (let* ((lead (read-octet vector i))
+             (count (cond ((< lead 128) 0) (ascii -1)
+                          ((<= 194 lead 223) 1) ((<= 224 lead 239) 2)
+                          ((<= 240 lead 244) 3) (t -1)))
+             (code (case count (0 lead) (1 (logand lead 31))
+                         (2 (logand lead 15)) (3 (logand lead 7)) (t #xfffd))))
+        (incf i)
+        (dotimes (j count)
+          (let ((b (and (< i limit) (read-octet vector i))))
+            (unless (and b (<= 128 b 191)
+                         (or (plusp j)
+                             (case lead (224 (>= b 160)) (237 (< b 160))
+                                   (240 (>= b 144)) (244 (< b 144)) (t t))))
+              (setq code #xfffd)
+              (return))
+            (setq code (+ (ash code 6) (- b 128)))
+            (incf i)))
+        (setf (char out at) (code-char code))
+        (incf at)))
+    (if (= at (length out)) out (subseq out 0 at))))
+
+(import '(cas string-to-octets octets-to-string) :egcl-ext)
+(export '(cas string-to-octets octets-to-string) :egcl-ext)
+(in-package :cl-user)
