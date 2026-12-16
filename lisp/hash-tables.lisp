@@ -13,11 +13,22 @@
       (progn
         (unless ticket
           (setf ticket (cons nil nil) (car state) ticket))
-        (multiple-value-bind (helper present) (%gethash fn (cdr state))
-          (unless present
-            (setf (cdr ticket) (car ticket) (car ticket) fn))
-          (or helper (%callable-binding fn)
-              (error 'undefined-function :name fn))))
+        ;; This EQUAL table also contains compound names, but only an
+        ;; EQ key can match a symbol. Avoid general hash and test dispatch.
+        (let* ((table (cdr state))
+               (index (logand (%key-hash fn) (- (%table-capacity table) 1)))
+               (heads (svref (%table-buckets table) (ash index -10)))
+               (pages (%table-entries table))
+               (entry (if heads (svref heads (logand index 1023)))))
+          (loop while entry do
+            (let ((page (svref pages (ash entry -10))) (at (logand entry 1023)))
+              (when (eq fn (svref page (+ at 1)))
+                (return-from %lookup-designator
+                  (or (svref page (+ at 2)) (%callable-binding fn)
+                      (error 'undefined-function :name fn))))
+              (setf entry (svref page (+ at 3)))))
+          (setf (cdr ticket) (car ticket) (car ticket) fn)
+          (or (%callable-binding fn) (error 'undefined-function :name fn))))
       fn))
 
 (defun %designator-resolver (table)

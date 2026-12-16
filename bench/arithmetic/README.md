@@ -2785,3 +2785,46 @@ runs because shared-host timing varied, particularly for two symbols.
 | Function | 2.099 / 1.527 | 2.100 / 1.522 | [0.718, 0.729] |
 
 Only the function-object comparison consistently favors EGCL.
+
+### Symbol lookup in Alexandria CONJOIN (eg2-ieo7, eg2-hygn)
+
+Use bench/arithmetic/designators.py with the pinned Alexandria ec09d23
+source registry and profiled EGCL bundles. Each trial starts in a fresh
+home and loads Alexandria before warmup. Its CONJOIN predicates all
+succeed on 7. The driver checks the total and its own tier. This does
+not imply that its closure or every predicate reached T2.
+
+With --counts, promotion is disabled and the script counts whole-process
+T1 entries to %LOOKUP-DESIGNATOR. Main 07e403182 made 1, 2, 30000,
+40000 and 50000 lookups for 10000 invocations of one through five
+user predicates by name. The same functions passed as objects made
+none. Built-in symbols made one lookup per predicate per invocation
+even at width one. In contrast, using the same T1 counter with the
+pinned ASDF source and cached load forms, Alexandria took 0 and 0
+lookups and Babel took 1 and 0. This targets callback workloads.
+
+Run the following on Linux x86-64 with REG pointing at the absolute
+build/babel-ports/ocicl directory. OLD and NEW are the two bundles.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/designators.py "$REG" "$OLD" "$NEW" --widths 3 --iterations 1500000 --pairs 7
+taskset -c 5 python3 bench/arithmetic/designators.py "$REG" sbcl --widths 3 --sbcl-iterations 50000000 --pairs 7
+```
+
+Times are median process CPU ns per three-predicate invocation.
+Alternate EGCL launch order. Ratios are median paired times with
+95% percentile intervals from 10000 bootstrap resamples, seed 1.
+SBCL 2.6.10 used speed 3, safety 1 and debug 0. All drivers and user
+predicates are undeclared. SBCL ran separately with longer loops.
+
+| Predicates | Main | Candidate | Paired ratio [95%] | SBCL |
+|---|---:|---:|---:|---:|
+| User symbols | 463.24 | 410.55 | 0.886 [0.871, 0.944] | 7.87 |
+| Function objects | 260.62 | 262.16 | 1.001 [0.991, 1.014] | 6.30 |
+| Built-in symbols | 226.45 | 182.00 | 0.802 [0.660, 0.809] | 7.66 |
+
+Warmup CPU ms (main / candidate / SBCL) was 443 / 419 / 1.24,
+395 / 383 / 1.03 and 362 / 357 / 1.20 respectively. EGCL warms until
+driver promotion plus another 100000 trips. SBCL warms 120000 trips.
+The loop cost includes the rest-argument closure and APPLY. The large
+remaining gap even for function objects is tracked in eg2-ulzo.
