@@ -487,7 +487,52 @@
                (egcl.abi::reference c 0 miss)))
             (t (egcl.abi::emit-fixnum-guard c low high miss))))))
 
-(defun encode-x64-leaf (leaf context c homes load store)
+(defun private-index-literal-p (prior read schedule)
+  ;; In the same block the literal must die at this read, without
+  ;; an intervening split or another use as the vector itself.
+  (when (and prior (eq (machine-op-opcode prior) :literal))
+    (let* ((literal (machine-op-source prior)) (inst (machine-op-source read))
+           (index (second (machine-op-inputs read))))
+      (and (eq :constant (instruction-op literal))
+           (eq index (first (machine-op-outputs prior)))
+           (not (eq index (first (machine-op-inputs read))))
+           (not (mask-member-p (ssa-name-variable index) (instruction-live-after inst)))
+           (not (gethash (instruction-id literal) (move-schedule-after schedule)))
+           (not (gethash (instruction-id inst) (move-schedule-before schedule)))))))
+
+(defun x64-repeated-vector-reads (machine schedule)
+  ;; A successful SVREF proves a fixed simple-vector layout and a
+  ;; minimum length for this SSA value. A failed check never rejoins.
+  ;; Keep only facts from blocks that dominate the current read.
+  (let ((blocks (machine-function-blocks machine)) proofs known)
+    (dolist (block (cfg-blocks (machine-function-cfg machine)))
+      (let (prior)
+        (dolist (op (aref blocks (bb-index block)))
+          (when (svref-leaf-p op)
+            (unless known (setf known (make-hash-table :test #'eq)))
+            (let* ((owner (copy-source (first (machine-op-inputs op))))
+                   (index (literal-step (second (machine-op-inputs op))))
+                   (path (gethash owner known)))
+              (loop while (and path (not (dominates-block-p (caar path) block)))
+                    do (pop path))
+              (let ((high (if path (cdar path) -1)))
+                (when path
+                  (unless proofs (setf proofs (make-hash-table)))
+                  (setf (gethash (instruction-id (machine-op-source op)) proofs)
+                        (cond ((not (and index (<= 0 index high))) :layout)
+                              ((> index 14) :bounds)
+                              (t
+                               ;; The tagged data displacement fits a signed byte.
+                               (when (private-index-literal-p prior op schedule)
+                                 (setf (gethash (instruction-id (machine-op-source prior)) proofs) :omit))
+                               index))))
+                (when (or (null path) (and index (> index high)))
+                  (push (cons block (max high (or index -1))) path))
+                (setf (gethash owner known) path))))
+          (setf prior op))))
+    proofs))
+
+(defun encode-x64-leaf (leaf context c homes load store vector-proof)
   (destructuring-bind (op args bad-list bad-arity bad-number) context
     (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
            (src (first inputs)) (r (or (x64-assigned-register dst) 0)))
@@ -498,6 +543,12 @@
                  (encode-assigned-move c homes load store dst (list :reg reg)))
                (branch (cc target)
                  (emit #x0f cc) (egcl.abi::reference c 0 target))
+               (load-field (base displacement)
+                 (assert (typep displacement '(signed-byte 8)))
+                 (emit (+ #x48 (if (> r 7) 4 0) (if (> base 7) 1 0))
+                       #x8b (+ #x40 (* 8 (mod r 8)) (mod base 8)))
+                 (when (= (mod base 8) 4) (emit #x24))
+                 (emit (ldb (byte 8 0) displacement)))
                (compare-nil (reg)
                  (emit (if (> reg 7) #x4d #x49) #x3b (+ #x47 (* 8 (mod reg 8)))
                        egcl.abi::+exec-nil+)))
@@ -525,28 +576,32 @@
              (if (eq op :require-cons)
                  (progn (compare-nil a) (branch #x84 bad-arity))
                  (progn
-                   (emit (+ #x48 (if (> r 7) 4 0) (if (> a 7) 1 0))
-                         #x8b (+ #x40 (* 8 (mod r 8)) (mod a 8)))
-                   (when (= (mod a 8) 4) (emit #x24))
-                   (emit (ldb (byte 8 0) (- (if (eq op :car) egcl.abi::+car-offset+
-                                                egcl.abi::+cdr-offset+) egcl.abi::+list-tag+)))
+                   (load-field a (- (if (eq op :car) egcl.abi::+car-offset+
+                                        egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
           (:svref
+           (when (integerp vector-proof)
+             (let ((base (or (x64-assigned-register src) 0)))
+               (input base src)
+               (load-field base (+ (- 16 egcl.abi::+heap-tag+) (* 8 vector-proof)))
+               (return-from encode-x64-leaf (finish r))))
            ;; Failure paths take RAX and R11. Once both checks succeed,
            ;; load directly into the assigned destination, even on a tie.
            (let* ((slot (fourth args))
-                  (labels (and slot (egcl.abi::svref-failure-labels c slot)))
+                  (bounded (or (assigned-leaf-in-bounds leaf) (eq vector-proof :bounds)))
+                  (labels (and slot (not (and vector-proof bounded))
+                               (egcl.abi::svref-failure-labels c slot)))
                   (failure (or (second labels) bad-list)))
              (input 0 src)
-             (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ failure)
-             (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
-                   egcl.abi::+simple-vector-layout+)
-             (branch #x85 failure)
-             (let ((index (and (assigned-leaf-in-bounds leaf)
-                               (x64-assigned-register (second inputs)))))
+             (unless vector-proof
+               (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ failure)
+               (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                     egcl.abi::+simple-vector-layout+)
+               (branch #x85 failure))
+             (let ((index (and bounded (x64-assigned-register (second inputs)))))
                (unless index
                  (input 11 (second inputs))
-                 (unless (assigned-leaf-in-bounds leaf)
+                 (unless bounded
                    (egcl.abi::check-array-index c (lambda ()) (or (third labels) bad-list)
                                                  (logbitp 1 (assigned-leaf-fixnum-mask leaf)))))
                (x64-vector-read c 0 (or index 11) r))
@@ -1206,6 +1261,8 @@
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine)) (register-call nil)
+         (vector-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
+                          (x64-repeated-vector-reads machine schedule)))
          (zero-branches (unless (or force-exit (cfg-origins cfg))
                           (x64-zero-branches machine schedule)))
          (fixnum-branches (unless (or force-exit (cfg-origins cfg))
@@ -1267,9 +1324,10 @@
                      (push (list miss nil id state) guard-stubs)
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
-             (when (and zero-branches
-                        (eq :omit (gethash (instruction-id (machine-op-source op)) zero-branches)))
-               (return-from encode nil))
+             (let ((id (instruction-id (machine-op-source op))))
+               (when (or (and vector-proofs (eq :omit (gethash id vector-proofs)))
+                         (and zero-branches (eq :omit (gethash id zero-branches))))
+                 (return-from encode nil)))
              (let ((offset (and offsets (gethash (instruction-id (machine-op-source op)) offsets))))
                (when offset
                  (unless (eq offset :omit)
@@ -1309,7 +1367,8 @@
                           (source
                            (encode-interval-branch c homes load store source (second (second detail))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
-                                              detail c homes load store)))))
+                                              detail c homes load store
+                                              (and vector-proofs (gethash id vector-proofs)))))))
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) detail
                     (declare (ignore overflow))

@@ -2188,3 +2188,53 @@ Other counts use ordinary argument setup. The compiler requires live
 values in canonical homes at the join. A separate 20M-iteration
 cpu-clock profile collected 453 samples, 45.9% in BENCH-DELTA, which
 still repeats vector checks on the receiver profile.
+
+### Reusing successful simple-vector checks (eg2-132m)
+
+The new `dispatch.py BASELINE CANDIDATE --vector --iterations 120000000
+--sbcl-iterations 120000000` mode passes an ordinary simple vector to
+a named, non-inlined call with a running sum. It reads slots 3, 0, 1
+and 2 in that order. The caller verifies 3 times the iteration count.
+Add `--declared` for a simple-vector declaration, a signed 40-bit
+accumulator and THE signed-byte 8 on each element. Use 160 million
+iterations for declared SBCL. The T1 control uses `--t1` and 65 million
+iterations. Both EGCL functions promoted automatically in T2 runs.
+The first before/after vector pair warmed up in 312 and 288 ms.
+
+Linux x86-64, CPU 3, 15 randomized pairs per row. Baseline 3fb119e1a.
+SBCL 2.6.10 used speed 3, safety 1 and debug 0. Times are median CPU
+ns per iteration, excluding warmup. The intervals use paired ratios.
+
+| Four reads and sum | Baseline | Candidate | Ratio and 95% interval |
+|---|---:|---:|---:|
+| T1 | 5.14 | 5.15 | 1.0008 [0.9963, 1.0025] |
+| T2 | 3.20 | 2.54 | 0.7951 [0.7903, 0.8024] |
+| T2 shifted 16 bytes | 3.20 | 2.57 | 0.8066 [0.8013, 0.8094] |
+| Checks removed only vs full change | 2.59 | 2.54 | 0.9816 [0.9717, 0.9899] |
+| SBCL vs T2 | 3.36 | 2.54 | 0.7576 [0.7543, 1.0667] |
+| SBCL vs T2 repeat | 3.36 | 2.54 | 0.7554 [0.7534, 0.7586] |
+| Declared T2 | 3.61 | 2.76 | 0.7656 [0.7603, 0.9353] |
+| Declared SBCL vs T2 | 2.07 | 2.76 | 1.3312 [1.2766, 1.4895] |
+
+JIT dumps confirmed entry offsets 0 and 16 using the preceding
+placement protocol. BENCH-ADD shrank from 985 to 837 bytes. The
+successful read at index 3 proves the layout and minimum length for
+the same SSA value. Three direct loads at displacements 9, 17 and 25
+follow. Each still reads the current element. The arithmetic fast path
+has four native additions with overflow branches. SBCL's undeclared
+body already checks the vector once but calls GENERIC-+ four times.
+Its declared body uses native arithmetic. EGCL currently drops the
+element THE assertions during lowering and still tests arithmetic
+operands. The declared comparison measures this limitation (eg2-4966).
+
+| CLOS control | Baseline | Candidate | Ratio and 95% interval |
+|---|---:|---:|---:|
+| One class T1 | 26.86 | 26.87 | 1.0002 [0.9980, 1.0128] |
+| One class T2 | 16.81 | 16.67 | 0.9774 [0.8306, 1.2509] |
+| One class repeat | 16.78 | 16.41 | 0.9780 [0.9715, 0.9800] |
+| Alternating T2 | 17.43 | 17.19 | 0.9870 [0.9837, 0.9955] |
+| One class vs SBCL | 5.29 | 16.37 | 3.0986 [3.0855, 3.1109] |
+
+Use the eg2-35jq CLOS protocol. The repeat measures a smaller effect
+in dispatch. The combined BENCH-ADD and BENCH-DELTA disassemblies
+contain 9 vector layout comparisons, down from 23 across all paths.
