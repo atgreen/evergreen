@@ -183,10 +183,21 @@
 ;;; installed at start-up, before a library adds its own methods. That
 ;;; session sees the classes but not their generated accessors.
 (defvar *standard-methods* nil)
+(defvar *standard-methods-lock* (egcl-thread:make-mutex :name "Gray stream methods" :recursive t))
 
+;;; Install once even when several threads arrive together. T is the
+;;; lock-free fast path. Defining the methods can re-enter through the
+;;; dispatcher on the installing thread, which then sees :INSTALLING.
+;;; Other threads wait on the lock until the methods exist.
 (defun ensure-standard-methods ()
-  (unless *standard-methods*
-    (setf *standard-methods* t)
+  (unless (eq *standard-methods* t)
+    (egcl-thread:with-mutex (*standard-methods-lock*)
+      (unless *standard-methods*
+        (setf *standard-methods* :installing)
+        (install-standard-methods)
+        (setf *standard-methods* t)))))
+
+(defun install-standard-methods ()
     (eval '(progn
             (defmethod close ((stream fundamental-stream) &key abort)
               (declare (ignore abort))
@@ -206,7 +217,7 @@
             (defmethod open-stream-p ((stream t)) (open-stream-p stream))
             (defmethod input-stream-p ((stream t)) (input-stream-p stream))
             (defmethod output-stream-p ((stream t)) (output-stream-p stream))
-            (defmethod stream-element-type ((stream t)) (stream-element-type stream))))))
+            (defmethod stream-element-type ((stream t)) (stream-element-type stream)))))
 
 (defun gray-dispatch (operation stream &rest args)
   (unless (eq operation :streamp) (ensure-standard-methods))

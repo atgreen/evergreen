@@ -186,6 +186,7 @@
 ;;; CLOSE becomes generic at start-up (see gray-streams.lisp), so its
 ;;; method is installed the same way, when the first socket stream opens.
 (defvar *close-installed* nil)
+(defvar *close-lock* (egcl-thread:make-mutex :name "Socket CLOSE method"))
 (push (lambda () (setf *close-installed* nil)) egcl-ext:*init-hooks*)
 
 (defun close-socket (stream abort)
@@ -196,10 +197,14 @@
   t)
 
 (defun open-socket-stream (handle)
+  ;; Install once even when several threads open sockets together; a
+  ;; thread that skips this must not use CLOSE before the method exists.
   (unless *close-installed*
-    (setf *close-installed* t)
-    (eval '(defmethod close ((stream socket-stream) &key abort)
-            (close-socket stream abort))))
+    (egcl-thread:with-mutex (*close-lock*)
+      (unless *close-installed*
+        (eval '(defmethod close ((stream socket-stream) &key abort)
+                (close-socket stream abort)))
+        (setf *close-installed* t))))
   (make-instance 'socket-stream :handle handle))
 
 (defun endpoint (handle operation)
