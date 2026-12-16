@@ -4,6 +4,23 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; Compact copies reach RBP-128 inclusive. Wider offsets and poll
+;; moves still go through the full-width load/store callbacks.
+(flet ((encode (dst src limit)
+         (let ((c (egcl.abi::make-body-code)))
+           (encode-assigned-move c 15
+             (lambda (reg slot) (egcl.abi::octets c 1 reg slot))
+             (lambda (slot reg) (egcl.abi::octets c 2 reg slot))
+             dst src limit)
+           (subseq (egcl.abi::body-code-bytes c) 0 (egcl.abi::pc c)))))
+  (assert (equalp (encode '(:reg 9) '(:slot 0) 17) #(#x4c #x8b #x4d #xf8)))
+  (assert (equalp (encode '(:spill 0) '(:reg 2) 17) #(#x48 #x89 #x55 #x80)))
+  (assert (equalp (encode '(:reg 9) '(:spill 1) 17) #(1 9 16)))
+  (assert (equalp (encode '(:reg 9) '(:slot 7) 7) #(1 9 7)))
+  (assert (equalp (encode '(:slot 0) '(:reg 2) nil) #(2 2 0)))
+  (assert (equalp (encode '(:spill 0) '(:slot 0) 17)
+                  #(#x48 #x8b #x45 #xf8 #x48 #x89 #x45 #x80))))
+
 ;; The shortest encoding reaches exactly 126 preceding body bytes.
 ;; Label offset zero is valid. Larger bodies keep the original fixup.
 (dolist (cc '(#x85 #x8c))
