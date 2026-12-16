@@ -1613,6 +1613,51 @@ def check_imported_readers(call, work):
                         "(type-error (c) (eq x (type-error-datum c)))))") == "T"
 
 
+def check_dynamic_readers(call, work):
+    # Force FASL relocation. The compiler process assigned its first
+    # dynamic layout to disk-row, which now belongs to a different type.
+    (work / "dynamic.lisp").write_text(
+        "(defstruct disk-row a b)\n(defun disk-sum (x) (+ (disk-row-a x) (disk-row-b x)))\n")
+    compiled = subprocess.run([binary, "--no-init", "--eval", '(compile-file "dynamic.lisp")'],
+                              cwd=work, capture_output=True, text=True, timeout=30,
+                              env=dict(PATH="/nonexistent", HOME=str(work)))
+    assert compiled.returncode == 0, compiled.stderr[-300:]
+    call("(defstruct ram-row a b)")
+    call("(defun ram-sum (x) (+ (ram-row-a x) (ram-row-b x)))")
+    call("(defun ram-indirect (x) (declare (notinline ram-row-a)) (ram-row-a x))")
+    call("(defstruct raw-row (a 0d0 :type double-float))")
+    call("(defun raw-read (x) (raw-row-a x))")
+    call("(defun extra-effect (x) (print x) (ram-row-a x))")
+    call("(defun effect-read (x) (extra-effect x))")
+    for name in ("ram-indirect", "raw-read", "effect-read"):
+        assert call(f"(multiple-value-bind (core pools) (egcl.xc::loaded-core #'{name}) "
+                    "(null (egcl.xc::helper-reader-imports core pools)))") == "T"
+    assert call('(load "dynamic.fasl")') == "T"
+    for prefix, other in (("ram", "disk"), ("disk", "ram")):
+        row, name = prefix + "-row", prefix + "-sum"
+        call(f"(defparameter *sample* (make-{row} :a 8 :b 9))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 50000) ({name} *sample*))") == "NIL"
+            time.sleep(.01)
+        assert call(f"({name} *sample*)") == "17"
+        [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::" + name.upper())
+        ops = [op for _, op in decode(code, work)]
+        assert sum(op.startswith("cmpl") and "-0x5(" in op for op in ops) == 1, ops
+        assert sum(op.startswith("movabs") and "%r11" in op for op in ops) == 2, ops
+        call(f"(defstruct ({prefix}-child (:include {row})) extra)")
+        assert call(f"({name} (make-{prefix}-child :a 3 :b 4))") == "7"
+        assert call(f"(let ((x (make-{other}-row :a 6 :b 7))) "
+                    f"(handler-case ({name} x) (type-error (c) (eq (type-error-datum c) x))))") == "T"
+        call(f"(defparameter *original* #'{row}-a)")
+        call(f"(progn (setf (fdefinition '{row}-a) (lambda (x) (egcl-ext:gc :full t) "
+             f"(setf ({row}-b x) 19) 30)) :changed)")
+        assert call(f"({name} *sample*)") == "49"
+        call(f"(progn (setf (fdefinition '{row}-a) *original*) :restored)")
+        assert call(f"({name} *sample*)") == "27"
+
+
 def check_linked_optionals(call):
     # Both functions come from the saved image. Promote with all arguments
     # present, then change arity without rebuilding or replaying a default.
@@ -1666,6 +1711,7 @@ def check_linked_reader(work):
             assert call("(loop-worker::read-item *row*)") == "(71)"
             check_reader_layouts(call, work)
             check_imported_readers(call, work)
+            check_dynamic_readers(call, work)
             check_linked_optionals(call)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])

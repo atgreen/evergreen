@@ -188,7 +188,7 @@ impl Window {
     pub unsafe fn helper_input(
         &mut self,
         input: usize,
-        ticket: &Compilation,
+        ticket: &mut Compilation,
         export: bool,
     ) -> Result<usize, LoadError> {
         let code = &self.helpers.as_ref().ok_or(LoadError::Format)?.code;
@@ -198,7 +198,23 @@ impl Window {
         let result = unsafe { self.invoke_allocating(input, &[function, flag]) }
             .map_err(|_| LoadError::Format)?;
         match result.as_slice() {
-            [value] if *value != self.conses.nil() => Ok(*value),
+            [value, pins] if export && *value != self.conses.nil() => {
+                let mut list = *pins;
+                while list != self.conses.nil() {
+                    let (pair, rest) = self.conses.fields(list).ok_or(LoadError::Format)?;
+                    let (slot, reader) = self.conses.fields(pair).ok_or(LoadError::Format)?;
+                    // SAFETY: the trusted exporter returns actual Lisp
+                    // values. Only pinned bodies outlive this invocation.
+                    if slot & 1 != 0 || unsafe { pinned_body_version(reader) }.is_none() {
+                        return Err(LoadError::Format);
+                    }
+                    let index = u32::try_from(slot >> 1).map_err(|_| LoadError::Bounds)?;
+                    ticket.readers.insert(index, reader);
+                    list = rest;
+                }
+                Ok(*value)
+            }
+            [value] if !export && *value != self.conses.nil() => Ok(*value),
             _ => Err(LoadError::Stale),
         }
     }
@@ -243,6 +259,29 @@ impl Window {
         Some((def, cell, self.callable(id).ok()?))
     }
 
+    // Use the same named slot as the mapped fallback. Its address stays
+    // fixed when the helper arena grows. A replacement during compilation
+    // must never be mistaken for the reader whose Core was exported.
+    fn reader_import(
+        &self,
+        pools: usize,
+        index: u32,
+        ticket: &Compilation,
+    ) -> Option<(u32, usize, usize)> {
+        let expected = *ticket.readers.get(&index)?;
+        let heap = &self.conses;
+        let import = heap.element(heap.element(pools, 0)?, index as usize)?;
+        let symbol = heap.element(import, 0)?;
+        if heap.element(import, 1)? != heap.nil() {
+            return None;
+        }
+        let key = heap.objects.symbol_link_key(symbol).unwrap_or(symbol);
+        let arena = self.helpers.as_ref()?;
+        let slot = *arena.named_slots.get(&(key, false))?;
+        let cell = arena.code.slot(slot).ok()?;
+        (cell.load(Ordering::Acquire) == expected).then_some((0, cell.as_ptr().addr(), expected))
+    }
+
     /// Map helper-local imports to image definition numbers. Zero means
     /// unknown. An empty vector lets the worker skip the reader pass.
     pub fn helper_imports(&self, pools: usize) -> Vec<usize> {
@@ -269,10 +308,10 @@ impl Window {
     pub unsafe fn publish_helper(
         &mut self,
         input: usize,
-        ticket: Compilation,
+        mut ticket: Compilation,
         mut obj: Verified<'_>,
     ) -> Result<(), LoadError> {
-        let pools = unsafe { self.helper_input(input, &ticket, false) }?;
+        let pools = unsafe { self.helper_input(input, &mut ticket, false) }?;
         // Patch only verified, padded x64 calls on the owner. The worker
         // never sees addresses. MOV RAX,moffs64 reads the current binding,
         // including replacements and the unbound-function trampoline.
@@ -290,8 +329,12 @@ impl Window {
                 else {
                     continue;
                 };
-                let (original, cell, callable) =
-                    self.linked_import(pools, *index).ok_or(LoadError::Stale)?;
+                let (original, cell, callable) = if *def == 0 {
+                    self.reader_import(pools, *index, &ticket)
+                } else {
+                    self.linked_import(pools, *index)
+                }
+                .ok_or(LoadError::Stale)?;
                 if original != *def || index != slot || load + 7 != *cmp {
                     return Err(LoadError::Stale);
                 }
@@ -868,6 +911,33 @@ mod tests {
         w.bind(1, first).unwrap();
         assert_eq!(w.linked_import(pools, 0), Some(original));
         assert_ne!(original.2, w.slot(1).unwrap().load(Ordering::Acquire));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn dynamic_reader_requires_the_exported_identity_at_publication() {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        w.enable_compiler().unwrap();
+        let symbol = w.symbol(0).unwrap();
+        let nil = w.conses.nil();
+        let heap = &mut w.conses.objects;
+        let import = heap.vector([symbol, nil, nil].into_iter()).unwrap();
+        let imports = heap.vector([import].into_iter()).unwrap();
+        let pools = heap.vector([imports].into_iter()).unwrap();
+        let arena = w.helpers.as_mut().unwrap();
+        let original = arena.link(&object(1, 0), None).unwrap();
+        let replacement = arena.link(&object(1, 0), None).unwrap();
+        arena.named_slots.insert((symbol, false), 0);
+        arena.code.slot(0).unwrap().store(original, Ordering::Release);
+        let mut ticket = w.begin_helper(1).unwrap();
+        assert_eq!(w.reader_import(pools, 0, &ticket), None);
+        ticket.readers.insert(0, original);
+        let (_, address, pinned) = w.reader_import(pools, 0, &ticket).unwrap();
+        assert_eq!(pinned, original);
+        let cell = w.helpers.as_ref().unwrap().code.slot(0).unwrap();
+        assert_eq!(address, cell.as_ptr().addr());
+        cell.store(replacement, Ordering::Release);
+        assert_eq!(w.reader_import(pools, 0, &ticket), None);
     }
 
     #[cfg(target_arch = "x86_64")]

@@ -71,6 +71,68 @@
     (when record
       (values (unpack-fasl-body (car record) (cdr record)) (aref (cdr record) 0)))))
 
+(defun resident-reader-descriptor (core symbols)
+  ;; Match the open-world %STRUCTURE-REF expansion in FRONT. Only the
+  ;; successful arm may be bypassed. A new descendant still needs the
+  ;; original layout-miss call, and callers must check callable identity.
+  (let ((ops (core-function-operations core)))
+    (when (and (= 1 (core-function-arity core)) (not (core-function-minimum core))
+               (not (core-function-rest-p core)) (= 13 (length ops))
+               (eq (second (first ops)) :symbol) (eq (second (fourth ops)) :structure)
+               (eq t (aref symbols (fourth (first ops)))))
+      (let* ((desc (fourth (fourth ops))) (variants (third desc))
+             (truth (third (first ops))) (hit (third (second ops)))
+             (miss (fourth (third ops))) (field (third (fourth ops)))
+             (dst (third (fifth ops))) (done (third (sixth ops)))
+             (fallback (third (eighth ops))))
+        (when (and (eq (first desc) :read) (typep (second desc) '(unsigned-byte 27))
+                   (= 1 (length variants)) (null (second (first variants)))
+                   (not (zerop truth)) (not (zerop hit))
+                   (equal (mapcar #'cdr ops)
+                          `((:symbol ,truth ,(fourth (first ops)))
+                            (:structure ,hit (:test nil ,variants) 0 ,truth)
+                            (:branch-nil ,hit ,miss)
+                            (:structure ,field ,desc 0)
+                            (:copy ,dst ,field)
+                            (:jump ,done)
+                            (:label ,miss)
+                            (:call ,fallback ,(fourth (eighth ops)) 0)
+                            (:copy ,dst ,fallback)
+                            (:label ,done)
+                            (:return ,dst)
+                            (:label ,(third (nth 11 ops)))
+                            (:return-saved))))
+          desc)))))
+
+#+egcl
+(defun helper-reader-imports (core pools)
+  ;; Probe only unary named calls. The owner keeps the pinned functions.
+  ;; Only local import numbers and relocated numeric descriptors travel.
+  (let ((links (aref pools 0)) (seen nil) (readers nil) (pins nil))
+    (dolist (op (core-function-operations core))
+      (when (and (eq :call (second op)) (= 5 (length op))
+                 (not (member (first op) (core-function-notinline core)))
+                 (not (member (fourth op) seen)))
+        (let* ((slot (fourth op)) (link (aref links slot)))
+          (push slot seen)
+          (when (and (vectorp link) (null (aref link 1)))
+            (let* ((fn (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
+                   (record (and fn (gethash fn *loaded-core*)))
+                   (fields (and record (aref (cdr record) 1)))
+                   (words (and fields (aref fields 4))))
+              ;; Reject large unrelated callees without unpacking them.
+              ;; The 13 operations above occupy 62 length-prefixed words,
+              ;; stored as two bytes each in compact FASL bodies.
+              (when (and fields (= 1 (aref fields 0))
+                         (if (consp words) (= 124 (length (car words))) (= 62 (length words))))
+                (let* ((callee (unpack-fasl-body (car record) (cdr record)))
+                       (roots (aref (cdr record) 0))
+                       (desc (resident-reader-descriptor callee (aref roots 1))))
+                  (when desc
+                    (push (cons slot desc) readers)
+                    (push (cons slot fn) pins)))))))))
+    (values readers pins)))
+
 #+egcl
 (defun helper-t2-input (fn exportp)
   ;; The worker has a different heap. Send only Core, keeping the
@@ -86,9 +148,14 @@
                                                      (if writer (second name) name) writer))))
       (if exportp
           (handler-case
-              (coerce (encode-metadata (session-world (resident-session))
-                                       (packed-core-fields (unpack-fasl-body name (cdr record))))
-                      'simple-vector)
+              (let ((core (unpack-fasl-body name (cdr record))))
+                (multiple-value-bind (readers pins)
+                    (when (eq egcl.abi::*machine-target* :x64)
+                      (helper-reader-imports core (aref (cdr record) 0)))
+                  (values (coerce (encode-metadata (session-world (resident-session))
+                                                   (cons (packed-core-fields core) readers))
+                                  'simple-vector)
+                          pins)))
             (error () nil))
           (aref (cdr record) 0)))))
 
@@ -101,7 +168,8 @@
       (let* ((world (if (member egcl.abi::*target-architecture* '(:aarch64 :ppc64le))
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
-             (fields (decode-metadata world bytes))
+             (input (decode-metadata world bytes))
+             (fields (car input)) (readers (cdr input))
              (original (unpack-core-fields 'helper fields))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (funcall 'lower-double-reduction original))
@@ -111,8 +179,8 @@
           (declare (special *prefer-ties*))
           (coerce (if (eq egcl.abi::*target-architecture* :s390x)
                       (funcall 'emit-assigned-s390x machine)
-                      (if imports
-                          (funcall 'emit-reader-t2 machine imports)
+                      (if (or imports readers)
+                          (funcall 'emit-reader-t2 machine (or imports #()) readers)
                           (funcall 'emit-assigned-x64 machine :helper-backoff t)))
                   'simple-vector)))
     (error () nil)))
