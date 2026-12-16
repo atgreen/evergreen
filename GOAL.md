@@ -3,9 +3,10 @@
 high-performance, self-hosting implementation of ANSI Common Lisp,
 following the architecture and implementation plan in this repository.
 
-The current priority is the quality of the native code T2 generates
-on x86-64 Linux. Make ordinary Lisp run faster after automatic
-promotion. Compare it with optimized SBCL on the same workloads.
+The current priority is automatic T2 promotion and the quality of
+the native code T2 generates on x86-64 Linux. Start with the default
+build, then improve the general optimizer in the order below. Compare
+ordinary Lisp with optimized SBCL on the same workloads.
 Continue working autonomously toward a validated release.
 
 PROJECT IDENTITY
@@ -165,15 +166,77 @@ IMPLEMENTATION ORDER
 
 Use Beads as the authoritative implementation dependency graph.
 
-Choose ready work that improves T2 generated code. Keep compile and
-load time tuning paused. Keep the other backends as follow-up work
-unless a shared correctness issue requires attention.
+Work through the following priorities in numerical order. Start with
+the earliest unfinished item. If blocked, record the dependency in
+Beads, take the next ready item and return when unblocked. Keep compile
+and load time tuning paused. Defer other backends unless a shared
+correctness issue requires attention.
 
-Start by investigating redundant register moves between arithmetic
-operations. In (+ (- 7 x) 7), look for a result copied out of RAX
-and immediately back into it. Check whether the allocator can keep
-the value in place while preserving the original operands on overflow.
-Fix the general cause wherever it occurs in the compiler.
+P1 — Make the general optimizer work for ordinary Lisp
+
+1. Enable automatic T2 promotion by default (eg2-tree9). Run plain
+   make and start target/release/egcl with no tiering flags or special
+   environment. Verify background promotion for hot REPL definitions
+   and functions loaded from FASLs. Check the installed tier, cold
+   startup, worker memory, quiet output, environment access, fallback
+   to T1 and an explicit opt-out.
+
+2. Generalize type inference and propagation (eg2-67o66). Carry proven
+   types, ranges and layouts through branches, joins, loops and local
+   calls. Test declared and undeclared inputs. Verify that successful
+   guards remove redundant checks and that alternate entries, including
+   OSR, cannot bypass a required check.
+
+3. Integrate speculative inlining into the ordinary background compiler
+   (eg2-dik.7). Inline profitable local calls and stable profiled global,
+   closure and method targets. Respect NOTINLINE and code size budgets.
+   Redefine an inlined callee and verify invalidation, nested frame
+   reconstruction and exactly-once effects.
+
+4. Implement global value numbering and eliminate redundant checks
+   (eg2-a4l8t). Reuse equivalent computations when the earlier result
+   dominates the use. Verify repeated arithmetic and reads across
+   branches. Test intervening writes, aliases, calls and numeric traps.
+
+5. Eliminate dead computations and stores (eg2-mia0k). Remove unused
+   pure results and provably unobservable writes. Test conditions,
+   multiple values, GC roots and barriers, unwind-visible values and
+   values needed only to reconstruct a frame.
+
+P2 — Reduce allocation and improve steady-state execution
+
+6. Extend escape analysis and scalar replacement (eg2-d5a3). Eliminate
+   temporary objects when their fields suffice. Use stack storage where
+   lifetime permits. Measure allocations and verify identity, captured
+   references, moving GC and materialization on deoptimization.
+
+7. Generalize loop optimization (eg2-30bs7). Hoist invariant work,
+   simplify induction variables and eliminate proven bounds checks.
+   Test zero trips, non-unit strides, mutation, overflow, polls and OSR.
+
+8. Adapt recompilation to changing profiles (eg2-t71qg). Attribute
+   guard failures to sites, revise assumptions and bound retries.
+   Switch operand types repeatedly, then stabilize them. Verify that
+   execution avoids deoptimization loops and profitable code recovers.
+
+9. Keep numeric values unboxed (eg2-ewx3q). Carry raw integers and
+   floats through joins, loops and inlined calls. Check allocation and
+   spills, strict FP behavior, overflow, boxing at ABI boundaries and
+   recovery of tagged Lisp values on exits.
+
+P3 — Vectorize suitable loops
+
+10. Add automatic SIMD vectorization (eg2-cyihc). Prove independence
+    or guard against aliasing. Inspect the installed vector loop and
+    test scalar fallback, CPU feature selection, overlapping arrays,
+    short inputs, tails and floating-point exceptions.
+
+VALIDATING EACH T2 OPTIMIZATION
+
+Exercise each change through the default compiler on source-level Lisp.
+Use forced tiers and hand-built Core to isolate failures. Keep the
+register-move regression (+ (- 7 x) 7) as a check for needless trips
+through RAX and verify that overflow recovery retains the operands.
 
 For each optimization, follow this cycle.
 
@@ -190,8 +253,8 @@ For each optimization, follow this cycle.
 4. Measure the same workload before and after automatic promotion
    on both builds. Verify the result, report uncertainty and check
    sensitivity to code placement. Record the assembly change and
-   timing evidence in Beads. Use the remaining costs to pick the
-   next change.
+   timing evidence in Beads. Use the remaining measured costs to
+   choose the next change within the current priority item.
 
 RELEASE MILESTONES
 
