@@ -471,3 +471,57 @@ A successful tag check skips the named load and jumps to the same CALL
 as the fallback. This removes the wrapper frame, argument copies and
 tail transfer for hits and misses. The loop still polls. These dense
 integer probes do not measure startup or library loading.
+
+### Fixnum key patterns and a rejected one-multiply hash
+
+The dense benchmark hides the effect of integer spacing on collisions.
+For a separate test, precompute the keys in a simple vector. Each sample
+does 65,536 EQL probes, including SVREF. Check the sum for every batch.
+The driver warms with 200 hit batches and requires both RUN-LOOKUPS and
+%GETHASH-SIMPLE in the EGCL T2 map. Each of nine rounds runs all three
+binaries in randomized order and takes the median of seven batches per
+direction. The first direction alternates. SBCL uses speed 3 and safety 1.
+
+```sh
+taskset -c 4 python3 bench/fasl/hash_patterns.py BEFORE AFTER
+taskset -c 4 python3 bench/fasl/hash_lookup.py --adaptive --pairs 13 \
+  --with-sbcl --require-t2 EGCL-HASH::%GETHASH-SIMPLE BEFORE AFTER
+```
+
+In hash-patterns.csv and hash-product.csv, before is 2ca9e50c4 and after
+is an experimental build with this replacement for the runtime and
+native fixnum mixer. Here x is the unsigned tagged word and p is a full
+128-bit unsigned product. Opposite mask parity prevents swapping the
+two factors by changing the tagged key.
+
+```text
+p = (x XOR 0xa0761d6478bd642f) * (x XOR 0xe7037ed1a0b428da)
+hash = ((p >> 32) XOR (p >> 64)) AND 0xffffffff
+result = (hash + 1) << 1
+```
+
+On the same Core Ultra 7 255H, x86-64 Linux, the experimental code
+shortened %GETHASH-SIMPLE by 17 bytes. In the original dense test
+(1,048,576 probes) the paired hit ratio was 0.970 (95% bootstrap
+interval 0.942–0.977) and the miss ratio was 1.004 (0.987–1.022).
+The precomputed key test shows why the original mixer stays in place.
+Entries below are median hit / miss times in milliseconds.
+
+| Key formula | Size | EGCL | Experiment | SBCL 2.6.10 |
+|---|---:|---:|---:|---:|
+| i | 4096 | 1.706 / 1.938 | 1.695 / 1.947 | 0.279 / 0.323 |
+| -1 - i | 4096 | 1.710 / 1.956 | 1.634 / 1.872 | 0.277 / 0.324 |
+| 64 × i | 4096 | 1.689 / 1.909 | 1.627 / 1.861 | 0.263 / 0.289 |
+| Odd multiplier modulo 2⁶² | 4096 | 1.702 / 1.914 | 1.698 / 1.877 | 0.535 / 0.607 |
+| (2²⁰ − 1) × i | 4096 | 1.720 / 1.923 | 1.672 / 1.883 | 0.290 / 0.363 |
+| 2⁴⁸ × i | 256 | 1.367 / 1.364 | 1.393 / 1.547 | 7.286 / 15.016 |
+| 2⁴⁸ × i | 1024 | 1.516 / 1.726 | 1.432 / 1.593 | 28.893 / 57.330 |
+| 2⁴⁸ × i | 4096 | 1.715 / 1.955 | 1.661 / 1.581 | 114.518 / 229.928 |
+
+For 2⁴⁸ spacing, the experimental miss ratio at 256 entries was 1.154
+(1.075–1.188), reversing direction at larger sizes. Intervals use the
+same paired resampling as hash-dispatch.csv. On this SBCL build the
+high-bit pattern occupied exactly one bucket at each size. The 4096
+dense keys occupied 2945. That explains the outlier and limits how far
+it generalizes. To check occupancy in SBCL, after filling the table h
+evaluate `(count-if #'plusp (sb-impl::hash-table-index-vector h))`.
