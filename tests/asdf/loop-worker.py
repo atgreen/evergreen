@@ -319,6 +319,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_reader_loads(call, work)
             check_structure_read(call)
             check_designators(call)
+            check_order(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -327,6 +328,13 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    [greater] = installed(dump, "COMMON-LISP-USER::ORDER-GREATER")
+    # The tag match must jump directly to a signed comparison, bypassing
+    # the arithmetic helper. No ordinary call to the variadic > remains.
+    rows = decode(greater, work)
+    compares = {pc for pc, op in rows if op.startswith("cmp ") and "%rdx,%rsi" in op}
+    assert any(op.startswith("je ") and int(op.split()[1], 16) in compares
+               for _, op in rows), rows
     # The resolver probe must actually reach the promoted caller. Look
     # for the closure environment and both ticket comparisons before the
     # first call, not the separate symbol fallback at the end of the body.
@@ -514,6 +522,30 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert any(op.startswith("add ") for op in hot), hot
     check_leaf(leaf, work)
     check_loop(body, work)
+
+
+def check_order(call):
+    call("(defun order-greater (x) (> x 1))")
+    call("(defun order-tests (x y) (list (< x y) (<= x y) (> x y) (>= x y) "
+         "(if (< x y) 1 0) (if (<= x y) 1 0) (if (> x y) 1 0) (if (>= x y) 1 0)))")
+    for args, expected in [
+            ("-4611686018427387904 4611686018427387903", "(T T NIL NIL 1 1 0 0)"),
+            ("4611686018427387904 1", "(NIL NIL T T 0 0 1 1)"),
+            ("1.5d0 3/2", "(NIL T NIL T 0 1 0 1)")]:
+        assert call(f"(order-tests {args})") == expected
+    assert call("(let ((x 4)) (list (> x (setq x (1- x))) x))") == "(T 3)"
+    assert call("(flet ((> (x y) (list x y))) (> 1 2))") == "(1 2)"
+    assert call("(list (< 1 2 3) (> 3 2 2) (>= 1))") == "(T NIL T)"
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'order-greater)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (order-greater i))") == "NIL"
+        time.sleep(.02)
+    for arg, expected in [("1", "NIL"), ("2", "T"), ("0.5d0", "NIL"), ("3/2", "T"),
+                          ("4611686018427387904", "T")]:
+        assert call(f"(multiple-value-list (order-greater {arg}))") == f"({expected})"
+    assert call("(handler-case (order-greater :bad) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
 
 
 def check_designators(call):
