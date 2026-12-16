@@ -929,6 +929,24 @@ def check_rest_forwarding(call):
 
 
 def check_optional_rest(call):
+    # The last bounded optional can jump directly over its initializer.
+    # A missing earlier argument must still run both defaults in order.
+    call("(defvar *default-runs* 0)")
+    call("(defun bounded-defaults (&optional (a 17) (b (progn (incf *default-runs*) a))) "
+         "(list a b))")
+    for tier in ("1", "2"):
+        deadline = time.monotonic() + 30
+        while call("(egcl-ext:function-tier 'bounded-defaults)") != tier:
+            assert time.monotonic() < deadline
+            assert call("(dotimes (i 5000) (bounded-defaults i nil))") == "NIL"
+            time.sleep(.02)
+        call("(setq *default-runs* 0)")
+        assert call("(bounded-defaults 1 nil)") == "(1 NIL)"
+        assert call("*default-runs*") == "0"
+        assert call("(bounded-defaults)") == "(17 17)"
+        assert call("(bounded-defaults 3)") == "(3 3)"
+        assert call("*default-runs*") == "2"
+
     call("(defun optional-rest (x &optional (a 17 ap) (b 23 bp) &rest more) "
          "(list x a ap b bp more))")
     deadline = time.monotonic() + 30

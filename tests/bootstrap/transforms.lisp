@@ -28,6 +28,14 @@
              (mapcar #'second
                      (core-function-operations
                       (lower-seed s (read-target (session-world s) in) slots))))))
+    ;; First optional is missing exactly at the minimum. A later
+    ;; optional can also be missing when earlier inputs were omitted.
+    (let ((simple (ops "(defun f (x &optional y) y)"))
+          (many (ops "(defun f (&optional (x 1 xp) (y 2) &rest z) (if xp x y))")))
+      (assert (= 1 (count :branch-eq simple)))
+      (assert (not (intersection '(:exit-ge :jump) simple)))
+      (assert (= 1 (count :branch-eq many)))
+      (assert (= 1 (count :exit-ge many))))
     ;; Projected arguments can only read the register prefix. With six
     ;; positional parameters a packed call has no prefix left for rest.
     (dolist (source '("(defun f (&rest x) (declare (dynamic-extent x)) (car (cdr x)))"

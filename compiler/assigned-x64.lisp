@@ -1406,7 +1406,9 @@
         (:jump
          (loop while ops until (and (eq (second (car ops)) :label)
                                     (eql (third (car ops)) dst)) do (pop ops)))
-        (:exit-ge
+        ((:exit-ge :branch-eq)
+         ;; With exactly COUNT arguments, every smaller constant is
+         ;; both unequal to COUNT and strictly below it.
          (let ((test (assoc dst values)))
            (unless (and (eq (second test) :constant) (eql src count)
                         (< (third test) count) (not (assoc count values)))
