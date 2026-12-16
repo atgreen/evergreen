@@ -2075,13 +2075,16 @@
     (when (and desc (< (second desc) width) (assoc layout (third desc)))
       (list (second desc)))))
 
-(defun x64-guard-binding (c slot miss)
+(defun x64-guard-binding (c slot miss &optional imported)
   ;; Compare the current callable in R11 with the original pinned by
   ;; the linker. Keep this sequence paired for the object verifier.
+  ;; The helper arena can be outside RIP range. Reserve nine bytes for
+  ;; the owner to expand this pair into two absolute loads and a CMP.
+  (when imported (egcl.abi::octets c #x66 #x0f #x1f #x84 0 0 0 0 0))
   (egcl.abi::octets c #x4c #x8b #x1d)
   (egcl.abi::reference c 5 slot)
   (egcl.abi::octets c #x4c #x3b #x1d)
-  (egcl.abi::reference c 6 (1+ slot))
+  (egcl.abi::reference c 6 (or imported (1+ slot)))
   (egcl.abi::octets c #x0f #x85)
   (egcl.abi::reference c 0 miss))
 
@@ -2575,7 +2578,7 @@
     (when (and variants (null (cdr variants)) (null (second (car variants))))
       (caar variants))))
 
-(defun x64-linked-reader-plan (machine resolve)
+(defun x64-linked-reader-plan (machine resolve &optional imports)
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
   ;; copies and collections. Never infer identity from a reused slot.
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -2589,7 +2592,11 @@
           (when (and (eq (instruction-op inst) :call) (= 1 (length (machine-op-inputs op)))
                      (not (member id (core-function-notinline core))))
             (let* ((slot (second (instruction-args inst)))
-                   (reader (funcall resolve (1+ slot) 1 :structure))
+                   (definition (if imports
+                                   (and (< slot (length imports)) (aref imports slot))
+                                   (1+ slot)))
+                   (reader (and definition (plusp definition)
+                                (funcall resolve definition 1 :structure)))
                    (layout (x64-reader-layout (instance-reader-descriptor reader))))
               (when layout
                 (let* ((owner (copy-source (first (machine-op-inputs op))))
@@ -2604,14 +2611,14 @@
                             (t (pushnew home conflicts))))))))))))
     (values sites (remove-if (lambda (pair) (member (car pair) conflicts)) shared))))
 
-(defun x64-linked-reader (c slot reader &optional checked-layout)
+(defun x64-linked-reader (c slot reader &optional checked-layout imported)
   ;; Only a single ordinary tagged field. Other layouts, raw fields
   ;; and redefinitions take the original mapped call with RDI untouched.
   (let* ((desc (instance-reader-descriptor reader))
          (layout (x64-reader-layout desc)))
     (when layout
       (let ((miss (gensym)) (hit (gensym)))
-        (x64-guard-binding c slot miss)
+        (x64-guard-binding c slot miss imported)
         (unless (eql layout checked-layout)
           ;; LEA EAX,[RDI-tag] / TEST AL,mask
           (egcl.abi::octets c #x8d #x47 (- 256 egcl.abi::+instance-tag+)
@@ -2633,6 +2640,17 @@
         hit))))
 
 #+egcl
+(defun emit-reader-t2 (machine &optional imports)
+  (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core imports)
+    (flet ((reader-guard (c id slot)
+             (let ((site (gethash id readers)))
+               (when (eql slot (first site))
+                 (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
+                                    (and imports (aref imports slot)))))))
+      (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts
+                         :helper-backoff (not (null imports))))))
+
+#+egcl
 (defun compile-linked-t2 (definition revision observations)
   ;; Each triple contains a Core operation ID, fixnum-pair hits and
   ;; total samples (including all other bins). A hint selects a guarded
@@ -2650,10 +2668,4 @@
             (when sites (hoist-loop-guards machine analysis sites))
             (let ((*prefer-ties* t))
               (attach-assignment (attach-liveness machine) (register-bank :x64)))
-            (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core)
-              (flet ((reader-guard (c id slot)
-                       (let ((site (gethash id readers)))
-                         (when (eql slot (first site))
-                           (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts)))))))
-                (coerce (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts)
-                        'simple-vector)))))))))
+            (coerce (emit-reader-t2 machine) 'simple-vector)))))))

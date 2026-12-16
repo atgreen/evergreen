@@ -1569,6 +1569,50 @@ def check_reader_layouts(call, work):
     assert call("(loop-worker::read-both *row*)") == "(NIL 82)"
 
 
+def check_imported_readers(call, work):
+    pad = "loop-worker::reader-record-pad"
+    item = "loop-worker::reader-record-item"
+    body = f"(x) (+ ({pad} x) ({item} x))"
+    call(f"(defun repl-sum {body})")
+    call(f"(defun indirect-sum (x) (declare (notinline {pad} {item})) (+ ({pad} x) ({item} x)))")
+    (work / "imported.lisp").write_text(f"(defun fasl-sum {body})")
+    assert call('(progn (load (compile-file "imported.lisp" :verbose nil)) :ready)') == ":READY"
+    for name in ("repl-sum", "fasl-sum", "indirect-sum"):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 50000) ({name} *other-row*))") == "NIL"
+            time.sleep(.01)
+        assert call(f"({name} *other-row*)") == "17"
+        [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::" + name.upper())
+        ops = [op for _, op in decode(code, work)]
+        direct = name != "indirect-sum"
+        assert sum(op.startswith("cmpl") and "-0x5(" in op for op in ops) == int(direct), ops
+        assert sum(op.startswith("movabs") and "%r11" in op for op in ops) == 2 * direct, ops
+
+    # An imported reader may be replaced after compilation. The first
+    # replacement collects and changes the field read by the second.
+    call(f"(progn (setf (fdefinition '{pad}) (lambda (x) (egcl-ext:gc :full t) "
+         f"(setf ({item} x) 27) 31)) :changed)")
+    for name in ("repl-sum", "fasl-sum"):
+        assert call(f"({name} *other-row*)") == "58"
+    call(f"(progn (setf (fdefinition '{pad}) *old-pad*) :restored)")
+    for name in ("repl-sum", "fasl-sum"):
+        assert call(f"({name} *other-row*)") == "35"
+    # A rejected receiver must resume before the first call. Redefined
+    # readers can accept objects which fail the original layout check.
+    call(f"(progn (setf (fdefinition '{pad}) (lambda (x) (+ 1 x)) "
+         f"(fdefinition '{item}) (lambda (x) (+ 2 x))) :changed)")
+    for name in ("repl-sum", "fasl-sum"):
+        assert call(f"({name} 42)") == "87"
+    call(f"(progn (setf (fdefinition '{pad}) *old-pad* "
+         f"(fdefinition '{item}) *old-reader*) :restored)")
+    for name in ("repl-sum", "fasl-sum"):
+        for obj in ("42", "(loop-worker::make-other-record :item 9)"):
+            assert call(f"(let ((x {obj})) (handler-case ({name} x) "
+                        "(type-error (c) (eq x (type-error-datum c)))))") == "T"
+
+
 def check_linked_optionals(call):
     # Both functions come from the saved image. Promote with all arguments
     # present, then change arity without rebuilding or replaying a default.
@@ -1621,6 +1665,7 @@ def check_linked_reader(work):
             check_errors("2")
             assert call("(loop-worker::read-item *row*)") == "(71)"
             check_reader_layouts(call, work)
+            check_imported_readers(call, work)
             check_linked_optionals(call)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])

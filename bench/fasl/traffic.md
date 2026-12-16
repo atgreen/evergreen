@@ -315,3 +315,30 @@ comparisons before and one after, shrinking from 2465 to 2441 bytes.
 Using hash_lookup.py with adaptive promotion and requiring both %HASH
 and %GETHASH, hit and miss ratios were 0.995 (0.981–1.006) and 1.000
 (0.991–1.013). Neither establishes a lookup speedup.
+
+## Importing linked readers into interactive T2 code (eg2-16eb3)
+
+Repeat the SUM-ROW protocol above against 7a827faf9. This time define
+both functions at the REPL before warming up and check both reach T2
+before taking samples. Use the fixture's READER-RECORD for EGCL and
+an equivalent two-slot DEFSTRUCT for SBCL 2.6.10.
+
+```lisp
+(defun dynamic-row (x)
+  (declare (optimize (speed 3) (safety 1)))
+  (+ (loop-worker::reader-record-pad x)
+     (loop-worker::reader-record-item x)))
+(defun sum-many (x n)
+  (declare (optimize (speed 3) (safety 1)))
+  (let ((sum 0))
+    (dotimes (i n sum) (incf sum (dynamic-row x)))))
+```
+
+[Thirteen randomized triples](imported-readers.csv) gave medians of
+3.685 ms before, 2.536 ms after and 2.443 ms on SBCL. Median paired
+after/before was 0.681 (95% bootstrap interval 0.678–0.694), after/SBCL
+1.039 (1.024–1.046). DYNAMIC-ROW grew from 317 to 475 bytes including
+fallbacks. Its fast path checks one layout and two callable identities,
+then reads the fields without calling either accessor. The same code
+shape is tested for FASL callers. These timings cover REPL callers
+accessing an image-defined structure only.

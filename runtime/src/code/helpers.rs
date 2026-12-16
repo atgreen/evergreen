@@ -230,6 +230,38 @@ impl Window {
         (cell.load(Ordering::Acquire) != 0).then_some(address)
     }
 
+    // Only original linked definitions have matching Core in the worker.
+    // The primary callable stays pinned across promotions and collections.
+    fn linked_import(&self, pools: usize, index: u32) -> Option<(u32, usize, usize)> {
+        let cell = self.primary_import(pools, index)?;
+        let id = (cell - self.base.as_ptr().addr()) / size_of::<AtomicUsize>();
+        let body = self.bodies.get(id)?;
+        let def = body.metadata.definition;
+        if body.specialized || body.metadata.revision != 1 || def as usize != id + 1 {
+            return None;
+        }
+        Some((def, cell, self.callable(id).ok()?))
+    }
+
+    /// Map helper-local imports to image definition numbers. Zero means
+    /// unknown. An empty vector lets the worker skip the reader pass.
+    pub fn helper_imports(&self, pools: usize) -> Vec<usize> {
+        let Some(imports) = self.conses.element(pools, 0) else {
+            return Vec::new();
+        };
+        let mut defs = Vec::new();
+        for i in 0..u32::MAX {
+            if self.conses.element(imports, i as usize).is_none() {
+                break;
+            }
+            if let Some((def, _, _)) = self.linked_import(pools, i) {
+                defs.resize(i as usize + 1, 0);
+                defs[i as usize] = def as usize;
+            }
+        }
+        defs
+    }
+
     /// # Safety
     /// As for helper_input. The candidate must come from the trusted
     /// compiler for this ticket. Re-read the binding after the worker
@@ -246,7 +278,41 @@ impl Window {
         // including replacements and the unbound-function trampoline.
         let mut linked = None;
         if obj.target == Target::LinuxX64 {
+            // X64-GUARD-BINDING pads the verified load/compare pair for
+            // helper code. Re-resolve the local import on the owner. Load
+            // the current cell on every call, even after redefinition.
+            let mut guards = std::collections::HashSet::new();
+            for pair in obj.patches.windows(2) {
+                let [
+                    (load, Destination::Slot(index)),
+                    (cmp, Destination::Expected(def, slot)),
+                ] = pair
+                else {
+                    continue;
+                };
+                let (original, cell, callable) =
+                    self.linked_import(pools, *index).ok_or(LoadError::Stale)?;
+                if original != *def || index != slot || load + 7 != *cmp {
+                    return Err(LoadError::Stale);
+                }
+                let text = linked.get_or_insert_with(|| obj.text.to_vec());
+                let end = *cmp as usize + 4;
+                let start = end.checked_sub(23).ok_or(LoadError::Fixup)?;
+                let code = &mut text[start..end];
+                if !code.starts_with(&[0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0]) {
+                    return Err(LoadError::Fixup);
+                }
+                code[..2].copy_from_slice(&[0x48, 0xa1]); // mov rax, [cell]
+                code[2..10].copy_from_slice(&cell.to_le_bytes());
+                code[10..12].copy_from_slice(&[0x49, 0xbb]); // mov r11, original
+                code[12..20].copy_from_slice(&callable.to_le_bytes());
+                code[20..].copy_from_slice(&[0x4c, 0x39, 0xd8]); // cmp rax, r11
+                guards.extend([*load, *cmp]);
+            }
             obj.patches.retain(|&(pos, ref dest)| {
+                if guards.contains(&pos) {
+                    return false;
+                }
                 let p = pos as usize;
                 if let Destination::Slot(index) = dest
                     && p >= 11
@@ -774,6 +840,34 @@ mod tests {
         bytes.extend(text);
         bytes.resize(bytes.len() + padding, 0x90);
         bytes
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn helper_imports_use_primary_definitions_and_original_identities() {
+        let mut w = Window::with_symbols(2, 2).unwrap();
+        let first = w
+            .install(crate::object::verify(&object(1, 0)).unwrap())
+            .unwrap();
+        let second = w
+            .install(crate::object::verify(&object(2, 0)).unwrap())
+            .unwrap();
+        w.bind(0, first).unwrap();
+        w.bind(1, second).unwrap();
+        w.link_function(0, 1, false).unwrap();
+        let symbol = w.symbol(0).unwrap();
+        let nil = w.conses.nil();
+        let callable = w.callable(first).unwrap();
+        let heap = &mut w.conses.objects;
+        let import = heap.vector([symbol, nil, nil].into_iter()).unwrap();
+        let imports = heap.vector([import, callable, import].into_iter()).unwrap();
+        let pools = heap.vector([imports].into_iter()).unwrap();
+        assert_eq!(w.helper_imports(pools), [2, 0, 2]);
+        let original = w.linked_import(pools, 0).unwrap();
+        assert_eq!(original.2, w.callable(second).unwrap());
+        w.bind(1, first).unwrap();
+        assert_eq!(w.linked_import(pools, 0), Some(original));
+        assert_ne!(original.2, w.slot(1).unwrap().load(Ordering::Acquire));
     }
 
     #[cfg(target_arch = "x86_64")]
