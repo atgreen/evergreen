@@ -87,6 +87,16 @@ def check(work, disabled):
                 promoted("live-sum")
                 assert call("(dotimes (i 32) (live-sum #(1 2.5 3)))") == "NIL"
                 assert call("(egcl-ext:function-tier 'live-sum)") == "2"
+                # A copied predicate guards the same integer under both
+                # its local parameter name and its outer name.
+                assert call("(defun bounded (x) (flet ((step-up (y) "
+                            "(let ((ok (typep y '(integer 0 100)))) "
+                            "(if ok (+ x 1) 0)))) (step-up x)))") == "BOUNDED"
+                assert call("(dotimes (i 3000) (bounded 49))") == "NIL"
+                promoted("bounded")
+                assert call("(list (bounded -1) (bounded 0) (bounded 100) "
+                            "(bounded 101) (bounded 1.5) (bounded nil))") == "(0 1 101 0 0 0)"
+                assert call("(egcl-ext:function-tier 'bounded)") == "2"
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"
             out, err = proc.communicate(timeout=15)

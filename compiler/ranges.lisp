@@ -203,19 +203,32 @@
                 (when proof (push proof proofs))))))))
     proofs))
 
-(defun propagate-block-ranges (block parameters emit analysis hints proofs checked)
-  (let ((env (make-hash-table)) previous last)
+(defun branch-fixnum-test (boundary last)
+  (when (and last (eq (instruction-op last) :branch-nil))
+    (let* ((result (copy-source (first (instruction-inputs last)) boundary))
+           (test (ssa-name-origin result)))
+      (and (or (null boundary) (eq boundary (ssa-name-block result)))
+           (instruction-p test)
+           (eq :fixnum-test (instruction-op test))
+           (eq result (first (instruction-results test))) test))))
+
+(defun propagate-block-ranges (block parameters emit analysis hints proofs checked imports)
+  ;; Normally SSA definitions dominate their uses, even across a join.
+  ;; OSR can supply independent homes for a predicate and its argument.
+  ;; In that case follow only copies and tests made inside this block.
+  (let ((env (make-hash-table)) (boundary (and imports block)) last)
     (flet ((fact (name) (gethash name env)))
       (loop for name in (bb-parameters block) for range in parameters
             do (setf (gethash name env) range))
       (dolist (inst (bb-instructions block))
-        (setf previous last last inst)
+        (setf last inst)
         (let ((result (instruction-range inst (mapcar #'fact (instruction-inputs inst)) analysis checked)))
           (when result
             (let ((dst (first (instruction-results inst))))
               (assert (eq :tagged (ssa-name-kind dst)))
               (setf (gethash dst env) result)))))
-      (dolist (edge (bb-outgoing block))
+      (loop with test = (branch-fixnum-test boundary last)
+            for edge in (bb-outgoing block) do
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
           (let ((group (and last (full-group-edge-p block last kind))))
             (cond
@@ -248,25 +261,24 @@
               ;; Only the non-NIL edge proves the operand is in range.
               ;; Compare SSA identities because the result may overwrite
               ;; the source home. Never infer through an OSR entry.
-              ((and (member kind '(:next :nil)) previous
-                    (eq (instruction-op last) :branch-nil)
-                    (eq (instruction-op previous) :fixnum-test)
-                    (eq (first (instruction-results previous)) (first (instruction-inputs last))))
-               (let* ((value (first (instruction-inputs previous)))
-                      (bounds (instruction-args previous))
+              ((and test (member kind '(:next :nil)))
+               (let* ((value (first (instruction-inputs test)))
+                      (source (copy-source value boundary))
+                      (bounds (instruction-args test))
                       (prior (or (fact value) (fix-range)))
                       (lo (max (car prior) (fourth bounds)))
                       (hi (min (cdr prior) (fifth bounds))))
                  (cond ((eq kind :nil)
                         ;; A successful test returns its truth operand.
                         ;; Only discard the miss if that too is non-NIL.
-                        (unless (and (fact value) (fact (second (instruction-inputs previous)))
+                        (unless (and (fact value) (fact (second (instruction-inputs test)))
                                      (= lo (car prior)) (= hi (cdr prior)))
                           (funcall emit edge (mapcar #'fact args))))
                        ((<= lo hi)
                         (funcall emit edge
-                                 (loop for name in args
-                                       collect (if (eq name value) (cons lo hi) (fact name))))))))
+                                 (loop with range = (cons lo hi) for name in args
+                                       collect (if (eq source (copy-source name boundary))
+                                                   range (fact name))))))))
               ((or group (and last (member (instruction-op last) '(:exit-ge :exit-lt))
                               (member kind '(:next :exit))))
                 (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
@@ -334,7 +346,8 @@
                          (push to work)))))))
              (visit (block emit &optional results hints)
                (multiple-value-bind (params live) (block-ranges cfg block edges imports)
-                 (when live (propagate-block-ranges block params emit results hints proofs checked))))
+                 (when live
+                   (propagate-block-ranges block params emit results hints proofs checked imports))))
              (narrow (edge args)
                (multiple-value-bind (old live) (gethash edge edges)
                  (assert (and live (equal old (join-ranges old args nil))))

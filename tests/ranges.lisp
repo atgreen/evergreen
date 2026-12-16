@@ -57,6 +57,60 @@
   (assert (not (gethash miss (range-analysis-safe analysis))))
   (assert (not (gethash hit (range-analysis-safe imported)))))
 
+;; FLET can bind the same value to a parameter and an outer variable.
+;; A saved predicate can be copied independently of the tested value.
+(dolist (rebind '(nil t))
+  (let* ((core (test-core 2 8
+                 `((1 :copy 2 0) (2 :copy 3 2) (3 :symbol 4 0)
+                   (4 :fixnum-test 5 3 4 0 100) (5 :copy 6 5)
+                   ,@(when rebind '((6 :copy 0 1)))
+                   (7 :branch-nil 6 miss) (8 :constant 7 1)
+                   (9 :add 0 0 7) (10 :add 2 2 7) (11 :return 0 2)
+                   (12 :label miss) (13 :constant 7 1)
+                   (14 :add 0 0 7) (15 :return 0))))
+         (cfg (build-loop-ssa core 11 1))
+         (safe (range-analysis-safe (analyze-ranges cfg)))
+         (osr (analyze-ranges cfg :unknown-entries (list (at-site cfg 8)))))
+    (assert (eq (not rebind) (gethash (range-site cfg 9) safe)))
+    (assert (gethash (range-site cfg 10) safe))
+    (assert (not (gethash (range-site cfg 14) safe)))
+    (assert (not (gethash (range-site cfg 10) (range-analysis-safe osr))))))
+
+;; An alternate entry can independently supply the predicate, the
+;; parameter, or the original argument. A copy made before that entry
+;; cannot prove the two imported values agree.
+(dolist (split '(before-test before-branch))
+  (let* ((core (test-core 1 5
+                 `((1 :copy 1 0) (2 :symbol 2 0)
+                   ,@(when (eq split 'before-test) '((3 :jump entry) (4 :label entry)))
+                   (5 :fixnum-test 3 1 2 0 100)
+                   ,@(when (eq split 'before-branch) '((6 :jump entry) (7 :label entry)))
+                   (8 :branch-nil 3 miss) (9 :constant 4 1)
+                   (10 :add 0 0 4) (11 :add 1 1 4) (12 :return 0 1)
+                   (13 :label miss) (14 :return 0))))
+         (cfg (build-loop-ssa core 11 1))
+         (entry (at-site cfg (if (eq split 'before-test) 4 7)))
+         (normal (range-analysis-safe (analyze-ranges cfg)))
+         (safe (range-analysis-safe (analyze-ranges cfg :unknown-entries (list entry)))))
+    (assert (gethash (range-site cfg 10) normal))
+    (assert (gethash (range-site cfg 11) normal))
+    (assert (not (gethash (range-site cfg 10) safe)))
+    (assert (eq (eq split 'before-test) (gethash (range-site cfg 11) safe)))))
+
+;; A predicate that dominates a diamond still describes the original
+;; argument. A phi that can choose a different argument breaks the link.
+(dolist (rebind '(nil t))
+  (let* ((core (test-core 2 6
+                 `((1 :symbol 2 0) (2 :fixnum-test 3 0 2 0 100)
+                   (3 :copy 4 0) (4 :branch-nil 1 other) (5 :jump join)
+                   (6 :label other) ,@(when rebind '((7 :copy 4 1)))
+                   (8 :label join) (9 :branch-nil 3 miss)
+                   (10 :constant 5 1) (11 :add 0 4 5) (12 :return 0)
+                   (13 :label miss) (14 :return 0))))
+         (cfg (build-loop-ssa core 11 1))
+         (safe (range-analysis-safe (analyze-ranges cfg))))
+    (assert (eq (not rebind) (gethash (range-site cfg 11) safe)))))
+
 ;; A returning fallback must rejoin without the proof. Checking a
 ;; different predicate or overwriting the input also invalidates it.
 (dolist (body '(((3 :branch-nil 1 miss) (4 :jump join) (5 :label miss) (6 :return 1) (7 :label join))
