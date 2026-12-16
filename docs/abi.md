@@ -757,7 +757,7 @@ count used by default forms dies. Omitted register and stack arguments
 are never read. The collector sees initialized homes throughout default
 evaluation, including while an initializer calls another function.
 
-For `&rest`, the entry spills the six incoming registers below the frame
+For the general `&rest` path, the entry spills the six incoming registers below the frame
 for the nonpolling helper at execution offset 248. Only supplied surplus
 words enter a traced packet. Above 256 arguments the packet takes
 ownership of the packed vector, skipping any positional arguments in it.
@@ -767,6 +767,25 @@ Optional defaults can make nested calls while the packet is live.
 At the rest binding, both compilers drain it backwards into a fresh list,
 polling between conses. The packed buffer is reusable after draining.
 A transfer discards pending packets through the usual depth restoration.
+
+For x86-64 T1 and assigned T2, an empty suffix can bypass the packet.
+The emitter requires a recognizable initial rest-list drain and a prefix
+without calls, polls or other packet operations. The positional maximum
+must fit a signed byte. The entry skips SAVE-REST when the unsigned
+incoming count is at most that maximum. The drain tests the raw count
+at the frame bottom again, producing NIL for both POP-VALUE outputs
+and skipping the corresponding zero-destination BIND-VALUES restore.
+This keeps an outer multiple-value packet intact. Nonempty suffixes
+use all three helpers. Key scanning and different drain shapes keep
+the ordinary packet protocol.
+
+One- and two-argument live generic entries receive those positions
+as optional parameters with supplied flags and a rest tail. The exact
+arity path passes positional values directly to the dispatcher. An
+applicable lone primary needs no argument list. Missing or surplus
+arguments and general method combination still reach the general
+dispatcher. An initially empty generic can gain optional parameters
+without invalidating previously captured function objects.
 
 ## Native dynamic control checkpoint
 
@@ -845,3 +864,18 @@ fixnum in [0, 65535] on success or NIL on failure. No interior pointer
 survives the operation or crosses a poll. FASL readers retain the
 two-byte Lisp fallback for other vector layouts and check section
 bounds and reference ranges separately. Rebuild images and FASLs.
+
+Primitive version 55 reserves INSTALL-CODE mode 3 (INSTALL-HELPER-MISS)
+for the x86-64 worker's speculative helper exits. Rebuild images and
+FASLs. The execution descriptor and offset 320 stay unchanged.
+
+The cold path passes the execution in RDI, mode in ESI, an instruction
+address inside the running helper in RDX and the Core operation ID in
+ECX (zero for an entry miss or an unspecified site). The runtime
+handles this mode before constructing an argument slice. It treats the
+address as an integer lookup key and never dereferences it. The call
+cannot collect, signal, enter Lisp or retire executable memory. The
+entry guard still has canonical argument homes. An arithmetic exit
+first undoes destructive arithmetic and restores tagged homes, including
+any holes required by the T1 walker. The normal deopt sequence then
+counts the exit and resumes the original T1 operation.

@@ -6,7 +6,7 @@ use crate::{
     abi::*,
     verify::{self, Frame, Location, Map, Site, Target},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod arm64;
 pub(crate) use arm64::relative_branch as arm64_branch;
@@ -162,6 +162,67 @@ impl Verified<'_> {
             _ => None,
         })
     }
+}
+
+// An outlined poll splits a logical Before/AfterPoll pair. Verify the
+// edge from the request byte to the mapped call and the exact return
+// to the instruction following JNE. The slow path must round-trip each
+// live tagged register through the same distinct frame home.
+fn outlined_poll(
+    text: &[u8],
+    patches: &[(u32, Destination)],
+    homes: u32,
+    before: u32,
+    ret: u32,
+    previous: u32,
+) -> Option<()> {
+    let target = |at: u32| {
+        let index = patches.binary_search_by_key(&at, |p| p.0).ok()?;
+        match patches[index].1 {
+            Destination::Local(pc) => Some(pc),
+            _ => None,
+        }
+    };
+    let slow = target(before + 10)?;
+    if slow < previous || slow <= before + 14 {
+        return None;
+    }
+    let body = text.get(slow as usize..ret as usize)?;
+    let saves = body
+        .strip_prefix(&[0x49, 0x8b, 0x47, EXEC_POLL as u8])?
+        .strip_suffix(&[
+            0x4c, 0x89, 0xff, 0x48, 0x89, 0xee, 0x48, 0x8d, 0x15, 0, 0, 0, 0, 0xff, 0xd0,
+        ])?;
+    let mut reloads = text.get(ret as usize + 8..)?;
+    let mut registers = 0u32;
+    let mut slots = [0; 16];
+    for store in saves.chunks(7) {
+        let [rex @ (0x48 | 0x4c), 0x89, mode, a, b, c, d] = *store else {
+            return None;
+        };
+        let reg = ((rex & 4) << 1) | ((mode >> 3) & 7);
+        let offset = u32::from_le_bytes([a, b, c, d]).wrapping_neg();
+        if mode & 0xc7 != 0x85
+            || X64_ROOT_MASK & (1 << reg) == 0
+            || registers & (1 << reg) != 0
+            || slots.contains(&offset)
+            || !offset.is_multiple_of(WORD)
+            || offset / WORD > homes
+        {
+            return None;
+        }
+        registers |= 1 << reg;
+        slots[reg as usize] = offset;
+        reloads = reloads.strip_prefix(&[rex, 0x8b, mode, a, b, c, d])?;
+    }
+    let jump = (text.len() - reloads.len()) as u32;
+    (reloads.first() == Some(&0xe9) && target(jump + 1)? == before + 14).then_some(())
+}
+
+fn poll_request(code: &[u8]) -> bool {
+    code.starts_with(&[0x41, 0x80, 0xbf])
+        && code.get(3..7) == Some(&EXEC_POLL_REQUESTED.to_le_bytes())
+        && code.get(7..10) == Some(&[0, 0x0f, 0x85])
 }
 
 fn callable_home(code: &[u8], opcode: u8, homes: u32) -> bool {
@@ -660,17 +721,28 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 );
                 let tail = &text[end as usize..];
                 let skip = if sampled { 17 } else { 6 };
-                if !tail.starts_with(&[
-                    0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, skip, 0x83, 0xc3, 1, 0x41, 0x89, 0x1b,
-                ]) || !profile_keys.insert((kind, value))
-                {
+                if !profile_keys.insert((kind, value)) {
                     return Err(LoadError::Fixup);
                 }
-                if sampled {
-                    if !tail[14..].starts_with(&[0x41, 0x3b, 0x5b, 4, 0x72, 5, 0xe8]) {
+                // Bounded helper operand sampling skips exactly one CALL
+                // after 16384 visits. Require its own local relocation.
+                if kind == PROFILE_TAGS
+                    && tail.starts_with(&[0x41, 0x81, 0x3b, 0, 0x40, 0, 0, 0x73, 5, 0xe8])
+                {
+                    required_patch = Some((end + 10, PROFILE_SAMPLE));
+                } else {
+                    if !tail.starts_with(&[
+                        0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, skip, 0x83, 0xc3, 1, 0x41, 0x89,
+                        0x1b,
+                    ]) {
                         return Err(LoadError::Fixup);
                     }
-                    required_patch = Some((end + 21, PROFILE_SAMPLE));
+                    if sampled {
+                        if !tail[14..].starts_with(&[0x41, 0x3b, 0x5b, 4, 0x72, 5, 0xe8]) {
+                            return Err(LoadError::Fixup);
+                        }
+                        required_patch = Some((end + 21, PROFILE_SAMPLE));
+                    }
                 }
                 profile_sites.push((pos, kind, value));
                 Destination::Profile {
@@ -927,6 +999,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::with_capacity(reserve(states));
     let mut keys = ResumeKeys::new(states);
+    let mut outlined = HashMap::new();
     let mut packet_returns = HashSet::new();
     // A forwarding call needs its return map for stack walks in the
     // callee. Its normal edge goes straight from JC rel32 to the epilogue,
@@ -986,12 +1059,30 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert(operation, phase) {
             return Err(LoadError::Resume);
         }
+        // The legacy selector uses the same test to deopt directly to T1,
+        // with no native poll map or AfterPoll record.
+        if !polls.is_empty() && phase == Phase::Before && poll_request(&text[pc as usize..]) {
+            // Labels and eliminated copies can share the poll PC.
+            // Only the last Before record there owns the instruction.
+            if let Some((alias, at)) = prev
+                && at == pc
+            {
+                outlined.remove(&alias);
+            }
+            outlined.insert(operation, pc);
+        }
         if phase == Phase::AfterPoll {
             // TEST EAX,EAX and JNE transfer follow the mapped return.
             // The landing is exactly after the status check.
             let ret = pc.checked_sub(8).ok_or(LoadError::Resume)?;
-            if prev.is_none_or(|(op, start)| op != operation || start >= ret)
-                || polls.binary_search(&ret).is_err()
+            let (op, start) = prev.ok_or(LoadError::Resume)?;
+            if let Some(before) = outlined.remove(&operation) {
+                outlined_poll(text, &patches, homes, before, ret, start)
+                    .ok_or(LoadError::Resume)?;
+            } else if op != operation || start >= ret {
+                return Err(LoadError::Resume);
+            }
+            if polls.binary_search(&ret).is_err()
                 || !text[ret as usize..].starts_with(&[0x85, 0xc0, 0x0f, 0x85])
                 || !matches!(
                     patches
@@ -1075,7 +1166,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         });
         prev = Some((operation, pc));
     }
-    if next_inline.is_some() {
+    if !outlined.is_empty() || next_inline.is_some() {
         return Err(LoadError::Resume);
     }
     if required_patch.is_some() {

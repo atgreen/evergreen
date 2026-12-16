@@ -6,12 +6,32 @@
 (in-package #:egcl.xc)
 
 (defstruct range-analysis
+  thresholds checked-counters
   (edges (make-hash-table)) (inputs (make-hash-table))
   (safe (make-hash-table)) (constants (make-hash-table)))
 
-(defun join-ranges (old new widen)
+(defun widen-to-threshold (old incoming thresholds)
+  ;; Jump to a comparison endpoint before widening to the machine
+  ;; limit. Every candidate must include both inputs. The next trip
+  ;; can disprove it, e.g. when a stride of two skips an odd limit.
+  (let ((lo (car old)) (hi (cdr old)))
+    (when (< (car incoming) lo)
+      (setf lo +fix-low+)
+      (dolist (bound thresholds)
+        (when (<= lo bound (car incoming)) (setf lo bound))))
+    (when (> (cdr incoming) hi)
+      (setf hi +fix-high+)
+      (dolist (bound thresholds)
+        (when (<= (cdr incoming) bound hi) (setf hi bound))))
+    (cons lo hi)))
+
+(defun join-ranges (old new widen &optional thresholds)
   (assert (= (length old) (length new)))
-  (mapcar (lambda (a b) (merge-fact a b widen)) old new))
+  (mapcar (lambda (a b)
+            (if (and widen thresholds a b (not (equal a b)))
+                (widen-to-threshold a b thresholds)
+                (merge-fact a b widen)))
+          old new))
 
 (defun block-ranges (cfg block edges &optional imports)
   (when imports
@@ -46,13 +66,17 @@
         ;; on overflow. No later operation may assume the result tag.
         (values (and safe range) (and both safe))))))
 
-(defun instruction-range (inst inputs analysis)
+(defun instruction-range (inst inputs analysis &optional checked)
   (let ((op (instruction-op inst)) (imm (instruction-immediate inst)))
     (when analysis (setf (gethash inst (range-analysis-inputs analysis)) inputs))
     (case op
       (:constant (check-type imm (signed-byte 63)) (cons imm imm))
       (:copy (first inputs))
       (:commit (fix-range))
+      ;; Successful physical and logical size reads return tagged counts.
+      ;; A fill pointer can change later, so only bound this SSA value.
+      (:array-size (cons 0 +fix-high+))
+      (:vector-call (when (eq imm :length) (cons 0 +fix-high+)))
       ((:add :sub :logand)
        (multiple-value-bind (range safe)
            (arithmetic-proof op (first inputs) (second inputs))
@@ -60,7 +84,13 @@
            (setf (gethash inst (range-analysis-safe analysis)) t)
            (when (= (car range) (cdr range))
              (setf (gethash inst (range-analysis-constants analysis)) (car range))))
-         range)))))
+         ;; Overflow exits to T1. Preserve the actual minimum even if
+         ;; the upper sum overflows. Rounding a backedge minimum from
+         ;; one down to zero would widen it to MOST-NEGATIVE-FIXNUM.
+         (or range (and checked (gethash inst checked)
+                        (let ((lo (and (first inputs) (second inputs)
+                                       (range-endpoint :add (caar inputs) (caadr inputs)))))
+                          (cons (or lo +fix-low+) +fix-high+)))))))))
 
 (defvar *group-distance-proof* t "Refine ranges on a proved four-iteration edge.")
 
@@ -94,14 +124,76 @@
          (values (cons (max (car a) (car b)) (cdr a))
                  (cons (car b) (min (cdr b) (cdr a)))))))))
 
-(defun propagate-block-ranges (block parameters emit analysis)
+(defun exclude-singleton (range other)
+  ;; A single interval cannot represent a hole in its interior.
+  (if (and range other (= (car other) (cdr other)) (< (car range) (cdr range)))
+      (cond ((= (car range) (car other)) (cons (1+ (car range)) (cdr range)))
+            ((= (cdr range) (car other)) (cons (car range) (1- (cdr range))))
+            (t range))
+      range))
+
+(defun equality-ranges (kind left right same)
+  ;; The third result distinguishes an impossible edge from an
+  ;; executable one carrying two unknown (possibly nonnumeric) words.
+  (cond ((eq kind :eq)
+         (if (and left right)
+             (let ((lo (max (car left) (car right))) (hi (min (cdr left) (cdr right))))
+               (when (<= lo hi)
+                 (let ((common (cons lo hi))) (values common common t))))
+             (values (or left right) (or right left) t)))
+        ((or same (and left right (= (car left) (cdr left) (car right) (cdr right))))
+         nil)
+        (t (values (exclude-singleton left right) (exclude-singleton right left) t))))
+
+(defun equality-loop-bound (region latch entry test counter limit)
+  ;; On entry all possible starts are on one side of the invariant
+  ;; limit. A unit step cannot cross it without reaching equality.
+  (let* ((header (natural-loop-header region))
+         (params (bb-parameters header))
+         (i (position counter params))
+         (n (position limit params :key #'copy-source)))
+    (when (and i n (eq (ssa-name-origin counter) :phi)
+               (eq (ssa-name-block counter) header)
+               (dominates-block-p (ssa-name-block limit) (natural-loop-preheader region)))
+      (let ((start (nth i entry)) (bound (nth n entry))
+            (stride (latch-stride counter (nth i (arc-arguments latch)))))
+        (when (and start bound)
+          (let ((range
+                  (cond ((and (eql stride 1) (<= (cdr start) (car bound))
+                              (< (car start) (cdr bound)))
+                         (cons (car start) (1- (cdr bound))))
+                        ((and (eql stride -1) (>= (car start) (cdr bound))
+                              (> (cdr start) (car bound)))
+                         (cons (1+ (car bound)) (cdr start))))))
+            (when range (list test counter range))))))))
+
+(defun equality-loop-bounds (regions edges)
+  ;; Use only converged preheader facts, never speculative first-trip
+  ;; values. Every path back to the header must pass the same exit.
+  (let (proofs)
+    (dolist (region regions)
+      (let* ((backs (natural-loop-backedges region)) (latch (first backs))
+             (entry (gethash (first (bb-outgoing (natural-loop-preheader region))) edges)))
+        (when (and entry latch (null (rest backs)))
+          (dolist (edge (natural-loop-exits region))
+            (when (and (eq (arc-kind edge) :eq)
+                       (dominates-block-p (arc-from edge) (arc-from latch)))
+              (let* ((test (car (last (bb-instructions (arc-from edge)))))
+                     (args (instruction-inputs test))
+                     (x (copy-source (first args))) (y (copy-source (second args)))
+                     (proof (or (equality-loop-bound region latch entry test x y)
+                                (equality-loop-bound region latch entry test y x))))
+                (when proof (push proof proofs))))))))
+    proofs))
+
+(defun propagate-block-ranges (block parameters emit analysis hints proofs checked)
   (let ((env (make-hash-table)) previous last)
     (flet ((fact (name) (gethash name env)))
       (loop for name in (bb-parameters block) for range in parameters
             do (setf (gethash name env) range))
       (dolist (inst (bb-instructions block))
         (setf previous last last inst)
-        (let ((result (instruction-range inst (mapcar #'fact (instruction-inputs inst)) analysis)))
+        (let ((result (instruction-range inst (mapcar #'fact (instruction-inputs inst)) analysis checked)))
           (when result
             (let ((dst (first (instruction-results inst))))
               (assert (eq :tagged (ssa-name-kind dst)))
@@ -110,10 +202,36 @@
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
           (let ((group (and last (full-group-edge-p block last kind))))
             (cond
+              ((and last (eq (instruction-op last) :branch-eq) (member kind '(:next :eq)))
+               (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
+                 ;; Limit both work per join and convergence steps.
+                 ;; These are widening hints, never assumed loop bounds.
+                 (when (and hints (eq kind :eq))
+                   (dolist (input (instruction-inputs last))
+                     (let ((range (fact input)))
+                       (when (and range (= (car range) (cdr range))
+                                  (< (length (range-analysis-thresholds hints)) 4))
+                         (pushnew (car range) (range-analysis-thresholds hints))))))
+                 (multiple-value-bind (a b possible)
+                     (equality-ranges kind (fact x) (fact y) (eq x y))
+                   (when possible
+                     (let* ((proof (and (eq kind :next) (assoc last proofs)))
+                            (counter (second proof)) (bound (third proof))
+                            (prior (cond ((eq counter x) a) ((eq counter y) b)
+                                         (counter (fact counter))))
+                            (lo (and prior (max (car bound) (car prior))))
+                            (hi (and prior (min (cdr bound) (cdr prior)))))
+                       (when (or (not prior) (<= lo hi))
+                         (funcall emit edge
+                                  (loop for name in args
+                                        collect (cond ((eq name counter)
+                                                       (if prior (cons lo hi) bound))
+                                                      ((eq name x) a) ((eq name y) b)
+                                                      (t (fact name)))))))))))
               ;; Only the non-NIL edge proves the operand is in range.
               ;; Compare SSA identities because the result may overwrite
               ;; the source home. Never infer through an OSR entry.
-              ((and (eq kind :next) previous
+              ((and (member kind '(:next :nil)) previous
                     (eq (instruction-op last) :branch-nil)
                     (eq (instruction-op previous) :fixnum-test)
                     (eq (first (instruction-results previous)) (first (instruction-inputs last))))
@@ -122,10 +240,16 @@
                       (prior (or (fact value) (fix-range)))
                       (lo (max (car prior) (fourth bounds)))
                       (hi (min (cdr prior) (fifth bounds))))
-                 (when (<= lo hi)
-                   (funcall emit edge
-                            (loop for name in args
-                                  collect (if (eq name value) (cons lo hi) (fact name)))))))
+                 (cond ((eq kind :nil)
+                        ;; A successful test returns its truth operand.
+                        ;; Only discard the miss if that too is non-NIL.
+                        (unless (and (fact value) (fact (second (instruction-inputs previous)))
+                                     (= lo (car prior)) (= hi (cdr prior)))
+                          (funcall emit edge (mapcar #'fact args))))
+                       ((<= lo hi)
+                        (funcall emit edge
+                                 (loop for name in args
+                                       collect (if (eq name value) (cons lo hi) (fact name))))))))
               ((or group (and last (member (instruction-op last) '(:exit-ge :exit-lt))
                               (member kind '(:next :exit))))
                 (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
@@ -139,10 +263,35 @@
                                                    (t (fact name)))))))))
               (t (funcall emit edge (mapcar #'fact args))))))))))
 
-(defun analyze-ranges (cfg &key unknown-entries)
-  (let* ((analysis (make-range-analysis))
+(defun checked-counter-updates (regions)
+  ;; A list walk tests its cursor, not its count. Guard the unit
+  ;; increment instead of assuming the list fits in a fixnum.
+  (let (checked)
+    (dolist (region regions)
+      (let* ((header (natural-loop-header region))
+             (backs (natural-loop-backedges region))
+             (entry (first (bb-outgoing (natural-loop-preheader region)))))
+        (when (and backs (null (rest backs))
+                   (find :nil (natural-loop-exits region) :key #'arc-kind))
+          (loop for param in (bb-parameters header)
+                for seed in (arc-arguments entry)
+                for next in (arc-arguments (first backs))
+                for start = (literal-step seed)
+                when (and start (>= start 0) (eq (ssa-name-origin param) :phi)) do
+            (multiple-value-bind (stride update) (latch-stride param next)
+              (when (and (eql stride 1) (eq (instruction-op update) :add)
+                         (instruction-before update))
+                (unless checked (setf checked (make-hash-table)))
+                (setf (gethash update checked) t)))))))
+    checked))
+
+(defun analyze-ranges (cfg &key unknown-entries regions guard-counters)
+  (let* ((checked (and guard-counters (not unknown-entries)
+                       (checked-counter-updates regions)))
+         (analysis (make-range-analysis :checked-counters checked))
          (edges (range-analysis-edges analysis))
          (imports (when unknown-entries (make-hash-table)))
+         (proofs nil)
          (work (list (cfg-entry cfg)))
          (pending (make-hash-table)))
     ;; A T1 import makes this block reachable even when the ordinary
@@ -158,23 +307,26 @@
                    ;; Every cycle crosses a non-forward edge, including
                    ;; cycles without a dominating natural-loop header.
                    (let ((new (if live (join-ranges old args
-                                                    (<= (bb-index to) (bb-index (arc-from edge))))
+                                                    (<= (bb-index to) (bb-index (arc-from edge)))
+                                                    (range-analysis-thresholds analysis))
                                   args)))
                      (unless (and live (equal old new))
                        (setf (gethash edge edges) new)
                        (unless (gethash to pending)
                          (setf (gethash to pending) t)
                          (push to work)))))))
-             (visit (block emit &optional results)
+             (visit (block emit &optional results hints)
                (multiple-value-bind (params live) (block-ranges cfg block edges imports)
-                 (when live (propagate-block-ranges block params emit results))))
+                 (when live (propagate-block-ranges block params emit results hints proofs checked))))
              (narrow (edge args)
                (multiple-value-bind (old live) (gethash edge edges)
                  (assert (and live (equal old (join-ranges old args nil))))
                  (setf (gethash edge edges) args))))
       (loop while work for b = (pop work) do
         (remhash b pending)
-        (visit b #'record))
+        (visit b #'record nil analysis))
+      (unless unknown-entries
+        (setf proofs (equality-loop-bounds regions edges)))
       ;; Two descending sweeps feed bounded induction values back from
       ;; exit tests. Only publish proofs after all feedback has arrived.
       (loop repeat 2 do (dolist (b (cfg-blocks cfg)) (visit b #'narrow)))
@@ -185,7 +337,7 @@
                analysis)))
     analysis))
 
-(defun build-analyzed-ssa (core definition revision &key rotate group)
+(defun build-analyzed-ssa (core definition revision &key rotate group guard-counters)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
     (when group
       (multiple-value-bind (ordered origins) (grouped-core cfg regions group rotate)
@@ -198,4 +350,4 @@
         (unless (eq core ordered)
           (multiple-value-bind (next loops) (build-loop-ssa ordered definition revision)
             (setf cfg next regions loops)))))
-    (values cfg regions (analyze-ranges cfg))))
+    (values cfg regions (analyze-ranges cfg :regions regions :guard-counters guard-counters))))

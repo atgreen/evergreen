@@ -657,9 +657,21 @@ lets the overflow edge invert an in-place operation modulo word size."
               (assert (and (member code '(:guard-add :guard-sub))
                            (not (cfg-origins cfg))
                            (guarded-range-safe-p machine op block))))
+            (when (and (eq code :vector-read) (eq (instruction-op (machine-op-source op)) :svref))
+              (let* ((owner (copy-source (first args)))
+                     (home (ssa-name-variable owner)))
+                (assert (and (machine-op-in-bounds op)
+                             (eq (ssa-name-origin owner) :entry)
+                             (< home (core-function-arity (cfg-core cfg)))
+                             (eql 0 (cdr (assoc home checks)))))))
+            (when (machine-op-in-bounds op)
+              (assert (and (= mask 2) (member code '(:leaf :vector-read))
+                           (eq (instruction-op (machine-op-source op)) :svref)
+                           (svref-bounds-proved-p machine block op))))
             (unless (zerop mask)
               (assert (and (<= 1 mask 3) (= 2 (length args))
                            (or (member code '(:guard-add :guard-sub :generic-arithmetic))
+                               (and (= mask 2) (or (svref-leaf-p op) (eq code :vector-read)))
                                (and (eq code :template)
                                     (member (instruction-op (machine-op-source op))
                                             '(:exit-lt :exit-ge))))))
@@ -671,6 +683,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                      unless (logbitp bit mask) do (pushnew arg known))
                (pushnew dst known))
               ((:literal :add :sub :logand) (pushnew dst known))
+              ((:leaf :template) (when (and dst (checked-size-p op)) (pushnew dst known)))
               (:copy (when (member (first args) known) (pushnew dst known))))))
         (when entries
           (dolist (edge (bb-outgoing block))
@@ -797,6 +810,15 @@ lets the overflow edge invert an in-place operation modulo word size."
                                          :guard-fixnums guard-fixnums :rotate rotate :group group)
                      bank))
 
+(defun build-helper-machine (core observations)
+  (if (and observations (eq egcl.abi::*machine-target* :x64))
+      (multiple-value-bind (cfg regions analysis)
+          (build-analyzed-ssa core 1 1 :guard-counters t)
+        (apply-arithmetic-observations cfg observations t)
+        (let ((machine (select-machine-function cfg regions analysis :x64 :profile)))
+          (attach-assignment (attach-liveness machine t) (register-bank :x64))))
+      (build-assigned-machine core 1 1 :guard-fixnums :helper)))
+
 (defun retarget-branch (form target)
   ;; A checked branch may carry a failure link after its destination.
   (let* ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second form))))
@@ -806,7 +828,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct assigned-comparison left right fixnum-mask)
 
-(defstruct assigned-leaf inputs output (fixnum-mask 0))
+(defstruct assigned-leaf inputs output (fixnum-mask 0) interval-proven in-bounds mixed-add)
 
 (defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
@@ -843,6 +865,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                   (assert (null (rest (machine-op-outputs op))))
                   (setf (gethash (instruction-id inst) (move-schedule-leaves schedule))
                         (make-assigned-leaf
+                         :mixed-add (and (eq (instruction-op inst) :add)
+                                         (equal (instruction-tag-hint inst)
+                                                (list (list 0 egcl.abi::+single-tag+)
+                                                      (list egcl.abi::+single-tag+ 0))))
+                         :interval-proven (machine-op-interval-proven op)
+                         :in-bounds (machine-op-in-bounds op)
                          :fixnum-mask (machine-op-fixnum-mask op)
                          :inputs (append (loop for name in (machine-op-inputs op)
                                                collect (assigned-location allocation name at))

@@ -12,6 +12,9 @@ pub(super) struct Version {
     // Exact identity for a guard, any captured identity for a barrier.
     required: Vec<(u32, Option<usize>)>,
     generation: Cell<u64>,
+    pub(super) helper_misses: u8,
+    pub(super) unsampled_miss: bool,
+    pub(super) generic_retry: bool,
 }
 
 impl Version {

@@ -653,6 +653,22 @@ with tempfile.TemporaryDirectory() as directory:
         "FB-M", "(T NIL)", "FB-M", "NIL", "NIL", ":MALFORMED",
     ]
 
+    # Empty rest lists must not consume an outer values packet. Cover
+    # both register and stack argument prefixes, and a separate key drain.
+    assert run("""
+(defun tails (&rest xs) xs)
+(list (tails) (tails nil) (tails 1 2 3 4 5 6 7 8 9 10))
+(defun more (a b c d e f g &rest xs) (values g xs))
+(list (multiple-value-list (more 1 2 3 4 5 6 7)) (multiple-value-list (more 1 2 3 4 5 6 7 8 9)))
+(defun empty-tail (&optional (x nil xp) &rest ys) (list xp x ys))
+(list (empty-tail) (empty-tail nil) (empty-tail 1 2 3))
+(multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5 6 7) (tails) (empty-tail nil) (more 1 2 3 4 5 6 7)))
+(defun normal-keys (&rest args &key x) (list x args))
+(list (normal-keys) (normal-keys :x 12))
+""") == ["TAILS", "(NIL (NIL) (1 2 3 4 5 6 7 8 9 10))", "MORE", "((7 NIL) (7 (8 9)))",
+        "EMPTY-TAIL", "((NIL NIL NIL) (T NIL NIL) (T 1 (2 3)))", "(1 2 3 4 5 6 7)",
+        "NORMAL-KEYS", "((NIL NIL) (12 (:X 12)))"]
+
     # Installed callers must follow replacement and removal, including
     # setter names, missing optional arguments, NIL values and rest tails.
     assert run("""
@@ -829,12 +845,16 @@ with tempfile.TemporaryDirectory() as directory:
              (handler-case (/ 12 0) (division-by-zero () :exact)))
     (egcl-ext:set-float-traps old)))
 (handler-case (fp-div 1.0 0.0) (division-by-zero () :single))
+(fp-probe #'fp-mul *inf* 0)
+(fp-probe #'fp-div 1 -0d0)
+(handler-case (fp-div 1 0.0) (division-by-zero () :mixed))
+(list (fp-div 5 2.0) (fp-div 2.0 5) (fp-mul -3 2.5d0))
 """) == ["FP-ADD", "FP-MUL", "FP-DIV", "FP-PROBE", "*INF*", "(:INVALID *)",
          "2146435072", "(:OVERFLOW +)", "(:ZERO /)", "(:INVALID /)", "123",
          "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)", "NIL", "2146435072", "2146435072",
          "(:INVALID)", "(:INVALID *)", "2146435072", "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)",
          "(:OVERFLOW +)", "3.0d0", "(2146435072 (:ZERO /))", "(2146435072 (:ZERO /))",
-         ":EXACT", ":SINGLE"]
+         ":EXACT", ":SINGLE", "(:INVALID *)", "(:ZERO /)", ":MIXED", "(2.5 0.4 -7.5d0)"]
 
         assert run("""
 (egcl-fiber:current-fiber)

@@ -12,8 +12,32 @@
 (defun dominant-profile-p (hits samples)
   (and (>= samples +minimum-profile-samples+) (>= (* 100 hits) (* 95 samples))))
 
+(defun apply-arithmetic-observations (cfg observations &optional helper)
+  ;; Operation IDs belong to this one body. A dominant pair may select
+  ;; a guarded operation, never authorize skipping either operand test.
+  (when observations
+    (let ((sites (make-hash-table)))
+      (loop for i from 0 below (length observations) by (if helper 4 3)
+            for samples = (aref observations (+ i 2))
+            for site = (aref observations i)
+            do (cond ((dominant-profile-p (aref observations (1+ i)) samples)
+                      (setf (gethash site sites) t))
+                     ((and helper (>= samples 32)
+                           (>= (* 4 (aref observations (+ i 3))) samples))
+                      (setf (gethash site sites) :mixed-add))))
+      (dolist (block (cfg-blocks cfg))
+        (dolist (inst (bb-instructions block))
+          (when (member (instruction-op inst) '(:add :sub))
+            (case (gethash (instruction-id inst) sites)
+              ((t) (setf (instruction-tag-hint inst) '((0 0))))
+              (:mixed-add
+               (when (eq (instruction-op inst) :add)
+                 (setf (instruction-tag-hint inst)
+                       (list (list 0 egcl.abi::+single-tag+) (list egcl.abi::+single-tag+ 0)))))))))
+      sites)))
+
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
-  no-overflow)
+  no-overflow interval-proven in-bounds)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
   osr-headers fixnum-entries)
 
@@ -114,10 +138,12 @@
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
                         :immediate (instruction-layout-hint inst) :clobbers '(:flags)))
       ((and (member op '(:add :sub))
-            (ecase guard-fixnums
-              ((nil) nil)
-              ((t) t)
-              (:profile (equal (instruction-tag-hint inst) '((0 0))))))
+            (or (and analysis (range-analysis-checked-counters analysis)
+                     (gethash inst (range-analysis-checked-counters analysis)))
+                (ecase guard-fixnums
+                  ((nil) nil)
+                  ((t) t)
+                  (:profile (equal (instruction-tag-hint inst) '((0 0)))))))
        ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
@@ -141,6 +167,11 @@
               (mask (and rhs (= (car rhs) (cdr rhs)) (typep (car rhs) '(signed-byte 31))
                          (car rhs))))
          (make-machine-op :source inst :opcode :leaf :outputs outputs
+                          :interval-proven
+                          (when (and analysis (eq op :fixnum-test))
+                            (let ((known (first (gethash inst (range-analysis-inputs analysis))))
+                                  (args (instruction-args inst)))
+                              (and known (<= (fourth args) (car known) (cdr known) (fifth args)))))
                           :inputs (if mask (list (first inputs)) inputs) :immediate mask
                           :clobbers (ecase target
                                       (:s390x '(:r2 :r8 :flags))
@@ -292,8 +323,12 @@ All incoming values of a phi must qualify, including every backedge."
     machine))
 
 (defun build-selected-ssa (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group)
-  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate :group group)
-    (select-machine-function cfg regions (and optimize analysis) target guard-fixnums)))
+  (let ((counters (eq guard-fixnums :counters)))
+    (multiple-value-bind (cfg regions analysis)
+        (build-analyzed-ssa core definition revision :rotate rotate :group group
+                            :guard-counters (and counters optimize (eq target :x64)))
+      (select-machine-function cfg regions (and optimize analysis) target
+                               (unless counters guard-fixnums)))))
 
 (defun encode-stack-operation (selected c load-home store-home)
   ;; The stack assignment uses RAX for the tied result and RDX for a

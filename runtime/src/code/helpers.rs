@@ -146,6 +146,26 @@ impl Window {
             .collect()
     }
 
+    /// Retry only the exact T1 owner demoted for sampled arithmetic.
+    pub fn helper_generic_retry(&self, definition: u32) -> bool {
+        self.helpers
+            .as_ref()
+            .and_then(|a| a.code.bodies.get((definition as usize).checked_sub(1)?))
+            .is_some_and(|b| b.version.generic_retry)
+    }
+
+    /// Helper sites use the arena-local body number, even when several
+    /// REPL definitions reuse the same object definition and revision.
+    pub fn helper_arithmetic_samples(&self, site: profile::Site) -> Vec<usize> {
+        self.helpers.as_ref().map_or_else(Vec::new, |arena| {
+            arena.code.arithmetic_rows(
+                site.definition,
+                site.revision,
+                Some(self.helper_generic_retry(site.definition)),
+            )
+        })
+    }
+
     pub fn begin_helper(&self, definition: u32) -> Result<Compilation, LoadError> {
         let id = (definition as usize)
             .checked_sub(1)
@@ -230,6 +250,47 @@ impl Window {
 const POOL_BYTES: usize = 64 << 20;
 
 impl Arena {
+    // Code in the helper arena is append-only. The site PC identifies
+    // this exact installed candidate, independent of shared Core IDs.
+    fn record_miss(&mut self, pc: usize, operation: u32) {
+        const BUDGET: u8 = 8;
+        let Some(offset) = pc.checked_sub(self.code.base.as_ptr().addr()) else {
+            return;
+        };
+        let bodies = &mut self.code.bodies;
+        let Some(id) = bodies.partition_point(|b| b.start <= offset).checked_sub(1) else {
+            return;
+        };
+        let body = &mut bodies[id];
+        if offset - body.start >= body.len || !body.specialized {
+            return;
+        }
+        let Some(owner) = body.version.baseline else {
+            return;
+        };
+        if body.version.helper_misses >= BUDGET {
+            return;
+        }
+        let definition = (owner + 1) as u32;
+        let site = profile::Site {
+            definition,
+            revision: body.metadata.revision,
+            operation,
+            kind: PROFILE_TAGS,
+        };
+        body.version.unsampled_miss |= operation == 0 || !self.code.profiles.contains_key(&site);
+        body.version.helper_misses += 1;
+        let retry = !body.version.unsampled_miss;
+        // A stale frame must not reset a newer entry's heat or policy.
+        if body.version.helper_misses == BUDGET && self.code.demote(id).is_ok() && retry {
+            let baseline = &mut self.code.bodies[owner].version;
+            if !baseline.generic_retry {
+                baseline.generic_retry = true;
+                self.code.retire_helper_heat(definition);
+            }
+        }
+    }
+
     fn grow_pool(&mut self) -> Result<(), LoadError> {
         let code = &mut self.code;
         let limit = POOL_BYTES / size_of::<AtomicUsize>();
@@ -463,6 +524,15 @@ pub(super) unsafe extern "C" fn install(
     len: usize,
 ) -> usize {
     let exec = unsafe { &mut *exec };
+    if mode == INSTALL_HELPER_MISS {
+        // The cold T2 exit passes its PC, never a slice of tagged values.
+        if let Some(context) = unsafe { exec.context.cast::<PollContext>().as_mut() }
+            && let Some(arena) = context.helpers.as_deref_mut()
+        {
+            arena.record_miss(ptr.addr(), u32::try_from(len).unwrap_or(0));
+        }
+        return 0;
+    }
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     // Bounded leaf copies also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
@@ -538,6 +608,33 @@ mod tests {
         bytes.extend(text);
         bytes.resize(bytes.len() + padding, 0x90);
         bytes
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn helper_resume_requires_matching_baseline_frame() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = object(1, 0);
+        arena.link(&bytes, None).unwrap();
+        // Isolate the linker gate after object verification. The actual
+        // successful transfer is exercised by the Lisp worker test.
+        for (owner, phase, extent) in [
+            (None, Phase::Before, Some(0)),
+            (Some(0), Phase::Before, Some(8)),
+            (Some(0), Phase::Before, None),
+            (Some(0), Phase::AfterCall, Some(0)),
+        ] {
+            let mut obj = crate::object::verify(&bytes).unwrap();
+            obj.patches
+                .push((17, Destination::Resume(1, phase, extent)));
+            assert!(matches!(
+                arena.link_body(obj, None, owner),
+                Err(LoadError::Fixup)
+            ));
+        }
+        assert_eq!(arena.code.bodies.len(), 1);
     }
 
     #[cfg(target_arch = "x86_64")]

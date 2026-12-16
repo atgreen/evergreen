@@ -99,6 +99,25 @@
             (lambda (object) (funcall (current) object)))))))
 
 #+egcl
+(defun helper-profile-mode (core name filep)
+  ;; Files can be loaded by a worker-enabled session even when built
+  ;; without one. In a live session only the worker consumes samples.
+  (let ((ops (core-function-operations core)))
+    (or (and name (eq egcl.abi::*machine-target* :x64)
+             (find :svref ops :key #'second)
+             (find :jump ops :key #'second)
+             (or filep
+                 (let ((mode (egcl-ext:getenv "EGCL_AUTO_T2")))
+                   (or (equal mode "background") (equal mode "adaptive"))))
+             ;; The index and length increments need no operand profile.
+             (loop for (read next) on ops
+                   when (and (eq (second read) :svref)
+                             (member (second next) '(:add :sub))
+                             (member (third read) (cdddr next)))
+                     collect (first next)))
+        :heat)))
+
+#+egcl
 (defun install-cold-helper (s form env &optional collect-body closed-layouts published-name)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
@@ -145,7 +164,7 @@
                         (egcl.abi::*structure-error-link*
                           (when descriptors (structure-error-links unit links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
-                        (egcl.abi::*profile-t1* :heat)
+                        (egcl.abi::*profile-t1* (helper-profile-mode core name collect-body))
                         (bytes (progn
                                  (when descriptors (link-resident-structures unit core))
                                  (emit-seed core 1 1)))

@@ -894,7 +894,7 @@ slots. Assign each ID before following any edge, including backedges."
                (emit :label head)
                (emit :branch-nil cursor done)
                (emit :poll)
-               (emit :cdr cursor cursor)
+               (apply #'emit :cdr cursor (checked-operands :cdr (list cursor)))
                (emit :add result result (constant 1))
                (emit :jump head)
                (emit :label array)
@@ -1159,9 +1159,25 @@ slots. Assign each ID before following any edge, including backedges."
                    (declare-variable name (car decl) (assoc name vars) nil))))
              (loop while (and (consp (car body)) (eq 'declare (caar body))) do (pop body))
              body)
+           (for-effect (source vars)
+             ;; No primary value flows out of a discarded IF. Still expand
+             ;; and evaluate its test once, and preserve control transfers.
+             (let ((x (expand-for-core source env)))
+               (cond ((and (consp x) (eq (car x) 'if))
+                      (destructuring-bind (op test yes &optional no) x
+                        (declare (ignore op))
+                        (let ((else (gensym)) (done (and no (gensym))))
+                          (branch-if-false test vars else)
+                          (for-effect yes vars)
+                          (when done (emit :jump done))
+                          (emit :label else)
+                          (when done
+                            (for-effect no vars)
+                            (emit :label done)))))
+                     (x (expanded-expr x vars)))))
            (forms (xs vars)
-             (if xs (loop for x in xs for last = (expr x vars) finally (return last))
-                 (constant nil)))
+             (loop while (cdr xs) do (for-effect (pop xs) vars))
+             (if xs (expr (car xs) vars) (constant nil)))
            (in-scope (inner thunk)
              (let ((outer env))
                (unwind-protect (progn (setf env inner) (funcall thunk))
@@ -1321,7 +1337,8 @@ slots. Assign each ID before following any edge, including backedges."
                   (let ((value (expr (second x) vars))
                         (yes (gensym)) (slow (gensym)))
                     (destructuring-bind (low high) (target-fixnum-interval s 'fixnum)
-                      (emit :branch-nil (new :fixnum-test value (constant t) low high) slow))
+                      ;; On a hit the value itself is true, including zero.
+                      (emit :branch-nil (new :fixnum-test value value low high) slow))
                     (emit :branch-eq value (constant 0) yes)
                     (emit :jump else)
                     (emit :label slow)
@@ -1332,8 +1349,15 @@ slots. Assign each ID before following any edge, including backedges."
                  ((and (consp x) (eq (car x) 'eq)
                        (not (member 'eq (environment-shadowed env)))
                        (not (member 'eq (environment-notinline env))))
-                  (destructuring-bind (a b) (inputs (cdr x) vars)
-                    (let ((yes (gensym)))
+                  (destructuring-bind (left right) (cdr x)
+                    ;; A lexical read cannot change the left operand. For
+                    ;; effectful right operands, snapshot it before evaluation.
+                    (let* ((value (expr left vars))
+                           (rhs (expand-for-core right env))
+                           (a (if (and (symbolp rhs) (integerp (cdr (assoc rhs vars))))
+                                  value (new :copy value)))
+                           (b (expanded-expr rhs vars))
+                           (yes (gensym)))
                       (emit :branch-eq a b yes)
                       (emit :jump else)
                       (emit :label yes))))
@@ -1385,7 +1409,10 @@ slots. Assign each ID before following any edge, including backedges."
                ;; unless the body writes it, including from a nested loop.
                (let ((counter (cons i id)))
                  (push counter active-counters)
-                 (in-scope scope (lambda () (forms (declarations body bindings (list (car bindings))) bindings)))
+                 (in-scope scope
+                   (lambda ()
+                     (dolist (form (declarations body bindings (list (car bindings))))
+                       (for-effect form bindings))))
                  (pop active-counters)
                  (when (and (cdr counter) (not (assoc i cells)))
                    (push (cdr counter) trip-tests)))
@@ -2076,7 +2103,7 @@ slots. Assign each ID before following any edge, including backedges."
                    (loop for tag in names for i from 0 for label in labels
                          do (push (list tag key i label) tags))))
                (dolist (form xs)
-                 (if (consp form) (expr form vars)
+                 (if (consp form) (for-effect form vars)
                      (progn (emit :label (fourth (assoc form tags))) (emit :poll))))
                (setf tags outer)
                (when names (emit :pop-target))
@@ -2100,7 +2127,7 @@ slots. Assign each ID before following any edge, including backedges."
                        (emit :bind-values)))))
                result))
            (save-forms (xs vars)
-             (dolist (x (butlast xs)) (expr x vars))
+             (dolist (x (butlast xs)) (for-effect x vars))
              (save-expanded (expand-for-core (car (last xs)) env) vars))
            (save-expanded (x vars)
              ;; Every normal successor has exactly one published packet.
@@ -2323,7 +2350,7 @@ slots. Assign each ID before following any edge, including backedges."
            (finish-forms (body vars)
              ;; Keep the result context through nested tail forms. Each IF
              ;; arm returns directly, so their value counts may differ.
-             (dolist (form (butlast body)) (expr form vars))
+             (dolist (form (butlast body)) (for-effect form vars))
              (let* ((form (expand-for-core (car (last body)) env))
                     (op (and (consp form) (car form))))
                (cond

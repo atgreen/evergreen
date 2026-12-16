@@ -27,8 +27,8 @@ forms = [
              (psetq i (1- i) acc (+ acc i))
              (go again))))""",
 ]
-names = ["sum-down", "sum-jump"]
-for name in names:
+sum_names = ["sum-down", "sum-jump"]
+for name in sum_names:
     forms.append(f"""(defun many-{name} (n)
                        (let ((result 0))
                          (dotimes (k n result) (incf result ({name} 100)))))""")
@@ -48,7 +48,31 @@ def definitions(typed):
     return result
 
 
-def prepare(stack, binary, t1, typed=False):
+array_forms = [
+    """(defun walk-array (a)
+         (declare (type (simple-array double-float (*)) a))
+         (let ((i 0) (n (length a)))
+           (tagbody again
+             (if (eq i n) (return-from walk-array i))
+             (setq i (+ i 1))
+             (go again))))""",
+    """(defun many-walk-array (n)
+         (let ((result 0) (v (make-array 100 :element-type 'double-float :initial-element 0d0)))
+           (dotimes (k n result) (incf result (walk-array v)))))""",
+]
+
+
+def process_clock(pid):
+    # POSIX process clocks include all threads, including compiler work.
+    import ctypes
+    clock = ctypes.c_int()
+    error = ctypes.CDLL(None).clock_getcpuclockid(pid, ctypes.byref(clock))
+    if error:
+        raise OSError(error, os.strerror(error))
+    return clock.value
+
+
+def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False):
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
     args = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
@@ -69,19 +93,68 @@ def prepare(stack, binary, t1, typed=False):
             raise TimeoutError(form)
         return proc.stdout.readline().strip()
 
+    argument = " #(1 2 4)" if mixed else ""
+    required = "1" if t1 else "2"
+
     def ready():
-        return sbcl or all(call(f"(egcl-ext:function-tier '{fn})") == ("1" if t1 else "2")
+        return sbcl or all(call(f"(egcl-ext:function-tier '{fn})") ==
+                           (required if fn in names else ("1" if t1 else "2"))
                            for fn in names + ["many-" + name for name in names])
 
+    clock = process_clock(proc.pid) if cpu else None
+
     def sample(key, n):
+        if cpu:
+            before = time.clock_gettime_ns(clock)
         start = time.monotonic_ns()
-        value = call(f"(many-{key} {n})")
+        value = call(f"(many-{key} {n}{argument})")
         elapsed = time.monotonic_ns() - start
-        assert int(value) == n * 5050, value
+        if mixed:
+            assert float(value) == expected, value
+        else:
+            assert int(value) == n * expected, value
+        if cpu:
+            return value, elapsed, time.clock_gettime_ns(clock) - before
         return value, elapsed
 
-    for form in definitions(typed):
+    for form in sources:
         assert call(" ".join(form.split())).upper() == form.split()[1].upper()
+    if mixed:
+        # Warm on fixnums. Check both tiers before changing only the data.
+        start = time.monotonic()
+        deadline = start + 30
+        while True:
+            sample(names[0], 20000)
+            if ready():
+                break
+            assert time.monotonic() < deadline, "initial promotion"
+            time.sleep(.02)
+        switched = time.monotonic()
+        argument, expected = ((" #(1 2.5 4)", 7.5) if mixed != "long" else
+                              (" #(" + "1 " * 99 + "2.5)", 101.5))
+        sample(names[0], 32)
+        required = "1"
+        assert ready(), "expected T1 fallback with T2 driver"
+        if not fallback:
+            required = "2"
+        deadline = switched + 30
+        while True:
+            sample(names[0], 20000)
+            if ready():
+                break
+            assert time.monotonic() < deadline, "generic retry"
+            time.sleep(.02)
+        # Train the same retry before varying the position of the single.
+        # The integer control also uses this mixed-capable body.
+        if mixed in ("first", "last", "integers"):
+            argument, expected = {"first": (" #(2.5 1 4)", 7.5),
+                                  "last": (" #(1 4 2.5)", 7.5),
+                                  "integers": (" #(1 2 4)", 7)}[mixed]
+            sample(names[0], 20000)
+            assert ready()
+        print(f"{binary} warmup {switched-start:.4f}s, phase change "
+              f"{time.monotonic()-switched:.4f}s", file=sys.stderr)
+        return proc, ready, sample
     for _ in range(8):
         for key in names:
             sample(key, 3000)
@@ -101,14 +174,77 @@ def main():
     parser.add_argument("--pairs", type=int, default=15)
     parser.add_argument("--iterations", type=int, default=1_600_000)
     parser.add_argument("--t1", action="store_true")
-    parser.add_argument("--typed", action="store_true", help="declare bounds on the input, index and accumulator")
+    parser.add_argument("--cpu", action="store_true", help="also measure Linux child process CPU time")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers"),
+                      help="switch a promoted fixnum reduction to mixed operands")
+    parser.add_argument("--fallback-baseline", action="store_true",
+                        help="expect the old EGCL baseline to stay in T1 after the switch")
+    mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
+    mode.add_argument("--generic-length", choices=("vector", "list"), help="DOTIMES over an undeclared sequence")
+    mode.add_argument("--sum-index", action="store_true", help="sum DOTIMES indices")
+    mode.add_argument("--dotimes", action="store_true", help="use DOTIMES over the vector length")
+    mode.add_argument("--walk-array", action="store_true", help="count to a double vector's length")
+    parser.add_argument("--typed", action="store_true", help="declare sum bounds or a FIXNUM array index")
+    parser.add_argument("--forward", action="store_true",
+                        help="compile the vector driver before defining its callee")
     args = parser.parse_args()
+    if args.forward and not (args.mixed_vector or args.sum_vector):
+        parser.error("--forward needs --sum-vector or --mixed-vector")
+    if args.fallback_baseline and (not args.mixed_vector or args.baseline == "sbcl"):
+        parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
+    if args.mixed_vector and args.t1:
+        parser.error("--mixed-vector needs automatic promotion")
+    if args.sum_vector or args.mixed_vector:
+        if args.typed:
+            parser.error("vector reductions measure undeclared operands")
+        names, expected = ["walk-array"], sum(range(-40, 60))
+        sources = [
+            """(defun walk-array (a)
+                 (let ((s 0))
+                   (dotimes (i (length a) s) (incf s (svref a i)))))""",
+            """(defun many-walk-array (n)
+                 (let ((result 0) (v (make-array 100)))
+                   (dotimes (i 100) (setf (svref v i) (- i 40)))
+                   (dotimes (k n result) (incf result (walk-array v)))))""",
+        ]
+        if args.mixed_vector:
+            expected = 7
+            sources[1] = """(defun many-walk-array (n v)
+                            (let ((r 0))
+                              (dotimes (i n r) (setq r (walk-array v)))))"""
+    elif args.dotimes or args.sum_index or args.generic_length:
+        if args.typed:
+            parser.error("this mode measures an inferred index, omit --typed")
+        names, sources, expected = ["walk-array"], array_forms.copy(), 100
+        sources[0] = """(defun walk-array (a)
+                         (declare (type (simple-array double-float (*)) a))
+                         (dotimes (i (length a) i)))"""
+        if args.generic_length:
+            sources[0] = "(defun walk-array (a) (dotimes (i (length a) i)))"
+            if args.generic_length == "list":
+                sources[1] = sources[1].replace(
+                    "(make-array 100 :element-type 'double-float :initial-element 0d0)", "(make-list 100)")
+        if args.sum_index:
+            expected = 4950
+            sources[0] = sources[0].replace("(dotimes (i (length a) i))",
+                "(let ((s 0)) (dotimes (i (length a) s) (incf s i)))")
+    elif args.walk_array:
+        names, sources, expected = ["walk-array"], array_forms.copy(), 100
+        if args.typed:
+            sources[0] = sources[0].replace("(tagbody again", "(declare (type fixnum i)) (tagbody again")
+    else:
+        names, sources, expected = sum_names, definitions(args.typed), 5050
+    if args.forward:
+        sources.reverse()
     rng = random.Random(771)
     out = csv.writer(sys.stdout, lineterminator="\n")
-    out.writerow(["pair", "version", "function", "iterations", "result", "wall_ns"])
-    ratios = []
+    metrics = ["wall"] + (["cpu"] if args.cpu else [])
+    out.writerow(["pair", "version", "function", "iterations", "result"] + [m + "_ns" for m in metrics])
+    ratios = {m: [] for m in metrics}
     with ExitStack() as stack:
-        runs = {key: prepare(stack, binary, args.t1, args.typed)
+        runs = {key: prepare(stack, binary, args.t1, names, sources, expected, args.cpu,
+                             args.mixed_vector, args.fallback_baseline and key == "baseline")
                 for key, binary in [("baseline", args.baseline), ("candidate", args.candidate)]}
         for i in range(args.pairs):
             jobs = [(key, fn) for key in runs for fn in names]
@@ -117,18 +253,20 @@ def main():
             for key, fn in jobs:
                 _, ready, sample = runs[key]
                 assert ready()
-                value, ns = sample(fn, args.iterations)
-                assert ready() and ns >= 200_000_000, (fn, ns)
-                out.writerow([i, key, fn, args.iterations, value, ns])
+                value, *ns = sample(fn, args.iterations)
+                assert ready() and min(ns) >= 200_000_000, (fn, ns)
+                out.writerow([i, key, fn, args.iterations, value, *ns])
                 sys.stdout.flush()
                 times[key, fn] = ns
-            ratios.append(times["candidate", "sum-down"] / times["baseline", "sum-down"])
+            for j, metric in enumerate(metrics):
+                ratios[metric].append(times["candidate", names[0]][j] / times["baseline", names[0]][j])
         for proc, _, _ in runs.values():
             proc.communicate(timeout=15)
             assert proc.returncode == 0
-    dist = sorted(median(rng.choices(ratios, k=len(ratios))) for _ in range(10000))
-    print(f"sum-down wall ratio {median(ratios):.4f} 95% [{dist[250]:.4f}, {dist[9750]:.4f}]",
-          file=sys.stderr)
+    for metric, samples in ratios.items():
+        dist = sorted(median(rng.choices(samples, k=len(samples))) for _ in range(10000))
+        print(f"{names[0]} {metric} ratio {median(samples):.4f} 95% [{dist[250]:.4f}, {dist[9750]:.4f}]",
+              file=sys.stderr)
 
 
 if __name__ == "__main__":

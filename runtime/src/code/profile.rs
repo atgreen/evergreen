@@ -90,6 +90,36 @@ impl Window {
         }
     }
 
+    /// Called only while the single mutator is suspended in a cold
+    /// helper exit. Keep diagnostic totals and other helpers' heat.
+    pub(super) fn retire_helper_heat(&mut self, definition: u32) {
+        let start = Site {
+            definition,
+            revision: 0,
+            operation: 0,
+            kind: 0,
+        };
+        for (site, &offset) in self.profiles.range(start..) {
+            if site.definition != definition {
+                break;
+            }
+            if hot_threshold(site.kind).is_some() {
+                // SAFETY: initialized, pinned RW counter under exclusive ownership.
+                unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).retire_heat() };
+            } else if site.kind == PROFILE_TAGS {
+                // Start a fresh operand window after the input phase change.
+                // SAFETY: same exclusive access as the heat counters above.
+                unsafe {
+                    self.base
+                        .as_ptr()
+                        .add(offset)
+                        .cast::<Counts>()
+                        .write(site.initial())
+                };
+            }
+        }
+    }
+
     /// Iterate active counters in definition/revision order. Multiple
     /// loops in one function contribute to the same backedge total.
     pub fn tiering_counts(&self) -> impl Iterator<Item = (Site, u32)> + '_ {
@@ -198,19 +228,40 @@ impl Window {
     /// Freeze operation, fixnum-pair hits and total samples as triples
     /// for the Lisp selector. Token one is the normalized (0, 0) pair.
     pub fn arithmetic_samples(&self, definition: u32, revision: u32) -> Vec<usize> {
-        self.arithmetic_profile(definition, revision)
-            .flat_map(|(site, counts)| {
-                let mut total = counts.other as usize;
-                let mut fixnums = 0;
-                for (k, h) in counts.keys.iter().zip(counts.hits) {
-                    if *k == 1 {
-                        fixnums += h as usize;
-                    }
-                    total += h as usize;
+        self.arithmetic_rows(definition, revision, None)
+    }
+
+    // Helper requests include a fourth field for mixed fixnum/single
+    // pairs. A retry may use fresh samples but cannot repeat the failed
+    // fixnum-only speculation, even when nearly all values are integers.
+    pub(super) fn arithmetic_rows(
+        &self,
+        definition: u32,
+        revision: u32,
+        helper_retry: Option<bool>,
+    ) -> Vec<usize> {
+        let mut rows = Vec::new();
+        for (site, counts) in self.arithmetic_profile(definition, revision) {
+            let mut total = counts.other as usize;
+            let mut fixnums = 0;
+            let mut mixed = 0;
+            for (&key, hits) in counts.keys.iter().zip(counts.hits) {
+                let hits = hits as usize;
+                if key == 1 && helper_retry != Some(true) {
+                    fixnums += hits;
+                } else if key == 1 + u64::from(SINGLE_TAG)
+                    || key == 1 + (u64::from(SINGLE_TAG) << 4)
+                {
+                    mixed += hits;
                 }
-                [site.operation as usize, fixnums, total]
-            })
-            .collect()
+                total += hits;
+            }
+            rows.extend([site.operation as usize, fixnums, total]);
+            if helper_retry.is_some() {
+                rows.push(mixed);
+            }
+        }
+        rows
     }
 
     pub fn awaiting_arithmetic_samples(&self, site: Site, heat: u32, min_samples: u32) -> bool {

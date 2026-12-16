@@ -77,7 +77,7 @@
           (aref (cdr record) 0)))))
 
 #+egcl
-(defun compile-helper-t2 (bytes)
+(defun compile-helper-t2 (bytes observations)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
   ;; AArch64 and ppc64le have no optimizing tier yet.
@@ -90,10 +90,13 @@
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (funcall 'lower-double-reduction original))
                        original)))
-        (coerce (funcall (if (eq egcl.abi::*target-architecture* :s390x)
-                             'emit-assigned-s390x 'emit-assigned-x64)
-                         (build-assigned-machine core 1 1))
-                'simple-vector))
+        (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
+               (machine (build-helper-machine core (and (eq core original) observations))))
+          (declare (special *prefer-ties*))
+          (coerce (if (eq egcl.abi::*target-architecture* :s390x)
+                      (funcall 'emit-assigned-s390x machine)
+                      (funcall 'emit-assigned-x64 machine :helper-backoff t))
+                  'simple-vector)))
     (error () nil)))
 
 (defun fasl-header ()
@@ -217,7 +220,8 @@
                            (vector pools fields)) bodies))
                (prog1 (list :local next) (incf next)))
              (emit-body (kind key lambda-form)
-               (install-cold-helper s lambda-form *source-environment* #'collect-body)
+               (install-cold-helper s lambda-form *source-environment* #'collect-body
+                                    nil (when (eq kind :function) key))
                (list kind key (coerce (nreverse bodies) 'simple-vector))))
       (let ((action
               (cond ((eq op 'defun)
@@ -499,7 +503,7 @@
                                 :initial-contents old-links))
              (egcl.abi::*structure-error-link* (structure-error-links s links nil))
              (egcl.abi::*compact-object-records* t)
-             (egcl.abi::*profile-t1* :heat))
+             (egcl.abi::*profile-t1* (helper-profile-mode core name t)))
         (setf (aref body 1) (fasl-core-fields core))
         (prog1 (emit-core-t1 core 1 1)
           (setf (aref pools 0) (coerce links 'simple-vector)))))))
