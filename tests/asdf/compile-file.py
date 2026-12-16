@@ -270,6 +270,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (work / "sized.lisp").write_text("""(defun pair-string (s)
   (declare (type (string 2) s))
   (char s 1))
+(defun number-kind (x)
+  (typecase x (float :float) (rational :rational) (otherwise :other)))
 (defun floats (x)
   (typecase x (short-float :single) (long-float :double) (otherwise :other)))
 (defun sizes (x)
@@ -283,4 +285,6 @@ with tempfile.TemporaryDirectory() as tmp:
 (sizes (make-array 2 :element-type 'character :fill-pointer 1))
 (sizes #(1 2))
 (list (floats 1.0) (floats 1d0) (floats 1))
-""", work) == ["T", "#\\b", "(T T T)", "(NIL NIL T)", "(T NIL T)", "(NIL NIL NIL)", "(:SINGLE :DOUBLE :OTHER)"]
+(mapcar (function number-kind) (list 1.0 1d0 1/2 1 (ash 1 80) nil))
+""", work) == ["T", "#\\b", "(T T T)", "(NIL NIL T)", "(T NIL T)", "(NIL NIL NIL)",
+               "(:SINGLE :DOUBLE :OTHER)", "(:FLOAT :FLOAT :RATIONAL :RATIONAL :RATIONAL :OTHER)"]
