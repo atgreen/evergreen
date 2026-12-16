@@ -400,6 +400,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_arithmetic_keeps_order_precision_and_rounding() {
+        let storage = Words([
+            header(DOUBLE_LAYOUT, 2).unwrap() as usize,
+            2.5f64.to_bits() as usize,
+        ]);
+        let double = storage.0.as_ptr().expose_provenance() + HEAP_TAG as usize;
+        let single = ((2.5f32.to_bits() as usize) << 32) | SINGLE_TAG as usize;
+        for (peer, wide, limit) in [(single, false, 1i128 << 24), (double, true, 1i128 << 53)] {
+            for n in [
+                0,
+                1,
+                -1,
+                limit,
+                -limit,
+                limit + 1,
+                -limit - 1,
+                limit + 3,
+                FIXNUM_MIN,
+                FIXNUM_MAX,
+            ] {
+                let word = fixnum(n).unwrap();
+                for (l, r) in [(word, peer), (peer, word)] {
+                    // SAFETY: STORAGE is live and aligned throughout the test.
+                    let (x, y) = unsafe { Real::arithmetic_pair(l, r) }.unwrap();
+                    for (v, raw) in [(x, l), (y, r)] {
+                        let expected = unsafe { Real::decode(raw) }.unwrap().widened(wide);
+                        assert_eq!(v.widened(wide), expected);
+                        assert_eq!(
+                            matches!(v, Real::Rational(_)),
+                            raw == word && n.abs() > limit
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn real_order_preserves_exact_boundaries() {
         use Real::{Double, Single};
         use std::cmp::Ordering::{Equal, Greater, Less};
@@ -539,6 +577,34 @@ impl Real {
             (f, Self::Rational(r)) => mixed(r, float(f)).map(Ordering::reverse),
             (a, b) => float(a).partial_cmp(&float(b)),
         }
+    }
+
+    /// Decode a pair subject to Common Lisp float contagion. The first
+    /// integer outside the exact range can already round, so keep the
+    /// existing rational converter for larger values. Comparisons must
+    /// use decode directly to preserve exact rational ordering.
+    ///
+    /// # Safety
+    /// Both arguments are live tagged Lisp values.
+    pub(crate) unsafe fn arithmetic_pair(l: usize, r: usize) -> Option<(Self, Self)> {
+        let swap = l & 1 == 0;
+        let (first, second) = if swap { (r, l) } else { (l, r) };
+        let x = unsafe { Self::decode(first) }?;
+        let y = if second & 1 == 0 {
+            let n = second as i64 >> 1;
+            match x {
+                Self::Single(_) if n.unsigned_abs() <= 1 << f32::MANTISSA_DIGITS => {
+                    Self::Single((n as f32).to_bits())
+                }
+                Self::Double(_) if n.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS => {
+                    Self::Double((n as f64).to_bits())
+                }
+                _ => unsafe { Self::decode(second) }?,
+            }
+        } else {
+            unsafe { Self::decode(second) }?
+        };
+        Some(if swap { (y, x) } else { (x, y) })
     }
 
     /// # Safety

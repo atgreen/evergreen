@@ -641,7 +641,12 @@ unsafe extern "C" fn arithmetic(
         return allocation_result(ctx, result, objects.due());
     }
     if matches!(operation, 0..=2 | 5 | 6) {
-        let (Some(x), Some(y)) = (unsafe { Real::decode(l) }, unsafe { Real::decode(r) }) else {
+        let pair = if operation == 6 {
+            unsafe { Real::decode(l).zip(Real::decode(r)) }
+        } else {
+            unsafe { Real::arithmetic_pair(l, r) }
+        };
+        let Some((x, y)) = pair else {
             ctx.pending = if operation == 6 {
                 ctx.type_error
             } else {
