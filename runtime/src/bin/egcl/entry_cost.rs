@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! Optional, workload-specific estimates for saved live entries.
+//! Online ranking and optional workload estimates for saved live entries.
 //! Only hints cross processes. Requests always come from live checkpoints.
 use super::LiveRequest;
 use std::{
@@ -165,4 +165,64 @@ fn remaining_exclusive_cost_and_worker_delay() {
     queue.observe(LiveRequest { revision: 2, ..b }, "B", 32768, now);
     assert_eq!(queue.choose(now, ms), None);
     assert!(Entries::read("EGCL-ENTRY-2\n1\t1\t50000\t5\t2\tA").is_err());
+}
+
+// Between entry checkpoints the worker may be restoring or compiling.
+// Retain only the latest observation per internal definition. Calls times
+// capped T1 text size estimates work without favoring huge cold branches.
+#[derive(Default)]
+pub(super) struct Internal(BTreeMap<u32, (LiveRequest, u64, Instant)>);
+
+impl Internal {
+    pub(super) fn observe(&mut self, request: LiveRequest, heat: u32, bytes: usize, now: Instant) {
+        let work = u64::from(heat) * bytes.min(8192) as u64;
+        self.0.insert(request.definition, (request, work, now));
+    }
+
+    pub(super) fn choose(&mut self, now: Instant) -> Option<LiveRequest> {
+        self.0
+            .retain(|_, (_, _, seen)| now.duration_since(*seen) < STALE);
+        let &(request, _, _) = self.0.values().max_by_key(|(_, work, _)| *work)?;
+        self.0.remove(&request.definition);
+        Some(request)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+#[test]
+fn internal_work_discounts_accessors_and_expires_old_observations() {
+    let now = Instant::now();
+    let lookup = LiveRequest {
+        definition: 1,
+        revision: 1,
+        operation: None,
+        epoch: 1,
+    };
+    let accessor = LiveRequest {
+        definition: 2,
+        ..lookup
+    };
+    let huge = LiveRequest {
+        definition: 3,
+        ..lookup
+    };
+    let mut jobs = Internal::default();
+    jobs.observe(accessor, 16 * INTERVAL, 256, now);
+    jobs.observe(lookup, 8 * INTERVAL, 4096, now);
+    jobs.observe(huge, 2 * INTERVAL, 100_000, now);
+    assert_eq!(jobs.choose(now), Some(lookup));
+    assert_eq!(jobs.choose(now), Some(huge));
+    assert_eq!(jobs.choose(now + STALE), None);
+
+    let revised = LiveRequest { epoch: 2, ..lookup };
+    jobs.observe(lookup, 8 * INTERVAL, 4096, now);
+    jobs.observe(revised, 2 * INTERVAL, 1024, now);
+    assert_eq!(jobs.choose(now), Some(revised));
+    assert_eq!(jobs.choose(now), None);
+    jobs.observe(accessor, 3 * INTERVAL, 512, now);
+    jobs.clear();
+    assert_eq!(jobs.choose(now), None);
 }

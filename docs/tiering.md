@@ -482,6 +482,18 @@ T1 entry and signature still match. Reject recovery exits and speculative
 dependencies. An active T1 frame finishes in T1. Only future calls use
 the new entry. This separate trigger does not use the boundary ranking.
 
+Without an explicit entry profile, internal EGCL- checkpoints rank
+other internal entries observed during worker restore or compilation.
+Keep the most recent request per definition for less than 50 ms and
+clear the queue at the input boundary. Estimate work as cumulative
+T1 calls times the smaller of T1 text length and 8192 bytes. This
+discounts tiny accessors and caps the weight of large cold branches.
+The estimate uses existing counters and body metadata. It adds no
+instructions to generated code. Remove a candidate on submission.
+Only a matching checkpoint can install its result. Application entry
+and OSR requests keep their direct path, and explicit entry profiles
+retain their own workload forecasts.
+
 Keep new maps visible to GC and diagnostics while the main body table
 is borrowed. Append them in placement order on return. Allow up to
 16 live entry installations per invocation, reserving the final eight
