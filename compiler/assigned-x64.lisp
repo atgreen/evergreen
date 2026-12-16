@@ -426,8 +426,8 @@
                                          (assigned-comparison-left test)))))))
     pairs))
 
-(defun x64-fixnum-branches (cfg schedule)
-  ;; Delay a pure interval test to the adjacent branch. The input
+(defun x64-predicate-branches (cfg schedule)
+  ;; Delay a pure interval or tag test to the adjacent branch. The input
   ;; location remains valid only across an empty move schedule. The
   ;; Boolean must be dead on both successors, including recovery uses.
   (let ((leaves (move-schedule-leaves schedule)) pairs)
@@ -435,7 +435,14 @@
       (loop for tail on (bb-instructions block)
             for prior = nil then test
             for test = (car tail) for branch = (second tail)
-            when (and (eq (instruction-op test) :fixnum-test)
+            when (and (or (eq (instruction-op test) :fixnum-test)
+                          ;; The resolver supplies a literal truth symbol.
+                          ;; An arbitrary success value could itself be NIL.
+                          (and (eq (instruction-op test) :tag-test)
+                               (eq (fourth (instruction-args test)) :function)
+                               prior (eq (instruction-op prior) :symbol)
+                               (= (first (instruction-args prior))
+                                  (third (instruction-args test)))))
                       branch (eq (instruction-op branch) :branch-nil)) do
         (let* ((args (instruction-args test)) (result (first args))
                (from (instruction-id test)) (to (instruction-id branch))
@@ -447,8 +454,7 @@
                      (null (gethash to (move-schedule-before schedule))))
             (unless pairs (setf pairs (make-hash-table)))
             (setf (gethash from pairs) :omit
-                  (gethash to pairs) (list (first (assigned-leaf-inputs leaf))
-                                           (fourth args) (fifth args)))
+                  (gethash to pairs) (cons (first (assigned-leaf-inputs leaf)) (cdddr args)))
             (when (and (= (second args) (third args)) (assigned-leaf-interval-proven leaf))
               (setf (gethash to pairs) :omit))
             ;; The truth symbol is now unused. Only drop its load if it
@@ -1347,8 +1353,8 @@
                           (x64-vector-access-proofs machine schedule)))
          (zero-branches (unless (or force-exit (cfg-origins cfg))
                           (x64-zero-branches machine schedule)))
-         (fixnum-branches (unless (or force-exit (cfg-origins cfg))
-                            (x64-fixnum-branches cfg schedule)))
+         (predicate-branches (unless (or force-exit (cfg-origins cfg))
+                               (x64-predicate-branches cfg schedule)))
          (numeric-stubs nil) (guard-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
@@ -1454,8 +1460,11 @@
                         (funcall store (first detail) 2)
                         t))))
                  (:leaf
-                  (let ((source (and fixnum-branches (gethash id fixnum-branches))))
+                  (let ((source (and predicate-branches (gethash id predicate-branches))))
                     (cond ((eq source :omit) nil)
+                          ((eq (second source) :function)
+                           (encode-assigned-move c homes load store '(:reg 0) (first source))
+                           (egcl.abi::check-rax-tag c egcl.abi::+callable-tag+ (second (second detail))))
                           (source
                            (encode-interval-branch c homes load store source (second (second detail))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))

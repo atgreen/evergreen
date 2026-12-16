@@ -2648,3 +2648,29 @@ The sixteen-class timing change is small relative to placement noise.
 Separate seven-pair CPU 5 runs (11M EGCL, 65M SBCL iterations) gave
 21.24, 29.99 and 44.42 ns vs 8.57, 7.59 and 8.24 in SBCL 2.6.10
 (speed 3, safety 1, debug 0) at two, four and sixteen classes.
+
+### Branch directly on a callable tag (eg2-7t4k)
+
+The FUNCALL loop passes either #'bench-add or 'bench-add to the same
+function. In the former case T2 can skip symbol resolution by branching
+on the callable tag. The installed BENCH-METHOD shrank from 644 bytes
+(133 instructions) to 612 (126). The conditional branch now consumes
+the tag comparison flags directly. Symbol resolution and the guard at
+the actual indirect call remain.
+
+Linux x86-64, profiled bundles, automatic T2. Run dispatch.py with
+--funcall function --iterations 160000000 or --funcall symbol
+--iterations 6000000, --warm-batches 24 --pairs 1. Alternate order
+over 12 fresh launches. Times are median process CPU ns per iteration.
+Ratios use the median of paired times and a 10,000-draw bootstrap.
+
+| Designator | CPU | Baseline | Before | After | Faster pairs | Ratio and 95% interval |
+|---|---:|---|---:|---:|---:|---:|
+| Function | 4 | 94574dd55 | 1.612 | 1.524 | 12/12 | 0.944 [0.938, 0.955] |
+| Symbol | 4 | 94574dd55 | 43.71 | 44.48 | 5/12 | 1.013 [0.966, 1.050] |
+| Function | 3 | SBCL | 2.103 | 1.525 | 11/12 | 0.724 [0.722, 0.730] |
+
+SBCL 2.6.10 used speed 3, safety 1, debug 0 and --sbcl-iterations
+175000000. Seven pairs within one process pair per designator on CPU 5
+gave 1.53 vs 2.10 ns (EGCL vs SBCL) for functions and 43.74 vs 2.31 ns
+for symbols. The latter still pays the resolver cost (eg2-mk71).

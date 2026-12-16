@@ -91,7 +91,7 @@
                                    (4 :return ,result)
                                    (5 :label miss) (6 :return 0))))
                 (machine (build-assigned-machine core 938 1 :target :x64)))
-           (x64-fixnum-branches (machine-function-cfg machine)
+           (x64-predicate-branches (machine-function-cfg machine)
                                  (schedule-assignment machine)))))
   ;; A bounded interval still needs a range comparison. Returning the
   ;; predicate or its truth input keeps the corresponding value live.
@@ -104,6 +104,21 @@
     (assert (gethash 3 both))
     (assert (not (and keep-truth (gethash 1 keep-truth))))))
 
+(flet ((callable-branches (truth result)
+         (let* ((core (test-core 1 3
+                                 `((1 ,@truth) (2 :tag-test 2 0 1 :function)
+                                   (3 :branch-nil 2 miss) (4 :return 0)
+                                   (5 :label miss) (6 :return ,result))))
+                (machine (build-assigned-machine core 938 1 :target :x64)))
+           (x64-predicate-branches (machine-function-cfg machine)
+                                   (schedule-assignment machine)))))
+  (let ((pairs (callable-branches '(:symbol 1 0) 0)))
+    (assert (eq (gethash 1 pairs) :omit))
+    (assert (eq (gethash 2 pairs) :omit))
+    (assert (eq (second (gethash 3 pairs)) :function)))
+  (assert (null (callable-branches '(:symbol 1 0) 2)))
+  (assert (null (callable-branches '(:nil 1) 0))))
+
 (flet ((repeat-test (high)
          (let* ((core (test-core 1 3
                                  `((1 :symbol 1 0) (2 :fixnum-test 2 0 1 0 100)
@@ -112,7 +127,7 @@
                                    (6 :branch-nil 2 miss) (7 :return 0)
                                    (8 :label miss) (9 :return 0))))
                 (machine (build-assigned-machine core 939 1 :target :x64)))
-           (gethash 6 (x64-fixnum-branches (machine-function-cfg machine) (schedule-assignment machine))))))
+           (gethash 6 (x64-predicate-branches (machine-function-cfg machine) (schedule-assignment machine))))))
   (assert (eq :omit (repeat-test 100)))
   (assert (consp (repeat-test 99))))
 
