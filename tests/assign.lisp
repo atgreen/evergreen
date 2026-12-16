@@ -239,7 +239,19 @@
                 (machine (build-assigned-machine core 939 1 :target :x64)))
            (gethash 6 (x64-predicate-branches (machine-function-cfg machine) (schedule-assignment machine))))))
   (assert (eq :omit (repeat-test 100)))
-  (assert (consp (repeat-test 99))))
+  (assert (equal (cdr (repeat-test 99)) '(0 99 :tag))))
+
+;; A normal entry established the type but cannot establish the tighter
+;; bound. OSR can enter with neither fact, so it must test both.
+(let* ((core (test-core 2 5 '((1 :symbol 2 0) (2 :fixnum-test 3 0 2 0 100)
+                              (3 :branch-nil 3 miss) (4 :label head) (5 :poll)
+                              (6 :symbol 2 0) (7 :fixnum-test 3 0 2 0 99)
+                              (8 :branch-nil 3 miss) (9 :branch-nil 1 head)
+                              (10 :return 0) (11 :label miss) (12 :return 1))))
+       (normal (build-assigned-machine core 939 1 :target :x64))
+       (osr (build-osr-machine core 939 1 :x64 (register-bank :x64))))
+  (assert (eq :tag (machine-op-interval-proof (live-site normal 7))))
+  (assert (null (machine-op-interval-proof (live-site osr 7)))))
 
 (flet ((result-test (input high)
          (let* ((core (test-core 2 7

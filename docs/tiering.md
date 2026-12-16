@@ -1402,6 +1402,15 @@ can disagree. When compiling with OSR imports, it follows only copies
 and tests in the branch's own block. Imported homes may hold unrelated
 values even when the ordinary entry would have made them equal.
 
+The selector distinguishes a proven fixnum tag from a proven interval.
+In a typed local loop, adding a counter in 0 through 100 to an
+accumulator in 0 through 5050 yields a fixnum in 0 through 5150.
+On the next iteration the accumulator declaration still requires
+the narrower limit. A fused x86-64 zero-based small interval test
+can skip the tag branch and compare the tagged value directly with
+10100. The unsigned comparison also rejects negative fixnums. Only
+a proof of the entire interval permits removing the range check.
+
 For ASH-RIGHT with a proven fixnum dividend and a count interval
 within 0 through 62, shift each endpoint by the count that makes
 its bound conservative. For example, shifting -101 through -5 right
