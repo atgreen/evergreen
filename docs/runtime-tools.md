@@ -196,16 +196,23 @@ dispatcher calls the method with an empty next-method continuation.
 After 32 observations of the first receiver class, a successful match
 can cache the primary function. This requires a standard instance,
 a class specializer (including T) and an unrestricted second argument
-if present. The second observed class can share that function after
-its own successful check at 32 observations. If the first class never
-qualifies, the dispatcher keeps using normal selection.
+if present. The second observed class can cache its own function
+after a successful check at 32 observations. If the first class
+never qualifies, the dispatcher keeps using normal selection.
+
+For example, two sibling classes can each define a different primary.
+The dispatcher checks that exactly one method applies to this receiver
+and that every competing method is also a primary whose applicability
+depends only on the receiver class. An EQL specializer anywhere in
+the method list rules this out, even if it missed on the training call.
 
 Each hit checks method-list identity and the exact class object, updates
 both counts and forwards all return values. A miss uses ordinary dispatch
 with the original arguments. Changing the method list clears both keys
 on the next observation. This relies on the current class installer
 preserving precedence for a given class identity. Extra arguments,
-auxiliary methods and multiple candidates use general method combination.
+auxiliary methods and multiple applicable primaries use general method
+combination.
 
 Generated DEFCLASS readers carry their slot name through a dedicated
 FASL action. Each validated class can cache its own instance field

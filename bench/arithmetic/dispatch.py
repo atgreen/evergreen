@@ -17,7 +17,8 @@ import time
 from local import process_clock
 
 
-def prepare(stack, binary, expected, iterations, alternate, designator, vector=False, declared=False):
+def prepare(stack, binary, expected, iterations, alternate, designator, vector=False, declared=False, siblings=False):
+    alternate = alternate or siblings
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
     command = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
@@ -77,15 +78,23 @@ def prepare(stack, binary, expected, iterations, alternate, designator, vector=F
         text = Path(__file__).resolve().parents[1].joinpath("thesis.lisp").read_text()
         block = text[text.index("(defclass bench-adder"):text.index("(defun bench-closure")]
         if alternate:
-            block = block[:block.index("(defun bench-method")] + (
-                "(defclass bench-child (bench-adder) ())\n"
+            block = block[:block.index("(defun bench-method")]
+            if siblings:
+                # Share the reader, but require a different primary for each class.
+                block = block.replace("(defclass bench-adder", "(defclass bench-base").replace(
+                    "(defgeneric", "(defclass bench-adder (bench-base) ())\n(defgeneric")
+                block += ("(defclass bench-child (bench-base) ())\n"
+                          "(defmethod bench-add ((op bench-child) x) (+ x 1 (bench-delta op)))\n")
+            else:
+                block += "(defclass bench-child (bench-adder) ())\n"
+            block += (
                 "(defun bench-method (n op other) (let ((x 0)) "
                 "(dotimes (i n x) (setf x (bench-add (if (evenp i) op other) x)))))")
         for form in block.strip().replace("\n  ", " ").splitlines():
             call(form)
         call("(defparameter *op* (make-instance 'bench-adder :delta 3))")
         if alternate:
-            call("(defparameter *other* (make-instance 'bench-child :delta 4))")
+            call(f"(defparameter *other* (make-instance 'bench-child :delta {3 if siblings else 4}))")
     start = time.monotonic()
     while True:
         sample(5000)
@@ -108,6 +117,7 @@ def main():
     parser.add_argument("baseline")
     parser.add_argument("candidate")
     parser.add_argument("--iterations", type=int, default=2700000)
+    parser.add_argument("--baseline-iterations", type=int, help="iterations for a slower EGCL baseline")
     parser.add_argument("--sbcl-iterations", type=int, default=80000000)
     promotion = parser.add_mutually_exclusive_group()
     promotion.add_argument("--baseline-t1-generics", action="store_true")
@@ -116,6 +126,7 @@ def main():
     mode.add_argument("--funcall", choices=["function", "symbol"])
     parser.add_argument("--declared", action="store_true", help="declare vector and integer ranges")
     mode.add_argument("--vector", action="store_true", help="four constant-index reads per named call")
+    mode.add_argument("--siblings", action="store_true", help="alternate disjoint primary methods")
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
@@ -138,8 +149,10 @@ def main():
             elif args.t1:
                 tiers = "(1 1 1)"
             n = args.sbcl_iterations if binary == "sbcl" else args.iterations
+            if i == 0 and binary != "sbcl" and args.baseline_iterations:
+                n = args.baseline_iterations
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
-                                    args.vector, args.declared)
+                                    args.vector, args.declared, args.siblings)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

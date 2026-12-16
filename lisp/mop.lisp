@@ -480,6 +480,9 @@
 
 ;; Keep four receiver classes per method set. Store class identities in
 ;; traced slots. A replacement method list starts a fresh profile.
+;; 0 holds the method list, 1 and 2 the total and distinct counts,
+;; 3..6 class keys, 7..10 hit counts, 11..12 validated primary functions
+;; and 13..14 optional slot offsets for those two functions.
 (defun %receiver-profile (name)
   (let ((table (%read-cell '*receiver-profiles* nil)))
     (when table (gethash name table))))
@@ -528,10 +531,20 @@
         (push (list (class-name (aref p (+ 3 i))) (aref p (+ 7 i))) rows)))
     (nreverse rows)))
 
+(defun %receiver-only-methods (methods)
+  ;; A competing EQL or second-argument specializer can become
+  ;; applicable without changing the receiver class.
+  (dolist (row methods t)
+    (let ((specs (third row)))
+      (unless (and (eq (car row) :primary) (symbolp (first specs))
+                   (or (null (cdr specs)) (eq (second specs) t)))
+        (return nil)))))
+
 (defun %dispatch (name state args profile)
-  (let ((methods (car state)) (descriptor (cdr state)))
-    (when (and args name)
-      (%observe-receiver (or profile (%ensure-receiver-profile name)) methods (car args)))
+  (let* ((methods (car state)) (descriptor (cdr state))
+         (index (when (and args name)
+                  (%observe-receiver (or profile (%ensure-receiver-profile name))
+                                     methods (car args)))))
     ;; A single primary invoked with exactly its required arguments
     ;; needs neither keyword processing nor a next-method chain. Read
     ;; the current row on every invocation, including after replacement.
@@ -548,7 +561,13 @@
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
       (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
-          (apply (second (car sorted)) nil args)
+          (progn
+            (when (and profile index (< index 2) (cdr methods)
+                       (<= (length args) 2)
+                       (= (length args) (length (third (car sorted))))
+                       (%receiver-only-methods methods))
+              (%cache-primary profile sorted (car args) index))
+            (apply (second (car sorted)) nil args))
           (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))))
 
 (defun %receiver-class (object)
@@ -567,7 +586,7 @@
           (setf (aref profile (+ 13 index)) (%slot-offset (%instance-fields receiver) reader))))
       (case index
         (0 (setf (aref profile 11) (second (car methods))))
-        (1 (setf (aref profile 12) class))))))
+        (1 (setf (aref profile 12) (second (car methods))))))))
 
 (defun %dispatch-one (name state a profile)
   (let ((methods (car state)))

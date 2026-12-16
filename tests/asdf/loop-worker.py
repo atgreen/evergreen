@@ -628,7 +628,7 @@ def check_reader_loads(call):
 def check_primary_cache(call):
     # Inspect the live profile so a dispatcher that always misses fails too.
     def cached(name, secondary=False):
-        check = "(svref v 12)" if secondary else "(functionp (svref v 11))"
+        check = f"(functionp (svref v {12 if secondary else 11}))"
         return call(f"(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'{name})) 3) "
                     "when (and (simple-vector-p v) (= (length v) 15)) "
                     f"return (if {check} :hot :cold))")
@@ -677,6 +677,44 @@ def check_primary_cache(call):
     assert call("(dotimes (i 40) (cache-one *obj*))") == "NIL"
     assert cached("cache-one") == ":HOT"
     assert call("(handler-case (cache-one nil) (error () :miss))") == ":MISS"
+
+    # Distinct effective methods for sibling classes. Keep an old reference
+    # across replacement and make sure both results follow the live plan.
+    call("(defclass cache-peer () ())")
+    call("(defparameter *peer* (make-instance 'cache-peer))")
+    call("(defmethod split-add ((x cache-base) y) (values (+ y 1) :base))")
+    call("(defmethod split-add ((x cache-peer) y) (values (+ y 2) :peer))")
+    call("(defparameter *split* #'split-add)")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'split-add)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (split-add *obj* i) (split-add *peer* i))") == "NIL"
+        time.sleep(.01)
+    assert cached("split-add") == cached("split-add", secondary=True) == ":HOT"
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(multiple-value-list (split-add *obj* 10))") == "(11 :BASE)"
+    assert call("(multiple-value-list (split-add *peer* 10))") == "(12 :PEER)"
+    call("(defmethod split-add ((x cache-peer) y) (values (+ y 3) :new))")
+    assert call("(multiple-value-list (funcall *split* *peer* 10))") == "(13 :NEW)"
+    assert cached("split-add") == cached("split-add", secondary=True) == ":COLD"
+
+    call("(defparameter *seen-peer* 0)")
+    call("(defmethod split-add :before ((x cache-peer) y) (incf *seen-peer*))")
+    assert call("(dotimes (i 40) (split-add *peer* i))") == "NIL"
+    assert call("*seen-peer*") == "40"
+    assert cached("split-add") == ":COLD"
+    call("(defparameter *same-base* (make-instance 'cache-base))")
+
+    # Even an inapplicable competitor can prevent receiver-only dispatch.
+    for name, spec, arg in [
+        ("peer-eql", "(x (eql *same-base*)) y", "*same-base* 2"),
+        ("peer-key", "(x cache-base) (y cache-peer)", "*obj* *peer*"),
+    ]:
+        call(f"(defmethod {name} ((x cache-base) y) :base)")
+        call(f"(defmethod {name} ({spec}) :special)")
+        assert call(f"(dotimes (i 40) ({name} *obj* 2))") == "NIL"
+        assert cached(name) == ":COLD"
+        assert call(f"({name} {arg})") == ":SPECIAL"
 
     # Matching one argument by class cannot prove either EQL constraint.
     for name, args, good, bad in [

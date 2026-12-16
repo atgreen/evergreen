@@ -71,7 +71,8 @@
                          (let ((,class (when (,*instance-field* nil ,receiver)
                                          (,*instance-field* 0 ,receiver))))
                            (cond ((eq ,class (svref ,p 3)) (incf (svref ,p 7)) 0)
-                                 ((and ,class (eq ,class (svref ,p 12)))
+                                 ((and ,class (eq ,class (svref ,p 4))
+                                       (setf ,fn (svref ,p 12)))
                                   (incf (svref ,p 8)) 1))))))
          (if ,key
              (progn
