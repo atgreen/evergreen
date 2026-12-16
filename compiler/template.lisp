@@ -544,7 +544,7 @@
           (cons (first take) (first bind)))))))
 
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
-                          &optional environment empty-rest)
+                          &optional environment empty-rest exact-rest)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -558,8 +558,25 @@
     (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
     (funcall store maximum 0)
     (octets c #x31 #xc0)
-    (loop for i from minimum below maximum do (funcall store i 0))
     (clear-local-homes c (+ maximum (if environment 2 1)) homes store t)
+    (when exact-rest
+      ;; The equality guard proves every argument register is supplied.
+      ;; A miss still has the original registers and zero in RAX.
+      (let ((normal (fresh-label)) loaded)
+        (compare-count maximum #x85 normal)
+        (dotimes (i maximum) (funcall store i (aref registers i)))
+        (dolist (write (cdr exact-rest))
+          (unless (equal (cdr write) loaded)
+            (setf loaded (cdr write))
+            (ecase (first loaded)
+              (:nil (octets c #x49 #x8b #x47 +exec-nil+))
+              (:symbol (octets c #x48 #x8b #x05) (reference c 2 (second loaded)))
+              (:constant (octets c #x48 #xb8) (little-tagged-difference c (second loaded)))))
+          (funcall store (car write) 0))
+        (octets c #xe9)
+        (reference c 0 (car exact-rest))
+        (mark-label c normal)))
+    (loop for i from minimum below maximum do (funcall store i 0))
     (let ((done (fresh-label)))
       (dotimes (i maximum)
         ;; An omitted register may contain arbitrary bits. No unprovided
@@ -1683,6 +1700,7 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
+        (exact-rest nil)
         (drain (and rest-p minimum (<= arity 128) (rest-drain-sites operations)))
         (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-call (fresh-label))
         (unbound-call (fresh-label)) (symbol-calls nil)
@@ -1797,9 +1815,13 @@
               (assert (= end (pc c))))))
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
+        (when (and drain shuffle (not *profile-t1*) (not environment) (<= arity 7))
+          (let ((stores (funcall shuffle :exact-rest nil c #'load-home #'store-home
+                                 (list operations (1- arity) drain))))
+            (when stores (setf exact-rest (cons (fresh-label) stores)))))
         (if minimum
             (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment
-                               (when drain (fresh-label)))
+                               (when drain (fresh-label)) exact-rest)
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
@@ -2249,7 +2271,8 @@
                     (let ((done (fresh-label)))
                       (empty-rest-branch #x86 done)
                       (emit-bind-values c operands #'store-home)
-                      (mark-label c done)))
+                      (mark-label c done)
+                      (when exact-rest (mark-label c (car exact-rest)))))
                    (t (emit-bind-values c operands #'store-home))))
             (:take-primary
              (destructuring-bind (dst) operands

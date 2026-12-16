@@ -2153,3 +2153,38 @@ effects of packing, including code placement and stack displacements.
 | Alternating classes | 30.59 | 19.99 | 0.7059 [0.6088, 0.8179] |
 | One class vs SBCL 2.6.10 | 6.45 | 18.99 | 3.3101 [2.7617, 3.7597] |
 | One class vs SBCL repeat | 5.29 | 17.68 | 3.3354 [3.3175, 3.3442] |
+
+### Exact register argument counts with an empty rest list (eg2-35jq)
+
+Compare 55051034c with the exact-count path on Linux x86-64, pinned
+to CPU 3. Use `dispatch.py BASELINE CANDIDATE --iterations 26000000`
+and add `--alternate` for two receiver classes. All three Lisp functions
+promoted automatically. The T1 control uses two profiled EGCL builds
+with `--t1 --iterations 10000000` and checks all three tiers. Each row
+has 15 randomized pairs. The first two runs overlapped validation and
+their intervals include 1. The repeats ran after validation finished.
+
+| Receiver | Baseline ns | Candidate ns | Paired CPU ratio and 95% interval |
+|---|---:|---:|---:|
+| One class | 17.80 | 17.62 | 0.9554 [0.8678, 1.1989] |
+| One class repeat | 17.58 | 16.86 | 0.9605 [0.9474, 0.9739] |
+| Alternating classes | 18.31 | 17.50 | 0.9548 [0.9482, 1.0418] |
+| Alternating repeat | 18.18 | 17.42 | 0.9581 [0.9556, 0.9610] |
+| One class T1 | 27.03 | 26.86 | 0.9946 [0.9914, 0.9962] |
+| One class vs SBCL 2.6.10 | 5.29 | 17.14 | 3.2430 [3.2294, 3.2659] |
+| One class, both shifted 16 bytes | 17.63 | 17.01 | 0.9683 [0.9644, 0.9729] |
+
+For the placement control, two scratch builds passed offset 16 to
+`install_body` in `runtime/src/code/helpers.rs` when the baseline was
+present. JIT dumps verified that all three T2 entries moved from page
+offset 0 to 16. Changing only application publication left all three
+at offset 0 and gave a paired ratio of 0.9586 [0.9552, 0.9670].
+
+The old two-argument path walked both optional tests and the empty
+packet loop. After the range checks and dense frame initialization,
+BENCH-ADD now checks RCX against 2, stores both arguments, NIL and
+two supplied flags, then jumps directly to the allocator's reloads.
+Other counts use ordinary argument setup. The compiler requires live
+values in canonical homes at the join. A separate 20M-iteration
+cpu-clock profile collected 453 samples, 45.9% in BENCH-DELTA, which
+still repeats vector checks on the receiver profile.

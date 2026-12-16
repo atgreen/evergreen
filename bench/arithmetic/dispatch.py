@@ -23,7 +23,8 @@ def prepare(stack, binary, expected, iterations, alternate, designator):
     command = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
                 "--eval", "(declaim (optimize (speed 3) (safety 1) (debug 0)))", "--script", "/dev/stdin"]
                if sbcl else [str(Path(binary).resolve())])
-    env = None if sbcl else dict(HOME=work, PATH="/nonexistent", EGCL_AUTO_T2="background")
+    promotion = "0" if expected == "(1 1 1)" else "background"
+    env = None if sbcl else dict(HOME=work, PATH="/nonexistent", EGCL_AUTO_T2=promotion)
     proc = stack.enter_context(subprocess.Popen(
         command, cwd=work, env=env, text=True, stdin=-1, stdout=-1,
         stderr=None if sbcl else stack.enter_context(tempfile.TemporaryFile())))
@@ -98,12 +99,16 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("--iterations", type=int, default=2700000)
     parser.add_argument("--sbcl-iterations", type=int, default=80000000)
-    parser.add_argument("--baseline-t1-generics", action="store_true")
+    promotion = parser.add_mutually_exclusive_group()
+    promotion.add_argument("--baseline-t1-generics", action="store_true")
+    promotion.add_argument("--t1", action="store_true", help="keep both EGCL CLOS workloads in T1")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--funcall", choices=["function", "symbol"])
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
+    if args.t1 and (args.funcall or "sbcl" in (args.baseline, args.candidate)):
+        parser.error("--t1 requires two EGCL CLOS workloads")
     if args.funcall and args.baseline_t1_generics:
         parser.error("--baseline-t1-generics requires CLOS")
     rng = random.Random(771)
@@ -114,6 +119,8 @@ def main():
         runs = []
         for i, binary in enumerate((args.baseline, args.candidate)):
             tiers = "(2 1 1)" if i == 0 and args.baseline_t1_generics else "(2 2 2)"
+            if args.t1:
+                tiers = "(1 1 1)"
             if args.funcall:
                 tiers = "(2 2)"
             n = args.sbcl_iterations if binary == "sbcl" else args.iterations

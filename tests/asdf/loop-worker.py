@@ -311,6 +311,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_backoff(call)
             check_linkage(call)
             check_generic_entry(call)
+            check_optional_rest(call)
             check_primary_cache(call)
             check_reader_loads(call)
             check_designators(call)
@@ -350,6 +351,18 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert branches and site - branches[-1][0] < 64, (tier, offset)
             destination = branches[-1][1]
             assert (destination > site if jump == "jbe" else site - 7 <= destination <= site), (tier, offset)
+    # Exact arity branches past the optional defaults and entire packet loop.
+    for entry_name in ("FLEXIBLE", "OPTIONAL-REST"):
+        [body] = installed(dump, "COMMON-LISP-USER::" + entry_name)
+        rows = decode(body, work)
+        restore = next(pc for pc, op in rows if op.startswith("call") and "0x90(%r15)" in op)
+        guard = next(i for i, (_, op) in enumerate(rows)
+                     if op.startswith("cmp ") and ",%rcx" in op
+                     and rows[i + 1][1].startswith("jne "))
+        slow = int(rows[guard + 1][1].split()[-1], 16)
+        fast = [op for pc, op in rows[guard + 2:] if pc < slow]
+        assert all(op.startswith(("mov", "xor", "lea")) for op in fast[:-1]), fast
+        assert fast[-1].startswith("jmp ") and int(fast[-1].split()[-1], 16) > restore, fast
     # Both promoted callers must load the same RW slot, even though
     # their machine code and retained pools are independent.
     def slot(caller, tier="T2"):
@@ -464,6 +477,23 @@ def check_designators(call):
         for target, expected in [("*old-results*", "(5 :SAVED)"), ("'many-results", "(6 :NEW)"),
                                  ("'1+", "(5)"), ("*adder*", "(9)")]:
             assert call(f"(multiple-value-list ({name} {target} 4))") == expected, (name, target)
+
+
+def check_optional_rest(call):
+    call("(defun optional-rest (x &optional (a 17 ap) (b 23 bp) &rest more) "
+         "(list x a ap b bp more))")
+    deadline = time.monotonic() + 30
+    for tier in ("1", "2"):
+        while call("(egcl-ext:function-tier 'optional-rest)") != tier:
+            assert time.monotonic() < deadline
+            assert call("(dotimes (i 5000) (optional-rest i nil 0))") == "NIL"
+            time.sleep(.02)
+        assert call("(optional-rest 1)") == "(1 17 NIL 23 NIL NIL)"
+        assert call("(optional-rest 1 nil)") == "(1 NIL T 23 NIL NIL)"
+        assert call("(optional-rest 1 nil nil)") == "(1 NIL T NIL T NIL)"
+        assert call("(optional-rest 1 2 3 4 5 6 7 8)") == "(1 2 T 3 T (4 5 6 7 8))"
+        assert call("(multiple-value-list (multiple-value-prog1 (values 1 2 3 4) "
+                    "(optional-rest 1 2 3)))") == "(1 2 3 4)"
 
 
 def check_generic_entry(call):
