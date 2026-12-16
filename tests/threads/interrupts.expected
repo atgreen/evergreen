@@ -1,12 +1,18 @@
 basic ((42 (1 2) "zzz") 1)
 gc (42 (1 2) "zzz")
-throw ((42 (1 2) "zzz") :RESUMED)
+throw (:ESCAPED :RESUMED)
+throw-values (1 2 3)
+return-from :LEFT
+go 3
+outer-cleanup (:ESCAPED 1)
 cleanup 1
 special (:INNER :OUTER)
-error :RESUMED
+error :CAUGHT-OUTSIDE
 handled-inside :RESUMED
 cross-thread (:INTERRUPTED :GLOBAL)
 in-order (0 1 2)
 parked (T (7 8 9))
 finished :REFUSED
+cancel :CANCELLED
+cancel-parked :CANCELLED
 sleep (NIL :DONE)

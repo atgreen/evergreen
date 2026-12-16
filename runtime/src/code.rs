@@ -880,10 +880,13 @@ struct PollContext<'a> {
 
 /// Run the queued callable on this thread, nested below the poll at
 /// (FP, PC), then resume. The suspended segment stays walkable through a
-/// boundary record; transfers cannot select its dynamic records. Nested
-/// polls may collect: the suspended frames' homes are updated in place.
+/// boundary record. Nested polls may collect: the suspended frames' homes
+/// are updated in place. Returns true when a THROW, RETURN-FROM or GO
+/// left the callable for the suspended frames: the poll then returns
+/// nonzero with the transfer pending, and the interrupted frame continues
+/// it, as if it had begun there.
 #[inline(never)]
-unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: usize) {
+unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: usize) -> bool {
     let boundary = crate::walk::Boundary {
         prev: exec.boundary,
         fp,
@@ -891,7 +894,7 @@ unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: us
         host_fp: exec.host_fp,
     };
     let saved = (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault);
-    let floor = unsafe { &mut *exec.chain.cast::<control::Chain>() }.enter_nested();
+    let floor = unsafe { &mut *exec.chain.cast::<control::Chain>() }.enter_nested(true);
     let depth = unsafe { &*exec.packets.cast::<Packets>() }.depth();
     exec.boundary = &raw const boundary;
     let mut prefix = [0usize; 4];
@@ -905,14 +908,17 @@ unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: us
     exec.host_fp = boundary.host_fp;
     (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault) = saved;
     // A transfer that escaped the nested Lisp has already unwound its own
-    // records; the floor kept it from selecting the suspended ones.
-    unsafe { &mut *exec.chain.cast::<control::Chain>() }.leave_nested(floor);
-    unsafe { &mut *exec.packets.cast::<Packets>() }.unwind_to(depth, false);
-    // An interrupt returns no value. A transfer that escaped it stops
-    // at the boundary; the interrupted code resumes either way.
-    if status != 0 {
+    // records. Values delivered to a CATCH or BLOCK stay on top.
+    let escaping = status != 0 && control::transferring(exec.pending);
+    unsafe { &mut *exec.chain.cast::<control::Chain>() }.leave_nested(floor, escaping);
+    let delivering = escaping && exec.pending == control::DELIVER;
+    unsafe { &mut *exec.packets.cast::<Packets>() }.unwind_to(depth, delivering);
+    if status != 0 && !escaping {
+        // Anything else that ended the callable stops at the boundary;
+        // the interrupted code resumes.
         exec.pending = 0;
     }
+    escaping
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
@@ -923,14 +929,21 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if exec.boundary.is_null() {
         if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             .and_then(|c| c.handshake.take())
+            && unsafe { run_handshake(exec, fp, pc, callable) }
         {
-            unsafe { run_handshake(exec, fp, pc, callable) };
+            return 1;
         }
         // Interrupts from other threads, one at a time, oldest first.
         if unsafe { std::ptr::read_volatile(&raw const exec.interrupted) } {
             exec.interrupted = false;
             while let Some(callable) = team::next_interrupt(exec) {
-                unsafe { run_handshake(exec, fp, pc, callable) };
+                if unsafe { run_handshake(exec, fp, pc, callable) } {
+                    // Leave the rest for a poll after the transfer.
+                    exec.interrupted = true;
+                    exec.poll = Some(poll);
+                    exec.poll_requested = true;
+                    return 1;
+                }
             }
         }
     }
