@@ -379,8 +379,9 @@ check '"n=3"' '(lambda (x) (format nil "n=~D" x))' 3
 check '"42"' '(lambda (x) (format nil (if x "~D" "~A") x))' 42
 # Exhaust the nursery from a helper. Read a quoted form after moving
 # collection, then call a second helper with its own relocation table.
+# COPY-LIST keeps B a helper: a lone quoted body needs none (#1113).
 check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil)))) '(+ x 1))
-                                   (b () '(+ x 2))) (values (a) (b))))" 3
+                                   (b () (copy-list '(+ x 2)))) (values (a) (b))))" 3
 grep -Eq 'helpers=2 helper-collections=[1-9]' trace || { cat trace >&2; exit 1; }
 check $'-4611686018427387904\n4611686018427387903' \
     '(lambda () (values -4611686018427387904 4611686018427387903))'
