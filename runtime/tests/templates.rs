@@ -2157,6 +2157,41 @@ fn check_register_result(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
+    // The only call from the large reader is a terminal failure.
+    // Collect in its callee and check that the original arguments survive.
+    {
+        let mut w = Window::reserve(1).unwrap();
+        let handler = w.install(verify(&files["ROOT-HANDLER"]).unwrap()).unwrap();
+        w.bind(0, handler).unwrap();
+        let obj = &files["ROOT-LARGE-READ"];
+        let reader = w.install(verify(obj).unwrap()).unwrap();
+        let meta = w.metadata(reader).unwrap();
+        assert!(meta.frame.tagged_end > 64 * 8);
+        assert_eq!(meta.return_masks, [0]);
+        let mut bad = obj.clone();
+        let fixups = u32::from_le_bytes(obj[48..52].try_into().unwrap()) as usize;
+        bad[60 + 12 * fixups + 4] = 1;
+        assert!(verify(&bad).is_err());
+        let vector = w.conses.vector(2, 42).unwrap();
+        assert_eq!(unsafe { w.invoke(reader, &[vector, 0]) }.unwrap()[1], 42);
+        let pair = w.conses.cons(84, w.conses.nil()).unwrap();
+        let result = unsafe { w.invoke_values(reader, &[pair, 0], Some(&mut [])) }.unwrap();
+        assert_eq!(w.conses.fields(result[0]), Some((84, w.conses.nil())));
+        let mixed = w
+            .install(verify(&files["ROOT-MIXED-READ"]).unwrap())
+            .unwrap();
+        assert_eq!(w.metadata(mixed).unwrap().return_masks, [2, 0]);
+        for id in [reader, mixed] {
+            let vector = w.conses.vector(2, 86).unwrap();
+            let result = unsafe { w.invoke_values(id, &[vector, 4], Some(&mut [])) }.unwrap();
+            assert_eq!(result[1], 4);
+            assert_eq!(unsafe { w.invoke(reader, &[result[0], 0]) }.unwrap()[1], 86);
+        }
+        let caller = w
+            .install(verify(&files["ROOT-LARGE-CALL"]).unwrap())
+            .unwrap();
+        assert!(w.metadata(caller).unwrap().return_masks.is_empty());
+    }
     let obj = &files["ROOT-CALLER"];
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
     assert_eq!(word(52), 0x8000_0002);

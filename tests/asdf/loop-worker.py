@@ -332,7 +332,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         assert body
         if helper == "%LOOKUP-CLASS-ENTRY":
             # The first key dominates all remaining key and payload reads.
-            assert sum(op.startswith("jae ") for _, op in decode(body, work)) == 1
+            ops = [op for _, op in decode(body, work)]
+            assert sum(op.startswith("jae ") for op in ops) == 1
+            # No local root survives the terminal SVREF error handler.
+            assert not any(op.startswith("movups") for op in ops)
     [baseline] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM", "T1")
     assert sum("$0xfffffffffffffe01," in op for _, op in decode(baseline, work)) == 4
     [body] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM")

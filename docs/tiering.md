@@ -1730,9 +1730,10 @@ retains the first result in slot 4.
 
 Require that only arguments are live at entry and every emitted call
 has an SSA block. Restrict operations to arithmetic, simple data moves,
-branches, calls and returns. Keep dense frames for other operations,
-polls, inline frames, OSR, entry guards, forced exits, return barriers
-and profiling instrumentation. A guard miss first repairs any destructive
+symbol and NIL loads, SVREF, branches, calls and returns. Keep dense
+frames for other operations, polls, inline frames, OSR, entry guards,
+forced exits, return barriers and profiling instrumentation. A guard
+miss first repairs any destructive
 arithmetic and restores live recipe sources. Only then may it zero all
 remaining T1 homes before switching to a dense scan. Spills outside the
 resumed frame disappear when the frame is resized. At this point the
@@ -1744,9 +1745,13 @@ can cross a live home or the end of the resumed frame.
 The same proof applies when the eligible body has no normal calls.
 An empty root table tells the emitter to skip clearing unused homes at
 entry and clear holes on recovery. If there are no emitted calls the
-object still uses the ordinary zero-call header. A cold numeric failure
-that calls a handler emits its own return mask. Standalone polls remain
-ineligible. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
+object still uses the ordinary zero-call header. A cold numeric or
+SVREF failure that calls a handler emits a zero mask. The callee owns
+the arguments and the caller has no continuation that reads locals.
+This also permits large fixed frames with more than 32 tagged words
+when there are no ordinary calls. A single ordinary call in such a
+frame retains dense initialization and scanning. Standalone polls
+remain ineligible. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
 
 ### Incoming arguments on Linux x86-64
 
