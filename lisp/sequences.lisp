@@ -66,6 +66,10 @@
   (let ((name (if (consp spec) (car spec) spec))
         (options (if (consp spec) (cdr spec)))
         (element '*))
+    (when (and (eq name 'simple-array) (consp options) (consp (cdr options))
+               (null (cddr options)) (consp (second options)) (null (cdr (second options)))
+               (member (first options) '(t fixnum)))
+      (setf name 'simple-vector options (second options)))
     (if (eq name 'vector)
         (if options
             (progn (setf element (car options)) (setf options (cdr options)))))

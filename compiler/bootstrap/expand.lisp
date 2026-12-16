@@ -665,6 +665,12 @@
     (push name (session-special-names s))
     (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
 
+#+egcl
+(defun add-nested-parameter (name value)
+  (declare-target-special (resident-session) name)
+  (set name value)
+  name)
+
 (defun process-special-definition (s form now loadp env)
   (destructuring-bind (op name &optional (init nil supplied) (doc nil docp)) form
     (let ((parameter (eq op (standard-name s "DEFPARAMETER")))
