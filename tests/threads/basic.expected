@@ -1,0 +1,10 @@
+join 42
+name "named"
+alloc (19999900000 19999900000 19999900000 19999900000)
+objects (243600 243600 243600)
+specials ((0 1 2) :GLOBAL)
+setq-global :CHANGED
+mutex 20000
+condvar 4950
+error :JOINED-ERROR
+tables (4498500 4498500 4498500)

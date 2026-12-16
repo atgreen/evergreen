@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! One native stack per worker. Only the selected thread may access the
-//! heap, shared dynamic-chain storage or poll context. Parked threads wait
-//! with copied tagged roots and no outstanding borrows of shared state.
+//! One native stack per worker. Threads run Lisp in parallel. Rust helpers
+//! that touch the shared heap hold `Team::heap`. A collection stops every
+//! other thread at a poll, where it parks with copied tagged roots and no
+//! outstanding borrows of shared state.
 #[cfg(target_arch = "x86_64")]
 mod stack;
 use super::{
@@ -13,8 +14,8 @@ use super::{
 use std::{
     collections::BTreeMap,
     sync::{
-        Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        Condvar, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, Scope},
     time::Instant,
@@ -31,6 +32,8 @@ struct Record {
     start: Option<usize>,
     result: Option<Result<usize, ()>>,
     parked: Vec<usize>,
+    // The running execution, armed by a collector. Zero when not running.
+    exec: usize,
 }
 
 struct Held {
@@ -46,37 +49,85 @@ struct State {
     fibers: Vec<usize>,
     locks: Vec<Held>,
     waiters: Vec<(usize, usize)>,
-    active: usize,
     last: usize,
     closing: bool,
     threads: BTreeMap<usize, Record>,
+    // OS threads executing Lisp. A collector waits until it is the last.
+    running: usize,
+    stop: bool,
+    // Collections so far. A parked thread keeps its cons buffer unless
+    // a collection reset the nursery meanwhile.
+    epoch: u64,
 }
 
 impl State {
-    fn select(&mut self) {
-        let now = micros();
-        let next = self
-            .threads
-            .range(self.active + 1..)
-            .chain(self.threads.iter())
-            .find(|(_, t)| t.result.is_none() && (self.closing || t.wake_at <= now))
-            .unwrap()
-            .0;
-        self.active = *next;
-        self.threads.get_mut(&self.active).unwrap().wake_at = 0;
+    /// A runnable fiber bound to this carrier, round robin by ID.
+    #[cfg(target_arch = "x86_64")]
+    fn runnable_fiber(&self, carrier: usize, after: usize, now: u64) -> Option<usize> {
+        let ready = |(&id, r): (&usize, &Record)| {
+            (r.carrier == Some(carrier)
+                && r.result.is_none()
+                && (self.closing || r.wake_at <= now)
+                && self.stacks.contains_key(&id))
+            .then_some(id)
+        };
+        self.threads
+            .range(after + 1..)
+            .find_map(ready)
+            .or_else(|| self.threads.range(..=after).find_map(ready))
+    }
+
+    /// Earliest wake time among this thread and its sleeping fibers.
+    fn next_wake(&self, id: usize) -> u64 {
+        self.threads
+            .iter()
+            .filter(|&(&i, r)| i == id || (r.carrier == Some(id) && r.result.is_none()))
+            .map(|(_, r)| r.wake_at)
+            .min()
+            .unwrap_or(0)
+    }
+
+    // Request a poll from every other running execution. Store the
+    // callback before the flag the compiled fast path tests.
+    fn arm_others(&self, id: usize) {
+        for (&other, record) in &self.threads {
+            if other != id && record.exec != 0 {
+                let exec = record.exec as *mut Execution;
+                unsafe {
+                    std::ptr::write_volatile(&raw mut (*exec).poll, Some(super::poll));
+                    std::ptr::write_volatile(&raw mut (*exec).poll_requested, true);
+                }
+            }
+        }
     }
 }
+
+/// Cons cells reserved at a time by each parallel thread.
+const CONS_GRANT: usize = 1024;
 
 #[derive(Default)]
 pub(super) struct Team {
     workers: AtomicUsize,
     state: Mutex<State>,
     wake: Condvar,
+    // Serializes Rust helpers that touch the shared heap and runtime tables.
+    pub(super) heap: Mutex<()>,
+    stopping: AtomicBool,
+    // Heat of each primary-window profile site before parallel mode.
+    frozen: Mutex<Vec<(usize, u32)>>,
 }
 
 impl Team {
     pub fn busy(&self) -> bool {
         self.workers.load(Ordering::Relaxed) != 0
+    }
+
+    pub(super) fn lock_heap(&self) -> MutexGuard<'_, ()> {
+        self.heap.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
     }
 
     pub fn trace(&self, mut visit: impl FnMut(&mut usize)) {
@@ -103,62 +154,119 @@ impl Team {
         }
     }
 
+    /// Wait at a poll with `roots` published. A fiber yields to its
+    /// carrier unless a collection is pending, when it waits in place.
+    /// A native thread first runs its own runnable fibers, then resumes
+    /// once it is due and no collection is in progress.
     fn park(&self, exec: &Execution, roots: Vec<usize>) -> (Vec<usize>, bool) {
         let id = exec.thread_id;
         let mut state = self.state.lock().unwrap();
-        assert_eq!(id, state.active);
         state.threads.get_mut(&id).unwrap().parked = roots;
         #[cfg(target_arch = "x86_64")]
         if !exec.fiber.is_null() {
-            // Return to the scheduler on the carrier's stack BEFORE
-            // making this fiber runnable or allowing a different worker
-            // to collect. No mutex guard survives a stack switch.
-            drop(state);
-            unsafe {
-                stack::suspend(exec.fiber);
-            }
-            state = self.state.lock().unwrap();
-            assert_eq!(state.active, id);
-        } else {
-            state.select();
-            loop {
-                self.wake.notify_all();
-                state = self
-                    .wake
-                    .wait_while(state, |s| {
-                        s.active != id && s.threads[&s.active].carrier != Some(id)
-                    })
-                    .unwrap();
-                if state.active == id {
-                    break;
+            if state.stop {
+                state = self.stopped(state);
+            } else {
+                // Return to the carrier's dispatch loop. No mutex guard
+                // survives a stack switch. The carrier resumes us only
+                // when no collection is pending.
+                drop(state);
+                unsafe {
+                    stack::suspend(exec.fiber);
                 }
-                let next = state.active;
+                state = self.state.lock().unwrap();
+            }
+            return self.unpark(state, id);
+        }
+        state.running -= 1;
+        self.wake.notify_all();
+        #[cfg(target_arch = "x86_64")]
+        let mut last = id;
+        loop {
+            state = self.wake.wait_while(state, |s| s.stop).unwrap();
+            let now = micros();
+            #[cfg(target_arch = "x86_64")]
+            if let Some(next) = state.runnable_fiber(id, last, now) {
+                last = next;
+                state.threads.get_mut(&next).unwrap().wake_at = 0;
+                state.running += 1;
                 let stack = state.stacks.remove(&next).unwrap();
                 drop(state);
                 unsafe {
                     stack.resume();
                 }
                 state = self.state.lock().unwrap();
-                assert_eq!(state.active, next);
-                if state.threads[&next].result.is_none() {
+                state.running -= 1;
+                // A joiner may already have consumed a finished fiber's
+                // record before this carrier reacquired the state lock.
+                if state.threads.get(&next).is_some_and(|r| r.result.is_none()) {
                     state.stacks.insert(next, stack);
                 } else {
                     // Only now is it safe to unmap the completed stack.
-                    self.workers.fetch_sub(1, Ordering::Relaxed);
+                    drop(stack);
+                    if self.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
+                        state.arm_others(id);
+                    }
                 }
-                state.select();
+                self.wake.notify_all();
+                continue;
             }
+            let due = state.threads[&id].wake_at;
+            if state.closing || due <= now {
+                break;
+            }
+            let wait = state.next_wake(id).max(now + 1) - now;
+            state = self
+                .wake
+                .wait_timeout(state, std::time::Duration::from_micros(wait.min(10_000)))
+                .unwrap()
+                .0;
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        {
-            state.select();
-            self.wake.notify_all();
-            state = self.wake.wait_while(state, |s| s.active != id).unwrap();
-        }
+        state.threads.get_mut(&id).unwrap().wake_at = 0;
+        state.running += 1;
+        self.unpark(state, id)
+    }
+
+    // Count this thread out until the collection completes.
+    fn stopped<'g>(&self, mut state: MutexGuard<'g, State>) -> MutexGuard<'g, State> {
+        state.running -= 1;
+        self.wake.notify_all();
+        let mut state = self.wake.wait_while(state, |s| s.stop).unwrap();
+        state.running += 1;
+        state
+    }
+
+    fn unpark(&self, mut state: MutexGuard<'_, State>, id: usize) -> (Vec<usize>, bool) {
         (
             std::mem::take(&mut state.threads.get_mut(&id).unwrap().parked),
             state.closing,
         )
+    }
+
+    /// Stop every other thread at a poll. Returns false, without
+    /// stopping anything, if another collection is already pending.
+    pub(super) fn begin_collection(&self, id: usize) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.stop {
+            return false;
+        }
+        state.stop = true;
+        self.stopping.store(true, Ordering::SeqCst);
+        state.arm_others(id);
+        drop(self.wake.wait_while(state, |s| s.running > 1).unwrap());
+        true
+    }
+
+    pub(super) fn end_collection(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.epoch += 1;
+        state.stop = false;
+        self.stopping.store(false, Ordering::SeqCst);
+        self.wake.notify_all();
+    }
+
+    fn epoch(&self) -> u64 {
+        self.state.lock().unwrap().epoch
     }
 }
 
@@ -179,6 +287,18 @@ pub(super) unsafe fn enter(
     let status = thread::scope(|scope| {
         exec.team = std::ptr::from_ref(team).cast();
         exec.scope = std::ptr::from_ref(scope).cast();
+        {
+            let mut state = team.state.lock().unwrap();
+            state.running = 1;
+            state
+                .threads
+                .entry(0)
+                .or_insert_with(|| Record {
+                    name: exec.nil,
+                    ..Record::default()
+                })
+                .exec = std::ptr::from_mut(exec).addr();
+        }
         let status = unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
         if team.busy() {
             team.state.lock().unwrap().closing = true;
@@ -197,6 +317,17 @@ pub(super) unsafe fn enter(
                 unsafe { &mut *exec.packets.cast::<Packets>() }.scratch[..tail]
                     .copy_from_slice(&values[head..]);
             }
+        }
+        {
+            let mut state = team.state.lock().unwrap();
+            state.running = 0;
+            if let Some(main) = state.threads.get_mut(&0) {
+                main.exec = 0;
+            }
+        }
+        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.retire(exec.cons_next, exec.cons_end);
+        if exec.parallel {
+            unsafe { leave_parallel(exec) };
         }
         exec.team = std::ptr::null();
         exec.scope = std::ptr::null();
@@ -219,8 +350,10 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
         let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
         roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
         chain.swap_local(&mut local);
+        let _heap = team.lock_heap();
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
     }
+    let epoch = team.epoch();
     let (roots, closing) = team.park(exec, roots);
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     chain.swap_local(&mut local);
@@ -230,10 +363,29 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
     for (slot, value) in packets.roots().chain(chain.local_roots()).zip(private) {
         *slot = *value;
     }
-    (exec.cons_next, exec.cons_end) =
-        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.allocation_range();
+    // A collection resets the nursery, including every granted buffer.
+    if team.epoch() != epoch {
+        let _heap = team.lock_heap();
+        unsafe { refill(exec) };
+    }
     exec.slice_end = 0;
     closing
+}
+
+/// Reload the inline cons cursor: the whole free nursery for a lone
+/// thread, otherwise a private grant. Callers hold the heap lock when
+/// other threads run.
+pub(super) unsafe fn refill(exec: &mut Execution) {
+    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    let parallel = unsafe { exec.team.cast::<Team>().as_ref() }.is_some_and(Team::busy);
+    (exec.cons_next, exec.cons_end) = if parallel {
+        heap.grant(CONS_GRANT).unwrap_or_else(|| {
+            let (next, _) = heap.allocation_range();
+            (next, next)
+        })
+    } else {
+        heap.allocation_range()
+    };
 }
 
 fn micros() -> u64 {
@@ -259,13 +411,22 @@ unsafe extern "C" fn schedule_busy(
     pc: usize,
     team: &Team,
 ) -> usize {
-    exec.poll_requested = true;
+    // Threads run in parallel. Only fibers keep 500 µs slices, so that
+    // other fibers on the same carrier make progress. Park when asked to
+    // yield or sleep, and for any pending collection.
+    let fiber = !exec.fiber.is_null();
+    exec.poll_requested = fiber;
     exec.poll = Some(super::poll);
     let now = micros();
-    if exec.slice_end == 0 {
+    if fiber && exec.slice_end == 0 {
         exec.slice_end = now + 500;
     }
-    if !exec.yield_now && now < exec.slice_end {
+    if !exec.yield_now && !team.stopping() && !(fiber && now >= exec.slice_end) {
+        // The owner cleared its flag above. Re-arm if a collector stored
+        // its request between that clear and this check.
+        if team.stopping() {
+            exec.poll_requested = true;
+        }
         return 0;
     }
     exec.yield_now = false;
@@ -319,19 +480,33 @@ impl Worker {
         let exec = &mut self.0;
         let team = unsafe { &*exec.team.cast::<Team>() };
         let id = exec.thread_id;
+        let fiber = !exec.fiber.is_null();
         let (callable, closing) = {
-            let state = team.state.lock().unwrap();
-            let mut state = team.wake.wait_while(state, |s| s.active != id).unwrap();
-            (
-                state.threads.get_mut(&id).unwrap().start.take().unwrap(),
-                state.closing,
-            )
+            let mut state = team.state.lock().unwrap();
+            // A carrier counts its running fiber. A native thread joins
+            // the running set only between collections.
+            if !fiber {
+                state = team.wake.wait_while(state, |s| s.stop).unwrap();
+                state.running += 1;
+            }
+            let record = state.threads.get_mut(&id).unwrap();
+            record.exec = std::ptr::from_mut(exec).addr();
+            (record.start.take().unwrap(), state.closing)
         };
         let mut packets = Packets::default();
         exec.packets = std::ptr::from_mut(&mut packets).cast();
         exec.scratch = packets.scratch.as_mut_ptr();
-        (exec.cons_next, exec.cons_end) =
-            unsafe { &mut *exec.heap.cast::<ConsSpace>() }.allocation_range();
+        // Private dynamic bindings and control records. Only the global
+        // values and property lists stay shared with the parent's chain.
+        let mut chain = unsafe { &mut *exec.chain.cast::<Chain>() }.child();
+        exec.chain = std::ptr::from_mut(&mut chain).cast();
+        // Inline deoptimization stages at most HOME_LIMIT words per exit.
+        let mut inline_data = vec![0usize; crate::abi::HOME_LIMIT as usize];
+        exec.inline_data = inline_data.as_mut_ptr();
+        {
+            let _heap = team.lock_heap();
+            unsafe { refill(exec) };
+        }
         let mut prefix = [0; 4];
         let status = if closing {
             1
@@ -355,25 +530,45 @@ impl Worker {
                 }
             }
         }
-        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
-        unsafe { &mut *exec.chain.cast::<Chain>() }.swap_local(&mut Local::default());
+        {
+            let _heap = team.lock_heap();
+            unsafe { &mut *exec.heap.cast::<ConsSpace>() }.retire(exec.cons_next, exec.cons_end);
+        }
+        drop(inline_data);
         let mut state = team.state.lock().unwrap();
-        state.threads.get_mut(&id).unwrap().result = Some(if status != 0 {
+        let record = state.threads.get_mut(&id).unwrap();
+        record.exec = 0;
+        record.result = Some(if status != 0 {
             Err(())
         } else {
             Ok(if prefix[0] == 0 { exec.nil } else { prefix[1] })
         });
-        if !exec.fiber.is_null() {
+        if fiber {
+            // The carrier counts the worker out once the stack is free.
             return;
         }
-        state.select();
-        team.workers.fetch_sub(1, Ordering::Relaxed);
+        state.running -= 1;
+        if team.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
+            // Let the survivors leave parallel mode at their next poll.
+            state.arm_others(id);
+        }
         team.wake.notify_all();
     }
 }
 
 unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if fp & 1 != 0 {
+        // A hot entry counter, every 16K calls. Freeze it while other
+        // threads may run the same code; thaw restores this heat.
+        if let Some(team) = unsafe { parallel(&*exec) } {
+            let heat = std::ptr::with_exposed_provenance_mut::<u32>(fp - 1);
+            let mut frozen = team.frozen.lock().unwrap();
+            let value = unsafe { heat.read() };
+            if value != u32::MAX {
+                frozen.push((fp - 1, value));
+                unsafe { heat.write(u32::MAX) };
+            }
+        }
         0
     } else {
         unsafe { super::poll(exec, fp, pc) }
@@ -556,6 +751,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = 2;
                 return exec.nil;
             }
+            if !team.busy() {
+                unsafe { enter_parallel(exec) };
+            }
             state.last += 2;
             let id = state.last;
             let worker = Worker(Execution {
@@ -723,4 +921,176 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             exec.nil
         }
     }
+}
+
+// Generated code reaches Rust helpers through the execution's function
+// table. While workers exist, every execution calls these wrappers,
+// which hold the heap lock for the duration of one helper call. Helpers
+// never re-enter Lisp or wait for a collection, so the lock is not
+// reentrant and is never held at a poll.
+macro_rules! locked {
+    ($($name:ident = $target:path : ($($arg:ident : $ty:ty),*) -> $ret:ty;)*) => {
+        $(
+            unsafe extern "C" fn $name(exec: *mut Execution, $($arg: $ty),*) -> $ret {
+                let team = unsafe { &*(*exec).team.cast::<Team>() };
+                let _heap = team.lock_heap();
+                unsafe { $target(exec, $($arg),*) }
+            }
+        )*
+    };
+}
+
+locked! {
+    locked_arithmetic = super::arithmetic: (a: usize, b: usize, c: usize) -> usize;
+    locked_control = super::control::control: (a: usize, b: u32, c: usize, d: usize) -> usize;
+    locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
+    locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
+    locked_instance = super::instance: (a: u32, b: *const usize, c: usize) -> usize;
+    locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
+    locked_vector = super::allocate_vector: (a: u32, b: *const usize, c: usize) -> usize;
+    locked_key = super::key_operation: (a: u32, b: *const usize, c: usize) -> usize;
+    locked_symbol_cell = super::control::symbol_cell: (a: u32, b: *const usize, c: usize) -> usize;
+    locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
+    locked_access = super::environment::access: (a: u32, b: *const usize, c: usize) -> usize;
+}
+
+/// Switch the spawning execution to parallel mode before its first
+/// worker copies it. Called with no other thread running.
+unsafe fn enter_parallel(exec: &mut Execution) {
+    exec.parallel = true;
+    exec.arithmetic = locked_arithmetic;
+    exec.control = locked_control;
+    exec.format = locked_format;
+    exec.extend_values = locked_extend_values;
+    exec.instance = locked_instance;
+    exec.store_slot = locked_store_slot;
+    exec.vector = locked_vector;
+    exec.key = locked_key;
+    exec.symbol_cell = locked_symbol_cell;
+    exec.install_code = locked_install;
+    exec.process_env = locked_access;
+    // Live promotion installs code into shared tables. Workers already
+    // decline it; the spawner does too while other threads run.
+    if exec.checkpoint.is_some() {
+        exec.checkpoint = Some(checkpoint);
+    }
+    // Saturated counters are only read. Every thread running the same
+    // hot code would otherwise write the same cache lines.
+    if let Some(ctx) = unsafe { exec.context.cast::<PollContext>().as_ref() } {
+        let team = unsafe { &*exec.team.cast::<Team>() };
+        let mut frozen = team.frozen.lock().unwrap();
+        // Freeze once per parallel phase. A second entry would save
+        // already frozen values.
+        let fresh = frozen.is_empty();
+        // Code loaded at run time lives in the helper arena's window.
+        let windows = std::iter::once((ctx.profiles, ctx.profile_base)).chain(
+            ctx.helpers
+                .as_deref()
+                .map(|arena| (&arena.code.profiles, arena.code.base.as_ptr())),
+        );
+        // Entry counters keep counting until their checkpoint finds them
+        // hot, so moderate use during parallel phases still informs
+        // promotion. Other sites sit in loops and freeze at once.
+        for (profiles, base) in windows.filter(|_| fresh) {
+            let looping = profiles
+                .iter()
+                .filter(|(site, _)| site.kind != crate::abi::PROFILE_ENTRY);
+            for (_, &offset) in looping {
+                let heat = unsafe { base.add(offset).cast::<u32>() };
+                frozen.push((heat.expose_provenance(), unsafe { heat.read() }));
+                unsafe { heat.write(u32::MAX) };
+            }
+        }
+    }
+    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    heap.abandon_concurrent_marking();
+    // Give up the rest of the nursery and keep a private grant.
+    heap.advance(exec.cons_next);
+    (exec.cons_next, exec.cons_end) = heap.grant(CONS_GRANT).unwrap_or_else(|| {
+        let (next, _) = heap.allocation_range();
+        (next, next)
+    });
+}
+
+/// Leave parallel mode at a poll once every worker has finished.
+pub(super) unsafe fn leave_parallel_if_idle(exec: &mut Execution) {
+    if unsafe { exec.team.cast::<Team>().as_ref() }.is_some_and(|t| !t.busy()) {
+        unsafe { leave_parallel(exec) };
+    }
+}
+
+/// Restore direct helpers and counter heat once no worker remains.
+unsafe fn leave_parallel(exec: &mut Execution) {
+    exec.parallel = false;
+    if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
+        for (address, heat) in team.frozen.lock().unwrap().drain(..).rev() {
+            unsafe { std::ptr::with_exposed_provenance_mut::<u32>(address).write(heat) };
+        }
+    }
+    exec.arithmetic = super::arithmetic;
+    exec.control = super::control::control;
+    exec.format = super::text::text_op;
+    exec.extend_values = super::packets::extend_values;
+    exec.instance = super::instance;
+    exec.store_slot = super::store_slot;
+    exec.vector = super::allocate_vector;
+    exec.key = super::key_operation;
+    exec.symbol_cell = super::control::symbol_cell;
+    exec.install_code = super::helpers::install;
+    exec.process_env = super::environment::access;
+    // The entry adapter only runs a team with a poll context, whose
+    // executions use the live recovery checkpoint.
+    if exec.checkpoint.is_some() {
+        exec.checkpoint = Some(super::recovery::checkpoint);
+    }
+}
+
+/// The team of an execution with workers running, if any.
+pub(super) unsafe fn parallel<'a>(exec: &Execution) -> Option<&'a Team> {
+    unsafe { exec.team.cast::<Team>().as_ref() }.filter(|t| t.busy())
+}
+
+/// Poll service while other threads may run Lisp. Refill the cons
+/// buffer, collect with every other thread stopped when the nursery or
+/// object budget is exhausted, then schedule.
+pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize, pc: usize) -> usize {
+    loop {
+        if !team.stopping() {
+            let needed = {
+                let _heap = team.lock_heap();
+                let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+                if exec.cons_next >= exec.cons_end {
+                    heap.advance(exec.cons_next);
+                    unsafe { refill(exec) };
+                }
+                // Forced mode collects at every poll, as with one thread.
+                let forced = unsafe { exec.context.cast::<PollContext>().as_ref() }
+                    .is_some_and(|ctx| ctx.force);
+                forced
+                    || exec.requested_gc
+                    || exec.cons_next >= exec.cons_end
+                    || heap.objects.due()
+            };
+            if !needed {
+                break;
+            }
+            if team.begin_collection(exec.thread_id) {
+                let status = {
+                    let _heap = team.lock_heap();
+                    unsafe { super::collect_at_poll(exec, fp, pc, false) }
+                };
+                team.end_collection();
+                if status != 0 {
+                    return status;
+                }
+                break;
+            }
+        }
+        // Another thread is collecting. Park for it, then look again.
+        let status = unsafe { schedule(exec, fp, pc) };
+        if status != 0 {
+            return status;
+        }
+    }
+    unsafe { schedule(exec, fp, pc) }
 }

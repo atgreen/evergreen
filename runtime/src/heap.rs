@@ -610,10 +610,40 @@ impl ConsSpace {
         )
     }
 
+    /// Publish an inline cursor. With parallel threads each cursor lies in
+    /// a granted buffer already below `next`, so only a later cursor moves it.
     pub(crate) fn advance(&mut self, next: usize) {
         let (start, end) = self.allocation_range();
-        assert!((start..=end).contains(&next) && next.is_multiple_of(STRIDE));
-        self.next += (next - start) / STRIDE;
+        let base = self.young.as_ptr().addr();
+        assert!((base..=end).contains(&next) && next.is_multiple_of(STRIDE));
+        if next > start {
+            self.next += (next - start) / STRIDE;
+        }
+    }
+
+    /// Reserve up to `cells` nursery cells for one thread's inline cursor.
+    /// Keep each grant small relative to the nursery, so short-lived
+    /// threads do not exhaust it for load-time allocation.
+    pub(crate) fn grant(&mut self, cells: usize) -> Option<(usize, usize)> {
+        let available = self.young.len() - self.next;
+        if available == 0 {
+            return None;
+        }
+        let cells = cells.min(available).min((self.young.len() / 64).max(1));
+        let (start, _) = self.allocation_range();
+        self.next += cells;
+        Some((start, start + cells * STRIDE))
+    }
+
+    /// Give back the unused tail of a cursor's range when it is the most
+    /// recent reservation. Otherwise publish the cursor as usual.
+    pub(crate) fn retire(&mut self, cursor: usize, end: usize) {
+        let base = self.young.as_ptr().addr();
+        if end == base + self.next * STRIDE && (base..=end).contains(&cursor) {
+            self.next = (cursor - base) / STRIDE;
+        } else {
+            self.advance(cursor);
+        }
     }
 }
 

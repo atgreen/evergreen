@@ -214,6 +214,8 @@ pub(super) unsafe fn dispatch(
         keep_armed: true,
         external: &mut roots,
         literal_roots: ctx.literal_roots,
+        profiles: ctx.profiles,
+        profile_base: ctx.profile_base,
     };
     let mut child = Execution {
         team: std::ptr::null(),

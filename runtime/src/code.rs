@@ -284,6 +284,8 @@ struct Execution {
     fp_fault: u32,
     requested_gc: bool,
     full_gc: bool,
+    // Helpers are locked and hot counters frozen while threads run.
+    parallel: bool,
 }
 
 const _: () = {
@@ -789,6 +791,10 @@ struct PollContext<'a> {
     keep_armed: bool,
     external: &'a mut [usize],
     literal_roots: *mut [usize],
+    // Profile counters of the primary window, frozen while threads run
+    // in parallel so shared hot code does not contend on them.
+    profiles: &'a std::collections::BTreeMap<profile::Site, usize>,
+    profile_base: *mut u8,
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
@@ -796,6 +802,12 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
     let exec = unsafe { &mut *exec };
+    if exec.parallel {
+        unsafe { team::leave_parallel_if_idle(exec) };
+    }
+    if let Some(team) = unsafe { team::parallel(exec) } {
+        return unsafe { team::parallel_poll(exec, team, fp, pc) };
+    }
     let context = unsafe { &*exec.context.cast::<PollContext>() };
     let dispatch = matches!(context.handoff, Some(threads::Handoff::Queued(_)));
     // A snapshot slice does not move objects or consume stack roots.
@@ -961,7 +973,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             } else {
                 failure = exec.storage_error;
             }
-            (exec.cons_next, exec.cons_end) = heap.allocation_range();
+            unsafe { team::refill(exec) };
             exec.poll_requested = context.force
                 || context.route.is_some()
                 || heap.objects.due()
@@ -2218,6 +2230,8 @@ impl Window {
                 installed: Vec::new(),
             }),
             bodies: &self.bodies,
+            profiles: &self.profiles,
+            profile_base: self.base.as_ptr(),
             keep_armed: mode == PollMode::Allocating
                 || self.helpers.is_some()
                 || self.pool_capacity != 0,
@@ -2286,6 +2300,7 @@ impl Window {
             fp_fault: 0,
             requested_gc: false,
             full_gc: false,
+            parallel: false,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),
