@@ -1569,6 +1569,40 @@ def check_reader_layouts(call, work):
     assert call("(loop-worker::read-both *row*)") == "(NIL 82)"
 
 
+def check_reader_root(call, work):
+    reader = "loop-worker::reader-record-item"
+    call("(defparameter *reader-values* (vector (list 42)))")
+    call(f"(defun retained-arg (x v) (let* ((before (svref v 0)) (item ({reader} x))) "
+         "(values before item)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'retained-arg)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (retained-arg *row* *reader-values*))") == "NIL"
+        time.sleep(.01)
+    form = "(multiple-value-list (retained-arg *row* *reader-values*))"
+    assert call(form) == "((42) 82)"
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::RETAINED-ARG")
+    rows = decode(code, work)
+    field = next(i for i, (_, op) in enumerate(rows) if "0xb(%rdi),%rax" in op)
+    jump = rows[field + 1][1].split()
+    assert jump[0] == "jmp", rows
+    slow = [op for pc, op in rows[field + 2:] if pc < int(jump[1], 16)]
+    # The hit skips both the store and the matching reload around CALL.
+    save = re.fullmatch(r"mov\s+(%\w+),(-0x\w+\(%rbp\))", slow[0])
+    assert save and any(op.startswith("call") for op in slow), slow
+    reg, slot = save.groups()
+    assert slow[-1].split() == ["mov", f"{slot},{reg}"], slow
+    # Drop the only other reference to a fresh cons before collecting.
+    call("(progn (setf (svref *reader-values* 0) (list 123)) :ok)")
+    call(f"(progn (setf (fdefinition '{reader}) (lambda (x) (declare (ignore x)) "
+         "(setf (svref *reader-values* 0) nil) (egcl-ext:gc :full t) (values 99 100))) :ok)")
+    assert call(form) == "((123) 99)"
+    assert call("(svref *reader-values* 0)") == "NIL"
+    call(f"(progn (setf (fdefinition '{reader}) *old-reader*) :ok)")
+    assert call(form) == "(NIL 82)"
+    assert call("(egcl-ext:function-tier 'retained-arg)") == "2"
+
+
 def check_imported_readers(call, work):
     pad = "loop-worker::reader-record-pad"
     item = "loop-worker::reader-record-item"
@@ -1861,6 +1895,7 @@ def check_linked_reader(work):
             check_errors("2")
             assert call("(loop-worker::read-item *row*)") == "(71)"
             check_reader_layouts(call, work)
+            check_reader_root(call, work)
             check_imported_readers(call, work)
             check_dynamic_readers(call, work)
             check_optional_readers(call, work)
