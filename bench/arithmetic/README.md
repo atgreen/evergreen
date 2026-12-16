@@ -3382,3 +3382,41 @@ T1 stays at 720 and 1,143 bytes respectively. SBCL reports 70 and
 versus one in SBCL. The typed timings give no clear improvement over
 previous T2. These small differences on a shared host describe this
 kernel only.
+
+### Carry successful fixnum tests across a branch
+
+Repeat the preceding `--sum-list --typed` runs against 820ea6f17
+and SBCL 2.6.10 on CPU 4 with the same warmup, safety, input and
+seven pairs. The compiler now uses the non-NIL edge of a FIXNUM-TEST
+to prove the original SSA operand is a fixnum. This proves both
+operands of the addition. The element passed THE and the accumulator
+is either the initial zero or a previously checked sum.
+
+In the installed T2 loop, the two tests immediately before ADD are
+gone. The remaining checks enforce the element and accumulator types.
+Keep JO because a generic addition can return a bignum on overflow.
+
+```asm
+mov    -0x1(%rdi),%rsi
+test   $0x1,%sil
+jne    element_error
+add    %rsi,%rbx
+jo     overflow
+test   $0x1,%bl
+jne    sum_error
+mov    0x7(%rdi),%rdi
+```
+
+T2 shrinks from 797 to 777 bytes. T1 stays at 1,143. The offset
+control again changes both Helper installs, confirmed with jitdump.
+Median process CPU ns per 100-element walk and paired ratios follow.
+
+| Baseline | Offset | Base | New | New/base and 95% interval |
+|---|---:|---:|---:|---|
+| Previous T2 | 0 | 92.41 | 91.68 | 0.9927 [0.9760, 0.9940] |
+| Previous T2 | 16 | 92.28 | 92.26 | 0.9994 [0.9851, 1.0016] |
+| SBCL | EGCL at 0 | 92.43 | 91.65 | 0.9923 [0.9904, 0.9969] |
+
+The smaller loop saves two conditional branches per element. The
+shifted timings include parity, so a speedup across placements
+remains unproven.

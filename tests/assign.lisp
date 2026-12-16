@@ -338,6 +338,26 @@
     (dolist (id '(3 4 5))
       (assert (eq (gethash id proofs) (unless live :omit))))))
 
+;; A non-NIL predicate proves its original input, not the truth
+;; operand or another definition of the same slot. The miss proves
+;; nothing. Even fabricated incoming facts must fail verification.
+(dolist (replace '(nil t))
+  (let* ((core (test-core 2 4
+                 `((1 :fixnum-test 2 0 1 -20 20)
+                   ,@(when replace '((2 :copy 0 1)))
+                   (3 :branch-nil 2 miss)
+                   (4 :add 3 0 1) (5 :return 3)
+                   (6 :label miss) (7 :add 3 0 1) (8 :return 3))))
+         (m (build-assigned-machine core 939 1 :target :x64 :guard-fixnums t))
+         (miss (live-site m 7)))
+    (assert (= (if replace 0 1) (machine-op-fixnum-mask (live-site m 4))))
+    (assert (zerop (machine-op-fixnum-mask miss)))
+    (setf (machine-op-fixnum-mask miss) 1
+          (aref (machine-function-fixnum-entries m)
+                (bb-index (at-site (machine-function-cfg m) 7)))
+          (list (first (machine-op-inputs miss))))
+    (allocation-must-fail m (machine-function-assignment m))))
+
 (dolist (source '((:constant 2 -1) (:copy 2 1)))
   (let* ((core (test-core 2 4 `((1 ,@source) (2 :svref 3 0 2) (3 :return 3))))
          (machine (build-assigned-machine core 928 1 :target :x64))
