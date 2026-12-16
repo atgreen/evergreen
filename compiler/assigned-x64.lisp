@@ -1408,6 +1408,93 @@
       t
       :tail))
 
+(defun x64-vector-pair (machine schedule predicates inverted start)
+  ;; The rotated jump enters the original poll. Fall through from the
+  ;; extra iteration to the scalar one only when skipping that poll and
+  ;; comparison requires no moves. Keep every error edge in source order.
+  (let ((sites (machine-function-sites machine)) (step (gethash (caar start) inverted))
+        (head (third (car start))) (tail (cdr start)) body read arithmetic undo checked update)
+    (labels ((check (ok) (unless ok (return-from x64-vector-pair nil)))
+             (stationary (id)
+               (check (not (or (gethash id (move-schedule-before schedule))
+                               (gethash id (move-schedule-after schedule)))))))
+      (check step)
+      ;; Limit code growth and reject any operation with its own slow path.
+      (loop repeat 24 for (id kind dst src) = (first tail)
+            for op = (gethash id sites)
+            for guard = (gethash id predicates) do
+        (stationary id)
+        (when (and (eq kind :label) (eq dst head)) (return))
+        (cond (op
+               (when (eq (machine-op-opcode op) :vector-read)
+                 (check (and (not read) (machine-op-in-bounds op)))
+                 (setf read op))
+               (when (member (machine-op-opcode op) '(:add :sub))
+                 (check (not update))
+                 (setf update (machine-op-source op)))
+               (check (member (machine-op-opcode op) '(:vector-read :copy :literal :add :sub)))
+               (push (list :selected op) body))
+              ((eq guard :omit))
+              ((eq kind :branch-nil)
+               (cond ((eq (first guard) :overflow)
+                      (check (and arithmetic (eql (second guard) arithmetic)))
+                      (setf checked t))
+                     (t (check (and guard (integerp (second guard))))
+                        (push (list :check guard src) body))))
+              ((member kind '(:add :sub))
+               ;; Both iterations share the original overflow stub. It
+               ;; undoes the destructive operation with the untouched RHS.
+               (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                      (args (and leaf (assigned-leaf-inputs leaf)))
+                      (a (x64-assigned-register (first args)))
+                      (b (x64-assigned-register (second args))))
+                 (check (and read (not arithmetic) a b (/= a b)
+                             (equal (first args) (assigned-leaf-output leaf))
+                             (= 3 (assigned-leaf-fixnum-mask leaf))))
+                 (setf arithmetic id undo (gensym))
+                 (push (list kind a b) body)))
+              (t (check (member kind '(:inline-keep :label)))))
+        (pop tail))
+      (let* ((poll (second tail)) (exit (third tail)) (id (first exit))
+             (cmp (gethash id (move-schedule-comparisons schedule)))
+             (index (and read (copy-source (second (machine-op-inputs read)))))
+             (region (and index (find (ssa-name-block index) (machine-function-regions machine)
+                                      :key #'natural-loop-header)))
+             (iv (and region (counted-induction region))))
+        (check (and checked iv (eq update (induction-update iv))
+                    (eq (second (first tail)) :label)
+                    (eq (third (first tail)) head)
+                    (eq (second poll) :poll) (eq (second exit) :exit-ge)
+                    (eq (gethash id inverted) step)
+                    (eq index (induction-counter iv)) (= 1 (induction-stride iv))
+                    (eql id (instruction-id (induction-test iv)))
+                    cmp (= (assigned-comparison-fixnum-mask cmp) 3)
+                    (x64-assigned-register (assigned-comparison-left cmp))
+                    (x64-assigned-register (assigned-comparison-right cmp))))
+        (stationary (caar tail))
+        (stationary (first poll))
+        (stationary id)
+        (let ((scalar (gensym)))
+          (setf (gethash id inverted) scalar)
+          (list id step scalar arithmetic undo (nreverse body)))))))
+
+(defun x64-vector-pairs (machine schedule predicates inverted ops)
+  (let ((pairs (make-hash-table)))
+    (loop for tail on ops for id = (caar tail)
+          when (and (eq (second (car tail)) :jump) (gethash id inverted)) do
+      (let ((pair (x64-vector-pair machine schedule predicates inverted tail)))
+        (when pair
+          (destructuring-bind (exit step scalar arithmetic undo body) pair
+            (setf (gethash id pairs) (list scalar undo body)
+                  (gethash exit pairs) step
+                  (gethash arithmetic pairs) undo)))))
+    pairs))
+
+(defun x64-checked-arithmetic (c kind a b overflow)
+  (x64-rr c (if (eq kind :add) #x01 #x29) a b)
+  (egcl.abi::octets c #x0f #x80)
+  (egcl.abi::reference c 0 overflow))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff)
   (assert (eq :x64 (machine-function-target machine)))
@@ -1422,7 +1509,7 @@
                           (x64-zero-branches machine schedule)))
          (predicate-branches (unless (or force-exit (cfg-origins cfg))
                                (x64-predicate-branches cfg schedule)))
-         (numeric-stubs nil) (guard-stubs nil)
+         (numeric-stubs nil) (guard-stubs nil) (pairs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -1458,7 +1545,7 @@
     (when (and recipe (eq (fourth force-exit) :before)
                (not (gethash (third force-exit) (machine-function-sites machine))))
       (error "Pre-commit exit needs selected arithmetic"))
-    (flet ((self-dispatch (c id slot transfer prefix)
+    (labels ((self-dispatch (c id slot transfer prefix)
              (when (and (member id self-sites) (= (1+ slot) (cfg-definition cfg)))
                (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
                       (state (gethash key (assignment-recipes plan))))
@@ -1563,7 +1650,7 @@
                            (miss (gensym)) (done (gensym))
                            ;; Overflow recovers LHS and joins the helper,
                            ;; which returns a bignum instead of failing.
-                           (undo (gensym)))
+                           (undo (or (and pairs (gethash id pairs)) (gensym))))
                       (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                         (let* ((b (or (x64-assigned-register rhs) 11))
                                ;; Reuse a dying LHS only when its register is the
@@ -1579,9 +1666,7 @@
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
-                          (x64-rr c (if (eq kind :add) #x01 #x29) a b)
-                          (egcl.abi::octets c #x0f #x80)
-                          (egcl.abi::reference c 0 (or undo overflow))
+                          (x64-checked-arithmetic c kind a b undo)
                           (egcl.abi::mark-label c done)
                           (moves (list (list (assigned-leaf-output leaf) (list :reg a))))
                           (push (list miss done id kind transfer a b undo failure) numeric-stubs))))))
@@ -1667,6 +1752,12 @@
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 detail)))
+                        (when (and pairs (gethash id pairs))
+                          ;; The vector bound proves I+1 fits. If there is
+                          ;; only one element left, use the scalar body.
+                          (x64-biased-address c 0 a 2)
+                          (x64-rr c #x39 0 b)
+                          (egcl.abi::emit-loop-backedge c #x8c (gethash id pairs)))
                         (if (eq phase :distance)
                             (progn (x64-rr c #x29 b a)
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
@@ -1699,7 +1790,16 @@
                            (after (gethash key (assignment-recipes plan))))
                       (when after (emit-return-barrier c core after id :after-call load store
                                                        (eql id register-call)))))
-                  (moves (gethash id (move-schedule-after schedule))))
+                  (moves (gethash id (move-schedule-after schedule)))
+                  (let ((pair (and pairs (gethash id pairs))))
+                    (when (consp pair)
+                      (destructuring-bind (scalar undo body) pair
+                        (loop for (kind a b) in body do
+                          (case kind
+                            (:selected (encode a c load store))
+                            (:check (encode-interval-branch c homes load store a b))
+                            (otherwise (x64-checked-arithmetic c kind a b undo))))
+                        (egcl.abi::mark-label c scalar)))))
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))
                     (emit-guard-exit stub cfg c load store inline-encoder exits return-roots helper-backoff))
@@ -1748,6 +1848,8 @@
                                 (and (not (eq (second (first placed)) :label))
                                      (every (lambda (check) (eql (cdr check) 0)) checks)))
                             (x64-rotate-exits placed schedule regions))))
+        (when (and inverted checks predicate-branches (not offsets))
+          (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))
         (egcl.abi::emit-baseline
          (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
          (let ((total (+ homes (assignment-spill-count plan))))

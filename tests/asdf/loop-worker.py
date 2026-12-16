@@ -453,8 +453,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         path = hot_iteration(rows, short_backedge=True)
         # Check the element once. Overflow must still deliver the boxed sum
         # to the declaration failure, without a second test on normal hits.
-        assert sum("test " in op and "$0x1," in op for op in path) == 1, path
-        assert any(op.startswith("jo ") for op in path), path
+        elements = 2 if kind == "VECTOR" else 1
+        assert sum("test " in op and "$0x1," in op for op in path) == elements, path
+        assert sum(op.startswith("jo ") for op in path) == elements, path
+        if kind == "VECTOR":
+            assert sum(",4)" in op and op.startswith("mov ") for op in path) == 2, path
+            assert sum("0x157(%r15)" in op for op in path) == 1, path
     # A copied list retains its tag across field loads. A replacement
     # value and a join whose first access can be skipped need fresh tests.
     for suffix, count in (("PAIR", 1), ("REPLACED", 2), ("JOIN", 2)):
@@ -764,9 +768,17 @@ def check_repeated_reads(call):
     assert call("(multiple-value-list (list-pair '(1 . 2)))") == "(1 2)"
     assert call("(multiple-value-list (list-update (cons 1 2) 9))") == "(1 9)"
     assert call("(list (list-sum nil) (list-sum '(42)) (list-sum '(2 -5 4)))") == "(0 42 1)"
+    assert call("(list (typed-vector-sum #()) (typed-vector-sum #(3)) "
+                "(typed-vector-sum #(1 -3 5 7 9)))") == "(0 3 19)"
+    assert call("(let* ((a (vector 1 2 3 4)) (old (typed-vector-sum a))) "
+                "(egcl-ext:gc) (setf (svref a 2) -3) (list old (typed-vector-sum a)))") == "(10 4)"
     for form, bad in (("(typed-list-sum '(1 :bad))", ":BAD"),
                       ("(typed-vector-sum #(4611686018427387903 1))", "4611686018427387904"),
                       ("(typed-vector-sum #(1 :bad))", ":BAD"),
+                      ("(typed-vector-sum #(:first :second))", ":FIRST"),
+                      ("(typed-vector-sum #(1 2 :last))", ":LAST"),
+                      ("(typed-vector-sum #(4611686018427387903 0 1 :later))", "4611686018427387904"),
+                      ("(typed-vector-sum #(-4611686018427387904 -1 :later))", "-4611686018427387905"),
                       ("(typed-list-sum '(4611686018427387903 1))", "4611686018427387904"),
                       ("(typed-list-sum '(-4611686018427387904 -1))", "-4611686018427387905"),
                       ("(checked-difference -4611686018427387904 1)", "-4611686018427387905"),
