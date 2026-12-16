@@ -2870,3 +2870,29 @@ run, packet combination, capture and list extension alone accounted
 for 708, 303 and 235 samples. GC pause logs during that interval
 totaled 61.7 ms out of 1.35 seconds of process CPU time. The pauses
 are elapsed times, not an exclusive CPU attribution.
+
+### Forwarding a singleton rest list (eg2-ojbm)
+
+Repeat the preceding width-3 CONJOIN test on CPU 4 with
+`--widths 3 --iterations 7000000 --pairs 7`, comparing 36492ca03 and
+the shared front end's guarded APPLY path. Each row measures one
+successful invocation of all three predicates. The driver reached T2.
+The tier of the anonymous closure was not independently established.
+
+| Designator | Before ns | After ns | Paired after/before, median [95% bootstrap CI] |
+|---|---:|---:|---:|
+| Function objects | 74.97 | 31.61 | 0.419 [0.388, 0.422] |
+| User symbols | 227.69 | 179.22 | 0.839 [0.766, 0.906] |
+| Built-in symbols | 192.95 | 139.97 | 0.734 [0.686, 0.783] |
+
+All seven pairs improved in each row. EGCL checks the current list
+on every APPLY and passes a sole argument through the ordinary call
+ABI. Entry still builds the rest list. In a separate 40M object run,
+save_rest and pop_value accounted for 543 of 2421 cycle samples.
+
+For comparison, disassembling the same object closure on SBCL 2.6.10
+(speed 3, safety 1, debug 0) shows stack argument copies from a saved
+context and count, indirect calls and a final jump to TAIL-CALL-CALL.
+After 100,000 warm-up calls, TIME reported zero bytes consed across
+50M calls of the closure, including the driver. This excludes creation
+of the closure. The earlier SBCL timing remains the comparison control.
