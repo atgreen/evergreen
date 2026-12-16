@@ -1131,6 +1131,14 @@ slots. Assign each ID before following any edge, including backedges."
                    ;; private helper is replaced with a returning function.
                    (emit :numeric-failure)
                    (emit :label done)))))
+           (integer-assertion (spec fact)
+             (when (and diagnostic
+                        (or (eq fact 'fixnum) (and (consp fact) (eq (car fact) 'integer))))
+               (cons spec (if (eq fact 'fixnum) (target-fixnum-interval s fact) (cdr fact)))))
+           (the-assertion (spec)
+             (let ((fact (check-type-spec spec)))
+               (when (plusp (second (assoc 'safety (environment-policy env))))
+                 (integer-assertion spec fact))))
            (type-declarations (body)
              (loop for decl in (declaration-specs body)
                    when (eq (car decl) 'type) collect (cdr decl)
@@ -1146,13 +1154,11 @@ slots. Assign each ID before following any edge, including backedges."
                             (eq (second spec) (standard-name s "DOUBLE-FLOAT")))
                    (push (cdr var) double-arrays))
                  (when fact (push (cons (cdr var) fact) types)))
-               (when (and diagnostic var
-                          (or (eq fact 'fixnum) (and (consp fact) (eq (car fact) 'integer))))
-                 (let* ((prior (assoc name (environment-integer-assertions env)))
-                        (bounds (if (eq fact 'fixnum) (target-fixnum-interval s fact) (cdr fact)))
-                        (check (cons spec bounds)))
-                   (push (list* name check (cdr prior)) (environment-integer-assertions env))
-                   (assert-interval (expr name (list var)) check policy)))))
+               (let ((check (and var (integer-assertion spec fact))))
+                 (when check
+                   (let ((prior (assoc name (environment-integer-assertions env))))
+                     (push (list* name check (cdr prior)) (environment-integer-assertions env))
+                     (assert-interval (expr name (list var)) check policy))))))
            (declarations (body vars &optional bound)
              (dolist (decl (type-declarations body))
                (dolist (name (cdr decl))
@@ -1671,10 +1677,10 @@ slots. Assign each ID before following any edge, including backedges."
                ((eq (car x) (standard-name s "VALUES"))
                 (let ((hs (inputs (cdr x) vars))) (or (first hs) (constant nil))))
                ((eq (car x) 'the)
-                ;; The seed subset treats THE as an assertion, never as proof.
                 (destructuring-bind (spec form) (cdr x)
-                  (check-type-spec spec)
-                  (expr form vars)))
+                  (let* ((check (the-assertion spec)) (value (expr form vars)))
+                    (when check (assert-interval value check))
+                    value)))
                ((eq (car x) 'quote) (constant (second x)))
                ((member (car x) '(let let*)) (binding x vars))
                ((eq (car x) 'progn) (forms (cdr x) vars))
@@ -2070,10 +2076,11 @@ slots. Assign each ID before following any edge, including backedges."
              ;; INPUTS snapshots each primary before evaluating the next
              ;; form. The final list contributes all its elements.
              (unless args (error "APPLY requires a final list"))
-             (let* ((homes (inputs args vars))
-                    (cursor (new :copy (car (last homes))))
-                    (head (gensym)) (done (gensym)))
-               (apply #'emit :save-values (butlast homes))
+             (let ((homes (inputs args vars)))
+               (spread-homes (butlast homes) (new :copy (car (last homes))))))
+           (spread-homes (prefix cursor)
+             (let ((head (gensym)) (done (gensym)))
+               (apply #'emit :save-values prefix)
                (emit :label head)
                (emit :extend-values cursor cursor)
                (emit :branch-nil cursor done)
@@ -2147,6 +2154,23 @@ slots. Assign each ID before following any edge, including backedges."
            (save-forms (xs vars)
              (dolist (x (butlast xs)) (for-effect x vars))
              (save-expanded (expand-for-core (car (last xs)) env) vars))
+           (checked-results (form vars context)
+             (destructuring-bind (spec source) (cdr form)
+               (let ((check (the-assertion spec)))
+                 (cond ((not check) (in-context (list source) vars context))
+                       (t
+                        (save-forms (list source) vars)
+                        ;; Check only the primary after all values have been evaluated.
+                        ;; Static result homes need no packet round trip.
+                        (cond ((eq (second (car ops)) :save-values)
+                               (let ((homes (cddr (pop ops))))
+                                 (assert-interval (or (car homes) (constant nil)) check)
+                                 (apply #'emit (if (eq context :return) :return :save-values) homes)))
+                              (t
+                               (let ((results (packet-list 1)))
+                                 (assert-interval (new :car results) check)
+                                 (spread-homes nil results)
+                                 (when (eq context :return) (emit :return-saved))))))))))
            (save-expanded (x vars)
              ;; Every normal successor has exactly one published packet.
              ;; A transfer bypasses the normal pop through the cold dispatcher.
@@ -2220,9 +2244,7 @@ slots. Assign each ID before following any edge, including backedges."
                  ((eq op (standard-name s "VALUES"))
                   (apply #'emit :save-values (inputs (cdr x) vars)))
                  ((counted-p op) (counted-form x vars :save))
-                 ((eq op 'the)
-                  (check-type-spec (second x))
-                  (save-forms (cddr x) vars))
+                 ((eq op 'the) (checked-results x vars :save))
                  ((eq op 'progn) (save-forms (cdr x) vars))
                  ((member op '(let let*)) (binding x vars :save))
                  ((eq op 'if)
@@ -2377,9 +2399,7 @@ slots. Assign each ID before following any edge, including backedges."
                  ((scoped-p op) (scoped form vars :return))
                  ((eq op (standard-name s "MULTIPLE-VALUE-BIND")) (value-binding form vars :return))
                  ((counted-p op) (counted-form form vars :return))
-                 ((eq op 'the)
-                  (check-type-spec (second form))
-                  (finish-forms (cddr form) vars))
+                 ((eq op 'the) (checked-results form vars :return))
                  ((eq op 'progn) (finish-forms (cdr form) vars))
                  ((eq op 'if)
                   (destructuring-bind (test yes &optional no) (cdr form)
@@ -2442,7 +2462,9 @@ slots. Assign each ID before following any edge, including backedges."
                                         :operations ops :stack-rest-site rest-site
                                         :trip-tests trip-tests :types types
                                         :notinline notinline :recovery nil)))
-          (when (and check-labels (> next egcl.abi::+home-limit+))
+          ;; Private error paths introduce many short-lived temporaries.
+          ;; Reuse their homes even when the uncompressed frame fits.
+          (when check-labels
             (let ((internal (make-hash-table)))
               (dolist (label check-labels) (setf (gethash label internal) t))
               (pack-local-homes core internal)))

@@ -291,7 +291,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                         "(type-error (c) (type-error-datum c)))") == "5051"
             assert call("(egcl-ext:function-tier 'checked-sum)") == "2"
             # Cover signed imm8, imm32 and scratch-register comparisons.
-            for lo, hi in ((0, 63), (0, 100), (0, 1073741823), (-7, 1073741824)):
+            for lo, hi in ((0, 62), (0, 63), (0, 100), (42, 42), (11, 74),
+                           (-536870912, 536870911), (0, 1073741823), (-7, 1073741824)):
                 spec = f"(integer {lo} {hi})"
                 assert call("(defun pass-small (n) (declare (optimize (speed 3) (safety 1)) "
                             f"(type {spec} n)) n)") == "PASS-SMALL"
@@ -308,6 +309,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                             assert time.monotonic() < deadline
                             assert call("(dotimes (i 5000) (pass-small 42))") == "NIL"
                             time.sleep(.01)
+            check_integer_assertions(call)
             check_backoff(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -324,6 +326,16 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    [body] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM")
+    instructions = [op for _, op in decode(body, work)]
+    path = instructions[:instructions.index("ret")]
+    frame = next(int(m[1], 16) for op in path
+                 if (m := re.fullmatch(r"sub +\$0x([0-9a-f]+),%rsp", op)))
+    assert frame <= 112, frame
+    # Only bits 1..8 may be set in the biased tagged byte.
+    assert sum("$0xfffffffffffffe01," in op for op in path) == 4, path
+    fast = [op.split()[0] for op in path]
+    assert fast.count("add") == 4 and "jo" not in fast, fast
     # Every part of the initial empty rest packet is bypassed. An
     # unrelated outer packet must never be popped by a generic entry.
     for tier in ("T1", "T2"):
@@ -705,6 +717,47 @@ def check_linkage(call):
     assert call("(write-link 10 4)") == "6"
     assert call("(defun linked (x) (+ x 3))") == "LINKED"
     assert call("(list (other-link 4) (funcall *old-link* 4))") == "(7 5)"
+
+
+def check_integer_assertions(call):
+    definitions = {
+        "typed-return": ("(x) (the (signed-byte 8) (values x :tail))", "127"),
+        "typed-forward": ("(f) (the (signed-byte 8) (funcall f))", "#'good-nine"),
+        "typed-save": ("(f) (multiple-value-list (the (signed-byte 8) (funcall f)))", "#'good-nine"),
+        "checked-read-sum": (
+            "(v x) (declare (type simple-vector v) (type (signed-byte 40) x)) "
+            "(+ x " + " ".join(f"(the (signed-byte 8) (svref v {i}))" for i in (3, 0, 1, 2)) + ")",
+            "#(1 -2 3 1) 42"),
+    }
+    assert call("(defun good-nine () (values 127 2 3 4 5 6 7 8 9))") == "GOOD-NINE"
+    for fn, (definition, _) in definitions.items():
+        assert call(f"(defun {fn} {definition})") == fn.upper()
+
+    def rejected(form, datum):
+        result = call(f"(handler-case {form} (type-error (c) "
+                      "(list :bad (type-error-datum c) (type-error-expected-type c))))")
+        assert result == f"(:BAD {datum} (SIGNED-BYTE 8))", (form, result)
+
+    for tier in ("1", "2"):
+        for fn, (_, args) in definitions.items():
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{fn})") != tier:
+                assert tier == "2" and time.monotonic() < deadline, fn
+                assert call(f"(dotimes (i 5000) ({fn} {args}))") == "NIL"
+                time.sleep(.01)
+        assert call("(multiple-value-list (typed-return -128))") == "(-128 :TAIL)"
+        nine = "(127 2 3 4 5 6 7 8 9)"
+        assert call("(multiple-value-list (typed-forward #'good-nine))") == nine
+        assert call("(typed-save #'good-nine)") == nine
+        assert call("(checked-read-sum #(-128 127 1 0) 42)") == "42"
+        rejected("(typed-return -129)", -129)
+        rejected("(typed-forward (lambda () (values)))", "NIL")
+        rejected("(typed-save (lambda () (values 128 2)))", 128)
+        for value in (-129, 128, ":bad", 4611686018427387904):
+            rejected(f"(checked-read-sum #(1 2 {value} 4) 0)", str(value).upper())
+    assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
+    assert call("(let ((x 0)) (multiple-value-list "
+                "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
 
 
 def check_backoff(call):
