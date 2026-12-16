@@ -147,12 +147,15 @@
   (let ((s (%session world)))
     (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT"
                        "LAMBDA-PARAMETERS-LIMIT" "MULTIPLE-VALUES-LIMIT"
-                       "ARRAY-DIMENSION-LIMIT" "ARRAY-TOTAL-SIZE-LIMIT" "CHAR-CODE-LIMIT")
+                       "ARRAY-DIMENSION-LIMIT" "ARRAY-TOTAL-SIZE-LIMIT" "CHAR-CODE-LIMIT"
+                       "INTERNAL-TIME-UNITS-PER-SECOND")
           ;; Positive 2^62 would overflow before subtracting one on target.
           for value in (list 4611686018427387903 -4611686018427387904 (ash 1 30)
                              (ash 1 30) (ash 1 30)
                              ;; A general vector uses two of the u32 word count for metadata.
-                             4294967294 4294967294 #x110000)
+                             4294967294 4294967294 #x110000
+                             ;; Microseconds, as runtime/src/code/clock.rs reports.
+                             1000000)
           do (setf (gethash (standard-name s name) (session-constants s)) value))
     (loop for (name value) in *library-constants*
           do (setf (gethash (standard-name s name) (session-constants s)) value))

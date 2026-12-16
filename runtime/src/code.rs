@@ -3,9 +3,11 @@
 
 //! Single-mutator Linux bootstrap code window.
 mod bridge;
+mod clock;
 mod control;
 mod embedded;
 mod ffi;
+mod sockets;
 mod environment;
 mod events;
 mod files;
@@ -265,6 +267,7 @@ struct Execution {
     inputs: *mut std::ffi::c_void,
     bridges: bool,
     native_libraries: bool,
+    network: bool,
     team: *const (),
     scope: *const (),
     thread_id: usize,
@@ -1114,6 +1117,7 @@ pub struct Window {
     subprocesses: bool,
     bridges: bool,
     native_libraries: bool,
+    network: bool,
     compiler_id: u64,
     inputs: files::Inputs,
 }
@@ -1265,6 +1269,7 @@ impl Window {
             subprocesses: false,
             bridges: false,
             native_libraries: false,
+            network: false,
             compiler_id: 0,
             inputs: Default::default(),
         };
@@ -2305,6 +2310,7 @@ impl Window {
             subprocesses: self.subprocesses,
             bridges: self.bridges,
             native_libraries: self.native_libraries,
+            network: self.network,
             compiler_id: self.compiler_id,
             inputs: (&mut self.inputs as *mut files::Inputs).cast(),
             inline_entry: 0,

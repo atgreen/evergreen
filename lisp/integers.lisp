@@ -188,18 +188,55 @@
   (%require (%rationalp time-zone))
   (%floor (* time-zone 3600)))
 
-(defun %encode-universal-time (second minute hour date month year &optional (time-zone 0))
-  (let ((full (cond ((>= year 100) year) ((< year 76) (+ year 2000)) (t (+ year 1900)))))
-    (+ (* (+ (%days-from-civil full month date) (%unix-epoch-days)) 86400)
-       (* hour 3600) (* minute 60) second (%zone-seconds time-zone))))
+;;; Universal time counts seconds from 1900-01-01 UTC.
+(defun %unix-offset () (* (%unix-epoch-days) 86400))
 
-(defun %decode-universal-time (time &optional (time-zone 0))
-  (multiple-value-bind (days seconds) (%floor (- time (%zone-seconds time-zone)) 86400)
-    (multiple-value-bind (year month date) (%civil-from-days (- days (%unix-epoch-days)))
-      (multiple-value-bind (hour rest) (%floor seconds 3600)
-        (multiple-value-bind (minute second) (%floor rest 60)
-          ;; 1900-01-01 was a Monday, day 0.
-          (values second minute hour date month year (%mod days 7) nil time-zone))))))
+;;; The local time zone at universal TIME, in hours west of UTC
+;;; excluding daylight saving, and whether daylight saving applies.
+(defun %local-zone (time)
+  (let ((code (egcl-prim:clock 4 (- time (%unix-offset)))))
+    (if code
+        (multiple-value-bind (east dst) (%floor code 2)
+          (let ((dst (= dst 1)))
+            (values (/ (- (if dst 3600 0) east) 3600) dst)))
+        (values 0 nil))))
+
+(defun %encode-universal-time (second minute hour date month year &optional (time-zone nil zone-p))
+  (let* ((full (cond ((>= year 100) year) ((< year 76) (+ year 2000)) (t (+ year 1900))))
+         (utc (+ (* (+ (%days-from-civil full month date) (%unix-epoch-days)) 86400)
+                 (* hour 3600) (* minute 60) second)))
+    (if zone-p
+        (+ utc (%zone-seconds time-zone))
+        ;; Find the offset in force at the result, which may differ from
+        ;; the one at the naive guess across a daylight saving change.
+        (let ((guess utc))
+          (dotimes (i 2 guess)
+            (multiple-value-bind (zone dst) (%local-zone guess)
+              (setf guess (+ utc (%zone-seconds (if dst (- zone 1) zone))))))))))
+
+(defun %decode-universal-time (time &optional (time-zone nil zone-p))
+  (multiple-value-bind (zone dst) (if zone-p (values time-zone nil) (%local-zone time))
+    (multiple-value-bind (days seconds)
+        (%floor (- time (%zone-seconds (if dst (- zone 1) zone))) 86400)
+      (multiple-value-bind (year month date) (%civil-from-days (- days (%unix-epoch-days)))
+        (multiple-value-bind (hour rest) (%floor seconds 3600)
+          (multiple-value-bind (minute second) (%floor rest 60)
+            ;; 1900-01-01 was a Monday, day 0.
+            (values second minute hour date month year (%mod days 7) dst zone)))))))
+
+(defun %get-universal-time () (+ (egcl-prim:clock 2) (%unix-offset)))
+
+(defun %get-decoded-time () (%decode-universal-time (%get-universal-time)))
+
+;;; Internal time units are microseconds (INTERNAL-TIME-UNITS-PER-SECOND).
+(defun %get-internal-real-time () (egcl-prim:clock 0))
+
+(defun %get-internal-run-time () (egcl-prim:clock 1))
+
+(defun %sleep (seconds)
+  (%require (and (or (%rationalp seconds) (floatp seconds)) (>= seconds 0)))
+  (egcl-prim:clock 3 (ceiling (* seconds 1000000)))
+  nil)
 
 ;;; A random state owns a copy of the generator's 56 words. NIL copies
 ;;; the current generator, T starts a fresh, reproducible sequence.

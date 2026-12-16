@@ -227,7 +227,7 @@ establish hardware performance or feature parity. See the
 | [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, stacks, fibers and native files |
 | [Timber and Grove](docs/concurrent-gc.md) | Concurrent marking and selective evacuation on Linux x86-64 |
 | [Conditions](docs/conditions.md) and [tooling](docs/tooling.md) | Error handling, debugging and native listings |
-| [Extensions](docs/extensions.md) and [FFI](docs/ffi.md) | Compatibility plans and implementation boundaries |
+| [Extensions](docs/extensions.md), [FFI](docs/ffi.md) and [sockets](docs/sockets.md) | Compatibility plans and implementation boundaries |
 
 ## Development
 
