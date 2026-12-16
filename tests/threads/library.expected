@@ -1,0 +1,9 @@
+dispatch (:LOADED 180000 180000 180000)
+new-methods 435
+make-instance (38962 38962 38962 38962)
+print-read (3000 3000 3000 3000)
+format (3000 3000 3000 3000)
+table (1500 1500 1500 1500)
+table-count 6000
+intern (2000 2000 2000 2000)
+interned 500
