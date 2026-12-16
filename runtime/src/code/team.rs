@@ -21,8 +21,27 @@ use std::{
     time::Instant,
 };
 
+/// What a thread or fiber is doing, as HotSpot's JavaThreadState. Only
+/// `InLisp` can hold unpublished references, so a collection waits for
+/// exactly the threads in that state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ThreadState {
+    /// Created but not yet running.
+    #[default]
+    New,
+    /// Running Lisp or a Rust helper called from it.
+    InLisp,
+    /// Running a deferred native job with its roots published.
+    Native,
+    /// Waiting at a poll with its roots published.
+    Parked,
+    /// Finished.
+    Exited,
+}
+
 #[derive(Default)]
 struct Record {
+    state: ThreadState,
     carrier: Option<usize>,
     handle: Option<usize>,
     cancelled: bool,
@@ -63,8 +82,6 @@ struct State {
     last: usize,
     closing: bool,
     threads: BTreeMap<usize, Record>,
-    // OS threads executing Lisp. A collector waits until it is the last.
-    running: usize,
     stop: bool,
     // Releases, notifications and exits, for waiters that park.
     events: u64,
@@ -74,6 +91,20 @@ struct State {
 }
 
 impl State {
+    fn set(&mut self, id: usize, to: ThreadState) {
+        if let Some(record) = self.threads.get_mut(&id) {
+            record.state = to;
+        }
+    }
+
+    /// Threads other than `id` that may hold unpublished references.
+    fn in_lisp_except(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
+        self.threads
+            .iter()
+            .filter(move |&(&other, r)| other != id && r.state == ThreadState::InLisp)
+            .map(|(&other, _)| other)
+    }
+
     /// Waiting for an event that has since happened, or due.
     fn ready(&self, r: &Record, now: u64) -> bool {
         self.closing || r.wake_at <= now || r.seen.is_some_and(|seen| seen != self.events)
@@ -190,24 +221,27 @@ impl Team {
             // In native code: counted out, roots published, no locks held.
             // A fiber stays mounted on its carrier, as Loom pins a virtual
             // thread during a native call.
-            state.running -= 1;
+            state.set(id, ThreadState::Native);
             self.wake.notify_all();
             drop(state);
             let result = (job.0)();
             state = self.state.lock().unwrap();
             state.threads.get_mut(&id).unwrap().native_result = Some(result);
+            state.set(id, ThreadState::Parked);
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
-            state.running += 1;
+            state.set(id, ThreadState::InLisp);
             return self.unpark(state, id);
         }
         #[cfg(target_arch = "x86_64")]
         if !exec.fiber.is_null() {
             if state.stop {
-                state = self.stopped(state);
+                state = self.stopped(state, id);
             } else {
                 // Return to the carrier's dispatch loop. No mutex guard
-                // survives a stack switch. The carrier resumes us only
-                // when no collection is pending.
+                // survives a stack switch. The carrier marks us InLisp
+                // again, and resumes us only when no collection is pending.
+                state.set(id, ThreadState::Parked);
+                self.wake.notify_all();
                 drop(state);
                 unsafe {
                     stack::suspend(exec.fiber);
@@ -216,7 +250,7 @@ impl Team {
             }
             return self.unpark(state, id);
         }
-        state.running -= 1;
+        state.set(id, ThreadState::Parked);
         self.wake.notify_all();
         #[cfg(target_arch = "x86_64")]
         let mut last = id;
@@ -229,15 +263,15 @@ impl Team {
                 let fiber = state.threads.get_mut(&next).unwrap();
                 fiber.wake_at = 0;
                 fiber.seen = None;
-                state.running += 1;
+                fiber.state = ThreadState::InLisp;
                 let stack = state.stacks.remove(&next).unwrap();
                 drop(state);
                 unsafe {
                     stack.resume();
                 }
                 state = self.state.lock().unwrap();
-                state.running -= 1;
-                // A joiner may already have consumed a finished fiber's
+                // The fiber marked itself Parked or Exited before it
+                // returned here. A joiner may already have consumed a finished fiber's
                 // record before this carrier reacquired the state lock.
                 if state.threads.get(&next).is_some_and(|r| r.result.is_none()) {
                     state.stacks.insert(next, stack);
@@ -265,16 +299,16 @@ impl Team {
         let record = state.threads.get_mut(&id).unwrap();
         record.wake_at = 0;
         record.seen = None;
-        state.running += 1;
+        record.state = ThreadState::InLisp;
         self.unpark(state, id)
     }
 
     // Count this thread out until the collection completes.
-    fn stopped<'g>(&self, mut state: MutexGuard<'g, State>) -> MutexGuard<'g, State> {
-        state.running -= 1;
+    fn stopped<'g>(&self, mut state: MutexGuard<'g, State>, id: usize) -> MutexGuard<'g, State> {
+        state.set(id, ThreadState::Parked);
         self.wake.notify_all();
         let mut state = self.wake.wait_while(state, |s| s.stop).unwrap();
-        state.running += 1;
+        state.set(id, ThreadState::InLisp);
         state
     }
 
@@ -295,7 +329,25 @@ impl Team {
         state.stop = true;
         self.stopping.store(true, Ordering::SeqCst);
         state.arm_others(id);
-        drop(self.wake.wait_while(state, |s| s.running > 1).unwrap());
+        // EGCL_SAFEPOINT_TRACE reports the time to stop every thread and
+        // the last one waited for, as HotSpot's safepoint logging does.
+        let started = Instant::now();
+        let mut last = None;
+        let state = self
+            .wake
+            .wait_while(state, |s| {
+                last = s.in_lisp_except(id).next().or(last);
+                s.in_lisp_except(id).next().is_some()
+            })
+            .unwrap();
+        if std::env::var_os("EGCL_SAFEPOINT_TRACE").is_some() {
+            eprintln!(
+                "safepoint sync_us={} last_thread={:?} threads={}",
+                started.elapsed().as_micros(),
+                last,
+                state.threads.len()
+            );
+        }
         true
     }
 
@@ -331,15 +383,12 @@ pub(super) unsafe fn enter(
         exec.scope = std::ptr::from_ref(scope).cast();
         {
             let mut state = team.state.lock().unwrap();
-            state.running = 1;
-            state
-                .threads
-                .entry(0)
-                .or_insert_with(|| Record {
-                    name: exec.nil,
-                    ..Record::default()
-                })
-                .exec = std::ptr::from_mut(exec).addr();
+            let main = state.threads.entry(0).or_insert_with(|| Record {
+                name: exec.nil,
+                ..Record::default()
+            });
+            main.exec = std::ptr::from_mut(exec).addr();
+            main.state = ThreadState::InLisp;
         }
         let status = unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
         if team.busy() {
@@ -362,9 +411,9 @@ pub(super) unsafe fn enter(
         }
         {
             let mut state = team.state.lock().unwrap();
-            state.running = 0;
             if let Some(main) = state.threads.get_mut(&0) {
                 main.exec = 0;
+                main.state = ThreadState::New;
             }
         }
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.retire(exec.cons_next, exec.cons_end);
@@ -525,13 +574,13 @@ impl Worker {
         let fiber = !exec.fiber.is_null();
         let (callable, closing) = {
             let mut state = team.state.lock().unwrap();
-            // A carrier counts its running fiber. A native thread joins
-            // the running set only between collections.
+            // A carrier marked its fiber InLisp when resuming it. A native
+            // thread starts running Lisp only between collections.
             if !fiber {
                 state = team.wake.wait_while(state, |s| s.stop).unwrap();
-                state.running += 1;
             }
             let record = state.threads.get_mut(&id).unwrap();
+            record.state = ThreadState::InLisp;
             record.exec = std::ptr::from_mut(exec).addr();
             (record.start.take().unwrap(), state.closing)
         };
@@ -580,6 +629,7 @@ impl Worker {
         let mut state = team.state.lock().unwrap();
         let record = state.threads.get_mut(&id).unwrap();
         record.exec = 0;
+        record.state = ThreadState::Exited;
         record.result = Some(if status != 0 {
             Err(())
         } else {
@@ -589,7 +639,6 @@ impl Worker {
             // The carrier counts the worker out once the stack is free.
             return;
         }
-        state.running -= 1;
         state.signal();
         if team.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
             // Let the survivors leave parallel mode at their next poll.
