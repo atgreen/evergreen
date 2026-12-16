@@ -1747,27 +1747,23 @@
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
                (reference c 0 target))
-             (resolver-probe (symbol resolver miss)
-               ;; Put the shared miss branch before the probe so all the
-               ;; tag checks can reach it with a short backward branch.
-               (let ((retry (fresh-label)) (probe (fresh-label)))
-                 (branch nil probe)
-                 (mark-label c retry)
-                 (branch nil miss)
-                 (mark-label c probe)
-                 (flet ((check (tag)
-                          (emit #x44 #x8d #x58 (ldb (byte 8 0) (- tag))
-                                #x41 #xf6 #xc3 +tag-mask+)
-                          (emit-loop-backedge c #x85 retry)))
-                   (load-home 0 resolver)
-                   (check +callable-tag+)
-                   (emit #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
-                   ;; Environment -> captured cell -> state -> ticket -> name.
-                   (loop repeat 4 do
-                     (check +list-tag+)
-                     (emit #x48 #x8b #x40 (ldb (byte 8 0) (- +car-offset+ +list-tag+))))
-                   (memory #x3b 0 symbol)
-                   (branch #x85 miss))))
+             (resolver-probe (symbol resolver miss older)
+               (flet ((check (tag)
+                        (emit #x44 #x8d #x58 (ldb (byte 8 0) (- tag))
+                              #x41 #xf6 #xc3 +tag-mask+)
+                        (branch #x85 miss)))
+                 (load-home 0 resolver)
+                 (check +callable-tag+)
+                 (emit #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
+                 ;; Environment -> captured cell -> state -> ticket.
+                 (loop repeat 3 do
+                   (check +list-tag+)
+                   (emit #x48 #x8b #x40 (ldb (byte 8 0) (- +car-offset+ +list-tag+))))
+                 (check +list-tag+)
+                 (emit #x49 #x89 #xc3) ; ticket in R11
+                 (load-home 0 symbol)
+                 (emit #x49 #x3b #x43 (ldb (byte 8 0) (- +car-offset+ +list-tag+)))
+                 (branch #x85 older)))
              (symbol-binding (bad-call unbound-call)
                (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +symbol-layout+)
                (branch #x85 bad-call)
@@ -2199,13 +2195,21 @@
                             (and (eql plan 14) (= (length inputs) 2))))
                    ;; Read the current callable without a poll. A removed
                    ;; prelinked name may already point at an error thunk.
-                   (let ((miss (fresh-label)) (done (fresh-label)))
-                     (if (eql plan 14)
-                         (resolver-probe (first inputs) (second inputs) miss)
+                   (let ((miss (fresh-label)) (done (fresh-label))
+                         (older (when (eql plan 14) (fresh-label)))
+                         (hit (when (eql plan 14) (fresh-label))))
+                     (if older
+                         (progn
+                           (resolver-probe (first inputs) (second inputs) miss older)
+                           (mark-label c hit))
                          (load-home 0 (first inputs)))
                      (check-rax-tag c +heap-tag+ miss)
                      (symbol-binding miss miss)
                      (branch nil done)
+                     (when older
+                       (mark-label c older)
+                       (emit #x49 #x3b #x43 (- +cdr-offset+ +list-tag+))
+                       (emit-loop-backedge c #x84 hit))
                      (mark-label c miss)
                      (emit #x49 #x8b #x47 +exec-nil+)
                      (mark-label c done))

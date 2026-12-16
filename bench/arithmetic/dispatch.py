@@ -45,6 +45,8 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         return result
 
     names = ["bench-method", "bench-add"]
+    if designator == "two-symbols":
+        names.append("bench-other")
     if not (designator or vector):
         names.append("bench-delta")
     query = "(list " + " ".join(f"(egcl-ext:function-tier '{name})" for name in names) + ")"
@@ -56,7 +58,7 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
 
     def sample(n):
         before = time.clock_gettime_ns(clock)
-        args = "*op* *other*" if alternate else "*op*"
+        args = "*op* *other*" if alternate or designator == "two-symbols" else "*op*"
         if width:
             args = "*receiver* *objects*"
         elif pairs:
@@ -68,7 +70,8 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             bonus = cycles * sum(range(width)) + sum(range(tail))
         else:
             bonus = n // 2 if alternate else 0
-        assert int(value) == 3 * n + bonus, value
+        expected_value = 7 * n if designator == "two-symbols" else 3 * n + bonus
+        assert int(value) == expected_value, value
         return elapsed
 
     if pairs or width:
@@ -106,6 +109,13 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         call("(defun bench-method (n v) (declare (notinline bench-add)) "
              "(let ((x 0)) (dotimes (i n x) (setf x (bench-add v x)))))")
         call("(defparameter *op* (vector 1 -2 3 1))")
+    elif designator == "two-symbols":
+        call("(defun bench-add (x) (+ x 3))")
+        call("(defun bench-other (x) (+ x 4))")
+        call("(defun bench-method (n op other) (let ((x 0)) "
+             "(dotimes (i n x) (setf x (funcall other (funcall op x))))))")
+        call("(defparameter *op* 'bench-add)")
+        call("(defparameter *other* 'bench-other)")
     elif designator:
         call("(defun bench-add (x) (+ x 3))")
         call("(defun bench-method (n op) (let ((x 0)) "
@@ -175,7 +185,8 @@ def main():
     promotion.add_argument("--baseline-t1-generics", action="store_true")
     promotion.add_argument("--t1", action="store_true", help="keep both EGCL workloads in T1")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--funcall", choices=["function", "symbol"])
+    mode.add_argument("--funcall", choices=["function", "symbol", "two-symbols"],
+                      help="two-symbols makes two alternating calls per iteration")
     parser.add_argument("--declared", action="store_true", help="declare vector and integer ranges")
     mode.add_argument("--vector", action="store_true", help="four constant-index reads per named call")
     parser.add_argument("--fixed-reader", action="store_true", help="read the fixed first receiver")
@@ -206,7 +217,7 @@ def main():
         runs = []
         for i, binary in enumerate((args.baseline, args.candidate)):
             tiers = "(2 1 1)" if i == 0 and args.baseline_t1_generics else "(2 2 2)"
-            if args.funcall or args.vector:
+            if (args.funcall and args.funcall != "two-symbols") or args.vector:
                 tiers = "(1 1)" if args.t1 else "(2 2)"
             elif args.t1:
                 tiers = "(1 1 1)"

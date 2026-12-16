@@ -2747,3 +2747,41 @@ function object. SBCL retired 68 and 57 instructions respectively.
 Alternating symbols and positive helper lookups can still miss every
 time and pay the extra probe cost. These numbers measure steady
 repeated calls only.
+
+### Two symbol misses per session (eg2-61rb)
+
+Against 5a721a206, keep a second absent name in the ticket's CDR.
+Probe it only after a mismatch. The first implementation branched
+on a first-name hit and slowed repeated single-name calls by 9%.
+The final layout falls through on the first match and puts the
+second comparison after the successful binding lookup.
+
+Use the preceding CPU 4 procedure with 12 fresh pairs after four
+pilot pairs. Add dispatch.py --funcall two-symbols, which calls
+two functions adding 3 and 4, checks 7n and waits for all three
+definitions to reach T2. Use 3.5M iterations on main and 65M on
+the candidate. For this row divide the reported iteration time by
+two. Both calls share one helper table. The other rows retain 120M
+symbol and 160M function iterations.
+
+| Designator | Main ns/call | Candidate ns/call | Faster pairs | Ratio and 95% interval |
+|---|---:|---:|---:|---:|
+| Two symbols | 47.409 | 2.252 | 12/12 | 0.048 [0.031, 0.048] |
+| One symbol | 2.422 | 2.323 | 12/12 | 0.961 [0.956, 0.963] |
+| Function | 1.524 | 1.520 | 8/12 | 0.997 [0.995, 1.008] |
+
+Two distinct misses now fit without allocating another object.
+Cycling through three or more symbols can still evict on every call.
+
+On CPU 5, nine pairs per process pair with 160M iterations each,
+24 warmup batches and optimized SBCL 2.6.10 first gave the following
+medians per call. The first run overlapped other validation. Keep both
+runs because shared-host timing varied, particularly for two symbols.
+
+| Workload | SBCL / EGCL ns, overlapping | SBCL / EGCL ns, separate | Separate paired EGCL/SBCL 95% interval |
+|---|---:|---:|---:|
+| Two symbols | 2.013 / 2.516 | 2.227 / 2.247 | [0.896, 1.125] |
+| One symbol | 2.311 / 2.315 | 2.311 / 2.319 | [0.862, 1.005] |
+| Function | 2.099 / 1.527 | 2.100 / 1.522 | [0.718, 0.729] |
+
+Only the function-object comparison consistently favors EGCL.

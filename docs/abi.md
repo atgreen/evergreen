@@ -85,10 +85,12 @@ tiers. Other targets leave resolution to Lisp. The portable helper
 returns NIL to force the same fallback.
 
 The resolver has one lexical capture. Starting at the callable's
-environment, four checked CAR loads yield the captured variable cell,
-the shared session state, the current ticket and the last symbol known
-absent from the helper table. Inserting a symbol retires the ticket
-by clearing CAR of the shared state. An older lookup that finishes
+environment, three checked CAR loads yield the captured variable cell,
+the shared session state and the current ticket. The ticket is a cons
+whose CAR and CDR record the last two symbol misses (or NIL for
+unused entries). Hits do not reorder the pair. Inserting a symbol
+retires the ticket by clearing CAR of the shared state.
+An older lookup that finishes
 writing the retired ticket cannot make it visible again. Separate
 helper tables have separate states. As with the table itself, mutation
 requires synchronization by the owner.

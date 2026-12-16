@@ -328,13 +328,16 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
     # The resolver probe must actually reach the promoted caller. Look
-    # for the closure environment and four checked CAR loads before the
+    # for the closure environment and both ticket comparisons before the
     # first call, not the separate symbol fallback at the end of the body.
     [indirect] = installed(dump, "COMMON-LISP-USER::INDIRECT")
     ops = [op for _, op in decode(indirect, work)]
     probe = ops[:next(i for i, op in enumerate(ops) if op.startswith("call"))]
     assert any(op.endswith("0xd(%rax),%rax") for op in probe), probe
-    assert sum(op.endswith("-0x1(%rax),%rax") for op in probe) == 4, probe
+    assert sum(op.endswith("-0x1(%rax),%rax") for op in probe) == 3, probe
+    for offset in ("-0x1", "0x7"):
+        assert any(op.startswith("cmp") and op.endswith(offset + "(%r11),%rax")
+                   for op in probe), probe
     for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
         [body] = installed(dump, "EGCL-MOP::" + helper)
         assert body
@@ -549,6 +552,10 @@ def check_designators(call):
     assert call("(multiple-value-list (indirect 'many-results 3))") == "(5 :NEW)"
     for name in modes:
         assert call(f"(dotimes (i 10000) ({name} 'many-results i))") == "NIL"
+        # Leave MANY-RESULTS in the second field. A new override must
+        # invalidate both names, including the older one.
+        assert call(f"({name} 'other-designators::many-results 4)") == "24"
+        assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(6 :NEW)"
         call("(setf (gethash 'many-results *helpers*) (lambda (x) (values x :override)))")
         assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(4 :OVERRIDE)"
         assert call(f"({name} 'other-designators::many-results 4)") == "24"

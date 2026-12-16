@@ -14,19 +14,21 @@
         (unless ticket
           (setf ticket (cons nil nil) (car state) ticket))
         (multiple-value-bind (helper present) (%gethash fn (cdr state))
-          (unless present (setf (car ticket) fn))
+          (unless present
+            (setf (cdr ticket) (car ticket) (car ticket) fn))
           (or helper (%callable-binding fn)
               (error 'undefined-function :name fn))))
       fn))
 
 (defun %designator-resolver (table)
   ;; The sole capture is shared across this session's resolver closures.
-  ;; Its CAR points to a replaceable ticket. Only the name is cached.
+  ;; Its CAR points to a replaceable ticket. Both fields cache names only.
   (let ((state (or (%table-symbol-miss table)
                    (setf (%table-symbol-miss table) (cons nil table)))))
     (lambda (fn)
       (let ((ticket (car state)))
-        (or (and fn (eq fn (car ticket)) (%callable-binding fn))
+        (or (and fn (or (eq fn (car ticket)) (eq fn (cdr ticket)))
+                 (%callable-binding fn))
             (%lookup-designator state fn ticket))))))
 
 (defun %copy-slots (slots)
