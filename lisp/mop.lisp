@@ -551,23 +551,24 @@
 
 (defun %lookup-class-entry (class entries)
   ;; The caller excludes NIL, so empty keys can never match. Keep these
-  ;; comparisons straight-line for the bootstrap compiler. Two direct
-  ;; entries in the caller plus fourteen here bound the history at 16.
+  ;; comparisons straight-line for the bootstrap compiler. Test the highest
+  ;; key first so its bounds check covers every later key and payload.
+  ;; Two direct entries in the caller plus fourteen here bound the history at 16.
   (cond
-    ((eq class (svref entries 0)) (svref entries 1))
-    ((eq class (svref entries 2)) (svref entries 3))
-    ((eq class (svref entries 4)) (svref entries 5))
-    ((eq class (svref entries 6)) (svref entries 7))
-    ((eq class (svref entries 8)) (svref entries 9))
-    ((eq class (svref entries 10)) (svref entries 11))
-    ((eq class (svref entries 12)) (svref entries 13))
-    ((eq class (svref entries 14)) (svref entries 15))
-    ((eq class (svref entries 16)) (svref entries 17))
-    ((eq class (svref entries 18)) (svref entries 19))
-    ((eq class (svref entries 20)) (svref entries 21))
-    ((eq class (svref entries 22)) (svref entries 23))
-    ((eq class (svref entries 24)) (svref entries 25))
-    ((eq class (svref entries 26)) (svref entries 27))
+    ((eq class (svref entries 27)) (svref entries 26))
+    ((eq class (svref entries 25)) (svref entries 24))
+    ((eq class (svref entries 23)) (svref entries 22))
+    ((eq class (svref entries 21)) (svref entries 20))
+    ((eq class (svref entries 19)) (svref entries 18))
+    ((eq class (svref entries 17)) (svref entries 16))
+    ((eq class (svref entries 15)) (svref entries 14))
+    ((eq class (svref entries 13)) (svref entries 12))
+    ((eq class (svref entries 11)) (svref entries 10))
+    ((eq class (svref entries 9)) (svref entries 8))
+    ((eq class (svref entries 7)) (svref entries 6))
+    ((eq class (svref entries 5)) (svref entries 4))
+    ((eq class (svref entries 3)) (svref entries 2))
+    ((eq class (svref entries 1)) (svref entries 0))
     (t nil)))
 
 (defun %extend-class-history (class payload history)
@@ -577,9 +578,10 @@
     (if (= count 28)
         history
         (let ((new (make-array 29 :initial-element nil)))
-          (dotimes (i count) (setf (svref new i) (svref history i)))
-          (setf (svref new count) class
-                (svref new (1+ count)) payload
+          (dotimes (i count)
+            (let ((j (- 27 i))) (setf (svref new j) (svref history j))))
+          (setf (svref new (- 27 count)) class
+                (svref new (- 26 count)) payload
                 (svref new 28) (+ count 2))
           new))))
 

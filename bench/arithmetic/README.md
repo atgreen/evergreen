@@ -2537,3 +2537,21 @@ iteration respectively. Separate warmed comparisons with optimized
 SBCL 2.6.10 gave 23.40 vs 7.11 ns and 58.66 vs 8.24 ns. Only a single
 layout with an ordinary tagged representation is eligible. The original
 object reaches the type error path on either a tag or layout mismatch.
+
+### Checking the highest class key first (eg2-huww)
+
+Fill each 14-pair snapshot backwards, preserving insertion order and
+the two direct keys. The first SVREF now proves all subsequent accesses
+in bounds. On Linux x86-64 against #1210, objdump of the installed
+T2 %LOOKUP-CLASS-ENTRY shows one JAE instead of 28 and 1253 bytes
+instead of 1739. Two classes bypass this routine entirely.
+
+Repeat the eg2-ogvm fresh-pair protocol with four classes at 7.8M
+iterations and sixteen at 5.7M. Four classes were inconclusive
+(42.36 to 42.29 ns, ratio 0.999 [0.908, 1.003]). Sixteen improved in
+10 of 12 pairs (59.08 to 58.33 ns, ratio 0.990 [0.917, 0.995]).
+A CPU 5 perf stat sample at sixteen classes retired 1458 vs 1410
+instructions per iteration. The smaller code change is more reliable
+than the timing effect. Separate CPU 5 comparisons with SBCL 2.6.10
+using the eg2-ogvm settings gave 42.22 vs 7.58 ns at four classes and
+68.08 vs 8.24 at sixteen.

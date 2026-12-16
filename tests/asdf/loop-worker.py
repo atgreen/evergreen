@@ -330,6 +330,9 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
         [body] = installed(dump, "EGCL-MOP::" + helper)
         assert body
+        if helper == "%LOOKUP-CLASS-ENTRY":
+            # The first key dominates all remaining key and payload reads.
+            assert sum(op.startswith("jae ") for _, op in decode(body, work)) == 1
     [baseline] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM", "T1")
     assert sum("$0xfffffffffffffe01," in op for _, op in decode(baseline, work)) == 4
     [body] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM")
