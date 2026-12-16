@@ -151,6 +151,23 @@ with tempfile.TemporaryDirectory() as directory:
 """) == ["T", "LATE", "4", "4", "*H*", "NIL", "(3 :NEW)", "T", "4",
          "LATE", "LATE", "LATE", "5"]
 
+    # Force the session helper table across page boundaries. Look up
+    # uninterned symbols through a FASL caller, then replace a present
+    # NIL value. A present key must never enter the absent-name cache.
+    assert run("""(load "designator.fasl")
+(defparameter *h* (egcl.xc::session-helpers (egcl.xc::resident-session)))
+(defparameter *keys* (make-array 3000))
+(dotimes (i (length *keys*) t)
+  (let ((sym (gensym)))
+    (setf (aref *keys* i) sym (gethash sym *h*) (if (oddp i) #'1+ #'1-))))
+(dotimes (i (length *keys*) :pass)
+  (assert (= (resolve-late (aref *keys* i) 10) (if (oddp i) 11 9))))
+(defun placeholder (x) (+ x 5))
+(progn (setf (gethash 'placeholder *h*) nil) (resolve-late 'placeholder 8))
+(progn (setf (gethash 'placeholder *h*) #'1-) (resolve-late 'placeholder 8))
+(progn (remhash 'placeholder *h*) (resolve-late 'placeholder 8))
+""") == ["T", "*H*", "*KEYS*", "T", ":PASS", "PLACEHOLDER", "13", "7", "13"]
+
     # A restored session must remember the embedded compiler's DEFVARs.
     # An ordinary lexical binding would be invisible in the reader function.
     assert run("""(defun read-ties () egcl.xc::*prefer-ties*)
