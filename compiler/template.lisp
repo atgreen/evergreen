@@ -788,6 +788,52 @@
     (funcall store item 0)
     (funcall store present 2)))
 
+(defun emit-resolver-probe (c symbol resolver miss done load-home branch binding)
+  (flet ((check (tag)
+           (octets c #x44 #x8d #x58 (ldb (byte 8 0) (- tag))
+                 #x41 #xf6 #xc3 +tag-mask+)
+           (funcall branch #x85 miss)))
+    (funcall load-home 0 resolver)
+    (check +callable-tag+)
+    (octets c #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
+    ;; Environment -> captured cell -> state -> ticket.
+    (loop repeat 3 do
+      (check +list-tag+)
+      (octets c #x48 #x8b #x40 (ldb (byte 8 0) (- +car-offset+ +list-tag+))))
+    (check +list-tag+)
+    (octets c #x49 #x89 #xc3)
+    (funcall load-home 0 symbol)
+    (let ((other (fresh-label)) (ordinary (fresh-label)))
+      ;; Leave a single ordinary name on the straight-line path.
+      (octets c #x49 #x3b #x43 (ldb (byte 8 0) (- +car-offset+ +list-tag+)))
+      (funcall branch #x85 other)
+      (mark-label c ordinary)
+      (check +heap-tag+)
+      (funcall binding miss miss)
+      (funcall branch nil done)
+      (mark-label c other)
+      (octets c #x49 #x8b #x43 (- +cdr-offset+ +list-tag+))
+      (check +heap-tag+)
+      (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
+      (funcall branch #x85 miss)
+      (octets c #x48 #x83 #x78 (- 8 +heap-tag+) 30) ; tagged length 15
+      (funcall branch #x85 miss)
+      (octets c #x49 #x89 #xc3)
+      (funcall load-home 0 symbol)
+      (octets c #x49 #x3b #x47 +exec-nil+)
+      (funcall branch #x84 miss)
+      ;; Each miss skips MOV and JMP. Hits load the corresponding
+      ;; helper and skip the remaining 12-byte probes and miss JMP.
+      (dotimes (i 7)
+        (let ((offset (- (+ 16 (* i 8)) +heap-tag+)))
+          (octets c #x49 #x3b #x43 offset #x75 6
+                    #x4d #x8b #x5b (+ offset 56) #xeb (+ 5 (* 12 (- 6 i))))))
+      (funcall branch nil miss)
+      (octets c #x4d #x3b #x5f +exec-nil+)
+      (funcall branch #x84 ordinary)
+      (octets c #x4c #x89 #xd8)
+      (funcall branch nil done))))
+
 (defun emit-tail-invoke (c ranged)
   ;; A ranged caller can have extra incoming stack words. The walker
   ;; derives the parent's position from the callee count. Keep the
@@ -1784,23 +1830,6 @@
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
                (reference c 0 target))
-             (resolver-probe (symbol resolver miss older)
-               (flet ((check (tag)
-                        (emit #x44 #x8d #x58 (ldb (byte 8 0) (- tag))
-                              #x41 #xf6 #xc3 +tag-mask+)
-                        (branch #x85 miss)))
-                 (load-home 0 resolver)
-                 (check +callable-tag+)
-                 (emit #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
-                 ;; Environment -> captured cell -> state -> ticket.
-                 (loop repeat 3 do
-                   (check +list-tag+)
-                   (emit #x48 #x8b #x40 (ldb (byte 8 0) (- +car-offset+ +list-tag+))))
-                 (check +list-tag+)
-                 (emit #x49 #x89 #xc3) ; ticket in R11
-                 (load-home 0 symbol)
-                 (emit #x49 #x3b #x43 (ldb (byte 8 0) (- +car-offset+ +list-tag+)))
-                 (branch #x85 older)))
              (symbol-binding (bad-call unbound-call)
                (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +symbol-layout+)
                (branch #x85 bad-call)
@@ -2236,21 +2265,15 @@
                             (and (eql plan 14) (= (length inputs) 2))))
                    ;; Read the current callable without a poll. A removed
                    ;; prelinked name may already point at an error thunk.
-                   (let ((miss (fresh-label)) (done (fresh-label))
-                         (older (when (eql plan 14) (fresh-label)))
-                         (hit (when (eql plan 14) (fresh-label))))
-                     (if older
+                   (let ((miss (fresh-label)) (done (fresh-label)))
+                     (if (eql plan 14)
+                         (emit-resolver-probe c (first inputs) (second inputs) miss done
+                                              #'load-home #'branch #'symbol-binding)
                          (progn
-                           (resolver-probe (first inputs) (second inputs) miss older)
-                           (mark-label c hit))
-                         (load-home 0 (first inputs)))
-                     (check-rax-tag c +heap-tag+ miss)
-                     (symbol-binding miss miss)
-                     (branch nil done)
-                     (when older
-                       (mark-label c older)
-                       (emit #x49 #x3b #x43 (- +cdr-offset+ +list-tag+))
-                       (emit-loop-backedge c #x84 hit))
+                           (load-home 0 (first inputs))
+                           (check-rax-tag c +heap-tag+ miss)
+                           (symbol-binding miss miss)
+                           (branch nil done)))
                      (mark-label c miss)
                      (emit #x49 #x8b #x47 +exec-nil+)
                      (mark-label c done))
