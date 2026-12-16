@@ -690,8 +690,10 @@ lets the overflow edge invert an in-place operation modulo word size."
             (let* ((to (arc-to edge)) (required (aref entries (bb-index to))))
               (when required
                 (assert (not (member (arc-kind edge) '(:attempt :transfer :unwind :landing))))
-                (loop for param in (bb-parameters to) for arg in (arc-arguments edge)
-                      when (member param required) do (assert (member arg known)))))))))))
+                (loop with tested = (edge-tested-fixnum edge)
+                      for param in (bb-parameters to) for arg in (arc-arguments edge)
+                      when (member param required) do
+                        (assert (or (eq arg tested) (member arg known))))))))))))
 
 (defun verify-assignment (machine allocation)
   ;; Symbolically execute moves and definition writes. Establish each

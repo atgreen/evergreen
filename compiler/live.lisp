@@ -230,6 +230,20 @@
       (pushnew dst facts)))
   facts)
 
+(defun edge-tested-fixnum (edge)
+  ;; FIXNUM-TEST returns NIL on failure. Its truth operand may itself
+  ;; be NIL, so only the non-NIL successor provides a witness. Keep
+  ;; the exact SSA input, even if a later write reused its frame slot.
+  (when (eq (arc-kind edge) :next)
+    (let* ((from (arc-from edge))
+           (branch (car (last (bb-instructions from)))))
+      (when (and branch (eq (instruction-op branch) :branch-nil))
+        (let* ((flag (first (instruction-inputs branch)))
+               (test (ssa-name-origin flag)))
+          (when (and (eq (ssa-name-block flag) from) (instruction-p test)
+                     (eq (instruction-op test) :fixnum-test))
+            (first (instruction-inputs test))))))))
+
 (defun incoming-fixnums (machine block exits)
   ;; Start with the first reachable predecessor. A newly reached
   ;; backedge can remove a fact, so don't change any checks until the
@@ -244,6 +258,8 @@
                (return-from incoming-fixnums nil))
              (let ((out (aref exits (bb-index (arc-from edge)))))
                (unless (eq out :unseen)
+                 (let ((tested (edge-tested-fixnum edge)))
+                   (when tested (pushnew tested out)))
                  (setf result
                        (loop for param in (bb-parameters block)
                              for arg in (arc-arguments edge)

@@ -444,6 +444,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [walk] = installed(dump, "COMMON-LISP-USER::LIST-SUM")
     hot = hot_iteration(decode(walk, work), short_backedge=True)
     assert not any(op.startswith("jmp ") for op in hot), hot
+    [typed] = installed(dump, "COMMON-LISP-USER::TYPED-LIST-SUM")
+    path = hot_iteration(decode(typed, work), short_backedge=True)
+    # Check each element and the potentially boxed result of generic +.
+    assert sum("test " in op and "$0x1," in op for op in path) == 2, path
+    assert any(op.startswith("jo ") for op in path), path
     # A copied list retains its tag across field loads. A replacement
     # value and a join whose first access can be skipped need fresh tests.
     for suffix, count in (("PAIR", 1), ("REPLACED", 2), ("JOIN", 2)):
@@ -707,6 +712,10 @@ def check_repeated_reads(call):
     call("(defun list-sum (xs) (let ((total 0)) (tagbody next "
          "(unless xs (return-from list-sum total)) (incf total (car xs)) "
          "(setq xs (cdr xs)) (go next))))")
+    call("(defun typed-list-sum (xs) (declare (type list xs)) "
+         "(let ((total 0)) (declare (fixnum total)) (tagbody next "
+         "(unless xs (return-from typed-list-sum total)) "
+         "(incf total (the fixnum (car xs))) (setq xs (cdr xs)) (go next))))")
     call("(defun list-pair (x) (let ((y x)) (values (car x) (cdr y))))")
     call("(defun list-replaced (x y) (let ((a (car x))) (setq x y) (values a (cdr x))))")
     call("(defun list-join (x flag) (values (if flag (car x) 0) (cdr x)))")
@@ -722,6 +731,7 @@ def check_repeated_reads(call):
          "(values old (setf (svref w 1) x) x)))")
     call("(defun read-new (v b) (let ((a (svref v 2))) (setq v b) (values a (svref v 1))))")
     for name, args in (("list-sum", "'(1 2 3)"),
+                       ("typed-list-sum", "'(1 2 3)"),
                        ("list-pair", "'(1 . 2)"), ("list-replaced", "'(1) '(2 . 3)"),
                        ("list-join", "'(1 . 2) t"), ("list-update", "(cons 3 4) i"),
                        ("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
@@ -739,6 +749,10 @@ def check_repeated_reads(call):
     assert call("(multiple-value-list (list-pair '(1 . 2)))") == "(1 2)"
     assert call("(multiple-value-list (list-update (cons 1 2) 9))") == "(1 9)"
     assert call("(list (list-sum nil) (list-sum '(42)) (list-sum '(2 -5 4)))") == "(0 42 1)"
+    for xs, bad in (("(1 :bad)", ":BAD"), ("(4611686018427387903 1)", "4611686018427387904")):
+        form = f"(typed-list-sum '{xs})"
+        assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == bad, xs
+    assert call("(typed-list-sum '(3 -2 4))") == "5"
     for form in ("(list-sum '(1 . :bad))", "(list-pair :bad)", "(list-replaced '(1) :bad)", "(list-join :bad nil)"):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == ":BAD", form
     assert call("(multiple-value-list (read-again #(2 4 6 8) 1))") == "(6 2 8 4)"
