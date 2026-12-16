@@ -308,8 +308,19 @@
   (let ((function (pointer-address pointer)))
     (when (zerop function) (%ffi-error "Foreign call through a null pointer"))
     (multiple-value-bind (code kind) (%type-code return-type)
-      (%bits-value kind (egcl-prim:foreign-operation
-                         9 function (%descriptor code argument-types arguments fixed-count))))))
+      (%bits-value kind (%native-result
+                         (egcl-prim:foreign-operation
+                          9 function (%descriptor code argument-types arguments fixed-count)))))))
+
+;;; While other threads run, the runtime defers a foreign call to this
+;;; thread's next park and answers NIL. The thread then yields, so the
+;;; call runs with its roots published and collections need not wait,
+;;; and fetches the result.
+(defun %native-result (value)
+  (if value
+      value
+      (progn (egcl-thread:thread-yield)
+             (egcl-prim:foreign-operation 13))))
 
 ;;; The descriptor of runtime operation 12: a header like %DESCRIPTOR's,
 ;;; then the result and each argument as its code (#xFF for an aggregate)
@@ -353,7 +364,8 @@
                         collect (let ((size (foreign-type-size type)))
                                   (when (zerop size) (%ffi-error "VOID is not an argument type"))
                                   (list type (%access buffer 0 size)))))))
-      (egcl-prim:foreign-operation 12 function (%buffered-descriptor fixed-count entries))
+      (%native-result
+       (egcl-prim:foreign-operation 12 function (%buffered-descriptor fixed-count entries)))
       (if (zerop result-size) nil result-buffer))))
 
 ;;; Callbacks

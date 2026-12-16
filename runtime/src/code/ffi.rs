@@ -324,17 +324,36 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let Some(Output::Bits(raw)) = (unsafe { call.invoke(function as usize) }) else {
-                exec.pending = exec.type_error;
-                return 0;
-            };
             let code = match call.result {
                 Returned::Scalar(code) if code & FLOATING != 0 => code & 15,
                 Returned::Scalar(code) => code,
                 _ => 0,
             };
-            result_integer(exec, code, raw)
+            // The decoded call owns raw words only. While other threads
+            // run, make it at the next park so collections need not wait.
+            let job = Box::new(move || match unsafe { call.invoke(function as usize) } {
+                Some(Output::Bits(raw)) => Some((code, raw)),
+                _ => None,
+            });
+            match unsafe { super::team::defer_native(exec, job) } {
+                None => exec.nil,
+                Some(job) => match job() {
+                    Some((code, raw)) => result_integer(exec, code, raw),
+                    None => {
+                        exec.pending = exec.type_error;
+                        0
+                    }
+                },
+            }
         }
+        // The result of a call deferred by operation 9 or 12.
+        (Some(13), &[]) => match unsafe { super::team::take_native_result(exec) } {
+            Some(Some((code, raw))) => result_integer(exec, code, raw),
+            _ => {
+                exec.pending = exec.type_error;
+                0
+            }
+        },
         (Some(12), &[function, descriptor]) => {
             let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
             let call = (|| {
@@ -347,19 +366,30 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let Some(result) = (unsafe { call.invoke(function as usize) }) else {
+            // The output buffer is foreign memory, so the job may run
+            // after a collection has moved managed objects.
+            let output = output as usize;
+            let job = Box::new(move || {
+                let result = unsafe { call.invoke(function as usize) }?;
+                let p = output as *mut u8;
+                match (&call.result, result) {
+                    (Returned::Scalar(code), Output::Bits(bits)) => unsafe {
+                        write(p, (code & 15) as usize, bits)
+                    },
+                    (Returned::Aggregate(_), Output::Bytes(bytes)) => unsafe {
+                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len())
+                    },
+                    _ => {}
+                }
+                Some((0, 0))
+            });
+            let job = match unsafe { super::team::defer_native(exec, job) } {
+                None => return exec.nil,
+                Some(job) => job,
+            };
+            if job().is_none() {
                 exec.pending = exec.type_error;
                 return 0;
-            };
-            let p = output as *mut u8;
-            match (&call.result, result) {
-                (Returned::Scalar(code), Output::Bits(bits)) => unsafe {
-                    write(p, (code & 15) as usize, bits)
-                },
-                (Returned::Aggregate(_), Output::Bytes(bytes)) => unsafe {
-                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len())
-                },
-                _ => {}
             }
             2
         }

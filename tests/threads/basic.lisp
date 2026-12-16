@@ -114,3 +114,16 @@
                                    :ok))))))
                     (list (mapcar #'egcl-thread:join-thread ts)
                           (loop for k below 4 sum (loop for i below 20 count (find-package (format nil "TT-PKG-~D-~D" k i)))))))
+
+;; A thread sleeping in C does not hold up collections needed by others.
+(check "native-call" (let* ((usleep (egcl-ffi:foreign-symbol-pointer "usleep"))
+                            (labs (egcl-ffi:foreign-symbol-pointer "labs"))
+                            (t0 (get-internal-real-time))
+                            (sleeper (egcl-thread:make-thread
+                                      (lambda () (egcl-ffi:foreign-call usleep :int '(:unsigned-int) '(1000000)))))
+                            (worker (egcl-thread:make-thread
+                                     (lambda ()
+                                       (let ((l nil)) (dotimes (i 400000) (push (list i) l)) (egcl-ext:gc :full t))
+                                       (list (egcl-ffi:foreign-call labs :long '(:long) '(-42))
+                                             (< (- (get-internal-real-time) t0) (* 0.9 internal-time-units-per-second)))))))
+                       (list (egcl-thread:join-thread worker) (egcl-thread:join-thread sleeper))))

@@ -36,7 +36,16 @@ struct Record {
     exec: usize,
     // Parked until the team's event count differs from this value.
     seen: Option<u64>,
+    // A blocking native call deferred to this thread's next park, where
+    // it runs with roots published, and its raw result.
+    native: Option<NativeJob>,
+    native_result: Option<Option<(u8, u64)>>,
 }
+
+/// Work that touches no managed memory, such as a foreign call whose
+/// arguments are already raw words. It runs while the thread is parked,
+/// so collections need not wait for it (HotSpot's _thread_in_native).
+pub(super) struct NativeJob(Box<dyn FnOnce() -> Option<(u8, u64)> + Send>);
 
 struct Held {
     key: usize,
@@ -177,6 +186,20 @@ impl Team {
         let id = exec.thread_id;
         let mut state = self.state.lock().unwrap();
         state.threads.get_mut(&id).unwrap().parked = roots;
+        if let Some(job) = state.threads.get_mut(&id).unwrap().native.take() {
+            // In native code: counted out, roots published, no locks held.
+            // A fiber stays mounted on its carrier, as Loom pins a virtual
+            // thread during a native call.
+            state.running -= 1;
+            self.wake.notify_all();
+            drop(state);
+            let result = (job.0)();
+            state = self.state.lock().unwrap();
+            state.threads.get_mut(&id).unwrap().native_result = Some(result);
+            state = self.wake.wait_while(state, |s| s.stop).unwrap();
+            state.running += 1;
+            return self.unpark(state, id);
+        }
         #[cfg(target_arch = "x86_64")]
         if !exec.fiber.is_null() {
             if state.stop {
@@ -1149,4 +1172,29 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
         }
     }
     unsafe { schedule(exec, fp, pc) }
+}
+
+/// Defer a blocking native job to this thread's next park while other
+/// threads run. Returns the job when it must run directly instead.
+pub(super) unsafe fn defer_native(
+    exec: &mut Execution,
+    job: Box<dyn FnOnce() -> Option<(u8, u64)> + Send>,
+) -> Option<Box<dyn FnOnce() -> Option<(u8, u64)> + Send>> {
+    let Some(team) = (unsafe { parallel(exec) }) else {
+        return Some(job);
+    };
+    let mut state = team.state.lock().unwrap();
+    let record = state.threads.get_mut(&exec.thread_id).unwrap();
+    record.native = Some(NativeJob(job));
+    record.native_result = None;
+    exec.yield_now = true;
+    exec.poll_requested = true;
+    exec.poll = Some(super::poll);
+    None
+}
+
+/// The result of the deferred job, once the thread has parked.
+pub(super) unsafe fn take_native_result(exec: &Execution) -> Option<Option<(u8, u64)>> {
+    let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
+    team.state.lock().unwrap().threads.get_mut(&exec.thread_id)?.native_result.take()
 }
