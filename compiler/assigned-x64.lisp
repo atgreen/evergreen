@@ -1151,6 +1151,53 @@
                                         (cdr tail)))))))))
     inverted))
 
+(defun x64-rest-join-homes (machine bind)
+  ;; Rejoin just before the allocator reloads registers after BIND.
+  ;; Check the actual split locations at the clobber point.
+  (let ((live (machine-function-liveness machine))
+        (plan (machine-function-assignment machine)))
+    (loop for block across (machine-function-blocks machine) for index from 0 do
+      (dolist (op block)
+        (when (eql bind (instruction-id (machine-op-source op)))
+          (let ((point (1+ (gethash op (live-plan-positions live)))) homes)
+            (loop for (name . segment) in (live-block-segments (aref (live-plan-blocks live) index))
+                  when (< (live-segment-start segment) point (live-segment-end segment)) do
+                    (unless (equal (assigned-location plan name point) (canonical-location name))
+                      (return-from x64-rest-join-homes nil))
+                    (push (ssa-name-variable name) homes))
+            (return-from x64-rest-join-homes homes)))))))
+
+(defun x64-exact-rest-stores (machine ops count drain)
+  ;; Follow only the supplied-argument path to the initial packet loop.
+  ;; Omitted defaults may contain arbitrary Lisp. Never execute them here.
+  (let ((homes (x64-rest-join-homes machine (cdr drain)))
+        (values nil))
+    (unless homes (return-from x64-exact-rest-stores nil))
+    (loop while ops for (id op dst src) = (pop ops) do
+      (case op
+        (:pop-value
+         (unless (eql id (car drain)) (return-from x64-exact-rest-stores nil))
+         ;; An empty packet produces two NILs. Only materialize live homes.
+         (push (list dst :nil) values)
+         (push (list src :nil) values)
+         (return (loop for home in homes for value = (assoc home values)
+                       when value collect value)))
+        (:label)
+        (:jump
+         (loop while ops until (and (eq (second (car ops)) :label)
+                                    (eql (third (car ops)) dst)) do (pop ops)))
+        (:exit-ge
+         (let ((test (assoc dst values)))
+           (unless (and (eq (second test) :constant) (eql src count)
+                        (< (third test) count) (not (assoc count values)))
+             (return-from x64-exact-rest-stores nil))))
+        ((:symbol :nil :constant) (push (list dst op src) values))
+        (:copy
+         (let ((value (assoc src values)))
+           (unless value (return-from x64-exact-rest-stores nil))
+           (push (cons dst (cdr value)) values)))
+        (otherwise (return-from x64-exact-rest-stores nil))))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff)
   (assert (eq :x64 (machine-function-target machine)))
@@ -1296,6 +1343,10 @@
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
                       (encode-assigned-single machine choice c homes load store detail))))
+                 (:exact-rest
+                  (unless (or checks force-exit inline-encoder osr-entries (cfg-origins cfg))
+                    (destructuring-bind (operations count drain) detail
+                      (x64-exact-rest-stores machine operations count drain))))
                  (:bind-results
                   ;; No intervening split, entry or exit may touch the
                   ;; result registers before they reach the binder.
