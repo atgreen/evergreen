@@ -6,6 +6,17 @@
 (defun range-site (cfg id)
   (find id (bb-instructions (at-site cfg id)) :key #'instruction-id))
 
+;; Hashing adds one after truncating to 32 bits. EQL and the integer
+;; helper share the opcode but have different result representations.
+(dolist (args '((0 0) (1 0 1) (2 0 1)))
+  (let* ((core (test-core 2 5 `((1 :key-call 2 ,@args) (2 :logand 3 2 1)
+                                (3 :ash-right 4 3 1) (4 :return 4))))
+         (cfg (build-loop-ssa core 11 1))
+         (inputs (range-analysis-inputs (analyze-ranges cfg)))
+         (hash (zerop (first args))))
+    (assert (equal (when hash '(1 . #x100000000)) (first (gethash (range-site cfg 2) inputs))))
+    (assert (equal (when hash '(0 . #x100000000)) (first (gethash (range-site cfg 3) inputs))))))
+
 ;; The same operand reaches both arms. Only the non-NIL successor
 ;; establishes its interval, and an OSR import can bypass that test.
 (let* ((core (test-core 1 4 '((1 :symbol 1 0)

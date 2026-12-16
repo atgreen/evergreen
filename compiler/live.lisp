@@ -201,11 +201,12 @@
         when (and check (null (cdr check)) (eq (ssa-name-kind name) :tagged))
           collect name))
 
-(defun checked-size-p (op)
+(defun fixnum-primitive-p (op)
   (let ((inst (machine-op-source op)))
     (and (member (machine-op-opcode op) '(:leaf :template))
          (case (instruction-op inst)
            (:array-size t)
+           (:key-call (key-hash-instruction-p inst))
            (:vector-call (eq (instruction-immediate inst) :length))))))
 
 (defun svref-leaf-p (op)
@@ -240,7 +241,7 @@
     (when (member code '(:guard-add :guard-sub))
       (dolist (arg args) (pushnew arg facts)))
     (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
-                       (checked-size-p op)
+                       (fixnum-primitive-p op)
                        (bounded-integer-result-p op facts)
                        (and (eq code :copy) (member (first args) facts))))
       (pushnew dst facts)))

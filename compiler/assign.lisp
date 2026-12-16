@@ -690,7 +690,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                (pushnew dst known))
               ((:literal :add :sub :logand) (pushnew dst known))
               (:generic-arithmetic (when (bounded-integer-result-p op known) (pushnew dst known)))
-              ((:leaf :template) (when (and dst (checked-size-p op)) (pushnew dst known)))
+              ((:leaf :template) (when (and dst (fixnum-primitive-p op)) (pushnew dst known)))
               (:copy (when (member (first args) known) (pushnew dst known))))))
         (when entries
           (dolist (edge (bb-outgoing block))

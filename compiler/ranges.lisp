@@ -66,6 +66,13 @@
         ;; on overflow. No later operation may assume the result tag.
         (values (and safe range) (and both safe))))))
 
+(defun key-hash-instruction-p (inst)
+  ;; Only plan zero with exactly one key is a hash. Other plans
+  ;; include EQL, unbounded integer operations and digit strings.
+  (and (eq (instruction-op inst) :key-call)
+       (eql (instruction-immediate inst) 0)
+       (= (length (instruction-args inst)) 3)))
+
 (defun instruction-range (inst inputs analysis &optional checked)
   (let ((op (instruction-op inst)) (imm (instruction-immediate inst)))
     (when analysis (setf (gethash inst (range-analysis-inputs analysis)) inputs))
@@ -76,6 +83,9 @@
       ;; Successful physical and logical size reads return tagged counts.
       ;; A fill pointer can change later, so only bound this SSA value.
       (:array-size (cons 0 +fix-high+))
+      ;; Both the inline fixnum path and KEY_OPERATION return the
+      ;; unsigned 32-bit hash plus one, including the upper endpoint.
+      (:key-call (when (key-hash-instruction-p inst) (cons 1 #x100000000)))
       (:vector-call (when (eq imm :length) (cons 0 +fix-high+)))
       ((:add :sub :logand)
        (multiple-value-bind (range safe)
