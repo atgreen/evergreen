@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as directory:
                     source = f"(defun {fn} (x) (if x (+ x (abs -2)) '#:private))"
                     if fn == "live-fasl":
                         (work / "live.lisp").write_text(source)
-                        assert evaluate('(progn (compile-file "live.lisp") t)') == "T"
+                        assert evaluate('(progn (compile-file "live.lisp" :verbose nil) t)') == "T"
                         (work / "live.lisp").unlink()
                         assert evaluate('(load "live.fasl")') == "T"
                     else:

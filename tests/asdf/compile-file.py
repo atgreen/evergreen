@@ -6,13 +6,16 @@ through MAKE-LOAD-FORM, readers of a class defined in EVAL-WHEN when the
 FASL loads in the compiling session, and methods specialized on classes
 that only the running image defines."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 egcl = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
 
-def run(forms, work):
+def run(forms, work, *, quiet=True):
+    if quiet:
+        forms = "(progn (setf *compile-verbose* nil) (values))\n" + forms
     proc = subprocess.run([egcl, "--no-userinit"], input=forms, text=True, cwd=work,
                           env=dict(PATH="/nonexistent", HOME=str(work)),
                           capture_output=True, check=True, timeout=120)
@@ -22,6 +25,20 @@ def run(forms, work):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
+    (work / "progress.lisp").write_text("(defun progress () 42)")
+    progress = run("""(progn (compile-file "progress.lisp") :done)
+(let ((*compile-verbose* nil)) (compile-file "progress.lisp" :verbose t) :done)
+(progn (compile-file "progress.lisp" :verbose nil) :quiet)
+(let ((*compile-verbose* nil)) (compile-file "progress.lisp") :quiet)
+(progn (load "progress.fasl") (progress))
+""", work, quiet=False)
+    for offset in (0, 4):
+        assert progress[offset] == f'; compiling file "{work}/progress.lisp"', progress
+        assert progress[offset + 1] == f"; wrote {work}/progress.fasl", progress
+        assert re.fullmatch(r"; compilation finished in \d+:\d\d:\d\d\.\d{3}", progress[offset + 2])
+        assert progress[offset + 3] == ":DONE"
+    assert progress[8:] == [":QUIET", ":QUIET", "42"], progress
+
     (work / "forms.lisp").write_text("""(defpackage :cf-test (:use :cl))
 (in-package :cf-test)
 (eval-when (:compile-toplevel :load-toplevel :execute)

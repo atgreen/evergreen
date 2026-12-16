@@ -15,7 +15,8 @@ for line in (here / "ports/ocicl.csv").read_text().splitlines():
         raise SystemExit("Install the pinned ports as described in tests/asdf/README.md")
 
 source = (here / "babel.lisp").read_text()
-probe = """(list (package-name *package*) (find-package :babel)
+probe = """(progn (setf *compile-verbose* nil) (values))
+(list (package-name *package*) (find-package :babel)
       (every (lambda (f) (member f *features*))
              '(:egcl :linux :unix :x86-64 :64-bit :little-endian)))
 """
@@ -47,7 +48,8 @@ with tempfile.TemporaryDirectory() as home:
         print(f"Babel {phase} passed in {time.monotonic() - start:.2f}s with {len(files)} FASLs", flush=True)
 
     # Replay the package definitions from source in an already populated world.
-    rebuild = """(asdf:load-system :babel)
+    rebuild = """(progn (setf *compile-verbose* nil) (values))
+(asdf:load-system :babel)
 (defparameter *original-package* (find-package :babel-encodings))
 (defparameter *original-symbol* 'babel:string-to-octets)
 (asdf:load-system :babel :force t)

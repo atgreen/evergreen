@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (defun lit0 () #0A"zero")
 (defun lit-empty () #2A(() ()))
 """)
-    assert run('(progn (compile-file "arrays.lisp") :compiled)\n', work) == [":COMPILED"]
+    assert run('(progn (compile-file "arrays.lisp" :verbose nil) :compiled)\n', work) == [":COMPILED"]
     source.unlink()
     assert run("""(load "arrays.fasl")
 (list (aref (lit2) 1 2) (eq (lit2) (lit2)) (lit2))

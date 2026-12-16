@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (defun sq (x) (+ x x))
 (sq 3)
 (list (egcl-ext:function-invoke-count *old*) (egcl-ext:function-invoke-count 'sq))
-(load (compile-file "cached.lisp"))
+(load (compile-file "cached.lisp" :verbose nil))
 (cached 40)
 (egcl-ext:function-invoke-count 'cached)
 (defclass plum () ())

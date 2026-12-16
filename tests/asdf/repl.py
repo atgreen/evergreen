@@ -124,7 +124,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert packets.stdout.splitlines() == ["(1 2 3 4 5)", "(42)", "NIL", "(1 2 3 4)"], packets
     assert not packets.stderr, packets
 
-    def run(forms):
+    def run(forms, *, quiet=True):
+        if quiet:
+            forms = "(progn (setf *compile-verbose* nil) (values))\n" + forms
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,
                            capture_output=True, timeout=90)
         assert p.returncode == 0 and not p.stderr, p
@@ -2491,7 +2493,10 @@ egcl-fiber:*pinned-blocking-action*
 (asdf:load-system "egcl-asdf-probe")
 (asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
 (uiop:symbol-call :egcl-asdf-probe :answer)
-''')
+''', quiet=False)
+        count = 2 if phase == "cold" else 0
+        for prefix in ("; compiling file ", "; wrote ", "; compilation finished in "):
+            assert sum(line.startswith(prefix) for line in output) == count, (phase, output)
         assert output[-2:] == [":INLINE-TEST", "42"], output
         assert (work / "compiled.log").read_text() == "package\nconsumer\n", phase
 

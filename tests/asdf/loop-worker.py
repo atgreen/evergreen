@@ -759,7 +759,7 @@ def check_closure_code(call, work):
         form = f"(defun {factory} (a) (lambda (b) (+ a b)))"
         if source == "file":
             (work / "nested.lisp").write_text(form)
-            assert call('(load (compile-file "nested.lisp"))') == "T"
+            assert call('(load (compile-file "nested.lisp" :verbose nil))') == "T"
         else:
             call(form)
         call(f"(defparameter *left* ({factory} 10))")
