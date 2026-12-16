@@ -14,6 +14,7 @@ mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
 mod helpers;
+mod inflate;
 mod image;
 mod live;
 pub use live::{LiveRequest, LiveWorker};

@@ -164,6 +164,10 @@ pub(super) unsafe extern "C" fn access(
     if mode == 36 {
         return unsafe { super::sockets::operation(exec, args) };
     }
+    if mode == 38 {
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        return super::inflate::decode(exec, heap, args);
+    }
     if mode == 37 {
         return unsafe { super::clock::operation(exec, args) };
     }

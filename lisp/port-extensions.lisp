@@ -90,6 +90,19 @@
         (incf at)))
     (if (= at (length out)) out (subseq out 0 at))))
 
-(import '(cas string-to-octets octets-to-string) :egcl-ext)
-(export '(cas string-to-octets octets-to-string) :egcl-ext)
+(defun packed-octets (sequence)
+  (if (typep sequence '(simple-array (unsigned-byte 8) (*)))
+      sequence
+      (coerce sequence '(simple-array (unsigned-byte 8) (*)))))
+
+(defun inflate (sequence &optional (format :deflate))
+  (let* ((name (and (symbolp format) (symbol-name format)))
+         (mode (position name '("DEFLATE" "ZLIB" "GZIP") :test #'equal)))
+    (unless mode
+      (error 'type-error :datum format :expected-type '(member :deflate :zlib :gzip)))
+    (or (egcl-prim:inflate (packed-octets sequence) mode)
+        (error 'stream-error :stream nil))))
+
+(import '(cas string-to-octets octets-to-string inflate) :egcl-ext)
+(export '(cas string-to-octets octets-to-string inflate) :egcl-ext)
 (in-package :cl-user)
