@@ -359,6 +359,21 @@ impl Team {
         self.wake.notify_all();
     }
 
+    /// Index the private objects of every registered thread. Only while
+    /// every other thread is stopped.
+    fn adopt_local_objects(&self, heap: &mut ConsSpace) {
+        let state = self.state.lock().unwrap();
+        for record in state.threads.values() {
+            if record.exec == 0 {
+                continue;
+            }
+            let exec = record.exec as *mut Execution;
+            if let Some(local) = unsafe { (*exec).local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
+                heap.objects.adopt(local);
+            }
+        }
+    }
+
     fn epoch(&self) -> u64 {
         self.state.lock().unwrap().epoch
     }
@@ -594,6 +609,8 @@ impl Worker {
         // Inline deoptimization stages at most HOME_LIMIT words per exit.
         let mut inline_data = vec![0usize; crate::abi::HOME_LIMIT as usize];
         exec.inline_data = inline_data.as_mut_ptr();
+        let mut local = crate::heap::objects::LocalObjects::default();
+        exec.local_objects = std::ptr::from_mut(&mut local).cast();
         {
             let _heap = team.lock_heap();
             unsafe { refill(exec) };
@@ -623,8 +640,11 @@ impl Worker {
         }
         {
             let _heap = team.lock_heap();
-            unsafe { &mut *exec.heap.cast::<ConsSpace>() }.retire(exec.cons_next, exec.cons_end);
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+            heap.retire(exec.cons_next, exec.cons_end);
+            heap.objects.adopt(&mut local);
         }
+        exec.local_objects = std::ptr::null_mut();
         drop(inline_data);
         let mut state = team.state.lock().unwrap();
         let record = state.threads.get_mut(&id).unwrap();
@@ -1069,10 +1089,8 @@ macro_rules! locked {
 }
 
 locked! {
-    locked_arithmetic = super::arithmetic: (a: usize, b: usize, c: usize) -> usize;
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
     locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
-    locked_instance = super::instance: (a: u32, b: *const usize, c: usize) -> usize;
     locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
     locked_vector = super::allocate_vector: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
@@ -1141,6 +1159,39 @@ unsafe fn heap_symbol_value(exec: *mut Execution, symbol: usize, default: usize)
     Some(if value == MARKER_TAG as usize { default } else { value })
 }
 
+/// Boxing a double needs no index or lock: the box goes on this thread's
+/// private list. Other instances allocate into the shared tables.
+unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *const usize, len: usize) -> usize {
+    if layout == crate::abi::DOUBLE_LAYOUT && !unsafe { (*exec).local_objects }.is_null() {
+        return unsafe { super::instance(exec, layout, args, len) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    unsafe { super::instance(exec, layout, args, len) }
+}
+
+/// Floating-point arithmetic with a double operand and no exact rational
+/// one reads its operands raw and boxes its result in this thread's
+/// private list, so it needs no heap lock. Everything else may allocate
+/// bignums or touch the shared ratio arena and stays locked.
+unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
+    let double = |v: usize| unsafe { crate::data::double_bits(v) }.is_some();
+    let float_or_fixnum = |v: usize| {
+        v & 1 == 0 || v & crate::abi::TAG_MASK as usize == crate::abi::SINGLE_TAG as usize || double(v)
+    };
+    if matches!(operation, 0..=2 | 5 | 6)
+        && (double(l) || double(r))
+        && float_or_fixnum(l)
+        && float_or_fixnum(r)
+        && !unsafe { (*exec).local_objects }.is_null()
+    {
+        return unsafe { super::arithmetic(exec, l, r, operation) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    unsafe { super::arithmetic(exec, l, r, operation) }
+}
+
 /// Dynamic bindings, catch and unwind records live in the thread's own
 /// chain, and global values are atomic words, so control operations
 /// need no lock. PROGV reads its packet through the shared object
@@ -1184,6 +1235,7 @@ unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const
 /// worker copies it. Called with no other thread running.
 unsafe fn enter_parallel(exec: &mut Execution) {
     exec.parallel = true;
+    exec.local_objects = Box::into_raw(Box::<crate::heap::objects::LocalObjects>::default()).cast();
     exec.arithmetic = locked_arithmetic;
     exec.control = locked_control;
     exec.format = locked_format;
@@ -1248,6 +1300,11 @@ pub(super) unsafe fn leave_parallel_if_idle(exec: &mut Execution) {
 /// Restore direct helpers and counter heat once no worker remains.
 unsafe fn leave_parallel(exec: &mut Execution) {
     exec.parallel = false;
+    if !exec.local_objects.is_null() {
+        let mut local = unsafe { Box::from_raw(exec.local_objects.cast::<crate::heap::objects::LocalObjects>()) };
+        exec.local_objects = std::ptr::null_mut();
+        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.adopt(&mut local);
+    }
     if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
         for (address, heat) in team.frozen.lock().unwrap().drain(..).rev() {
             unsafe { std::ptr::with_exposed_provenance_mut::<u32>(address).write(heat) };
@@ -1296,6 +1353,7 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
                     || exec.requested_gc
                     || exec.cons_next >= exec.cons_end
                     || heap.objects.due()
+                    || unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_ref() }.is_some_and(|l| l.due())
             };
             if !needed {
                 break;
@@ -1303,6 +1361,8 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
             if team.begin_collection(exec.thread_id) {
                 let status = {
                     let _heap = team.lock_heap();
+                    // Every thread is stopped. Index their private objects.
+                    team.adopt_local_objects(unsafe { &mut *exec.heap.cast::<ConsSpace>() });
                     unsafe { super::collect_at_poll(exec, fp, pc, false) }
                 };
                 team.end_collection();

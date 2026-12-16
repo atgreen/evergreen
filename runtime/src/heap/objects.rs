@@ -42,6 +42,35 @@ impl Hasher for AddressHasher {
 }
 
 pub(super) type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHasher>>;
+
+/// Objects one thread allocated without the heap lock while other
+/// threads ran. They are reachable only through that thread until the
+/// next collection adopts them into the young index.
+#[derive(Default)]
+pub struct LocalObjects {
+    objects: Vec<Object>,
+    bytes: usize,
+}
+
+impl LocalObjects {
+    /// Box a double privately. Its reads are raw, so no index is needed
+    /// until a collection. Returns the tagged value.
+    pub fn double(&mut self, bits: u64) -> Option<usize> {
+        let object = Objects::boxed_double(bits)?;
+        let value = object.tagged();
+        self.bytes += object.bytes();
+        self.objects.try_reserve(1).ok()?;
+        self.objects.push(object);
+        Some(value)
+    }
+
+    /// A private list's budget. Each full list stops the world, so keep
+    /// it larger than the shared budget, like a HotSpot TLAB refill.
+    pub fn due(&self) -> bool {
+        self.bytes >= 4 * BUDGET
+    }
+
+}
 pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
@@ -516,12 +545,45 @@ impl Objects {
     }
 
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
+        self.insert(Self::boxed_double(bits)?)
+    }
+
+    fn boxed_double(bits: u64) -> Option<Object> {
         let header = header(crate::abi::DOUBLE_LAYOUT, 2).ok()?;
-        self.insert(Object::Double(
+        Some(Object::Double(
             vec![Block([header as usize, bits as usize])]
                 .into_boxed_slice()
                 .into(),
         ))
+    }
+
+    /// Register objects a thread allocated privately while others ran.
+    /// Called with every thread stopped, before a collection, or by the
+    /// owner under the heap lock as it leaves.
+    pub(crate) fn adopt(&mut self, local: &mut LocalObjects) {
+        for object in local.objects.drain(..) {
+            let value = object.tagged();
+            let bytes = object.bytes();
+            if self.fresh.reserve_one().is_none() {
+                // Keep the object reachable even if the index cannot grow.
+                std::mem::forget(object);
+                continue;
+            }
+            self.allocated = self.allocated.saturating_add(bytes);
+            self.fresh.insert(value, object);
+        }
+        local.bytes = 0;
+    }
+
+    /// Whether a tagged object is outside every index: allocated in a
+    /// thread's private list and not yet adopted. The barrier must treat
+    /// it as young.
+    pub(super) fn unregistered(&self, value: usize) -> bool {
+        Self::object_tag(value)
+            && self.closures.get(value).is_none()
+            && !self.fresh.index.contains_key(&value)
+            && !self.survivors.contains_key(&value)
+            && !self.old.index.contains_key(&value)
     }
 
     pub(crate) fn complex(&mut self, real: usize, imag: usize) -> Option<usize> {
@@ -1019,6 +1081,8 @@ impl Objects {
         new: usize,
         nursery_cons: bool,
     ) -> Option<usize> {
+        // A privately allocated object is young but in no index yet.
+        let unregistered = self.unregistered(new);
         // Initialization and mutation both come in runs. Predict only
         // which map to probe first. The hit determines the barrier even
         // if a collection has moved the owner since the previous write.
@@ -1033,6 +1097,7 @@ impl Objects {
             self.prefer_old_writes = true;
             let young = self.marking
                 || nursery_cons
+                || unregistered
                 || (Self::object_tag(new)
                     && (self.closures.get(new).is_some()
                         || self.fresh.index.contains_key(&new)

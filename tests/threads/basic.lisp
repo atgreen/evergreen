@@ -156,3 +156,21 @@
                                    (lambda () (dotimes (i 20000) (egcl-ext:atomic-incf (car cell)) (egcl-ext:atomic-decf (svref v 0))))))))
                        (mapc #'egcl-thread:join-thread ts)
                        (list (car cell) (svref v 0))))
+
+;; Doubles boxed privately by several threads survive collections,
+;; including when stored into an old vector before their first one.
+(defvar *old-floats* (make-array 1000 :initial-element 0.0d0))
+(egcl-ext:gc :full t)
+(check "private-floats"
+       (let ((ts (loop for k below 6 collect
+                   (let ((k k))
+                     (egcl-thread:make-thread
+                      (lambda ()
+                        (let ((x 0.0d0))
+                          (dotimes (i 100000 x)
+                            (setq x (+ x 0.5d0))
+                            (when (zerop (mod i 997)) (setf (svref *old-floats* (mod (+ i k) 1000)) x))
+                            (when (zerop (mod i 30000)) (egcl-ext:gc))))))))))
+         (list (mapcar #'egcl-thread:join-thread ts)
+               (progn (egcl-ext:gc :full t)
+                      (loop for x across *old-floats* always (typep x 'double-float))))))
