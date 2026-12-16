@@ -1001,15 +1001,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut keys = ResumeKeys::new(states);
     let mut outlined = HashMap::new();
     let mut packet_returns = HashSet::new();
-    // A forwarding call needs its return map for stack walks in the
-    // callee. Its normal edge goes straight from JC rel32 to the epilogue,
-    // with no after-call point where a raw result packet could be resumed.
-    let mut pending = returns.iter().filter(|&&pc| {
-        let Some(start) = result_start(pc as usize) else {
-            return true;
-        };
-        text.get(start..start + 7) != Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
-    });
+    // A direct forwarding call has only a stack map. A register
+    // return can have the same epilogue and an explicit live-results
+    // resume at its first byte. Match that PC before skipping the call.
+    let terminal = |pc: u32| {
+        result_start(pc as usize).is_some_and(|start| {
+            text.get(start..start + 7) == Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
+        })
+    };
+    let mut pending = returns.iter().copied();
     let mut osr_sources: Vec<crate::osr::Entry> = Vec::new();
     let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();
     let mut prev = None;
@@ -1098,7 +1098,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let mut direct_call = None;
         let mut direct_bind = false;
         if phase == Phase::AfterCall {
-            let call = *pending.next().ok_or(LoadError::Resume)?;
+            let call = pending
+                .find(|&call| {
+                    !terminal(call)
+                        || (live_results && result_start(call as usize) == Some(pc as usize))
+                })
+                .ok_or(LoadError::Resume)?;
             // Both named call forms have a verified slot load and
             // CALL. Only direct fixed-prefix sites set ECX immediately
             // before that load. APPLY computes its count dynamically.
@@ -1350,7 +1355,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             return Err(LoadError::Resume);
         }
     }
-    if pending.next().is_some() {
+    if pending.any(|call| !terminal(call)) {
         return Err(LoadError::Resume);
     }
     for point in &mut checkpoints {

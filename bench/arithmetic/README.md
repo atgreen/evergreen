@@ -2102,3 +2102,29 @@ first row, so use the repeat for the size of the improvement. A separate
 Both T1 and T2 load the class and field vector at byte displacements
 3 and 11 from the tagged pointer. The image builder verifies the private
 instance slot order and supplies the layout number at link time.
+
+### Forwarding a method's results (eg2-9hkn)
+
+On Linux x86-64, compare 022779a80 to the adjacent return change with
+`dispatch.py BASELINE CANDIDATE --iterations 16000000` pinned to CPU 3.
+Use `--alternate` for two receiver classes. Both builds promoted all
+three functions automatically. Each row uses 15 randomized pairs.
+Medians are CPU ns per iteration, including both BENCH-ADD and its
+BENCH-DELTA reader. Ratios use paired measurements.
+
+| Receiver | Baseline | Candidate | Ratio and 95% interval |
+|---|---:|---:|---:|
+| One class | 31.77 | 28.18 | 0.8880 [0.8846, 0.8936] |
+| Alternating classes | 31.58 | 27.93 | 0.8835 [0.8813, 0.8863] |
+| One class vs SBCL 2.6.10 | 5.29 | 28.22 | 5.3315 [5.3136, 5.3401] |
+
+In the installed BENCH-ADD code, the method call now goes through the
+carry check directly to the epilogue. The result count, registers and
+scratch tail can pass through unchanged. T1 retains a separate entry
+for recovery with saved values. Calls with intervening work can still
+need a packet. Some validation ran alongside the measurements.
+
+At speed 3, safety 1 and debug 0, the warmed SBCL discriminating
+functions reported CACHING for BENCH-ADD and ONE-CLASS for BENCH-DELTA.
+The latter checks the receiver layout and loads the slot directly.
+The timing covers the entire iteration and cannot isolate the reader.

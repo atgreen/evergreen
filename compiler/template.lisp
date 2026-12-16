@@ -765,7 +765,7 @@
     (funcall store present 2)))
 
 (defun result-binding-mode (remaining shuffle selected id c load store)
-  (when (eq (second (car remaining)) :bind-values)
+  (when (member (second (car remaining)) '(:bind-values :return-saved))
     (cond (shuffle
            (when (funcall shuffle :bind-results id c load store (caar remaining))
              :registers))
@@ -2271,7 +2271,12 @@
              (if (eq op :return) (epilogue #xf8) (capture)))
             (:return-saved
              (assert (null operands))
-             (emit-saved-results c)
+             ;; An adjacent call already filled the ABI registers and tail.
+             ;; Keep T1's packet entry for a resumed call.
+             (if register-bind
+                 (emit-register-bind c nil #'store-home (eq register-bind :recover))
+                 (emit-saved-results c))
+             (setf register-bind nil)
              (epilogue #xf8)))
           (when (and (not (eql id (caar cold-polls)))
                      (record-core-map c contract operands prior-maps op id return-roots))

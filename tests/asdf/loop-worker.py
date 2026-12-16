@@ -325,6 +325,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     # Every part of the initial empty rest packet is bypassed. An
     # unrelated outer packet must never be popped by a generic entry.
     for tier in ("T1", "T2"):
+        [dispatch] = installed(dump, "COMMON-LISP-USER::DISPATCH-IT", tier)
+        calls = [op for _, op in decode(dispatch, work) if op.startswith("call")]
+        # The empty rest packet has a separate drain. Method returns
+        # need neither PREPARE nor CAPTURE on the way to the epilogue.
+        assert not any("0x80(%r15)" in op or "0x88(%r15)" in op for op in calls), calls
         [reader] = installed(dump, "COMMON-LISP-USER::READ-FIELD", tier)
         # The private instance has two tagged fields after its header.
         # The instance tag is 5, so their displacements are 8-5 and 16-5.
@@ -459,15 +464,26 @@ def check_generic_entry(call):
     # The generated dispatcher needs retained Core just like a DEFUN.
     # Method replacement must still update the original live plan.
     call("(defgeneric dispatch-it (x))")
-    call("(defmethod dispatch-it ((x integer)) (values (+ x 1) :old))")
+    def check_results():
+        assert call("(multiple-value-list (dispatch-it -1))") == "NIL"
+        assert call("(multiple-value-list (dispatch-it -2))") == "(1 2 3 4 5 6 7 8 9)"
+        assert call("(multiple-value-list (catch 'done (dispatch-it -3)))") == "(1 2 3 4 5)"
+        assert call("(multiple-value-list (multiple-value-prog1 (values 7 8 9 10 11) "
+                    "(dispatch-it -2)))") == "(7 8 9 10 11)"
+
+    call("(defmethod dispatch-it ((x integer)) "
+         "(case x (-1 (values)) (-2 (values 1 2 3 4 5 6 7 8 9)) "
+         "(-3 (throw 'done (values 1 2 3 4 5))) (otherwise (values (+ x 1) :old))))")
     call("(defmethod dispatch-it ((x string)) (length x))")
     assert call("(defparameter *saved-dispatch* #'dispatch-it)") == "*SAVED-DISPATCH*"
+    check_results()
     assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
     deadline = time.monotonic() + 30
     while call("(egcl-ext:function-tier 'dispatch-it)") != "2":
         assert time.monotonic() < deadline
         assert call("(dotimes (i 5000) (dispatch-it i))") == "NIL"
         time.sleep(.02)
+    check_results()
     assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
     assert call('(dispatch-it "XYZ")') == "3"
     call("(defmethod dispatch-it ((x integer)) (values (+ x 2) :new))")
