@@ -555,3 +555,21 @@ within-round time ratios and bootstrap those ratios 10,000 times
 Final/scratch is 0.921 [0.889, 0.990] and 0.983 [0.949, 1.010].
 The additional effect on misses remains uncertain. These measurements
 include code placement effects and cover this kernel only.
+
+### Constant LOGAND masks in generic x86-64 T2 code
+
+Repeating the preceding experiment with three builds and the same seeds
+([raw samples](hash-mask.csv)), the promoted %GETHASH-SIMPLE shrank
+from 2154 to 2134 bytes. Both masks of 1023 now use `and $0x7fe,reg`.
+Only the bignum or error path needs a separate copy of that operand.
+The assignment test with three masked inputs and an empty register bank
+now uses three spill slots instead of four.
+
+| Build | Hits ms | Misses ms |
+|---|---:|---:|
+| Before (PR #1311) | 12.241 | 13.985 |
+| Immediate masks | 12.141 | 13.806 |
+| SBCL 2.6.10 speed 3 safety 1 | 5.563 | 6.072 |
+
+Paired median ratios of 0.998 [0.977, 1.037] for hits and 0.995
+[0.963, 1.024] for misses show no clear timing change.

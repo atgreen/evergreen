@@ -203,8 +203,13 @@
       ((and (eq op :logand) (eq target :x64) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
        ;; Proven inputs already took the immediate or register leaf above.
-       (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
-                        :clobbers '(:slow-arithmetic :flags)))
+       (let* ((rhs (second (gethash inst (range-analysis-inputs analysis))))
+              ;; Assigned leaves carry untagged immediates, including
+              ;; those rebuilt for the returning integer helper.
+              (mask (and (integer-fact-p rhs) (target-immediate target op rhs) (car rhs))))
+         (make-machine-op :source inst :opcode :generic-arithmetic
+                          :inputs (if mask (list (first inputs)) inputs)
+                          :immediate mask :outputs outputs :clobbers '(:slow-arithmetic :flags))))
       (t
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.

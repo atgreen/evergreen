@@ -286,6 +286,44 @@ fn native_pipeline() {
             assert_eq!(integer_value(result[1]), Some(x >> 20));
         }
     }
+    for mask in [
+        -(1i128 << 30) - 1,
+        -(1 << 30),
+        -65,
+        -64,
+        0,
+        63,
+        64,
+        1023,
+        (1 << 30) - 1,
+        1 << 30,
+    ] {
+        let file = &files[&format!("MASK-IMMEDIATE-{mask}")];
+        let id = floats.install(verify(file).unwrap()).unwrap();
+        let text = floats.text(id).unwrap();
+        if mask == -64 {
+            assert!(text.windows(4).any(|w| w == [0x48, 0x83, 0xe0, 0x80]));
+        } else if mask == 1023 {
+            assert!(
+                text.windows(7)
+                    .any(|w| w == [0x48, 0x81, 0xe0, 0xfe, 7, 0, 0])
+            );
+        }
+        for x in [-(1i128 << 91), -1025, -1, 0, 1025, 1 << 91] {
+            let word = if x.abs() > 1 << 62 {
+                let factors = [((x >> 45) as usize) << 1, 1 << 46];
+                unsafe { floats.invoke(products[0], &factors) }.unwrap()[1]
+            } else {
+                (x as usize) << 1
+            };
+            let [n, masked, original, neighbour] =
+                unsafe { floats.invoke(id, &[word, 82]) }.unwrap();
+            assert_eq!((n, original, neighbour), (3, word, 82));
+            assert_eq!(integer_value(masked), Some(x & mask));
+        }
+        let nil = floats.conses.nil();
+        assert!(unsafe { floats.invoke(id, &[nil, 82]) }.is_err());
+    }
     for count in [10, 64] {
         let file = &files[&format!("SHIFT-KNOWN-{count}")];
         let id = floats.install(verify(file).unwrap()).unwrap();

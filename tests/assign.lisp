@@ -722,14 +722,14 @@
                                 (4 :logand 2 2 3) (5 :add 4 0 1) (6 :add 2 1 2)
                                 (7 :add 4 4 2) (8 :return 4))))
          ;; Keep the three bounded inputs as the only simultaneous
-         ;; spills. Splitting LOGAND also keeps the mask live.
+         ;; spills. An immediate mask needs no separate home.
          (m (let ((*split-arithmetic* nil))
               (build-live-machine core 1 1 :target target)))
          (plan (assign-machine m :bank nil)))
     (assert (= 3 (assignment-spill-count plan)))
     (when (eq target :x64)
       (let ((split (build-live-machine core 1 1 :target target)))
-        (assert (= 4 (assignment-spill-count (assign-machine split :bank nil))))))
+        (assert (= 3 (assignment-spill-count (assign-machine split :bank nil))))))
     (dolist (id '(6 7))
       (let ((edge (first (bb-incoming (at-site (machine-function-cfg m) id)))))
         (assert edge)
@@ -1484,6 +1484,20 @@
 (let ((core (right-shift-core)))
   (egcl.abi::save-test "SHIFT-T1" 395 1 2 3 (core-function-operations core))
   (save-assigned "SHIFT-T2" (build-assigned-machine core 395 1)))
+
+;; A tagged mask must fit a signed 32-bit immediate. Just outside
+;; either boundary the helper and fast path still need both operands.
+(loop for mask in '(-1073741825 -1073741824 -65 -64 0 63 64 1023 1073741823 1073741824)
+      for id from 1120
+      for core = (test-core 2 4 `((1 :constant 2 ,mask) (2 :logand 3 0 2)
+                                  (3 :return 3 0 1)))
+      for machine = (build-assigned-machine core id 1 :bank '(2 3 6 7 8))
+      for selected = (live-site machine 2)
+      for fits = (typep mask '(signed-byte 31)) do
+        (assert (eq :generic-arithmetic (machine-op-opcode selected)))
+        (assert (eql (and fits mask) (machine-op-immediate selected)))
+        (assert (= (if fits 1 2) (length (machine-op-inputs selected))))
+        (save-assigned (format nil "MASK-IMMEDIATE-~D" mask) machine))
 
 ;; The cold helper must preserve the dividend and a live neighbour.
 (loop for count in '(0 1 10 62 63 64 -1) for id from 1100

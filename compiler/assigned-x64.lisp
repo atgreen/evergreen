@@ -149,6 +149,14 @@
               (setf (gethash copy pairs) :omit (gethash read pairs) src))))))
     pairs))
 
+(defun x64-arithmetic-immediate (c code r imm)
+  ;; IMM is the tagged operand. Both encodings sign-extend to 64 bits.
+  (assert (typep imm '(signed-byte 32)))
+  (let ((short (typep imm '(signed-byte 8))))
+    (egcl.abi::octets c (if (> r 7) #x49 #x48) (if short #x83 #x81)
+                      (+ (mod r 8) (ecase code (:add #xc0) (:sub #xe8) (:logand #xe0))))
+    (egcl.abi::little c imm (if short 1 4))))
+
 (defun encode-assigned-operation (machine op c load store &optional forward)
   (let* ((plan (machine-function-assignment machine))
          (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
@@ -183,11 +191,7 @@
         (progn
           (assert (eql 0 (machine-op-tie op)))
           (encode-assigned-move c homes load store result lhs)
-          (cond (imm
-                 (let ((short (typep imm '(signed-byte 8))))
-                   (egcl.abi::octets c (if (> r 7) #x49 #x48) (if short #x83 #x81)
-                                     (+ (mod r 8) (ecase code (:add #xc0) (:sub #xe8) (:logand #xe0))))
-                   (egcl.abi::little c imm (if short 1 4))))
+          (cond (imm (x64-arithmetic-immediate c code r imm))
                 ((x64-assigned-register rhs)
                  (x64-rr c (ecase code (:add #x01) (:sub #x29) (:logand #x21))
                          r (second rhs)))
@@ -1721,23 +1725,26 @@
                            ;; which returns a bignum instead of failing.
                            (undo (or (and pairs (gethash id pairs)) (gensym))))
                       (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
-                        (let* ((shift (eq kind :ash-right))
-                               (b (if shift rhs (or (x64-assigned-register rhs) 11)))
+                        (let* ((immediate (eq (first rhs) :immediate))
+                               (b (if immediate rhs (or (x64-assigned-register rhs) 11)))
                                ;; Reuse a dying LHS only when its register is the
                                ;; assigned result. Undo needs an untouched RHS.
                                (a (or (and (equal lhs (assigned-leaf-output leaf))
                                            (not (eql (x64-assigned-register lhs) b))
                                            (x64-assigned-register lhs))
                                       0)))
-                          (moves (if shift (list (list (list :reg a) lhs))
+                          (moves (if immediate (list (list (list :reg a) lhs))
                                      (list (list (list :reg a) lhs) (list (list :reg b) rhs))))
                           ;; Keep RHS in its register until the helper needs RDX.
-                          (loop for r in (if shift (list a) (list a b)) for bit from 0
+                          (loop for r in (if immediate (list a) (list a b)) for bit from 0
                                 unless (logbitp bit (assigned-leaf-fixnum-mask leaf)) do
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
-                          (cond (shift (x64-shift-right-immediate c (second rhs) a))
+                          (cond ((eq kind :ash-right) (x64-shift-right-immediate c (second rhs) a))
+                                (immediate
+                                 (assert (eq kind :logand))
+                                 (x64-arithmetic-immediate c kind a (ash (second rhs) 1)))
                                 ((eq kind :logand) (x64-rr c #x21 a b))
                                 (t (x64-checked-arithmetic c kind a b undo)))
                           (egcl.abi::mark-label c done)
@@ -1919,7 +1926,7 @@
                       (x64-mixed-add c a b done))
                     (moves saves)
                     (unless (zerop a) (x64-rr c #x89 0 a))
-                    (if (eq kind :ash-right)
+                    (if (consp b)
                         (x64-load-fixnum c 2 (second b))
                         (unless (= b 2) (x64-rr c #x89 2 b)))
                     (x64-rr c #x89 6 0)
