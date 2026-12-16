@@ -2453,6 +2453,21 @@ allowing the failed arithmetic speculation again. The binding and generation are
 again before publication. Failure or demotion of this retry does not
 enqueue a third compilation.
 
+### Generic LOGAND on x86-64
+
+Proven fixnum pairs retain the existing leaf and constant-mask paths.
+For unknown integer types with an input snapshot, use the numeric
+helper schedule. Test each unproven tag before overwriting an input.
+AND of two tagged fixnums is already tagged and cannot overflow.
+Only the slow path saves live registers, calls arithmetic mode 7 and
+restores the survivors. Type errors pass the original operands to the
+linked error handler. The allocation verifier checks the input recipe
+even when there are no registers to save.
+
+This choice can extend the lifetime of a mask. In the allocator test
+with no registers, three bounded inputs plus a mask need four spill
+slots. The control using home-based LOGAND needs three.
+
 ### Mixed fixnum and single-float addition on x86-64
 
 For an ADD with at least 32 samples and at least a quarter mixed

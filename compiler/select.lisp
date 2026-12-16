@@ -187,6 +187,11 @@
                                       (:x64 (if (eq op :ash-right) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
                                       ((:arm64 :aarch64) '(:x0 :x9 :flags))))))
+      ((and (eq op :logand) (eq target :x64) *select-leaves* *split-arithmetic* analysis
+            (instruction-before inst))
+       ;; Proven inputs already took the immediate or register leaf above.
+       (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
+                        :clobbers '(:slow-arithmetic :flags)))
       (t
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.

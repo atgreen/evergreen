@@ -2050,8 +2050,12 @@
                        (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
             (:deferred (assert (eq op :constant)))
             (:leaf
-             (if (member op '(:add :sub))
-                 (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error-label c (fourth operands))))
+             (if (or (member op '(:add :sub))
+                     (and (eq op :logand) (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
+                 (funcall shuffle :numeric id c #'load-home #'store-home
+                          (list op bad-number transfer
+                                (numeric-error-label c (fourth operands)
+                                                     (if (eq op :logand) +exec-type-error+ +exec-number-error+))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number
                                 (and inverted-tests (gethash id inverted-tests))))))

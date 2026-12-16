@@ -261,3 +261,22 @@ The repeat favors hits, with no clear difference for misses. Placement
 can affect differences of this size. [Five optimized SBCL pairs](hash-key-sbcl.csv)
 in the first run gave 5.53 and 6.11 ms for SBCL versus 18.63 and 19.66 ms
 for EGCL.
+
+### Register LOGAND (eg2-jbgnk)
+
+Repeat the stricter adaptive comparison against d76e8dda2, requiring
+both %HASH and %GETHASH. In the two-operation BIT-AND fixture, the
+successful path drops from 18 instructions and six frame accesses to
+14 and two. In the promoted %GETHASH-UNLOCKED body the first mask no
+longer stores and immediately reloads its result. Including cold paths,
+the body grew from 2,441 to 2,465 bytes.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 18.85 | 17.54 | 0.931 | 0.927–0.939 |
+| Misses | 19.75 | 19.56 | 0.986 | 0.979–1.002 |
+
+[Thirteen pairs](hash-logand.csv) favor hits. The interval for misses
+includes parity. Code placement can affect the comparison. In [five
+pairs against optimized SBCL](hash-logand-sbcl.csv), SBCL took 5.57 and
+6.12 ms versus 17.26 and 19.36 ms for EGCL.
