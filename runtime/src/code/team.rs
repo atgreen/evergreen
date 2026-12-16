@@ -1091,6 +1091,11 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     if mode == 8 || (matches!(mode, 0..=2) && pinned) {
         return unsafe { super::control::symbol_cell(exec, mode, args, len) };
     }
+    if mode == 0 && len == 2 {
+        if let Some(value) = unsafe { heap_symbol_value(exec, *args, *args.add(1)) } {
+            return value;
+        }
+    }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
     unsafe { super::control::symbol_cell(exec, mode, args, len) }
@@ -1106,6 +1111,34 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
     unsafe { super::key_operation(exec, mode, args, len) }
+}
+
+/// Read a heap symbol's value without the heap lock: this thread's PROGV
+/// binding if it has one, otherwise the symbol's value word. A heap
+/// object's tagged pointer is its storage address plus the tag, so no
+/// object-table lookup is needed. A thread running Lisp is InLisp, so
+/// no collection can move the symbol meanwhile. Returns None for any
+/// other object, leaving it to the locked path.
+unsafe fn heap_symbol_value(exec: *mut Execution, symbol: usize, default: usize) -> Option<usize> {
+    use crate::abi::{HEAP_TAG, MARKER_TAG, SYMBOL_LAYOUT, TAG_MASK};
+    if symbol & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let chain = unsafe { &*(*exec).chain.cast::<Chain>() };
+    let value = match chain.fresh_binding(symbol) {
+        Some(cell) => cell,
+        None => {
+            let base = symbol - HEAP_TAG as usize;
+            let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
+            if header as u32 != SYMBOL_LAYOUT {
+                return None;
+            }
+            // Block 2, word 0: the value. Stores are word-sized.
+            let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(base + 32);
+            unsafe { &*cell }.load(Ordering::Acquire)
+        }
+    };
+    Some(if value == MARKER_TAG as usize { default } else { value })
 }
 
 /// Dynamic bindings, catch and unwind records live in the thread's own
@@ -1127,8 +1160,8 @@ unsafe extern "C" fn locked_control(
     unsafe { super::control::control(exec, owner, op, landing, key) }
 }
 
-/// Environment access under the heap lock, except a compare-and-swap on
-/// a cons. Its card mark is atomic, old space grows only while the world
+/// Environment access under the heap lock, except thread operations that
+/// only touch team state, and a compare-and-swap on a cons. Its card mark is atomic, old space grows only while the world
 /// is stopped, and SATB logging is off while threads run in parallel,
 /// so it needs no lock. Vector exchanges update the object table's
 /// dirty set and stay locked.
@@ -1136,6 +1169,11 @@ unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
     if mode == 43 && matches!(first, Some(0 | 2)) {
+        return unsafe { super::environment::access(exec, mode, args, len) };
+    }
+    // Thread operations synchronize on the team mutex. Only spawning
+    // (2, 26) and the fiber list and backtrace (42, 44) allocate.
+    if mode == 33 && !matches!(first, Some(2 | 26 | 42 | 44)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }
     let _heap = team.lock_heap();
