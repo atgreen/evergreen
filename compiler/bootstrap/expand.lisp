@@ -176,15 +176,15 @@
     ;; EVAL sees the global environment of this compilation, including
     ;; target macros and specials, without inheriting the caller's lexicals.
     (setf (gethash (standard-name s "FDEFINITION") (session-helpers s))
-          (lambda (name) (target-fdefinition s name))
+          (lambda (name) (target-fdefinition (or *active-compile-session* s) name))
           (gethash (standard-name s "FBOUNDP") (session-helpers s))
-          (lambda (name) (target-fboundp s name))
+          (lambda (name) (target-fboundp (or *active-compile-session* s) name))
           (gethash (standard-name s "FMAKUNBOUND") (session-helpers s))
           (lambda (name) (target-fmakunbound s name))
           (gethash (standard-name s "SYMBOL-FUNCTION") (session-helpers s))
           (lambda (name)
             (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
-            (target-fdefinition s name))
+            (target-fdefinition (or *active-compile-session* s) name))
           (gethash (standard-name s "PROCLAIM") (session-helpers s))
           (lambda (spec)
             ;; The argument has already been evaluated. Affect subsequent

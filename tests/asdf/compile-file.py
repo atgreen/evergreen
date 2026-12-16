@@ -288,3 +288,30 @@ with tempfile.TemporaryDirectory() as tmp:
 (mapcar (function number-kind) (list 1.0 1d0 1/2 1 (ash 1 80) nil))
 """, work) == ["T", "#\\b", "(T T T)", "(NIL NIL T)", "(T NIL T)", "(NIL NIL NIL)",
                "(:SINGLE :DOUBLE :OTHER)", "(:FLOAT :FLOAT :RATIONAL :RATIONAL :RATIONAL :OTHER)"]
+
+    (work / "dispatch.lisp").write_text(r"""(eval-when (:compile-toplevel :execute)
+  (defun local-dispatch (stream char number)
+    (declare (ignore char))
+    (if number (1+ number) (read stream t nil t)))
+  (defun enable-dispatch ()
+    (assert (fboundp 'local-dispatch))
+    (assert (eq (symbol-function 'local-dispatch) #'local-dispatch))
+    (set-dispatch-macro-character #\# #\L #'local-dispatch))
+  (setf *readtable* (copy-readtable *readtable*))
+  (enable-dispatch))
+(defun read-result (x) `(#41L #L(,x)))
+""")
+    run('(compile-file "dispatch.lisp")\n', work)
+    assert run("""(load "dispatch.fasl")
+(read-result 17)
+(fboundp 'local-dispatch)
+""", work) == ["T", "(42 (17))", "NIL"]
+
+    (work / "cons.lisp").write_text("""(defun pair-values ()
+  (multiple-value-call #'cons (values 11 22)))
+""")
+    run('(compile-file "cons.lisp")\n', work)
+    assert run("""(load "cons.fasl")
+(pair-values)
+(funcall #'cons 1 2)
+""", work) == ["T", "(11 . 22)", "(1 . 2)"]

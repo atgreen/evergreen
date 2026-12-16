@@ -544,7 +544,6 @@
       (helper "COPY-PPRINT-DISPATCH" #'copy-pprint-dispatch)
       (helper "SET-PPRINT-DISPATCH" #'set-pprint-dispatch)
       (helper "PPRINT-DISPATCH" #'pprint-dispatch)
-      (helper "READ" #'read)
       (helper "READ-DELIMITED-LIST" #'read-delimited-list)
       ;; END library table helpers
       (install-registry-helpers w #'helper)
@@ -631,16 +630,24 @@
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))
-      (helper "READ-PRESERVING-WHITESPACE"
-              (lambda (&optional stream (errorp t) value recursive)
-                (declare (ignore recursive))
-                (let ((current (world-current w)))
-                  (unwind-protect
-                       (progn
-                         (setf (world-current w) *package*)
-                         (read-target w (if (eq stream t) *terminal-io* (or stream *standard-input*))
-                                      errorp value nil *read-suppress*))
-                    (setf (world-current w) current)))))
+      ;; A reader macro in a source file can read inside a backquote.
+      ;; Stay in the source reader so its comma objects and depth agree.
+      (flet ((source-read (stream errorp value recursive consume)
+               (let ((current (world-current w)))
+                 (unwind-protect
+                      (progn
+                        (setf (world-current w) *package*)
+                        (read-target w (if (eq stream t) *terminal-io* (or stream *standard-input*))
+                                     errorp value consume *read-suppress* recursive))
+                   (setf (world-current w) current)))))
+        (helper "READ"
+                (lambda (&optional stream (errorp t) value recursive)
+                  (if (and recursive (boundp '*depth*))
+                      (source-read stream errorp value t t)
+                      (read stream errorp value recursive))))
+        (helper "READ-PRESERVING-WHITESPACE"
+                (lambda (&optional stream (errorp t) value recursive)
+                  (source-read stream errorp value recursive nil))))
       (helper "READ-FROM-STRING"
               (lambda (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
                 (let ((current (world-current w)))
@@ -874,6 +881,7 @@
               (lambda (fn sequence &rest options)
                 (apply #'reduce (helper-designator s fn)
                        sequence options)))
+      (helper "CONS" #'cons)
       (helper "CAR" #'car)
       (helper "CDDR" #'cddr)
       (helper "CDR" #'cdr)
