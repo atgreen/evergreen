@@ -165,7 +165,11 @@ pub(super) unsafe extern "C" fn access(
     // value observed, which equals EXPECTED exactly when the swap happened.
     if mode == 43 {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
-        heap.advance(exec.cons_next);
+        // A lone thread publishes its inline cursor first. In parallel
+        // mode every live cons lies in an earlier grant.
+        if unsafe { super::team::parallel(exec) }.is_none() {
+            heap.advance(exec.cons_next);
+        }
         let observed = match *args {
             [0, cell, _, expected, new] => heap.compare_exchange_cons(cell, false, expected, new),
             [2, cell, _, expected, new] => heap.compare_exchange_cons(cell, true, expected, new),

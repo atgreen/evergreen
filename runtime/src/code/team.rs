@@ -1079,7 +1079,21 @@ locked! {
     locked_key = super::key_operation: (a: u32, b: *const usize, c: usize) -> usize;
     locked_symbol_cell = super::control::symbol_cell: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
-    locked_access = super::environment::access: (a: u32, b: *const usize, c: usize) -> usize;
+}
+
+/// Environment access under the heap lock, except a compare-and-swap on
+/// a cons. Its card mark is atomic, old space grows only while the world
+/// is stopped, and SATB logging is off while threads run in parallel,
+/// so it needs no lock. Vector exchanges update the object table's
+/// dirty set and stay locked.
+unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let first = (len > 0).then(|| unsafe { *args });
+    if mode == 43 && matches!(first, Some(0 | 2)) {
+        return unsafe { super::environment::access(exec, mode, args, len) };
+    }
+    let _heap = team.lock_heap();
+    unsafe { super::environment::access(exec, mode, args, len) }
 }
 
 /// Switch the spawning execution to parallel mode before its first
