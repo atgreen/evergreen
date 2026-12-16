@@ -982,16 +982,14 @@
 
 (defvar *register-call-results* t)
 
-(defun x64-result-registers (plan schedule roots)
+(defun x64-result-registers (plan schedule)
   ;; At a normal call edge the verified assignment starts with the
   ;; result in its canonical home. Fuse that store with a unique load
   ;; when the whole edge is independent home-to-register copies.
   (let ((registers (make-hash-table)) (after (move-schedule-after schedule)))
     (maphash
-     (lambda (id mask)
-       (declare (ignore mask))
-       (let* ((fixed (gethash id (assignment-fixed plan)))
-              (result (and fixed (fixed-transfer-result fixed)))
+     (lambda (id fixed)
+       (let* ((result (fixed-transfer-result fixed))
               (slot (first result)) (moves (gethash id after))
               (load (find slot moves :key #'second :test #'equal)))
          (when (and load (eq (first slot) :slot) (equal (second result) '(:reg 0))
@@ -1001,7 +999,7 @@
                     (= 1 (count (first load) moves :key #'first :test #'equal)))
            (setf (gethash id registers) (second (first load))
                  (gethash id after) (remove load moves)))))
-     roots)
+     (assignment-fixed plan))
     registers))
 
 (defvar *sparse-return-roots* t)
@@ -1534,12 +1532,14 @@
          (forwards (and direct (x64-call-forwards machine schedule ops self-sites)))
          (offsets (when (and forwards *argument-offsets*)
                     (x64-argument-offsets machine schedule ops forwards)))
-         (return-roots
-           (unless (or checks force-exit return-barriers inline-encoder osr-entries
-                       (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)
-             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
-         (result-registers (when (and *register-call-results* return-roots)
-                             (x64-result-registers plan schedule return-roots))))
+         ;; The result arrives after the call's GC point. Its destination
+         ;; depends on the verified edge moves, not the width of the root map.
+         (normal-calls (not (or checks force-exit return-barriers inline-encoder osr-entries
+                                (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)))
+         (return-roots (when normal-calls
+                         (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
+         (result-registers (when (and *register-call-results* normal-calls)
+                             (x64-result-registers plan schedule))))
     (when (or checks (cfg-origins cfg))
       (assert (not (or osr-entries force-exit))))
     ;; Inline misses reconstruct logical frames directly for each copy.

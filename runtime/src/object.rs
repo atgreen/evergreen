@@ -1079,7 +1079,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             1 => Phase::AfterCall,
             32 if !sparse => Phase::AfterCall,
             2 => Phase::AfterPoll,
-            17..=31 if sparse && X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
+            17..=31 if X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
             _ => return Err(LoadError::Resume),
         };
         let live_results = kind == 32;

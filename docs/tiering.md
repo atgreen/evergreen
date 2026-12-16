@@ -1820,7 +1820,7 @@ call, and guard recovery reconstructs T1 homes from assigned locations.
 
 After assignment verification, a fixed primary store and its only
 immediate reload on the normal edge can become one register move.
-Require a sparse caller, a canonical result home, a unique register
+Allow dense and sparse callers. Require a canonical result home, a unique register
 destination and an edge made entirely of independent home-to-register
 copies. Emit the move from RAX after the transfer check and remove
 that reload from the edge. A callee returning multiple values still

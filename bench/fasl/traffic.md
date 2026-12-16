@@ -104,3 +104,28 @@ still uses the call site's normal register assignment and argument
 moves. A small four-pair Babel check gave mixed results, with paired
 median ratios of 0.962 cold and 1.036 cached. Both builds passed the
 UTF-8 and unchanged-cache checks.
+
+### Dense-frame primary results (eg2-y9nd)
+
+With the same profiled loop-worker fixture on Linux x86-64, objdump of
+automatically promoted %GETHASH-UNLOCKED shows seven store/reload pairs
+replaced by register moves. Code size fell from 2,790 to 2,719 bytes and
+static RBP-relative memory references fell from 180 to 166. The 79
+initialized local slots still dominate the prologue. A separate perf
+sample did not establish a reduction in dynamic stack traffic.
+
+Run `taskset -c 4 python3 bench/fasl/hash_lookup.py BEFORE AFTER --adaptive --pairs 13`
+with a44b51830 as BEFORE. The [paired results](hash-results.csv) include
+every run. Each process reports the median of five warmed batches of
+1,048,576 lookups. Intervals use 10,000 bootstrap resamples of the
+paired ratios (seed 12345).
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 33.55 | 33.19 | 0.991 | 0.968–1.003 |
+| Misses | 35.23 | 35.03 | 0.986 | 0.965–0.995 |
+
+The hit interval spans parity. The miss difference is small relative to
+known placement effects. In [five separate pairs](hash-results-sbcl.csv)
+with SBCL as BEFORE and the same speed 3, safety 1 kernel, SBCL took
+5.57 and 6.13 ms against EGCL's 33.15 and 34.93 ms.
