@@ -2052,7 +2052,8 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (if (or (member op '(:add :sub))
-                     (and (eq op :logand) (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
+                     (and (member op '(:logand :ash-right))
+                          (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
                  (funcall shuffle :numeric id c #'load-home #'store-home
                           (list op bad-number transfer
                                 (numeric-error-label c (fourth operands)

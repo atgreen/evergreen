@@ -525,3 +525,33 @@ high-bit pattern occupied exactly one bucket at each size. The 4096
 dense keys occupied 2945. That explains the outlier and limits how far
 it generalizes. To check occupancy in SBCL, after filling the table h
 evaluate `(count-if #'plusp (sb-impl::hash-table-index-vector h))`.
+
+### Constant right shifts in x86-64 T2
+
+In the promoted %GETHASH-SIMPLE, two shifts by 10 used CL for the
+count and checked it at runtime. T2 now puts 10 in the instruction.
+When the input dies in the result register, the shift can stay there.
+For example, `sar $0xa,%rbx` followed by `and $-2,%rbx` restores the
+fixnum tag. The hash function itself is unchanged.
+
+[Raw samples](hash-shift.csv) use hash_lookup.py measure with adaptive
+mode on CPU 4, 4096 dense EQL keys and 1,048,576 probes per batch.
+Each of 15 rounds randomizes the four processes (Python Random seed
+690), alternating the first probe type by round. Each process warms up
+with 43 hit batches then reports the median of five batches per type.
+Both RUN-LOOKUPS and %GETHASH-SIMPLE had to promote in EGCL.
+
+| Build | Code bytes for %GETHASH-SIMPLE | Hits ms | Misses ms |
+|---|---:|---:|---:|
+| Before (4c84a3ade tree) | 2179 | 13.233 | 16.903 |
+| Immediate via RAX scratch | 2150 | 13.111 | 14.279 |
+| Immediate with register reuse | 2154 | 12.397 | 14.303 |
+| SBCL 2.6.10 speed 3 safety 1 | — | 5.553 | 6.083 |
+
+Table entries are medians. For each comparison, take the median of
+within-round time ratios and bootstrap those ratios 10,000 times
+(Random seed 12345, percentile 95% intervals). Final/before is 0.919
+[0.902, 0.943] for hits and 0.850 [0.834, 0.854] for misses.
+Final/scratch is 0.921 [0.889, 0.990] and 0.983 [0.949, 1.010].
+The additional effect on misses remains uncertain. These measurements
+include code placement effects and cover this kernel only.

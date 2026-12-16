@@ -1485,6 +1485,38 @@
   (egcl.abi::save-test "SHIFT-T1" 395 1 2 3 (core-function-operations core))
   (save-assigned "SHIFT-T2" (build-assigned-machine core 395 1)))
 
+;; The cold helper must preserve the dividend and a live neighbour.
+(loop for count in '(0 1 10 62 63 64 -1) for id from 1100
+      for core = (test-core 2 4 `((1 :constant 2 ,count) (2 :ash-right 3 0 2)
+                                  (3 :return 3 0 1)))
+      for machine = (build-assigned-machine core id 1 :bank '(2 3 6 7 8))
+      for selected = (live-site machine 2) do
+        (if (<= 0 count 62)
+            (progn
+              (assert (eq :generic-arithmetic (machine-op-opcode selected)))
+              (assert (eql count (machine-op-immediate selected)))
+              (assert (= 1 (length (machine-op-inputs selected)))))
+            (assert (eq :template (machine-op-opcode selected))))
+        (save-assigned (format nil "SHIFT-IMMEDIATE-~D" count) machine))
+
+;; A fixnum count can still exceed the machine shift width. A leaf
+;; cannot signal an error in place of the exact, sign-filled result.
+(loop for count in '(10 64) for id from 1110
+      for core = (test-core 0 3 `((1 :constant 0 -1025) (2 :constant 1 ,count)
+                                  (3 :ash-right 2 0 1) (4 :return 2)))
+      for machine = (build-assigned-machine core id 1) do
+        (assert (eq (if (= count 10) :leaf :template)
+                    (machine-op-opcode (live-site machine 3))))
+        (save-assigned (format nil "SHIFT-KNOWN-~D" count) machine))
+
+;; The first result dies at the second shift. Exercise a low register
+;; that also carries the helper's count, and an extended register.
+(loop for reg in '(2 8) for id from 1112
+      for core = (test-core 1 4 '((1 :constant 1 10) (2 :ash-right 2 0 1)
+                                  (3 :ash-right 3 2 1) (4 :return 3)))
+      do (save-assigned (format nil "SHIFT-TIED-~D" reg)
+                        (build-assigned-machine core id 1 :bank (list reg))))
+
 (let ((core (progv-core)))
   (egcl.abi::save-test "PROGV-T1" 393 1 2 4 (core-function-operations core))
   (save-assigned "PROGV-T2" (build-assigned-machine core 393 1)))

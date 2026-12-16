@@ -4,6 +4,14 @@
 ;;; Bridge the assigned graph to the shared x86-64 object and map writer.
 (in-package #:egcl.xc)
 
+(defun x64-shift-right-immediate (c amount &optional (reg 0))
+  ;; Arithmetic shift of a tagged fixnum. Clear the bit shifted into
+  ;; the low tag position, including for negative dividends.
+  (assert (<= 0 amount 62))
+  (unless (zerop amount)
+    (let ((rex (if (> reg 7) #x49 #x48)) (low (mod reg 8)))
+      (egcl.abi::octets c rex #xc1 (+ #xf8 low) amount rex #x83 (+ #xe0 low) #xfe))))
+
 (defun x64-assigned-register (loc)
   (case (first loc) (:reg (second loc)) (:scratch 11)))
 
@@ -782,6 +790,9 @@
              (:array-size
               (egcl.abi::emit-vector-access c op (lambda ()) bad-list))
              ((:logand :ash-right)
+              (when (and (eq op :ash-right) (eq (first (second inputs)) :immediate))
+                (x64-shift-right-immediate c (second (second inputs)))
+                (return-from encode-x64-leaf (finish 0)))
               (emit #xa8 1) (branch #x85 bad-number)
               (when (eq (first (second inputs)) :immediate)
                 (assert (eq op :logand))
@@ -1710,23 +1721,25 @@
                            ;; which returns a bignum instead of failing.
                            (undo (or (and pairs (gethash id pairs)) (gensym))))
                       (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
-                        (let* ((b (or (x64-assigned-register rhs) 11))
+                        (let* ((shift (eq kind :ash-right))
+                               (b (if shift rhs (or (x64-assigned-register rhs) 11)))
                                ;; Reuse a dying LHS only when its register is the
                                ;; assigned result. Undo needs an untouched RHS.
                                (a (or (and (equal lhs (assigned-leaf-output leaf))
                                            (not (eql (x64-assigned-register lhs) b))
                                            (x64-assigned-register lhs))
                                       0)))
-                          (moves (list (list (list :reg a) lhs) (list (list :reg b) rhs)))
+                          (moves (if shift (list (list (list :reg a) lhs))
+                                     (list (list (list :reg a) lhs) (list (list :reg b) rhs))))
                           ;; Keep RHS in its register until the helper needs RDX.
-                          (loop for r in (list a b) for bit from 0
+                          (loop for r in (if shift (list a) (list a b)) for bit from 0
                                 unless (logbitp bit (assigned-leaf-fixnum-mask leaf)) do
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
-                          (if (eq kind :logand)
-                              (x64-rr c #x21 a b)
-                              (x64-checked-arithmetic c kind a b undo))
+                          (cond (shift (x64-shift-right-immediate c (second rhs) a))
+                                ((eq kind :logand) (x64-rr c #x21 a b))
+                                (t (x64-checked-arithmetic c kind a b undo)))
                           (egcl.abi::mark-label c done)
                           (moves (list (list (assigned-leaf-output leaf) (list :reg a))))
                           (push (list miss done id kind transfer a b undo failure) numeric-stubs))))))
@@ -1898,7 +1911,7 @@
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. RHS is
                     ;; untouched, so the tag-miss path sees both originals.
-                    (unless (eq kind :logand)
+                    (when (member kind '(:add :sub))
                       (egcl.abi::mark-label c undo)
                       (x64-rr c (if (eq kind :add) #x29 #x01) a b))
                     (egcl.abi::mark-label c miss)
@@ -1906,10 +1919,12 @@
                       (x64-mixed-add c a b done))
                     (moves saves)
                     (unless (zerop a) (x64-rr c #x89 0 a))
-                    (unless (= b 2) (x64-rr c #x89 2 b))
+                    (if (eq kind :ash-right)
+                        (x64-load-fixnum c 2 (second b))
+                        (unless (= b 2) (x64-rr c #x89 2 b)))
                     (x64-rr c #x89 6 0)
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
-                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:logand 7)) 4)
+                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:logand 7) (:ash-right 8)) 4)
                     ;; The noncollecting host helper clobbers its inputs.
                     ;; Preserve alignment and pop into Lisp argument order.
                     (when failure (egcl.abi::octets c #x56 #x52))
