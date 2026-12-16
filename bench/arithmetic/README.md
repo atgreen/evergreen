@@ -3420,3 +3420,61 @@ Median process CPU ns per 100-element walk and paired ratios follow.
 The smaller loop saves two conditional branches per element. The
 shifted timings include parity, so a speedup across placements
 remains unproven.
+
+### Use the overflow edge for a full-width FIXNUM result assertion
+
+Using the same CPU 4 setup as above, compare 9619d73e3 with the
+new compiler and with SBCL 2.6.10 (speed 3, safety 1, debug 0).
+Warm both implementations for eight rounds of 3,000 reductions
+before timing. EGCL automatically promotes both the driver and
+reduction. The SIMPLE-VECTOR and LIST contain the same 100 values
+from -40 through 59. Both loops declare a FIXNUM accumulator and
+assert FIXNUM on each element.
+
+```sh
+for base in "$BASE" sbcl; do
+    taskset -c 4 python3 bench/arithmetic/local.py "$base" "$NEW" \
+        --sum-vector --typed --cpu --iterations 10000000 --pairs 7
+    taskset -c 4 python3 bench/arithmetic/local.py "$base" "$NEW" \
+        --sum-list --typed --cpu --iterations 4000000 --pairs 7
+done
+```
+
+Repeat the EGCL pairs with both Helper installation offsets set to
+16 bytes and confirm the entry addresses with jitdump. Median CPU
+ns per reduction and bootstrap intervals for paired ratios follow.
+
+| Kernel | Baseline | Base | New | New/base and 95% interval |
+|---|---|---:|---:|---|
+| Vector | Previous T2 | 44.50 | 36.72 | 0.8252 [0.8018, 0.8312] |
+| Vector | Previous T2 shifted | 44.82 | 37.82 | 0.8444 [0.8433, 0.8452] |
+| Vector | SBCL | 32.21 | 36.73 | 1.1443 [1.1382, 1.1466] |
+| List | Previous T2 | 92.43 | 92.27 | 0.9987 [0.9946, 1.0035] |
+| List | Previous T2 shifted | 92.29 | 92.20 | 0.9983 [0.9966, 1.0026] |
+| List | SBCL | 92.45 | 92.17 | 0.9971 [0.9949, 0.9987] |
+
+The installed T2 vector loop now has this hot path.
+
+```asm
+mov    0x9(%r9,%rdi,4),%rsi
+test   $0x1,%sil
+jne    element_error
+add    %rsi,%rbx
+jo     overflow
+add    $0x2,%rdi
+cmpb   $0x0,0x157(%r15)
+jne    poll_slow
+cmp    %r8,%rdi
+jl     body
+```
+
+The extra TEST and JNE after JO disappear. Overflow still calls
+the integer helper and delivers the actual bignum to the original
+failure path. T2 shrinks from 1,292 to 1,282 bytes for the vector and
+777 to 767 for the list. T1 remains at 1,708 and 1,143 bytes.
+SBCL reports 61 and 55 bytes. Its vector loop has one element tag
+check and one overflow branch too, with no per-iteration poll in
+the disassembly. The measurements isolate the effect of moving the
+result check in EGCL. They do not isolate the cost of polling or
+explain the full difference from SBCL. Only the vector improved
+consistently over previous T2.

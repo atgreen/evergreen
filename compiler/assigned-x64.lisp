@@ -443,6 +443,26 @@
                                          (assigned-comparison-left test)))))))
     pairs))
 
+(defun x64-overflow-producer (test block leaves)
+  ;; With both operands proved, generic +/- takes its slow path only
+  ;; on signed overflow. Its exact integer result then exceeds FIXNUM.
+  ;; A narrower interval can still fail after an ordinary machine hit.
+  (when (and (eq (instruction-op test) :fixnum-test)
+             (= (fourth (instruction-args test)) +fix-low+)
+             (= (fifth (instruction-args test)) +fix-high+))
+    (let* ((value (copy-source (first (instruction-inputs test))))
+           (op (ssa-name-origin value))
+           (edges (bb-incoming block)))
+      ;; Checked arithmetic ends its block. Do not bypass another
+      ;; predecessor, e.g. a join that supplies a different value.
+      (when (and (instruction-p op) (member (instruction-op op) '(:add :sub))
+                 edges (null (cdr edges)) (eq (arc-kind (car edges)) :next)
+                 (eq (ssa-name-block value) (arc-from (car edges))))
+        (let ((leaf (gethash (instruction-id op) leaves)))
+          (when (and leaf (= (assigned-leaf-fixnum-mask leaf) 3)
+                     (not (assigned-leaf-mixed-add leaf)))
+            (instruction-id op)))))))
+
 (defun x64-predicate-branches (cfg schedule)
   ;; Delay a pure interval or tag test to the adjacent branch. The input
   ;; location remains valid only across an empty move schedule. The
@@ -486,8 +506,11 @@
               (setf (gethash (instruction-id prior) pairs) :omit)
               ;; This branch consumes only the compiler's truth symbol.
               ;; A contained interval makes the miss edge impossible.
-              (when (assigned-leaf-interval-proven leaf)
-                (setf (gethash to pairs) :omit)))))))
+              (if (assigned-leaf-interval-proven leaf)
+                  (setf (gethash to pairs) :omit)
+                  (let ((site (x64-overflow-producer test block leaves)))
+                    (when site
+                      (setf (gethash to pairs) (list :overflow site (gethash to pairs)))))))))))
     pairs))
 
 (defun x64-biased-address (c dst base delta)
@@ -1511,6 +1534,20 @@
                  (:leaf
                   (let ((source (and predicate-branches (gethash id predicate-branches))))
                     (cond ((eq source :omit) nil)
+                          ((eq (first source) :overflow)
+                           ;; The helper restores A and all live registers before
+                           ;; rejoining at DONE. Only bypass the check if DONE is
+                           ;; this exact PC, with the result already in place.
+                           (let ((stub (first numeric-stubs)) (guard (third source))
+                                 (miss (second (second detail))))
+                             (if (and (not osr-entries) (not inline-encoder)
+                                      (eql (second source) (third stub))
+                                      (eql (sixth stub) (x64-assigned-register (first guard)))
+                                      (eql (egcl.abi::pc c)
+                                           (gethash (second stub) (egcl.abi::body-code-labels c))))
+                                 ;; Retarget only the pending stub's final jump.
+                                 (setf (second stub) miss)
+                                 (encode-interval-branch c homes load store guard miss))))
                           ((eq (second source) :function)
                            (encode-assigned-move c homes load store '(:reg 0) (first source))
                            (egcl.abi::check-rax-tag c egcl.abi::+callable-tag+ (second (second detail))))

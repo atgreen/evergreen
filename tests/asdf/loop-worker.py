@@ -444,11 +444,17 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [walk] = installed(dump, "COMMON-LISP-USER::LIST-SUM")
     hot = hot_iteration(decode(walk, work), short_backedge=True)
     assert not any(op.startswith("jmp ") for op in hot), hot
-    [typed] = installed(dump, "COMMON-LISP-USER::TYPED-LIST-SUM")
-    path = hot_iteration(decode(typed, work), short_backedge=True)
-    # Check each element and the potentially boxed result of generic +.
-    assert sum("test " in op and "$0x1," in op for op in path) == 2, path
-    assert any(op.startswith("jo ") for op in path), path
+    for kind in ("LIST", "VECTOR"):
+        [typed] = installed(dump, f"COMMON-LISP-USER::TYPED-{kind}-SUM")
+        rows = decode(typed, work)
+        if kind == "VECTOR":
+            # Skip the separate LENGTH fallback loop before the indexed read.
+            rows = rows[next(i for i, (_, op) in enumerate(rows) if ",4)" in op and op.startswith("mov ")):]
+        path = hot_iteration(rows, short_backedge=True)
+        # Check the element once. Overflow must still deliver the boxed sum
+        # to the declaration failure, without a second test on normal hits.
+        assert sum("test " in op and "$0x1," in op for op in path) == 1, path
+        assert any(op.startswith("jo ") for op in path), path
     # A copied list retains its tag across field loads. A replacement
     # value and a join whose first access can be skipped need fresh tests.
     for suffix, count in (("PAIR", 1), ("REPLACED", 2), ("JOIN", 2)):
@@ -716,6 +722,12 @@ def check_repeated_reads(call):
          "(let ((total 0)) (declare (fixnum total)) (tagbody next "
          "(unless xs (return-from typed-list-sum total)) "
          "(incf total (the fixnum (car xs))) (setq xs (cdr xs)) (go next))))")
+    call("(defun typed-vector-sum (a) (declare (type simple-vector a)) "
+         "(let ((s 0)) (declare (fixnum s)) "
+         "(dotimes (i (length a) s) (incf s (the fixnum (svref a i))))))")
+    call("(defun checked-difference (a b) (the fixnum (- (the fixnum a) (the fixnum b))))")
+    call("(defun small-sum (a b) (the (signed-byte 8) (+ (the fixnum a) (the fixnum b))))")
+    call("(defun generic-sum (a b) (the fixnum (+ a b)))")
     call("(defun list-pair (x) (let ((y x)) (values (car x) (cdr y))))")
     call("(defun list-replaced (x y) (let ((a (car x))) (setq x y) (values a (cdr x))))")
     call("(defun list-join (x flag) (values (if flag (car x) 0) (cdr x)))")
@@ -732,6 +744,9 @@ def check_repeated_reads(call):
     call("(defun read-new (v b) (let ((a (svref v 2))) (setq v b) (values a (svref v 1))))")
     for name, args in (("list-sum", "'(1 2 3)"),
                        ("typed-list-sum", "'(1 2 3)"),
+                       ("typed-vector-sum", "#(1 2 3)"),
+                       ("checked-difference", "41 1"), ("small-sum", "41 1"),
+                       ("generic-sum", "41 1"),
                        ("list-pair", "'(1 . 2)"), ("list-replaced", "'(1) '(2 . 3)"),
                        ("list-join", "'(1 . 2) t"), ("list-update", "(cons 3 4) i"),
                        ("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
@@ -749,9 +764,17 @@ def check_repeated_reads(call):
     assert call("(multiple-value-list (list-pair '(1 . 2)))") == "(1 2)"
     assert call("(multiple-value-list (list-update (cons 1 2) 9))") == "(1 9)"
     assert call("(list (list-sum nil) (list-sum '(42)) (list-sum '(2 -5 4)))") == "(0 42 1)"
-    for xs, bad in (("(1 :bad)", ":BAD"), ("(4611686018427387903 1)", "4611686018427387904")):
-        form = f"(typed-list-sum '{xs})"
-        assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == bad, xs
+    for form, bad in (("(typed-list-sum '(1 :bad))", ":BAD"),
+                      ("(typed-vector-sum #(4611686018427387903 1))", "4611686018427387904"),
+                      ("(typed-vector-sum #(1 :bad))", ":BAD"),
+                      ("(typed-list-sum '(4611686018427387903 1))", "4611686018427387904"),
+                      ("(typed-list-sum '(-4611686018427387904 -1))", "-4611686018427387905"),
+                      ("(checked-difference -4611686018427387904 1)", "-4611686018427387905"),
+                      ("(small-sum 127 1)", "128")):
+        assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == bad, form
+    # An unproved operand can miss the fixnum path and still return a fixnum.
+    assert call("(generic-sum 4611686018427387904 -1)") == "4611686018427387903"
+    assert call("(checked-difference 9 12)") == "-3"
     assert call("(typed-list-sum '(3 -2 4))") == "5"
     for form in ("(list-sum '(1 . :bad))", "(list-pair :bad)", "(list-replaced '(1) :bad)", "(list-join :bad nil)"):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == ":BAD", form
