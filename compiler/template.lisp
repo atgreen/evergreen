@@ -138,9 +138,9 @@
         (octets-2 c (- cc #x10) (logand delta #xff))
         (progn (octets-2 c #x0f cc) (reference c 0 target)))))
 
-(defun bounded-tag-profile-p (kind)
+(defun bounded-operand-profile-p (kind)
   ;; Helper promotion consumes one initial sample window per operation.
-  (and (= kind +profile-tags+) (consp *profile-t1*)))
+  (and (or (= kind +profile-tags+) (= kind +profile-layout+)) (consp *profile-t1*)))
 
 (defun emit-profile (c kind site)
   ;; R11 points into a non-executable page. Aligned load/add/store
@@ -149,7 +149,7 @@
                     (= kind +profile-layout+) (= kind +profile-trips+))))
     (octets c #x4c #x8d #x1d)
     (reference c kind site)
-    (if (bounded-tag-profile-p kind)
+    (if (bounded-operand-profile-p kind)
         ;; CMP [R11],16384 / JAE past CALL. No further writes after warmup.
         (octets c #x41 #x81 #x3b 0 #x40 0 0 #x73 5)
         (octets c #x41 #x8b #x1b #x83 #xfb #xff #x74 (if sample 17 6)
@@ -157,7 +157,7 @@
     (when sample
       (let ((stub (or (assoc kind (body-code-profile-stubs c))
                       (first (push (cons kind (fresh-label)) (body-code-profile-stubs c))))))
-        (unless (bounded-tag-profile-p kind)
+        (unless (bounded-operand-profile-p kind)
           (octets c #x41 #x3b #x5b 4 #x72 5))
         (octets c #xe8)
         (reference c +profile-sample+ (cdr stub))))))
@@ -180,6 +180,10 @@
                (octets c #x41 #x83 #x43 offset 1)))
         (loop for (kind . label) in (body-code-profile-stubs c) do
           (mark-label c label)
+          (when (bounded-operand-profile-p kind)
+            ;; Bump visits and return early until the next random sample.
+            (octets c #x41 #x8b #x1b #x83 #xc3 1 #x41 #x89 #x1b
+                    #x41 #x3b #x5b 4 #x73 1 #xc3))
           (cond
             ((= kind +profile-call+)
              (octets c #x4c #x8b #x60 (- +callable-version-offset+ +callable-tag+)))
@@ -200,10 +204,6 @@
              (dolist (threshold (trip-thresholds))
                (octets c #x48 #x83 #xf8 (* 2 threshold) #x41 #x83 #xdc 0)))
             ((= kind +profile-tags+)
-             (when (bounded-tag-profile-p kind)
-               ;; Bump visits and return early until the next random sample.
-               (octets c #x41 #x8b #x1b #x83 #xc3 1 #x41 #x89 #x1b
-                       #x41 #x3b #x5b 4 #x73 1 #xc3))
              ;; Normalize every even low nibble to fixnum tag zero.
              (octets c #x41 #x89 #xc4 #x41 #x83 #xe4 +tag-mask+
                      #x41 #xf6 #xc4 1 #x75 3 #x45 #x31 #xe4
@@ -1190,7 +1190,8 @@
 (defun emit-indexed-read (c op id operands load-home store-home fallback transfer)
   (destructuring-bind (dst owner &optional index slot) operands
     (funcall load-home 0 owner)
-    (when (and (eq op :aref) (eq t *profile-t1*))
+    (when (and (eq op :aref)
+               (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*))))
       (emit-profile c +profile-layout+ id))
     (let ((miss (indexed-miss c fallback (unless (eq op :svref) slot) owner index)))
       (flet ((subscript () (funcall load-home 11 index)))

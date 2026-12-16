@@ -2479,8 +2479,9 @@ The successful path allocates only the boxed return value.
 
 ### Operand profiles for named x86-64 vector loops
 
-For a named helper containing a jump, T1 can sample ADD or SUB immediately
-following SVREF when it consumes the element. Other arithmetic still
+For a named helper containing a jump, T1 samples the layout at each
+AREF and can sample ADD or SUB immediately following SVREF or AREF
+when it consumes the element. Other arithmetic still
 uses the ordinary heat-only policy. In particular, a DOTIMES index
 increment needs no operand samples. The bounds proof works even when
 the vector contains a mixture of numbers.
@@ -2499,12 +2500,25 @@ must still recover through T1. Linked code retains continuous sampling.
 
 At promotion the mutator copies four fields per helper site from
 the helper's code arena and revision. These are the Core operation ID,
-eligible fixnum pair count, total samples, and mixed fixnum/single-float
-pairs in either order. Linked bodies still use the first three fields. The worker reconstructs a Lisp vector in its own heap.
+eligible hits, total samples, and mixed fixnum/single-float pairs in
+either order. AREF counts exact plain octet layouts as eligible and
+has zero mixed pairs. Arithmetic counts fixnum pairs as eligible.
+Linked bodies still use the first three fields for arithmetic.
+The worker reconstructs a Lisp vector in its own heap.
 It discards observations if double reduction lowering replaces the
 Core body. With at least 256 samples and at least 95% fixnum pairs,
 the shared selector can choose guarded arithmetic. A profile alone
 never proves an operand type.
+
+The same threshold selects a guarded AREF. On every read, check
+the heap tag, exact octet layout and unsigned bounds. Check the
+index tag unless the SSA facts already prove it. A miss reconstructs
+the frame before AREF and continues in T1. The only result reaching
+the next T2 instruction is therefore in 0 through 255. This lets
+the compiler remove the element tag check and prove that adding one
+cannot overflow. For a running sum, retain overflow recovery unless
+the entire accumulator range is proved. Descriptors, including those
+with fill pointers, still use the original physical AREF semantics.
 
 For a zero-initialized sum the successful checked ADD closes the
 induction proof for the accumulator. Test the new element and branch
@@ -2517,7 +2531,7 @@ the addition.
 ### Backing off a speculative helper
 
 On x86-64 the worker emits a noncollecting notification on cold entry
-and arithmetic guard failures. The helper arena looks up the installed
+and arithmetic or array guard failures. The helper arena looks up the installed
 body by PC in its append-only, address-ordered body table. Reject gaps,
 out-of-window addresses and baseline bodies. Never charge an exit to
 a function by name or by its original file-local definition number.
@@ -2534,16 +2548,16 @@ Successful calls do not replenish the budget, so even rare misses can
 eventually cause demotion. An entry or other unsampled miss keeps the
 demoted function in T1. Redefinition starts with a fresh budget.
 
-When every miss identifies an arithmetic site with a T1 tag counter
+When every miss identifies a site with a T1 tag or layout counter
 in the exact owner and revision, the worker can make one generic retry.
 Successful demotion retires just this owner's entry and backedge heat,
 preserving lifetime counts. Require fresh heat under the same background
 or adaptive thresholds. The adaptive scheduler tracks the retry separately
 so the first compilation's rate cannot make a cold retry eligible.
 Demotion also restarts the operand sampling window. The worker receives
-the original Core with fresh observations and a zero eligible fixnum
-count. This preserves the vector entry guard and index proof without
-allowing the failed arithmetic speculation again. The binding and generation are checked
+the original Core with fresh observations and zero eligible hits.
+This preserves the SVREF entry guard and index proof while suppressing
+both fixnum-pair and octet speculation. The binding and generation are checked
 again before publication. Failure or demotion of this retry does not
 enqueue a third compilation.
 

@@ -164,9 +164,9 @@ impl Window {
 
     /// Helper sites use the arena-local body number, even when several
     /// REPL definitions reuse the same object definition and revision.
-    pub fn helper_arithmetic_samples(&self, site: profile::Site) -> Vec<usize> {
+    pub fn helper_operand_samples(&self, site: profile::Site) -> Vec<usize> {
         self.helpers.as_ref().map_or_else(Vec::new, |arena| {
-            arena.code.arithmetic_rows(
+            arena.code.operand_rows(
                 site.definition,
                 site.revision,
                 Some(self.helper_generic_retry(site.definition)),
@@ -475,7 +475,12 @@ impl Arena {
             operation,
             kind: PROFILE_TAGS,
         };
-        body.version.unsampled_miss |= operation == 0 || !self.code.profiles.contains_key(&site);
+        body.version.unsampled_miss |= operation == 0
+            || !(self.code.profiles.contains_key(&site)
+                || self.code.profiles.contains_key(&profile::Site {
+                    kind: PROFILE_LAYOUT,
+                    ..site
+                }));
         body.version.helper_misses += 1;
         let retry = !body.version.unsampled_miss;
         // A stale frame must not reset a newer entry's heat or policy.

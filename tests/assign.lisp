@@ -371,6 +371,23 @@
          (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
 
+;; A sampled byte read supports range reasoning only behind an exiting
+;; layout and bounds guard. At exactly 95% the add is safe even if the
+;; profile lies. On a mismatch T1 performs the read and the addition.
+(let* ((core (test-core 2 5 '((1 :aref 2 0 1) (2 :constant 3 1)
+                              (3 :add 4 2 3) (4 :return 4))))
+       (egcl.abi::*machine-target* :x64)
+       (hot (build-helper-machine core #(1 380 400 0))))
+  (assert (eq :guard-aref (machine-op-opcode (live-site hot 1))))
+  (assert (eq :add (machine-op-opcode (live-site hot 3))))
+  (assert (zerop (machine-op-fixnum-mask (live-site hot 1))))
+  (dolist (samples '(#(1 379 400 0) #(1 255 255 0) #(1 0 400 0) #(9 400 400 0)))
+    (let ((m (build-helper-machine core samples)))
+      (assert (not (eq :guard-aref (machine-op-opcode (live-site m 1)))))
+      (assert (not (eq :add (machine-op-opcode (live-site m 3)))))))
+  (setf (machine-op-fixnum-mask (live-site hot 1)) 2)
+  (allocation-must-fail hot (machine-function-assignment hot)))
+
 (flet ((probe (index &optional osr)
          (let ((core (test-core 2 6
                        `((1 :constant 2 100) (2 :constant 3 0)

@@ -221,6 +221,9 @@
            (eq (instruction-op (machine-op-source op)) :vector-call)
            (eq (instruction-immediate (machine-op-source op)) :try-octet))))
 
+(defun checked-index-p (op)
+  (or (indexed-leaf-p op) (eq (machine-op-opcode op) :guard-aref)))
+
 (defun signed-loop-comparison-p (op)
   (and (eq (machine-op-opcode op) :template)
        (equal (machine-op-clobbers op) '(:flags))
@@ -249,6 +252,8 @@
     (when (member code '(:guard-add :guard-sub))
       (dolist (arg args) (pushnew arg facts)))
     (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
+                       (and (eq code :guard-aref)
+                            (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
                        (fixnum-primitive-p op)
                        (bounded-integer-result-p op facts)
                        (and (eq code :copy) (member (first args) facts))))
@@ -438,7 +443,7 @@
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
           ;; A tag fact alone cannot remove the unsigned bounds check.
-          (when (and (indexed-leaf-p op) (member (second (machine-op-inputs op)) facts))
+          (when (and (checked-index-p op) (member (second (machine-op-inputs op)) facts))
             (setf (machine-op-fixnum-mask op) 2
                   (machine-op-in-bounds op) (and (svref-leaf-p op)
                                                  (svref-bounds-proved-p machine block op))))
@@ -482,7 +487,7 @@
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
-                                        (indexed-leaf-p op)
+                                        (checked-index-p op)
                                         (signed-loop-comparison-p op)
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))

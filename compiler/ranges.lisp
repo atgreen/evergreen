@@ -83,6 +83,11 @@
       ;; Successful physical and logical size reads return tagged counts.
       ;; A fill pointer can change later, so only bound this SSA value.
       (:array-size (cons 0 +fix-high+))
+      ;; The selector must emit GUARD-AREF for this layout hint.
+      ;; All misses resume T1 before the read and cannot reach this use.
+      (:aref (when (and (instruction-before inst)
+                        (eql (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+               (cons 0 255)))
       ;; Both the inline fixnum path and KEY_OPERATION return the
       ;; unsigned 32-bit hash plus one, including the upper endpoint.
       (:key-call (when (key-hash-instruction-p inst) (cons 1 #x100000000)))

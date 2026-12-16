@@ -125,6 +125,31 @@ def check(work, disabled):
                             ":fill-pointer 1 :initial-element 99))") == "*SHORT*"
                 assert call("(defun changing-byte (v i) (let ((n 0)) "
                             "(list (elt (progn (incf n) v) (progn (setq v nil) (incf n) i)) n)))") == "CHANGING-BYTE"
+                # Feed layout samples to a FASL-loaded function. A miss
+                # must restore the sum and index before AREF, without
+                # replaying the write just before it.
+                assert call("(defparameter *visits* (vector 0))") == "*VISITS*"
+                assert call("(dotimes (i 20000) (file-sum *bytes* 4 *visits*))") == "NIL"
+                promoted("file-sum")
+                assert call("(file-sum nil 0 *visits*)") == "0"
+                assert call("(file-sum *bytes* 4 *visits*)") == "422"
+                assert call("(setf (aref *bytes* 2) 11)") == "11"
+                assert call("(file-sum *bytes* 4 *visits*)") == "333"
+                assert call("(setf (aref *bytes* 2) 100)") == "100"
+                assert call("(setf (svref *visits* 0) 0)") == "0"
+                assert call("(file-sum *slice* 2 *visits*)") == "355"
+                assert call("(file-sum *short* 2 *visits*)") == "198"
+                assert call("(file-sum #(1 2.5 3) 3 *visits*)") == "6.5"
+                assert call("(svref *visits* 0)") == "7"
+                assert call("(handler-case (file-sum *bytes* 5 *visits*) "
+                            "(error () :bounds))") == ":BOUNDS"
+                assert call("(svref *visits* 0)") == "12"
+                for _ in range(4):
+                    assert call("(file-sum #(1 2 3) 3 *visits*)") == "6"
+                assert call("(egcl-ext:function-tier 'file-sum)") == "1"
+                assert call("(dotimes (i 20000) (file-sum #(1 2 3) 3 *visits*))") == "NIL"
+                promoted("file-sum")
+                assert call("(file-sum *bytes* 4 *visits*)") == "422"
                 for tier in (1, 2):
                     if tier == 2:
                         for name in ("file-elt", "changing-byte"):
@@ -150,7 +175,9 @@ def check(work, disabled):
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     (work / "loop.lisp").write_text("(defun from-file (n) (let ((x 0)) (dotimes (i n x) (incf x))))\n"
-                                    "(defun file-elt (v i) (elt v i))\n")
+                                    "(defun file-elt (v i) (elt v i))\n"
+                                    "(defun file-sum (v n visits) (let ((s 0)) "
+                                    "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
     for disabled in (False, True):
         check(work, disabled)
     # Worker creation can fail. Keep calling T1 without losing state.

@@ -123,12 +123,12 @@
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
     (or (and name (eq egcl.abi::*machine-target* :x64)
-             (find :svref ops :key #'second)
              (find :jump ops :key #'second)
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop for (read next) on ops
-                   when (and (eq (second read) :svref)
+                   when (eq (second read) :aref) collect (first read)
+                   when (and (member (second read) '(:svref :aref))
                              (member (second next) '(:add :sub))
                              (member (third read) (cdddr next)))
                      collect (first next)))
