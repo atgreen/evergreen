@@ -61,6 +61,20 @@
 ;;; parked thread wakes to run it. Interrupts run one at a time, in the
 ;;; order queued. A THROW or RETURN-FROM cannot leave the interrupt: it
 ;;; stops at the interrupted code (eg2-ynwn.19).
+;;; Print THREAD's Lisp frames, innermost first, as of its next poll.
+;;; Like SBCL's (interrupt-thread th #'print-backtrace), it interrupts the
+;;; thread to record them, then prints them here.
+(defun %print-thread-backtrace (thread &key (stream *standard-output*) (count 20))
+  (unless (and (integerp count) (not (minusp count)))
+    (error 'type-error :datum count :expected-type '(integer 0)))
+  (let ((done nil))
+    (%interrupt-thread thread (lambda () (%thread-op 33) (setf done t)))
+    (loop until (or done (not (%thread-alive-p thread))) do (%thread-yield))
+    (format stream "Thread ~A~%" (or (%thread-name thread) "<unnamed>"))
+    (let ((frames (and done (%thread-op 22 (%registered-key thread) (min count most-positive-fixnum)))))
+      (when frames (write-string frames stream))))
+  (values))
+
 (defun %interrupt-thread (thread function)
   (when (eql (%thread-op 32 (%registered-key thread) (lambda () (funcall function))) 0)
     (error "Thread ~A has finished" (%thread-name thread)))
