@@ -369,6 +369,13 @@
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil))
     (unless (eql step 2)
+      ;; Select once, before init files can change the environment. The
+      ;; ordinary stepped REPL has a worker without a saved Core archive.
+      (let ((mode (egcl-ext:getenv "EGCL_AUTO_T2")))
+        (setf *sample-helper-operands*
+              (and (eql step 1)
+                   (or (and (null mode) (null *linked-core*))
+                       (equal mode "background") (equal mode "adaptive")))))
       (setf * nil ** nil *** nil
             (session-root s) (apply-declarations (session-root s) '((special * ** ***))))
       ;; As SBCL does: the banner, then sysinit and userinit, then input.

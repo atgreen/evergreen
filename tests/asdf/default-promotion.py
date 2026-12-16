@@ -42,6 +42,12 @@ def check(work, disabled):
             assert not worker()
             assert call("(probe 41)") == "42"
             if disabled:
+                # Exercise both out-of-line T1 arithmetic exits and a
+                # following operation that consumes the restored result.
+                assert call("(defun adjust (x y) (- (+ x y) 2))") == "ADJUST"
+                assert call("(adjust most-positive-fixnum 1)") == str(2**62 - 2)
+                assert call("(adjust 3.5 2)") == "3.5"
+                assert call("(adjust most-negative-fixnum 0)") == str(-2**62 - 2)
                 assert call("(dotimes (i 20000) (probe i))") == "NIL"
                 assert call("(egcl-ext:function-tier 'probe)") == "1"
                 assert not worker()
@@ -66,6 +72,21 @@ def check(work, disabled):
                 assert call("(dotimes (i 800) (mixed i))") == "NIL"
                 promoted("mixed")
                 assert call("(mixed 22)") == "42"
+                # The session owns the policy even if the process
+                # environment changes after startup. A guarded sum must
+                # retire after eight misses, then retry without speculation.
+                assert call('(egcl-ext:setenv "EGCL_AUTO_T2" "0")') == '"0"'
+                assert call("(defun live-sum (v) (let ((s 0)) "
+                            "(dotimes (i (length v) s) (incf s (svref v i)))))") == "LIVE-SUM"
+                assert call("(dotimes (i 20000) (live-sum #(1 2 3)))") == "NIL"
+                promoted("live-sum")
+                for _ in range(8):
+                    assert call("(live-sum #(1 2.5 3))") == "6.5"
+                assert call("(egcl-ext:function-tier 'live-sum)") == "1"
+                assert call("(dotimes (i 20000) (live-sum #(1 2.5 3)))") == "NIL"
+                promoted("live-sum")
+                assert call("(dotimes (i 32) (live-sum #(1 2.5 3)))") == "NIL"
+                assert call("(egcl-ext:function-tier 'live-sum)") == "2"
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"
             out, err = proc.communicate(timeout=15)
