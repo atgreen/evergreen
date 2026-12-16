@@ -512,7 +512,7 @@ unsafe extern "C" fn schedule_busy(
     if fiber && exec.slice_end == 0 {
         exec.slice_end = now + 500;
     }
-    if !exec.yield_now && !team.stopping() && !(fiber && now >= exec.slice_end) {
+    if !(exec.yield_now || team.stopping() || (fiber && now >= exec.slice_end)) {
         // The owner cleared its flag above. Re-arm if a collector stored
         // its request between that clear and this check.
         if team.stopping() {
