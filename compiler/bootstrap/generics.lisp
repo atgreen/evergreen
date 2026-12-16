@@ -104,6 +104,12 @@
         (setf plan (make-generic-plan :name name :arity (length args)
                                       :state (list* nil initial order))))
       (if early (install-helper-generic s plan) (push plan (world-generics w))))
+    ;; COMPILE-FILE may have made the plan at compile time, as a session
+    ;; helper without a global function. Loading the FASL in the same
+    ;; session publishes it then, keeping its methods.
+    (when (and early (session-function-publisher s)
+               (not (handler-case (fdefinition name) (undefined-function () nil))))
+      (install-helper-generic s plan))
     (unless (= (generic-plan-arity plan) (length args))
       (error "Incongruent method lambda list for ~S" name))
     (if explicit
@@ -133,6 +139,9 @@
              ;; Dispatch finds structures through the run-time registry.
              (and (symbolp spec) (gethash spec (session-layouts s)))
              (and (session-function-publisher s) (symbolp spec) (find-class spec nil))
+             ;; COMPILE-FILE has no publisher, but a class in the running
+             ;; image, such as an ASDF operation, is still a specializer.
+             (and (symbolp spec) (image-class-plan s spec))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
                                      "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"

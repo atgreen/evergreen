@@ -362,6 +362,55 @@
                    (list* call slot (if (eq op call) (cddr form) (cdr form))))
                  form))))))
 
+;;; A macro may return objects it built, such as CFFI's parsed foreign
+;;; types. Compile each instance in an evaluated position, bare or quoted,
+;;; as the LOAD-TIME-VALUE of its MAKE-LOAD-FORM, with any init form run
+;;; on the new object. Instances inside other quoted data stay literal,
+;;; and the literal checks reject them. Only resident code can meet
+;;; instances, and only expansions that fail the plain-literal walk need
+;;; the rewrite.
+(defun externalize-instances (s form)
+  #-egcl (declare (ignore s))
+  #-egcl form
+  #+egcl
+  (if (plain-expansion-p (session-world s) form)
+      form
+      (let ((quote (standard-name s "QUOTE")) (seen (make-hash-table :test #'eq)))
+        (labels ((instancep (x)
+                   ;; Anything the literal graph cannot hold may have a
+                   ;; MAKE-LOAD-FORM method.
+                   (not (or (consp x) (symbolp x) (numberp x) (characterp x)
+                            (arrayp x) (hash-table-p x) (pathnamep x) (functionp x))))
+                 (load-form (x)
+                   ;; Without a method, keep the object for the literal
+                   ;; checks to report.
+                   (multiple-value-bind (create init)
+                       ;; COMPILE-FILE may hold the methods in a session
+                       ;; helper that is not yet the global function.
+                       (handler-case (funcall (target-fdefinition s (standard-name s "MAKE-LOAD-FORM")) x)
+                         (error () (return-from load-form x)))
+                     (let ((object (gensym "OBJECT")))
+                       `(,(standard-name s "LOAD-TIME-VALUE")
+                         ,(if init
+                              `(let ((,object ,create))
+                                 ,(subst object x init)
+                                 ,object)
+                              create)))))
+                 (walk (x)
+                   (cond ((instancep x) (load-form x))
+                         ((atom x) x)
+                         ((gethash x seen) x)
+                         ((and (eq (car x) quote) (consp (cdr x)) (instancep (cadr x)))
+                          (let ((form (load-form (cadr x))))
+                            (if (eq form (cadr x)) x form)))
+                         ((eq (car x) quote) x)
+                         (t (setf (gethash x seen) t)
+                            (let ((head (walk (car x))) (tail (walk (cdr x))))
+                              (if (and (eq head (car x)) (eq tail (cdr x)))
+                                  x
+                                  (cons head tail)))))))
+          (walk form)))))
+
 (defun expand-for-core (form env &key (compiler-macros t))
   (let ((s (environment-session env)) (origins nil))
     (checked-environment s env)
@@ -371,6 +420,7 @@
           (when (and compiler-macros (consp form))
             (setf form (lower-local-call s form env)))
           (return (values form (nreverse origins))))
+        (setf next (externalize-instances s next))
         (validate-expansion (session-world s) next)
         (push name origins)
         (setf form next))

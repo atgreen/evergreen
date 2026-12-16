@@ -159,6 +159,10 @@ Edges are indices. Assign an index before traversing any children."
       (coerce nodes 'simple-vector))))
 
 (defun validate-expansion (world form)
+  (unless (plain-expansion-p world form) (literal-graph world form))
+  nil)
+
+(defun plain-expansion-p (world form)
   ;; Expansion needs the literal checks, but no wire IDs or snapshot.
   ;; Scanning a long flat literal needs constant stack space. Limit
   ;; nesting separately so a CAR cycle cannot consume the stack. Both
@@ -187,8 +191,7 @@ Edges are indices. Assign an index before traversing any children."
                         (return t))
                        (t (return (or (integerp x) (characterp x)
                                       (typep x 'simple-string))))))))
-      (unless (walk form 128) (literal-graph world form))))
-  nil)
+      (walk form 128))))
 
 (defun materialize-keyword (w name)
   ;; A previous action may have uninterned the registered symbol. A
