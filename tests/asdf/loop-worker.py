@@ -314,6 +314,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
+            check_rest_forwarding(call)
             check_repeated_reads(call)
             check_primary_cache(call, work)
             check_reader_loads(call, work)
@@ -662,6 +663,38 @@ def check_repeated_reads(call):
                         ("(read-join :wrong nil)", ":WRONG"), ("(read-join #(1) nil)", "1"),
                         ("(read-new #(1 2 3) :other)", ":OTHER"), ("(read-new #(1 2 3) #())", "1")):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == datum, form
+
+
+def check_rest_forwarding(call):
+    call("(defun forward-all (fn &rest xs) (apply fn xs))")
+    call("(defun forward-first (fn &rest xs) (list (apply fn xs) (apply fn xs)))")
+    call("(defun many (x) (values x (+ x 1) 3 4 5 6))")
+    call("(defun leave-now (x) (throw 'done (values x :left)))")
+    for tier in ("1", "2"):
+        for name in ("forward-all", "forward-first"):
+            deadline = time.monotonic() + 20
+            while call(f"(egcl-ext:function-tier '{name})") != tier:
+                assert time.monotonic() < deadline, name
+                assert call(f"(dotimes (i 5000) ({name} #'1+ i))") == "NIL"
+                time.sleep(.02)
+        for fn in ("#'many", "'many"):
+            assert call(f"(multiple-value-list (forward-all {fn} 7))") == "(7 8 3 4 5 6)"
+            assert call(f"(forward-first {fn} 7)") == "(7 7)"
+        assert call("(multiple-value-list (forward-all #'values))") == "NIL"
+        assert call("(multiple-value-list (forward-all #'values nil))") == "(NIL)"
+        assert call("(forward-first #'values)") == "(NIL NIL)"
+        assert call("(forward-all #'list 1 2 3 4 5 6 7 8)") == "(1 2 3 4 5 6 7 8)"
+        assert call("(multiple-value-list (catch 'done (forward-first #'leave-now 5)))") == "(5 :LEFT)"
+        assert call("(multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5) "
+                    "(forward-all #'many 9)))") == "(1 2 3 4 5)"
+        assert call("(handler-case (forward-all 'missing-rest-target 3) "
+                    "(undefined-function (e) (cell-error-name e)))") == "MISSING-REST-TARGET"
+    # Preserve escaping lists and reread both fields after mutation.
+    call("(defun change-tail (fn &rest xs) (list (apply fn xs) "
+         "(progn (setf (car xs) 9) (apply fn xs)) "
+         "(progn (setf (cdr xs) '(2 3)) (apply fn xs)) xs "
+         "(progn (setq xs nil) (apply fn xs))))")
+    assert call("(change-tail #'list 1)") == "((1) (9) (9 2 3) (9 2 3) NIL)"
 
 
 def check_optional_rest(call):
