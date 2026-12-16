@@ -164,6 +164,20 @@ pub(super) unsafe extern "C" fn access(
     if mode == 36 {
         return unsafe { super::sockets::operation(exec, args) };
     }
+    if mode == 40 {
+        let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+        // Only expose a capture to another closure of the same function.
+        if let &[value, exemplar] = args
+            && let Some(body) = heap.objects.closure_body(value)
+            && heap.objects.closure_body(exemplar) == Some(body)
+            && let Some(env) = heap.objects.closure_environment(value)
+            && let Some((cell, _)) = heap.fields(env)
+            && let Some((capture, _)) = heap.fields(cell)
+        {
+            return capture;
+        }
+        return exec.nil;
+    }
     if mode == 39 {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return super::crypto::operation(exec, heap, args);

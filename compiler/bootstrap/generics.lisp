@@ -438,7 +438,7 @@
            (root (standard-name s "STANDARD-OBJECT"))
            (bases (or parents (list root)))
            (prior (assoc name (world-class-plans w)))
-           (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil))
+           (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil) (metaclass nil))
       (unless (and name (symbolp name)
                    (or (not prior) (and (world-resident w) (equal bases (cdr prior))))
                    (= (length bases) (length (remove-duplicates bases))))
@@ -446,6 +446,13 @@
       (dolist (option options)
         (case (car option)
           (:documentation)
+          (:metaclass
+           (unless (and (= (length option) 2) (not metaclass)
+                        (member (second option)
+                                (list (standard-name s "STANDARD-CLASS")
+                                      (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS"))))
+             (error "Unsupported class option ~S" option))
+           (setf metaclass (second option)))
           (:default-initargs
            (loop for tail on (cdr option) by #'cddr
                  for key = (first tail) do
@@ -494,7 +501,8 @@
                                           (error "Unknown superclass ~S" base))))))))
              (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',order
                         (list ,@(nreverse rows))
-                        ,@(when defaults (list `(list ,@(nreverse defaults)))))))
+                        ,@(when (or defaults metaclass) (list `(list ,@(nreverse defaults))))
+                        ,@(when metaclass (list `',metaclass)))))
         (unless prior (push (cons name bases) (world-class-plans w)))
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))

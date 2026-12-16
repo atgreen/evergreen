@@ -69,6 +69,10 @@
         (when (%subclass-p direct parent) (return t)))))
 
 (defun %class-instance-p (object name)
+  #+egcl
+  (when (functionp object)
+    (when (eq name 'function) (return-from %class-instance-p t))
+    (setq object (%instance-storage object)))
   (cond ((%instance-p object) (%inherits-name (%instance-class object) name))
         #+egcl
         ((%condition-p object) (not (null (member name (%condition-classes object)))))
@@ -139,6 +143,7 @@
           (gethash name table) class)))
 
 (defun %slot-fields (object name)
+  #+egcl (when (functionp object) (setq object (%instance-storage object)))
   (if (%instance-p object)
       (let ((shared (%meta-shared (%instance-class object))))
         (or (and shared (fourth (assoc name shared))) (%instance-fields object)))

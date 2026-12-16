@@ -185,6 +185,11 @@ slots. Assign each ID before following any edge, including backedges."
                (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "EMBEDDED-FOREIGN-LIBRARY-P" "LOAD-EMBEDDED-LIBRARY") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
+    (when (and (symbolp name) (world-mop-package w)
+               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
+               (member (symbol-name name) (quote ("FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION")) :test (function equal)))
+      (return-from library-binding
+        (intern (concatenate (quote string) "%" (symbol-name name)) (world-mop-package w))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "BRIDGE-REQUEST" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "FLOAT-TRAPS" "SET-FLOAT-TRAPS" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
@@ -852,6 +857,7 @@ slots. Assign each ID before following any edge, including backedges."
            (float-control (find-symbol "FLOAT-CONTROL" primitives))
            (foreign-operation (find-symbol "FOREIGN-OPERATION" primitives))
            (socket-operation (find-symbol "SOCKET-OPERATION" primitives))
+           (closure-capture (find-symbol "CLOSURE-CAPTURE" primitives))
            (crypto-block (find-symbol "CRYPTO-BLOCK" primitives))
            (inflate (find-symbol "INFLATE" primitives))
            (clock (find-symbol "CLOCK" primitives))
@@ -1790,6 +1796,8 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :process-env 35 (inputs (cdr x) vars)))
                ((and socket-operation (eq (car x) socket-operation))
                 (apply #'new :process-env 36 (inputs (cdr x) vars)))
+               ((and closure-capture (eq (car x) closure-capture))
+                (apply #'new :process-env 40 (inputs (cdr x) vars)))
                ((and crypto-block (eq (car x) crypto-block))
                 (apply #'new :process-env 39 (inputs (cdr x) vars)))
                ((and inflate (eq (car x) inflate))
@@ -2100,7 +2108,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
                (when (and name (not (eq name thread-op)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer))
-                          (not (member name (list float-control foreign-operation socket-operation crypto-block inflate clock copy-octets adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+                          (not (member name (list float-control foreign-operation socket-operation closure-capture crypto-block inflate clock copy-octets adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
