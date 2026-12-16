@@ -209,3 +209,35 @@ the rest-drain recognition fix. The promoted %GETHASH wrapper was
 byte-identical after that fix. It shrank from 362 to 334 bytes by
 replacing the ordered type-checked comparison and a jump with one
 equality branch over the default.
+
+### Native fixnum key hashing (eg2-ckj6f)
+
+Use the same adaptive hash_lookup.py comparison and loop-worker preload,
+with 498c4eede as BEFORE. Each row measures 1,048,576 lookups of dense
+integer keys, split into hits (0–4095) and misses (4096–8191). Both
+versions keep the table in Lisp. T1 and T2 now mix a tagged fixnum with
+two shift/XOR/multiply rounds and keep the upper 32 bits of the second
+product. Other key types still enter the runtime.
+
+[Thirteen pairs](hash-fixnum.csv) on CPU 4 gave the following medians
+and bootstrap intervals for the paired ratios.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 27.28 | 19.28 | 0.708 | 0.701–0.718 |
+| Misses | 30.10 | 19.81 | 0.658 | 0.647–0.664 |
+
+[Five separate pairs with optimized SBCL](hash-fixnum-sbcl.csv)
+gave SBCL medians of 5.58 and 6.12 ms versus 19.14 and 19.83 ms for EGCL.
+
+To separate hash choice from helper overhead, [nine earlier pairs
+on 707b4902](hash-fixnum-helper.csv) used the same integer mixer on
+both sides, first via the Rust helper and then inline. Hit and miss
+ratios were 0.925 (0.918–0.953) and 0.886 (0.867–0.899). The helper
+control therefore includes the new bucket distribution. The original
+and new hashes give nearly identical chain lengths here. Counting
+entries in 4,096 buckets using the low 12 bits of each untagged hash,
+the sum of n(n+1)/2 over bucket sizes goes from 6,128 to 6,133 hit
+visits. Summing bucket sizes for the missing keys gives 4,169 to 4,081
+visits. Both have a maximum chain length of six. This comparison says
+nothing about speedups for strings or heap objects.

@@ -437,11 +437,10 @@ unsafe extern "C" fn key_operation(
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     match (mode, args) {
+        (0, &[key]) if key & 1 == 0 => crate::data::fixnum_hash(key),
         (0, &[key]) => {
             let mut hash = DefaultHasher::new();
-            if key & 1 == 0 {
-                key.hash(&mut hash);
-            } else if let Some(value) = unsafe { exact(key) } {
+            if let Some(value) = unsafe { exact(key) } {
                 value.hash(&mut hash);
             } else if let Some(bits) = unsafe { crate::data::double_bits(key) } {
                 bits.hash(&mut hash);
