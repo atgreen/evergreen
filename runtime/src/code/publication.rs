@@ -46,6 +46,8 @@ pub struct Compilation {
     pub(super) owner: usize,
     generation: u64,
     bindings: BTreeMap<u32, (usize, u64)>,
+    // Local import to pinned reader identity. Never sent to the worker.
+    pub(super) readers: BTreeMap<u32, usize>,
 }
 
 impl Window {
@@ -112,6 +114,7 @@ impl Window {
             owner: baseline,
             generation: body.version.generation.get(),
             bindings: BTreeMap::new(),
+            readers: BTreeMap::new(),
         })
     }
 

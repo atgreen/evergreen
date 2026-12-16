@@ -11,7 +11,7 @@
                ((1 :structure 1 (:read 0 ((7 nil))) 0) (2 :return 1 0))
                ((1 :structure 1 (:read 0 ((7 nil))) 0) (2 :poll) (3 :return 1))))
   (let ((c (egcl.abi::make-body-code)))
-    (assert (null (x64-linked-reader c 1 (test-core 1 2 ops))))
+    (assert (null (x64-linked-reader c 1 (instance-reader-descriptor (test-core 1 2 ops)))))
     (assert (zerop (egcl.abi::pc c)))))
 
 ;; Reader proofs follow the entry SSA name through copies. Distinct

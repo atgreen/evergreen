@@ -342,3 +342,34 @@ fallbacks. Its fast path checks one layout and two callable identities,
 then reads the fields without calling either accessor. The same code
 shape is tested for FASL callers. These timings cover REPL callers
 accessing an image-defined structure only.
+
+## User-defined structure readers (eg2-5frrr)
+
+Build the two profiled loop-worker bundles as above. With 96edd63b1
+as the control, [the driver](dynamic_readers.py) defines the structure
+and both functions in CL-USER in each fresh process. Run from the repo
+root with two paths to the resulting executables.
+
+```sh
+taskset -c 4 python3 bench/fasl/dynamic_readers.py BEFORE AFTER
+```
+
+Each process warms up with 40 requests, then runs 20 more and reports
+the median of the last nine. Check both EGCL functions are in T2
+before and after timing. Check every sum equals 17825792. The caller
+and callee use speed 3 and safety 1 on all three implementations.
+
+[Thirteen triples](dynamic-readers.csv) in randomized order (c control,
+p patched, s SBCL 2.6.10) gave medians of 4.880, 2.701 and 2.444 ms
+per 1048576 calls on Linux x86-64. Median paired patched/control was
+0.544 (95% bootstrap interval 0.536–0.566), patched/SBCL 1.106
+(1.085–1.128). All samples including scheduling outliers are retained.
+These intervals resample ratios within the same builds and do not
+account for code placement changes across builds.
+
+DYNAMIC-ROW grew from 317 to 475 bytes with recovery and mapped calls.
+The installed hot path compares layout 0x40000000 once, checks each
+reader binding separately and loads the two fields at displacements
+3 and 11 from the tagged receiver. This measures repeated reads of a
+single instance. FASL relocation, new subclasses and redefinition
+are separate correctness tests in tests/asdf/loop-worker.py.

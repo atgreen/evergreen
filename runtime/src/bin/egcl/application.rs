@@ -388,15 +388,15 @@ impl Background {
         trigger: &'static str,
         name: String,
     ) -> Result<(), String> {
-        let ticket = w.begin_helper(site.definition).map_err(load_error)?;
+        let mut ticket = w.begin_helper(site.definition).map_err(load_error)?;
         // SAFETY: input is the resident exporter. Only copied bytes
         // cross to the worker, never tagged words or addresses.
-        let data = unsafe { w.helper_input(input, &ticket, true) }.map_err(load_error)?;
+        let data = unsafe { w.helper_input(input, &mut ticket, true) }.map_err(load_error)?;
         let bytes = copy_object(w, &[data], &name)?;
         // SAFETY: obtain the owner's pools only after copying Core. No
         // pool pointer survives another invocation or reaches the worker.
         let imports = if cfg!(target_arch = "x86_64") {
-            let pools = unsafe { w.helper_input(input, &ticket, false) }.map_err(load_error)?;
+            let pools = unsafe { w.helper_input(input, &mut ticket, false) }.map_err(load_error)?;
             w.helper_imports(pools)
         } else {
             Vec::new()

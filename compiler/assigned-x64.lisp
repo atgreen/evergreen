@@ -2578,7 +2578,7 @@
     (when (and variants (null (cdr variants)) (null (second (car variants))))
       (caar variants))))
 
-(defun x64-linked-reader-plan (machine resolve &optional imports)
+(defun x64-linked-reader-plan (machine resolve &optional imports dynamic)
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
   ;; copies and collections. Never infer identity from a reused slot.
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -2595,15 +2595,18 @@
                    (definition (if imports
                                    (and (< slot (length imports)) (aref imports slot))
                                    (1+ slot)))
-                   (reader (and definition (plusp definition)
-                                (funcall resolve definition 1 :structure)))
-                   (layout (x64-reader-layout (instance-reader-descriptor reader))))
+                   (local (cdr (assoc slot dynamic)))
+                   (desc (or local (and definition (plusp definition)
+                                        (instance-reader-descriptor
+                                         (funcall resolve definition 1 :structure)))))
+                   (layout (x64-reader-layout desc)))
               (when layout
                 (let* ((owner (copy-source (first (machine-op-inputs op))))
                        (home (and eligible (eq (ssa-name-origin owner) :entry)
                                   (< (ssa-name-variable owner) (core-function-arity core))
                                   (ssa-name-variable owner))))
-                  (setf (gethash id sites) (list slot reader home))
+                  ;; Zero selects a pinned helper, positive IDs select image bodies.
+                  (setf (gethash id sites) (list slot desc home (and imports (if local 0 definition))))
                   (when home
                     (let ((prior (assoc home seen)))
                       (cond ((not prior) (push (cons home layout) seen))
@@ -2611,11 +2614,10 @@
                             (t (pushnew home conflicts))))))))))))
     (values sites (remove-if (lambda (pair) (member (car pair) conflicts)) shared))))
 
-(defun x64-linked-reader (c slot reader &optional checked-layout imported)
+(defun x64-linked-reader (c slot desc &optional checked-layout imported)
   ;; Only a single ordinary tagged field. Other layouts, raw fields
   ;; and redefinitions take the original mapped call with RDI untouched.
-  (let* ((desc (instance-reader-descriptor reader))
-         (layout (x64-reader-layout desc)))
+  (let ((layout (x64-reader-layout desc)))
     (when layout
       (let ((miss (gensym)) (hit (gensym)))
         (x64-guard-binding c slot miss imported)
@@ -2640,13 +2642,13 @@
         hit))))
 
 #+egcl
-(defun emit-reader-t2 (machine &optional imports)
-  (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core imports)
+(defun emit-reader-t2 (machine &optional imports dynamic)
+  (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core imports dynamic)
     (flet ((reader-guard (c id slot)
              (let ((site (gethash id readers)))
                (when (eql slot (first site))
                  (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
-                                    (and imports (aref imports slot)))))))
+                                    (fourth site))))))
       (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts
                          :helper-backoff (not (null imports))))))
 
