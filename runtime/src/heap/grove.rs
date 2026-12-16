@@ -878,6 +878,17 @@ impl ConsSpace {
                 fields(obj, None).for_each(check);
             }
         }
+        if !self.weak.is_empty() {
+            self.weak = self
+                .weak
+                .drain()
+                .map(|(mut k, mut v)| {
+                    fix(&mut k);
+                    fix(&mut v);
+                    (k, v)
+                })
+                .collect();
+        }
         for (&old, &new) in &forwarding {
             if let Some(hash) = self.hashes.remove(&old) {
                 self.hashes.insert(new, hash);

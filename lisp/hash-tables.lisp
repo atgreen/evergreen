@@ -6,7 +6,7 @@
 ;;; pages contain 1024 heads. Both pages and directories are simple
 ;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
-  test capacity buckets entries (count 0) free shared symbol-miss)
+  test capacity buckets entries (count 0) free shared symbol-miss weakness)
 
 (defun %designator-helper (table fn)
   ;; This EQUAL table also contains compound names, but only an EQ
@@ -102,13 +102,21 @@
 (defun %entry-directory (size)
   (let ((n (+ size size))) (%directory (+ n n))))
 
-(defun %make-hash-table (&key (test 'eql) (size 8))
+(defun %hash-table-weakness (table)
+  (unless (%table-p table) (error 'type-error :datum table :expected-type 'hash-table))
+  (%table-weakness table))
+
+(defun %make-hash-table (&key (test 'eql) (size 8) weakness)
+  (unless (member weakness '(nil :key :value :key-and-value))
+    (error 'type-error :datum weakness :expected-type '(member nil :key :value :key-and-value)))
   (%require (member test '(eq eql equal equalp)))
   (%require (typep size '(integer 0 2147483648)))
   (let ((capacity 8))
     (loop while (typep (- size capacity) '(integer 1 2147483648))
           do (setf capacity (+ capacity capacity)))
-    (%new-table test capacity (%directory capacity) (%entry-directory capacity))))
+    (let ((table (%new-table test capacity (%directory capacity) (%entry-directory capacity))))
+      (when weakness (setf (%table-weakness table) weakness))
+      table)))
 
 (defun %eql (a b)
   (if (%same-number-or-object a b) t nil))
@@ -176,6 +184,49 @@
       (if (eq test 'eql) (%eql a b)
           (if (eq test 'equal) (%equal a b) (equalp a b)))))
 
+;; A weak slot holds an opaque token. Immediates and pinned objects
+;; (including NIL) use a tagged strong box so NIL never means "dead".
+(defun %weak-box (value)
+  (or (egcl-prim:weak-reference (cons nil nil) value) (cons t value)))
+
+(defun %weak-read (box)
+  (if (car box) (values (cdr box) t)
+      (let ((value (egcl-prim:weak-reference box)))
+        (values value value))))
+
+(defun %weak-entry (mode page at)
+  (let ((key (svref page (+ at 1))) (value (svref page (+ at 2))))
+    (multiple-value-bind (k live) (if (eq mode :value) (values key t) (%weak-read key))
+      (when live
+        (multiple-value-bind (v alive) (if (eq mode :key) (values value t) (%weak-read value))
+          (when alive (values t k v)))))))
+
+;; Sweep without hashing dead keys. While enumerating, root each returned
+;; element immediately, since building a snapshot can itself trigger GC.
+(defun %weak-scan (table collect keys)
+  (let ((buckets (%table-buckets table)) (entries (%table-entries table))
+        (mode (%table-weakness table)) (out nil))
+    (dotimes (i (length buckets))
+      (let ((heads (svref buckets i)))
+        (when heads
+          (dotimes (j (length heads))
+            (let ((links heads) (slot j) (entry (svref heads j)))
+              (loop while entry do
+                (let* ((page (svref entries (ash entry -10))) (at (logand entry 1023))
+                       (next (svref page (+ at 3))))
+                  (multiple-value-bind (alive key value) (%weak-entry mode page at)
+                    (if alive
+                        (progn (when collect (push (if keys key value) out))
+                               (setf links page slot (+ at 3)))
+                        (setf (svref links slot) next
+                              (svref page at) nil (svref page (+ at 1)) nil
+                              (svref page (+ at 2)) nil
+                              (svref page (+ at 3)) (%table-free table)
+                              (%table-free table) entry
+                              (%table-count table) (- (%table-count table) 1))))
+                  (setf entry next))))))))
+    (when collect (coerce (nreverse out) 'vector))))
+
 (defun %find-entry (table key hash)
   (let* ((index (logand hash (- (%table-capacity table) 1)))
          (heads (svref (%table-buckets table) (ash index -10)))
@@ -185,17 +236,22 @@
     (loop while entry do
       (let* ((page (svref pages (ash entry -10))) (at (logand entry 1023))
              (candidate (svref page (+ at 1))))
-        (when (or (eq key candidate)
-                  (and (eq hash (svref page at))
-                       (%matches (%table-test table) key candidate)))
-          (return-from %find-entry (values page entry previous)))
+        (if (%table-weakness table)
+            (multiple-value-bind (live k v) (%weak-entry (%table-weakness table) page at)
+              (when (and live (%matches (%table-test table) key k))
+                (return-from %find-entry (values page entry previous v))))
+            (when (or (eq key candidate)
+                      (and (eq hash (svref page at))
+                           (%matches (%table-test table) key candidate)))
+              (return-from %find-entry (values page entry previous))))
         (setf previous entry entry (svref page (+ at 3)))))
     (values nil nil previous)))
 
 (defun %gethash (key table &optional default)
-  (multiple-value-bind (page entry) (%find-entry table key (%hash table key))
+  (multiple-value-bind (page entry previous weak-value) (%find-entry table key (%hash table key))
+    (declare (ignore previous))
     (if page
-        (values (svref page (+ (logand entry 1023) 2)) t)
+        (values (if (%table-weakness table) weak-value (svref page (+ (logand entry 1023) 2))) t)
         (values default nil))))
 
 (defun %grow (table)
@@ -231,6 +287,8 @@
 
 (defun %put (key table default value)
   (declare (ignore default))
+  (when (and (%table-weakness table) (eq (%table-count table) (%table-capacity table)))
+    (%weak-scan table nil nil))
   (let ((hash (%hash table key)))
     (multiple-value-bind (current entry) (%find-entry table key hash)
       ;; COMPILE-FILE replaces CONSTANTP in every helper snapshot.
@@ -248,23 +306,28 @@
               (%detach-table table)
               (when current
                 (setf current (svref (%table-entries table) (ash entry -10)))))))
-      (if current
-        (setf (svref current (+ (logand entry 1023) 2)) value)
-        (let* ((count (%table-count table)) (old (%table-capacity table))
-               (size (if (eq count old) (%grow table) old))
-               (index (logand hash (- size 1))) (j (logand index 1023))
-               (heads (%page (%table-buckets table) index size))
-               (free (%table-free table)) (n (+ count count))
-               (offset (if free free (+ n n))) (at (logand offset 1023))
-               (twice (+ size size))
-               (page (%page (%table-entries table) offset (+ twice twice))))
-          (if free (setf (%table-free table) (svref page (+ at 3))))
-          (setf (svref page at) hash
-                (svref page (+ at 1)) key
-                (svref page (+ at 2)) value
-                (svref page (+ at 3)) (svref heads j)
-                (svref heads j) offset
-                (%table-count table) (+ count 1))))
+      (let* ((mode (%table-weakness table))
+             (stored (if (and mode (not (eq mode :key))) (%weak-box value) value))
+             (stored-key (if (and mode (not (eq mode :value))) (%weak-box key) key)))
+        (if current
+          (progn
+            (when mode (setf (svref current (+ (logand entry 1023) 1)) stored-key))
+            (setf (svref current (+ (logand entry 1023) 2)) stored))
+          (let* ((count (%table-count table)) (old (%table-capacity table))
+                 (size (if (eq count old) (%grow table) old))
+                 (index (logand hash (- size 1))) (j (logand index 1023))
+                 (heads (%page (%table-buckets table) index size))
+                 (free (%table-free table)) (n (+ count count))
+                 (offset (if free free (+ n n))) (at (logand offset 1023))
+                 (twice (+ size size))
+                 (page (%page (%table-entries table) offset (+ twice twice))))
+            (if free (setf (%table-free table) (svref page (+ at 3))))
+            (setf (svref page at) hash
+                  (svref page (+ at 1)) stored-key
+                  (svref page (+ at 2)) stored
+                  (svref page (+ at 3)) (svref heads j)
+                  (svref heads j) offset
+                  (%table-count table) (+ count 1)))))
       (when (symbolp key) (%retire-designators table)))
     value))
 
@@ -320,6 +383,7 @@
             t)))))
 
 (defun %table-values (table &optional keys)
+  (when (%table-weakness table) (return-from %table-values (%weak-scan table t keys)))
   (let ((buckets (%table-buckets table)) (entries (%table-entries table))
         (offset (if keys 1 2))
         (result (make-array (%table-count table))) (index 0))
@@ -333,7 +397,9 @@
                   (setf (svref result index) (svref page (+ at offset)))
                   (setf index (+ index 1) entry (svref page (+ at 3))))))))))))
 
-(defun %hash-table-count (table) (%table-count table))
+(defun %hash-table-count (table)
+  (when (%table-weakness table) (%weak-scan table nil nil))
+  (%table-count table))
 (defun %hash-table-size (table) (%table-capacity table))
 (defun %hash-table-test (table) (%table-test table))
 (defun %hash-table-p (obj) (%table-p obj))

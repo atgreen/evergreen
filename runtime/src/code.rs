@@ -282,6 +282,8 @@ struct Execution {
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
     fp_fault: u32,
+    requested_gc: bool,
+    full_gc: bool,
 }
 
 const _: () = {
@@ -799,6 +801,9 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // A snapshot slice does not move objects or consume stack roots.
     // Never postpone a handoff, a forced poll or an allocation slow path.
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    if exec.requested_gc {
+        return unsafe { service_poll(exec, fp, pc, dispatch) };
+    }
     if heap.capture_pending()
         && !dispatch
         && !context.force
@@ -906,7 +911,8 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
             roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
-            if let Ok(report) = heap.collect(&mut roots, false) {
+            exec.requested_gc = false;
+            if let Ok(report) = heap.collect(&mut roots, std::mem::take(&mut exec.full_gc)) {
                 context.moved = report.moved();
                 // A completely live nursery needs immediate promotion to
                 // make room. Even if promotion fails, publish the first move.
@@ -2278,6 +2284,8 @@ impl Window {
             fp_region: float::region,
             fp_traps: 0x0d,
             fp_fault: 0,
+            requested_gc: false,
+            full_gc: false,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),

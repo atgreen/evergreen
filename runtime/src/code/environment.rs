@@ -164,6 +164,34 @@ pub(super) unsafe extern "C" fn access(
     if mode == 36 {
         return unsafe { super::sockets::operation(exec, args) };
     }
+    if mode == 41 {
+        if let &[full] = args
+            && !exec.context.is_null()
+        {
+            exec.requested_gc = true;
+            exec.full_gc = full != exec.nil;
+            exec.poll = Some(super::poll);
+            exec.poll_requested = true;
+        } else {
+            exec.pending = exec.type_error;
+        }
+        return exec.nil;
+    }
+    if mode == 42 {
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        return match *args {
+            [token, value] => {
+                heap.advance(exec.cons_next);
+                if heap.register_weak(token, value) {
+                    token
+                } else {
+                    exec.nil
+                }
+            }
+            [token] => heap.weak_value(token).unwrap_or(exec.nil),
+            _ => exec.nil,
+        };
+    }
     if mode == 40 {
         let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
         // Only expose a capture to another closure of the same function.

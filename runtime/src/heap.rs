@@ -83,6 +83,8 @@ pub struct ConsSpace {
     // Weak keys in from-space. Track each on first assignment only.
     // Old, mapped and pinned keys stay in the main table across minors.
     young_hashes: Vec<usize>,
+    // Neither the Lisp token nor its referent keeps the other alive.
+    weak: objects::AddressMap<usize>,
     serial: u32,
 }
 
@@ -123,6 +125,7 @@ impl ConsSpace {
             cards: Vec::new(),
             hashes: objects::AddressMap::default(),
             young_hashes: Vec::new(),
+            weak: Default::default(),
             serial: 0,
         }
     }
@@ -302,6 +305,23 @@ impl ConsSpace {
         self.nursery(word).is_some() || self.objects.is_young(word)
     }
 
+    pub(crate) fn register_weak(&mut self, token: usize, value: usize) -> bool {
+        if token == self.nil()
+            || value == self.nil()
+            || self.fields(token).is_none()
+            || self.identity_hash(value).is_none()
+        {
+            return false;
+        }
+        self.ensure_hash(token);
+        self.weak.insert(token, value);
+        true
+    }
+
+    pub(crate) fn weak_value(&self, token: usize) -> Option<usize> {
+        self.weak.get(&token).copied()
+    }
+
     pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
         if self.objects.view(v).is_none() {
             self.fields(v)?;
@@ -408,8 +428,13 @@ impl ConsSpace {
             }
         }
         let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
-        self.objects
-            .sweep(&objects, &mut self.hashes, live_cons_bytes, trace)
+        let elapsed = self
+            .objects
+            .sweep(&objects, &mut self.hashes, live_cons_bytes, trace);
+        // The weak identity index drops swept addresses before any reuse.
+        self.weak
+            .retain(|k, v| self.hashes.contains_key(k) && self.hashes.contains_key(v));
+        elapsed
     }
 
     fn sweep(&mut self, roots: &[usize]) -> usize {
@@ -514,6 +539,25 @@ impl ConsSpace {
         // Drop dead hash entries before any address can be reused.
         // All destinations are published and all sources still exist.
         // A promoted key keeps its hash but leaves the young set.
+        // The graph is closed. Consult forwarding addresses without ever
+        // evacuating an object just because a weak handle points to it.
+        if !self.weak.is_empty() {
+            let mut moved = |v| {
+                if let Some(i) = index(&self.young[..self.next], v) {
+                    let dest = evacuation.forward[i];
+                    (dest != 0).then_some(dest)
+                } else if self.objects.is_young(v) {
+                    self.objects.forwarded(v)
+                } else {
+                    Some(v)
+                }
+            };
+            self.weak = self
+                .weak
+                .drain()
+                .filter_map(|(k, v)| Some((moved(k)?, moved(v)?)))
+                .collect();
+        }
         self.young_hashes.retain_mut(|key| {
             let hash = self.hashes.remove(key).expect("assigned young hash");
             let dest = match index(&self.young[..self.next], *key) {
@@ -635,6 +679,32 @@ impl Evacuation {
 #[cfg(test)]
 mod reservation_tests {
     use super::*;
+
+    #[test]
+    fn weak_handles_follow_moves_and_expire_before_reuse() {
+        let mut heap = ConsSpace::program(128);
+        let token = heap.cons(0, 0).unwrap();
+        let cons = heap.cons(42, 0).unwrap();
+        let other = heap.cons(0, 0).unwrap();
+        let vector = heap.objects.vector([42].into_iter()).unwrap();
+        assert!(heap.register_weak(token, cons));
+        assert!(heap.register_weak(other, vector));
+        let mut roots = [token, other, cons, vector];
+        for full in [false, false, true] {
+            heap.collect(&mut roots, full).unwrap();
+            assert_eq!(heap.weak_value(roots[0]), Some(roots[2]));
+            assert_eq!(heap.weak_value(roots[1]), Some(roots[3]));
+        }
+        heap.collect(&mut roots[..2], true).unwrap();
+        assert!(heap.weak.is_empty());
+        let dead = heap.cons(10, 0).unwrap();
+        assert!(heap.register_weak(roots[0], dead));
+        heap.collect(&mut roots[..2], false).unwrap();
+        assert!(heap.weak.is_empty());
+        assert!(heap.register_weak(roots[0], roots[1]));
+        heap.collect(&mut roots[1..2], true).unwrap();
+        assert!(heap.weak.is_empty());
+    }
 
     #[test]
     fn reserve_old_space_without_materializing_unused_cells() {
