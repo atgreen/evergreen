@@ -1791,6 +1791,24 @@ def check_immediate_mask(call, work):
     assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
 
 
+def check_masked_index(call, work):
+    call("(defun masked-index (v x) (svref v (logand x 7)))")
+    call("(defparameter *octet-ids* #(0 1 2 3 4 5 6 7))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'masked-index)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (masked-index *octet-ids* i))") == "NIL"
+        time.sleep(.01)
+    for x in (-1, (1 << 91) + 5, -(1 << 91) - 5, 0):
+        assert call(f"(masked-index *octet-ids* {x})") == str(x & 7)
+    assert call("(handler-case (masked-index #(0) 7) (error () :bounds))") == ":BOUNDS"
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::MASKED-INDEX")
+    ops = [op for _, op in decode(code, work)]
+    mask = next(i for i, op in enumerate(ops) if op.startswith("and") and "$0xe," in op)
+    bounds = next(i for i in range(mask, len(ops)) if ops[i].startswith("jae"))
+    assert not any("test" in op and "$0x1," in op for op in ops[mask:bounds]), ops
+
+
 def check_call_prefix(call, work):
     call("(defun prefix-target (a b c) (+ a b c))")
     call("(defun prefix-user (a b) (declare (notinline prefix-target)) "
@@ -1850,6 +1868,7 @@ def check_linked_reader(work):
             check_forwarders(call, work)
             check_immediate_shifts(call, work)
             check_immediate_mask(call, work)
+            check_masked_index(call, work)
             check_call_prefix(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])

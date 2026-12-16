@@ -460,6 +460,34 @@
           (list (first (machine-op-inputs miss))))
     (allocation-must-fail m (machine-function-assignment m))))
 
+;; A nonnegative mask bounds the result even after a bignum helper
+;; return. A negative mask can preserve arbitrarily high bits.
+(dolist (mask '(-1 0 1023))
+  (let* ((core (test-core 2 5 `((1 :constant 2 ,mask) (2 :logand 3 1 2)
+                                (3 :svref 4 0 3) (4 :return 4))))
+         (machine (build-assigned-machine core 939 1 :target :x64))
+         (read (live-site machine 3)))
+    (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine 2))))
+    (assert (= (if (minusp mask) 0 2) (machine-op-fixnum-mask read)))
+    (assert (not (machine-op-in-bounds read)))
+    (when (minusp mask)
+      (setf (machine-op-fixnum-mask read) 2)
+      (allocation-must-fail machine (machine-function-assignment machine)))))
+
+;; A right shift cannot grow a fixnum. With two register operands
+;; LOGAND needs both facts unless a bounded mask is encoded directly.
+(flet ((proved (kind args imm known)
+         (bounded-integer-result-p
+          (make-machine-op :opcode :generic-arithmetic :inputs args :immediate imm
+                           :source (make-instruction :op kind))
+          known)))
+  (assert (proved :ash-right '(x) 10 '(x)))
+  (assert (not (proved :ash-right '(x) 10 nil)))
+  (assert (proved :logand '(x y) nil '(x y)))
+  (assert (not (proved :logand '(x y) nil '(x))))
+  (assert (proved :logand '(x) -1 '(x)))
+  (assert (not (proved :add '(x y) nil '(x y)))))
+
 (dolist (source '((:constant 2 -1) (:copy 2 1)))
   (let* ((core (test-core 2 4 `((1 ,@source) (2 :svref 3 0 2) (3 :return 3))))
          (machine (build-assigned-machine core 928 1 :target :x64))
