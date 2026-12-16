@@ -43,6 +43,18 @@
     (when link (setf (car link) nil)))
   name)
 
+;;; Install actual SETF functions, so compound names, higher-order calls
+;;; and generalized places all use the resident definition publisher.
+(defun write-fdefinition (fn name)
+  (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
+  (check-target-function-name (resident-session) name)
+  (publish-loaded-function (resident-session) name fn)
+  fn)
+
+(defun write-symbol-function (fn name)
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  (write-fdefinition fn name))
+
 (defun resident-session ()
   (or *resident-session*
       (let* ((s (cold-session)) (w (session-world s)))
@@ -67,7 +79,10 @@
         (setf (session-function-publisher s) #'publish-loaded-function
               (world-resident w) t
               (world-feature-reader w) (lambda () *features*)
-              *resident-session* s))))
+              *resident-session* s)
+        (setf (gethash '(setf fdefinition) (session-helpers s)) #'write-fdefinition
+              (gethash '(setf symbol-function) (session-helpers s)) #'write-symbol-function)
+        s)))
 
 (defun prepare-resident-input (s)
   (dolist (definition (reverse *pending-macros*))

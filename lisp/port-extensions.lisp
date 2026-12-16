@@ -183,3 +183,13 @@
 
 (import '(gc finalize cancel-finalization) :egcl-ext)
 (export '(gc finalize cancel-finalization) :egcl-ext)
+
+(defun get-precise-time ()
+  ;; Split one wall-clock sample so the fields cannot straddle a second.
+  (multiple-value-bind (seconds fraction) (floor (egcl-prim:clock 7) 1000000000)
+    (values (+ seconds 2208988800) fraction)))
+
+(defun real-time-nanoseconds () (egcl-prim:clock 8))
+
+(import '(get-precise-time real-time-nanoseconds) :egcl-ext)
+(export '(get-precise-time real-time-nanoseconds) :egcl-ext)

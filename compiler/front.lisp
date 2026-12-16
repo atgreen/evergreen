@@ -1673,6 +1673,7 @@ slots. Assign each ID before following any edge, including backedges."
                   ;; Capture the current function, not a call-site forwarder.
                   (when (and helper-slot (world-resident (session-world s))
                              (or (source-function-name-p s name)
+                                 (and (consp name) (eq (car name) (standard-name s "SETF")))
                                  (eq name (standard-name s "INITIALIZE-INSTANCE"))
                                  (eq name (standard-name s "SLOT-UNBOUND"))
                                  (eq name (standard-name s "PRINT-OBJECT"))))
