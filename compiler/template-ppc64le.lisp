@@ -1309,6 +1309,8 @@
              (ppc-std c 4 3 +car-offset+)
              (load-home 4 cdr)
              (ppc-std c 4 3 +cdr-offset+)
+             ;; LWSYNC: publish the fields before the new cons itself.
+             (ppc c #x7c2004ac)
              (ppc-addi c 12 3 +alignment+)
              (ppc-std c 12 +ppc-exec+ +exec-cons-next+)
              (ppc-addi c 3 3 +list-tag+)

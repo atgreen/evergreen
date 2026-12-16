@@ -575,6 +575,10 @@ unsafe extern "C" fn allocate_vector(
 }
 
 fn allocation_result(exec: &mut Execution, result: Option<usize>, due: bool) -> usize {
+    // On weakly ordered machines, make a new object's initialization
+    // visible before any later store can publish it to another thread.
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "s390x")))]
+    std::sync::atomic::fence(Ordering::Release);
     if let Some(word) = result {
         if due && !exec.context.is_null() {
             exec.poll = Some(poll);

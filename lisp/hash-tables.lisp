@@ -286,8 +286,11 @@
       (%gethash-unlocked key table default)))
 
 (defun %gethash-synchronized (key table default)
+  ;; The seqlock relies on x86-64 load and store ordering. Elsewhere
+  ;; readers take the lock until Lisp can issue barriers.
   (if (%thread-op 24)
-      (%gethash-optimistic key table default)
+      #+x86-64 (%gethash-optimistic key table default)
+      #-x86-64 (%gethash-locked key table default)
       (%gethash-unlocked key table default)))
 
 ;;; Lock-free read of a synchronized table while other threads run, as a

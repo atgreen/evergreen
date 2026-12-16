@@ -148,6 +148,12 @@
           (t (a64-load-constant c 17 offset)
              (a64 c (logior register (ash 17 16) (ash rn 5) rt))))))
 
+(defun a64-store-barrier (c)
+  ;; DMB ISHST: a new object's fields become visible to other cores
+  ;; before any later store that publishes it, as HotSpot orders object
+  ;; initialization before publication on weakly ordered machines.
+  (a64 c #xd5033abf))
+
 (defun a64-ldr (c rt rn offset) (a64-memory c #xf9400000 #xf8400000 #xf8606800 3 rt rn offset))
 (defun a64-str (c rt rn offset) (a64-memory c #xf9000000 #xf8000000 #xf8206800 3 rt rn offset))
 (defun a64-ldr-w (c rt rn offset) (a64-memory c #xb9400000 #xb8400000 #xb8606800 2 rt rn offset))
@@ -1519,6 +1525,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-str c 1 0 +car-offset+)
              (load-home 1 cdr)
              (a64-str c 1 0 +cdr-offset+)
+             (a64-store-barrier c)
              (a64-add-imm c 9 0 +alignment+)
              (a64-str c 9 +a64-exec+ +exec-cons-next+)
              (a64-add-imm c 0 0 +list-tag+)
