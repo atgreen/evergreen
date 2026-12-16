@@ -1864,6 +1864,9 @@
                  (when tail (emit-tail-invoke c minimum))
                  (unless (and tail (not minimum))
                    (emit-callable-dispatch c transfer cleanup))))
+             (equality-branch (target id)
+               (let ((step (and inverted-tests (gethash id inverted-tests))))
+                 (if step (emit-loop-backedge c #x85 step) (decision #x84 target id))))
              (decision (cc target id)
                (if (eq t *profile-t1*)
                    (progn
@@ -2013,7 +2016,8 @@
              (if (member op '(:add :sub))
                  (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error-label c (fourth operands))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
-                          (list op operands bad-list bad-arity bad-number))))
+                          (list op operands bad-list bad-arity bad-number
+                                (and inverted-tests (gethash id inverted-tests))))))
             ((:double-run :double-reduce) (funcall shuffle op id c #'load-home #'store-home operands))
             (:inline-keep (assert shuffle))
             (:inline-guard
@@ -2071,13 +2075,12 @@
                  (load-home 0 a)
                  (load-home 2 b)
                  (emit #x48 #x39 #xd0))
-               (let ((step (and inverted-tests (gethash id inverted-tests))))
-                 (if step (emit-loop-backedge c #x85 step) (decision #x84 target id)))))
+               (equality-branch target id)))
             (:branch-nil
              (destructuring-bind (src target) operands
                (load-home 0 src)
                (octets-4 c #x49 #x3b #x47 +exec-nil+)
-               (decision #x84 target id)))
+               (equality-branch target id)))
             ((:cons-ref :check-end :car :cdr :require-cons)
              (emit-list-access c op operands bad-list bad-arity #'branch #'load-home #'store-home))
             (:cons

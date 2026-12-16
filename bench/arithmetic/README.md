@@ -3329,3 +3329,56 @@ three pairs per offset gave eight-symbol paired ratios 0.987–1.004
 and eight-object ratios 0.985–1.010. Three built-in symbols at +16
 went from 15.40 to 15.93 ns, paired ratios 0.954–1.058. There is no
 clear overall throughput change in this workload.
+
+### T2 NIL exits in list walks
+
+Use the same setup as the preceding WALK-LIST comparison. BASE is
+the #1256 bundle, NEW includes #1257's compiler messages and the
+NIL layout change. Neither run invokes COMPILE-FILE. Repeat the
+first pair with the Helper installation offset set to 16 in both
+builds. Check actual offsets and bytes in jitdump.
+
+```sh
+for base in "$BASE" sbcl; do
+    for extra in "" --typed; do
+        taskset -c 4 python3 bench/arithmetic/local.py "$base" "$NEW" \
+            --sum-list --cpu --iterations 4000000 --pairs 7 $extra
+    done
+done
+```
+
+Both systems get eight warmup rounds of 3,000 walks with 100 ms
+between rounds. The driver verifies automatic T2 promotion of the
+walker and its caller before timing. Each result below is median
+process CPU ns per 100-element walk, with the paired median ratio
+and bootstrap 95% interval. SBCL 2.6.10 uses speed 3, safety 1 and
+debug 0. EGCL retains its normal checks. The typed variant declares
+XS a LIST, TOTAL a FIXNUM and asserts FIXNUM on each CAR with THE.
+
+| Baseline | Variant | Base | New | New/base and 95% interval |
+|---|---|---:|---:|---|
+| Previous T2 | Undeclared | 93.39 | 92.20 | 0.9895 [0.9884, 0.9907] |
+| Previous T2 | Undeclared, offset 16 | 94.19 | 92.16 | 0.9821 [0.9747, 0.9901] |
+| SBCL | Undeclared | 93.96 | 91.51 | 0.9743 [0.9708, 0.9778] |
+| Previous T2 | Typed | 92.95 | 93.10 | 1.0046 [0.9907, 1.0102] |
+| SBCL | Typed | 92.47 | 92.18 | 0.9968 [0.9846, 0.9972] |
+
+Moving just the return block out of the way gave 0.9984
+[0.9966, 1.0005]. Rotating the loop also lets the poll and NIL
+comparison follow CDR directly. An initial jump still takes the
+empty list through the check before CAR. The installed hot path ends in
+
+```asm
+mov    0x7(%rdi),%rdi
+cmpb   $0x0,0x157(%r15)
+jne    poll_slow
+cmp    0x20(%r15),%rdi
+jne    body                  # 75 b6
+```
+
+T2 shrinks from 571 to 570 bytes undeclared and 801 to 797 typed.
+T1 stays at 720 and 1,143 bytes respectively. SBCL reports 70 and
+55 bytes. The typed T2 loop still has four fixnum tests per trip
+versus one in SBCL. The typed timings give no clear improvement over
+previous T2. These small differences on a shared host describe this
+kernel only.

@@ -622,7 +622,7 @@
     proofs))
 
 (defun encode-x64-leaf (leaf context c homes load store access-proof)
-  (destructuring-bind (op args bad-list bad-arity bad-number) context
+  (destructuring-bind (op args bad-list bad-arity bad-number step) context
     (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
            (src (first inputs)) (r (or (x64-assigned-register dst) 0)))
       (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
@@ -655,7 +655,9 @@
            (let ((a (or (x64-assigned-register src) 0)))
              (input a src)
              (compare-nil a)
-             (if (eq op :branch-nil) (branch #x84 (second args)) (branch #x85 bad-arity))))
+             (cond ((eq op :check-end) (branch #x85 bad-arity))
+                   (step (egcl.abi::emit-loop-backedge c #x85 step))
+                   (t (branch #x84 (second args))))))
           ((:car :cdr :require-cons)
            (let ((a (or (x64-assigned-register src) 0)))
              (input a src)
@@ -1227,7 +1229,7 @@
   (let ((tail ops) previous cold exits)
     (dolist (region regions)
       (dolist (edge (natural-loop-exits region))
-        (when (eq (arc-kind edge) :eq)
+        (when (member (arc-kind edge) '(:eq :nil))
           (push (instruction-id (car (last (bb-instructions (arc-from edge))))) exits))))
     (loop while tail do
       (when (eq (second (car tail)) :jump)
@@ -1283,7 +1285,7 @@
               for kind = (second (third start)) do
           (when (and back (eq (second (second tail)) :poll)
                      (or (eq (second (third tail)) :exit-ge)
-                         (and (eq (second (third tail)) :branch-eq)
+                         (and (member (second (third tail)) '(:branch-eq :branch-nil))
                               (eq (second (fourth tail)) :inline-keep)
                               (eq (second (fifth tail)) :label))))
             (setf (gethash back pending) tail))
@@ -1307,9 +1309,10 @@
                         (cdr start) (nthcdr 3 start)
                         (car tail) head
                         (cdr tail) (list* poll test (cdr tail)))))))
-          (when (eq kind :branch-eq)
-            (let ((head (first start)) (poll (second start)) (test (third start))
-                  (skip (fourth start)) (body (fifth start)) (jump (first tail)))
+          (when (member kind '(:branch-eq :branch-nil))
+            (let* ((head (first start)) (poll (second start)) (test (third start))
+                   (skip (fourth start)) (body (fifth start)) (jump (first tail))
+                   (exit (if (eq kind :branch-nil) (fourth test) (fifth test))))
               (when (and (eq (second jump) :jump) (eq (third jump) (third head))
                          (not (stationary id)) (not (stationary (first skip)))
                          (null (gethash (first test) (move-schedule-after schedule)))
@@ -1320,7 +1323,7 @@
                       (car start) jump
                       (cdr start) (nthcdr 4 start)
                       (car tail) head
-                      (cdr tail) (list* poll test (list (first skip) :jump (fifth test))
+                      (cdr tail) (list* poll test (list (first skip) :jump exit)
                                         (cdr tail)))))))))
     inverted))
 
