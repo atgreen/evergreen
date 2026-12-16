@@ -583,6 +583,15 @@ impl ConsSpace {
         self.objects.satb.0.as_mut_ptr()
     }
 
+    /// Parallel mutators share no deletion log. Drop concurrent marking
+    /// for the rest of the process; collections stay exact and paused.
+    pub(crate) fn abandon_concurrent_marking(&mut self) {
+        if self.grove.take().is_some() {
+            self.objects.satb.stop();
+            self.objects.marking = false;
+        }
+    }
+
     pub(crate) fn capture_pending(&self) -> bool {
         self.grove.as_ref().is_some_and(|gc| gc.capture.is_some())
     }
