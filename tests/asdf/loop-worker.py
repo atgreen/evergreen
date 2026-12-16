@@ -527,6 +527,27 @@ def check_designators(call):
                                  ("'1+", "(5)"), ("*adder*", "(9)")]:
             assert call(f"(multiple-value-list ({name} {target} 4))") == expected, (name, target)
 
+    # A missing helper leaves the symbol late-bound. Override the same
+    # name after a warm miss, then replace and remove that override.
+    call("(defparameter *helpers* (egcl.xc::session-helpers (egcl.xc::resident-session)))")
+    call("(defpackage :other-designators (:use :cl))")
+    call("(defun other-designators::many-results (x) (+ x 20))")
+    for name in modes:
+        assert call(f"(dotimes (i 10000) ({name} 'many-results i))") == "NIL"
+        call("(setf (gethash 'many-results *helpers*) (lambda (x) (values x :override)))")
+        assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(4 :OVERRIDE)"
+        assert call(f"({name} 'other-designators::many-results 4)") == "24"
+        call("(setf (gethash 'many-results *helpers*) #'1-)")
+        assert call(f"({name} 'many-results 4)") == "3"
+        assert call("(remhash 'many-results *helpers*)") == "T"
+        assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(6 :NEW)"
+    assert call("(fmakunbound 'many-results)") == "MANY-RESULTS"
+    assert call("(fboundp 'many-results)") == "NIL"
+    call("(defun many-results (x) (values x :back))")
+    for name in modes:
+        assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(4 :BACK)"
+        assert call(f"(multiple-value-list ({name} *old-results* 4))") == "(5 :SAVED)"
+
 
 def check_repeated_reads(call):
     call("(defun read-again (v i) (values (svref v 2) (svref v 0) (svref v 3) (svref v i)))")

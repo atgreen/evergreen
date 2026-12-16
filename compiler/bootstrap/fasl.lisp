@@ -332,7 +332,8 @@
   (case link
     (:read #'symbol-value)
     (:bind #'helper-binding)
-    (:resolve (lambda (fn) (helper-designator s fn)))
+    (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
+                       (session-helpers s)))
     (t (ecase (first link)
          (:layout-miss (layout-miss-helper s link))
          (:structure-error (structure-error-handler (second link)))

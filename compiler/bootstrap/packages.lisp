@@ -289,7 +289,7 @@
                 ((member arg '("%ARRAY-ELEMENT-TYPE" "%MD-TOTAL-SIZE" "%MD-ROW-MAJOR-AREF"
                                "%MD-SET-ROW-MAJOR-AREF") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
-                ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE") :test #'equal)
+                ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE" "%DESIGNATOR-RESOLVER") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))
