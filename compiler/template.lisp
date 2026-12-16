@@ -855,9 +855,33 @@
                (octets c #x49 #x89 #x83)
                (little c offset 4)))))
 
+(defun x64-interval-mask (low high)
+  ;; Bound both operands before subtracting. The bias and the
+  ;; sign-extended TEST immediate must both fit signed 32 bits.
+  (when (and (typep low '(signed-byte 30)) (typep high '(signed-byte 30)))
+    (let ((span (- high low)))
+      (when (and (<= 0 span) (zerop (logand span (1+ span))))
+        ;; A 2^n-wide interval becomes 0..2^n-1 after biasing.
+        ;; Tagged values may then set only bits 1 through n.
+        (- -1 (* 2 span))))))
+
+(defun emit-interval-mask (c mask miss)
+  (octets c #x48 #xa9)
+  (little c mask 4)
+  (octets c #x0f #x85)
+  (reference c 0 miss))
+
 (defun emit-fixnum-test (c low high load-truth)
   (let ((miss (fresh-label)) (done (fresh-label)))
-    (emit-fixnum-guard c low high miss)
+    (let ((mask (x64-interval-mask low high)))
+      (if mask
+          (progn
+            ;; This predicate overwrites RAX with a boolean on both paths.
+            (unless (zerop low)
+              (octets c #x48 #x05)
+              (little c (* -2 low) 4))
+            (emit-interval-mask c mask miss))
+          (emit-fixnum-guard c low high miss)))
     (funcall load-truth)
     (octets c #xe9)
     (reference c 0 done)
