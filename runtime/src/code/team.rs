@@ -7,6 +7,7 @@
 //! outstanding borrows of shared state.
 #[cfg(target_arch = "x86_64")]
 mod stack;
+use crate::heap::objects::LocalObjects;
 use super::{
     ConsSpace, Execution, Packets, PollContext,
     control::{Chain, Local},
@@ -1131,7 +1132,6 @@ locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
     locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
     locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
-    locked_vector = super::allocate_vector: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
 }
 
@@ -1202,14 +1202,44 @@ unsafe fn heap_symbol_value(exec: *mut Execution, symbol: usize, default: usize)
 /// object goes on this thread's private list or pages. Other instances
 /// allocate into the shared tables.
 unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *const usize, len: usize) -> usize {
-    if matches!(layout, crate::abi::DOUBLE_LAYOUT | crate::abi::CALLABLE_LAYOUT)
-        && !unsafe { (*exec).local_objects }.is_null()
-    {
-        return unsafe { super::instance(exec, layout, args, len) };
+    let local = unsafe { (*exec).local_objects.cast::<LocalObjects>() };
+    if !local.is_null() {
+        if matches!(layout, crate::abi::DOUBLE_LAYOUT | crate::abi::CALLABLE_LAYOUT) {
+            return unsafe { super::instance(exec, layout, args, len) };
+        }
+        // Ordinary instances bump this thread's buffer, as HotSpot's TLABs do.
+        if let Some(value) = unsafe { super::local_instance(exec, &mut *local, layout, args, len) } {
+            return value;
+        }
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
-    unsafe { super::instance(exec, layout, args, len) }
+    let objects = unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects };
+    if let Some(local) = unsafe { local.as_mut() } {
+        objects.refill(local);
+    }
+    let value = unsafe { super::instance(exec, layout, args, len) };
+    if let Some(local) = unsafe { local.as_mut() } {
+        local.learn(objects, layout);
+    }
+    value
+}
+
+/// Simple vectors and strings bump this thread's buffer without the heap
+/// lock. The locked path refills the buffer.
+unsafe extern "C" fn locked_vector(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    let local = unsafe { (*exec).local_objects.cast::<LocalObjects>() };
+    if let Some(local) = unsafe { local.as_mut() }
+        && let Some(value) = unsafe { super::local_vector(exec, local, mode, args, len) }
+    {
+        return value;
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    if let Some(local) = unsafe { local.as_mut() } {
+        unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects }.refill(local);
+    }
+    unsafe { super::allocate_vector(exec, mode, args, len) }
 }
 
 /// Floating-point arithmetic with a double operand and no exact rational
@@ -1277,6 +1307,7 @@ unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const
 /// worker copies it. Called with no other thread running.
 unsafe fn enter_parallel(exec: &mut Execution) {
     exec.parallel = true;
+    unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.prepare_threads();
     exec.local_objects = Box::into_raw(Box::<crate::heap::objects::LocalObjects>::default()).cast();
     exec.arithmetic = locked_arithmetic;
     exec.control = locked_control;

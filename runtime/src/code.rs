@@ -337,6 +337,54 @@ const _: () = {
     assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
 };
 
+/// Allocate an ordinary instance in this thread's buffer, without the
+/// heap lock. None sends the caller to the locked path, which refills the
+/// buffer and validates new layouts.
+unsafe fn local_instance(
+    exec: *mut Execution,
+    local: &mut crate::heap::objects::LocalObjects,
+    layout: u32,
+    ptr: *const usize,
+    len: usize,
+) -> Option<usize> {
+    if layout < FIRST_INSTANCE_LAYOUT && layout != ADJUSTABLE_VECTOR_LAYOUT {
+        return None;
+    }
+    let (len, raw) = if layout >= FIRST_INSTANCE_LAYOUT && len & MIXED_SIZE as usize != 0 {
+        (len & MIXED_WORD_MASK as usize, (len as u32 ^ MIXED_SIZE) >> RAW_COUNT_SHIFT)
+    } else {
+        (len, 0)
+    };
+    let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let value = local.instance(layout, slots, raw)?;
+    let due = local.due();
+    Some(allocation_result(unsafe { &mut *exec }, Some(value), due))
+}
+
+/// Simple vectors and filled strings in this thread's buffer, without
+/// the heap lock. Other vector kinds take the locked path.
+unsafe fn local_vector(
+    exec: *mut Execution,
+    local: &mut crate::heap::objects::LocalObjects,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> Option<usize> {
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let value = match (mode, args) {
+        (0, values) => local.vector(values.iter().copied()),
+        (1, &[size, initial]) if size & 1 == 0 => {
+            local.vector(std::iter::repeat_n(initial, size >> 1))
+        }
+        (3, &[size, initial]) if size & 1 == 0 => {
+            crate::data::character(initial).and_then(|ch| local.filled_string(size >> 1, ch))
+        }
+        _ => None,
+    }?;
+    let due = local.due();
+    Some(allocation_result(unsafe { &mut *exec }, Some(value), due))
+}
+
 // Native callers supply tagged words followed by any raw suffix. Allocation may
 // arm the next mapped poll, but neither helper can collect or enter Lisp.
 unsafe extern "C" fn instance(

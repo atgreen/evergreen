@@ -53,12 +53,74 @@ pub struct LocalObjects {
     objects: Vec<Object>,
     closures: ClosurePages,
     bytes: usize,
+    /// This thread's allocation buffer: the [next, end) addresses of a
+    /// slice of eden granted under the heap lock, then bumped without it.
+    tlab: (usize, usize),
+    /// Instance sizes this thread has seen validated under the heap lock.
+    /// The shared table changes under that lock, so it is not read here.
+    sizes: HashMap<u32, u32>,
+}
+
+impl Place for LocalObjects {
+    fn place(&mut self, blocks: usize, tag: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
+        let (next, end) = self.tlab;
+        let bytes = blocks.checked_mul(size_of::<Block>())?;
+        if end - next < bytes {
+            return None;
+        }
+        // The granted range belongs to this thread alone until adoption.
+        let words = unsafe {
+            std::slice::from_raw_parts_mut(std::ptr::with_exposed_provenance_mut::<Block>(next), blocks)
+        };
+        fill(words);
+        self.tlab.0 = next + bytes;
+        self.bytes += bytes;
+        Some(next + tag as usize)
+    }
 }
 
 impl LocalObjects {
+    pub fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
+        place_vector(self, values)
+    }
+
+    pub fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
+        place_filled_string(self, len, ch)
+    }
+
+    /// An instance of a layout whose size this thread has already seen
+    /// validated. Anything else takes the locked path.
+    pub fn instance(&mut self, layout: u32, slots: &[usize], raw: u32) -> Option<usize> {
+        let count = instance_count(layout, slots.len(), raw)?;
+        (self.sizes.get(&layout) == Some(&count)).then_some(())?;
+        place_instance(self, layout, count, slots)
+    }
+
+    /// Remember a layout's validated size. Under the heap lock.
+    pub fn learn(&mut self, objects: &Objects, layout: u32) {
+        if let Some(&count) = objects.sizes.get(&layout) {
+            self.sizes.insert(layout, count);
+        }
+    }
+
+    /// Whether the buffer may be too small for the largest eden object.
+    pub fn needs_refill(&self) -> bool {
+        self.tlab.1 - self.tlab.0 < EDEN_OBJECT_BLOCKS * size_of::<Block>()
+    }
+
+    /// Give up the rest of the buffer. Eden must stay walkable, so the
+    /// gap becomes a filler object.
+    fn retire(&mut self) {
+        let (next, end) = std::mem::take(&mut self.tlab);
+        fill_gap(next, end);
+    }
+
     /// Box a double privately. Its reads are raw, so no index is needed
     /// until a collection. Returns the tagged value.
     pub fn double(&mut self, bits: u64) -> Option<usize> {
+        if let Some(value) = place_double(self, bits) {
+            return Some(value);
+        }
         let object = Objects::boxed_double(bits)?;
         let value = object.tagged();
         self.bytes += object.bytes();
@@ -508,6 +570,90 @@ pub(super) struct Eden {
 /// would cost more than their allocation saves.
 const EDEN_OBJECT_BLOCKS: usize = 8 * 1024 / size_of::<Block>();
 
+/// A thread's allocation buffer, like a HotSpot TLAB: 64 KiB.
+const TLAB_BLOCKS: usize = 64 * 1024 / size_of::<Block>();
+
+/// Turn the unused [start, end) tail of a buffer into a filler object,
+/// a packed vector the collector never traces.
+fn fill_gap(start: usize, end: usize) {
+    if end > start {
+        let words = (end - start) / size_of::<usize>();
+        let filler = [(words << SIZE_SHIFT) | OCTET_VECTOR_LAYOUT as usize, 0];
+        unsafe { std::ptr::with_exposed_provenance_mut::<[usize; 2]>(start).write(filler) };
+    }
+}
+
+/// Allocation of a whole object of `blocks` 16-byte blocks: the shared
+/// young space under the heap lock, or a thread's own buffer without it.
+pub(super) trait Place {
+    /// `fill` must write every word, padding included, since eden reuses
+    /// memory. None if there is no room; the caller then boxes or locks.
+    fn place(&mut self, blocks: usize, tag: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize>;
+}
+
+fn place_double(p: &mut impl Place, bits: u64) -> Option<usize> {
+    let header = header(DOUBLE_LAYOUT, 2).ok()? as usize;
+    p.place(1, HEAP_TAG, |w| w[0] = Block([header, bits as usize]))
+}
+
+/// The layout PackedString::filled builds, written in place.
+fn place_filled_string(p: &mut impl Place, len: usize, ch: char) -> Option<usize> {
+    let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
+    if logical & LITERAL_STRING_SIZE != 0 {
+        return None;
+    }
+    let header = header(STRING_LAYOUT, logical).ok()? as usize;
+    let pair = ch as usize | ((ch as usize) << 32);
+    p.place((logical as usize).div_ceil(2), HEAP_TAG, |w| {
+        w[0] = Block([header, len << 1]);
+        w[1..].fill(Block([pair; 2]));
+    })
+}
+
+/// Consumes `values` only when the vector is placed.
+fn place_vector(p: &mut impl Place, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
+    let len = values.len();
+    let count = u32::try_from(len).ok()?.checked_add(2)?;
+    let head = header(SIMPLE_VECTOR_LAYOUT, count).ok()? as usize;
+    let mut values = values;
+    p.place((count as usize).div_ceil(2), HEAP_TAG, |w| {
+        w[0] = Block([head, len << 1]);
+        for block in &mut w[1..] {
+            *block = Block([values.next().unwrap_or(0), values.next().unwrap_or(0)]);
+        }
+    })
+}
+
+fn place_instance(p: &mut impl Place, layout: u32, count: u32, slots: &[usize]) -> Option<usize> {
+    let head = header(layout, count).ok()? as usize;
+    let words = Object::instance_words(count)?.0;
+    p.place(words.div_ceil(2), INSTANCE_TAG, |w| {
+        w.fill(Block::default());
+        w[0].0[0] = head;
+        for (i, &value) in (1..).zip(slots) {
+            w[i / 2].0[i % 2] = value;
+        }
+    })
+}
+
+/// The header size field of an instance with these tagged slots and raw
+/// suffix, if the layout may have one at all.
+fn instance_count(layout: u32, slots: usize, raw: u32) -> Option<u32> {
+    use crate::abi::{MIXED_SIZE, MIXED_WORD_MASK, RAW_COUNT_SHIFT};
+    let words = u32::try_from(slots).ok()?.checked_add(1)?;
+    let count = if raw == 0 {
+        (words < MIXED_SIZE).then_some(words)?
+    } else {
+        if layout < FIRST_INSTANCE_LAYOUT || raw >= words || words > MIXED_WORD_MASK
+            || raw >= MIXED_SIZE >> RAW_COUNT_SHIFT
+        {
+            return None;
+        }
+        MIXED_SIZE | (raw << RAW_COUNT_SHIFT) | words
+    };
+    (layout >= FIRST_INSTANCE_LAYOUT || (layout == ADJUSTABLE_VECTOR_LAYOUT && count == 6)).then_some(count)
+}
+
 /// An eden object's words as a borrowed Object, from its untagged base.
 fn eden_object(base: usize) -> Option<Object> {
     let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
@@ -533,9 +679,32 @@ impl Eden {
     }
 
     /// Whether a tagged value is an object in eden's allocated prefix.
+    /// Whether a tagged value points into eden. Every such pointer is an
+    /// object start. This reads only the space's bounds, which are set
+    /// before threads start and fixed after, so it needs no lock.
     pub(super) fn contains(&self, value: usize) -> bool {
         let address = value & !(TAG_MASK as usize);
-        address.wrapping_sub(self.base()) < self.next * size_of::<Block>()
+        address.wrapping_sub(self.base()) < size_of_val(&*self.space)
+    }
+
+    fn ensure(&mut self, capacity: usize) {
+        if self.space.is_empty() {
+            self.space = vec![Block::default(); capacity].into_boxed_slice();
+        }
+    }
+
+    /// Reserve a thread's allocation buffer: up to TLAB_BLOCKS, at least
+    /// enough for the largest eden object. Returns [start, end) addresses.
+    fn grant(&mut self, capacity: usize) -> Option<(usize, usize)> {
+        self.ensure(capacity);
+        let available = self.space.len() - self.next;
+        if available < EDEN_OBJECT_BLOCKS {
+            return None;
+        }
+        let blocks = available.min(TLAB_BLOCKS);
+        let start = self.base() + self.next * size_of::<Block>();
+        self.next += blocks;
+        Some((start, start + blocks * size_of::<Block>()))
     }
 
     /// Room for `blocks` blocks, or None to fall back to a box. The
@@ -544,9 +713,7 @@ impl Eden {
         if blocks > EDEN_OBJECT_BLOCKS {
             return None;
         }
-        if self.space.is_empty() {
-            self.space = vec![Block::default(); capacity].into_boxed_slice();
-        }
+        self.ensure(capacity);
         let start = self.next;
         let end = start.checked_add(blocks).filter(|&end| end <= self.space.len())?;
         self.next = end;
@@ -587,6 +754,10 @@ impl Eden {
         let mut i = 0;
         while i < self.next {
             let [mut header, target] = self.space[i].0;
+            if header == usize::MAX || (header == 0 && target == 0) {
+                // Poison or zeroes: a buffer still being filled.
+                break;
+            }
             if header == 0 {
                 header = unsafe {
                     std::ptr::with_exposed_provenance::<usize>(target & !(TAG_MASK as usize)).read()
@@ -794,17 +965,7 @@ impl Source<'_> {
     }
 }
 
-impl Objects {
-    fn eden_capacity(&self) -> usize {
-        // Twice the budget between collections, so eden rarely fills
-        // before the next safepoint collects it.
-        2 * if self.compiler_heap() { COMPILER_NURSERY } else { 16 * BUDGET } / size_of::<Block>()
-    }
-
-    /// Build an object of `blocks` blocks directly in eden: a cursor bump
-    /// and the writes. `fill` must write every word, padding included,
-    /// since eden reuses memory. None if eden cannot take it; the caller
-    /// then boxes the object.
+impl Place for Objects {
     fn place(&mut self, blocks: usize, tag: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
         let capacity = self.eden_capacity();
         let words = self.eden.alloc(blocks, capacity)?;
@@ -812,6 +973,39 @@ impl Objects {
         let value = words.as_ptr().expose_provenance() + tag as usize;
         self.allocated = self.allocated.checked_add(blocks * size_of::<Block>())?;
         Some(value)
+    }
+}
+
+impl Objects {
+    fn eden_capacity(&self) -> usize {
+        // Room for every running thread's private budget (LocalObjects::due)
+        // plus its buffer slack, so eden rarely fills before the safepoint
+        // that collects it.
+        2 * if self.compiler_heap() { COMPILER_NURSERY } else { 64 * BUDGET } / size_of::<Block>()
+    }
+
+    /// Build an object of `blocks` blocks directly in eden: a cursor bump
+    /// and the writes. `fill` must write every word, padding included,
+    /// since eden reuses memory. None if eden cannot take it; the caller
+    /// then boxes the object.
+    /// Allocate eden now, before any other thread runs, so its bounds
+    /// never change while threads read them without the lock.
+    pub(crate) fn prepare_threads(&mut self) {
+        let capacity = self.eden_capacity();
+        self.eden.ensure(capacity);
+    }
+
+    /// Give a thread a fresh allocation buffer if its own runs low.
+    /// Under the heap lock.
+    pub(crate) fn refill(&mut self, local: &mut LocalObjects) {
+        if !local.needs_refill() {
+            return;
+        }
+        local.retire();
+        let capacity = self.eden_capacity();
+        if let Some(range) = self.eden.grant(capacity) {
+            local.tlab = range;
+        }
     }
 
     fn insert(&mut self, object: Object) -> Option<usize> {
@@ -828,8 +1022,7 @@ impl Objects {
     }
 
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
-        let header = header(DOUBLE_LAYOUT, 2).ok()? as usize;
-        if let Some(value) = self.place(1, HEAP_TAG, |w| w[0] = Block([header, bits as usize])) {
+        if let Some(value) = place_double(self, bits) {
             return Some(value);
         }
         self.insert(Self::boxed_double(bits)?)
@@ -848,6 +1041,8 @@ impl Objects {
     /// Called with every thread stopped, before a collection, or by the
     /// owner under the heap lock as it leaves.
     pub(crate) fn adopt(&mut self, local: &mut LocalObjects) {
+        // Buffers do not outlive a collection: eden is reset after it.
+        local.retire();
         self.allocated = self.allocated.saturating_add(
             local.closures.fill.iter().sum::<usize>() * size_of::<Closure>(),
         );
@@ -920,18 +1115,8 @@ impl Objects {
     }
 
     pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
-        // The layout PackedString::filled builds, written in place.
-        let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
-        if logical & LITERAL_STRING_SIZE == 0 {
-            let header = header(STRING_LAYOUT, logical).ok()? as usize;
-            let pair = ch as usize | ((ch as usize) << 32);
-            let placed = self.place((logical as usize).div_ceil(2), HEAP_TAG, |w| {
-                w[0] = Block([header, len << 1]);
-                w[1..].fill(Block([pair; 2]));
-            });
-            if placed.is_some() {
-                return placed;
-            }
+        if let Some(value) = place_filled_string(self, len, ch) {
+            return Some(value);
         }
         self.insert(Object::String(PackedString::filled(len, ch)?))
     }
@@ -1067,18 +1252,10 @@ impl Objects {
         let len = values.len();
         let count = u32::try_from(len).ok()?.checked_add(2)?;
         let blocks = (count as usize).div_ceil(2);
-        let head = header(SIMPLE_VECTOR_LAYOUT, count).ok()? as usize;
+        // A miss leaves the values unconsumed for the boxed path.
         let mut values = values;
-        let mut rest = Some(&mut values);
-        let placed = self.place(blocks, HEAP_TAG, |w| {
-            let values = rest.take().unwrap();
-            w[0] = Block([head, len << 1]);
-            for block in &mut w[1..] {
-                *block = Block([values.next().unwrap_or(0), values.next().unwrap_or(0)]);
-            }
-        });
-        if placed.is_some() {
-            return placed;
+        if let Some(value) = place_vector(self, values.by_ref()) {
+            return Some(value);
         }
         let mut words = Vec::new();
         words.try_reserve_exact(blocks).ok()?;
@@ -1132,40 +1309,16 @@ impl Objects {
         slots: &[usize],
         raw: u32,
     ) -> Option<usize> {
-        use crate::abi::{MIXED_SIZE, MIXED_WORD_MASK, RAW_COUNT_SHIFT};
-        let words = u32::try_from(slots.len()).ok()?.checked_add(1)?;
-        let count = if raw == 0 {
-            if words >= MIXED_SIZE {
-                return None;
-            }
-            words
-        } else {
-            if layout < FIRST_INSTANCE_LAYOUT || raw >= words || words > MIXED_WORD_MASK
-                || raw >= MIXED_SIZE >> RAW_COUNT_SHIFT
-            {
-                return None;
-            }
-            MIXED_SIZE | (raw << RAW_COUNT_SHIFT) | words
-        };
-        if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 6))
-            || self.sizes.get(&layout).is_some_and(|&n| n != count)
-        {
+        let count = instance_count(layout, slots.len(), raw)?;
+        if self.sizes.get(&layout).is_some_and(|&n| n != count) {
             return None;
         }
-        let len = (words as usize).div_ceil(2);
-        let head = header(layout, count).ok()? as usize;
         self.sizes.try_reserve(1).ok()?;
-        let placed = self.place(len, INSTANCE_TAG, |w| {
-            w.fill(Block::default());
-            w[0].0[0] = head;
-            for (i, &value) in (1..).zip(slots) {
-                w[i / 2].0[i % 2] = value;
-            }
-        });
-        if let Some(value) = placed {
+        if let Some(value) = place_instance(self, layout, count, slots) {
             self.sizes.insert(layout, count);
             return Some(value);
         }
+        let len = (slots.len() + 1).div_ceil(2);
         let mut words = Vec::new();
         words.try_reserve_exact(len).ok()?;
         words.resize(len, Block::default());
