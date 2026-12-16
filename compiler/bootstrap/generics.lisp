@@ -121,7 +121,7 @@
                (form (live-generic-entry s plan profile)))
           ;; Keep Core under the same callable identity as an ordinary DEFUN.
           ;; The live method plan stays in the owner’s traced literal pool.
-          (let ((entry (funcall (session-helper-installer s) s form nil nil nil name)))
+          (let ((entry (funcall (session-helper-installer s) s form nil nil nil name :generic)))
             (funcall publish s name entry)
             (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
                      entry state)))

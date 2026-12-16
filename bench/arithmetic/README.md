@@ -2128,3 +2128,28 @@ At speed 3, safety 1 and debug 0, the warmed SBCL discriminating
 functions reported CACHING for BENCH-ADD and ONE-CLASS for BENCH-DELTA.
 The latter checks the receiver layout and loads the slot directly.
 The timing covers the entire iteration and cannot isolate the reader.
+
+### Smaller live generic dispatch frames (eg2-fcip)
+
+Apply the existing local home packer when installing a generated
+dispatcher, before T1 emission and retention for T2. A temporary can
+reuse a slot once its last use has passed within a single-entry region.
+Arguments and values crossing region boundaries keep dedicated homes.
+The collector still sees a fully initialized dense frame.
+
+| Installed x86-64 T2 code | Frame bytes before → after | 16-byte zero stores before → after |
+|---|---:|---:|
+| BENCH-ADD | 976 → 240 | 58 → 12 |
+| BENCH-DELTA | 1056 → 224 | 64 → 12 |
+
+Use the preceding protocol with baseline ac2b12d55 and 22 million
+iterations per EGCL sample. All three functions promoted automatically.
+Some validation overlapped the first comparisons. Times include all
+effects of packing, including code placement and stack displacements.
+
+| Receiver | Baseline ns | Candidate ns | Paired CPU ratio and 95% interval |
+|---|---:|---:|---:|
+| One class | 28.36 | 17.61 | 0.6189 [0.6090, 0.6236] |
+| Alternating classes | 30.59 | 19.99 | 0.7059 [0.6088, 0.8179] |
+| One class vs SBCL 2.6.10 | 6.45 | 18.99 | 3.3101 [2.7617, 3.7597] |
+| One class vs SBCL repeat | 5.29 | 17.68 | 3.3354 [3.3175, 3.3442] |
