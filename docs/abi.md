@@ -97,8 +97,23 @@ and the call slot starts with the resolver, so calling an undefined
 function still signals UNDEFINED-FUNCTION. Later publication fills
 the slot without patching executable code or recompiling the caller.
 The same rule applies to imports resolved while loading a FASL.
-Static image bindings and recorded image builds retain their existing
-resolution paths. Dynamic arena linkage cannot be dumped into a saved image.
+Dynamic arena linkage cannot be dumped into a saved image.
+
+A resident T2 caller may be in a different 1.75 GiB code window from
+the saved definition. On x86-64 its fixed-count named calls reserve
+ten bytes for the load, initially a three-byte NOP followed by the
+usual seven-byte RIP-relative MOV. After verification, the owner resolves
+the import using the live symbol identity and independent reader or
+SETF linkage. For a pinned symbol with a nonempty, aligned cell inside
+the primary binding table, the installer uses those ten bytes for
+`48 A1 imm64` (MOV RAX,moffs64). The operand is the cell address.
+Every execution reads the current callable, including a newly installed
+closure or the unbound-function handler. CALL, carry handling, return PCs
+and root maps stay at their verified offsets.
+
+Only the owning process inserts addresses, before sealing the code.
+Worker input and FASLs remain relocatable. Dynamic bindings, direct
+callable imports, T1 and older unpadded code retain ordinary linkage.
 
 Primitive version 57 adds SYMBOL-CELL mode 13, %CALLABLE-BINDING.
 Given one symbol, return its current ordinary callable or NIL for a

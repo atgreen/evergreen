@@ -3553,3 +3553,63 @@ for the worker to replace the speculative body. Warmup took 264 ms
 for both builds and the transition took 34 / 31 ms (one observation).
 The replacement kept one read per iteration. Its steady-state ratio
 against previous T2 was .996 [.994, 1.001], consistent with no change.
+
+### Named calls from resident code into the image (eg2-unmf)
+
+The REPL compiles this undeclared loop. The installed UIOP function
+adds 128 to its argument. The caller and callee must both reach T2.
+
+```lisp
+(defun many-image-call (n)
+  (let ((x 0))
+    (dotimes (i n x)
+      (setq x (uiop/launch-program::%signal-to-exit-code x)))))
+```
+
+Use the profiled ASDF bundles with tests/asdf/loop-worker.lisp preloaded.
+Run the same driver under SBCL 2.6.10 with ASDF loaded, speed 3, safety 1
+and debug 0. Both use their own installed UIOP implementation. Each sample
+checks the value against 128 times the trip count. The harness excludes
+eight warmup calls of 3,000 iterations and waits for promotion.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py "$BASE" "$NEW" \
+    --image-call --cpu --iterations 400000000 --pairs 7 >image-call.csv
+```
+
+Linux x86-64, median CPU ns per iteration, paired new/base CPU ratios
+with bootstrap 95% intervals. Use sbcl as BASE for the SBCL rows.
+The shifted control uses the same compiler as the candidate at helper
+offset 16 with primary import resolution disabled at publication.
+Jitdump confirmed the offsets and equal 340-byte bodies in that pair.
+
+| Reference | Offset | Iterations | Base | New | Ratio [95% interval] |
+|---|---:|---:|---:|---:|---:|
+| e6725f9a5 | 0 | 400M | 14.87 | 1.08 | .073 [.071, .073] |
+| Padded resolver | 16 | 320M | 14.86 | .86 | .058 [.057, .058] |
+| SBCL | 0 | 400M | 2.41 | .87 | .390 [.326, .456] |
+| SBCL repeat | 0 | 320M | 1.90 | 1.08 | .570 [.567, .573] |
+| SBCL | 16 | 320M | 1.90 | .86 | .450 [.344, .457] |
+
+The shared machine was noisy during the 400M SBCL comparison. Ratios
+use paired samples. These timings include the whole loop and callee.
+SBCL retained an indirect call and generic arithmetic in its disassembly.
+The separate links.py probe has different arguments and shorter samples.
+
+The old 337-byte caller loaded a resolver closure. The new 340-byte
+caller reads the same traced cell as the saved caller. With padding
+held constant, objdump shows the following change at offset 0x96.
+
+```asm
+# Control
+nopl   (%rax)
+mov    resolver(%rip),%rax
+call   *0x5(%rax)
+
+# Linked in this process
+movabs 0x7f0949801600,%rax
+call   *0x5(%rax)
+```
+
+The absolute load follows the cell on every call, so function replacement
+and promotion remain visible. No executable bytes change on redefinition.

@@ -108,6 +108,14 @@ pub(super) struct Chain<'a> {
     target: usize,
 }
 
+pub(super) fn pinned_index(symbols: &[super::Symbol], symbol: usize) -> Option<usize> {
+    let base = symbols.as_ptr().addr() + HEAP_TAG as usize;
+    let offset = symbol.checked_sub(base)?;
+    let stride = size_of::<super::Symbol>();
+    let index = offset / stride;
+    (offset.is_multiple_of(stride) && index < symbols.len()).then_some(index)
+}
+
 impl<'a> Chain<'a> {
     pub fn new(
         globals: &'a mut [AtomicUsize],
@@ -134,11 +142,7 @@ impl<'a> Chain<'a> {
     }
 
     fn index(&self, symbol: usize) -> Option<usize> {
-        let base = self.symbols.as_ptr().addr() + HEAP_TAG as usize;
-        let offset = symbol.checked_sub(base)?;
-        let stride = size_of::<super::Symbol>();
-        let index = offset / stride;
-        (offset.is_multiple_of(stride) && index < self.symbols.len()).then_some(index)
+        pinned_index(self.symbols, symbol)
     }
 
     fn special(&mut self, index: usize, store: Option<usize>) -> Option<usize> {

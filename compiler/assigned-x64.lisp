@@ -1893,7 +1893,8 @@
          (unless (or force-exit return-barriers inline-encoder osr-entries recovery
                      (cfg-origins cfg))
            (if (or return-roots stack-rest-site borrow-aggregate)
-               t (x64-forwarding-mode core placed))))))))
+               t (x64-forwarding-mode core placed)))
+         helper-backoff)))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair
