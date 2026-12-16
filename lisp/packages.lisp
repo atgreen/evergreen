@@ -239,8 +239,11 @@
     (cond ((hash-table-p entries) entries)
           ((%thread-op 24)
            ;; Two threads must not each build and publish a table.
-           (%call-with-registry-lock (lambda () (%build-package-entries pkg))))
+           (%build-package-entries-locked pkg))
           (t (%build-package-entries pkg)))))
+
+(defun %build-package-entries-locked (pkg)
+  (%call-with-registry-lock (lambda () (%build-package-entries pkg))))
 
 (defun %build-package-entries (pkg)
   (let ((entries (%package-index pkg)))
@@ -261,7 +264,10 @@
   (let ((rows (%registry-home-index registry)))
     (if (or (hash-table-p rows) (not (%thread-op 24)))
         (%build-registry-homes registry)
-        (%call-with-registry-lock (lambda () (%build-registry-homes registry))))))
+        (%build-registry-homes-locked registry))))
+
+(defun %build-registry-homes-locked (registry)
+  (%call-with-registry-lock (lambda () (%build-registry-homes registry))))
 
 (defun %build-registry-homes (registry)
   (let ((rows (%registry-home-index registry)))
@@ -366,8 +372,11 @@
 
 (defun %intern (name &optional (designator *package*))
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%intern-unlocked name designator)))
+      (%intern-locked name designator)
       (%intern-unlocked name designator)))
+
+(defun %intern-locked (name &optional (designator *package*))
+  (%call-with-registry-lock (lambda () (%intern-unlocked name designator))))
 
 (defun %intern-unlocked (name &optional (designator *package*))
   (let ((pkg (%resolve designator)))
@@ -599,8 +608,11 @@
 
 (defun %unuse-package (names &optional (designator *package*))
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%unuse-package-unlocked names designator)))
+      (%unuse-package-locked names designator)
       (%unuse-package-unlocked names designator)))
+
+(defun %unuse-package-locked (names &optional (designator *package*))
+  (%call-with-registry-lock (lambda () (%unuse-package-unlocked names designator))))
 
 (defun %unuse-package-unlocked (names &optional (designator *package*))
   (let ((pkg (%resolve designator)))
@@ -631,8 +643,11 @@
 
 (defun %use-package (names &optional (designator *package*))
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%use-package-unlocked names designator)))
+      (%use-package-locked names designator)
       (%use-package-unlocked names designator)))
+
+(defun %use-package-locked (names &optional (designator *package*))
+  (%call-with-registry-lock (lambda () (%use-package-unlocked names designator))))
 
 (defun %use-package-unlocked (names &optional (designator *package*))
   (let ((pkg (%resolve designator)) (proposed (make-hash-table :test 'equal))
@@ -664,8 +679,11 @@
 
 (defun %unintern (symbol &optional (designator *package*))
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%unintern-unlocked symbol designator)))
+      (%unintern-locked symbol designator)
       (%unintern-unlocked symbol designator)))
+
+(defun %unintern-locked (symbol &optional (designator *package*))
+  (%call-with-registry-lock (lambda () (%unintern-unlocked symbol designator))))
 
 (defun %unintern-unlocked (symbol &optional (designator *package*))
   (let* ((pkg (%resolve designator)) (name (symbol-name symbol))
@@ -720,8 +738,11 @@
 
 (defun %mutate (mode items designator)
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%mutate-unlocked mode items designator)))
+      (%mutate-locked mode items designator)
       (%mutate-unlocked mode items designator)))
+
+(defun %mutate-locked (mode items designator)
+  (%call-with-registry-lock (lambda () (%mutate-unlocked mode items designator))))
 
 (defun %mutate-unlocked (mode items designator)
   (let ((pkg (%resolve designator)))
@@ -734,8 +755,11 @@
 (defun %export (symbols &optional (pkg *package*)) (%mutate :export symbols pkg))
 (defun %unexport (symbols &optional (designator *package*))
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%unexport-unlocked symbols designator)))
+      (%unexport-locked symbols designator)
       (%unexport-unlocked symbols designator)))
+
+(defun %unexport-locked (symbols &optional (designator *package*))
+  (%call-with-registry-lock (lambda () (%unexport-unlocked symbols designator))))
 
 (defun %unexport-unlocked (symbols &optional (designator *package*))
   (let ((pkg (%resolve designator)) (pending nil))
@@ -754,8 +778,11 @@
 
 (defun %delete-package (designator)
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%delete-package-unlocked designator)))
+      (%delete-package-locked designator)
       (%delete-package-unlocked designator)))
+
+(defun %delete-package-locked (designator)
+  (%call-with-registry-lock (lambda () (%delete-package-unlocked designator))))
 
 (defun %delete-package-unlocked (designator)
   (when (and (packagep designator) (not (%package-canonical designator)))
@@ -795,8 +822,11 @@
 
 (defun %make-package (name &key nicknames use)
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%make-package-unlocked name :nicknames nicknames :use use)))
+      (%make-package-locked name :nicknames nicknames :use use)
       (%make-package-unlocked name :nicknames nicknames :use use)))
+
+(defun %make-package-locked (name &key nicknames use)
+  (%call-with-registry-lock (lambda () (%make-package-unlocked name :nicknames nicknames :use use))))
 
 (defun %make-package-unlocked (name &key nicknames use)
   (let* ((canonical (string name))
@@ -813,8 +843,11 @@
 
 (defun %publish-package (name)
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%publish-package-unlocked name)))
+      (%publish-package-locked name)
       (%publish-package-unlocked name)))
+
+(defun %publish-package-locked (name)
+  (%call-with-registry-lock (lambda () (%publish-package-unlocked name))))
 
 (defun %publish-package-unlocked (name)
   (let ((row (gethash name (%registry-pending *registry*))))
@@ -824,8 +857,11 @@
 
 (defun %rename-package (designator new-name &optional nicknames)
   (if (%thread-op 24)
-      (%call-with-registry-lock (lambda () (%rename-package-unlocked designator new-name nicknames)))
+      (%rename-package-locked designator new-name nicknames)
       (%rename-package-unlocked designator new-name nicknames)))
+
+(defun %rename-package-locked (designator new-name &optional nicknames)
+  (%call-with-registry-lock (lambda () (%rename-package-unlocked designator new-name nicknames))))
 
 (defun %rename-package-unlocked (designator new-name &optional nicknames)
   (%register (%resolve designator) new-name nicknames nil nil))
