@@ -69,6 +69,10 @@
     (if (eq name 'vector)
         (if options
             (progn (setf element (car options)) (setf options (cdr options)))))
+    (when (and (consp element) (eq (car element) 'unsigned-byte)
+               (consp (cdr element)) (null (cddr element))
+               (integerp (second element)) (plusp (second element)))
+      (setf element (upgraded-array-element-type element)))
     (let ((kind (cond ((eq spec 'list) :list)
                       ((eq name 'simple-vector) :simple)
                       ((eq name 'simple-bit-vector) :simple-bits)
