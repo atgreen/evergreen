@@ -130,3 +130,41 @@ with tempfile.TemporaryDirectory() as tmp:
 (egcl-api:answer)
 (eq (find-package :egcl-api-test) (find-package :egcl-api))
 """, work) == ["T", "42", "T"]
+
+    # CL-TAR assembles inherited entry properties using APPEND. Keep
+    # the combination across a fresh load and a hot method replacement.
+    (work / "properties.lisp").write_text("""
+(defclass property-base () ())
+(defclass property-child (property-base) ())
+(defgeneric inherited-properties (x) (:method-combination append))
+(defmethod inherited-properties append ((x property-base))
+  (values '(:base) :ignored))
+(defmethod inherited-properties append ((x property-child))
+  (assert (not (next-method-p)))
+  '(:child))
+(defmethod inherited-properties :around ((x property-child))
+  (cons :around (call-next-method)))
+(defgeneric reverse-properties (x) (:method-combination append :most-specific-last))
+(defmethod reverse-properties append ((x property-base)) '(:base))
+(defmethod reverse-properties append ((x property-child)) '(:child))
+(defun property-results ()
+  (let ((child (make-instance 'property-child)))
+    (list (inherited-properties child)
+          (reverse-properties child)
+          (multiple-value-list (inherited-properties (make-instance 'property-base))))))
+""")
+    expected = "((:AROUND :CHILD :BASE) (:BASE :CHILD) ((:BASE)))"
+    assert run('(load "properties.lisp")\n(property-results)\n', work) == ["T", expected]
+    run('(compile-file "properties.lisp")\n', work)
+    (work / "properties.lisp").unlink()
+    assert run("""(load "properties.fasl")
+(let ((x (make-instance 'property-child)))
+  (dotimes (i 200) (inherited-properties x))
+  (property-results))
+(handler-case (eval '(defmethod inherited-properties ((x property-child)) nil))
+  (error () :rejected))
+(property-results)
+(progn (defmethod inherited-properties append ((x property-child)) (list :new)) :updated)
+(property-results)
+""", work) == ["T", expected, ":REJECTED", expected, ":UPDATED",
+               "((:AROUND :NEW :BASE) (:BASE :CHILD) ((:BASE)))"]
