@@ -216,10 +216,20 @@
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
 
-(defun method-environment (s next)
+(defun method-environment (s next &optional (outer *source-environment*))
   ;; The continuation is lexical. A nested closure can retain it after
   ;; the original method returns, including across another generic call.
-  (let ((env (copy-environment (checked-environment s *source-environment*))))
+  (let ((env (copy-environment (checked-environment s outer)))
+        (args (gensym "REPLACEMENT")))
+    ;; Direct calls expand below. Only FUNCTION references need to
+    ;; materialize a closure over the next-method continuation.
+    (push (list (standard-name s "CALL-NEXT-METHOD")
+                `(lambda (&rest ,args)
+                   (if ,next (,(standard-name s "FUNCALL") ,next ,args)
+                       (,(standard-name s "ERROR") "No next method"))))
+          (environment-local-functions env))
+    (push (list (standard-name s "NEXT-METHOD-P") `(lambda () (not (not ,next))))
+          (environment-local-functions env))
     (push (cons (standard-name s "CALL-NEXT-METHOD")
                 (lambda (form environment)
                   (declare (ignore environment))
@@ -319,8 +329,7 @@
            (args (loop for p in parameters collect (if (consp p) (first p) p)))
            (specs (loop for p in parameters
                         collect (if (consp p) (method-specializer s (second p)) t)))
-           (next (gensym "NEXT"))
-           (rest (gensym "ARGS")))
+           (next (gensym "NEXT")))
       (unless (member qualifier '(:primary :before :after :around append))
         (error "Unsupported method qualifier ~S" qualifier))
       (when (and (stringp (first tail)) (rest tail)) (pop tail))
@@ -331,11 +340,7 @@
           (lambda (,next ,@args ,@bindings)
             (declare (ignorable ,next))
             ,@decls
-            (,(standard-name s "MACROLET")
-             ((,(standard-name s "CALL-NEXT-METHOD") (&rest ,rest)
-               (list* ',(mop-symbol s "%CALL-NEXT") ',next ,rest))
-              (,(standard-name s "NEXT-METHOD-P") ()
-               (list 'not (list 'not ',next))))
+            (,*method-scope* ,next
              (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail))))))))
 
 (defun combination-signature (signature options)
@@ -454,6 +459,11 @@
       (let ((bases (funcall fn name)))
         (when bases (cons name bases))))))
 
+#+egcl
+(defun resolve-class-order (name bases direct)
+  (class-precedence name bases
+                    (lambda (base) (unless (eq base t) (funcall direct base)))))
+
 (defun register-class (s form now loadp env)
   (destructuring-bind (op name parents slots &rest options) form
     (declare (ignore op))
@@ -513,7 +523,8 @@
               ((:documentation :type))
               (otherwise (error "Unsupported slot option ~S" key))))
           (push `(list ',field ',(nreverse keys) ,init ,(eq allocation :class)) rows)))
-      (let* ((order (class-precedence name bases
+      (let* ((forward nil)
+             (order (class-precedence name bases
                       (lambda (base)
                         (cond ((eq base root) (list t))
                               ;; Gray stream classes are streams.
@@ -521,11 +532,18 @@
                               ((eq base t) nil)
                               (t (cdr (or (assoc base (world-class-plans w))
                                           (image-class-plan s base)
+                                          (when (world-resident w)
+                                            (setf forward t)
+                                            (list base))
                                           (error "Unknown superclass ~S" base))))))))
-             (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',order
+             (resolver (when (world-resident w)
+                         (intern "RESOLVE-CLASS-ORDER" (lookup-package w "EGCL.XC"))))
+             (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',(unless forward order)
                         (list ,@(nreverse rows))
-                        ,@(when (or defaults metaclass) (list `(list ,@(nreverse defaults))))
-                        ,@(when metaclass (list `',metaclass)))))
+                        ,@(when (or defaults metaclass resolver) (list `(list ,@(nreverse defaults))))
+                        ,@(when (or metaclass resolver)
+                            (list `',(or metaclass (standard-name s "STANDARD-CLASS"))))
+                        ,@(when resolver (list (list 'function resolver))))))
         (unless prior (push (cons name bases) (world-class-plans w)))
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))
