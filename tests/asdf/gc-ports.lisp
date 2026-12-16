@@ -37,3 +37,17 @@
     (assert (= 40 (hash-table-count table)))
     (clrhash table)
     (assert (zerop (hash-table-count table)))))
+
+;; AA and B8 collide under the string hash (9 * first + second).
+(dolist (sync '(nil t))
+  (dolist (weak '(nil :key :value :key-and-value))
+    (let ((h (make-hash-table :test 'equal :weakness weak :synchronized sync))
+          (a (copy-seq "AA")) (b (copy-seq "B8")))
+      (setf (gethash a h) nil (gethash b h) 42)
+      (assert (equal (multiple-value-list (gethash (copy-seq "AA") h 99)) '(nil t)))
+      (assert (equal (multiple-value-list (gethash (copy-seq "B8") h)) '(42 t)))
+      (assert (remhash a h))
+      (assert (equal (multiple-value-list (gethash a h 99)) '(99 nil)))
+      (assert (equal (multiple-value-list (gethash b h)) '(42 t)))
+      (assert (remhash b h))
+      (assert (equal (multiple-value-list (gethash b h)) '(nil nil))))))

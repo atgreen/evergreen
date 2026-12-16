@@ -246,34 +246,41 @@
                   (setf entry next))))))))
     (when collect (coerce (nreverse out) 'vector))))
 
+(defmacro %do-bucket ((entry page at candidate table hash) body)
+  ;; Walk a chain without allocating a closure. The caller chooses which
+  ;; values to return and whether to keep track of the preceding entry.
+  `(let* ((index (logand ,hash (- (%table-capacity ,table) 1)))
+          (heads (svref (%table-buckets ,table) (ash index -10)))
+          (pages (%table-entries ,table))
+          (,entry (if heads (svref heads (logand index 1023)))))
+     (loop while ,entry do
+       (let* ((,page (svref pages (ash ,entry -10))) (,at (logand ,entry 1023))
+              (,candidate (svref ,page (+ ,at 1))))
+         ,body
+         (setf ,entry (svref ,page (+ ,at 3)))))))
+
+(defmacro %strong-match (key candidate hash page at table)
+  `(or (eq ,key ,candidate)
+       (and (eq ,hash (svref ,page ,at))
+            (%matches (%table-test ,table) ,key ,candidate))))
+
 (defun %find-entry (table key hash)
-  (let* ((index (logand hash (- (%table-capacity table) 1)))
-         (heads (svref (%table-buckets table) (ash index -10)))
-         (pages (%table-entries table))
-         (entry (if heads (svref heads (logand index 1023))))
-         (previous nil))
-    (loop while entry do
-      (let* ((page (svref pages (ash entry -10))) (at (logand entry 1023))
-             (candidate (svref page (+ at 1))))
+  (let ((previous nil))
+    (%do-bucket (entry page at candidate table hash)
+      (progn
         (if (%table-weakness table)
             (multiple-value-bind (live k v) (%weak-entry (%table-weakness table) page at)
               (when (and live (%matches (%table-test table) key k))
                 (return-from %find-entry (values page entry previous v))))
-            (when (or (eq key candidate)
-                      (and (eq hash (svref page at))
-                           (%matches (%table-test table) key candidate)))
+            (when (%strong-match key candidate hash page at table)
               (return-from %find-entry (values page entry previous))))
-        (setf previous entry entry (svref page (+ at 3)))))
+        (setf previous entry)))
     (values nil nil previous)))
 
 (defun %gethash (key table &optional default)
   (if (%table-synchronized table)
       (%gethash-synchronized key table default)
-      (multiple-value-bind (page entry previous weak-value) (%find-entry table key (%hash table key))
-        (declare (ignore previous))
-        (if page
-            (values (if (%table-weakness table) weak-value (svref page (+ (logand entry 1023) 2))) t)
-            (values default nil)))))
+      (%gethash-unlocked key table default)))
 
 (defun %gethash-synchronized (key table default)
   (if (%thread-op 24)
@@ -284,12 +291,17 @@
 (defun %gethash-locked (key table default)
   (%call-with-table-lock table (lambda () (%gethash-unlocked key table default))))
 
-(defun %gethash-unlocked (key table &optional default)
-  (multiple-value-bind (page entry previous weak-value) (%find-entry table key (%hash table key))
-    (declare (ignore previous))
-    (if page
-        (values (if (%table-weakness table) weak-value (svref page (+ (logand entry 1023) 2))) t)
-        (values default nil))))
+(defun %gethash-unlocked (key table default)
+  (let ((hash (%hash table key)))
+    ;; Return the value retained by the weak probe while testing the key.
+    (when (%table-weakness table)
+      (multiple-value-bind (page entry previous value) (%find-entry table key hash)
+        (declare (ignore entry previous))
+        (return-from %gethash-unlocked (if page (values value t) (values default nil)))))
+    (%do-bucket (entry page at candidate table hash)
+      (when (%strong-match key candidate hash page at table)
+        (return-from %gethash-unlocked (values (svref page (+ at 2)) t))))
+    (values default nil)))
 
 (defun %grow (table)
   ;; All slots are occupied. Keep full pages and copy just the directory.

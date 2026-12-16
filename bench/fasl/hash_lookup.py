@@ -5,45 +5,73 @@
 import argparse
 import csv
 import random
+import statistics
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
 
-from alexandria import request
+from alexandria import DRIVER, SBCL, request
 
 
-def measure(binary, order):
-    with subprocess.Popen([binary], stdin=-1, stdout=-1, stderr=-1, bufsize=0) as p:
-        try:
-            request(p, "(defparameter *lookup-table* (make-hash-table :test 'eql :size 4096))",
-                    "*LOOKUP-TABLE*")
-            request(p, "(dotimes (i 4096) (setf (gethash i *lookup-table*) (1+ i)))", "NIL")
-            request(p, """(defun run-lookups (table base n)
-              (let ((sum 0))
-                (dotimes (i n sum)
-                  (incf sum (gethash (+ base (logand i 4095)) table -1)))))""", "RUN-LOOKUPS")
-            times = {}
-            for base in order:
-                expected = "2148007936" if base == 0 else "-1048576"
-                times[base] = request(p, f"(run-lookups *lookup-table* {base} 1048576)", expected)
-        finally:
-            p.stdin.close()
-    if p.returncode:
-        raise RuntimeError(p.returncode)
-    return times
+def lookup(p, base):
+    expected = "2148007936" if base == 0 else "-1048576"
+    return request(p, f"(run-lookups *lookup-table* {base} 1048576)", expected)
+
+
+def measure(binary, order, adaptive=False):
+    sbcl = str(binary) == "sbcl"
+    cmd = SBCL + ["--eval", DRIVER, "--quit"] if sbcl else [binary.resolve()]
+    policy = "(declare (optimize (speed 3) (safety 1)))" if adaptive else ""
+    with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile() as log:
+        env = None
+        if adaptive and not sbcl:
+            env = dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2="adaptive",
+                       EGCL_PERF_MAP=str(Path(home) / "jit.map"))
+        with subprocess.Popen(cmd, stdin=-1, stdout=-1, stderr=log, env=env, bufsize=0) as p:
+            try:
+                request(p, "(defparameter *lookup-table* (make-hash-table :test 'eql :size 4096))",
+                        "*LOOKUP-TABLE*")
+                request(p, "(dotimes (i 4096) (setf (gethash i *lookup-table*) (1+ i)))", "NIL")
+                request(p, f"""(defun run-lookups (table base n) {policy}
+                  (let ((sum 0))
+                    (dotimes (i n sum)
+                      (incf sum (gethash (+ base (logand i 4095)) table -1)))))""", "RUN-LOOKUPS")
+                if adaptive:
+                    for _ in range(30):
+                        lookup(p, 0)
+                    if not sbcl:
+                        names = {line.split(maxsplit=2)[2] for line in
+                                 (Path(home) / "jit.map").read_text().splitlines()}
+                        if not ({"T2:EGCL-HASH::%FIND-ENTRY", "T2:EGCL-HASH::%GETHASH-UNLOCKED"}
+                                & names and "T2:COMMON-LISP-USER::RUN-LOOKUPS" in names):
+                            raise RuntimeError("missing T2 caller or hash probe after warmup")
+                times = {base: [] for base in order}
+                for _ in range(5 if adaptive else 1):
+                    for base in order:
+                        times[base].append(lookup(p, base))
+                p.stdin.close()
+                if p.wait(30):
+                    raise RuntimeError(p.returncode)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+    return {k: statistics.median(v) for k, v in times.items()}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, nargs=2)
+    parser.add_argument("--adaptive", action="store_true", help="warm profiled EGCL or sbcl at speed 3")
+    parser.add_argument("--pairs", type=int, default=21)
     args = parser.parse_args()
     rng = random.Random(690)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["pair", "order", "binary", "first", "hit_ms", "miss_ms"])
-    for pair in range(21):
+    for pair in range(args.pairs):
         order = [0, 4096] if pair % 2 == 0 else [4096, 0]
         for index, side in enumerate(rng.sample([0, 1], 2)):
-            times = measure(args.binary[side].resolve(), order)
+            times = measure(args.binary[side], order, args.adaptive)
             writer.writerow([pair, index, ("before", "after")[side],
                              "miss" if order[0] else "hit", times[0], times[4096]])
             sys.stdout.flush()
