@@ -39,13 +39,13 @@ struct Record {
     // A blocking native call deferred to this thread's next park, where
     // it runs with roots published, and its raw result.
     native: Option<NativeJob>,
-    native_result: Option<Option<(u8, u64)>>,
+    native_result: Option<Box<dyn std::any::Any + Send>>,
 }
 
 /// Work that touches no managed memory, such as a foreign call whose
 /// arguments are already raw words. It runs while the thread is parked,
 /// so collections need not wait for it (HotSpot's _thread_in_native).
-pub(super) struct NativeJob(Box<dyn FnOnce() -> Option<(u8, u64)> + Send>);
+pub(super) struct NativeJob(Box<dyn FnOnce() -> Box<dyn std::any::Any + Send> + Send>);
 
 struct Held {
     key: usize,
@@ -1175,17 +1175,20 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
 }
 
 /// Defer a blocking native job to this thread's next park while other
-/// threads run. Returns the job when it must run directly instead.
-pub(super) unsafe fn defer_native(
+/// threads run. Returns the job when it must run directly instead. The
+/// caller yields, then repeats its operation to collect the result.
+pub(super) unsafe fn defer_native<T: Send + 'static>(
     exec: &mut Execution,
-    job: Box<dyn FnOnce() -> Option<(u8, u64)> + Send>,
-) -> Option<Box<dyn FnOnce() -> Option<(u8, u64)> + Send>> {
+    job: Box<dyn FnOnce() -> T + Send>,
+) -> Option<Box<dyn FnOnce() -> T + Send>> {
     let Some(team) = (unsafe { parallel(exec) }) else {
         return Some(job);
     };
     let mut state = team.state.lock().unwrap();
     let record = state.threads.get_mut(&exec.thread_id).unwrap();
-    record.native = Some(NativeJob(job));
+    record.native = Some(NativeJob(Box::new(move || {
+        Box::new(job()) as Box<dyn std::any::Any + Send>
+    })));
     record.native_result = None;
     exec.yield_now = true;
     exec.poll_requested = true;
@@ -1193,8 +1196,14 @@ pub(super) unsafe fn defer_native(
     None
 }
 
-/// The result of the deferred job, once the thread has parked.
-pub(super) unsafe fn take_native_result(exec: &Execution) -> Option<Option<(u8, u64)>> {
+/// The result of this thread's completed deferred job, if it has one of
+/// type T. Another type is left in place.
+pub(super) unsafe fn take_native_result<T: 'static>(exec: &Execution) -> Option<T> {
     let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
-    team.state.lock().unwrap().threads.get_mut(&exec.thread_id)?.native_result.take()
+    let mut state = team.state.lock().unwrap();
+    let slot = &mut state.threads.get_mut(&exec.thread_id)?.native_result;
+    if !slot.as_ref()?.is::<T>() {
+        return None;
+    }
+    slot.take()?.downcast::<T>().ok().map(|b| *b)
 }

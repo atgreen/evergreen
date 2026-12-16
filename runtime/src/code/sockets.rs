@@ -48,6 +48,8 @@ use std::time::Duration;
 const UNRESOLVED: isize = -65536;
 /// A receive or connect timeout expired.
 const TIMED_OUT: isize = -65537;
+/// A wait deferred to the thread's next park. Yield, then ask again.
+const DEFERRED: isize = -65538;
 /// A handle that is closed, unknown or of the wrong kind.
 const CLOSED: usize = (-9isize as usize) << 1; // EBADF
 
@@ -358,20 +360,59 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
             };
-            let timeout = i32::try_from(timeout.max(-1)).unwrap_or(i32::MAX);
-            let mut fd = PollFd {
-                fd: socket.fd(),
-                events: POLLIN,
-                revents: 0,
-            };
-            loop {
-                match unsafe { poll(&mut fd, 1, timeout) } {
-                    n if n >= 0 => break truth(exec, n > 0),
-                    _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {
-                        continue;
-                    }
-                    _ => break os_failure(),
+            // -2 asks before a blocking read or accept. A lone thread
+            // simply proceeds to the operation. Otherwise wait as long as
+            // the operation itself would: the receive timeout, if any.
+            let pre = timeout == -2;
+            if pre && unsafe { super::team::parallel(exec) }.is_none() {
+                return truth(exec, true);
+            }
+            let timeout = if pre {
+                match &*socket {
+                    Socket::Connection(c) => c
+                        .read_timeout()
+                        .ok()
+                        .flatten()
+                        .map_or(-1, |d| isize::try_from(d.as_millis()).unwrap_or(isize::MAX)),
+                    _ => -1,
                 }
+            } else {
+                timeout
+            };
+            let timeout = i32::try_from(timeout.max(-1)).unwrap_or(i32::MAX);
+            let fd = socket.fd();
+            drop(socket);
+            // Poll returns the ready count or a failure code.
+            let wait = move || {
+                let mut fd = PollFd {
+                    fd,
+                    events: POLLIN,
+                    revents: 0,
+                };
+                loop {
+                    match unsafe { poll(&mut fd, 1, timeout) } {
+                        n if n >= 0 => break Ok(n > 0),
+                        _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {
+                            continue;
+                        }
+                        _ => break Err(os_failure()),
+                    }
+                }
+            };
+            // A wait that can block runs at the thread's next park while
+            // other threads run, so collections need not wait for it.
+            // Answer DEFERRED; the caller yields and asks again.
+            let result = match unsafe { super::team::take_native_result::<Result<bool, usize>>(exec) } {
+                Some(result) => result,
+                None if timeout == 0 => wait(),
+                None => match unsafe { super::team::defer_native(exec, Box::new(wait)) } {
+                    None => return (DEFERRED as usize) << 1,
+                    Some(wait) => wait(),
+                },
+            };
+            match result {
+                Ok(ready) => truth(exec, ready),
+                Err(code) => code,
             }
         }
         (Some(op @ (8 | 9)), &[handle, octets]) => {

@@ -127,3 +127,18 @@
                                        (list (egcl-ffi:foreign-call labs :long '(:long) '(-42))
                                              (< (- (get-internal-real-time) t0) (* 0.9 internal-time-units-per-second)))))))
                        (list (egcl-thread:join-thread worker) (egcl-thread:join-thread sleeper))))
+
+;; A thread waiting on a socket does not hold up collections needed by others.
+(check "socket-wait" (let* ((listener (egcl::%socket-listen "127.0.0.1" 0))
+                            (client (egcl::%socket-connect "127.0.0.1" (egcl::%socket-local-port listener) 5000))
+                            (server (egcl::%socket-accept listener))
+                            (t0 (get-internal-real-time))
+                            (reader (egcl-thread:make-thread (lambda () (read-byte server nil :eof))))
+                            (worker (egcl-thread:make-thread
+                                     (lambda ()
+                                       (let ((l nil)) (dotimes (i 400000) (push (list i) l)) (egcl-ext:gc :full t))
+                                       (< (- (get-internal-real-time) t0) (* 2 internal-time-units-per-second))))))
+                       (prog1 (list (egcl-thread:join-thread worker)
+                                    (progn (write-byte 7 client) (finish-output client)
+                                           (egcl-thread:join-thread reader)))
+                         (close client) (close server) (egcl::%socket-close listener))))
