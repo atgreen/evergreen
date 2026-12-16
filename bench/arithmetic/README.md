@@ -3651,3 +3651,35 @@ contribute to this comparison. SBCL's search occupied just 585 bytes.
 This workload exercises a low-numbered live root. The standard CLOS
 control's two generated methods retained the same sizes and clearing
 stores. The GETHASH loop still needs dense initialization.
+
+### Compact argument counts in ranged entries (eg2-sbuui)
+
+On x86-64 a ranged entry with no required arguments used to test
+whether unsigned RCX was below zero. Drop that comparison and its JB.
+Use the short sign-extended CMP encoding for 0 through 127, including
+the T2 exact-count fast path. The upper bound and raw count spill
+remain mandatory. The verifier accepts both the older explicit lower
+bound and a leading unsigned upper bound (minimum zero).
+
+In automatic T2, BENCH-ADD fell from 3754 to 3729 bytes and BENCH-DELTA
+from 4345 to 4323, each losing two instructions. The driver stayed
+at 373 bytes. The main build is f3cb8d778, prior to the tests-only
+#1320. Build both profiled loop-worker bundles. On Linux x86-64 CPU 4,
+use dispatch.py prepare with 24 warm batches, checking (2 2 2).
+Time one checked batch per fresh process, 24M trips for EGCL and 60M
+for SBCL 2.6.10 (speed 3, safety 1, debug 0). In each of 13 rounds use
+one Python Random(271) stream to sample the order of alternate and
+siblings, then main, compact and sbcl within each workload.
+
+[Samples](ranged-guards.csv) report process CPU time. Medians below
+are ns/trip. Ratios are medians of paired compact/main times, with
+95% percentile intervals from 10000 bootstrap resamples (seed 12345).
+
+| Receiver pair | Main | Compact | SBCL | Ratio |
+|---|---:|---:|---:|---:|
+| Parent and child | 13.094 | 13.049 | 5.955 | 0.9964 [0.9950, 0.9978] |
+| Siblings | 13.456 | 13.373 | 6.376 | 0.9943 [0.9922, 1.0002] |
+
+The inherited-method difference is small. The sibling interval includes
+parity. Layout changed with code size, and neither result explains the
+remaining dispatch gap.

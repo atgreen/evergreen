@@ -556,9 +556,13 @@
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
   (flet ((compare-count (count condition label)
-           (octets c #x48 #x81 #xf9) (little c count 4)
+           ;; CMP r64, imm8 sign-extends its operand.
+           (if (<= 0 count 127)
+               (octets c #x48 #x83 #xf9 count)
+               (progn (octets c #x48 #x81 #xf9) (little c count 4)))
            (octets c #x0f condition) (reference c 0 label)))
-    (compare-count minimum #x82 failure)
+    ;; RCX is unsigned. The upper bound still rejects oversized counts.
+    (unless (zerop minimum) (compare-count minimum #x82 failure))
     (compare-count (if rest-p (1- +count-limit+) maximum) #x87 failure)
     (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
     (spill-environment c environment store)
