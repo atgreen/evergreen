@@ -3613,3 +3613,41 @@ call   *0x5(%rax)
 
 The absolute load follows the cell on every call, so function replacement
 and promotion remain visible. No executable bytes change on redefinition.
+
+### First present vector element (eg2-d4iu)
+
+`dispatch.py --first-present` searches a 16-element simple vector. A
+NOTINLINE call checks slot zero, followed by 15 explicit SVREFs joined
+by OR. Only the last value is non-NIL. The vector must survive the
+call. Every batch checks the sum and the EGCL tiers of the driver,
+search and first reader. SBCL 2.6.10-1.fc44 used speed 3, safety 1,
+debug 0 and the same untyped Lisp. Its disassembly retained both calls.
+
+Use matched Linux x86-64 profile bundles with the loop-worker fixture.
+Repeat each command three times, starting new processes each time.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/dispatch.py BEFORE AFTER --first-present --iterations 52000000 --pairs 7
+taskset -c 4 python3 bench/arithmetic/dispatch.py sbcl AFTER --first-present --iterations 65000000 --sbcl-iterations 65000000 --pairs 7
+```
+
+[All 21 pairs per comparison](first-present.csv) report process CPU
+time. Each row below gives median nanoseconds per search and the
+median candidate/control ratio. The descriptive 95% intervals resample
+pairs 10,000 times with seed 771. Seven samples share each process pair,
+so the intervals do not measure between-machine or placement uncertainty.
+
+| Control | Control ns | Candidate ns | Ratio | Interval |
+| --- | ---: | ---: | ---: | ---: |
+| EGCL 5403f7c4b | 6.400 | 4.928 | 0.770 | 0.769–0.771 |
+| SBCL | 5.450 | 4.922 | 0.903 | 0.901–0.926 |
+
+The three separate median ratios against SBCL were 0.907, 0.936
+and 0.899. The 63-home search shrank from 1,345 to 1,137 bytes,
+and the first reader from 214 to 173. The driver stayed at 499.
+Both the large-frame change and the packet epilogue eligibility change
+contribute to this comparison. SBCL's search occupied just 585 bytes.
+
+This workload exercises a low-numbered live root. The standard CLOS
+control's two generated methods retained the same sizes and clearing
+stores. The GETHASH loop still needs dense initialization.

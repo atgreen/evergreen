@@ -181,10 +181,11 @@ count and rejects the object on length. This is an extension of the
 internal object transport, independent of FASL container records.
 
 Require at least one return, fixed arity, no polls and no set bits
-above the tagged extent. For frames larger than 32 tagged words,
-accept only zero masks. Such frames can represent an empty root set
-without widening the transport. Never truncate a live set to fit.
-Older loaders reject these larger sparse frames. Verify the PC list
+above the tagged extent. Terminal failure calls require zero masks.
+A frame of any size may select slots 0 through 31. If even one call
+needs a higher slot, initialize and scan the entire frame at every
+site. Never truncate a live set to fit. Older loaders reject nonzero
+masks on frames larger than 32 tagged words. Verify the PC list
 against the decoded calls as usual. The trusted producer proves the
 contents of each mask by SSA liveness and assignment replay. During a
 walk, binary search the suspended caller's return PC and use the mask

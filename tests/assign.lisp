@@ -755,6 +755,12 @@
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))
                 964 1))
+;; Bit 31 is the last encodable suspended root, even in a large frame.
+(save-assigned "ROOT-LARGE-LOW"
+               (build-assigned-machine
+                (test-core 2 102 '((1 :copy 31 1) (2 :call 101 0 0) (3 :return 31 101)
+                                   (4 :label done) (5 :return-saved)))
+                965 1))
 (save-assigned "ROOT-LARGE-CALL"
                (build-assigned-machine
                 (test-core 2 102 '((1 :copy 100 1) (2 :call 101 0 0) (3 :return 100 101)))

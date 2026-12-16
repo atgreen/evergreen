@@ -1012,17 +1012,18 @@
          (arity (core-function-arity (cfg-core cfg)))
          (live (machine-function-liveness machine))
          (roots (make-hash-table)))
-    ;; Large leaves have only terminal failure calls, whose callees
-    ;; own every argument. No live home needs a bit above 31.
+    ;; Only homes live across a call need bits in its suspended map.
     (when (and *sparse-return-roots* (< arity total)
-               (or (<= total 32) (not (find :call ops :key #'second)))
                (every (lambda (name) (< (ssa-name-variable name) arity))
                       (tagged-operands (cfg-initial cfg)))
                (every (lambda (form)
                         (member (second form)
                                 '(:constant :copy :nil :symbol :branch-nil :svref
                                   :add :sub :logand :branch-real-ge
-                                  :exit-ge :exit-lt :branch-eq :label :jump :call :return)))
+                                  ;; DEFUN can leave a packet epilogue after
+                                  ;; explicit returns. RESTORE has no GC point.
+                                  :exit-ge :exit-lt :branch-eq :label :jump :call
+                                  :return :return-saved)))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
@@ -1037,6 +1038,9 @@
                       when (< (live-segment-start segment) point (live-segment-end segment))
                         do (let ((home (ssa-name-variable name)))
                              (assert (not (eql home (and forwards (gethash id forwards)))))
+                             ;; A single unrepresentable root requires dense
+                             ;; initialization and scanning for this body.
+                             (when (>= home 32) (return-from x64-return-roots nil))
                              (setf mask (logior mask (ash 1 home)))))
                 (setf (gethash id roots) mask))))))
       ;; Core may retain unreachable calls that have no SSA block.
