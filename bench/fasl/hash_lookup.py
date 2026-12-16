@@ -38,12 +38,13 @@ def measure(binary, order, adaptive=False, require_t2=()):
                     (dotimes (i n sum)
                       (incf sum (gethash (+ base (logand i 4095)) table -1)))))""", "RUN-LOOKUPS")
                 if adaptive:
-                    for _ in range(30):
+                    for _ in range(43):
                         lookup(p, 0)
                     if not sbcl:
                         names = {line.split(maxsplit=2)[2] for line in
                                  (Path(home) / "jit.map").read_text().splitlines()}
-                        if not ({"T2:EGCL-HASH::%FIND-ENTRY", "T2:EGCL-HASH::%GETHASH-UNLOCKED"}
+                        if not ({"T2:EGCL-HASH::%FIND-ENTRY", "T2:EGCL-HASH::%GETHASH-UNLOCKED",
+                                 "T2:EGCL-HASH::%GETHASH-SIMPLE"}
                                 & names and "T2:COMMON-LISP-USER::RUN-LOOKUPS" in names):
                             raise RuntimeError("missing T2 caller or hash probe after warmup")
                         missing = {f"T2:{name}" for name in require_t2} - names
@@ -67,18 +68,28 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs=2)
     parser.add_argument("--adaptive", action="store_true", help="warm profiled EGCL or sbcl at speed 3")
     parser.add_argument("--pairs", type=int, default=21)
+    parser.add_argument("--dispatch-triples", action="store_true",
+                        help="compare old and specialized probes with optimized SBCL")
     parser.add_argument("--require-t2", action="append", default=[], metavar="NAME",
                         help="require an additional EGCL function in the T2 map after warmup")
     args = parser.parse_args()
     if args.require_t2 and not args.adaptive:
         parser.error("--require-t2 needs --adaptive")
+    cases = [("before", args.binary[0], []), ("after", args.binary[1], [])]
+    if args.dispatch_triples:
+        if not args.adaptive or Path("sbcl") in args.binary:
+            parser.error("--dispatch-triples needs --adaptive and two EGCL binaries")
+        cases = [("before", args.binary[0], ["EGCL-HASH::%GETHASH", "EGCL-HASH::%HASH",
+                                           "EGCL-HASH::%GETHASH-UNLOCKED"]),
+                 ("after", args.binary[1], ["EGCL-HASH::%GETHASH", "EGCL-HASH::%GETHASH-SIMPLE"]),
+                 ("sbcl", Path("sbcl"), [])]
     rng = random.Random(690)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["pair", "order", "binary", "first", "hit_ms", "miss_ms"])
     for pair in range(args.pairs):
         order = [0, 4096] if pair % 2 == 0 else [4096, 0]
-        for index, side in enumerate(rng.sample([0, 1], 2)):
-            times = measure(args.binary[side], order, args.adaptive, args.require_t2)
-            writer.writerow([pair, index, ("before", "after")[side],
+        for index, (label, binary, required) in enumerate(rng.sample(cases, len(cases))):
+            times = measure(binary, order, args.adaptive, args.require_t2 + required)
+            writer.writerow([pair, index, label,
                              "miss" if order[0] else "hit", times[0], times[4096]])
             sys.stdout.flush()

@@ -98,7 +98,9 @@
                                    (let ((k k))
                                      (egcl-thread:make-thread
                                       (lambda ()
-                                        (dotimes (i 3000) (setf (gethash (list k i) h) i))
+                                        (dotimes (i 3000)
+                                          (setf (gethash (list k i) h) i)
+                                          (assert (eql i (gethash (list k i) h))))
                                         (dotimes (i 1000) (remhash (list k (* 3 i)) h))))))))
                         (mapc #'egcl-thread:join-thread ts)
                         (list (hash-table-count h) (gethash (list 2 1) h) (gethash (list 2 3) h))))

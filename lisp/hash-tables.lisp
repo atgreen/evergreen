@@ -5,11 +5,13 @@
 ;;; 256 records of four traced slots (hash, key, value, next). Bucket
 ;;; pages contain 1024 heads. Both pages and directories are simple
 ;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
-(defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
+(defstruct (%table (:constructor %new-table (test capacity buckets entries lookup)) (:copier nil))
   test capacity buckets entries (count 0) free shared symbol-miss weakness synchronized
   ;; Odd while a locked writer changes a synchronized table. Readers
   ;; retry when it is odd or has changed across their probe.
-  (version 0))
+  (version 0)
+  ;; Test, weakness and synchronization are fixed at creation.
+  lookup)
 
 ;;; A :SYNCHRONIZED table serializes every operation while other threads
 ;;; run, as in SBCL. The runtime keys the recursive lock by the table's
@@ -96,7 +98,8 @@
   ;; Both sides may keep writing, including during nested COMPILE-FILE.
   ;; A stale shared flag costs one copy when the last owner writes.
   (let ((copy (%new-table (%table-test table) (%table-capacity table)
-                          (%table-buckets table) (%table-entries table))))
+                          (%table-buckets table) (%table-entries table)
+                          (%table-lookup table))))
     (setf (%table-count copy) (%table-count table)
           (%table-free copy) (%table-free table)
           (%table-shared table) t (%table-shared copy) t)
@@ -135,7 +138,13 @@
   (let ((capacity 8))
     (loop while (typep (- size capacity) '(integer 1 2147483648))
           do (setf capacity (+ capacity capacity)))
-    (let ((table (%new-table test capacity (%directory capacity) (%entry-directory capacity))))
+    ;; A synchronized table can acquire other readers after construction.
+    ;; Keep its dynamic thread check even when the creator runs alone.
+    (let* ((lookup (cond (synchronized #'%gethash-synchronized)
+                         ((or weakness (eq test 'equal) (eq test 'equalp)) #'%gethash-unlocked)
+                         (t #'%gethash-simple)))
+           (table (%new-table test capacity (%directory capacity) (%entry-directory capacity)
+                              lookup)))
       (when weakness (setf (%table-weakness table) weakness))
       (when synchronized (setf (%table-synchronized table) t))
       table)))
@@ -281,9 +290,19 @@
     (values nil nil previous)))
 
 (defun %gethash (key table &optional default)
-  (if (%table-synchronized table)
-      (%gethash-synchronized key table default)
-      (%gethash-unlocked key table default)))
+  (funcall (%table-lookup table) key table default))
+
+(defmacro %probe-strong (name key table hash default)
+  `(progn
+     (%do-bucket (entry page at candidate ,table ,hash)
+       (when (%strong-match ,key candidate ,hash page at ,table)
+         (return-from ,name (values (svref page (+ at 2)) t))))
+     (values ,default nil)))
+
+(defun %gethash-simple (key table default)
+  ;; Strong, unsynchronized EQ and EQL share the primitive hash.
+  (let ((hash (%key-hash key)))
+    (%probe-strong %gethash-simple key table hash default)))
 
 (defun %gethash-synchronized (key table default)
   ;; The seqlock relies on x86-64 load and store ordering. Elsewhere
@@ -362,10 +381,7 @@
       (multiple-value-bind (page entry previous value) (%find-entry table key hash)
         (declare (ignore entry previous))
         (return-from %gethash-unlocked (if page (values value t) (values default nil)))))
-    (%do-bucket (entry page at candidate table hash)
-      (when (%strong-match key candidate hash page at table)
-        (return-from %gethash-unlocked (values (svref page (+ at 2)) t))))
-    (values default nil)))
+    (%probe-strong %gethash-unlocked key table hash default)))
 
 (defun %grow (table)
   ;; All slots are occupied. Keep full pages and copy just the directory.

@@ -399,3 +399,50 @@ JIT disassembly of DYNAMIC-ROW showed two layout comparisons at offsets
 0x96 and 0xf7 before, one at 0x5a after. The field loads remain at
 displacements 3 and 11. The full function grew from 632 to 695 bytes
 including its cold exit.
+
+### Choose the GETHASH lookup function at construction
+
+Each table gains one traced function slot at the end of its layout. Its
+test, weakness and synchronization policy do not change. Synchronized
+tables still check at lookup time whether other threads are running.
+Strong private EQ and EQL tables can use the primitive key hash directly.
+Compiler overlays retain the parent's lookup function. Rebuild the image
+with its compiler and use the matching FASL cache.
+
+On a Core Ultra 7 255H, Linux x86-64, use the same profiled loop-worker
+preload on both builds as above. Run from the repository root.
+
+```sh
+taskset -c 4 python3 bench/fasl/hash_lookup.py --adaptive --pairs 13 \
+  --dispatch-triples BEFORE AFTER
+```
+
+The recorded run in hash-dispatch.csv randomized all three fresh
+processes together in each round (seed 690). Each used 43 untimed hit
+batches followed by five alternating hit/miss batches of 1,048,576
+lookups over 4,096 EQL fixnum keys. The starting side alternated by
+round. Require RUN-LOOKUPS and %GETHASH in the T2 map, plus %HASH and
+%GETHASH-UNLOCKED before, %GETHASH-SIMPLE after. SBCL 2.6.10 used speed
+3 and safety 1. Times are medians of process medians in milliseconds.
+
+| Probe | Before | After | SBCL | Paired after/before (95% interval) |
+|---|---:|---:|---:|---:|
+| Hit | 17.281 | 14.649 | 5.564 | 0.848 (0.840–0.863) |
+| Miss | 19.611 | 18.235 | 6.092 | 0.932 (0.930–0.935) |
+
+Intervals use 10,000 bootstrap resamples of the 13 paired ratios with
+seed 12345. An earlier trial checking the table policy on each call
+took 19.286/21.865 ms against 17.355/19.652 ms for its control.
+
+The promoted wrapper grew from 334 to 521 bytes. Its guarded slot load
+at 0xd6 leads to an indirect tail jump at 0x17b after spilling the
+operands around a poll. The new 2,179-byte simple probe replaces the
+2,441-byte unlocked probe on this path. Static call sites in those
+two probes number 17 and 20 respectively, including cold paths.
+
+In a separate check, nine randomized pairs of standalone bundles loaded
+Pure-TLS from /tmp on CPU 4. ASDF reported 219 source-file loads and
+zero compilations per process using separate warm caches. Median
+LOAD-SYSTEM times were 3.201 and 3.239 s. The paired ratio was 1.006
+(0.975–1.037). Profiled bundles gave 1.016 (0.943–1.038). Neither
+comparison establishes a change in load time.
