@@ -14,7 +14,7 @@
 (defun target-find-package (w designator)
   (if (packagep designator)
       (and (or (public-package-name w designator) (deleted-target-package-p w designator)) designator)
-      (values (gethash (string designator) (world-packages w)))))
+      (values (registered-package w (string designator)))))
 
 (defun required-target-package (w name)
   (let ((pkg (target-find-package w name)))

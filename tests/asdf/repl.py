@@ -1018,6 +1018,22 @@ with tempfile.TemporaryDirectory() as directory:
         (symbol-name (read-from-string ";hi;"))))
 """) == [r'((33 34 35 39 40 41 44 96) #\Z 42 ";HI;")']
 
+    # Reinstalling standard syntax must keep a single backquote scope.
+    assert run(r"""
+(let ((*readtable* (copy-readtable nil)))
+  (dolist (c '(#\( #\` #\, #\'))
+    (set-macro-character c (get-macro-character c nil)))
+  (eval (read-from-string "(let ((x 3)) `(a ,x))")))
+""") == ["(A 3)"]
+
+    assert run(r"""
+(let ((*readtable* (copy-readtable nil)))
+  (make-dispatch-macro-character #\# t)
+  (set-dispatch-macro-character #\# #\' (get-dispatch-macro-character #\# #\' nil))
+  (set-dispatch-macro-character #\# #\? (lambda (s c n) (declare (ignore s c)) n))
+  (list (read-from-string "#'car") (read-from-string "#17?")))
+""") == ["((FUNCTION CAR) 17)"]
+
     # Reader macros run at compile time. A later process can load the
     # resulting code without the source or the temporary readtable.
     custom = work / "answer.lisp"

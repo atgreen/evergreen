@@ -1656,7 +1656,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (t (lexical-value place)))))
                ((and (symbolp x) (globally-special-p s x)) (special-read (symbol-index s x)))
                ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x)
-                    (and helper-slot (typep x '(vector (unsigned-byte 8))))
+                    (and helper-slot (or (typep x '(vector (unsigned-byte 8))) (packagep x)))
                     (simple-bit-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (let ((value (gethash x (session-constants s))))

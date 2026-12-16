@@ -68,7 +68,8 @@
         (element '*))
     (when (and (eq name 'simple-array) (consp options) (consp (cdr options))
                (null (cddr options)) (consp (second options)) (null (cdr (second options)))
-               (member (first options) '(t fixnum)))
+               (not (eq (first options) '*))
+               (eq (upgraded-array-element-type (first options)) t))
       (setf name 'simple-vector options (second options)))
     (if (eq name 'vector)
         (if options
