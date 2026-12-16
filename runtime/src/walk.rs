@@ -13,6 +13,17 @@ pub(crate) struct CodeRange<'a> {
     pub metadata: &'a Metadata,
 }
 
+/// A Lisp segment suspended below a nested entry: the frame and PC of the
+/// poll that re-entered Lisp, and the host frame its segment ends at.
+/// Boundaries live on the native stack, linked innermost first.
+#[repr(C)]
+pub(crate) struct Boundary {
+    pub prev: *const Boundary,
+    pub fp: usize,
+    pub pc: usize,
+    pub host_fp: usize,
+}
+
 pub(crate) struct Homes {
     locations: Vec<*mut usize>,
     pub callers: usize,
@@ -47,12 +58,15 @@ pub(crate) fn sorted_lookup<'a>(ranges: &[CodeRange<'a>], pc: usize) -> Option<C
 pub(crate) unsafe fn suspend<'a>(
     mut fp: usize,
     mut pc: usize,
-    host_fp: usize,
+    mut host_fp: usize,
+    mut outer: *const Boundary,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
     mut frame: impl FnMut(usize),
 ) -> Result<Homes, ()> {
     let mut callers = 0;
+    // Recovery counts frames of the innermost segment only.
+    let mut innermost = true;
     let mut locations = Vec::new();
     let mut parent_size = None;
     loop {
@@ -128,9 +142,19 @@ pub(crate) unsafe fn suspend<'a>(
             if host_fp - fp != 16 + below_fp + incoming {
                 return Err(());
             }
-            break;
+            // Below a nested entry, continue with the suspended segment.
+            // Its active frame stopped at a poll, so use the poll maps.
+            let Some(boundary) = (unsafe { outer.as_ref() }) else {
+                break;
+            };
+            (fp, pc, host_fp, outer) = (boundary.fp, boundary.pc, boundary.host_fp, boundary.prev);
+            parent_size = None;
+            innermost = false;
+            continue;
         }
-        callers += 1;
+        if innermost {
+            callers += 1;
+        }
         parent_size = Some(
             next.checked_sub(fp)
                 .and_then(|n| n.checked_sub(16 + incoming))

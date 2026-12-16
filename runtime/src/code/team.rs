@@ -566,7 +566,7 @@ unsafe extern "C" fn schedule_busy(
                     .or_else(|| ctx.helpers.as_deref().and_then(|a| a.lookup(pc)))
                     .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
             };
-            crate::walk::suspend(fp, pc, exec.host_fp, registry, lookup, |pc| {
+            crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, |pc| {
                 if let Some(trace) = frames.as_mut() {
                     trace.push(pc);
                 }
@@ -700,6 +700,9 @@ unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> u
 }
 
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
+    if matches!(args, [60, _]) {
+        return unsafe { super::threads::handshake(exec, args) };
+    }
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         // An execution without a team, such as a synchronous worker,
         // has no other threads. Locking code asks; answer it.
@@ -919,6 +922,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 poll_requested: true,
                 poll: Some(super::poll),
                 checkpoint: Some(checkpoint),
+                // A new stack has no suspended segments.
+                boundary: std::ptr::null(),
                 ..*exec
             });
             if fiber {

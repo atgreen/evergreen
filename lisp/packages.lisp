@@ -43,6 +43,17 @@
 (defun %thread-name (thread) (%thread-op 3 (%registered-key thread)))
 (defun %thread-alive-p (thread) (eq (%thread-op 2 (%registered-key thread)) 0))
 (defun %thread-yield () (%thread-op 6))
+
+;;; Run FUNCTION in THREAD at its next safepoint, nested below whatever it
+;;; was doing, which then resumes. A THROW or RETURN-FROM cannot leave the
+;;; interrupt: it stops at the interrupted code. For now only the current
+;;; thread, while no other thread runs (eg2-ynwn.19).
+(defun %interrupt-thread (thread function)
+  (unless (eq thread (%current-thread))
+    (error "INTERRUPT-THREAD of another thread is not supported yet"))
+  (loop until (null (%thread-op 30 (lambda () (funcall function))))
+        do (%thread-yield))
+  thread)
 ;;; Read the team's event count before testing a wait condition, then
 ;;; park only if no release, notification or exit happened since.
 (defun %thread-events () (%thread-op 26))

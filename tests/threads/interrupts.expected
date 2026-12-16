@@ -1,0 +1,8 @@
+basic ((42 (1 2) "zzz") 1)
+gc (42 (1 2) "zzz")
+throw ((42 (1 2) "zzz") :RESUMED)
+cleanup 1
+special (:INNER :OUTER)
+error :RESUMED
+handled-inside :RESUMED
+other-thread :REFUSED
