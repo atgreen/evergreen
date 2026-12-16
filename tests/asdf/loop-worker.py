@@ -424,6 +424,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                          if op[0] == "mov" and op[-1].startswith("0x3(%r"))
             assert sum(op[0] == "cmpl" and ",-0x5(%r" in op[-1]
                        for op in ops[:field]) == 1, ops[:field]
+            # Both increments must branch to the same miss before either
+            # store. No helper calls or barriers between the two writes.
+            assert any([op[0] for op in ops[i:i + 6]] ==
+                       ["add", "jo", "add", "jo", "mov", "mov"]
+                       and ops[i + 1][1] == ops[i + 3][1]
+                       and all("),%" not in op[-1] and "(%" in op[-1]
+                               for op in ops[i + 4:i + 6])
+                       for i in range(field, len(ops) - 5)), ops[field:]
         # One required argument plus one forwarded argument bypass
         # save_rest. A larger tail still needs the helper.
         for forwarder in ("FORWARD-FIRST", "FORWARD-ALL"):
@@ -1150,6 +1158,16 @@ def check_primary_cache(call, work):
     assert call("(multiple-value-list (cache-add *obj* 41))") == "(42 :OLD)"
     assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == f"((CACHE-BASE {count + 1}))"
     assert call("(egcl-ext:generic-receiver-profile-count 'cache-add)") == str(count + 1)
+    # Force overflow in each addition separately. A partially committed
+    # hit would count the other slot twice when normal dispatch retries.
+    for total, first in ((2**62 - 1, 40), (40, 2**62 - 1)):
+        assert call("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'cache-add)) 3) "
+                    "when (and (simple-vector-p v) (= (length v) 16)) "
+                    f"return (progn (setf (svref v 1) {total} (svref v 7) {first}) :ready))") == ":READY"
+        for step in (1, 2):
+            assert call("(multiple-value-list (cache-add *obj* 41))") == "(42 :OLD)"
+            assert call("(egcl-ext:generic-receiver-profile-count 'cache-add)") == str(total + step)
+            assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == f"((CACHE-BASE {first + step}))"
     call("(defmethod cache-add ((x cache-base) y) (values (+ 2 y) :new))")
     assert call("(multiple-value-list (funcall *add* *obj* 41))") == "(43 :NEW)"
     assert cached("cache-add") == ":COLD"
