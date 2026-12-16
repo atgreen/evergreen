@@ -146,6 +146,28 @@
                                  #'literal-graph)))
     (funcall fn)))
 
+;;; CL:COMPILE. Every function is already native code, so compiling an
+;;; existing definition only returns its name. A lambda expression is
+;;; compiled in the null lexical environment; with a name, the result
+;;; becomes its macro function if it names a macro, else its definition.
+;;; Returns the function or name, WARNINGS-P and FAILURE-P.
+(defun compile-function (name &optional (definition nil definitionp))
+  (unless (or (null name) (symbolp name)
+              (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (symbolp (cadr name)) (null (cddr name))))
+    (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
+  (let ((macro (and name (symbolp name) (read-macro-function name))))
+    (cond (definitionp
+           (let ((fn (if (functionp definition)
+                         definition
+                         (evaluate-source (list 'function definition)))))
+             (cond ((null name) (values fn nil nil))
+                   (macro (write-macro-function fn name) (values name nil nil))
+                   (t (write-fdefinition fn name) (values name nil nil)))))
+          ((null name)
+           (error 'type-error :datum name :expected-type '(and function-name (not null))))
+          ((or macro (target-fboundp (resident-session) name)) (values name nil nil))
+          (t (error 'undefined-function :name name)))))
+
 (defun evaluate-source (form)
   ;; EVAL can be called inside an ASD load. Use the global lexical
   ;; environment and restore the outer source reader on return.
