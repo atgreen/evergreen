@@ -411,6 +411,9 @@
                                   (cons head tail)))))))
           (walk form)))))
 
+(defun live-literal-session-p (s)
+  (and (world-resident (session-world s)) (session-function-publisher s)))
+
 (defun expand-for-core (form env &key (compiler-macros t))
   (let ((s (environment-session env)) (origins nil))
     (checked-environment s env)
@@ -420,8 +423,11 @@
           (when (and compiler-macros (consp form))
             (setf form (lower-local-call s form env)))
           (return (values form (nreverse origins))))
-        (setf next (externalize-instances s next))
-        (validate-expansion (session-world s) next)
+        ;; Live EVAL can retain arbitrary Lisp objects by identity. Only
+        ;; cross compilation and file output require portable literals.
+        (unless (live-literal-session-p s)
+          (setf next (externalize-instances s next))
+          (validate-expansion (session-world s) next))
         (push name origins)
         (setf form next))
       finally (error "Expansion cycle through ~S" origins))))
