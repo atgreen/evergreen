@@ -683,10 +683,12 @@
           (setf (svref profile 15)
                 (%extend-class-history class offset (svref profile 15))))))))
 
-(defun %dispatch-one (name state a profile)
+;; Older callers omit CLASS. A supplied NIL is a known non-instance.
+;; Check method identity again before trusting any cached offset.
+(defun %dispatch-one (name state a profile &optional (class (%receiver-class a)))
   (let* ((methods (car state)) (history (svref profile 15))
-         (class (and history (eq methods (svref profile 0)) (%receiver-class a)))
-         (offset (and class (%lookup-class-entry class history))))
+         (offset (and history class (eq methods (svref profile 0))
+                      (%lookup-class-entry class history))))
     (when offset
       ;; The profile reports only its first four keys. Count every hit
       ;; once and update the two remaining visible per-class counters.
