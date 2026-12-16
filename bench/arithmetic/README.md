@@ -3785,3 +3785,31 @@ to 17.282 ns/trip (0.5246 [0.5232, 0.5257]) and T2 from 13.337 to
 11.114 (0.8318 [0.8287, 0.8335]). Both generic entry addresses stayed
 at zero modulo 64 throughout. This checks definition order but cannot
 separate internal branch alignment from instruction selection.
+
+### Reserving fixed scratch registers (eg2-0p6zk)
+
+The shared x86-64 cache probe in c5ce6ff1d assumed every register
+could be overwritten. Between loading the class and testing the first
+line, BENCH-ADD saved four registers and read three stack slots. T2
+now reserves RDX, RSI and RDI only through execution. The installed
+code moves the three inputs between registers without touching the
+frame in that interval. The ten fewer static instructions bring
+BENCH-ADD to 2396 bytes (514 instructions). BENCH-DELTA loses eight
+to reach 2967 bytes (658 instructions). BENCH-METHOD stays unchanged.
+
+Repeat the primary line experiment with c5ce6ff1d as main and the
+assigned version as probe, seeds 2795 and 2796 respectively for
+alternating and single workloads. [CPU samples](assigned-primary.csv)
+use the same trip counts, automatic T2 checks and bootstrap procedure.
+Median elapsed warmup for main, probe and SBCL was 384, 381 and 9 ms
+across alternating cases and 349, 345 and 7 ms for one class.
+
+| Receiver mix | Main ns/trip | Probe ns/trip | SBCL ns/trip | Probe/main |
+|---|---:|---:|---:|---:|
+| One class | 10.583 | 8.214 | 5.314 | 0.7765 [0.7749, 0.7775] |
+| Parent and child | 10.593 | 8.582 | 5.955 | 0.8099 [0.8082, 0.8148] |
+| Siblings | 11.129 | 8.925 | 6.363 | 0.8015 [0.8002, 0.8032] |
+
+These runs vary launch order and process addresses. As with the
+shared probe, changes in instruction alignment within each body
+could explain part of the gain. T1 uses the same code as in #1325.

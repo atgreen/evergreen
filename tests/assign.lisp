@@ -1106,6 +1106,18 @@
                             `((,base (:field 0 :double)))))
       (assert (not (eq :leaf (machine-op-opcode (live-site (reader variants) 1))))))))
 
+;; A probe can overwrite an argument register before reading the next
+;; operand. Force pressure on exactly those registers, with one spare.
+(let* ((core (test-core 3 4
+                        `((1 :structure 3 (:primary-line nil ((,egcl.abi::+first-instance-layout+ nil))) 0 1 2)
+                          (2 :return 3 0 1 2))))
+       (machine (build-assigned-machine core 921 1 :bank '(2 6 7 8)))
+       (plan (machine-function-assignment machine))
+       (inputs (allocated-inputs machine plan 1)))
+  (assert (eq :leaf (machine-op-opcode (live-site machine 1))))
+  (assert (member '(:reg 8) inputs :test #'equal))
+  (assert (not (intersection inputs '((:reg 2) (:reg 6) (:reg 7)) :test #'equal))))
+
 (load "../tests/closures.lisp")
 (closure-probes
  (lambda (id arity homes ops t1 &optional rest-p)

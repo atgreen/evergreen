@@ -166,6 +166,13 @@
                           :inputs (list (first inputs)) :outputs outputs :immediate shift
                           :clobbers (if known '(:rax :flags) '(:slow-arithmetic :flags)))))
       ((and *select-leaves* (or analysis guard-fixnums)
+            (eq target :x64) (eq op :structure)
+            (eq :primary-line (car (instruction-immediate inst))))
+       ;; The probe consumes its three operands in stages. Keep RDX,
+       ;; RSI and RDI free until the result is available in RAX.
+       (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
+                        :clobbers '(:rax :rcx :r11 :flags :fixed 2 6 7)))
+      ((and *select-leaves* (or analysis guard-fixnums)
             (or (leaf-operation-p op target)
                 (and (eq target :x64) (eq op :structure)
                      (destructuring-bind (kind index variants &optional reader-error) (instruction-immediate inst)

@@ -424,6 +424,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                          if op[0] == "mov" and op[-1].startswith("0x3(%r"))
             assert sum(op[0] == "cmpl" and ",-0x5(%r" in op[-1]
                        for op in ops[:field]) == 1, ops[:field]
+            # No round trip through canonical homes between the class
+            # load and the first line of the receiver profile.
+            line = next(i for i in range(field + 1, len(ops))
+                        if ops[i][0] == "mov" and ops[i][-1].startswith("0x61(%r"))
+            assert not any("(%rbp)" in op[-1] for op in ops[field:line]), ops[field:line]
             # Both increments must branch to the same miss before either
             # store. No helper calls or barriers between the two writes.
             assert any([op[0] for op in ops[i:i + 6]] ==
