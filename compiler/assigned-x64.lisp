@@ -618,6 +618,36 @@
              (or (cdr (assoc arg sources)) (list :slot (ssa-name-variable arg)))))
       (list index (source (first args)) (source (third args))))))
 
+(defun x64-joined-vector-high (blocks block owner)
+  ;; Walk a small predecessor tree only when domination did not suffice.
+  ;; A shared budget bounds work even in a chain of diamonds. Refuse
+  ;; backedges and transfers: a failing read is never a witness.
+  (let ((budget 16))
+    (labels ((incoming (b name)
+               (let ((position (and (eq (ssa-name-block name) b)
+                                    (position name (bb-parameters b)))))
+                 (when (and (bb-incoming b)
+                            (or position (not (eq (ssa-name-block name) b))))
+                   (loop for edge in (bb-incoming b)
+                         for from = (arc-from edge)
+                         for high = (and (plusp budget)
+                                         (< (bb-index from) (bb-index b))
+                                         (member (arc-kind edge) '(:jump :next :eq :nil :exit))
+                                         (witness from (if position
+                                                           (copy-source (nth position (arc-arguments edge)))
+                                                           name)))
+                         unless high do (return nil)
+                         minimize high))))
+             (witness (b name)
+               (decf budget)
+               (dolist (op (aref blocks (bb-index b)))
+                 (when (and (svref-leaf-p op)
+                            (eq name (copy-source (first (machine-op-inputs op)))))
+                   (return-from witness
+                     (max -1 (or (literal-step (second (machine-op-inputs op))) -1)))))
+               (incoming b name)))
+      (incoming block owner))))
+
 (defun x64-access-proofs (machine schedule)
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
@@ -648,6 +678,9 @@
                    (path (gethash owner known)))
               (loop while (and path (not (dominates-block-p (caar path) block)))
                     do (pop path))
+              (when (and (not path) (svref-leaf-p op) (cdr (bb-incoming block)))
+                (let ((high (x64-joined-vector-high blocks block owner)))
+                  (when high (push (cons block high) path))))
               (let* ((high (if path (cdar path) -1))
                      (bounded (and index (<= 0 index high)))
                      (direct (and bounded (typep (x64-vector-displacement index) '(signed-byte 32))))
