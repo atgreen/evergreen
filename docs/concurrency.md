@@ -39,12 +39,10 @@ rendezvous covering every live stack, including blocked joiners.
 ### Native thread lifecycle
 
 Each MAKE-THREAD starts a scoped OS worker with a private stack, value
-packets and dynamic bindings. The worker and its parent share lexical
-objects and global cells. Both can make progress before JOIN-THREAD.
-They take turns accessing the heap. A mapped poll after a 500 µs slice
-or an explicit THREAD-YIELD transfers ownership in round-robin order.
-A blocking host call can therefore delay every worker. This stage does
-not provide parallel Lisp execution, and workers skip live compilation.
+packets, dynamic bindings, inline staging buffer and allocation
+buffers. The worker and its parent share lexical objects and global
+cells. Threads run Lisp in parallel on one heap. See "Parallel
+execution" below for how they share it.
 
 An armed callback does not imply that a stack walk is due. Compiler
 loops keep the callback armed for allocation. At each mapped poll,
@@ -80,7 +78,8 @@ native stacks and discard the session.
 ### Mutex and condition state
 
 Lisp structures hold the name and recursion policy. A runtime entry
-keeps a table of held locks and a FIFO queue of condition waiters.
+keeps a table of held locks and a FIFO queue of condition waiters,
+guarded by the team mutex.
 The collector updates these Lisp identities when it moves an object.
 No native address, owner or waiter is stored in the Lisp structure.
 The table uses a linear scan of held locks, so the number of unlocked
@@ -90,8 +89,8 @@ The scheduler guard protects registration and release as one operation.
 CONDITION-WAIT drops the full recursive depth. A notification removes
 the waiter from the queue. A timeout removes it only if still present.
 The waiter restores its original lock depth before returning in either
-case. Contended operations currently retry at cooperative yields, so
-waiting can consume CPU. WITH-MUTEX uses UNWIND-PROTECT for cleanup.
+case. A waiter that cannot proceed parks; see "Waiting" below.
+WITH-MUTEX uses UNWIND-PROTECT for cleanup.
 
 ### Parked caller handoff
 
@@ -182,6 +181,134 @@ walker saves validated return PCs. PRINT-FIBER-BACKTRACE resolves them
 against current code ranges only on request. It reports physical frames
 and code offsets, without reconstructing inlined calls. Asking for the
 currently executing fiber signals FIBER-STILL-RUNNING.
+
+## Parallel execution
+
+Threads run Lisp at the same time. The design follows OpenJDK HotSpot
+where the problems match. MTGOAL.md lists the remaining work.
+
+### Thread states and safepoints
+
+Each thread and fiber record carries a state, as HotSpot's
+JavaThreadState: New, InLisp, Native, Parked or Exited. Only InLisp can
+hold references that are not published, so a collection waits for
+exactly the threads in that state.
+
+A collecting thread sets the team's stop flag and arms every other
+registered execution's poll, storing the callback before the flag that
+compiled code tests. It then waits until no other thread is InLisp.
+A thread reaching a poll with a stop pending parks: it publishes its
+stack homes, packets and local bindings as roots and waits. The
+collector traces those roots, relocates them, clears the flag and
+wakes everyone. EGCL_SAFEPOINT_TRACE prints the time to stop and the
+last thread waited for. With 8 allocating threads it was 57 µs at the
+median and 889 µs at p99 on a 16-thread x86-64 machine.
+
+Departure from HotSpot: there is no VM thread. The thread that needs
+the collection coordinates it.
+
+### Native calls and blocking
+
+A thread blocked inside a Rust helper would hold up every collection,
+because helper call sites have no stack maps. Following HotSpot's
+_thread_in_native, a blocking operation runs only after the thread has
+published its roots. While other threads run:
+
+- A foreign call (EGCL-FFI operations 9 and 12) decodes its arguments
+  into raw words, stores the call on the thread's record and returns
+  NIL. The Lisp wrapper yields; at that poll the thread parks, makes
+  the call in the Native state without holding any lock, then waits
+  out any collection. Operation 13 returns the result.
+- Reading a line of stdin and waiting for a socket to become readable
+  work the same way; repeating the operation after the yield returns
+  the result.
+
+A fiber stays mounted on its carrier during the call, as Loom pins a
+virtual thread in native code. Socket writes, connects and subprocess
+waits still block inside helpers.
+
+### Waiting
+
+JOIN-THREAD, GRAB-MUTEX, CONDITION-WAIT and fiber joins park instead
+of spinning. A waiter reads the team's event count before testing its
+condition and parks only if the count has not changed. Releases,
+notifications and exits bump it and wake parked threads, which retest.
+A per-thread Parker with targeted wakeups (HotSpot's Parker) is
+prototyped but not merged: while Lisp mutexes live in one runtime
+table, parking per lock lost to retrying.
+
+### Allocation
+
+Each thread conses inline from its own grant of nursery cells, as a
+HotSpot TLAB. A grant is at most 1/64 of the nursery, and an exiting
+thread returns the unused tail of its latest grant.
+
+While other threads run, a boxed double goes on the thread's private
+list without any lock. Reads of a double are raw, so it needs no index
+until the next collection, which adopts every thread's list into the
+young index with the world stopped. The store barriers treat a heap
+object outside every index as young, so a private object stored into
+an old one keeps its remembered edge. Other objects still allocate
+into the shared indexes under the heap lock.
+
+### Locks
+
+Rust helpers that touch the shared heap run under one heap lock while
+workers exist. Helpers that touch only per-thread state or atomic words
+skip it: control operations other than PROGV, reads and writes of image
+symbols' values, reads of heap symbols' values, thread operations that
+do not allocate, EQ hashing and EQL, compare-and-swap on a cons, and
+double boxing. The lock is never held at a poll, a park or a Lisp call.
+
+Identity hashes live in 16 address-sharded maps behind reader-writer
+locks. Whether a newly hashed object is young is decided at the next
+collection.
+
+### Hash tables and packages
+
+MAKE-HASH-TABLE accepts :SYNCHRONIZED, as in SBCL. While workers run,
+writers of a synchronized table hold its lock and bump a version before
+and after each change. Readers read optimistically, as a seqlock: they
+accept a probe only if the version was even and unchanged across it.
+The probe checks every index and bounds its chain walk, so a concurrent
+resize cannot fault it. Weak tables keep the lock. Package and registry
+tables are synchronized, and INTERN and every package graph change hold
+the registry lock.
+
+### CLOS dispatch caches
+
+A receiver profile publishes each validated cache line as one immutable
+vector of class, function, slot offset and method list. Compiled
+callers load one line and check its class and method list before using
+it, so a reader never pairs one class with another's slot offset.
+
+### Atomics
+
+EGCL-EXT:CAS runs a sequentially consistent hardware compare-and-swap
+on CAR, CDR, FIRST, REST and SVREF places and returns the value it saw.
+A successful swap applies the store barriers. ATOMIC-INCF and
+ATOMIC-DECF retry it and return the previous value, as in SBCL. Other
+places still serialize through one lock and are not atomic against
+plain stores. Compiled code calls the runtime; an inline LOCK CMPXCHG
+is planned.
+
+### Memory model
+
+The current guarantees, on x86-64:
+
+- Aligned word-sized reads and writes of tagged values are atomic and
+  never torn. Racing threads see some value that was stored.
+- Global values of specials are atomic words with release stores and
+  acquire loads. Dynamic bindings are private to their thread.
+- Releasing a mutex happens-before a later acquisition of it. Starting
+  a thread happens-before its first action, and a thread's last action
+  happens-before a successful join.
+- Compare-and-swap is sequentially consistent.
+
+The seqlock reads and the publication of new conses and cache lines
+rely on x86-64 ordering. Weakly ordered targets need barriers and
+instruction-cache synchronization before they can run threads in
+parallel.
 
 ## One stack for both languages
 
