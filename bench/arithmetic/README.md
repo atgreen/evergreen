@@ -2497,3 +2497,29 @@ A discarded alternative (eg2-r06f) used a class hint into a 16-bucket
 open-addressed table. At sixteen classes the common probe reduced
 instructions to 1432 but raised branch misses from 0.07 to 0.59 per
 iteration in a CPU 5 sample. It lost 11 of 12 fresh CPU 3 pairs.
+
+### Keeping registers across structure predicates (eg2-ogvm, eg2-ksaw)
+
+Against bda180a93 on Linux x86-64, repeat the eg2-uvtq protocol in 12
+fresh pairs per width, alternating launch order. Use --second-classes 2
+with --iterations 11000000 and --second-classes 16 with --iterations
+5700000. Both use --warm-batches 24. CPU 3 medians and paired candidate
+ratios (95% bootstrap intervals from 10,000 draws) were
+
+| Classes | Before ns | After ns | Paired ratio | Faster pairs |
+|---|---:|---:|---:|---:|
+| 2 | 26.96 | 25.31 | 0.934 [0.918, 0.940] | 12/12 |
+| 16 | 62.12 | 60.31 | 0.970 [0.910, 0.999] | 9/12 |
+
+The wider result is marginal. On CPU 5, perf stat around a warmed
+10M-iteration request gave 878 to 850 and 1510 to 1482 instructions
+respectively. In the two-class jitdump, objdump shows BENCH-DELTA
+shrinking from 4015 to 3919 bytes and BENCH-ADD from 3692 to 3596.
+Each has 13 fewer static RBP-relative memory references. Simply moving
+the class load ahead of the profile loads saved fewer instructions
+and did not improve measured cycles, so that change was discarded.
+
+Separate CPU 5 runs with --pairs 7 --iterations 11000000
+--sbcl-iterations 65000000 compared the candidate against SBCL 2.6.10
+(speed 3, safety 1, debug 0). Medians were 25.32 vs 7.11 ns for two
+classes and 60.35 vs 8.23 for sixteen.
