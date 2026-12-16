@@ -155,6 +155,12 @@
 ;;; the count finds the lock free for the next attempt, and one that sees
 ;;; it signals. Park between attempts only if no signal came since.
 (defun %grab-contended (mutex word me start timeout)
+  ;; Spin briefly first, as HotSpot's ObjectMonitor does. A park and the
+  ;; wakeup that follows cost more than a short critical section.
+  (dotimes (i 50)
+    (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
+      (setf (%mutex-depth mutex) 1)
+      (return-from %grab-contended t)))
   (%adjust-waiters word 1)
   (unwind-protect
        (loop

@@ -15,7 +15,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, Scope},
     time::Instant,
@@ -84,10 +84,8 @@ struct State {
     threads: BTreeMap<usize, Record>,
     stop: bool,
     // Releases, notifications and exits, for waiters that park.
-    events: u64,
     // Collections so far. A parked thread keeps its cons buffer unless
     // a collection reset the nursery meanwhile.
-    epoch: u64,
 }
 
 impl State {
@@ -107,13 +105,15 @@ impl State {
 
     /// Waiting for an event that has since happened, or due.
     fn ready(&self, r: &Record, now: u64) -> bool {
-        self.closing || r.wake_at <= now || r.seen.is_some_and(|seen| seen != self.events)
+        self.closing
+            || r.wake_at <= now
+            || r.seen.is_some_and(|seen| seen != EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1))
     }
 
     /// Record an event and make every waiter that parked on it runnable.
     /// Waiters re-check their condition, so a broad wakeup is safe.
     fn signal(&mut self) {
-        self.events = (self.events + 1) & ((1 << 60) - 1);
+        EVENTS.fetch_add(1, Ordering::AcqRel);
     }
 
     /// A runnable fiber bound to this carrier, round robin by ID.
@@ -156,6 +156,12 @@ impl State {
         }
     }
 }
+
+/// Releases, notifications and exits, for waiters that park, and
+/// collections so far. Atomic so hot reads need not take the team mutex.
+/// Process-wide: only one team runs threads at a time.
+static EVENTS: AtomicU64 = AtomicU64::new(0);
+static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Cons cells reserved at a time by each parallel thread.
 const CONS_GRANT: usize = 1024;
@@ -353,7 +359,7 @@ impl Team {
 
     pub(super) fn end_collection(&self) {
         let mut state = self.state.lock().unwrap();
-        state.epoch += 1;
+        EPOCH.fetch_add(1, Ordering::AcqRel);
         state.stop = false;
         self.stopping.store(false, Ordering::SeqCst);
         self.wake.notify_all();
@@ -375,7 +381,7 @@ impl Team {
     }
 
     fn epoch(&self) -> u64 {
-        self.state.lock().unwrap().epoch
+        EPOCH.load(Ordering::Acquire)
     }
 }
 
@@ -554,7 +560,12 @@ unsafe extern "C" fn schedule_busy(
             trace.clear();
         }
         unsafe {
-            crate::walk::suspend(fp, pc, exec.host_fp, registry, |pc| {
+            let lookup = |pc| {
+                crate::walk::sorted_lookup(&ctx.registry, pc)
+                    .or_else(|| ctx.helpers.as_deref().and_then(|a| a.lookup(pc)))
+                    .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
+            };
+            crate::walk::suspend(fp, pc, exec.host_fp, registry, lookup, |pc| {
                 if let Some(trace) = frames.as_mut() {
                     trace.push(pc);
                 }
@@ -706,6 +717,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     // their lock word, so it must not take the state mutex.
     if args == [54] {
         return mutex_token(exec);
+    }
+    // Waiters read the event count before every attempt.
+    if args == [52] {
+        return ((EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1)) as usize) << 1;
     }
     // Synchronized tables and the package lock ask this on every access.
     // Answer from the atomic worker count without the state mutex.
@@ -969,8 +984,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         &[50, seen] => {
             if !team.busy() {
                 thread::yield_now();
-            } else if (seen >> 1) as u64 == state.events {
-                let events = state.events;
+            } else if (seen >> 1) as u64 == EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1) {
+                let events = (seen >> 1) as u64;
                 let record = state.threads.get_mut(&exec.thread_id).unwrap();
                 record.seen = Some(events);
                 record.wake_at = micros() + 50_000;
@@ -980,7 +995,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             exec.nil
         }
-        [52] => (state.events as usize) << 1,
+        [52] => ((EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1)) as usize) << 1,
         // A Lisp mutex was released with waiters parked on it.
         [56] => {
             state.signal();

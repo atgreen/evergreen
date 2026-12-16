@@ -399,9 +399,23 @@ impl Arena {
         (0..self.used).map(|i| self.code.slot(i).unwrap())
     }
 
+    /// The body containing `pc`. Bodies are installed at increasing
+    /// offsets, so a binary search finds it.
+    pub(super) fn lookup(&self, pc: usize) -> Option<CodeRange<'_>> {
+        let offset = pc.checked_sub(self.code.base.as_ptr().addr())?;
+        let i = self.code.bodies.partition_point(|b| b.start <= offset).checked_sub(1)?;
+        let body = &self.code.bodies[i];
+        (offset - body.start <= body.len).then(|| CodeRange {
+            start: self.code.base.as_ptr().addr() + body.start,
+            len: body.len,
+            metadata: &body.metadata,
+        })
+    }
+
     pub(super) fn ranges(&self) -> impl Iterator<Item = CodeRange<'_>> + Clone {
         self.code.bodies.iter().map(|body| CodeRange {
             start: self.code.base.as_ptr().addr() + body.start,
+            len: body.len,
             metadata: &body.metadata,
         })
     }
