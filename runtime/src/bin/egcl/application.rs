@@ -64,14 +64,7 @@ fn compile_linked(
     Ok((definition, revision))
 }
 
-fn emit_linked(
-    w: &mut Window,
-    compiler: usize,
-    definition: u32,
-    revision: u32,
-    name: &str,
-    samples: &[usize],
-) -> Response {
+fn profile_vector(w: &mut Window, samples: &[usize]) -> Result<usize, String> {
     let mut data = w.conses.nil();
     if !samples.is_empty() {
         data = w
@@ -84,6 +77,18 @@ fn emit_linked(
             }
         }
     }
+    Ok(data)
+}
+
+fn emit_linked(
+    w: &mut Window,
+    compiler: usize,
+    definition: u32,
+    revision: u32,
+    name: &str,
+    samples: &[usize],
+) -> Response {
+    let data = profile_vector(w, samples)?;
     let args = [(definition as usize) << 1, (revision as usize) << 1, data];
     // SAFETY: trusted image. The two fixnums and optional local vector
     // become managed arguments before any collecting code runs.
@@ -137,10 +142,10 @@ use egcl_runtime::code::{LiveRequest, LiveWorker};
 enum Request {
     Osr(LiveRequest),
     Linked(u32, u32, Vec<usize>),
-    Helper(Vec<u8>),
+    Helper(Vec<u8>, Vec<usize>),
 }
 
-fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
+fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>, samples: &[usize]) -> Response {
     let data = w
         .conses
         .vector(bytes.len(), 0)
@@ -150,9 +155,10 @@ fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
             return Err("Core write failed".into());
         }
     }
-    // SAFETY: the worker owns this new vector. The compiler roots it
-    // on entry and we copy the result before the next managed call.
-    let result = unsafe { w.invoke_allocating(compiler, &[data]) }
+    let observations = profile_vector(w, samples)?;
+    // SAFETY: both vectors belong to the worker. No collection runs
+    // during construction. The compiler roots its arguments on entry.
+    let result = unsafe { w.invoke_allocating(compiler, &[data, observations]) }
         .map_err(|code| format!("helper compilation failed (transfer {code})"))?;
     copy_object(w, &result, "helper")
 }
@@ -220,9 +226,9 @@ impl Worker {
                     &names[definition as usize - 1],
                     &samples,
                 ),
-                Request::Helper(bytes) => helper
+                Request::Helper(bytes, samples) => helper
                     .ok_or_else(|| "missing helper compiler".to_owned())
-                    .and_then(|slot| emit_helper(w, slot, bytes)),
+                    .and_then(|slot| emit_helper(w, slot, bytes, &samples)),
             };
             if let Some((id, start)) = entry {
                 let us = start.elapsed().as_micros() as u64;
@@ -380,11 +386,17 @@ impl Background {
         // cross to the worker, never tagged words or addresses.
         let data = unsafe { w.helper_input(input, &ticket, true) }.map_err(load_error)?;
         let bytes = copy_object(w, &[data], &name)?;
+        let samples = w.helper_arithmetic_samples(site);
+        let trigger = if w.helper_generic_retry(site.definition) {
+            "generic-retry"
+        } else {
+            trigger
+        };
         self.ensure_started();
         self.sender
             .as_ref()
             .unwrap()
-            .send(Request::Helper(bytes))
+            .send(Request::Helper(bytes, samples))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
             helper: Some((input, name)),
@@ -501,7 +513,7 @@ pub(super) struct ResidentTiering {
     background: Option<Background>,
     attempted: std::collections::BTreeSet<u32>,
     helper_input: Option<usize>,
-    attempted_helpers: std::collections::BTreeSet<u32>,
+    attempted_helpers: std::collections::BTreeSet<(u32, Origin)>,
 }
 
 fn eligible(name: &str) -> bool {
@@ -631,6 +643,15 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let changed = LiveRequest { epoch: 2, ..b };
     assert_eq!(owner.check_entry(changed, "P::B", 49152), None);
     assert_eq!(owner.check_entry(b, "P::B", 49152), Some(vec![51]));
+}
+
+fn helper_attempt(w: &Window, definition: u32) -> (u32, Origin) {
+    let origin = if w.helper_generic_retry(definition) {
+        Origin::GenericHelper
+    } else {
+        Origin::Helper
+    };
+    (definition, origin)
 }
 
 impl ResidentTiering {
@@ -802,20 +823,21 @@ impl ResidentTiering {
                 ))
             });
             let helpers = w.named_helper_counts().filter_map(|(site, heat, name)| {
-                (self.helper_input.is_some() && !self.attempted_helpers.contains(&site.definition))
-                    .then_some((Origin::Helper, site, heat, name))
+                let key = helper_attempt(w, site.definition);
+                (self.helper_input.is_some() && !self.attempted_helpers.contains(&key))
+                    .then_some((key.1, site, heat, name))
             });
             if let Some(choice) =
                 policy.choose(std::time::Instant::now(), busy, saved.chain(helpers), |c| {
-                    c.origin == Origin::Helper
-                        || !w.awaiting_arithmetic_samples(c.site, c.heat, 256)
+                    c.origin != Origin::Saved || !w.awaiting_arithmetic_samples(c.site, c.heat, 256)
                 })
             {
                 let site = choice.site;
                 let name = choice.name.to_owned();
                 let result = match choice.origin {
-                    Origin::Helper => {
-                        self.attempted_helpers.insert(site.definition);
+                    Origin::Helper | Origin::GenericHelper => {
+                        self.attempted_helpers
+                            .insert(helper_attempt(w, site.definition));
                         bg.submit_helper(
                             w,
                             self.helper_input.unwrap(),
@@ -843,10 +865,15 @@ impl ResidentTiering {
             && let Some((site, heat, name)) = w
                 .hot_helpers()
                 .into_iter()
-                .filter(|(s, _, _)| !self.attempted_helpers.contains(&s.definition))
+                .filter(|(s, _, _)| {
+                    !self
+                        .attempted_helpers
+                        .contains(&helper_attempt(w, s.definition))
+                })
                 .max_by_key(|(_, heat, _)| *heat)
         {
-            self.attempted_helpers.insert(site.definition);
+            self.attempted_helpers
+                .insert(helper_attempt(w, site.definition));
             let trigger = if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
                 "entry"
             } else {

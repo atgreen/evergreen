@@ -1251,6 +1251,42 @@ baseline home is a recovery destination, never the identity of an SSA
 definition. Verify dominance, phi arity, effect continuity and snapshot
 availability after each graph rewrite.
 
+The x86-64 REPL helper compiler can request checked counters. For
+a loop with a NIL exit, one backedge, a nonnegative literal initial
+value and an increment by one, record the exact SSA update before
+range propagation. A normal checked ADD continuation can only return
+a fixnum. When its inputs are nonnegative it can only return a
+nonnegative fixnum. Keep the overflow exit unless the ordinary range
+proof independently shows the addition is safe. OSR imports do not
+receive these assumptions.
+
+For generic LENGTH the list counter and successful vector length
+therefore agree on the result range at the join. The vector operation
+still reads the current logical length, including any fill pointer.
+A dotted tail follows the ordinary CDR condition path. On counter
+overflow restore the original operands and already advanced cursor
+and resume at the T1 ADD. Only a promoted helper can use this
+before-operation exit, and the restored frame must match the T1
+owner's tagged extent. The linker also resolves the operation against
+that owner's actual resume table.
+
+Assigned x86-64 SVREF can also use the relationship between a loop
+index and the length of the vector. This proof is separate from the
+index tag proof. The owner must be the same SSA entry argument through
+copies. At a length join every incoming edge must supply that owner's
+size or be dominated by the successful LIST test of that same owner.
+The latter path cannot pass the simple-vector layout check, which
+must dominate the read. No assumption about a mutable fill
+pointer, displaced array, or initial contents is needed.
+
+The induction variable starts at zero and increases by one on its
+single backedge. The continuing edge of the signed comparison must
+dominate both the read and the latch. Consequently each read has
+0 <= index < length, and even the last increment fits in a fixnum.
+The allocator verifier checks the claimed proof before the emitter
+uses the tagged index directly at scale four. Grouped loops and OSR
+imports retain their bounds checks.
+
 [Fixnum analysis](../compiler/ranges.lisp) carries inclusive intervals on
 SSA edge arguments. Missing edges are unreachable. Unknown arguments
 start at top. Successful EXIT-GE comparisons constrain both operands
@@ -1511,8 +1547,23 @@ The mapped return checks for a transfer before any reload.
 On AArch64 the loader derives the save count from the instruction stream,
 checks distinct permitted registers and aligned home offsets, and requires
 matching reloads and a CBZ spanning the complete slow path. Reload before
-the common continuation checks revocation. On x86-64 the disabled branch
-skips the entire helper continuation. The revocation check, when present,
+the common continuation checks revocation.
+
+In x86-64 assigned loop bodies the ordinary request-byte check branches
+on a pending request. A clear byte falls through to the next edge moves.
+The slow path lives after the terminal transfer, saves roots, calls the
+runtime, checks transfer status and reloads before jumping back. Keep
+Before on the comparison and AfterPoll at the slow call's checked
+continuation. The two records can be separated by other operations.
+The loader checks the local branch targets, distinct register and home
+pairs, matching reloads and rejoin PC. If several eliminated operations
+share the test PC, the last Before record owns the poll. Calls and
+resume records remain in increasing PC order, allowing ties for resumes.
+
+Polls with pre-test moves and bodies with revocation barriers, forced
+exits, inline recovery or OSR entries retain the inline slow path.
+Here the disabled branch skips the entire helper continuation.
+The revocation check, when present,
 must begin at the exact mapped resume position. It reads saved register
 values from collector-updated slots on an exit. Reload registers only on
 the valid continuation. T1 and allocation helpers retain their original
@@ -1562,6 +1613,18 @@ register moves from tagged homes. The verifier replays these copies,
 checks the count register and tail homes, and checks primary publication
 on normal return. Shared x86-64 templates still emit overflow words,
 counts, dispatch, transfer checks and polls.
+
+For fixed-arity x86-64 helpers promoted from T1, a proved same-owner
+SVREF loop can move the simple-vector layout check to function entry.
+An entry contract of (argument . 0) requires the vector layout with
+no minimum length. The loop proof checks the actual length separately.
+A miss resumes T1 before the first operation, with arguments still in
+their original homes. For example, a zero-trip loop over NIL or an
+empty string can still succeed. Side effects execute exactly once.
+Only the successful path may use a direct element load. Verify both
+the entry contract and the loop proof before emission. An OSR entry
+cannot bypass the contract. The check establishes a stable layout,
+never a stable address, so the tagged owner remains a GC root.
 
 After the entry guard proves a simple vector access safe, read directly
 into the assigned destination. On x86-64 use the tagged index at scale
@@ -2141,6 +2204,23 @@ compare both callers with both tiers of callee.
 
 ### Counted loop layout
 
+The assigned x86-64 backend can move a single unconditional backedge
+to loop entry after register assignment. The entry jump skips the body
+and reaches the original poll and test, so zero trips still work. For
+a signed DOTIMES exit the inverted JL targets the body just before its
+scheduled moves. The final jump retains the original exit target, which
+may save the result in a stack home. Outlined equality exits instead
+reuse the existing body label and invert JE to JNE. Neither form copies
+a poll, moves its stack map to another instruction, or changes the SSA
+graph. Keep the original layout for a redirected latch, incompatible
+scheduled moves, or OSR entry code.
+
+When the rotated body starts at most 126 bytes before the conditional
+branch, encode the displacement from the end of the two-byte Jcc
+directly. Both addresses move together at installation. Larger bodies
+keep the six-byte Jcc and local rel32 fixup. This choice only applies
+to the already bound targets of inverted loop tests.
+
 The preview x86-64 selector rotates a single straight-line loop ending at its
 own exit label. The initial shuffle runs once and a jump reaches the
 bottom poll and comparison before any iteration. A call-free body of
@@ -2224,3 +2304,97 @@ runs the original checked loop from that index. It takes the same exit
 before the first step when hardware traps are unavailable. GC sees
 tagged halves and the index at chunk boundaries.
 The successful path allocates only the boxed return value.
+
+### Operand profiles for named x86-64 vector loops
+
+For a named helper containing a jump, T1 can sample ADD or SUB immediately
+following SVREF when it consumes the element. Other arithmetic still
+uses the ordinary heat-only policy. In particular, a DOTIMES index
+increment needs no operand samples. The bounds proof works even when
+the vector contains a mixture of numbers.
+
+For live definitions this requires background or adaptive promotion.
+File compilation includes probes independently of the builder's mode.
+Loading the FASL preserves them even if structure relocation requires
+fresh code. A T1-only consumer of such a file still pays for probes.
+
+Each helper site samples at the usual randomized spacing for its first
+16,384 visits per profile epoch. Even a 47-visit gap leaves more than
+256 samples in a full window. The gate then skips the counter write and
+sampling call. This bounds writes, not the number of checks. Early
+observations may become stale if the input changes, so mispredictions
+must still recover through T1. Linked code retains continuous sampling.
+
+At promotion the mutator copies four fields per helper site from
+the helper's code arena and revision. These are the Core operation ID,
+eligible fixnum pair count, total samples, and mixed fixnum/single-float
+pairs in either order. Linked bodies still use the first three fields. The worker reconstructs a Lisp vector in its own heap.
+It discards observations if double reduction lowering replaces the
+Core body. With at least 256 samples and at least 95% fixnum pairs,
+the shared selector can choose guarded arithmetic. A profile alone
+never proves an operand type.
+
+For a zero-initialized sum the successful checked ADD closes the
+induction proof for the accumulator. Test the new element and branch
+on overflow. Either failure resumes T1 at the arithmetic operation
+with its original operands, preserving the completed read and earlier
+effects. Mixed sites retain generic arithmetic. The loop-worker test
+checks both signs of overflow, a late float, and a side effect before
+the addition.
+
+### Backing off a speculative helper
+
+On x86-64 the worker emits a noncollecting notification on cold entry
+and arithmetic guard failures. The helper arena looks up the installed
+body by PC in its append-only, address-ordered body table. Reject gaps,
+out-of-window addresses and baseline bodies. Never charge an exit to
+a function by name or by its original file-local definition number.
+
+The initial policy allows eight cumulative misses per installed version.
+The eighth miss attempts to redirect that callable to its original T1
+entry using the same compare-and-exchange and generation change as
+ordinary demotion. A newer entry wins. The existing frame resumes at
+the failed operation even on a stale demotion attempt. The next call
+through the callable sees the new entry, including inside a single
+top-level form. No check is added to successful operations.
+
+Successful calls do not replenish the budget, so even rare misses can
+eventually cause demotion. An entry or other unsampled miss keeps the
+demoted function in T1. Redefinition starts with a fresh budget.
+
+When every miss identifies an arithmetic site with a T1 tag counter
+in the exact owner and revision, the worker can make one generic retry.
+Successful demotion retires just this owner's entry and backedge heat,
+preserving lifetime counts. Require fresh heat under the same background
+or adaptive thresholds. The adaptive scheduler tracks the retry separately
+so the first compilation's rate cannot make a cold retry eligible.
+Demotion also restarts the operand sampling window. The worker receives
+the original Core with fresh observations and a zero eligible fixnum
+count. This preserves the vector entry guard and index proof without
+allowing the failed arithmetic speculation again. The binding and generation are checked
+again before publication. Failure or demotion of this retry does not
+enqueue a third compilation.
+
+### Mixed fixnum and single-float addition on x86-64
+
+For an ADD with at least 32 samples and at least a quarter mixed
+fixnum/single pairs, the generic arithmetic stub can bypass the Rust
+call. Test the exact low word of the single and the fixnum bit before
+conversion. Either operand order can use this path. Pairs of singles,
+other types and fixnum overflow still use the existing numeric helper.
+The successful integer path is unchanged.
+
+The stub uses reserved XMM0 and XMM1, keeping the original tagged
+operands intact until success. It saves RAX during conversion and restores
+it before branching. EGCL_ENTER saves the host MXCSR, installs masked
+nearest-even SSE with gradual underflow, and restores the incoming state
+on exit. Convert the signed fixnum directly to binary32. Check the single
+operand’s exponent with integer instructions before ADDSS. Infinities and
+NaNs use the ordinary trap-aware service with the original operands.
+
+For finite inputs the converted fixnum has magnitude at most 2^62.
+Overflow from the largest finite single requires at least 2^103 more
+under nearest-even rounding. Addition cannot divide by zero or signal
+invalid for these inputs. Inexact status can accumulate inside Lisp.
+The trap service starts with fresh flags for each checked operation.
+There is no call or poll while RAX is saved.

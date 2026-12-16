@@ -185,6 +185,14 @@
           (lambda (name)
             (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
             (target-fdefinition s name))
+          (gethash (standard-name s "PROCLAIM") (session-helpers s))
+          (lambda (spec)
+            ;; The argument has already been evaluated. Affect subsequent
+            ;; compilation in this world, just as a top-level DECLAIM does.
+            (let ((session (or *active-compile-session* s)))
+              (setf (session-root session)
+                    (apply-declarations (session-root session) (list spec)))
+              nil))
           (gethash (standard-name s "EVAL") (session-helpers s))
           (lambda (form)
             ;; A macro loaded from another file can evaluate constants
@@ -305,7 +313,12 @@
   (let ((install (session-helper-installer s)))
     (unless install (error "No native helper installer in this session"))
     (let ((fn (funcall install s (list* 'lambda args body) (or env (session-root s)))))
-      (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))
+      ;; Resident specials already use application bindings. In particular
+      ;; a live DEFMETHOD can invoke this entry directly, just as a FASL
+      ;; method does, without collecting and reapplying its arguments.
+      (if (world-resident (session-world s))
+          fn
+          (lambda (&rest actuals) (call-with-compile-bindings s fn actuals))))))
 
 #+(or sbcl egcl-host)
 (defun compile-helper (s args body &optional env)
@@ -492,6 +505,11 @@
                      collect (pop body))))
     (append decls (list (list* block-operator (if (consp name) (second name) name) body)))))
 
+(defun instance-constant-p (value)
+  #-egcl (declare (ignore value))
+  #-egcl nil
+  #+egcl (and (not (numberp value)) (typep value 'standard-object)))
+
 (defun install-target-constant (s name value)
   (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
   (multiple-value-bind (old present) (gethash name (session-constants s))
@@ -521,7 +539,8 @@
        (let* ((init (first tail))
               (value (if (integerp init) init
                          (funcall (compile-helper s nil (list init))))))
-         (literal-graph (session-world s) value)
+         (unless (instance-constant-p value)
+           (literal-graph (session-world s) value))
          (install-target-constant s name value)))
       ((eq op (standard-name s "DEFUN"))
        (when loadp

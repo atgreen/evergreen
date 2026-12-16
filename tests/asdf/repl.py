@@ -44,6 +44,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert cli("--load").returncode == 1
     missing = cli("--load", "missing.lisp", "--eval", "(uiop:quit 42)")
     assert missing.returncode == 1 and missing.stderr, missing
+    nested = work / "nested.lisp"
+    nested.write_text('(with-open-file (s "absent-dependency.txt") (read-line s))')
+    failed_load = cli("--load", str(nested), "--eval", "(uiop:quit 42)")
+    assert failed_load.returncode == 1 and "absent-dependency.txt" in failed_load.stderr, failed_load
     registry = ('(asdf:initialize-source-registry (list :source-registry '
                 '(list :directory (uiop:getcwd)) :ignore-inherited-configuration))')
     quit_result = cli("--no-init", "--eval", registry, "--eval", "(uiop:quit 17)")
@@ -124,6 +128,30 @@ with tempfile.TemporaryDirectory() as directory:
                            capture_output=True, timeout=90)
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
+
+    assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
+""") == ["(0 0 10)"]
+
+    # A restored session must remember the embedded compiler's DEFVARs.
+    # An ordinary lexical binding would be invisible in the reader function.
+    assert run("""(defun read-ties () egcl.xc::*prefer-ties*)
+(let ((egcl.xc::*prefer-ties* :probe)) (read-ties))
+""") == ["READ-TIES", ":PROBE"]
+
+    proclaimed = run("""(proclaim '(inline bool->int int->bool))
+(funcall #'cl:proclaim (list 'special 'runtime-value))
+(defun read-runtime-value () runtime-value)
+(let ((runtime-value 37)) (read-runtime-value))
+""")
+    assert proclaimed == ["NIL", "NIL", "READ-RUNTIME-VALUE", "37"], proclaimed
+
+    callback = run("""(defun locate (fn v i)
+  (declare (type (function (vector fixnum) (or null fixnum)) fn))
+  (funcall fn v i))
+(list (locate (lambda (v i) (position i v)) #(4 5) 5)
+      (locate (lambda (v i) (position i v)) #(4 5) 6))
+""")
+    assert callback == ["LOCATE", "(1 NIL)"], callback
 
     # Tail calls bind in parallel, can change arity and preserve values.
     # Escaping functions, special bindings and non-tail uses keep closures.
@@ -218,6 +246,28 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (pressure 1) (type-error (c) (type-error-datum c)))
 """)
     assert pressure == ["PRESSURE", "1100", "1101"], pressure
+
+    # Restore generated reader metadata from the FASL in a fresh image.
+    reader = work / "reader.lisp"
+    reader.write_text("""(defclass parent-reader () ((field :initarg :field :accessor my-field) (common :initform 7 :allocation :class :reader my-common)))
+(defclass child-reader (parent-reader) ((extra :initform 99)))""")
+    run('(compile-file "reader.lisp")')
+    reader.unlink()
+    fields = run("""(load "reader.fasl")
+(defparameter *p* (make-instance 'parent-reader :field 3))
+(defparameter *c* (make-instance 'child-reader :field 4))
+(dotimes (i 40) (my-field *p*) (my-field *c*) (my-common *p*))
+(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-field)) 3) when (and (simple-vector-p v) (= (length v) 15)) return (list (svref v 13) (svref v 14)))
+(list (my-field *p*) (my-field *c*) (my-common *c*))
+(setf (my-field *p*) 11)
+(my-field *p*)
+(slot-makunbound *p* 'field)
+(handler-case (my-field *p*) (error () :unbound))
+(defmethod my-field ((x parent-reader)) :changed)
+(my-field *p*)
+""")
+    assert fields[4:8] == ["(1 3)", "(3 4 7)", "11", "11"], fields
+    assert fields[-3] == ":UNBOUND" and fields[-1] == ":CHANGED", fields
 
     bounds = work / "bounds.lisp"
     bounds.write_text("(defun octet (x) (declare (type (unsigned-byte 8) x)) x)")
@@ -625,6 +675,108 @@ with tempfile.TemporaryDirectory() as directory:
         "FB-M", "(T NIL)", "FB-M", "NIL", "NIL", ":MALFORMED",
     ]
 
+    # Empty rest lists must not consume an outer values packet. Cover
+    # both register and stack argument prefixes, and a separate key drain.
+    assert run("""
+(defun tails (&rest xs) xs)
+(list (tails) (tails nil) (tails 1 2 3 4 5 6 7 8 9 10))
+(defun more (a b c d e f g &rest xs) (values g xs))
+(list (multiple-value-list (more 1 2 3 4 5 6 7)) (multiple-value-list (more 1 2 3 4 5 6 7 8 9)))
+(defun empty-tail (&optional (x nil xp) &rest ys) (list xp x ys))
+(list (empty-tail) (empty-tail nil) (empty-tail 1 2 3))
+(multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5 6 7) (tails) (empty-tail nil) (more 1 2 3 4 5 6 7)))
+(defun normal-keys (&rest args &key x) (list x args))
+(list (normal-keys) (normal-keys :x 12))
+""") == ["TAILS", "(NIL (NIL) (1 2 3 4 5 6 7 8 9 10))", "MORE", "((7 NIL) (7 (8 9)))",
+        "EMPTY-TAIL", "((NIL NIL NIL) (T NIL NIL) (T 1 (2 3)))", "(1 2 3 4 5 6 7)",
+        "NORMAL-KEYS", "((NIL NIL) (12 (:X 12)))"]
+
+    # A lone primary can use direct calls for required arguments. Exercise
+    # both specializers, keyword fallback, then change the method set.
+    assert run("""
+(defclass leaf () ())
+(defclass child-leaf (leaf) ())
+(defparameter *leaf* (make-instance 'child-leaf))
+(defgeneric leaf-pair (a b &key delta))
+(defmethod leaf-pair ((a leaf) (b (eql 2)) &key (delta 10)) (values (+ b delta) (next-method-p)))
+(multiple-value-list (leaf-pair *leaf* 2))
+(multiple-value-list (leaf-pair *leaf* 2 :delta 3))
+(handler-case (leaf-pair *leaf* 3) (error () :miss))
+(handler-case (leaf-pair *leaf* 2 :wrong 3) (error () :bad-key))
+(egcl-ext:generic-receiver-profile-count 'leaf-pair)
+(defmethod leaf-pair ((a child-leaf) (b (eql 2)) &key delta) (if (next-method-p) (1+ (call-next-method)) delta))
+(leaf-pair *leaf* 2)
+(egcl-ext:generic-receiver-profile-count 'leaf-pair)
+""")[-8:] == ["(12 NIL)", "(5 NIL)", ":MISS", ":BAD-KEY", "4", "#<STANDARD-METHOD>", "13", "1"]
+
+    # Retained and replacement entries share diagnostics by name, while
+    # changing the method list resets the four recorded receiver classes.
+    assert run("""
+(defclass pear-link () ())
+(defclass plum-link () ())
+(defparameter *pear* (make-instance 'pear-link))
+(defparameter *plum* (make-instance 'plum-link))
+(defmethod classify-link ((x pear-link)) :old)
+(defparameter *old* #'classify-link)
+(setf (symbol-plist 'classify-link) nil)
+(classify-link *pear*)
+(egcl-ext:generic-receiver-profile 'classify-link)
+(fmakunbound 'classify-link)
+(defmethod classify-link ((x plum-link)) :new)
+(dotimes (i 300000) (cons i i))
+(list (classify-link *plum*) (egcl-ext:generic-receiver-profile 'classify-link))
+(list (funcall *old* *pear*) (egcl-ext:generic-receiver-profile 'classify-link))
+(list (classify-link *plum*) (egcl-ext:generic-receiver-profile 'classify-link))
+""")[-7:] == ["((PEAR-LINK 1))", "CLASSIFY-LINK", "#<STANDARD-METHOD>", "NIL",
+               "(:NEW ((PLUM-LINK 1)))", "(:OLD ((PEAR-LINK 1)))", "(:NEW ((PLUM-LINK 1)))"]
+
+    # Reader and writer share a base symbol but count different receivers.
+    assert run("""
+(defclass ink () ())
+(defparameter *ink* (make-instance 'ink))
+(defmethod pigment ((x ink)) 1)
+(defmethod (setf pigment) (value (x ink)) value)
+(pigment *ink*)
+(setf (pigment *ink*) *ink*)
+(setf (pigment *ink*) *ink*)
+(setf (symbol-plist 'pigment) (list :source :user))
+(get 'pigment :source)
+(list (egcl-ext:generic-receiver-profile 'pigment) (egcl-ext:generic-receiver-profile '(setf pigment)))
+""")[-3:] == ["(:SOURCE :USER)", ":USER", "(((INK 1)) ((INK 2)))"]
+
+    # A FASL stores the name, never a slot address from its builder.
+    # Link it in another process and replace a native target by a closure.
+    client = work / "call.lisp"
+    client.write_text("(defun fasl-call (x) (link-fn x))")
+    run('(defun link-fn (x) (+ x 1))\n(compile-file "call.lisp")')
+    client.unlink()
+    assert run("""
+(defun link-fn (x) (+ x 2))
+(load "call.fasl")
+(fasl-call 40)
+(let ((offset 3)) (defun link-fn (x) (+ x offset)))
+(dotimes (i 300000) (cons i i))
+(fasl-call 40)
+(fmakunbound 'link-fn)
+(handler-case (fasl-call 40) (undefined-function () :gone))
+(defun link-fn (x) (+ x 4))
+(fasl-call 40)
+""") == ["LINK-FN", "T", "42", "LINK-FN", "NIL", "43", "LINK-FN", ":GONE", "LINK-FN", "44"]
+    # Repeat with the imported function still undefined at load time.
+    assert run("""
+(load "call.fasl")
+(fboundp 'link-fn)
+(handler-case (fasl-call 40) (undefined-function () :missing))
+(dotimes (i 300000) (cons i i))
+(defun link-fn (x) (+ x 5))
+(fasl-call 40)
+(fmakunbound 'link-fn)
+(handler-case (fasl-call 40) (undefined-function () :gone))
+(defun link-fn (x) (+ x 6))
+(fasl-call 40)
+""") == ["T", "NIL", ":MISSING", "NIL", "LINK-FN", "45", "LINK-FN", ":GONE", "LINK-FN", "46"]
+    (work / "call.fasl").unlink()
+
     # Installed callers must follow replacement and removal, including
     # setter names, missing optional arguments, NIL values and rest tails.
     assert run("""
@@ -801,12 +953,16 @@ with tempfile.TemporaryDirectory() as directory:
              (handler-case (/ 12 0) (division-by-zero () :exact)))
     (egcl-ext:set-float-traps old)))
 (handler-case (fp-div 1.0 0.0) (division-by-zero () :single))
+(fp-probe #'fp-mul *inf* 0)
+(fp-probe #'fp-div 1 -0d0)
+(handler-case (fp-div 1 0.0) (division-by-zero () :mixed))
+(list (fp-div 5 2.0) (fp-div 2.0 5) (fp-mul -3 2.5d0))
 """) == ["FP-ADD", "FP-MUL", "FP-DIV", "FP-PROBE", "*INF*", "(:INVALID *)",
          "2146435072", "(:OVERFLOW +)", "(:ZERO /)", "(:INVALID /)", "123",
          "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)", "NIL", "2146435072", "2146435072",
          "(:INVALID)", "(:INVALID *)", "2146435072", "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)",
          "(:OVERFLOW +)", "3.0d0", "(2146435072 (:ZERO /))", "(2146435072 (:ZERO /))",
-         ":EXACT", ":SINGLE"]
+         ":EXACT", ":SINGLE", "(:INVALID *)", "(:ZERO /)", ":MIXED", "(2.5 0.4 -7.5d0)"]
 
         assert run("""
 (egcl-fiber:current-fiber)
@@ -1807,6 +1963,24 @@ egcl-fiber:*pinned-blocking-action*
 (list (boundp '+direct+) (symbol-value '+direct+))
 """)
     assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
+    points = work / "points.lisp"
+    points.write_text("""(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defclass point () ((x :initarg :x))))
+(defconstant +origin+ (if (boundp '+origin+) (symbol-value '+origin+)
+                          (make-instance 'point :x 9)))
+(defconstant +coordinate+ (slot-value +origin+ 'x))
+(defun origin () +origin+)
+""")
+    assert run("""(progn (compile-file "points.lisp") (boundp '+origin+))
+""") == ["NIL"]
+    points.unlink()
+    output = run("""(load "points.fasl")
+(list (constantp '+origin+) (eq (origin) +origin+) (slot-value (origin) 'x) +coordinate+)
+(defparameter *saved-origin* (origin))
+(load "points.fasl")
+(eq *saved-origin* (origin))
+""")
+    assert output == ["T", "(T T 9 9)", "*SAVED-ORIGIN*", "T", "T"], output
     # Loading the same vector literal twice preserves the first object.
     # A distinct payload in a separately compiled FASL must still fail.
     for stem, last in (("original", 2), ("changed", 3)):

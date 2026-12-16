@@ -31,7 +31,7 @@
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
-(defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, :ARITHMETIC adds operand tags, T samples all sites.")
+(defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, :ARITHMETIC adds operand tags, a list selects helper arithmetic site IDs, T samples all sites.")
 
 (defun pc (code) (body-code-cursor code))
 
@@ -128,6 +128,20 @@
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
 
+(defun emit-loop-backedge (c cc target)
+  ;; Assigned layout has already bound the body label. Its distance
+  ;; from the end of a two-byte Jcc is invariant under code relocation.
+  ;; Keep the ordinary rel32 fixup for bodies beyond signed-byte reach.
+  (let* ((start (gethash target (body-code-labels c)))
+         (delta (- start (+ (pc c) 2))))
+    (if (>= delta -128)
+        (octets-2 c (- cc #x10) (logand delta #xff))
+        (progn (octets-2 c #x0f cc) (reference c 0 target)))))
+
+(defun bounded-tag-profile-p (kind)
+  ;; Helper promotion consumes one initial sample window per operation.
+  (and (= kind +profile-tags+) (consp *profile-t1*)))
+
 (defun emit-profile (c kind site)
   ;; R11 points into a non-executable page. Aligned load/add/store
   ;; deliberately permits lost increments, never wrap a saturated counter.
@@ -135,12 +149,17 @@
                     (= kind +profile-layout+) (= kind +profile-trips+))))
     (octets c #x4c #x8d #x1d)
     (reference c kind site)
-    (octets c #x41 #x8b #x1b #x83 #xfb #xff #x74 (if sample 17 6)
-            #x83 #xc3 1 #x41 #x89 #x1b)
+    (if (bounded-tag-profile-p kind)
+        ;; CMP [R11],16384 / JAE past CALL. No further writes after warmup.
+        (octets c #x41 #x81 #x3b 0 #x40 0 0 #x73 5)
+        (octets c #x41 #x8b #x1b #x83 #xfb #xff #x74 (if sample 17 6)
+                #x83 #xc3 1 #x41 #x89 #x1b))
     (when sample
       (let ((stub (or (assoc kind (body-code-profile-stubs c))
                       (first (push (cons kind (fresh-label)) (body-code-profile-stubs c))))))
-        (octets c #x41 #x3b #x5b 4 #x72 5 #xe8)
+        (unless (bounded-tag-profile-p kind)
+          (octets c #x41 #x3b #x5b 4 #x72 5))
+        (octets c #xe8)
         (reference c +profile-sample+ (cdr stub))))))
 
 (defun emit-profile-stubs (c)
@@ -181,6 +200,10 @@
              (dolist (threshold (trip-thresholds))
                (octets c #x48 #x83 #xf8 (* 2 threshold) #x41 #x83 #xdc 0)))
             ((= kind +profile-tags+)
+             (when (bounded-tag-profile-p kind)
+               ;; Bump visits and return early until the next random sample.
+               (octets c #x41 #x8b #x1b #x83 #xc3 1 #x41 #x89 #x1b
+                       #x41 #x3b #x5b 4 #x73 1 #xc3))
              ;; Normalize every even low nibble to fixnum tag zero.
              (octets c #x41 #x89 #xc4 #x41 #x83 #xe4 +tag-mask+
                      #x41 #xf6 #xc4 1 #x75 3 #x45 #x31 #xe4
@@ -393,10 +416,11 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
-(defun check-array-index (c load-index failure)
+(defun check-array-index (c load-index failure &optional known-fixnum)
   (funcall load-index)
-  (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
-  (reference c 0 failure)
+  (unless known-fixnum
+    (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
+    (reference c 0 failure))
   ;; Unsigned comparison rejects negative fixnums too.
   (octets c #x4c #x3b #x58 (- 8 +heap-tag+) #x0f #x83)
   (reference c 0 failure))
@@ -499,8 +523,28 @@
        (octets c #xf3 #x48 #xab #x4c #x89 #xdf) ; rep stosq, rdi=r11
        (when ranged (octets c #x48 #x8b #x0c #x24))))))
 
+(defun rest-drain-sites (operations)
+  ;; Recognize only the front end's initial PACKET-LIST loop. Optional
+  ;; defaults before it must not call, poll or touch another packet.
+  ;; In particular &KEY and optimized destructuring use different drains.
+  (let ((tail operations) init head)
+    (loop while (member (second (car tail)) '(:constant :copy :label :nil :symbol :exit-ge :jump))
+          do (setf init head head (pop tail)))
+    (when (and (eq (second init) :nil) (eq (second head) :label)
+               (eq (second (first tail)) :pop-value))
+      (let ((take (pop tail)) (test (pop tail)) (pair (pop tail))
+            (poll (pop tail)) (jump (pop tail)) (end (pop tail)) (bind (pop tail)))
+        (when (and (eq (second test) :branch-nil) (eql (third test) (fourth take))
+                   (eq (second pair) :cons) (eql (fourth pair) (third take))
+                   (eql (third pair) (third init)) (eql (fifth pair) (third init))
+                   (eq (second poll) :poll)
+                   (eq (second jump) :jump) (eql (third jump) (third head))
+                   (eq (second end) :label) (eql (third end) (fourth test))
+                   (eq (second bind) :bind-values) (null (cddr bind)))
+          (cons (first take) (first bind)))))))
+
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
-                          &optional environment)
+                          &optional environment empty-rest)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -535,6 +579,7 @@
                (funcall store i 0))))
       (mark-label c done))
     (when rest-p
+      (when empty-rest (compare-count maximum #x86 empty-rest))
       ;; Spill the register prefix below the frame, in source order.
       ;; The helper reads only supplied positions and cannot poll.
       (octets c #x41 #x52 #x41 #x51 #x41 #x50 #x52 #x56 #x57)
@@ -542,7 +587,8 @@
       (little c maximum 4)
       (emit-helper c +exec-save-rest+)
       (octets c #x48 #x83 #xc4 48 #x85 #xc0 #x0f #x85)
-      (reference c 0 transfer))))
+      (reference c 0 transfer)
+      (when empty-rest (mark-label c empty-rest)))))
 
 (defun emit-incoming (c arity store)
   ;; Count is checked before the first load. Copy before any mapped PC.
@@ -858,6 +904,12 @@
   (octets c #xf6 #x40 (- 7 +heap-tag+) (ash +literal-string-size+ -24) #x0f #x85)
   (reference c 0 failure))
 
+(defun svref-failure-labels (c slot)
+  (or (assoc slot (body-code-svref-failures c))
+      (let ((entry (list slot (fresh-label) (fresh-label))))
+        (push entry (body-code-svref-failures c))
+        entry)))
+
 (defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical
                                                         svref-slot transfer)
   ;; Both vector layouts have a tagged length. No interior address survives
@@ -865,10 +917,7 @@
   (let ((words (fresh-label)) (done (fresh-label)) (index-failure failure))
     (when svref-slot
       (assert (eq op :svref))
-      (let ((labels (or (assoc svref-slot (body-code-svref-failures c))
-                        (let ((entry (list svref-slot (fresh-label) (fresh-label))))
-                          (push entry (body-code-svref-failures c))
-                          entry))))
+      (let ((labels (svref-failure-labels c svref-slot)))
         (setf failure (second labels) index-failure (third labels))))
     (labels ((if-layout (layout label)
                (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
@@ -1617,7 +1666,7 @@
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery)
+                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1634,10 +1683,11 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
+        (drain (and rest-p minimum (<= arity 128) (rest-drain-sites operations)))
         (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-call (fresh-label))
         (unbound-call (fresh-label)) (symbol-calls nil)
         (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
-        (landings nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
+        (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
@@ -1654,6 +1704,11 @@
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
                (reference c 0 target))
+             (empty-rest-branch (condition target)
+               ;; The untagged incoming count at the frame bottom is
+               ;; immutable even after the argument homes are reused.
+               (octets c #x48 #x83 #x3c #x24 (1- arity))
+               (branch condition target))
              (invoke (target cleanup)
                ;; R11 is scratch even with all six argument registers live.
                (load-home 0 target)
@@ -1679,18 +1734,18 @@
                    (branch cc target)))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
+             (request-test ()
+               (octets-3 c #x41 #x80 #xbf)
+               (little c +exec-poll-requested+ 4)
+               (little c 0 1))
              (poll (disabled id &optional restored requested-only)
-               ;; Assigned T2 publishes register roots only on the slow edge.
+               ;; Inline allocation also tests whether a callback is armed.
+               (if requested-only (request-test)
+                   (octets-5 c #x49 #x83 #x7f +exec-poll+ 0))
+               (branch #x84 disabled)
+               (service-poll id restored))
+             (service-poll (id restored)
                (let ((return (fresh-label)))
-                 ;; The allocator keeps a callback armed even when idle.
-                 ;; Ordinary polls need only the request byte. Exhausted
-                 ;; inline cons allocation must still test the callback.
-                 (if requested-only
-                     (progn (octets-3 c #x41 #x80 #xbf)
-                            (little c +exec-poll-requested+ 4)
-                            (little c 0 1))
-                     (octets-5 c #x49 #x83 #x7f +exec-poll+ 0))
-                 (branch #x84 disabled)
                  (octets-4 c #x49 #x8b #x47 +exec-poll+)
                  (when (and shuffle (not restored)) (funcall shuffle :save-poll id c #'load-home #'store-home))
                  (octets-3 c #x4c #x89 #xff) ; exec
@@ -1743,7 +1798,8 @@
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
         (if minimum
-            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment)
+            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment
+                               (when drain (fresh-label)))
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
@@ -1800,7 +1856,7 @@
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
-             (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
+             (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :svref :copy :constant))))
              (funcall encoder replacement c #'load-home #'store-home))
             (:label
              (destructuring-bind (name) operands
@@ -1817,7 +1873,9 @@
                    (when fast
                      (emit #xf7 #xc3) (little c #x3fff 4)
                      (branch #x85 fast))))
-               (branch nil name)))
+               (branch nil name)
+               (let ((step (and inverted-tests (gethash id inverted-tests))))
+                 (when step (mark-label c step)))))
             ((:symbol :string :literal)
              (destructuring-bind (dst index) operands
                (emit #x48 #x8b #x05)
@@ -1827,7 +1885,14 @@
              (emit-x64-checkpoint c op id operands transfer #'branch #'resume))
             (:poll
              (let ((resume (fresh-label)))
-               (poll resume id nil t)
+               ;; Keep the Before PC on the request test. A site with
+               ;; pre-poll shuffles keeps its original inline sequence.
+               (if (and outline-polls (= (pc c) (third (first (body-code-resumes c)))))
+                   (let ((slow (fresh-label)))
+                     (request-test)
+                     (branch #x85 slow)
+                     (push (list id slow resume) cold-polls))
+                   (poll resume id nil t))
                (mark-label c resume)))
             (:copy
              (destructuring-bind (dst src) operands
@@ -1853,7 +1918,8 @@
                  (load-home 0 a)
                  (load-home 2 b)
                  (emit #x48 #x39 #xd0))
-               (decision #x84 target id)))
+               (let ((step (and inverted-tests (gethash id inverted-tests))))
+                 (if step (emit-loop-backedge c #x85 step) (decision #x84 target id)))))
             (:branch-nil
              (destructuring-bind (src target) operands
                (load-home 0 src)
@@ -1888,7 +1954,8 @@
                      (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
-                 (when (or (eq t *profile-t1*) (eq :arithmetic *profile-t1*))
+                 (when (or (member *profile-t1* '(t :arithmetic))
+                           (and (consp *profile-t1*) (member id *profile-t1*)))
                    (emit-profile c +profile-tags+ id))
                  (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                  (branch #x85 slow)
@@ -1931,7 +1998,9 @@
                  (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                  (branch #x85 bad-number)
                  (emit #x48 #x39 #xd0))
-               (decision (if (eq op :exit-ge) #x8d #x8c) done id)))
+               (let ((step (and inverted-tests (gethash id inverted-tests))))
+                 (if step (progn (emit-loop-backedge c #x8c step) (branch nil done))
+                     (decision (if (eq op :exit-ge) #x8d #x8c) done id)))))
             ((:ash-right :logand)
              (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))
             (:character
@@ -2159,12 +2228,29 @@
                (load-home 6 cursor)
                (emit-extend-values c transfer)
                (store-home dst 0)))
-            (:pop-value (emit-pop-value c operands #'store-home))
+            (:pop-value
+             (if (eql id (car drain))
+                 (let ((nonempty (fresh-label)) (ready (fresh-label)))
+                   (empty-rest-branch #x87 nonempty)
+                   (emit #x49 #x8b #x47 +exec-nil+ #x48 #x89 #xc2)
+                   (branch nil ready)
+                   (mark-label c nonempty)
+                   (emit-helper c +exec-pop-value+)
+                   (mark-label c ready)
+                   (store-home (first operands) 0)
+                   (store-home (second operands) 2))
+                 (emit-pop-value c operands #'store-home)))
             (:bind-values
-             (if register-bind
-                 (progn (emit-register-bind c operands #'store-home (eq register-bind :recover))
-                        (setf register-bind nil))
-                 (emit-bind-values c operands #'store-home)))
+             (cond (register-bind
+                    (emit-register-bind c operands #'store-home (eq register-bind :recover))
+                    (setf register-bind nil))
+                   ((eql id (cdr drain))
+                    (assert (null operands))
+                    (let ((done (fresh-label)))
+                      (empty-rest-branch #x86 done)
+                      (emit-bind-values c operands #'store-home)
+                      (mark-label c done)))
+                   (t (emit-bind-values c operands #'store-home))))
             (:take-primary
              (destructuring-bind (dst) operands
                (helper +exec-restore+)
@@ -2187,13 +2273,22 @@
              (assert (null operands))
              (emit-saved-results c)
              (epilogue #xf8)))
-          (when (record-core-map c contract operands prior-maps op id return-roots)
+          (when (and (not (eql id (caar cold-polls)))
+                     (record-core-map c contract operands prior-maps op id return-roots))
             (let ((reg (and result-registers (gethash id result-registers))))
               (resume id (cond (reg (+ 16 reg))
                                ((eq register-bind :registers) 32)
                                (t 1)))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
+      ;; Keep call maps and AfterPoll records in physical PC order.
+      ;; Rejoin before the normal successor's edge moves.
+      (loop for (id slow resume) in (nreverse cold-polls)
+            for prior = (body-code-calls c) do
+        (mark-label c slow)
+        (service-poll id nil)
+        (record-core-map c (core-contract :poll) nil prior :poll id return-roots)
+        (branch nil resume))
       (emit-numeric-failures c transfer return-roots #'load-home)
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)

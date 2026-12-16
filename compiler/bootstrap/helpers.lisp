@@ -50,6 +50,19 @@
                                 (t (funcall callee))))))))))))
 
 #+egcl
+(defun helper-import (s name)
+  ;; Reserve the identity of a forward reference without defining it.
+  ;; The resolver remains callable before publication and after removal.
+  (let ((fn (helper-callable s name)))
+    (if (and fn (session-function-publisher s)
+             (not (gethash name (session-helpers s))))
+        (let ((base (if (consp name) (second name) name)) (writer (consp name)))
+          (unless (eq :loaded (gethash name (session-functions s)))
+            (egcl-prim::library-helper "%RESERVE-FUNCTION" base writer))
+          (vector base writer fn))
+        fn)))
+
+#+egcl
 (defun link-resident-structures (s core)
   ;; Reserve the upper range for dynamic layouts, disjoint from the
   ;; dense image layouts. FASLs also retain the symbolic descriptors.
@@ -99,6 +112,25 @@
             (lambda (object) (funcall (current) object)))))))
 
 #+egcl
+(defun helper-profile-mode (core name filep)
+  ;; Files can be loaded by a worker-enabled session even when built
+  ;; without one. In a live session only the worker consumes samples.
+  (let ((ops (core-function-operations core)))
+    (or (and name (eq egcl.abi::*machine-target* :x64)
+             (find :svref ops :key #'second)
+             (find :jump ops :key #'second)
+             (or filep
+                 (let ((mode (egcl-ext:getenv "EGCL_AUTO_T2")))
+                   (or (equal mode "background") (equal mode "adaptive"))))
+             ;; The index and length increments need no operand profile.
+             (loop for (read next) on ops
+                   when (and (eq (second read) :svref)
+                             (member (second next) '(:add :sub))
+                             (member (third read) (cdddr next)))
+                     collect (first next)))
+        :heat)))
+
+#+egcl
 (defun install-cold-helper (s form env &optional collect-body closed-layouts published-name)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
@@ -145,7 +177,7 @@
                         (egcl.abi::*structure-error-link*
                           (when descriptors (structure-error-links unit links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
-                        (egcl.abi::*profile-t1* :heat)
+                        (egcl.abi::*profile-t1* (helper-profile-mode core name collect-body))
                         (bytes (progn
                                  (when descriptors (link-resident-structures unit core))
                                  (emit-seed core 1 1)))
@@ -176,7 +208,7 @@
                  ;; test. Share its index within this body, including
                  ;; separately read (SETF name) forms.
                  (or (and imports (gethash name imports))
-                     (let ((fn (helper-callable s name)))
+                     (let ((fn (helper-import s name)))
                        (when fn
                          (if imports
                              (setf (gethash name imports)
@@ -189,7 +221,7 @@
                                   (:resolve (lambda (fn) (helper-designator s fn)))
                                   (:read #'symbol-value)
                                   (:bind #'helper-binding)))))))
-        (install (lower-seed unit definition #'slot :lift #'lift
+        (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body
                              :helper-slot (unless closed-layouts #'special-slot))
                  published-name)))))
 

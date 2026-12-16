@@ -3,6 +3,7 @@
 
 """Check the installed loop in a --profile --preload tests/asdf/loop-worker.lisp bundle."""
 from pathlib import Path
+import json
 import re
 import select
 import struct
@@ -14,14 +15,15 @@ binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 name = "LOOP-WORKER::ACCUMULATE-STEP"
 
 
-def installed(dump, target):
+def installed(dump, target, tier="T2", *, addresses=False):
     pos = 40
     while pos < len(dump):
         op, size = struct.unpack_from("<II", dump, pos)
         assert op == 0 and size > 56 and pos + size <= len(dump)
         end = dump.index(b"\0", pos + 56, pos + size)
-        if dump[pos + 56:end].decode() == "T2:" + target:
-            yield dump[end + 1:pos + size]
+        if dump[pos + 56:end].decode() == tier + ":" + target:
+            code = dump[end + 1:pos + size]
+            yield (struct.unpack_from("<Q", dump, pos + 32)[0], code) if addresses else code
         pos += size
 
 
@@ -33,6 +35,30 @@ def decode(body, work):
     rows = [(int(pc, 16), text) for pc, text in
             re.findall(r"^\s*([0-9a-f]+):\t[^\t\n]*\t(.+)$", asm, re.M)]
     return rows
+
+
+def hot_iteration(rows, *, short_backedge=False):
+    # Follow a positive fixnum iteration. The ordinary poll, type
+    # checks, zero and overflow branches must all fall through.
+    positions = {pc: i for i, (pc, _) in enumerate(rows)}
+    header = next(i for i, (_, op) in enumerate(rows) if op.startswith("cmpb") and "0x157(%r15)" in op)
+    assert rows[header + 1][1].startswith("jne "), rows[header:header+2]
+    hot = []
+    i = header
+    for _ in rows:
+        op = rows[i][1]
+        hot.append(op)
+        jump = re.fullmatch(r"(jmp|jne|jl)\s+0x([0-9a-f]+)", op)
+        if jump and (jump[1] == "jmp" or int(jump[2], 16) < rows[header][0]):
+            if short_backedge:
+                assert jump[1] in ("jne", "jl") and rows[i+1][0] - rows[i][0] == 2, op
+            i = positions[int(jump[2], 16)]
+        else:
+            i += 1
+        if i == header:
+            break
+    assert i == header and not any(op.startswith("call") for op in hot), hot
+    return hot
 
 
 def check_leaf(body, work):
@@ -125,6 +151,126 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert call("(local-sum 3d0 0)") == "6.0d0"
             assert call("(local-sum -0d0 10)") == "10"
             assert call(f"(local-sum 3 {leaf_input})") == local_result
+            # Discarded IFs still run their test once and only the selected
+            # arm. A last IF must preserve all the values of that arm.
+            assert call("(defun effect-check (yes) (let ((n 0)) "
+                        "(if (progn (incf n) yes) (incf n 10) (incf n 20)) "
+                        "(tagbody (if yes (go done)) (incf n 100) done) "
+                        "(if yes (values n 1) (values n 2))))") == "EFFECT-CHECK"
+            assert call("(list (multiple-value-list (effect-check t)) "
+                        "(multiple-value-list (effect-check nil)))") == "((11 1) (121 2))"
+            # EQ must snapshot the left value if the right operand writes it.
+            assert call("(let ((n 1)) (if (eq n (setq n 2)) :wrong n))") == "2"
+            assert call("(let ((n 1)) (symbol-macrolet ((rhs (setq n 2))) "
+                        "(if (eq n rhs) :wrong n)))") == "2"
+            # A checked limit can vary between calls. The counter starts
+            # below it and reaches it exactly by unit steps.
+            assert call("(defun walk-limit (n) (declare (type (integer 0 100) n)) "
+                        "(let ((i 0)) (tagbody again (if (eq i n) (return-from walk-limit i)) "
+                        "(setq i (+ i 1)) (go again))))") == "WALK-LIMIT"
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'walk-limit)") != "2":
+                assert time.monotonic() < deadline
+                assert call("(dotimes (k 1000) (walk-limit 100))") == "NIL"
+                time.sleep(.01)
+            assert call("(list (walk-limit 0) (walk-limit 71) (walk-limit 100))") == "(0 71 100)"
+            assert call("(handler-case (walk-limit 101) "
+                        "(type-error (c) (type-error-datum c)))") == "101"
+            assert call("(let ((sum 0)) (dotimes (i -1) (incf sum)) "
+                        "(dotimes (i 5 sum) (incf sum i)))") == "10"
+            for fn in ("walk-array", "walk-index", "walk-count", "walk-sum"):
+                decl = "(declare (type fixnum i))" if fn == "walk-index" else ""
+                body = ("(dotimes (i (length a) i))" if fn == "walk-count" else
+                        f"(let ((i 0) (n (length a))) {decl} (tagbody again "
+                        f"(if (eq i n) (return-from {fn} i)) (setq i (+ i 1)) (go again)))")
+                if fn == "walk-sum":
+                    body = "(let ((s 0)) (dotimes (i (length a) s) (incf s i)))"
+                assert call(f"(defun {fn} (a) (declare (type (simple-array double-float (*)) a)) "
+                            f"{body})") == fn.upper()
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline
+                    assert call("(let ((a (make-array 100 :element-type 'double-float :initial-element 0d0))) "
+                                f"(dotimes (k 1000) ({fn} a)))") == "NIL"
+                    time.sleep(.01)
+                for size in (0, 1, 513):
+                    answer = size * (size - 1) // 2 if fn == "walk-sum" else size
+                    assert call(f"({fn} (make-array {size} :element-type 'double-float "
+                                ":initial-element 0d0))") == str(answer)
+            assert call("(defun sum-vector (a) (let ((s 0)) (dotimes (i (length a) s) "
+                        "(incf s (svref a i)))))") == "SUM-VECTOR"
+            assert call("(defun sum-mixed (a) (let ((s 0)) (dotimes (i (length a) s) "
+                        "(incf s (svref a i)))))") == "SUM-MIXED"
+            assert call("(defun sum-once (a) (incf loop-worker::*calls*) "
+                        "(let ((s 0)) (dotimes (i (length a) s) (incf s (svref a i)))))") == "SUM-ONCE"
+            assert call("(defun fetch-vector (a i) (svref a i))") == "FETCH-VECTOR"
+            assert call("(defun negative-vector (a) (svref a -1))") == "NEGATIVE-VECTOR"
+            assert call("(defun sum-other (a b) (let ((s 0)) (dotimes (i (length a) s) "
+                        "(incf s (svref b i)))))") == "SUM-OTHER"
+            assert call("(defun sum-rebound (a b) (let ((s 0)) (dotimes (i (length a) s) "
+                        "(setq a b) (incf s (svref a i)))))") == "SUM-REBOUND"
+            for fn, args in (("sum-other", "#(1 2) #(3 4)"), ("sum-rebound", "#(1 2) #(3 4)"),
+                             ("sum-vector", "#(2 -3 7)"), ("sum-mixed", "#(1 2.5 4)"),
+                             ("sum-once", "#(1 2)"), ("fetch-vector", "#(2 -3 7) 1"),
+                             ("negative-vector", "#()")):
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline
+                    form = f"({fn} {args})"
+                    if fn == "negative-vector":
+                        form = f"(handler-case {form} (type-error () nil))"
+                    trips = 6000 if fn in ("sum-vector", "sum-mixed", "sum-once") else 1000
+                    assert call(f"(dotimes (i {trips}) {form})") == "NIL"
+                    time.sleep(.01)
+            for fn in ("sum-other", "sum-rebound"):
+                assert call(f"({fn} #(1 2) #(3 4))") == "7"
+                assert call(f"(handler-case ({fn} #(1 2) #(3)) "
+                            "(type-error (c) (type-error-datum c)))") == "1"
+            assert call("(sum-mixed #(1 2.5 4))") == "7.5"
+            assert call("(sum-mixed #(2 -3 7))") == "6"
+            # Miss after a prefix, then finish the suffix. Never replay
+            # the effect before the loop or feed a wrapped sum to T1.
+            for data, expected in (("#(1 2.5 4)", "7.5"),
+                                   ("#(4611686018427387903 1 5)", "4611686018427387909"),
+                                   ("#(-4611686018427387904 -1 -5)", "-4611686018427387910")):
+                assert call("(let ((loop-worker::*calls* 40)) "
+                            f"(list (sum-once {data}) loop-worker::*calls*))") == f"({expected} 41)"
+            assert call("(let ((loop-worker::*calls* 40)) "
+                        "(list (sum-once nil) loop-worker::*calls*))") == "(0 41)"
+            assert call("(sum-vector #())") == "0"
+            assert call("(sum-vector nil)") == "0"
+            assert call("(sum-vector (make-array 5 :fill-pointer 0))") == "0"
+            for seq in ("'(1 2)", "(make-array 3 :fill-pointer 2)",
+                        "(make-array 2 :displaced-to (vector 1 2 3))"):
+                assert call(f"(handler-case (sum-vector {seq}) "
+                            "(type-error (c) (type-error-expected-type c)))") == "SIMPLE-VECTOR"
+            assert call("(sum-vector #(2 -3 7))") == "6"
+            assert call("(sum-vector #(1 2.5 4))") == "7.5"
+            assert call("(fetch-vector #(2 -3 7) 1)") == "-3"
+            for form, datum in (("(fetch-vector :wrong 0)", ":WRONG"),
+                                ("(fetch-vector #(2) 1)", "1"),
+                                ("(fetch-vector #(2) :bad)", ":BAD"),
+                                ("(negative-vector #(2))", "-1")):
+                assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == datum
+            # Force a real checked counter overflow after one successful
+            # iteration. Resuming before ADD must preserve the advanced cursor.
+            assert call("(defun near-limit (a) (let ((n 4611686018427387902)) "
+                        "(tagbody again (if a (progn (setq a (cdr a)) (incf n) (go again)))) n))") == "NEAR-LIMIT"
+            assert call("(defun count-sequence (a) (dotimes (i (length a) i)))") == "COUNT-SEQUENCE"
+            malformed = "(handler-case (count-sequence '(a . b)) (type-error (c) (type-error-datum c)))"
+            assert call(malformed) == "B"
+            for fn in ("near-limit", "count-sequence"):
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline
+                    assert call(f"(dotimes (i 5000) ({fn} '(1)))") == "NIL"
+                    time.sleep(.01)
+            assert call("(near-limit '(a b c))") == "4611686018427387905"
+            assert call("(near-limit '(a))") == "4611686018427387903"
+            assert call("(count-sequence nil)") == "0"
+            assert call("(count-sequence '(a b c))") == "3"
+            assert call("(count-sequence (make-array 10 :fill-pointer 4))") == "4"
+            assert call(malformed) == "B"
             # Both arithmetic operations are safe. The next iteration's
             # accumulator declaration can still fail without overflowing.
             assert call("(defun checked-sum (n start) "
@@ -136,6 +282,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                 assert time.monotonic() < deadline
                 assert call("(dotimes (i 1000) (checked-sum 100 0))") == "NIL"
                 time.sleep(.01)
+            for bad in ("-1", "101", "3.5d0"):
+                assert call(f"(handler-case (checked-sum {bad} 0) "
+                            "(type-error (c) (type-error-datum c)))") == bad
+            assert call("(checked-sum 0 5050)") == "5050"
             assert call("(checked-sum 100 0)") == "5050"
             assert call("(handler-case (checked-sum 100 1) "
                         "(type-error (c) (type-error-datum c)))") == "5051"
@@ -158,6 +308,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                             assert time.monotonic() < deadline
                             assert call("(dotimes (i 5000) (pass-small 42))") == "NIL"
                             time.sleep(.01)
+            check_backoff(call)
+            check_linkage(call)
+            check_generic_entry(call)
+            check_primary_cache(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -166,30 +320,102 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    # Every part of the initial empty rest packet is bypassed. An
+    # unrelated outer packet must never be popped by a generic entry.
+    for tier in ("T1", "T2"):
+        [body] = installed(dump, "COMMON-LISP-USER::FLEXIBLE", tier)
+        rows = decode(body, work)
+        for offset, jump in (("0xf8", "jbe"), ("0xe0", "ja"), ("0x90", "jbe")):
+            site = next(pc for pc, op in rows if op.startswith("call") and offset + "(%r15)" in op)
+            branches = [(pc, int(op.split()[-1], 16)) for pc, op in rows
+                        if pc < site and op.startswith(jump + " ")]
+            assert branches and site - branches[-1][0] < 64, (tier, offset)
+            destination = branches[-1][1]
+            assert (destination > site if jump == "jbe" else site - 7 <= destination <= site), (tier, offset)
+    # Both promoted callers must load the same RW slot, even though
+    # their machine code and retained pools are independent.
+    def slot(caller, tier="T2"):
+        [(pc, body)] = installed(dump, "COMMON-LISP-USER::" + caller, tier, addresses=True)
+        [load] = [i for i, op in decode(body, work)
+                  if body[i:i + 3] == b"\x48\x8b\x05" and body[i+7:i+10] == b"\xff\x50\x05"]
+        return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
+
+    assert slot("READ-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
+    [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
+    for candidate, checks in ((first, 1), (retry, 2)):
+        ops = [op for _, op in decode(candidate, work)]
+        [read] = [i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op]
+        overflow = next(i for i in range(read, len(ops)) if ops[i].startswith("jo "))
+        assert sum("test" in op and "$0x1," in op for op in ops[read:overflow]) == checks
+    assert not any(op.startswith("addss") for _, op in decode(first, work))
+    retry_ops = [op for _, op in decode(retry, work)]
+    assert sum(op.startswith("addss") for op in retry_ops) == 1
+    assert not any("mxcsr" in op for op in retry_ops)
     [body] = installed(dump, name)
     [leaf] = installed(dump, target.upper())
-    [checked] = installed(dump, "COMMON-LISP-USER::CHECKED-SUM")
-    checked_ops = [op.split()[0] for _, op in decode(checked, work)]
-    assert "add" in checked_ops and "jo" not in checked_ops, checked_ops
-    [local] = installed(dump, "COMMON-LISP-USER::LOCAL-SUM")
-    rows = decode(local, work)
-    # Follow a positive fixnum iteration. The poll takes its clear
-    # branch, type misses, zero and overflow branches fall through.
-    positions = {pc: i for i, (pc, _) in enumerate(rows)}
-    header = next(i for i, (_, op) in enumerate(rows) if op.startswith("cmpb") and "0x157(%r15)" in op)
-    hot = []
-    i = header
-    for _ in rows:
-        op = rows[i][1]
-        hot.append(op)
-        jump = re.fullmatch(r"(jmp|je)\s+0x([0-9a-f]+)", op)
-        if jump and (jump[1] == "jmp" or len(hot) == 2):
-            i = positions[int(jump[2], 16)]
+    for suffix in ("WALK-LIMIT", "WALK-ARRAY", "WALK-INDEX"):
+        [limit] = installed(dump, "COMMON-LISP-USER::" + suffix)
+        hot = hot_iteration(decode(limit, work), short_backedge=True)
+        # Neither the discarded NIL nor its stack home should survive.
+        assert not any("0x20(%r15)" in op or "(%rbp)" in op for op in hot), (suffix, hot)
+        limit_ops = [op.split()[0] for op in hot]
+        assert "add" in limit_ops and "jo" not in limit_ops, (suffix, limit_ops)
+        # The continuing edge goes directly to the increment, which
+        # falls through into the poll without a second branch.
+        assert limit_ops == ["cmpb", "jne", "cmp", "jne", "add"], (suffix, hot)
+    [count] = installed(dump, "COMMON-LISP-USER::WALK-COUNT")
+    path = hot_iteration(decode(count, work), short_backedge=True)
+    assert [op.split()[0] for op in path] == ["cmpb", "jne", "cmp", "jl", "add"], path
+    [summed] = installed(dump, "COMMON-LISP-USER::WALK-SUM")
+    ops = [op.split()[0] for op in hot_iteration(decode(summed, work), short_backedge=True)]
+    assert ops[:4] == ["cmpb", "jne", "cmp", "jl"], ops
+    assert ops.count("add") == 2 and "jo" in ops and "jmp" not in ops, ops
+    for fn, tagged in (("SUM-VECTOR", False), ("SUM-MIXED", False), ("SUM-ONCE", False), ("FETCH-VECTOR", True), ("NEGATIVE-VECTOR", False),
+                       ("SUM-OTHER", False), ("SUM-REBOUND", False)):
+        [vector] = installed(dump, "COMMON-LISP-USER::" + fn)
+        ops = [op for _, op in decode(vector, work)]
+        assert any("$0x1,%r11b" in op for op in ops) == tagged, ops
+        # LENGTH also contains an unsigned layout branch. Inspect only
+        # the instruction immediately before the indexed payload load.
+        [read] = [i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op]
+        if fn in ("SUM-VECTOR", "SUM-ONCE", "SUM-MIXED"):
+            guards = [i for i, op in enumerate(ops) if "$0x3,-0x7(%rax)" in op]
+            assert guards and guards[0] < next(i for i, op in enumerate(ops) if "0x157(%r15)" in op)
+            assert not ops[read - 1].startswith(("jae ", "jne ")), ops
+            base = ops[read].split("0x9(")[1].split(",")[0]
+            assert not (ops[read - 1].startswith("mov ") and
+                        ops[read - 1].endswith("," + base)), (fn, ops)
+            overflow = next(i for i in range(read, len(ops)) if ops[i].startswith("jo "))
+            arithmetic = ops[read:overflow]
+            assert sum("test" in op and "$0x1," in op for op in arithmetic) == (
+                2 if fn == "SUM-MIXED" else 1), (fn, arithmetic)
         else:
-            i += 1
-        if i == header:
-            break
-    assert i == header and not any(op.startswith("call") for op in hot), hot
+            assert ops[read - 1].startswith("jae "), (fn, ops)
+    [near] = installed(dump, "COMMON-LISP-USER::NEAR-LIMIT")
+    near_ops = [op for _, op in decode(near, work)]
+    assert any(op.startswith("jo ") for op in near_ops), near_ops
+    assert any("incq" in op and "0x68(%r15)" in op for op in near_ops), near_ops
+    [seq] = installed(dump, "COMMON-LISP-USER::COUNT-SEQUENCE")
+    rows = decode(seq, work)
+    [walk, count] = [i for i, (_, op) in enumerate(rows) if op.startswith("cmpb") and "0x157(%r15)" in op]
+    assert any(op.startswith("jo ") for _, op in rows[walk:count])
+    assert [op.split()[0] for _, op in rows[count:count+4]] == ["cmpb", "jne", "cmp", "jl"]
+    [checked] = installed(dump, "COMMON-LISP-USER::CHECKED-SUM")
+    checked_rows = decode(checked, work)
+    # The loop tests the full tagged word against zero. A tag-bit
+    # test or the 32-bit safepoint poll cannot substitute for this.
+    assert any(re.fullmatch(r"test\s+(%r(?:[abcd]x|[sd]i|[sb]p|[89]|1[0-5])),\1", op) for _, op in checked_rows), checked_rows
+    checked_ops = [op.split()[0] for _, op in checked_rows]
+    assert "add" in checked_ops and "jo" not in checked_ops, checked_ops
+    # Bounds failures transfer out of line. Success must no longer
+    # jump over the error call after each unsigned comparison.
+    # The entry checks the upper bound of 100 (tagged as 200).
+    # The decreasing index needs no second check on the backedge.
+    assert sum("$0xc8," in op for _, op in checked_rows) == 1, checked_rows
+    bounds = [i for i, op in enumerate(checked_ops) if op == "ja"]
+    assert len(bounds) >= 2 and all(checked_ops[i + 1] != "jmp" for i in bounds), checked_ops
+    [local] = installed(dump, "COMMON-LISP-USER::LOCAL-SUM")
+    hot = hot_iteration(decode(local, work))
     # A full-width FIXNUM test branches on its tag. A materialized
     # predicate would compare against the NIL slot in the execution.
     assert not any("0x20(%r15)" in op for op in hot), hot
@@ -199,8 +425,262 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     check_loop(body, work)
 
 
+def check_generic_entry(call):
+    # The generated dispatcher needs retained Core just like a DEFUN.
+    # Method replacement must still update the original live plan.
+    call("(defgeneric dispatch-it (x))")
+    call("(defmethod dispatch-it ((x integer)) (values (+ x 1) :old))")
+    call("(defmethod dispatch-it ((x string)) (length x))")
+    assert call("(defparameter *saved-dispatch* #'dispatch-it)") == "*SAVED-DISPATCH*"
+    assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'dispatch-it)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (dispatch-it i))") == "NIL"
+        time.sleep(.02)
+    assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
+    assert call('(dispatch-it "XYZ")') == "3"
+    call("(defmethod dispatch-it ((x integer)) (values (+ x 2) :new))")
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(multiple-value-list (funcall *saved-dispatch* 41))") == "(43 :NEW)"
+    assert call("(egcl-ext:function-tier 'dispatch-it)") == "2"
+
+    # A generic with no methods can change its optional tail without
+    # replacing the callable. NIL is a supplied argument in either slot.
+    call("(defgeneric flexible (x y))")
+    call("(defparameter *flex* #'flexible)")
+    call("(defgeneric flexible (x y &optional z))")
+    call("(defmethod flexible (x y &optional z) (list x y z))")
+    deadline = time.monotonic() + 30
+    for tier in ("1", "2"):
+        while call("(egcl-ext:function-tier 'flexible)") != tier:
+            assert time.monotonic() < deadline
+            assert call("(dotimes (i 5000) (flexible i nil))") == "NIL"
+            time.sleep(.02)
+        assert call("(funcall *flex* nil nil)") == "(NIL NIL NIL)"
+        assert call("(flexible 1 2 3)") == "(1 2 3)"
+        assert call("(handler-case (flexible 1) (error () :short))") == ":SHORT"
+        assert call("(handler-case (flexible 1 2 3 4) (error () :long))") == ":LONG"
+        assert call("(multiple-value-list (multiple-value-prog1 (values 7 8 9 10 11) "
+                    "(flexible 1 2)))") == "(7 8 9 10 11)"
+
+
+
+def check_primary_cache(call):
+    # Inspect the live profile so a dispatcher that always misses fails too.
+    def cached(name, secondary=False):
+        check = "(svref v 12)" if secondary else "(functionp (svref v 11))"
+        return call(f"(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'{name})) 3) "
+                    "when (and (simple-vector-p v) (= (length v) 15)) "
+                    f"return (if {check} :hot :cold))")
+
+    call("(defclass cache-base () ())")
+    call("(defclass cache-child (cache-base) ())")
+    call("(defparameter *obj* (make-instance 'cache-base))")
+    call("(defparameter *child* (make-instance 'cache-child))")
+    call("(defgeneric cache-add (x y))")
+    call("(defmethod cache-add ((x cache-base) y) (values (+ 1 y) :old))")
+    call("(defparameter *add* #'cache-add)")
+    assert call("(dotimes (i 31) (cache-add *obj* i))") == "NIL"
+    assert cached("cache-add") == ":COLD"
+    assert call("(values (cache-add *obj* 31))") == "32"
+    assert cached("cache-add") == ":HOT"
+    count = 32
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'cache-add)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (cache-add *obj* i))") == "NIL"
+        count += 5000
+        time.sleep(.02)
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(multiple-value-list (cache-add *obj* 41))") == "(42 :OLD)"
+    assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == f"((CACHE-BASE {count + 1}))"
+    assert call("(egcl-ext:generic-receiver-profile-count 'cache-add)") == str(count + 1)
+    call("(defmethod cache-add ((x cache-base) y) (values (+ 2 y) :new))")
+    assert call("(multiple-value-list (funcall *add* *obj* 41))") == "(43 :NEW)"
+    assert cached("cache-add") == ":COLD"
+    assert call("(dotimes (i 31) (cache-add *obj* i))") == "NIL"
+    assert cached("cache-add") == ":HOT"
+    assert call("(values (cache-add *child* 3))") == "5"
+    assert cached("cache-add") == ":HOT"
+    assert cached("cache-add", secondary=True) == ":COLD"
+    assert call("(dotimes (i 40) (cache-add *child* i))") == "NIL"
+    assert cached("cache-add", secondary=True) == ":HOT"
+    assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == "((CACHE-BASE 32) (CACHE-CHILD 41))"
+    assert call("(handler-case (cache-add nil 5) (error () :miss))") == ":MISS"
+    call("(defmethod cache-add ((x cache-child) y) (+ y 10))")
+    assert call("(funcall *add* *child* 3)") == "13"
+    assert cached("cache-add") == ":COLD"
+    assert cached("cache-add", secondary=True) == ":COLD"
+
+    # A non-instance cannot match an empty secondary slot.
+    call("(defmethod cache-one ((x cache-base)) :hit)")
+    assert call("(dotimes (i 40) (cache-one *obj*))") == "NIL"
+    assert cached("cache-one") == ":HOT"
+    assert call("(handler-case (cache-one nil) (error () :miss))") == ":MISS"
+
+    # Matching one argument by class cannot prove either EQL constraint.
+    for name, args, good, bad in [
+        ("cache-id", "((x (eql *obj*)))", "*obj*", "(make-instance 'cache-base)"),
+        ("cache-key", "((x cache-base) (y (eql 2)))", "*obj* 2", "*obj* 3"),
+    ]:
+        call(f"(defmethod {name} {args} :hit)")
+        assert call(f"(dotimes (i 40) ({name} {good}))") == "NIL"
+        assert cached(name) == ":COLD"
+        assert call(f"(handler-case ({name} {bad}) (error () :miss))") == ":MISS"
+
+
+def check_linkage(call):
+    # The first reader and writer precede both definitions. Reserving
+    # linkage must neither bind them nor make them visible to FBOUNDP.
+    assert call("(defun read-link (x) (linked x))") == "READ-LINK"
+    assert call("(defun write-link (v x) (setf (linked x) v))") == "WRITE-LINK"
+    assert call("(list (fboundp 'linked) (fboundp '(setf linked)))") == "(NIL NIL)"
+    assert call("(handler-case (read-link 4) (undefined-function () :ok))") == ":OK"
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(defun linked (x) (+ x 1))") == "LINKED"
+    assert call("(handler-case (write-link 10 4) (undefined-function () :ok))") == ":OK"
+    assert call("(defun (setf linked) (y x) (+ y x))") == "(SETF LINKED)"
+    assert call("(defparameter *old-link* #'linked)") == "*OLD-LINK*"
+    assert call("(defun other-link (x) (linked x))") == "OTHER-LINK"
+    for caller in ("read-link", "other-link"):
+        assert call(f"({caller} 4)") == "5"
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{caller})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 20000) ({caller} 1))") == "NIL"
+            time.sleep(.01)
+    assert call("(write-link 10 4)") == "14"
+    assert call("(defun linked (x) (+ x 2))") == "LINKED"
+    assert call("(defun (setf linked) (y x) (- y x))") == "(SETF LINKED)"
+    assert call("(list (read-link 4) (other-link 5) (write-link 10 4))") == "(6 7 6)"
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(fmakunbound 'linked)") == "LINKED"
+    assert call("(handler-case (read-link 4) (undefined-function () :ok))") == ":OK"
+    assert call("(write-link 10 4)") == "6"
+    assert call("(defun linked (x) (+ x 3))") == "LINKED"
+    assert call("(list (other-link 4) (funcall *old-link* 4))") == "(7 5)"
+
+
+def check_backoff(call):
+    def promote(name):
+        form = (f"(defun {name} (a) (incf loop-worker::*calls*) "
+                "(let ((s 0)) (dotimes (i (length a) s) (incf s (svref a i)))))")
+        assert call(form) == name.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 20000) ({name} #(1 2 3)))") == "NIL"
+            time.sleep(.01)
+
+    promote("change-input")
+    promote("stable-input")
+    assert call("(defparameter *old-input* #'change-input)") == "*OLD-INPUT*"
+    # Replace the binding while keeping the first specialized body alive.
+    promote("change-input")
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    assert call("(funcall *old-input* #(1 2.5 4))") == "7.5"
+    assert call("(egcl-ext:function-tier *old-input*)") == "2"
+    assert call("(let ((loop-worker::*calls* 0) (s 0)) "
+                "(dotimes (i 304) (setq s (funcall *old-input* #(1 2.5 4)))) "
+                "(list s loop-worker::*calls*))") == "(7.5 304)"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1, 7]
+    assert sum(e["kind"] == "demotion" for e in events) == 1
+    assert call("(egcl-ext:function-tier *old-input*)") == "1"
+    assert call("(egcl-ext:function-tier 'change-input)") == "2"
+    assert call("(egcl-ext:function-tier 'stable-input)") == "2"
+    # Entry guard failures have the same budget as arithmetic misses.
+    assert call("(dotimes (i 16) (change-input nil))") == "NIL"
+    assert call("(egcl-ext:function-tier 'change-input)") == "1"
+    assert call("(stable-input #(1 2 3))") == "6"
+    assert call("(egcl-ext:function-tier 'stable-input)") == "2"
+
+    # T1 heat restarts at demotion, while lifetime diagnostics survive.
+    before = int(call("(egcl-ext:function-invoke-count 'stable-input)"))
+    assert call("(dotimes (i 32) (stable-input #(1 2.5 4)))") == "NIL"
+    assert int(call("(egcl-ext:function-invoke-count 'stable-input)")) >= before
+    assert call("(egcl-ext:function-tier 'stable-input)") == "1"
+    # A failed entry guard is not repairable by generic arithmetic.
+    assert call("(dotimes (i 20000) (change-input nil))") == "NIL"
+    time.sleep(.1)
+    assert call("(egcl-ext:function-tier 'change-input)") == "1"
+    assert call("(egcl-ext:function-tier 'stable-input)") == "1"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'stable-input)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 20000) (stable-input #(1 2.5 4)))") == "NIL"
+        time.sleep(.02)
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    assert call("(let ((loop-worker::*calls* 0) (s 0)) "
+                "(dotimes (i 2000) (setq s (stable-input #(1 2.5 4)))) "
+                "(list s loop-worker::*calls*))") == "(7.5 2000)"
+    assert call("(stable-input #(4611686018427387903 1))") == "4611686018427387904"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert not any(e["kind"] in ("deopts-at-return", "demotion") for e in events)
+    assert call("(egcl-ext:function-tier 'stable-input)") == "2"
+    assert call("(egcl-ext:function-tier 'change-input)") == "1"
+    # Use the generic T1 result as an independent bit-level oracle.
+    for n in (0, 1, -1, 16777217, -16777219, (1 << 62) - 1, -(1 << 62)):
+        for operands in (f"{n} 0.5", f"-0.5 {n}"):
+            assert call(f"(let ((v #({operands}))) "
+                        "(= (egcl-prim:single-bits (stable-input v)) "
+                        "(egcl-prim:single-bits (change-input v))))") == "T"
+    assert call("(stable-input #(1 2.5d0 4))") == "7.5d0"
+    assert call("(stable-input #(1 2.5 3.5))") == "7.0"
+    assert call("(handler-case (stable-input (vector 1 (egcl-prim:bits-single #x7f800001))) "
+                "(floating-point-invalid-operation (c) (arithmetic-error-operation c)))") == "+"
+    assert call("(egcl-ext:function-tier 'stable-input)") == "2"
+    assert call("(let ((old (egcl-ext:float-traps))) "
+                "(unwind-protect (progn (egcl-ext:set-float-traps nil) "
+                "(egcl-prim:single-bits (stable-input "
+                "(vector 1 (egcl-prim:bits-single #x7f800001))))) "
+                "(egcl-ext:set-float-traps old)))") == str(0x7fc00001)
+    assert call("(egcl-ext:float-traps)") == "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)"
+    assert call("(egcl-prim:single-bits (stable-input "
+                "(vector 0 (egcl-prim:bits-single 1))))") == "1"
+    # Even a maximum fixnum cannot push the largest finite single to infinity.
+    for bits, n in ((0x7f7fffff, (1 << 62) - 1), (0xff7fffff, -(1 << 62)),
+                    (0x7f800000, 1), (0xff800000, -1), (0x7fc00001, 1)):
+        single = f"(egcl-prim:bits-single {bits})"
+        for pair in (f"{n} {single}", f"{single} {n}"):
+            assert call(f"(egcl-prim:single-bits (stable-input (vector {pair})))") == str(bits)
+    # The retry still checks layout, but cannot schedule another retry.
+    assert call("(dotimes (i 20000) (stable-input nil))") == "NIL"
+    time.sleep(.1)
+    assert call("(egcl-ext:function-tier 'stable-input)") == "1"
+
+
+def check_sampling(work):
+    source = ("(defun probe-vector (a) (let ((s 0)) "
+              "(dotimes (i (length a) s) (incf s (svref a i)))))")
+    path = work / "probe.lisp"
+    path.write_text(source)
+    # A file compiled without a worker can be loaded by a different session.
+    for mode, form in [("", source + '\n(compile-file "probe.lisp")'),
+                       ("background", source), ("adaptive", '(load "probe.fasl")')]:
+        dump = work / (mode + "-t1.dump")
+        env = dict(PATH="/nonexistent", HOME=str(work), EGCL_PERF_JITDUMP=str(dump))
+        if mode:
+            env["EGCL_AUTO_T2"] = mode
+        result = subprocess.run([binary], cwd=work, env=env, timeout=30, check=True,
+                                input=form + "\n(probe-vector #(1 2 3))\n",
+                                text=True, capture_output=True)
+        assert result.stdout.splitlines()[-1] == "6", result.stdout
+        [body] = installed(dump.read_bytes(), "COMMON-LISP-USER::PROBE-VECTOR", "T1")
+        gate = bytes.fromhex("41 81 3b 00 40 00 00 73 05 e8")
+        assert body.count(gate) == int(bool(mode)), mode
+        if not mode:
+            path.unlink()
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    check_sampling(work)
     # Compile the alternate entry independently after restoring the image.
     # The paired emitter supplies the byte-level reference and T1 maps.
     probe = subprocess.run([binary], cwd=work, env=dict(PATH="/nonexistent", HOME=directory),

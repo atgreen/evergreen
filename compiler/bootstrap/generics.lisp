@@ -57,6 +57,54 @@
 ;; The compiler and the loaded file may see different definitions. Keep
 ;; one mutable plan per compile-time generic so saved function objects
 ;; and recursive calls observe subsequent method replacements.
+(defun guarded-primary-call (s name state profile receiver other)
+  ;; Method and class objects stay in traced literals in the owner.
+  ;; Only the access operations cross the compiler worker boundary.
+  (let ((fn (gensym)) (p (gensym)) (class (gensym))
+        (slow (mop-symbol s (if other "%DISPATCH-TWO" "%DISPATCH-ONE")))
+        (args (if other (list receiver other) (list receiver))))
+    ;; A same-session COMPILE-FILE plan can already hold functions.
+    ;; Keep that live literal outside AND's portable expansion check.
+    (let ((key (gensym)) (offset (gensym)) (live (gensym)))
+      `(let* ((,p ',profile) (,live ',state) (,fn (svref ,p 11))
+              (,key (and ,fn (eq (car ,live) (svref ,p 0))
+                         (let ((,class (,(mop-symbol s "%RECEIVER-CLASS") ,receiver)))
+                           (cond ((eq ,class (svref ,p 3)) (incf (svref ,p 7)) 0)
+                                 ((and ,class (eq ,class (svref ,p 12)))
+                                  (incf (svref ,p 8)) 1))))))
+         (if ,key
+             (progn
+               (incf (svref ,p 1))
+               ,(if other
+                    `(funcall ,fn nil ,@args)
+                    `(let ((,offset (if (eql ,key 0) (svref ,p 13) (svref ,p 14))))
+                       (if ,offset
+                           (,(mop-symbol s "%READ-AT") ,receiver ,offset ,fn)
+                           (funcall ,fn nil ,receiver)))))
+             (,slow ',name ,live ,@args ,p))))))
+
+(defun live-generic-entry (s plan profile)
+  ;; Required arity is invariant. An empty generic may later accept
+  ;; optional or keyword arguments. Keep its full calling convention,
+  ;; including ordinary Lisp errors on missing required arguments.
+  (let* ((name (generic-plan-name plan)) (state (generic-plan-state plan))
+         (dispatch (mop-symbol s "%DISPATCH")) (tail (gensym))
+         (a (gensym)) (b (gensym)) (ap (gensym)) (bp (gensym)))
+    (case (generic-plan-arity plan)
+      (1 `(lambda (&optional (,a nil ,ap) &rest ,tail)
+            (if ,ap
+                (if ,tail
+                    (,dispatch ',name ',state (cons ,a ,tail) ',profile)
+                    ,(guarded-primary-call s name state profile a nil))
+                (,dispatch ',name ',state nil ',profile))))
+      (2 `(lambda (&optional (,a nil ,ap) (,b nil ,bp) &rest ,tail)
+            (if ,bp
+                (if ,tail
+                    (,dispatch ',name ',state (list* ,a ,b ,tail) ',profile)
+                    ,(guarded-primary-call s name state profile a b))
+                (,dispatch ',name ',state (if ,ap (list ,a) nil) ',profile))))
+      (t `(lambda (&rest ,tail) (,dispatch ',name ',state ,tail ',profile))))))
+
 (defun install-helper-generic (s plan)
   (let* ((name (generic-plan-name plan))
          (state (generic-plan-state plan))
@@ -65,17 +113,19 @@
     (if publish
         ;; Application function cells require an immutable native entry.
         ;; Its literal pool roots the live plan across method replacement.
-        (let* ((args (gensym))
-               (form `(lambda (&rest ,args)
-                        (,dispatch ',name (car ',state) (cdr ',state) ,args))))
-          (let ((entry (funcall (session-helper-installer s) s form nil)))
+        (let* ((profile (funcall (gethash (mop-symbol s "%ENSURE-RECEIVER-PROFILE")
+                                          (session-helpers s)) name))
+               (form (live-generic-entry s plan profile)))
+          ;; Keep Core under the same callable identity as an ordinary DEFUN.
+          ;; The live method plan stays in the owner’s traced literal pool.
+          (let ((entry (funcall (session-helper-installer s) s form nil nil nil name)))
             (funcall publish s name entry)
             (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
                      entry state)))
         (let* ((invoke (gethash dispatch (session-helpers s)))
                (link (gethash name (session-helper-links s)))
                (fn (lambda (&rest args)
-                     (funcall invoke name (car state) (cdr state) args))))
+                     (funcall invoke name state args nil))))
           (setf (gethash name (session-helpers s)) fn)
           (when link (setf (car link) fn))))
     (setf (gethash name (session-helper-generics s)) plan)))
@@ -166,20 +216,20 @@
           (environment-macros env))
     env))
 
-(defun install-method-row (s plan qualifier body specs signature early)
+(defun install-method-row (s plan qualifier body specs signature early &optional reader)
   ;; Qualifiers and ordered specializers identify a method. Keep the
   ;; private body identity distinct even when replacing a prior method.
   (let ((method (when (and early (session-function-publisher s))
                   (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
                            qualifier body specs signature))))
     (setf (car (generic-plan-state plan))
-          (cons (list* qualifier body specs signature (when method (list method)))
+          (cons (list* qualifier body specs signature (when method (if reader (list method reader) (list method))))
                 (remove-if (lambda (row) (and (eq qualifier (first row))
                                               (equal specs (third row))))
                            (generic-plan-methods plan))))
     method))
 
-(defun register-method (s name tail early)
+(defun register-method (s name tail early &optional reader)
   (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
          (lambda-list (pop tail))
          (parameters (required-parameters lambda-list))
@@ -215,7 +265,8 @@
         (when (and (not early) (session-native-file-p s))
           ;; Keep the lexical next-method continuation in scope while
           ;; emitting the native body. LOAD attaches it to the live plan.
-          (record-action s (list :method (list name qualifier specs signature)
+          (record-action s (list (if reader :reader-method :method)
+                                 (list* name qualifier specs signature (when reader (list reader)))
                                  (list* 'lambda params forms)))
           (return-from register-method nil))
         (if early
@@ -223,7 +274,7 @@
             (progn
               (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
-    (install-method-row s plan qualifier body specs signature early)))
+    (install-method-row s plan qualifier body specs signature early reader)))
 
 ;;; Attach a method closure to the live plan, as loading a FASL does.
 #+egcl
@@ -320,11 +371,10 @@
       `(,(standard-name s "DEFUN")
         ,(or (library-binding s name) name)
         (,@args ,@(when rest (list '&rest rest)))
-         (,(mop-symbol s "%DISPATCH") ',name (car ',(generic-plan-state plan))
-           (cdr ',(generic-plan-state plan))
+         (,(mop-symbol s "%DISPATCH") ',name ',(generic-plan-state plan)
            ,(cond ((null args) rest)
                   (rest `(list* ,@args ,rest))
-                  (t `(list ,@args))))) nil t)))
+                  (t `(list ,@args))) nil)) nil t)))
 
 (defun emit-initialization-state (s)
   (install-definition s
@@ -401,7 +451,7 @@
                (let ((object (gensym)) (arg (gensym))
                      (read (standard-name s "SLOT-VALUE")) (store (standard-name s "SETF")))
                  (unless (eq key :writer)
-                   (push (list value `(((,object ,name)) (,read ,object ',field))) methods))
+                   (push (list value `(((,object ,name)) (,read ,object ',field)) field) methods))
                  (unless (eq key :reader)
                    (push (list (if (eq key :writer) value (list store value))
                                `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))) methods))))
@@ -429,5 +479,5 @@
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))
           (when (and now (session-helper-installer s))
-            (register-method s (first method) (second method) t))
-          (when loadp (register-method s (first method) (second method) nil)))))))
+            (register-method s (first method) (second method) t (third method)))
+          (when loadp (register-method s (first method) (second method) nil (third method))))))))

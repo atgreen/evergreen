@@ -1126,3 +1126,920 @@ The overflow checks are gone, but repeated declaration checks remain.
 
 Without declarations the 957-byte SUM-DOWN disassembly was identical
 before and after at both placements.
+
+### Checked loop branches on x86-64 (eg2-foa4, eg2-00p0, eg2-js21)
+
+The checked SUM-DOWN loop used to test the index tag again before
+ZEROP, load a zero into a register for comparison, and jump over two
+error paths on each trip. Reusing the interval proof removed the
+second tag check (993 to 983 bytes). Its timing alone was inconclusive
+at offset zero, paired ratio 0.9217 (95% interval 0.7810–1.0252).
+
+The next change folds an adjacent dead zero into a full-width
+`test rbx,rbx` (978 bytes). The final change moves terminal error
+blocks after the normal return (956 bytes). The tag and bounds
+checks still branch to the same failure code. A valid iteration
+falls through to the next check.
+
+Run the pinned `local.py --typed --iterations 4000000` comparison
+above for each adjacent pair of builds. Each row uses 15 pairs on
+CPU 3 of the Core Ultra 7 255H. Jitdump confirmed both offsets.
+
+| Change | T2 shift | SUM-DOWN median before → after | Paired ratio (95% bootstrap CI) | SUM-JUMP median before → after |
+|---|---|---|---|---|
+| Compare with zero | 0 | 377.5 → 365.8 ms | 0.9648 (0.9640–0.9712) | 412.0 → 404.7 ms |
+| Compare with zero | 16 | 371.3 → 366.3 ms | 0.9882 (0.9846–0.9906) | 405.9 → 403.2 ms |
+| Move failure blocks | 0 | 366.2 → 331.0 ms | 0.9043 (0.9018–0.9062) | 404.0 → 349.7 ms |
+| Move failure blocks | 16 | 366.3 → 323.9 ms | 0.8867 (0.8824–0.8906) | 402.3 → 345.5 ms |
+
+For a direct comparison at offset zero, use `--typed --iterations 8000000`
+with SBCL (speed 3, safety 1) as the baseline and the final build as
+candidate. SUM-DOWN medians were 242.9 ms for SBCL and 674.9 ms for
+EGCL, paired ratio 2.7748 (2.7659–2.7967). The remaining difference
+includes checks on each trip and the cost of the driver.
+
+### Countdown range proof (eg2-9n3l)
+
+The zero exit narrows the checked index from 0..100 to 1..100 on
+the continuing edge. Subtracting one yields 0..99. Only the initial
+index now needs checking. The accumulator still needs its own check
+because its next value could exceed 5050. The checked SUM-DOWN body
+shrank from 956 to 926 bytes. The worker test checks the installed
+code and exercises invalid arguments after automatic promotion.
+
+The same 15-pair, four-million-call comparison on CPU 3 produced:
+
+| T2 shift | Typed SUM-DOWN before → after | Paired ratio (95% bootstrap CI) | Typed SUM-JUMP before → after |
+|---|---|---|---|
+| 0 | 326.0 → 314.0 ms | 0.9609 (0.9546–0.9642) | 346.7 → 331.9 ms |
+| 16 | 325.7 → 295.2 ms | 0.9092 (0.9068–0.9123) | 349.0 → 322.0 ms |
+
+At offset zero with eight million calls, typed SBCL at speed 3,
+safety 1 took 243.7 ms versus 610.6 ms for EGCL on SUM-DOWN,
+paired ratio 2.4943 (2.4804–2.5144). These runs precede the extra
+widening thresholds for constant limits. The latter produced
+identical checked SUM-DOWN disassembly at offset zero.
+
+Untyped SUM-DOWN fell from 952 to 945 bytes. The frame lost one
+initialization store. The loop kept the same instruction sequence,
+but its tag-test branch moved from 0x105 to 0xfe. The first offset-zero
+timing ratio was 1.0383 (1.0026–1.0884). A repeat gave 1.0176
+(0.9971–1.0276), and offset 16 gave 0.9953 (0.9917–0.9984).
+Some controls overlapped builds. The timing effect varies with
+placement and does not establish a general speedup for untyped code.
+
+### Equality against a runtime limit (eg2-9n3l)
+
+```lisp
+(defun walk-limit (n)
+  (declare (type (integer 0 100) n))
+  (let ((i 0))
+    (tagbody
+     again
+       (if (eq i n) (return-from walk-limit i))
+       (setq i (+ i 1))
+       (go again))))
+```
+
+The input check bounds N. Every trip tests equality before stepping
+by one, so I is in 0..99 at the addition. Automatic x86-64 T2 went
+from 686 to 526 bytes. The increment became `add rdx, 2` (tagged one),
+dropping the tag test and overflow branch. The live worker test checks
+0, 71, 100 and a type error at 101. The proof is disabled for OSR
+imports because they can bypass the initial value.
+
+For a timing probe, substitute this body for SUM-DOWN in local.py,
+run only that kernel, and change the driver's expected multiplier
+from 5050 to 100. Compare the builds immediately before and after
+the runtime-limit proof on CPU 3 with 15 randomized pairs of eight
+million calls each. The first paired median wall ratio was 0.8418
+(95% bootstrap interval 0.8339–1.0094), overlapping a self-host build.
+A repeat after the rebuild gave 0.8552 (0.8440–0.8624). This measures
+one small loop at the default code placement, with no SBCL comparison.
+
+### Walking to an array length (eg2-9n3l, eg2-cvav)
+
+```sh
+taskset -c 3 python3 bench/arithmetic/local.py --walk-array --iterations 8000000 sbcl target/release/egcl
+```
+
+WALK-ARRAY uses the same equality exit with N bound once to the
+length of a declared simple double-float vector. It measures loop
+control only. No element is loaded. Each driver call allocates one
+100-element vector and checks the total across all traversals.
+
+On x86-64, the size bound and tracking copies through LET reduced
+the automatically installed body from 727 to 567 bytes. The loop
+uses `add rdx, 2` without a tag test or overflow branch. The live
+worker test also exercises lengths 0, 1 and 513. Generic LENGTH
+can include a list walk whose count still lacks this proof.
+
+On a heavily loaded machine, the 567-byte build took 0.8037 times
+the previous build's wall time (15 paired samples, bootstrap 95%
+interval 0.6664–1.0344). Versus SBCL at speed 3, safety 1 the
+ratio was 0.6786 (0.5485–0.8062). Treat these as exploratory.
+Eliminating the discarded IF result subsequently removed the NIL
+load and frame store, leaving 533 bytes. The ratios above predate
+that change.
+
+### Keeping the counter in one register (eg2-cvav, eg2-nvr6)
+
+The REPL helper compiler now requests the register preferences already
+used by linked T2. A lexical right operand of EQ no longer forces a
+snapshot of its left operand. A right operand that can mutate the left
+one still requires that snapshot. The x64 layout pass moves a terminal
+loop return after the body. WALK-ARRAY shrank from 533 to 506 bytes.
+Following a continuing iteration in the installed code gives
+
+```asm
+poll:
+    cmpb $0,0x157(%r15)
+    je   test_limit
+    # Slow poll saves registers, calls the runtime and restores roots.
+test_limit:
+    cmp  %rbx,%rdx
+    je   exit
+    add  $2,%rdx
+    jmp  poll
+```
+
+The following commands use background promotion, a fresh driver in each
+process, and 15 randomized pairs. Both the driver and kernel must reach
+T2. On Linux, --cpu records the child process clock for all threads as
+well as elapsed time. Each sample must exceed 200 ms on both clocks.
+
+```sh
+taskset -c 3 python3 bench/arithmetic/local.py --cpu --walk-array --iterations 8000000 BEFORE AFTER
+taskset -c 3 python3 bench/arithmetic/local.py --cpu --walk-array --iterations 8000000 sbcl AFTER
+taskset -c 3 python3 bench/arithmetic/local.py --cpu --walk-array --typed --iterations 8000000 sbcl AFTER
+```
+
+Paired median AFTER / baseline, with 95% bootstrap intervals on a busy
+x86-64 Linux host. SBCL 2.6.10 used speed 3, safety 1 and debug 0.
+
+| Baseline | CPU | Elapsed |
+|---|---|---|
+| EGCL 533-byte body | 0.9182 [0.9154, 0.9207] | 0.9120 [0.8860, 1.0667] |
+| SBCL, declared array only | 0.5599 [0.5497, 0.5682] | 0.5650 [0.4781, 0.7103] |
+| SBCL, array and FIXNUM index, before eg2-d9ly | 1.9627 [1.9563, 1.9669] | 1.9528 [1.6557, 2.0555] |
+| SBCL, array and FIXNUM index, after eg2-d9ly | 1.7873 [1.7859, 1.7901] | 1.8096 [1.4807, 1.9224] |
+
+SBCL calls GENERIC-+ in the first array-only version. Adding
+`(declare (type fixnum i))` after the LET changes its loop to ADD,
+JO, CMP, JNE. With safety 0, SBCL also drops JO (assembly inspection
+only). T2 infers the index range without the index declaration. Its
+unit step from zero must reach the invariant length before the addition
+could overflow. A step of two can miss an odd length, invalidating the
+proof. With an explicit FIXNUM index, the declaration failure path
+loads a symbol instead of a compound type literal. Moving that terminal
+block out of line removes a second jump from the continuing path.
+The 687-byte typed body has the same six hot instructions as the
+inferred loop, including the safepoint. These results cover loop
+control on one machine, not array element access or overall performance.
+
+### Fall-through x86-64 polls (eg2-a00g)
+
+Using the typed WALK-ARRAY command above, compare identical inputs and
+drivers with the poll helper inline or placed after the main body.
+Both perform 101 request checks per call, including the terminating
+test. The new code adds a five-byte jump to the slow path and grows
+from 687 to 692 bytes. The continuing path now takes one branch per
+trip instead of two.
+
+```asm
+poll:
+    cmpb $0,0x157(%r15)
+    jne  slow_poll
+    cmp  %rsi,%rbx
+    je   exit
+    add  $2,%rbx
+    jmp  poll
+```
+
+For the placement control, build both variants with promoted helper
+bodies installed 16 bytes into the page in Window's helper installer.
+Jitdump confirmed both entry offsets and body sizes. Same CPU and
+sample protocol as above. Ratios are outlined / baseline.
+
+| Baseline | CPU | Elapsed |
+|---|---|---|
+| Inline poll at offset 0 | 0.9679 [0.9648, 0.9687] | 0.9679 [0.9644, 0.9694] |
+| Inline poll at offset 16 | 0.9631 [0.9621, 0.9649] | 0.9628 [0.9619, 0.9649] |
+| SBCL, FIXNUM index, EGCL offset 0 | 1.7335 [1.7295, 1.7415] | 1.7289 [1.7258, 1.7317] |
+
+The remaining difference includes the driver and both calling conventions.
+The measurement does not attribute all of it to polling.
+
+### Rotated equality exit (eg2-thgk)
+
+The x64 layout pass uses the single latch and outlined terminal exit
+to place the step before the poll. A one-time entry jump preserves
+the zero-trip check. The original exit still runs its assigned moves.
+The five instructions from step through JNE replace the six-instruction
+continuing path. The complete typed body grows from 692 to 697 bytes.
+
+```asm
+    jmp  poll
+step:
+    add  $2,%rbx
+poll:
+    cmpb $0,0x157(%r15)
+    jne  slow_poll
+    cmp  %rsi,%rbx
+    jne  step
+    jmp  exit_stub
+```
+
+Same 15-pair, eight-million-call protocol and FIXNUM index as above.
+Run with --t1 on both binaries for the unpromoted control.
+
+| Baseline | CPU | Elapsed |
+|---|---|---|
+| Previous T2, offset 0 | 0.9762 [0.8583, 0.9847] | 0.9757 [0.8575, 0.9845] |
+| Previous T2, offset 16 | 0.9399 [0.9382, 0.9433] | 0.9400 [0.9378, 0.9440] |
+| Previous T1 vs current T1, offset 0 | 0.9881 [0.9839, 0.9909] | 0.9876 [0.9836, 0.9925] |
+| SBCL, offset 0 for EGCL | 1.6812 [1.6733, 1.6823] | 1.6777 [1.6696, 1.6809] |
+
+The T1 control moved about 1% despite unchanged T1 loop generation.
+The speedup depends on placement. This remains a loop-control probe.
+
+### Inferred DOTIMES index on x86-64
+
+Run local.py with --dotimes --cpu. Only the array type is declared.
+
+```lisp
+(defun walk-array (a)
+  (declare (type (simple-array double-float (*)) a))
+  (dotimes (i (length a) i)))
+```
+
+Each call counts to 100 without reading the elements. T2 uses the
+successful length result and the induction proof to omit both repeated
+tag checks. Compiling the discarded body for effect removes the NIL
+store. Installed code shrank from 449 to 398 bytes. The loop now runs
+CMPB/JNE (safepoint), CMP/JGE, ADD, JMP. Optimized SBCL uses ADD, CMP, JL.
+
+15 paired samples pinned to CPU 3. Ratios are candidate time divided by
+baseline time with 95% intervals. The T1 control is inconclusive.
+
+| Baseline | Calls per sample | CPU | Elapsed |
+|---|---:|---|---|
+| Previous T2, offset 0 | 8M | 0.8014 [0.7971, 0.8040] | 0.8013 [0.7982, 0.8033] |
+| Previous T2, offset 16 | 8M | 0.8036 [0.8012, 0.8136] | 0.8037 [0.7992, 0.8134] |
+| Previous T1 vs current T1 | 4M | 0.9559 [0.9137, 1.1221] | 0.9552 [0.9134, 1.0996] |
+| Optimized SBCL vs automatic T2 | 12M | 2.5060 [2.4863, 2.5108] | 2.5026 [2.4793, 2.5230] |
+
+### Rotated DOTIMES on assigned x86-64
+
+Repeat the protocol above with --dotimes or --sum-index. The latter
+replaces the loop with the following, still declaring only the array.
+
+```lisp
+(let ((s 0))
+  (dotimes (i (length a) s) (incf s i)))
+```
+
+Each call sums 0 through 99 and returns 4950. The driver checks the
+aggregate after each sample. Both the driver and kernel promote
+automatically. SBCL uses speed 3, safety 1, debug 0. No accumulator
+declaration is supplied to either compiler. SBCL calls GENERIC-+.
+EGCL tests the accumulator tag and uses ADD with an overflow branch.
+The initial jump skips the body once. The hot counting path becomes
+ADD, CMPB, JNE, CMP, JL. Keeping the exit shuffle behind an additional
+cold jump costs five bytes (398 to 403 counting, 575 to 580 summing).
+
+15 pairs, 8M calls per sample against the previous T2, 12M against
+SBCL, 4M for the T1 control. Placement is the EGCL entry offset.
+Ratios below one favor the candidate.
+
+| Loop | Baseline | Offset | CPU | Elapsed |
+|---|---|---:|---|---|
+| Count | Previous T2 | 0 | 0.9619 [0.9526, 0.9692] | 0.9626 [0.9287, 0.9685] |
+| Count | Previous T2 | 16 | 0.9616 [0.9506, 0.9697] | 0.9597 [0.9403, 0.9692] |
+| Count | SBCL | 0 | 2.4452 [2.4276, 2.4612] | 2.4442 [2.4161, 2.4607] |
+| Sum | Previous T2 | 0 | 0.9565 [0.9555, 0.9599] | 0.9566 [0.9550, 0.9586] |
+| Sum | Previous T2 | 16 | 0.9601 [0.8632, 0.9790] | 0.9597 [0.8629, 0.9785] |
+| Sum | SBCL | 0 | 0.8957 [0.8927, 0.8990] | 0.8960 [0.8920, 0.8991] |
+| Sum | SBCL | 16 | 0.9031 [0.8658, 0.9895] | 0.9032 [0.8516, 0.9723] |
+| Sum | Previous T1 vs current T1 | 0 | 1.0079 [0.9995, 1.0551] | 1.0080 [0.9987, 1.1368] |
+
+Intel Core Ultra 7 255H, Linux CPU 3, SBCL 2.6.10-1.fc44. The T1
+control is inconclusive. The result against SBCL applies to this
+arithmetic workload with an inferred accumulator. It neither measures
+array access nor establishes an advantage with a declared fixnum sum.
+
+### Short backward jumps in rotated T2 loops
+
+Same 15-pair, 8M-call protocol as above against the rotated T2 with
+six-byte branches. The installed counting function fell from 403 to
+399 bytes at both offsets. The JL at 0xf1 now encodes as 7c e9 and
+targets 0xdc. This also removes a local fixup. Both versions execute
+the same instructions and retain the same poll.
+
+| Loop | Offset | CPU | Elapsed |
+|---|---:|---|---|
+| Count | 0 | 1.0064 [0.9952, 1.0093] | 1.0055 [1.0025, 1.0086] |
+| Count | 16 | 1.0152 [0.9954, 1.0183] | 1.0154 [0.9960, 1.3230] |
+| Sum | 0 | 0.9948 [0.9892, 0.9959] | 0.9952 [0.9898, 0.9969] |
+| Sum | 16 | 0.9917 [0.9864, 0.9973] | 0.9936 [0.9857, 0.9980] |
+
+Counting CPU intervals include parity. Elapsed counting time regressed
+slightly at offset zero. Summation improved by under one percent.
+The reliable benefit here is smaller generated code.
+
+### Joining undeclared LENGTH paths
+
+Run local.py with --generic-length vector or --generic-length list and
+--cpu. The input is a length-100 double vector or a 100-element list,
+allocated once per driver call. No declarations are supplied.
+
+```lisp
+(defun walk-array (a)
+  (dotimes (i (length a) i)))
+```
+
+The list version walks the list and then counts up to its length.
+The vector version reads the logical length and counts up to it.
+The previous T2 checked the list counter tag on every CDR and the
+length tag on every DOTIMES trip. The new automatic helper retains
+JO on the list increment. Both paths now feed a known nonnegative
+fixnum to the loop. Installed size fell from 736 to 697 bytes,
+including the new Lisp condition path for an improper tail.
+
+15 paired samples pinned to CPU 3, same host and SBCL options as above.
+Vectors use 6M calls against previous T2 and 12M against SBCL. Lists use
+2M calls. Ratios compare the new automatic T2 to each baseline.
+
+| Input | Baseline | Offset | CPU | Elapsed |
+|---|---|---:|---|---|
+| Vector | Previous T2 | 0 | 0.8998 [0.8922, 0.9034] | 0.8998 [0.8905, 0.9049] |
+| Vector | Previous T2 | 16 | 0.8929 [0.8594, 1.0780] | 0.8934 [0.8584, 1.0772] |
+| Vector | SBCL | 0 | 2.4196 [2.4090, 2.4287] | 2.4134 [2.4085, 2.4252] |
+| List | Previous T2 | 0 | 0.9443 [0.9408, 0.9458] | 0.9446 [0.9391, 0.9465] |
+| List | Previous T2 | 16 | 0.9743 [0.9723, 0.9791] | 0.9740 [0.9730, 0.9803] |
+| List | SBCL | 0 | 1.2916 [1.2108, 1.2961] | 1.2901 [1.2059, 1.3440] |
+
+The shifted vector interval crosses parity. The list improvement holds
+at both placements. Optimized SBCL wins both workloads.
+
+A subsequent refinement preserves the lower endpoint of the checked
+increment during widening. Comparing the installed default bodies
+showed only relocated addresses (two RIP-relative loads and the T1
+resume jump) changed. The T1-only control against this final build
+used 3.2M vector calls and 1.6M list calls. Vector CPU ratio was
+1.0017 [0.9770, 1.0074], list 0.9841 [0.9730, 0.9865]. The CDR
+condition link also changes T1 code, so the whole speedup cannot be
+attributed to the T2 counter guard alone.
+
+### SVREF with an inferred index
+
+Use local.py --sum-vector --cpu --iterations 3500000 with the same
+CPU affinity, SBCL flags and 15-pair protocol. Each driver builds
+a simple vector containing integers -40 through 59. Each traversal
+reads all 100 elements. A sample must return 3,325,000,000.
+
+```lisp
+(defun walk-array (a)
+  (let ((s 0))
+    (dotimes (i (length a) s)
+      (incf s (svref a i)))))
+```
+
+The automatic x86-64 T2 body shrank from 1133 to 1108 bytes. The
+assigned load falls through on a simple-vector layout, consumes the
+index tag proof and writes the assigned register directly. It retains
+the unsigned bounds check. Installed sizes include alignment padding.
+SBCL checks the vector type each trip, omits the bounds comparison
+and calls generic addition. EGCL still takes longer on this workload.
+
+| Baseline | Offset | CPU ratio | Elapsed ratio |
+|---|---:|---|---|
+| Previous T2 | 0 | 0.8563 [0.8523, 0.8584] | 0.8562 [0.8515, 0.8592] |
+| Previous T2 | 16 | 0.8862 [0.7142, 0.8898] | 0.8856 [0.7143, 0.8899] |
+| SBCL | 0 | 1.2830 [1.2562, 1.2947] | 1.2808 [1.2676, 1.2943] |
+| Previous T1 vs current T1 | 0 | 1.0087 [0.9810, 1.1472] | 1.0090 [0.9802, 1.1478] |
+
+The T1 interval crosses parity. The shifted baseline predates the
+counter lower-bound refinement. The combined change in code layout
+and instruction selection prevents attributing the gain to a single
+removed check.
+
+### SVREF bounded by the same vector's length
+
+Repeat --sum-vector --cpu with --iterations 4000000. Each of the
+15 paired samples must return 3,800,000,000. At both offsets the
+promoted body shrank from 1108 to 1095 bytes. The former inner loop
+copied RSI into R11, compared it against the length and jumped to the
+error path on an unsigned out-of-range result. After the layout check
+the load now uses RSI directly.
+
+```asm
+cmpl $0x3,-0x7(%rax)
+jne  bad_owner
+mov  0x9(%rax,%rsi,4),%rdx
+```
+
+| Baseline | Offset | CPU ratio | Elapsed ratio |
+|---|---:|---|---|
+| Previous T2 | 0 | 0.9154 [0.9102, 0.9188] | 0.9151 [0.9140, 0.9193] |
+| Previous T2 | 16 | 0.9132 [0.9101, 0.9143] | 0.9123 [0.9106, 0.9130] |
+| SBCL | 0 | 1.1882 [1.1815, 1.1945] | 1.1867 [1.1241, 1.1923] |
+| Previous T1 vs current T1 | 0 | 1.0109 [1.0031, 1.0279] | 1.0113 [1.0033, 1.0274] |
+
+The unchanged T1 path measured about 1% slower. Interpret small effects
+with care. Both automatic T2 placements improved, and optimized SBCL
+still wins this sum.
+
+### Simple-vector guard at entry
+
+Repeat --sum-vector --cpu --iterations 5000000 with 15 pairs on CPU 3.
+Each sample sums 500 million elements and must return 4,750,000,000.
+The kernel and driver both promote automatically. The new helper
+checks the argument tag and layout once on entry. This removes the
+per-element tag mask and both layout branches. Installed size changed
+from 1095 to 1096 bytes. The start of the hot body now reads
+
+```asm
+mov  %r8,%rdx
+mov  0x9(%rdx,%rsi,4),%rdx
+```
+
+The accumulator and element still have tag tests, and the ADD retains
+its overflow branch. The loop still polls every trip. A miss at the
+entry guard resumes T1 before any effects.
+
+| Baseline | Offset | CPU ratio | Elapsed ratio |
+|---|---:|---|---|
+| Previous T2 | 0 | 0.8491 [0.8441, 0.8516] | 0.8494 [0.8465, 0.8519] |
+| Previous T2 | 16 | 0.8577 [0.8552, 0.8605] | 0.8583 [0.8518, 0.8612] |
+| SBCL | 0 | 0.9937 [0.9656, 1.0079] | 0.9932 [0.9635, 1.0045] |
+| SBCL | 16 | 1.0110 [1.0067, 1.0234] | 1.0086 [1.0065, 1.0231] |
+| Previous T1 vs current T1 | 0 | 0.9685 [0.8136, 1.0508] | 0.9683 [0.8131, 1.0164] |
+
+Both T2 placements improved. The SBCL interval includes parity at
+offset zero and favors SBCL at offset 16. The unpromoted control is
+inconclusive. A subsequent restriction on rotation for unrelated
+entry checks left the default kernel unchanged except for relocations.
+
+### Sampling the vector element instead of the loop index
+
+Repeat the preceding experiment with the same inputs and optimized
+SBCL (speed 3, safety 1, debug 0). No operand declarations. The
+previous T2 already hoisted the vector layout check. With T1 samples
+from the addition, the installed body shrinks from 1096 to 972 bytes.
+After the vector load the hot path contains
+
+```asm
+test $0x1,%dl
+jne  element_miss
+add  %rdx,%rbx
+jo   overflow
+add  $0x2,%rsi
+```
+
+The final ADD increments the tagged index. Only the element needs a
+tag test. Both exits reconstruct the inputs for T1. Ratios below are
+candidate time divided by baseline time with 95% intervals.
+
+| Baseline | Offset | CPU ratio | Elapsed ratio |
+|---|---:|---|---|
+| Previous T2 | 0 | 0.9409 [0.9370, 0.9419] | 0.9401 [0.9367, 0.9431] |
+| Previous T2 | 16 | 0.9305 [0.9279, 1.0069] | 0.9302 [0.9284, 0.9331] |
+| SBCL | 0 | 0.9694 [0.9612, 0.9727] | 0.9690 [0.9603, 0.9753] |
+| SBCL | 16 | 0.9341 [0.8924, 0.9390] | 0.9327 [0.9230, 0.9375] |
+| Previous T1 vs current T1 | 0 | 1.1511 [1.0228, 1.2663] | 1.1516 [1.0223, 1.2671] |
+
+Both placements beat SBCL here. The shifted CPU comparison with
+previous T2 includes parity. T1 alone regressed. Sampling all arithmetic
+in these loops cost 1.3606 [1.1232, 1.5151] CPU relative to previous
+T1. Restricting samples to direct SVREF consumers reduced the point
+estimate but still incurs overhead (eg2-imux).
+
+### Bounded helper sampling (eg2-imux)
+
+Same --sum-vector --cpu --iterations 5000000 protocol, 15 pairs on
+CPU 3, default placement. For live definitions with no background
+worker the compiler now emits only the original heat probes. With a
+worker, each sampled operation stops updating after 16384 visits in
+the current epoch. The promoted body remains 972 bytes.
+
+| Candidate and baseline | CPU ratio | Elapsed ratio |
+|---|---|---|
+| Bounded T1 vs continuous T1, probes enabled | 0.9063 [0.8534, 0.9927] | 0.9056 [0.8533, 0.9948] |
+| Bounded T1 vs heat only, probes enabled | 1.1190 [1.0552, 1.2567] | 1.1184 [1.0298, 1.2588] |
+| Final live T1 vs original heat only | 0.9991 [0.9894, 1.0076] | 0.9990 [0.9896, 1.0071] |
+| Final auto vs continuous auto | 1.0061 [0.9942, 1.0127] | 1.0052 [0.9939, 1.0102] |
+| Final auto vs optimized SBCL | 0.9730 [0.9391, 0.9771] | 0.9717 [0.9372, 0.9781] |
+
+The first two rows use an intermediate build that always emits the
+bounded probes, with promotion disabled. This isolates the probe
+cost, including the remaining comparison and branch. Live T1 and
+automatic T2 are both consistent with their respective controls.
+The final comparison covers warmed execution, excluding startup,
+compilation and promotion latency. Files always include probes for
+eligible loops. The live T1 result does not measure FASL execution.
+
+### Forward the vector register (eg2-c2mb)
+
+The temporary used by SVREF dies at the read. Its recovery home still
+exists in the assignment. With the entry guard and bounds proof the
+load cannot exit, so x86-64 can use the original vector directly. Skip
+this shortcut for forced exits, split shuffles between the operations,
+a spilled base or a later use of the temporary.
+
+```asm
+; before
+mov %r8,%rdx
+mov 0x9(%rdx,%rsi,4),%rdx
+; after
+mov 0x9(%r8,%rsi,4),%rdx
+```
+
+Both installed placements shrank from 972 to 969 bytes. The positive
+fixnum iteration now executes ten instructions, including the poll,
+element tag test and overflow check. No extra spill or call.
+
+Repeat --sum-vector --cpu --iterations 5000000, 15 pairs pinned to CPU
+3. Both EGCL functions promoted automatically except in the --t1
+control. SBCL 2.6.10-1.fc44 used speed 3, safety 1 and debug 0. Neither
+source declares operand types. Ratios exclude warmup.
+
+| Baseline | Offset | CPU ratio | Elapsed ratio |
+|---|---:|---|---|
+| Previous T2 | 0 | 0.9882 [0.9811, 1.0025] | 0.9872 [0.9815, 1.0008] |
+| Previous T2 | 16 | 0.9670 [0.9576, 1.0089] | 0.9661 [0.9590, 1.0096] |
+| SBCL | 0 | 0.9319 [0.9199, 0.9382] | 0.9299 [0.9152, 0.9353] |
+| SBCL | 16 | 0.8982 [0.8804, 0.9061] | 0.8963 [0.8797, 0.9089] |
+| Previous T1 vs current T1 | 0 | 0.9981 [0.9783, 1.1014] | 0.9982 [0.9858, 1.1023] |
+
+The two comparisons with previous T2 include parity. This demonstrates
+a smaller loop, with no conclusive change in time from forwarding alone.
+Both comparisons with SBCL favor EGCL on this particular input.
+
+### Worker helper backoff (eg2-or1f)
+
+After promotion on integer input, call the same function on
+`#(1 2.5 4)` in batches of 1, 32, 256 and 16 calls. Before the change
+the event recorder reported 1, 32, 256 and 16 deoptimizations. With
+the eight-miss budget it reported 1, 7, 0 and 0. Each batch still
+returned 7.5. The loop-worker regression also saves a function object
+across redefinition and counts its visible effects across 304 calls.
+
+Repeat the preceding 15-pair steady-state comparison with integer
+inputs. The three cold notifications add 72 bytes (969 to 1041).
+The successful iteration remains ten instructions. Timing builds used
+the new service before bumping the primitive version. The final
+version 55 build produced identical installed bytes at offset zero.
+
+| Baseline | Offset | CPU ratio | Elapsed ratio |
+|---|---:|---|---|
+| Previous T2 | 0 | 0.9568 [0.9470, 0.9746] | 0.9562 [0.9548, 0.9620] |
+| Previous T2 | 16 | 1.0009 [0.9988, 1.0135] | 1.0017 [0.9990, 1.0138] |
+| SBCL | 0 | 0.8884 [0.8842, 0.8971] | 0.8874 [0.8829, 0.8984] |
+| SBCL | 16 | 0.9009 [0.8970, 0.9252] | 0.9001 [0.8947, 0.9245] |
+
+The default-placement difference against previous T2 does not
+reproduce at offset 16. The result to rely on is bounded fallback
+after an input change. The time ratios cover only the steady integer
+case and do not measure switching costs.
+
+For a separate mixed-input check keep WALK-ARRAY above and replace the
+driver with the following. It returns the last result instead of
+performing additional arithmetic on floats.
+
+```lisp
+(defun many-walk-array (n v)
+  (let ((r 0))
+    (dotimes (i n r)
+      (setq r (walk-array v)))))
+```
+
+Use the profiled REPL with EGCL_AUTO_T2=background. Call the driver
+with 20000 and #(1 2 4) until both functions are T2. Check 7 on each
+call. Switch to 32 and #(1 2.5 4), checking 7.5. Keep that vector
+for 15 paired process-CPU samples pinned to CPU 3, two million calls
+per sample. Randomize order with Python Random(123). Check 7.5 and
+both function tiers around each sample. The earlier build stayed at
+T2/T2. The new build ran WALK-ARRAY in T1 with the driver still in T2.
+The median paired CPU ratio was 0.9750 [0.9513, 0.9850] with 10000
+bootstrap resamples. The shortest sample took 353 ms rounded.
+A preliminary one-million-call run dropped below 200 ms and was
+excluded. The long run measures the phase after switching. The event
+test above separately checks the transition itself.
+
+### Recovering T2 after an input change (eg2-7mgq, eg2-qcxm)
+
+Use the same two undeclared functions as in the mixed-input check.
+The driver returns the last sum. Warm on #(1 2 4) until both functions
+reach T2. Check for demotion after 32 calls on mixed inputs, then wait
+for a generic retry with fresh T1 heat. Before and after every measured
+sample check the driver is T2 and the reduction is at its expected tier.
+Short uses #(1 2.5 4), long uses 99 ones followed by 2.5. The required
+answers are 7.5 and 101.5 respectively. SBCL uses the same source with
+speed 3, safety 1, debug 0 (2.6.10-1.fc44).
+
+```sh
+taskset -c 3 python3 bench/arithmetic/local.py sbcl "$candidate" --mixed-vector long --cpu --iterations 4000000
+taskset -c 3 python3 bench/arithmetic/local.py sbcl "$candidate" --mixed-vector short --cpu --iterations 32000000
+```
+
+15 paired steady-state samples on x86-64 Linux. Ratios are candidate
+time divided by baseline time with 95% intervals. For the retry-only
+comparison use --fallback-baseline with the earlier EGCL profiled
+bundle. This requires the earlier reduction to stay in T1 with its
+driver in T2. For the conversion comparison both EGCL builds retry.
+The new conversion avoids creating a rational for a fixnum within the
+exact range of the peer float. Both tiers use the same numeric service.
+
+| Change | Input | Calls per sample | CPU ratio | Elapsed ratio |
+|---|---|---:|---|---|
+| Generic retry vs fallback | short | 2M | 0.9968 [0.9712, 1.0945] | 0.9955 [0.9698, 1.0949] |
+| Generic retry vs fallback | long | 2M | 0.5559 [0.5543, 0.7140] | 0.5559 [0.5549, 0.5566] |
+| Exact conversion vs retry alone | short | 6M | 0.3711 [0.3676, 0.3718] | 0.3715 [0.3698, 0.3732] |
+| Exact conversion vs retry alone | long | 4M | 0.5711 [0.5694, 0.5717] | 0.5711 [0.5698, 0.5713] |
+| Final EGCL vs SBCL | short | 32M | 9.4150 [9.2251, 10.3690] | 9.4102 [9.2124, 10.3639] |
+| Final EGCL vs SBCL | long | 4M | 0.8393 [0.7337, 0.8627] | 0.8379 [0.7344, 0.8532] |
+
+The generic retry helps the longer loop. The short case remains
+expensive because two mixed operations occur in just three elements.
+The final EGCL runs against SBCL spent 295 ms (short) and 275 ms
+(long) warming after definition, including the harness polling sleeps.
+Switching and reaching the required tier took another 36 and 41 ms.
+SBCL spent under 3 ms in each of these phases. These are individual
+harness observations, not estimates of compiler service time.
+Shorter pilot samples below 200 ms were discarded and the paired runs
+restarted with the iteration counts above.
+
+### Direct mixed ADDSS (eg2-pprg)
+
+Repeat the mixed-vector protocol with the same source and compiler
+settings. The installed retry of the short loop now has one ADDSS
+in its numeric stub. The first version has none. The long input
+normally yields too few mixed pairs to select this path.
+
+| Baseline | Input | Calls per sample | CPU ratio | Elapsed ratio |
+|---|---|---:|---|---|
+| Prior EGCL | short | 16M | 0.6112 [0.6091, 0.6242] | 0.6113 [0.6084, 0.6239] |
+| Prior EGCL | long | 4M | 1.0012 [0.9977, 1.0056] | 1.0022 [1.0005, 1.0093] |
+| SBCL | short | 36M | 5.1925 [5.1840, 5.6694] | 5.1920 [5.1713, 5.6284] |
+| SBCL | long | 4M | 0.8417 [0.7834, 0.9004] | 0.8410 [0.7826, 0.9004] |
+
+In the comparisons with SBCL, EGCL warmup and transition took 322
+and 41 ms respectively on the short case, 281 and 42 ms on the long
+case. SBCL spent under 3 ms in each phase. These times include driver
+overhead and polling sleeps. The short case still trails SBCL despite
+the reduction in helper calls. The long CPU comparison with prior
+EGCL includes parity.
+
+As a control, --sum-vector --iterations 5000000 --cpu reported
+1.0183 [1.0159, 1.2559] against the prior automatic build and
+0.9882 [0.9503, 1.0364] with --t1. Other validation jobs were active.
+The promoted integer loop has the same instructions and both installed
+bodies are 1047 bytes. Only relocation fields differ.
+After the validation jobs finished, a repeat with 21 pairs of 8M
+calls gave CPU 1.0017 [0.8901, 1.0041] and elapsed 1.0020
+[0.8908, 1.0043]. The earlier slowdown did not reproduce.
+
+### Reuse the Lisp entry rounding mode (eg2-1jos)
+
+Same automatic promotion protocol, x86-64 Linux, CPU 3, 15 paired
+samples. The previous build saved and restored MXCSR on each mixed
+addition. The candidate checks for nonfinite single operands instead.
+An isolated register-only probe showed very unstable costs for the
+old sequence (7 to 120 ns per operation). Use the Lisp measurements
+below for the effect of the complete change.
+
+| Baseline | Input | Calls per sample | CPU ratio (95% interval) |
+|---|---|---:|---|
+| Prior EGCL | short | 24M | 0.7791 [0.7759, 0.8775] |
+| Prior EGCL | long | 4M | 0.9670 [0.9642, 0.9699] |
+| SBCL | short | 36M | 4.0351 [3.9798, 4.5420] |
+| SBCL | long | 4M | 0.8431 [0.8029, 0.8686] |
+
+The short input is #(1 2.5 4). EGCL warmup and transition took
+247 and 34 ms against SBCL, excluded from steady-state samples.
+For the long input (99 ones followed by 2.5) they took 286 and
+43 ms. SBCL spent under 3 ms per phase. The long case usually
+does not select this stub. Treat its small shift against prior EGCL
+as a control. Other validation jobs ran during the comparisons.
+
+Integer controls (--sum-vector --cpu --iterations 5000000) against
+prior EGCL gave automatic 0.9777 [0.9727, 0.9818] and T1 1.0053
+[0.9457, 1.0309]. Both promoted integer bodies measured 1047 bytes
+and the inner loop disassembled identically. No speedup attributed
+to this change on integer inputs.
+
+### Live named linkage (eg2-v3f1, eg2-59xy)
+
+The short mixed-vector gap was mostly in the call. Reusing the same
+mixed-capable body with #(1 2 4) still cost about 30 ns, as did calling it
+with an empty vector. The old caller's MOV/CALL reached a Lisp forwarding
+closure that resolved the symbol and repacked arguments. Optimized SBCL
+called LENGTH and GENERIC-+ inside the reduction, yet finished sooner.
+
+With perf record -e cpu_core/cycles/u -c 400009 on CPU 3 over startup,
+promotion and 90M short calls, symbol_link, symbol_cell and five packet
+functions (save_rest, pop_value, reserve_packet, restore, prepare)
+accounted for 53.5% of samples before and 0.16% after linking the
+caller directly through the [shared slot](../../docs/abi.md#named-linkage).
+These sample shares include warmup. They are not exact cycle counts.
+
+Use the preceding automatic promotion protocol on x86-64 Linux. Run
+local.py with --mixed-vector MODE --cpu on CPU 3, 15 randomized pairs.
+The driver and callee must both reach T2. First, last and integers
+change the input only after training the same short retry. SBCL used
+speed 3, safety 1 and debug 0. Times are median process CPU ns per
+call, ratios are medians of paired ratios with 95% bootstrap intervals.
+
+| Baseline | Mode | Calls/sample | Baseline ns | EGCL ns | CPU ratio |
+|---|---|---:|---:|---:|---|
+| Previous EGCL | short | 56M | 32.36 | 5.05 | 0.1562 [0.1434, 0.1646] |
+| Previous EGCL | long | 6M | 84.21 | 58.40 | 0.6926 [0.6261, 0.6956] |
+| SBCL | long | 6M | 101.39 | 58.25 | 0.5745 [0.5641, 0.5987] |
+| SBCL | short | 56M | 7.74 | 5.06 | 0.6618 [0.5822, 0.6643] |
+| SBCL | short repeat | 66M | 7.61 | 5.05 | 0.6641 [0.6622, 0.6652] |
+| SBCL | first | 66M | 8.25 | 6.11 | 0.7399 [0.6919, 0.7417] |
+| SBCL | last | 66M | 5.85 | 4.44 | 0.7586 [0.7548, 0.7654] |
+| SBCL | integers | 66M | 4.69 | 3.79 | 0.8022 [0.7871, 0.8086] |
+| SBCL | short, shifted | 56M | 7.60 | 5.63 | 0.7407 [0.7376, 0.7478] |
+
+The repeat and order controls follow a linker refactor. For the
+placement control, rebuild with the last install_body argument in
+Arena::link_body set to 16 for promoted bodies only. The installed
+initial and retry bodies both began at page offset 16 in the JIT dump.
+Validation jobs overlapped some runs. Results cover warmed calls only.
+EGCL still took hundreds of milliseconds to promote and retry, including
+the driver's sleeps. SBCL was ready in under 3 ms.
+
+EGCL 0.1.0 and SBCL 2.6.10-1.fc44 used undeclared Lisp. EGCL warmup
+and phase change were 291 and 32 ms for the short repeat and 286 and
+41 ms for the long comparison. As an independent control, --sum-vector
+--iterations 6000000 --cpu against previous EGCL gave automatic T2
+0.5691 [0.5654, 0.5722] and --t1 0.8277 [0.7737, 0.8877]. Both tiers
+benefit from resolving names at link time. This comparison does not
+isolate speculative arithmetic or establish a whole-application gain.
+
+### Forward calls (eg2-whxe)
+
+Add --forward to local.py to define MANY-WALK-ARRAY before WALK-ARRAY.
+Previously the call used a forwarding closure forever, even when the
+target was available by the time T2 compiled the caller. In a diagnostic
+build, increment a dynamically bound counter at entry to the forwarding
+closure in helper-callable. A thousand calls through a forward reference
+to a one-argument increment produced 1,000 wrapper entries with early
+reservation disabled and zero with reservation enabled. The live JIT test
+checks that the T1 forward caller, its T2 replacement and a second T2
+caller defined after publication load the same slot.
+
+Uninstrumented binaries, same x86-64 CPU 3, versions, undeclared
+source and safety settings as above. Use --forward --cpu, 15 paired
+samples. Median CPU ns/call and paired CPU ratios with 95% intervals.
+
+| Mode | Baseline | Calls/sample | Baseline ns | EGCL ns | Ratio |
+|---|---|---:|---:|---:|---|
+| --mixed-vector short | previous EGCL | 56M | 33.36 | 5.07 | 0.1549 [0.1512, 0.1624] |
+| --mixed-vector short | SBCL | 56M | 7.60 | 5.06 | 0.6647 [0.6629, 0.6660] |
+| --sum-vector --t1 | previous EGCL | 3.6M | 185.70 | 156.09 | 0.8342 [0.8236, 0.8407] |
+
+Warmup and phase change for the SBCL comparison took 238 and 30 ms
+on EGCL and under 1 ms each on SBCL. Other validation work overlapped.
+Normal-order and forward-order EGCL now have similar short-vector times.
+
+In the same counter experiment, 1,000 conversions of "Héλ🌲" with
+BABEL:STRING-TO-OCTETS and :ENCODING :UTF-8 returned 9,000 octets
+in total. Both driver and conversion reached T2. Neither configuration
+entered the forwarding closure during these conversions. No Babel
+speedup is inferred from the named-call benchmark.
+
+### Live generic dispatch (eg2-e5i1, eg2-9172)
+
+Run taskset -c 3 python3 bench/arithmetic/dispatch.py sbcl "$candidate".
+The harness reads the BENCH-ADDER definitions from bench/thesis.lisp.
+BENCH-METHOD repeatedly calls BENCH-ADD, whose one method calls the
+BENCH-DELTA slot reader. Each iteration adds 3 to the previous result.
+There are no type declarations. SBCL 2.6.10-1.fc44 uses speed 3,
+safety 1, debug 0. EGCL 0.1.0 uses a profiling image, ordinary checking
+and background promotion. Each comparison uses 15 randomized pairs,
+process CPU time and a minimum 200 ms per sample. SBCL uses 80M
+iterations to clear the timing floor. Compare time per iteration.
+
+Before the change, the live generic installer published a native
+entry without retaining its Core. HELPER-T2-INPUT returned NIL and
+the worker reported Stale. With --baseline-t1-generics the old driver
+must reach T2 while both generic entries stay at T1. The candidate
+must promote all three. This check covers the generated dispatchers,
+not inlining or independent compilation of the method bodies.
+
+| Change | EGCL iterations | Baseline ns | Candidate ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|---|
+| Retain dispatcher Core | 600k | 588.77 | 558.88 | 0.9471 [0.9037, 0.9771] |
+| Direct one/two-argument primary after matching | 800k | 558.98 | 439.10 | 0.7919 [0.7819, 0.8006] |
+| Drop resident compile-binding wrapper | 1.1M | 437.10 | 249.17 | 0.5720 [0.5623, 0.5794] |
+| All three vs original | 1.2M | 643.42 | 253.23 | 0.4238 [0.3859, 0.4332] |
+| All three vs SBCL | 1.1M | 5.29 | 251.06 | 47.2712 [47.0248, 49.1857] |
+
+Warmup took 394 and 304 ms in the combined comparison. In the SBCL
+comparison it took 0.1 and 328 ms. Warmup includes polling sleeps.
+Overlapping validation work and placement can affect absolute times.
+The old live method wrapper gathered rest arguments and invoked
+CALL-WITH-COMPILE-BINDINGS even though its resident case simply
+reapplied them. FASL methods already bypassed this wrapper.
+
+### Receiver lookup (eg2-272i)
+
+In the preceding build, sampling 3M warmed iterations with perf on CPU 3
+and resolving PCs with the JIT map put 16.1% of samples in
+%OBSERVE-RECEIVER and 6.5% in Objects::symbol_plist. The generated
+generic now roots a shared receiver vector as a literal. Diagnostics
+resolve the name separately. Replacing the user plist does not affect it.
+
+Repeat the dispatch.py protocol with --iterations 1700000. Only the
+original comparison needs --baseline-t1-generics. Warmup took 409 ms
+for the original and 296 ms for the candidate. Against SBCL, warmup
+was 0.1 and 324 ms respectively. These comparisons include the full
+loop and both method calls.
+
+| Baseline | Baseline ns | Candidate ns | CPU ratio (95% interval) |
+|---|---:|---:|---|
+| Previous, per-call profile lookup | 253.39 | 187.71 | 0.7419 [0.7363, 0.7519] |
+| Original, both generics in T1 | 602.35 | 186.75 | 0.3114 [0.3068, 0.3269] |
+| Optimized SBCL | 5.29 | 186.70 | 35.2589 [34.9878, 35.3150] |
+
+The installed x86-64 BENCH-METHOD driver measured 387 bytes. BENCH-ADD
+and BENCH-DELTA each measured 486 bytes. Both generated entries bind
+&REST, pushing R10, R9, R8, RDX, RSI and RDI before SAVE-REST at
+0xf8(R15). POP-VALUE at 0xe0(R15) feeds a cons loop. The GC refill
+branch is cold. SBCL's driver also calls BENCH-ADD, but its warmed
+discriminating function probes a dispatch cache. Promotion alone does
+not eliminate argument-list construction or general CLOS dispatch.
+
+### Direct generic arguments and empty rest packets (eg2-o8sj)
+
+Continue the same dispatch.py comparison on CPU 3. The generated live
+entries for one and two required arguments pass the values directly for
+an exact call. A separate emitter change skips saving and draining a
+packet when there are no surplus arguments. The installed-code test in
+tests/asdf/loop-worker.py checks the branches around SAVE-REST, POP-VALUE
+and RESTORE in both T1 and promoted T2. The fallback remains present
+for extra arguments. In particular, a two-argument entry grew from 486
+to 1,337 bytes in the instrumented comparison. This trades extra code
+for less work and allocation on each exact call.
+
+| Comparison | EGCL iterations | Baseline ns | Candidate ns | CPU ratio (95% interval) |
+|---|---:|---:|---:|---|
+| Direct arguments only vs previous | 1.8M | 188.36 | 143.75 | 0.7730 [0.6626, 0.7808] |
+| Empty packet bypass vs direct only | 2.6M | 166.48 | 135.08 | 0.8092 [0.8034, 0.8163] |
+| Both vs previous, final drain matcher | 2.7M | 188.36 | 133.88 | 0.7108 [0.7043, 0.7144] |
+| Both vs optimized SBCL | 2.7M | 5.29 | 134.37 | 25.4192 [25.3079, 25.5176] |
+| Full series vs original T1 generics | 2.5M | 601.17 | 151.24 | 0.2512 [0.2444, 0.2534] |
+
+Use --baseline-t1-generics only on the last row. Warmup took
+412 and 417 ms there, versus 0.1 and 311 ms on the SBCL comparison.
+Validation overlapped the measurements. In a separate 3M iteration
+perf run, %OBSERVE-RECEIVER accounted for 20% of samples and
+%DISPATCH-ONE and %DISPATCH-TWO together for 24.8%. These library
+helpers still ran in T1 even though the generic entries reached T2.
+
+### Guarding repeated CLOS calls (eg2-vfdd)
+
+Run dispatch.py BASELINE CANDIDATE --iterations 4800000 on CPU 3
+with the profile bundles described above. Use sbcl as BASELINE for
+the third row (80M iterations). Each row uses 15 randomized pairs.
+The driver, generic and slot reader all reached T2 automatically.
+One iteration calls BENCH-ADD and, inside it, BENCH-DELTA. Times
+therefore include method bodies and slot access. The --alternate
+control alternates a parent and subclass with different slot values
+and checks the resulting sum. Validation ran concurrently.
+
+| Comparison | Baseline ns | Candidate ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---|
+| One class vs previous | 136.50 | 82.70 | 0.6036 [0.5963, 0.6064] |
+| --alternate vs previous | 140.78 | 80.47 | 0.5739 [0.5193, 0.6686] |
+| One class vs optimized SBCL | 5.29 | 80.54 | 15.1806 [15.0631, 15.3586] |
+
+A first experiment cleared the cached target on a second receiver
+class. It helped one class (0.5840 [0.5287, 0.5931], 5.2M) but hurt
+alternating calls (1.6302 [1.5214, 1.6482], 2.5M). The revised
+dispatcher validates two classes independently and checks the live
+method list. It still calls the method. A separate perf run attributed
+27.3% of samples to the two T2 dispatchers and 22.7% to T1 slot
+lookup (%SLOT-OFFSET, %SLOT-VALUE, %SLOT-FIELDS, %REQUIRED-OFFSET).
+These results cover a single primary, with no auxiliary methods.
+
+### Generated slot readers (eg2-2w1q)
+
+Repeat dispatch.py on Linux x86-64 CPU 3 with --iterations 6500000,
+15 randomized pairs, using --alternate for the second row. The SBCL
+control uses 80M calls with speed 3, safety 1 and debug 0. These are
+warm process CPU times per iteration, including both generic calls.
+
+| Case | Baseline ns | Candidate ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---|
+| One class vs previous | 81.09 | 44.91 | 0.5535 [0.4797, 0.5580] |
+| Alternating vs previous | 81.94 | 47.78 | 0.5831 [0.5796, 0.5850] |
+| One class vs SBCL | 5.29 | 44.77 | 8.4667 [8.4405, 8.4777] |
+| Integrated with main at 231a55ee4, vs SBCL | 5.29 | 40.75 | 7.6851 [7.6555, 7.7284] |
+
+The final row also includes the same-session COMPILE-FILE fix. It is
+a separate comparison with SBCL. No timing difference is attributed
+to that fix. Warmup took 290 ms for EGCL and under 1 ms for SBCL.

@@ -566,6 +566,10 @@
 (loop for revision from 1 to 6 do
   (save-test (format nil "PROFILE-LEAF-~D" revision) 902 revision 1 2
              `((1 :constant 1 ,revision) (2 :add 0 0 1) (3 :return 0))))
+(let ((*profile-t1* '(4)))
+  (save-test "BOUNDED-TAGS" 903 1 2 3
+             '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)
+               (4 :add 0 0 2) (5 :jump head) (6 :label done) (7 :return 0))))
 (let ((*profile-t1* t))
   (save-test "PROFILE" 901 7 2 4
              '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)

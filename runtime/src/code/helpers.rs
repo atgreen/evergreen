@@ -75,6 +75,8 @@ impl Preflight {
     }
 }
 
+type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
+
 pub(super) struct Arena {
     preflight: Preflight,
     pub(super) code: Window,
@@ -82,6 +84,9 @@ pub(super) struct Arena {
     // Keys are pinned symbol identities or stable addresses of the pair
     // for movable symbols. Only immutable native bodies may occupy them.
     pub(super) functions: std::collections::BTreeMap<usize, Box<[AtomicUsize; 2]>>,
+    // The first slot holds the current target, the next the resolver
+    // used on FMAKUNBOUND. Both participate in ordinary pool tracing.
+    pub(super) named_slots: NamedSlots,
     used: u32,
     collections: std::cell::Cell<usize>,
     moves: std::cell::Cell<usize>,
@@ -144,6 +149,26 @@ impl Window {
                 Some((site, heat, body.name.clone()?))
             })
             .collect()
+    }
+
+    /// Retry only the exact T1 owner demoted for sampled arithmetic.
+    pub fn helper_generic_retry(&self, definition: u32) -> bool {
+        self.helpers
+            .as_ref()
+            .and_then(|a| a.code.bodies.get((definition as usize).checked_sub(1)?))
+            .is_some_and(|b| b.version.generic_retry)
+    }
+
+    /// Helper sites use the arena-local body number, even when several
+    /// REPL definitions reuse the same object definition and revision.
+    pub fn helper_arithmetic_samples(&self, site: profile::Site) -> Vec<usize> {
+        self.helpers.as_ref().map_or_else(Vec::new, |arena| {
+            arena.code.arithmetic_rows(
+                site.definition,
+                site.revision,
+                Some(self.helper_generic_retry(site.definition)),
+            )
+        })
     }
 
     pub fn begin_helper(&self, definition: u32) -> Result<Compilation, LoadError> {
@@ -214,6 +239,7 @@ impl Window {
                 preflight: Preflight::default(),
                 code,
                 functions: Default::default(),
+                named_slots: Default::default(),
                 used: 0,
                 recording: None,
                 collections: Default::default(),
@@ -230,6 +256,47 @@ impl Window {
 const POOL_BYTES: usize = 64 << 20;
 
 impl Arena {
+    // Code in the helper arena is append-only. The site PC identifies
+    // this exact installed candidate, independent of shared Core IDs.
+    fn record_miss(&mut self, pc: usize, operation: u32) {
+        const BUDGET: u8 = 8;
+        let Some(offset) = pc.checked_sub(self.code.base.as_ptr().addr()) else {
+            return;
+        };
+        let bodies = &mut self.code.bodies;
+        let Some(id) = bodies.partition_point(|b| b.start <= offset).checked_sub(1) else {
+            return;
+        };
+        let body = &mut bodies[id];
+        if offset - body.start >= body.len || !body.specialized {
+            return;
+        }
+        let Some(owner) = body.version.baseline else {
+            return;
+        };
+        if body.version.helper_misses >= BUDGET {
+            return;
+        }
+        let definition = (owner + 1) as u32;
+        let site = profile::Site {
+            definition,
+            revision: body.metadata.revision,
+            operation,
+            kind: PROFILE_TAGS,
+        };
+        body.version.unsampled_miss |= operation == 0 || !self.code.profiles.contains_key(&site);
+        body.version.helper_misses += 1;
+        let retry = !body.version.unsampled_miss;
+        // A stale frame must not reset a newer entry's heat or policy.
+        if body.version.helper_misses == BUDGET && self.code.demote(id).is_ok() && retry {
+            let baseline = &mut self.code.bodies[owner].version;
+            if !baseline.generic_retry {
+                baseline.generic_retry = true;
+                self.code.retire_helper_heat(definition);
+            }
+        }
+    }
+
     fn grow_pool(&mut self) -> Result<(), LoadError> {
         let code = &mut self.code;
         let limit = POOL_BYTES / size_of::<AtomicUsize>();
@@ -350,6 +417,46 @@ impl Arena {
         self.code.callable(id)
     }
 
+    // Live imports are #(base-symbol writer-p resolver). FASLs carry only
+    // symbolic names. Never use the current callable as the key: aliases
+    // can be rebound independently. A moving symbol carries the stable
+    // address of its pair, while a pinned symbol is its own key.
+    fn named_slot(
+        &mut self,
+        heap: &ConsSpace,
+        import: usize,
+        resolver: usize,
+        pending: &mut NamedSlots,
+        next: &mut u32,
+    ) -> Result<Option<u32>, LoadError> {
+        let symbol = heap.element(import, 0).ok_or(LoadError::Format)?;
+        let writer = heap.element(import, 1).ok_or(LoadError::Format)? != heap.nil();
+        let key = heap.objects.symbol_link_key(symbol).unwrap_or(symbol);
+        let name = (key, writer);
+        if self.recording.is_some() {
+            return Ok(None);
+        }
+        if let Some(&slot) = self.named_slots.get(&name).or_else(|| pending.get(&name)) {
+            return Ok(Some(slot));
+        }
+        let Some(pair) = self.functions.get(&key) else {
+            return Ok(None);
+        };
+        let bound = pair[usize::from(writer)].load(Ordering::Acquire);
+        let target = if bound == 0 { resolver } else { bound };
+        let slot = *next;
+        if slot as usize + 1 >= self.code.slots {
+            self.grow_pool()?;
+        }
+        // Publish the indices only after the entire body links. A failed
+        // install leaves both slots outside the traced prefix for reuse.
+        self.code.slot(slot)?.store(target, Ordering::Relaxed);
+        self.code.slot(slot + 1)?.store(resolver, Ordering::Relaxed);
+        pending.insert(name, slot);
+        *next += 2;
+        Ok(Some(slot))
+    }
+
     fn link_body(
         &mut self,
         mut obj: Verified<'_>,
@@ -359,11 +466,21 @@ impl Arena {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
         // Never reconstruct compiler identities from printed names.
+        let mut pending = std::collections::BTreeMap::new();
         let mut next = self.used;
         let mut indices = std::collections::BTreeMap::new();
         for (_, patch) in &mut obj.patches {
             let key = match *patch {
                 Destination::Local(_) | Destination::Profile { .. } => continue,
+                // A checked increment resumes the original helper before
+                // ADD. Match the restored frame to its actual T1 owner.
+                Destination::Resume(_, Phase::Before, Some(bytes))
+                    if baseline.is_some_and(|id| {
+                        self.code.bodies[id].metadata.frame.tagged_end == bytes
+                    }) =>
+                {
+                    continue;
+                }
                 Destination::Slot(i) => (0, i),
                 Destination::Symbol(i) => (1, i),
                 Destination::String(i) => (2, i),
@@ -380,10 +497,21 @@ impl Arena {
                         .element(pools, key.0)
                         .and_then(|v| heap.element(v, key.1 as usize))
                         .ok_or(LoadError::Bounds)?;
-                    if key.0 == 0 && value & TAG_MASK as usize != CALLABLE_TAG as usize {
-                        return Err(LoadError::Format);
+                    if key.0 != 0 || value & TAG_MASK as usize == CALLABLE_TAG as usize {
+                        value
+                    } else {
+                        let resolver = heap.element(value, 2).ok_or(LoadError::Format)?;
+                        if resolver & TAG_MASK as usize != CALLABLE_TAG as usize {
+                            return Err(LoadError::Format);
+                        }
+                        if let Some(slot) =
+                            self.named_slot(heap, value, resolver, &mut pending, &mut next)?
+                        {
+                            *patch = Destination::Slot(slot);
+                            continue;
+                        }
+                        resolver
                     }
-                    value
                 } else {
                     0
                 };
@@ -402,6 +530,7 @@ impl Arena {
         let id = self
             .code
             .install_body(obj, baseline, &[], super::LinkMode::Helper, 0)?;
+        self.named_slots.extend(pending);
         self.used = next;
         Ok(id)
     }
@@ -463,6 +592,15 @@ pub(super) unsafe extern "C" fn install(
     len: usize,
 ) -> usize {
     let exec = unsafe { &mut *exec };
+    if mode == INSTALL_HELPER_MISS {
+        // The cold T2 exit passes its PC, never a slice of tagged values.
+        if let Some(context) = unsafe { exec.context.cast::<PollContext>().as_mut() }
+            && let Some(arena) = context.helpers.as_deref_mut()
+        {
+            arena.record_miss(ptr.addr(), u32::try_from(len).unwrap_or(0));
+        }
+        return 0;
+    }
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     // Bounded leaf copies also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
@@ -538,6 +676,33 @@ mod tests {
         bytes.extend(text);
         bytes.resize(bytes.len() + padding, 0x90);
         bytes
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn helper_resume_requires_matching_baseline_frame() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = object(1, 0);
+        arena.link(&bytes, None).unwrap();
+        // Isolate the linker gate after object verification. The actual
+        // successful transfer is exercised by the Lisp worker test.
+        for (owner, phase, extent) in [
+            (None, Phase::Before, Some(0)),
+            (Some(0), Phase::Before, Some(8)),
+            (Some(0), Phase::Before, None),
+            (Some(0), Phase::AfterCall, Some(0)),
+        ] {
+            let mut obj = crate::object::verify(&bytes).unwrap();
+            obj.patches
+                .push((17, Destination::Resume(1, phase, extent)));
+            assert!(matches!(
+                arena.link_body(obj, None, owner),
+                Err(LoadError::Fixup)
+            ));
+        }
+        assert_eq!(arena.code.bodies.len(), 1);
     }
 
     #[cfg(target_arch = "x86_64")]

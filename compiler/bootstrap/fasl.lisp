@@ -77,7 +77,7 @@
           (aref (cdr record) 0)))))
 
 #+egcl
-(defun compile-helper-t2 (bytes)
+(defun compile-helper-t2 (bytes observations)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
   ;; AArch64 and ppc64le have no optimizing tier yet.
@@ -90,10 +90,13 @@
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (funcall 'lower-double-reduction original))
                        original)))
-        (coerce (funcall (if (eq egcl.abi::*target-architecture* :s390x)
-                             'emit-assigned-s390x 'emit-assigned-x64)
-                         (build-assigned-machine core 1 1))
-                'simple-vector))
+        (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
+               (machine (build-helper-machine core (and (eq core original) observations))))
+          (declare (special *prefer-ties*))
+          (coerce (if (eq egcl.abi::*target-architecture* :s390x)
+                      (funcall 'emit-assigned-s390x machine)
+                      (funcall 'emit-assigned-x64 machine :helper-backoff t))
+                  'simple-vector)))
     (error () nil)))
 
 (defun fasl-header ()
@@ -172,7 +175,8 @@
 (defun fasl-effects ()
   ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
-    :method :special :function :modify :place :macro :compiler-macro :type :layout))
+    :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init
+    :reader-method))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
@@ -181,6 +185,7 @@
     ((:constant :modify) 2)
     (:generic 3)
     (:method 4)
+    (:reader-method 5)
     (:condition 6)
     (t 1)))
 
@@ -217,7 +222,8 @@
                            (vector pools fields)) bodies))
                (prog1 (list :local next) (incf next)))
              (emit-body (kind key lambda-form)
-               (install-cold-helper s lambda-form *source-environment* #'collect-body)
+               (install-cold-helper s lambda-form *source-environment* #'collect-body
+                                    nil (when (eq kind :function) key))
                (list kind key (coerce (nreverse bodies) 'simple-vector))))
       (let ((action
               (cond ((eq op 'defun)
@@ -234,7 +240,7 @@
                                       (t :compiler-macro))
                                 name (expander-lambda s (third form) (cdddr form)
                                                       (eq op 'define-compiler-macro))))
-                    ((eq op :method) (emit-body :method name (third form)))
+                    ((member op '(:method :reader-method)) (emit-body op name (third form)))
                     ((eq op :condition) (emit-body :condition name (third form)))
                     ((eq op :layout)
                      (let ((parent (getf name :parent)))
@@ -247,7 +253,13 @@
                     ((eq op :generic) (list :generic name nil))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
                     ((eq op 'defconstant)
-                     (list :constant (list name (gethash name (session-constants s))) nil))
+                     ;; DEFCONSTANT evaluates its initializer at load time.
+                     ;; Compile it as a thunk for instances, which cannot
+                     ;; be represented by a literal graph.
+                     (let ((value (gethash name (session-constants s))))
+                       (if (instance-constant-p value)
+                           (emit-body :constant-init name (list 'lambda nil (third form)))
+                           (list :constant (list name value) nil))))
                     ((eq op 'declaim) (list :declaim (cdr form) nil))
                     ((eq op 'defpackage) (list :package (cdr form) nil))
                     ((eq op 'in-package) (list :select (string name) nil))
@@ -324,7 +336,7 @@
     (t (ecase (first link)
          (:layout-miss (layout-miss-helper s link))
          (:structure-error (structure-error-handler (second link)))
-         (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
+         (:name (or (helper-import s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
 (defun check-fasl-program (nodes count)
@@ -493,7 +505,7 @@
                                 :initial-contents old-links))
              (egcl.abi::*structure-error-link* (structure-error-links s links nil))
              (egcl.abi::*compact-object-records* t)
-             (egcl.abi::*profile-t1* :heat))
+             (egcl.abi::*profile-t1* (helper-profile-mode core name t)))
         (setf (aref body 1) (fasl-core-fields core))
         (prog1 (emit-core-t1 core 1 1)
           (setf (aref pools 0) (coerce links 'simple-vector)))))))
@@ -543,6 +555,7 @@
       (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
       (:select (setf *package* (select-package w name)))
       (:execute (funcall fn))
+      (:constant-init (install-target-constant s name (funcall fn)))
       (:condition
        (destructuring-bind (class parents order slots defaults report) name
          (publish-condition-class s class parents order)
@@ -555,10 +568,10 @@
        (destructuring-bind (generic signature order) name
          (let ((plan (ensure-generic-plan s generic order signature t t)))
            (setf (cddr (generic-plan-state plan)) order))))
-      (:method
-       (destructuring-bind (generic qualifier specs signature) name
+      ((:method :reader-method)
+       (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))
-           (install-method-row s plan qualifier fn specs signature t))))
+           (install-method-row s plan qualifier fn specs signature t reader))))
       (:constant
        ;; Decoding a container literal creates a fresh object even when
        ;; the source initializer returned the original constant. Preserve

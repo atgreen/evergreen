@@ -131,6 +131,32 @@ fn native_pipeline() {
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
     check_revoked_catch(&files);
+    {
+        use std::arch::asm;
+        let mut w = Window::reserve(1).unwrap();
+        let base = w.install(verify(&files["MIXED-BASE"]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files["MIXED-HOT"]).unwrap(), base, &[])
+            .unwrap();
+        // Round down and flush subnormals in the host. Lisp must still
+        // round ties to even, preserve subnormals and restore host flags.
+        let hostile = 0xbfa1u32;
+        let tag = egcl_runtime::abi::SINGLE_TAG as usize;
+        for (n, bits, expected) in [(16_777_219, 0, 0x4b800002), (0, 1, 1)] {
+            let v = w.conses.vector(2, n * 2).unwrap();
+            assert!(w.conses.store_element(v, 1, (bits << 32) | tag));
+            let mut saved = 0u32;
+            let mut seen = 0u32;
+            let values = unsafe {
+                asm!("stmxcsr [{}]", "ldmxcsr [{}]", in(reg) &mut saved, in(reg) &hostile);
+                let result = w.invoke_values(hot, &[v], None);
+                asm!("stmxcsr [{}]", "ldmxcsr [{}]", in(reg) &mut seen, in(reg) &saved);
+                result
+            };
+            assert_eq!(seen, hostile);
+            assert_eq!(values.unwrap(), [(expected << 32) | tag, v]);
+        }
+    }
     let mut loops = Window::reserve(1).unwrap();
     check_spill_publication(&files);
     let base = loops
@@ -162,6 +188,33 @@ fn native_pipeline() {
         .unwrap();
     rotation::grouped(&mut loops, [base, profiled], true);
     let base = loops
+        .install(verify(&files["SV-ENTRY-BASE"]).unwrap())
+        .unwrap();
+    for name in ["SV-ENTRY-HOT", "SV-ENTRY-SPILL"] {
+        let hot = loops
+            .install_specialized(verify(&files[name]).unwrap(), base, &[])
+            .unwrap();
+        // Exactly one poll on a singleton. Later collections can reuse
+        // the original address, so test repeated reads separately.
+        for len in [1, 7] {
+            let initial = loops.conses.vector(len, 6).unwrap();
+            let mut root = [initial];
+            let values = unsafe { loops.invoke_values(hot, &[initial], Some(&mut root)) }.unwrap();
+            assert_eq!(values, [6 * len, root[0]]);
+            if len == 1 {
+                assert_ne!(root[0], initial);
+            }
+            assert_eq!(loops.last_deopts, 0);
+        }
+        // A zero-trip string is valid even though it misses the guard.
+        let empty = loops.conses.string("").unwrap();
+        assert_eq!(
+            unsafe { loops.invoke_values(hot, &[empty], None) }.unwrap(),
+            [0, empty]
+        );
+        assert_eq!(loops.last_deopts, 1);
+    }
+    let base = loops
         .install(verify(&files["ENTRY-BASE"]).unwrap())
         .unwrap();
     let [scalar, group, high, spill] = ["ENTRY-SCALAR", "ENTRY-GROUP", "ENTRY-HIGH", "ENTRY-SPILL"]
@@ -191,6 +244,7 @@ fn native_pipeline() {
     });
     check_publication(&files);
     check_active_poll(&files);
+    check_outlined_poll(&files["ROTATE-OFF"]);
     check_exit_records(&files);
     check_assigned_guards(&files);
     check_guard_chain(&files);
@@ -1675,6 +1729,58 @@ fn check_publication(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.demote(newer), Err(LoadError::Stale));
     assert_eq!(w.promote(pending, newer), Err(LoadError::Stale));
     assert_eq!(w.demote(base), Err(LoadError::Resume));
+}
+
+fn check_outlined_poll(obj: &[u8]) {
+    verify(obj).unwrap();
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    assert_eq!(word(52), 1);
+    let ret = word(60 + 12 * word(48)) & 0x7fff_ffff;
+    let base = obj.len() - word(44);
+    let code = &obj[base..];
+    let mut test = vec![0x41, 0x80, 0xbf];
+    test.extend(egcl_runtime::abi::EXEC_POLL_REQUESTED.to_le_bytes());
+    test.extend([0, 0x0f, 0x85]);
+    let before = code.windows(test.len()).position(|w| w == test).unwrap();
+    let fixup = |pc| {
+        (60..60 + 12 * word(48))
+            .step_by(12)
+            .find(|&i| word(i) == pc && word(i + 4) == 0)
+            .unwrap()
+            + 8
+    };
+    let dispatch = fixup(before + test.len());
+    let slow = word(dispatch);
+    let save = slow + 4;
+    let reload = ret + 8;
+    let saved_bytes = ret - 15 - save;
+    assert!(saved_bytes >= 14);
+    let back = fixup(reload + saved_bytes + 1);
+    assert_eq!(word(back), before + 14);
+    // Changed test polarity, wrong targets, changed save or reload register,
+    // and a different reload home must all be rejected before installation.
+    for at in [
+        base + before + 9,
+        dispatch,
+        back,
+        base + save + 2,
+        base + reload + 2,
+        base + reload + 3,
+    ] {
+        let mut bad = obj.to_vec();
+        bad[at] ^= if at == dispatch || at == back || at == base + before + 9 {
+            1
+        } else {
+            8
+        };
+        assert!(verify(&bad).is_err(), "accepted damaged poll at {at}");
+    }
+    // Matching reloads alone cannot justify aliasing two distinct roots.
+    let mut bad = obj.to_vec();
+    for start in [base + save, base + reload] {
+        bad.copy_within(start + 3..start + 7, start + 10);
+    }
+    assert!(verify(&bad).is_err());
 }
 
 fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
@@ -4083,6 +4189,32 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
 
 fn check_profile(files: &HashMap<String, Vec<u8>>) {
     use egcl_runtime::abi::*;
+    let mut w = Window::reserve(2).unwrap();
+    let bounded = &files["BOUNDED-TAGS"];
+    let target = w.install(verify(bounded).unwrap()).unwrap();
+    // A hot helper must retain enough real observations for promotion,
+    // then stop writing this counter while the loop continues running.
+    for visits in [20000, 30000] {
+        assert_eq!(
+            unsafe { w.invoke(target, &[0, visits * 2]) }.unwrap()[1],
+            visits * 2
+        );
+    }
+    let batch = w.drain_profiles();
+    let (_, tags) = batch
+        .iter()
+        .find(|(site, _)| site.kind == PROFILE_TAGS)
+        .unwrap();
+    assert_eq!(tags.heat, 16384);
+    assert_eq!(tags.keys, [1, 0, 0, 0]);
+    assert!((256..=1024).contains(&tags.hits[0]));
+    let mut broken = bounded.clone();
+    let gate = broken
+        .windows(10)
+        .position(|b| b == [0x41, 0x81, 0x3b, 0, 0x40, 0, 0, 0x73, 5, 0xe8])
+        .unwrap();
+    broken[gate + 8] = 4;
+    assert!(verify(&broken).is_err());
     let mut w = Window::reserve(2).unwrap();
     let mut leaves = Vec::new();
     for rev in 1..=6 {

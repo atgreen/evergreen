@@ -42,6 +42,34 @@ jc .Ltransfer
 
 Two dependent data reads, matching the count in the SBCL control. Reserve a single contiguous 1.75 GiB virtual window for code, veneers and linkage at startup. Commit pages on demand. Give each binding one canonical aligned slot. Code in the window reaches every slot via signed RIP displacement or ADRP. Reject reservation failure explicitly. On exhaustion first reclaim retired bodies, decline speculative jobs and signal storage exhaustion for mandatory installs that still cannot fit. Rebinding updates a single slot without a global stop. Invalidating elided dependencies still follows the separate tiering protocol. On Arm use ADRP/ADD, LDR X7 from the slot, LDUR X10,[X7,#5] and BLR X10, subject to [instruction publication](targets.md). GC patches slots during a stop. Prohibit polls from slot load through entry publication. Per-instance closure promotion may use a shared dispatch stub with its costs reported separately. Benchmark actual linked sequences, including cache misses, before claiming parity.
 
+Live calls to arena functions use that sequence in both
+T1 and T2. The running Lisp compiler supplies a three-element import
+vector containing the base symbol, SETF flag and forwarding closure.
+Only the symbolic name goes into a FASL. At installation the arena
+shares one pair of adjacent pool slots per name and SETF flag across
+callers. For a movable symbol the key uses the stable function-cell
+address copied by GC. A pinned symbol is its own key. Two aliases of
+the same function have independent slots.
+
+The first slot holds the current callable. The second roots the resolver
+for FMAKUNBOUND. Both are traced. Publish new slot indices only after
+the body has linked successfully. Under the current single-mutator
+publication protocol, replacing a definition updates the call slot and
+function cell before returning to Lisp. Removal selects the resolver,
+which signals UNDEFINED-FUNCTION until the next definition. A captured
+function object keeps its old identity.
+
+Primitive version 56 adds SYMBOL-CELL mode 12, %RESERVE-FUNCTION.
+For a forward reference, reserve the stable pair before linking the
+caller. Leave the reader and writer cells empty. FBOUNDP stays false
+and the call slot starts with the resolver, so calling an undefined
+function still signals UNDEFINED-FUNCTION. Later publication fills
+the slot without patching executable code or recompiling the caller.
+The same rule applies to imports resolved while loading a FASL.
+Static image bindings and recorded image builds retain their existing
+resolution paths. Dynamic arena linkage cannot be dumped into a saved image.
+
+
 ### Large calls
 
 Up to 256 actuals use the ordinary stack overflow area. Above 256 retain the first six registers and put a tagged vector of the remaining arguments in the first overflow slot. Determine shape from count alone. Generate the extra comparison only in variable or wide entries and common error stubs. Fixed small entries compare the exact count as usual. A rejected wide call roots the vector instead of scanning count minus six stack words. Use bounded chunks and polls while packing APPLY or MULTIPLE-VALUE-CALL. Do not expose the vector as an escaping rest list. Tail jumps require compatible storage and ownership. Check 255, 256, 257, 65536 and a million arguments, allocation failure, invalid lists and overflow. Test large counts via internal probes before allocating. The advertised limit does not guarantee memory availability.
@@ -757,7 +785,7 @@ count used by default forms dies. Omitted register and stack arguments
 are never read. The collector sees initialized homes throughout default
 evaluation, including while an initializer calls another function.
 
-For `&rest`, the entry spills the six incoming registers below the frame
+For the general `&rest` path, the entry spills the six incoming registers below the frame
 for the nonpolling helper at execution offset 248. Only supplied surplus
 words enter a traced packet. Above 256 arguments the packet takes
 ownership of the packed vector, skipping any positional arguments in it.
@@ -767,6 +795,25 @@ Optional defaults can make nested calls while the packet is live.
 At the rest binding, both compilers drain it backwards into a fresh list,
 polling between conses. The packed buffer is reusable after draining.
 A transfer discards pending packets through the usual depth restoration.
+
+For x86-64 T1 and assigned T2, an empty suffix can bypass the packet.
+The emitter requires a recognizable initial rest-list drain and a prefix
+without calls, polls or other packet operations. The positional maximum
+must fit a signed byte. The entry skips SAVE-REST when the unsigned
+incoming count is at most that maximum. The drain tests the raw count
+at the frame bottom again, producing NIL for both POP-VALUE outputs
+and skipping the corresponding zero-destination BIND-VALUES restore.
+This keeps an outer multiple-value packet intact. Nonempty suffixes
+use all three helpers. Key scanning and different drain shapes keep
+the ordinary packet protocol.
+
+One- and two-argument live generic entries receive those positions
+as optional parameters with supplied flags and a rest tail. The exact
+arity path passes positional values directly to the dispatcher. An
+applicable lone primary needs no argument list. Missing or surplus
+arguments and general method combination still reach the general
+dispatcher. An initially empty generic can gain optional parameters
+without invalidating previously captured function objects.
 
 ## Native dynamic control checkpoint
 
@@ -845,3 +892,18 @@ fixnum in [0, 65535] on success or NIL on failure. No interior pointer
 survives the operation or crosses a poll. FASL readers retain the
 two-byte Lisp fallback for other vector layouts and check section
 bounds and reference ranges separately. Rebuild images and FASLs.
+
+Primitive version 55 reserves INSTALL-CODE mode 3 (INSTALL-HELPER-MISS)
+for the x86-64 worker's speculative helper exits. Rebuild images and
+FASLs. The execution descriptor and offset 320 stay unchanged.
+
+The cold path passes the execution in RDI, mode in ESI, an instruction
+address inside the running helper in RDX and the Core operation ID in
+ECX (zero for an entry miss or an unspecified site). The runtime
+handles this mode before constructing an argument slice. It treats the
+address as an integer lookup key and never dereferences it. The call
+cannot collect, signal, enter Lisp or retire executable memory. The
+entry guard still has canonical argument homes. An arithmetic exit
+first undoes destructive arithmetic and restores tagged homes, including
+any holes required by the T1 walker. The normal deopt sequence then
+counts the exit and resumes the original T1 operation.

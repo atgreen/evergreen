@@ -201,6 +201,22 @@
         when (and check (null (cdr check)) (eq (ssa-name-kind name) :tagged))
           collect name))
 
+(defun checked-size-p (op)
+  (let ((inst (machine-op-source op)))
+    (and (member (machine-op-opcode op) '(:leaf :template))
+         (case (instruction-op inst)
+           (:array-size t)
+           (:vector-call (eq (instruction-immediate inst) :length))))))
+
+(defun svref-leaf-p (op)
+  (and (eq (machine-op-opcode op) :leaf)
+       (eq (instruction-op (machine-op-source op)) :svref)))
+
+(defun signed-loop-comparison-p (op)
+  (and (eq (machine-op-opcode op) :template)
+       (equal (machine-op-clobbers op) '(:flags))
+       (member (instruction-op (machine-op-source op)) '(:exit-ge :exit-lt))))
+
 (defun fixnum-success (op facts)
   ;; Facts are about SSA definitions, never reusable frame slot numbers.
   ;; Only the normal edge sees the result and the checked operands.
@@ -209,6 +225,7 @@
     (when (member code '(:guard-add :guard-sub))
       (dolist (arg args) (pushnew arg facts)))
     (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
+                       (checked-size-p op)
                        (and (eq code :copy) (member (first args) facts))))
       (pushnew dst facts)))
   facts)
@@ -299,6 +316,66 @@
                   (t (return-from guarded-range-safe-p nil))))
         t))))
 
+(defun list-only-path-p (block owner)
+  ;; The non-NIL arm of a LIST test cannot reach a successful SVREF
+  ;; on the same object. Require the edge itself to dominate this path.
+  (loop for child = block then parent
+        for parent = (bb-idom child)
+        for edge = (first (bb-incoming child))
+        for test = (and parent (car (last (bb-instructions parent))))
+        while parent
+        thereis
+        (and edge (null (rest (bb-incoming child))) (eq (arc-kind edge) :next)
+             test (eq (instruction-op test) :branch-nil)
+             (let ((tag (ssa-name-origin (first (instruction-inputs test)))))
+               (and (instruction-p tag) (eq (instruction-op tag) :tag-test)
+                    (eq (fourth (instruction-args tag)) :list)
+                    (eq owner (copy-source (first (instruction-inputs tag)))))))))
+
+(defun vector-length-bound-p (bound owner)
+  ;; On success the retained layout check proves a fixed-size simple
+  ;; vector. Therefore LENGTH is its physical size. A generic LENGTH
+  ;; joins that value with a list walk, excluded by the same check.
+  (flet ((size-p (name)
+           (let ((inst (ssa-name-origin (copy-source name))))
+             (and (instruction-p inst)
+                  (or (eq (instruction-op inst) :array-size)
+                      (and (eq (instruction-op inst) :vector-call)
+                           (eq (instruction-immediate inst) :length)))
+                  (eq (copy-source (first (instruction-inputs inst))) owner)))))
+    (let* ((source (copy-source bound)) (block (ssa-name-block source))
+           (i (position source (bb-parameters block))))
+      (or (size-p source)
+          (and (eq (ssa-name-origin source) :phi) i
+               (loop for edge in (bb-incoming block)
+                     always (or (size-p (nth i (arc-arguments edge)))
+                                (list-only-path-p (arc-from edge) owner))))))))
+
+(defun svref-bounds-proved-p (machine block op)
+  ;; Restrict identity to an entry argument. Independent OSR imports
+  ;; could bypass both the original length and the induction seed.
+  (let ((owner (copy-source (first (machine-op-inputs op))))
+        (index (copy-source (second (machine-op-inputs op)))))
+    (and (eq (machine-function-target machine) :x64)
+         (not (machine-function-osr-headers machine))
+         (not (cfg-origins (machine-function-cfg machine)))
+         (eq (ssa-name-origin owner) :entry)
+         (eq (ssa-name-origin index) :phi)
+         (let* ((head (ssa-name-block index))
+                (region (find head (machine-function-regions machine) :key #'natural-loop-header))
+                (iv (and region (counted-induction region))))
+           (when (and iv (eq index (induction-counter iv)) (= 1 (induction-stride iv)))
+             (let* ((entry (first (bb-outgoing (natural-loop-preheader region))))
+                    (seed (nth (position index (bb-parameters head)) (arc-arguments entry)))
+                    (exit (find (induction-test iv) (natural-loop-exits region)
+                                :key (lambda (edge) (car (last (bb-instructions (arc-from edge)))))))
+                    (next (find :next (bb-outgoing (arc-from exit)) :key #'arc-kind)))
+               (and (eql (literal-step seed) 0)
+                    next (null (rest (bb-incoming (arc-to next))))
+                    (dominates-block-p (arc-to next) block)
+                    (dominates-block-p (arc-to next) (arc-from (induction-latch iv)))
+                    (vector-length-bound-p (induction-bound iv) owner))))))))
+
 (defun discharge-fixnum-guards (machine)
   (let* ((blocks (machine-function-blocks machine))
          (order (cfg-blocks (machine-function-cfg machine)))
@@ -319,30 +396,62 @@
       (let ((facts entry))
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
-          (when (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic))
+          ;; A tag fact alone cannot remove the unsigned bounds check.
+          (when (and (svref-leaf-p op) (member (second (machine-op-inputs op)) facts))
+            (setf (machine-op-fixnum-mask op) 2
+                  (machine-op-in-bounds op) (svref-bounds-proved-p machine block op)))
+          (when (or (signed-loop-comparison-p op)
+                    (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))
             (loop for arg in (machine-op-inputs op) for bit from 0
                   when (member arg facts) do
                     (setf (machine-op-fixnum-mask op)
                           (logior (ash 1 bit) (machine-op-fixnum-mask op))))
             ;; Generic arithmetic rejoins after a helper call. Consume facts
             ;; but never infer a fixnum result or remove its overflow path.
-            (when (and (not (eq (machine-op-opcode op) :generic-arithmetic))
+            (when (and (member (machine-op-opcode op) '(:guard-add :guard-sub))
                        (eq (machine-function-target machine) :x64)
                        (not (cfg-origins (machine-function-cfg machine)))
                        (guarded-range-safe-p machine op block))
               (setf (machine-op-no-overflow op) t)))
           (setf facts (fixnum-success op facts)))))))
 
-(defun attach-liveness (machine)
+(defun guard-helper-vectors (machine)
+  ;; Only a promoted helper has the matching baseline for an entry
+  ;; miss. Length is proved separately, so zero is a valid minimum.
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (arity (core-function-arity core)))
+    (when (and (eq (machine-function-target machine) :x64)
+               (not (or (core-function-minimum core) (core-function-rest-p core)
+                        (machine-function-entry-checks machine)
+                        (machine-function-osr-headers machine))))
+      (loop for ops across (machine-function-blocks machine) do
+        (dolist (op ops)
+          (when (and (svref-leaf-p op) (machine-op-in-bounds op))
+            (let* ((owner (copy-source (first (machine-op-inputs op))))
+                   (home (ssa-name-variable owner))
+                   (id (instruction-id (machine-op-source op))))
+              (when (< home arity)
+                (pushnew (cons home 0) (machine-function-entry-checks machine) :key #'car)
+                (setf (machine-op-opcode op) :vector-read
+                      (machine-op-clobbers op) nil
+                      (gethash id (machine-function-sites machine)) op)))))))))
+
+(defun attach-liveness (machine &optional helper)
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
+                                        (svref-leaf-p op)
+                                        (signed-loop-comparison-p op)
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))
+  (when helper (guard-helper-vectors machine))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)
 
 (defun build-live-machine (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group)
-  (attach-liveness (build-selected-ssa core definition revision :target target :optimize optimize
-                                       :guard-fixnums guard-fixnums :rotate rotate :group group)))
+  (let ((helper (eq guard-fixnums :helper)))
+    (attach-liveness (build-selected-ssa core definition revision :target target :optimize optimize
+                                        :guard-fixnums (if helper :counters guard-fixnums)
+                                        :rotate rotate :group group)
+                     (and helper optimize))))

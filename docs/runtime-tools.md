@@ -181,7 +181,37 @@ dispatches and the first four receiver classes observed.
 
 Each row contains a class name and hit count. The total includes other
 classes. The first dispatch after method replacement starts fresh.
-These observations alone do not authorize speculative inlining.
+The generated live dispatcher holds its profile in its traced literal
+pool. Diagnostics find that same vector in a private EQUAL table keyed
+by function name, separate from user symbol properties. Reader and
+SETF writer counts are independent. Saved generic functions and new
+definitions with the same name share the diagnostic vector. Switching
+between their method lists resets the counters and clears old receiver
+classes. These observations alone do not authorize speculative inlining.
+
+The compiler retains Core for live generic entries, so the background
+worker can promote a dispatcher without freezing its method list. For
+one primary with exactly one or two required arguments supplied, the
+dispatcher calls the method with an empty next-method continuation.
+After 32 observations of the first receiver class, a successful match
+can cache the primary function. This requires a standard instance,
+a class specializer (including T) and an unrestricted second argument
+if present. The second observed class can share that function after
+its own successful check at 32 observations. If the first class never
+qualifies, the dispatcher keeps using normal selection.
+
+Each hit checks method-list identity and the exact class object, updates
+both counts and forwards all return values. A miss uses ordinary dispatch
+with the original arguments. Changing the method list clears both keys
+on the next observation. This relies on the current class installer
+preserving precedence for a given class identity. Extra arguments,
+auxiliary methods and multiple candidates use general method combination.
+
+Generated DEFCLASS readers carry their slot name through a dedicated
+FASL action. Each validated class can cache its own instance field
+offset. A hit reads the current value from the receiver. Shared slots
+and unbound values use the original method, preserving SLOT-UNBOUND.
+Replacing a method clears both offsets with the receiver keys.
 
 ## Linux perf
 

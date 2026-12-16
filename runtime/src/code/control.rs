@@ -282,7 +282,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
-    if let (9 | 11, &[symbol, writer]) | (10 | 11, &[symbol, writer, _]) = (mode, args) {
+    if let (9 | 11 | 12, &[symbol, writer]) | (10 | 11, &[symbol, writer, _]) = (mode, args) {
         let pinned = chain.index(symbol);
         let setter = writer != exec.nil;
         let address = pinned.map_or(0, |index| {
@@ -301,6 +301,10 @@ pub(super) unsafe extern "C" fn symbol_cell(
                     .as_ptr_range()
                     .contains(&std::ptr::with_exposed_provenance(address))
             });
+        // Reserving a call site must never replace an image binding.
+        if mode == 12 && static_slot {
+            return exec.nil;
+        }
         let closure = |value| {
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
             heap.objects.layout(value) == Some(CALLABLE_LAYOUT)
@@ -331,7 +335,10 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 None
             };
             let mut key = link.as_deref().copied().unwrap_or(symbol);
-            if publishable && !arena.functions.contains_key(&key) {
+            // Forward callers need the same stable identity as a later
+            // DEFUN. Both function cells remain zero until publication.
+            let reserve = mode == 12 && arena.recording.is_none();
+            if (publishable || reserve) && !arena.functions.contains_key(&key) {
                 let pair = Box::<[AtomicUsize; 2]>::default();
                 let first = pair.as_ptr().expose_provenance();
                 if let Some(raw) = link.take() {
@@ -351,6 +358,20 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 return exec.nil;
             };
             let cell = &pair[usize::from(setter)];
+            if (publishable || mode == 10)
+                && let Some(&slot) = arena.named_slots.get(&(key, setter))
+            {
+                let target = if publishable {
+                    args[2]
+                } else {
+                    arena.code.slot(slot + 1).unwrap().load(Ordering::Acquire)
+                };
+                arena
+                    .code
+                    .slot(slot)
+                    .unwrap()
+                    .store(target, Ordering::Release);
+            }
             if publishable {
                 cell.store(args[2], Ordering::Release);
             } else if mode == 10 {

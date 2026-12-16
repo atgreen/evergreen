@@ -37,6 +37,111 @@
     (assert (not (gethash (range-site cfg 10)
                           (range-analysis-safe (analyze-ranges cfg)))))))
 
+;; Reject a singleton only at an interval endpoint. In particular
+;; crossing an interior limit does not make an overshooting loop safe.
+(dolist (case '((0 10 0 1 10) (0 10 10 0 9) (-1 10 0 -1 10)))
+  (destructuring-bind (lo hi limit low high) case
+    (dolist (operands '((0 1) (1 0)))
+      (let* ((core (test-core 1 4
+                              `((1 :fixnum-test 2 0 0 ,lo ,hi) (2 :branch-nil 2 fail)
+                                (3 :constant 1 ,limit) (4 :branch-eq ,@operands equal)
+                                (5 :copy 3 0) (6 :return 3)
+                                (7 :label equal) (8 :copy 3 0) (9 :return 3)
+                                (10 :label fail) (11 :return 0))))
+             (cfg (build-loop-ssa core 11 1))
+             (inputs (range-analysis-inputs (analyze-ranges cfg))))
+        (assert (equal (cons low high) (first (gethash (range-site cfg 5) inputs))))
+        (assert (equal (cons limit limit) (first (gethash (range-site cfg 8) inputs))))))))
+
+;; A checked initial value and a zero exit preserve the index bounds
+;; through a decrement. An OSR transfer can bypass the initial check.
+(dolist (step '(1 2 -1))
+  (let* ((core (test-core 1 4
+                          `((1 :fixnum-test 2 0 0 0 100) (2 :branch-nil 2 fail)
+                            (3 :label head) (4 :poll)
+                            (5 :fixnum-test 2 0 0 0 100) (6 :branch-nil 2 fail)
+                            (7 :constant 1 0) (8 :branch-eq 0 1 done)
+                            (9 :constant 3 ,step) (10 :sub 0 0 3) (11 :jump head)
+                            (12 :label done) (13 :return 0)
+                            (14 :label fail) (15 :return 0))))
+         (cfg (build-loop-ssa core 11 1))
+         (test (range-site cfg 5))
+         (range (first (gethash test (range-analysis-inputs (analyze-ranges cfg)))))
+         (import (analyze-ranges cfg :unknown-entries (list (at-site cfg 4)))))
+    (assert (eq (= step 1) (equal range '(0 . 100))))
+    (assert (null (first (gethash test (range-analysis-inputs import)))))))
+
+;; Equality supplies a candidate bound, never a promise. A unit
+;; stride can prove it inductively. Overshoot and wrong direction
+;; must still admit bignums. An equal start skips the body entirely.
+(dolist (case '((0 11 1 (0 . 10)) (11 0 -1 (1 . 11))
+                (0 11 2 nil) (11 0 -2 nil) (0 11 -1 nil) (11 11 1 nil)))
+  (destructuring-bind (start limit step expected) case
+    (let* ((core (test-core 0 3
+                            `((1 :constant 0 ,start) (2 :constant 1 ,limit) (3 :constant 2 ,step)
+                              (4 :label head) (5 :poll) (6 :branch-eq 0 1 done)
+                              (7 :add 0 0 2) (8 :jump head) (9 :label done) (10 :return 0))))
+           (cfg (build-loop-ssa core 11 1))
+           (analysis (analyze-ranges cfg))
+           (add (range-site cfg 7)))
+      (assert (equal expected (first (gethash add (range-analysis-inputs analysis)))))
+      (assert (eq (not (null expected)) (gethash add (range-analysis-safe analysis))))
+      (when (= start limit)
+        (assert (not (nth-value 1 (gethash add (range-analysis-inputs analysis)))))))))
+
+;; An invariant runtime limit is an interval, not a singleton.
+;; Only a unit step from the right side of every possible limit
+;; justifies bounding the continuing edge. An imported counter has
+;; no such relationship to the limit.
+(dolist (case '((0 1 (0 . 99)) (100 -1 (1 . 100))
+                (0 2 nil) (0 -1 nil) (50 1 nil) (100 -2 nil)))
+  (destructuring-bind (start stride expected) case
+    (dolist (args '((1 0) (0 1)))
+      (let ((core (test-core 1 4
+                             `((1 :fixnum-test 2 0 0 0 100) (2 :branch-nil 2 fail)
+                               (3 :constant 1 ,start) (4 :constant 3 ,stride)
+                               (5 :label head) (6 :poll) (7 :branch-eq ,@args done)
+                               (8 :add 1 1 3) (9 :jump head)
+                               (10 :label done) (11 :return 1)
+                               (12 :label fail) (13 :return 0)))))
+        (multiple-value-bind (cfg loops analysis) (build-analyzed-ssa core 11 1)
+          (let* ((add (range-site cfg 8))
+                 (import (analyze-ranges cfg :regions loops :unknown-entries (mapcar #'natural-loop-header loops))))
+            (assert (equal expected (first (gethash add (range-analysis-inputs analysis)))))
+            (assert (eq (not (null expected)) (gethash add (range-analysis-safe analysis))))
+            (assert (not (gethash add (range-analysis-safe import))))))))))
+
+;; A checked size is nonnegative. Even at the largest fixnum length,
+;; the counter at the increment is strictly smaller.
+(dolist (query '((:array-size 1 0) (:vector-call 1 :length 0)))
+  (let ((core (test-core 1 4
+                         `((1 ,@query) (11 :copy 1 1) (2 :constant 2 0) (3 :constant 3 1)
+                           (4 :label head) (5 :poll) (6 :branch-eq 2 1 done)
+                           (7 :add 2 2 3) (8 :jump head)
+                           (9 :label done) (10 :return 2)))))
+    (multiple-value-bind (cfg loops analysis) (build-analyzed-ssa core 11 1)
+      (declare (ignore loops))
+      (let ((add (range-site cfg 7)))
+        (assert (equal (cons 0 (1- +fix-high+))
+                       (first (gethash add (range-analysis-inputs analysis)))))
+        (assert (gethash add (range-analysis-safe analysis)))))))
+
+;; A redefined limit or a path that bypasses the equality test
+;; invalidates the unit-stride argument even with a checked start.
+(dolist (variant '(:change :bypass))
+  (let ((core (test-core 2 5
+                         `((1 :fixnum-test 2 0 0 0 100) (2 :branch-nil 2 fail)
+                           (3 :constant 2 0) (4 :constant 3 1) (5 :label head) (6 :poll)
+                           ,@(when (eq variant :bypass) '((7 :branch-nil 1 advance)))
+                           (8 :branch-eq 2 0 done) (9 :label advance)
+                           (10 :add 2 2 3)
+                           ,@(when (eq variant :change) '((11 :copy 0 1)))
+                           (12 :jump head) (13 :label done) (14 :return 2)
+                           (15 :label fail) (16 :return 0)))))
+    (multiple-value-bind (cfg loops analysis) (build-analyzed-ssa core 11 1)
+      (declare (ignore loops))
+      (assert (not (gethash (range-site cfg 10) (range-analysis-safe analysis)))))))
+
 ;; The entry value is exact only until the backedge becomes executable.
 ;; Widening must forget that singleton and narrowing must recover 0..10.
 (multiple-value-bind (cfg loops analysis)
