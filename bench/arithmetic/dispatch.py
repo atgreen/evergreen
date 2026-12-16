@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Compare warmed CLOS or FUNCALL loops and check promoted tiers."""
+"""Compare warmed CLOS, SVREF or FUNCALL loops and check promoted tiers."""
 import argparse
 from contextlib import ExitStack
 import csv
@@ -17,13 +17,13 @@ import time
 from local import process_clock
 
 
-def prepare(stack, binary, expected, iterations, alternate, designator):
+def prepare(stack, binary, expected, iterations, alternate, designator, vector=False, declared=False):
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
     command = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
                 "--eval", "(declaim (optimize (speed 3) (safety 1) (debug 0)))", "--script", "/dev/stdin"]
                if sbcl else [str(Path(binary).resolve())])
-    promotion = "0" if expected == "(1 1 1)" else "background"
+    promotion = "0" if expected in ("(1 1 1)", "(1 1)") else "background"
     env = None if sbcl else dict(HOME=work, PATH="/nonexistent", EGCL_AUTO_T2=promotion)
     proc = stack.enter_context(subprocess.Popen(
         command, cwd=work, env=env, text=True, stdin=-1, stdout=-1,
@@ -40,7 +40,7 @@ def prepare(stack, binary, expected, iterations, alternate, designator):
         return result
 
     names = ["bench-method", "bench-add"]
-    if not designator:
+    if not (designator or vector):
         names.append("bench-delta")
     query = "(list " + " ".join(f"(egcl-ext:function-tier '{name})" for name in names) + ")"
 
@@ -57,7 +57,17 @@ def prepare(stack, binary, expected, iterations, alternate, designator):
         assert int(value) == 3 * n + (n // 2 if alternate else 0), value
         return elapsed
 
-    if designator:
+    if vector:
+        reads = [f"(svref v {i})" for i in (3, 0, 1, 2)]
+        declarations = ""
+        if declared:
+            declarations = "(declare (type simple-vector v) (type (signed-byte 40) x))"
+            reads = [f"(the (signed-byte 8) {read})" for read in reads]
+        call(f"(defun bench-add (v x) {declarations} (+ x {' '.join(reads)}))")
+        call("(defun bench-method (n v) (declare (notinline bench-add)) "
+             "(let ((x 0)) (dotimes (i n x) (setf x (bench-add v x)))))")
+        call("(defparameter *op* (vector 1 -2 3 1))")
+    elif designator:
         call("(defun bench-add (x) (+ x 3))")
         call("(defun bench-method (n op) (let ((x 0)) "
              "(dotimes (i n x) (setf x (funcall op x)))))")
@@ -101,15 +111,19 @@ def main():
     parser.add_argument("--sbcl-iterations", type=int, default=80000000)
     promotion = parser.add_mutually_exclusive_group()
     promotion.add_argument("--baseline-t1-generics", action="store_true")
-    promotion.add_argument("--t1", action="store_true", help="keep both EGCL CLOS workloads in T1")
+    promotion.add_argument("--t1", action="store_true", help="keep both EGCL workloads in T1")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--funcall", choices=["function", "symbol"])
+    parser.add_argument("--declared", action="store_true", help="declare vector and integer ranges")
+    mode.add_argument("--vector", action="store_true", help="four constant-index reads per named call")
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
-    if args.t1 and (args.funcall or "sbcl" in (args.baseline, args.candidate)):
-        parser.error("--t1 requires two EGCL CLOS workloads")
-    if args.funcall and args.baseline_t1_generics:
+    if args.declared and not args.vector:
+        parser.error("--declared requires --vector")
+    if args.t1 and "sbcl" in (args.baseline, args.candidate):
+        parser.error("--t1 requires two EGCL workloads")
+    if (args.funcall or args.vector) and args.baseline_t1_generics:
         parser.error("--baseline-t1-generics requires CLOS")
     rng = random.Random(771)
     ratios = []
@@ -119,12 +133,13 @@ def main():
         runs = []
         for i, binary in enumerate((args.baseline, args.candidate)):
             tiers = "(2 1 1)" if i == 0 and args.baseline_t1_generics else "(2 2 2)"
-            if args.t1:
+            if args.funcall or args.vector:
+                tiers = "(1 1)" if args.t1 else "(2 2)"
+            elif args.t1:
                 tiers = "(1 1 1)"
-            if args.funcall:
-                tiers = "(2 2)"
             n = args.sbcl_iterations if binary == "sbcl" else args.iterations
-            proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall)
+            proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
+                                    args.vector, args.declared)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

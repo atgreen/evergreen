@@ -312,6 +312,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
+            check_repeated_reads(call)
             check_primary_cache(call)
             check_reader_loads(call)
             check_designators(call)
@@ -351,6 +352,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert branches and site - branches[-1][0] < 64, (tier, offset)
             destination = branches[-1][1]
             assert (destination > site if jump == "jbe" else site - 7 <= destination <= site), (tier, offset)
+    [reads] = installed(dump, "COMMON-LISP-USER::READ-AGAIN")
+    ops = [op for _, op in decode(reads, work)]
+    # Index 2 proves 0, but neither 3 nor a dynamic index.
+    assert sum("cmpl" in op and "$0x3,-0x7(%rax)" in op for op in ops) == 1
+    assert sum(op.startswith("cmp ") and "0x1(%rax),%r11" in op for op in ops) == 3
+    [edges] = installed(dump, "COMMON-LISP-USER::READ-EDGES")
+    # Slot 14 fits a signed byte displacement (16 - tag 7 + 14 * 8).
+    assert any(re.match(r"mov +0x79\(%r\w+\),", op) for _, op in decode(edges, work))
     # Exact arity branches past the optional defaults and entire packet loop.
     for entry_name in ("FLEXIBLE", "OPTIONAL-REST"):
         [body] = installed(dump, "COMMON-LISP-USER::" + entry_name)
@@ -477,6 +486,36 @@ def check_designators(call):
         for target, expected in [("*old-results*", "(5 :SAVED)"), ("'many-results", "(6 :NEW)"),
                                  ("'1+", "(5)"), ("*adder*", "(9)")]:
             assert call(f"(multiple-value-list ({name} {target} 4))") == expected, (name, target)
+
+
+def check_repeated_reads(call):
+    call("(defun read-again (v i) (values (svref v 2) (svref v 0) (svref v 3) (svref v i)))")
+    call("(defun read-choice (v flag) (if flag (svref v 3) (svref v 1)))")
+    call("(defun read-join (v flag) (values (if flag (svref v 3) 0) (svref v 1)))")
+    call("(defun read-edges (v) (values (svref v 15) (svref v 14) (svref v 15)))")
+    call("(defun read-update (v x) (let ((old (svref v 1))) "
+         "(setf (svref v 1) x) (values old (svref v 1))))")
+    call("(defun read-new (v b) (let ((a (svref v 2))) (setq v b) (values a (svref v 1))))")
+    for name, args in (("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
+                       ("read-join", "#(2 4 6 8) t"), ("read-update", "(vector 1 2) i"),
+                       ("read-edges", "#(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)"),
+                       ("read-new", "#(2 4 6 8) #(0 1)")):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 5000) ({name} {args}))") == "NIL"
+            time.sleep(.01)
+    assert call("(multiple-value-list (read-again #(2 4 6 8) 1))") == "(6 2 8 4)"
+    assert call("(read-choice #(2 4) nil)") == "4"
+    assert call("(multiple-value-list (read-join #(2 4) nil))") == "(0 4)"
+    assert call("(multiple-value-list (read-update (vector 1 2) (list 9)))") == "(2 (9))"
+    assert call("(multiple-value-list (read-edges #(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)))") == "(15 14 15)"
+    for form, datum in (("(read-again :bad 0)", ":BAD"), ("(read-again #(1 2) 0)", "2"),
+                        ("(read-again #(1 2 3) 0)", "3"), ("(read-again #(1 2 3 4) -1)", "-1"),
+                        ("(read-again #(1 2 3 4) :bad)", ":BAD"), ("(read-choice #() nil)", "1"),
+                        ("(read-join :wrong nil)", ":WRONG"), ("(read-join #(1) nil)", "1"),
+                        ("(read-new #(1 2 3) :other)", ":OTHER"), ("(read-new #(1 2 3) #())", "1")):
+        assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == datum, form
 
 
 def check_optional_rest(call):
