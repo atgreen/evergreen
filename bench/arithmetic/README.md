@@ -3075,3 +3075,60 @@ confirmed offset 16 instead of zero in a unary FUNCALL probe. Across
 seven more fixed-relay pairs the medians were 3.34 and 3.14 ns, paired
 ratio 0.929 [0.921, 0.972], faster in all seven. The other rows use
 default placement only.
+
+### Session symbol cache (eg2-8b0c)
+
+Repeat the width-3 CONJOIN procedure on CPU 4 with 6b6465bd2 as BASE,
+adding sbcl after "$NEW". Use 7M trips per EGCL process and 50M for
+SBCL 2.6.10 (speed 3, safety 1, debug 0), seven alternating pairs.
+The Lisp code is undeclared. Verify the EGCL driver and closure both
+reach T2. Times include all three calls.
+
+| Predicates | Before ns | After ns | Paired ratio [95%] | SBCL ns | Warmup CPU ms before / after / SBCL |
+|---|---:|---:|---:|---:|---:|
+| User symbols | 140.16 | 14.76 | 0.106 [0.099, 0.113] | 8.36 | 397 / 341 / 1.24 |
+| Function objects | 10.74 | 10.74 | 0.997 [0.982, 1.027] | 6.32 | 353 / 349 / 1.03 |
+| Built-in symbols | 112.44 | 15.99 | 0.142 [0.137, 0.144] | 7.69 | 375 / 348 / 1.19 |
+
+Both symbol workloads improved in seven of seven pairs. Shared-host
+timing varied, particularly for the baseline. In a separate T1 control
+use `--counts --widths 3 5` without SBCL. Across 10,000 trips the number
+of %LOOKUP-DESIGNATOR entries dropped from 30,000 to 3 and 50,000 to 5
+for both symbol modes. Object calls remained at zero.
+
+A two-name cache evicts every time on a three-name rotation. The new
+probe checks the recent ordinary name first. The other path compares
+keys in a traced vector and loads the associated helper on a hit.
+An empty helper slot directs execution back to the ordinary cell read.
+From the installed T2 CONJOIN/LOCAL-0 body, with R11 holding the vector
+and RAX the name, the first two comparisons are
+
+```asm
+396 cmp  0x9(%r11),%rax
+39a jne  0x3a2
+39c mov  0x41(%r11),%r11
+3a0 jmp  0x3ef
+3a2 cmp  0x11(%r11),%rax
+3a6 jne  0x3ae
+3a8 mov  0x49(%r11),%r11
+3ac jmp  0x3ef
+```
+
+Six probes grow this closure from 5917 to 6859 bytes in T2 and
+6112 to 7054 in T1. Wider rotations can still thrash (eg2-smqo).
+
+Run dispatch.py BASE NEW --funcall MODE --iterations 160000000 --pairs 9
+on CPU 4. These controls reuse processes. Median paired ratios were
+0.990 [0.870, 0.998] for symbol, 1.065 [0.879, 1.087] for two-symbols
+and 0.959 [0.749, 0.993] for function. The two-symbol median rose from
+2.27 to 2.43 ns per call. Its interval is inconclusive.
+
+Shift the live Helper installation by 16 bytes for the candidate
+only, leaving BASE at zero. Jitdump confirmed both placements in
+CONJOIN/LOCAL-0. Across five pairs of 3M trips the ratios were 0.119
+[0.105, 0.230] for user symbols and 0.144 [0.119, 0.154] for built-ins.
+Objects slowed to 1.078 [1.039, 1.137] in this comparison.
+Shifting both builds by 16 bytes and repeating just the object row
+with 28M trips and seven pairs measured 11.16 vs 11.38 ns, ratio
+1.022 [1.006, 1.037]. The default placement was neutral. The shared
+host and different code sizes limit attribution.

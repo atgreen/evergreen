@@ -109,30 +109,30 @@ Other emitters can use the noncollecting mode 9 lookup with writer NIL.
 The session resolver checks helper overrides first and retains the
 symbol for signaling UNDEFINED-FUNCTION when no binding exists.
 
-Primitive version 58 adds SYMBOL-CELL mode 14, an optional probe
-taking the original designator and the session resolver closure.
-The x86-64 front end emits it only on the non-function edge in both
-tiers. Other targets leave resolution to Lisp. The portable helper
-returns NIL to force the same fallback.
+Primitive version 59 changes the session cache used by SYMBOL-CELL
+mode 14. Its inputs are the designator and the destination session's
+resolver closure. Both x86-64 tiers probe only on the non-function
+edge. The portable primitive returns NIL to run the Lisp resolver.
 
-The resolver has one lexical capture. Starting at the callable's
-environment, three checked CAR loads yield the captured variable cell,
-the shared session state and the current ticket. The ticket is a cons
-whose CAR and CDR record the last two symbol misses (or NIL for
-unused entries). Hits do not reorder the pair. Inserting a symbol
-retires the ticket by clearing CAR of the shared state.
-An older lookup that finishes
-writing the retired ticket cannot make it visible again. Separate
-helper tables have separate states. As with the table itself, mutation
-requires synchronization by the owner.
+The resolver has one lexical capture. Three checked CAR loads from
+its environment yield the captured variable cell, the session state
+and a replaceable cons called the ticket. Its CAR holds a recent
+ordinary symbol. A match reads the current function cell as in mode
+13. The CDR points to a traced simple vector of length 15. Slots 0–6
+are symbol keys, 7–13 are the corresponding session helpers or NIL,
+and 14 is the round-robin replacement cursor. All key and helper
+loads fit signed byte displacements. NIL is the empty key and always
+takes the slow path. A hit with a NIL helper also reads the current
+ordinary cell. No ordinary callable is cached. A missing binding
+falls back to Lisp with the original name.
 
-On an identity match, check the symbol layout and read the ordinary
-function cell exactly as in mode 13. No raw pointer crosses a poll.
-A tag mismatch, different name, NIL or missing binding goes to the
-Lisp resolver with the original designator. No function is cached.
-FASL loading links the destination session's resolver. A change to
-the closure representation must update this probe and its version.
-
+Symbol insertion, replacement, removal and table clearing retire the
+ticket by clearing the session state's CAR. An older lookup can finish
+writing a retired ticket without publishing it again. Mutation requires
+the same owner synchronization as the table. Copies start with private
+cache state. FASL loading links the destination resolver. No raw cache
+pointer crosses a poll. Version any change to this representation with
+the code that reads it.
 
 ### Large calls
 

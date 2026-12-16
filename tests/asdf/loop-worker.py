@@ -352,15 +352,17 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert any(op.startswith("je ") and int(op.split()[1], 16) in compares
                for _, op in rows), rows
     # The resolver probe must actually reach the promoted caller. Look
-    # for the closure environment and both ticket comparisons before the
+    # for the closure environment and all seven ticket keys before the
     # first call, not the separate symbol fallback at the end of the body.
     [indirect] = installed(dump, "COMMON-LISP-USER::INDIRECT")
     ops = [op for _, op in decode(indirect, work)]
     probe = ops[:next(i for i, op in enumerate(ops) if op.startswith("call"))]
     assert any(op.endswith("0xd(%rax),%rax") for op in probe), probe
     assert sum(op.endswith("-0x1(%rax),%rax") for op in probe) == 3, probe
-    for offset in ("-0x1", "0x7"):
-        assert any(op.startswith("cmp") and op.endswith(offset + "(%r11),%rax")
+    for i in range(7):
+        assert any(op.startswith("cmp") and op.endswith(f"{9 + 8*i:#x}(%r11),%rax")
+                   for op in probe), probe
+        assert any(op.startswith("mov") and op.endswith(f"{65 + 8*i:#x}(%r11),%r11")
                    for op in probe), probe
     for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
         [body] = installed(dump, "EGCL-MOP::" + helper)
@@ -620,8 +622,7 @@ def check_designators(call):
     assert call("(multiple-value-list (indirect 'many-results 3))") == "(5 :NEW)"
     for name in modes:
         assert call(f"(dotimes (i 10000) ({name} 'many-results i))") == "NIL"
-        # Leave MANY-RESULTS in the second field. A new override must
-        # invalidate both names, including the older one.
+        # Inserting an override must also invalidate older cached misses.
         assert call(f"({name} 'other-designators::many-results 4)") == "24"
         assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(6 :NEW)"
         call("(setf (gethash 'many-results *helpers*) (lambda (x) (values x :override)))")
@@ -631,6 +632,23 @@ def check_designators(call):
         assert call(f"({name} 'many-results 4)") == "3"
         assert call("(remhash 'many-results *helpers*)") == "T"
         assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(6 :NEW)"
+    # Fill every slot and wrap the cursor. Each key has a distinct
+    # helper, so a bad jump or stale payload selects the wrong result.
+    for i in range(9):
+        call(f"(setf (gethash 'callback-{i} *helpers*) (lambda (x) (+ x {i})))")
+    for i in [*range(7), *range(7), 7, 8, 0, 1, 7, 8]:
+        assert call(f"(indirect 'callback-{i} 10)") == str(10 + i)
+    for i in range(9):
+        assert call(f"(remhash 'callback-{i} *helpers*)") == "T"
+    # Clear a private table without disturbing the live session.
+    call("(defparameter *private-helpers* (make-hash-table :test 'equal))")
+    call("(defparameter *private-session* (egcl.xc::copy-session (egcl.xc::resident-session)))")
+    call("(setf (egcl.xc::session-helpers *private-session*) *private-helpers*)")
+    call("(defparameter *resolve* (egcl.xc::fasl-link *private-session* :resolve nil))")
+    call("(setf (gethash 'many-results *private-helpers*) #'1-)")
+    assert call("(funcall (funcall *resolve* 'many-results) 10)") == "9"
+    call("(clrhash *private-helpers*)")
+    assert call("(multiple-value-list (funcall (funcall *resolve* 'many-results) 10))") == "(12 :NEW)"
     assert call("(fmakunbound 'many-results)") == "MANY-RESULTS"
     assert call("(fboundp 'many-results)") == "NIL"
     for name in modes:

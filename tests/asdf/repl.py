@@ -167,7 +167,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Force the session helper table across page boundaries. Look up
     # uninterned symbols through a FASL caller, then replace a present
-    # NIL value. A present key must never enter the absent-name cache.
+    # NIL value. Replacement must invalidate even a cached NIL override.
     assert run("""(load "designator.fasl")
 (defparameter *h* (egcl.xc::session-helpers (egcl.xc::resident-session)))
 (defparameter *keys* (make-array 3000))

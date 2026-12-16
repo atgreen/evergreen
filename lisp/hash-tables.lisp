@@ -8,39 +8,57 @@
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
   test capacity buckets entries (count 0) free shared symbol-miss)
 
+(defun %designator-helper (table fn)
+  ;; This EQUAL table also contains compound names, but only an EQ
+  ;; key can match a symbol. Avoid general hash and test dispatch.
+  (let* ((index (logand (%key-hash fn) (- (%table-capacity table) 1)))
+         (heads (svref (%table-buckets table) (ash index -10)))
+         (pages (%table-entries table))
+         (entry (if heads (svref heads (logand index 1023)))))
+    (loop while entry do
+      (let ((page (svref pages (ash entry -10))) (at (logand entry 1023)))
+        (when (eq fn (svref page (+ at 1)))
+          (return-from %designator-helper (svref page (+ at 2))))
+        (setf entry (svref page (+ at 3)))))))
+
 (defun %lookup-designator (state fn ticket)
-  (if (symbolp fn)
-      (progn
-        (unless ticket
-          (setf ticket (cons nil nil) (car state) ticket))
-        ;; This EQUAL table also contains compound names, but only an
-        ;; EQ key can match a symbol. Avoid general hash and test dispatch.
-        (let* ((table (cdr state))
-               (index (logand (%key-hash fn) (- (%table-capacity table) 1)))
-               (heads (svref (%table-buckets table) (ash index -10)))
-               (pages (%table-entries table))
-               (entry (if heads (svref heads (logand index 1023)))))
-          (loop while entry do
-            (let ((page (svref pages (ash entry -10))) (at (logand entry 1023)))
-              (when (eq fn (svref page (+ at 1)))
-                (return-from %lookup-designator
-                  (or (svref page (+ at 2)) (%callable-binding fn)
-                      (error 'undefined-function :name fn))))
-              (setf entry (svref page (+ at 3)))))
-          (setf (cdr ticket) (car ticket) (car ticket) fn)
-          (or (%callable-binding fn) (error 'undefined-function :name fn))))
-      fn))
+  (unless (symbolp fn) (return-from %lookup-designator fn))
+  (unless ticket
+    (let ((entries (make-array 15 :initial-element nil)))
+      (setf (svref entries 14) 0
+            ticket (cons nil entries)
+            (car state) ticket)))
+  (let ((helper (%designator-helper (cdr state) fn)) (entries (cdr ticket)))
+    ;; Seven keys, seven helper overrides and a replacement cursor.
+    ;; Ordinary functions always come from the current linkage cell.
+    (when fn
+      (unless helper (setf (car ticket) fn))
+      (let ((i (svref entries 14)))
+        (setf (svref entries i) nil
+              (svref entries (+ i 7)) helper
+              (svref entries i) fn
+              (svref entries 14) (if (= i 6) 0 (1+ i)))))
+    (or helper (%callable-binding fn) (error 'undefined-function :name fn))))
 
 (defun %designator-resolver (table)
-  ;; The sole capture is shared across this session's resolver closures.
-  ;; Its CAR points to a replaceable ticket. Both fields cache names only.
+  ;; Keep exactly one capture for the checked SYMBOL-CELL 14 probe.
   (let ((state (or (%table-symbol-miss table)
                    (setf (%table-symbol-miss table) (cons nil table)))))
     (lambda (fn)
       (let ((ticket (car state)))
-        (or (and fn (or (eq fn (car ticket)) (eq fn (cdr ticket)))
-                 (%callable-binding fn))
+        (or (and ticket fn
+                 (or (and (eq fn (car ticket)) (%callable-binding fn))
+                     (let ((entries (cdr ticket)))
+                       (loop for i below 7
+                             when (eq fn (svref entries i))
+                               return (or (svref entries (+ i 7)) (%callable-binding fn))))))
             (%lookup-designator state fn ticket))))))
+
+(defun %retire-designators (table)
+  ;; In-flight lookups may finish writing the old ticket. Only the
+  ;; current ticket can be reached through the session's resolver.
+  (when (%table-symbol-miss table)
+    (setf (car (%table-symbol-miss table)) nil)))
 
 (defun %copy-slots (slots)
   (let ((out (make-array (length slots))))
@@ -246,12 +264,8 @@
                 (svref page (+ at 2)) value
                 (svref page (+ at 3)) (svref heads j)
                 (svref heads j) offset
-                (%table-count table) (+ count 1))
-          ;; Retire the ticket rather than clearing its key. An older
-          ;; lookup may still be filling it. Only insertion can turn
-          ;; an absent symbol into a present one in an EQUAL table.
-          (when (and (symbolp key) (%table-symbol-miss table))
-            (setf (car (%table-symbol-miss table)) nil)))))
+                (%table-count table) (+ count 1))))
+      (when (symbolp key) (%retire-designators table)))
     value))
 
 (defun %fill-literal-table (table objects edges)
@@ -302,6 +316,7 @@
                   (svref page (+ at 3)) (%table-free table)
                   (%table-free table) entry
                   (%table-count table) (- (%table-count table) 1))
+            (when (symbolp key) (%retire-designators table))
             t)))))
 
 (defun %table-values (table &optional keys)
@@ -323,6 +338,7 @@
 (defun %hash-table-test (table) (%table-test table))
 (defun %hash-table-p (obj) (%table-p obj))
 (defun %clrhash (table)
+  (%retire-designators table)
   (let ((buckets (%table-buckets table)) (entries (%table-entries table)))
     (if (%table-shared table)
         (let ((size (%table-capacity table)))
