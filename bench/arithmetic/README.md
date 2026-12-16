@@ -3836,3 +3836,51 @@ The paired median auto/off ratio was 0.5190 [0.5186, 0.5195]
 using the same 95% bootstrap procedure as above. These results
 include the cost of keeping a worker image resident. The extra
 warmup can outweigh steady-state savings on short jobs.
+
+### Live SVREF feedback in the default bundle
+
+Use plain make at a8efb99d7 and with this change on Linux x86-64
+(Core Ultra 7 255H). Use the undeclared 100-element `--sum-vector`
+forms from local.py for every process. Time one call to MANY-WALK-ARRAY
+with the process CPU clock, including the REPL round trip. Check for
+950 times the iteration count. Neither EGCL process sets EGCL_AUTO_T2.
+Intervals below resample paired candidate/main ratios by round with
+Python Random(12345), 10,000 bootstrap medians, sorted indices 250 and
+9749. These are exploratory laptop measurements with variable clocks.
+
+**First input in T1.** Start a fresh REPL per observation, define both
+functions, check both are T1, then time 2M sums in one input. Publication
+can only occur after it finishes. Shuffle [main, feedback, candidate]
+using Random(221).sample with k=3 over 11 rounds per CPU. Feedback
+enables sampling alone. Candidate also moves the arithmetic slow paths
+out of the loop. All three use the same entry and backedge policy.
+
+| CPU | Main ns/sum | Feedback | Candidate | Paired median and 95% interval |
+|---|---:|---:|---:|---:|
+| [4](vector-first-cpu4.csv) | 158.7 | 163.2 | 192.8 | 1.000 [0.860, 1.344] |
+| [6](vector-first-cpu6.csv) | 213.4 | 338.4 | 217.6 | 1.010 [0.871, 1.025] |
+
+The large sampling penalty on CPU 6 shrank. CPU 4 was noisy enough
+that a material regression remains possible. Separate medians can
+differ substantially from the median of ratios. T1 WALK-ARRAY grew
+from 1,315 to 1,660 bytes including the bounded sampler.
+
+**After promotion.** On CPU 4 use local.py prepare with cpu=True and
+default_promotion=True. Random(220).sample shuffles [main, candidate,
+sbcl] with k=3 for 13 fresh-process rounds. Time 10M sums per process
+and verify both EGCL functions are T2 before and after timing. SBCL
+2.6.10 runs with speed 3, safety 1 and debug 0. The warmup column
+includes process launch, definition and eight deliberate 100 ms waits.
+
+| [Samples](vector-default.csv) | Median CPU ns/sum | Warmup s |
+|---|---:|---:|
+| Main | 46.006 | 0.927 |
+| Candidate | 31.532 | 0.926 |
+| SBCL | 76.050 | 0.819 |
+
+The paired candidate/main ratio was 0.688 [0.683, 0.704]. In the
+installed x86-64 JIT dump, WALK-ARRAY shrank from 1,095 to 1,062
+bytes. The main loop now handles two elements per backedge. It tests
+each element and checks overflow while carrying the guarded fixnum sum.
+SBCL calls generic + in this undeclared loop. These results do not
+predict performance with declarations or other vector layouts.

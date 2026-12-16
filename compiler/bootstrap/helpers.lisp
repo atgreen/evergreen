@@ -115,6 +115,9 @@
             (lambda (object) (funcall (current) object)))))))
 
 #+egcl
+(defvar *sample-helper-operands* nil)
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
@@ -122,9 +125,7 @@
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (find :svref ops :key #'second)
              (find :jump ops :key #'second)
-             (or filep
-                 (let ((mode (egcl-ext:getenv "EGCL_AUTO_T2")))
-                   (or (equal mode "background") (equal mode "adaptive"))))
+             (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop for (read next) on ops
                    when (and (eq (second read) :svref)

@@ -72,7 +72,8 @@ def process_clock(pid):
     return clock.value
 
 
-def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False):
+def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False,
+            default_promotion=False):
     sbcl = binary == "sbcl"
     image_call = names == ["image-call"]
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -82,8 +83,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
     if sbcl and image_call:
         args[-2:-2] = ["--eval", "(require :asdf)"]
     env = dict(os.environ) if sbcl else dict(PATH="/nonexistent", HOME=work)
-    if not sbcl and not t1:
-        env["EGCL_AUTO_T2"] = "background"
+    if not sbcl and (t1 or not default_promotion):
+        env["EGCL_AUTO_T2"] = "0" if t1 else "background"
     proc = stack.enter_context(subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None if sbcl else subprocess.DEVNULL,
         text=True, cwd=work, env=env))
@@ -179,6 +180,8 @@ def main():
     parser.add_argument("--pairs", type=int, default=15)
     parser.add_argument("--iterations", type=int, default=1_600_000)
     parser.add_argument("--t1", action="store_true")
+    parser.add_argument("--default-promotion", action="store_true",
+                        help="use automatic promotion in the ordinary bundle")
     parser.add_argument("--cpu", action="store_true", help="also measure Linux child process CPU time")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers"),
@@ -288,7 +291,8 @@ def main():
     ratios = {m: [] for m in metrics}
     with ExitStack() as stack:
         runs = {key: prepare(stack, binary, args.t1, names, sources, expected, args.cpu,
-                             args.mixed_vector, args.fallback_baseline and key == "baseline")
+                             args.mixed_vector, args.fallback_baseline and key == "baseline",
+                             args.default_promotion)
                 for key, binary in [("baseline", args.baseline), ("candidate", args.candidate)]}
         for i in range(args.pairs):
             jobs = [(key, fn) for key in runs for fn in names]

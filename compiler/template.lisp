@@ -1261,6 +1261,19 @@
   (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
   (funcall branch #x85 transfer))
 
+(defun emit-cold-arithmetic (c cold-arithmetic load-home)
+  ;; Keep the fixnum path straight through to the result store.
+  ;; Both exits preserve RDX. Reload LHS after possible overflow.
+  (loop for (slow done lhs op miss) in (nreverse cold-arithmetic) do
+    (mark-label c slow)
+    (funcall load-home 6 lhs)
+    (octets c #x4c #x89 #xff #xb9)
+    (little c (ecase op (:add 0) (:sub 1) (:rational-product 5)) 4)
+    (octets c #x41 #xff #x57 +exec-arithmetic+
+          #x49 #x83 #x7f +exec-pending+ 0)
+    (octets c #x0f #x85) (reference c 0 miss)
+    (octets c #xe9) (reference c 0 done)))
+
 (defun emit-numeric-failures (c transfer return-roots load-home)
   ;; The helper can overwrite both argument registers, and IMUL
   ;; loses the high product. Reload only on the failure edge.
@@ -1922,6 +1935,7 @@
         (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-call (fresh-label))
         (unbound-call (fresh-label)) (symbol-calls nil)
         (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
+        (cold-arithmetic nil)
         (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
@@ -2226,15 +2240,7 @@
                  ;; Overflow keeps RDX and reloads LHS, so the helper
                  ;; can return the bignum result and execution resumes.
                  (branch #x80 slow)
-                 (branch nil done)
-                 (mark-label c slow)
-                 ;; Noncollecting Rust helper uses the System V host ABI.
-                 (load-home 6 lhs)
-                 (emit #x4c #x89 #xff #xb9)
-                 (little c (ecase op (:add 0) (:sub 1) (:rational-product 5)) 4)
-                 (emit #x41 #xff #x57 +exec-arithmetic+
-                       #x49 #x83 #x7f +exec-pending+ 0)
-                 (branch #x85 (or miss transfer))
+                 (push (list slow done lhs op (or miss transfer)) cold-arithmetic)
                  (mark-label c done)
                  (store-home dst 0))))
             ((:short-group :full-group)
@@ -2624,6 +2630,7 @@
         (service-poll id nil)
         (record-core-map c (core-contract :poll) nil prior :poll id return-roots)
         (branch nil resume))
+      (emit-cold-arithmetic c cold-arithmetic #'load-home)
       (emit-numeric-failures c transfer return-roots #'load-home)
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)
