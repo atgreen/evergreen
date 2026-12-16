@@ -380,7 +380,7 @@ impl ConsSpace {
     }
 
     fn young_reference(&self, word: usize) -> bool {
-        self.nursery(word).is_some() || self.objects.is_young(word)
+        self.nursery(word).is_some() || self.objects.is_young(word) || self.objects.unregistered(word)
     }
 
     pub(crate) fn register_weak(&mut self, token: usize, value: usize) -> bool {

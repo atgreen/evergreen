@@ -286,6 +286,9 @@ struct Execution {
     full_gc: bool,
     // Helpers are locked and hot counters frozen while threads run.
     parallel: bool,
+    // While threads run, objects this thread allocates without the heap
+    // lock, adopted into the young index at the next collection.
+    local_objects: *mut std::ffi::c_void,
 }
 
 const _: () = {
@@ -363,7 +366,13 @@ unsafe extern "C" fn instance(
             exec.pending = exec.type_error;
             return 0;
         }
-        objects.double(((hi as u64) << 31) | ((lo as u64) >> 1))
+        let bits = ((hi as u64) << 31) | ((lo as u64) >> 1);
+        // While threads run, box privately without the heap lock.
+        if let Some(local) = unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
+            let due = local.due();
+            return allocation_result(exec, local.double(bits), due);
+        }
+        objects.double(bits)
     } else if layout == COMPLEX_LAYOUT {
         let &[a, b] = slots else {
             exec.pending = exec.type_error;
@@ -722,6 +731,11 @@ unsafe extern "C" fn arithmetic(
                 f64::from_bits(x.widened(true)),
                 f64::from_bits(y.widened(true))
             );
+            // While threads run, box privately without the heap lock.
+            if let Some(local) = unsafe { ctx.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
+                let due = local.due();
+                return allocation_result(ctx, local.double(bits), due);
+            }
             return allocation_result(ctx, objects.double(bits), objects.due());
         }
         if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
@@ -2305,6 +2319,7 @@ impl Window {
             requested_gc: false,
             full_gc: false,
             parallel: false,
+            local_objects: std::ptr::null_mut(),
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),
