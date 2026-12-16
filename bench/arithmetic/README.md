@@ -2523,3 +2523,17 @@ Separate CPU 5 runs with --pairs 7 --iterations 11000000
 --sbcl-iterations 65000000 compared the candidate against SBCL 2.6.10
 (speed 3, safety 1, debug 0). Medians were 25.32 vs 7.11 ns for two
 classes and 60.35 vs 8.23 for sixteen.
+
+### Checked tagged field loads (eg2-ydod)
+
+Repeat the eg2-ogvm protocol against the predicate-only change (#1209).
+Two classes improved in 11 of 12 fresh pairs, from 25.20 to 23.24 ns,
+paired ratio 0.921 [0.916, 0.925]. Sixteen classes improved in only
+six pairs, from 60.48 to 62.61 ns by separate medians, paired ratio
+1.003 [0.973, 1.134]. There is no clear timing gain at that width.
+
+The two widths retired 850 to 822 and 1482 to 1458 instructions per
+iteration respectively. Separate warmed comparisons with optimized
+SBCL 2.6.10 gave 23.40 vs 7.11 ns and 58.66 vs 8.24 ns. Only a single
+layout with an ordinary tagged representation is eligible. The original
+object reaches the type error path on either a tag or layout mismatch.

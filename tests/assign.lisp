@@ -751,6 +751,19 @@
         do (assert (eq :leaf (machine-op-opcode (live-site machine 1))))
            (save-assigned (format nil "LAYOUT-TEST-~D" i) machine)))
 
+(let ((base egcl.abi::+first-instance-layout+))
+  (flet ((reader (variants)
+           (build-assigned-machine
+            (test-core 2 3 `((1 :structure 2 (:read 1 ,variants) 0)
+                             (2 :return 2 0 1)))
+            920 1 :bank '(12 13 14 2 8))))
+    (let ((machine (reader `((,base nil)))))
+      (assert (eq :leaf (machine-op-opcode (live-site machine 1))))
+      (save-assigned "LAYOUT-READ" machine))
+    (dolist (variants (list `((,base nil) (,(1+ base) nil))
+                            `((,base (:field 0 :double)))))
+      (assert (not (eq :leaf (machine-op-opcode (live-site (reader variants) 1))))))))
+
 (load "../tests/closures.lisp")
 (closure-probes
  (lambda (id arity homes ops t1 &optional rest-p)

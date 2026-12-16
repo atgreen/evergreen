@@ -317,6 +317,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_repeated_reads(call)
             check_primary_cache(call)
             check_reader_loads(call, work)
+            check_structure_read(call)
             check_designators(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -602,6 +603,20 @@ def check_generic_entry(call):
         assert call("(multiple-value-list (multiple-value-prog1 (values 7 8 9 10 11) "
                     "(flexible 1 2)))") == "(7 8 9 10 11)"
 
+
+
+def check_structure_read(call):
+    call("(defstruct live-box x)")
+    call("(defparameter *box* (make-live-box :x 33))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'live-box-x)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 20000) (live-box-x *box*))") == "NIL"
+        time.sleep(.01)
+    assert call("(handler-case (live-box-x 42) "
+                "(type-error (c) (list (type-error-datum c) (type-error-expected-type c))))") == "(42 LIVE-BOX)"
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(live-box-x *box*)") == "33"
 
 
 def check_reader_loads(call, work):
