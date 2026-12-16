@@ -153,6 +153,22 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
 
+    # Old EVAL-WHEN names still occur in with-user-abort. The reader
+    # needs the helper before it reads the following #. expression.
+    (work / "situations.lisp").write_text("""
+(eval-when (compile load eval)
+  (defun legacy-parent () 'egcl-ext:interrupt-condition))
+(define-condition legacy-abort (#.(legacy-parent)) ())
+(eval-when (load)
+  (defun legacy-result ()
+    (list (eval-when (eval) 42) (eval-when (compile) 1)
+          (handler-case (signal 'legacy-abort)
+            (egcl-ext:interrupt-condition () t)))))
+""")
+    run('(compile-file "situations.lisp")')
+    assert run('(load "situations.fasl")\n(legacy-result)\n') == ["T", "(42 NIL T)"]
+    assert run('(eval-when (eval) 17)\n') == ["17"]
+
     # ASDF embeds live class objects in generated DEFSYSTEM forms.
     assert run("""(let* ((class (find-class 'standard-object))
                      (items (list class)))
