@@ -1013,7 +1013,9 @@ def check_reader_loads(call, work):
 def check_primary_cache(call, work):
     # Inspect the live profile so a dispatcher that always misses fails too.
     def cached(name, secondary=False):
-        check = f"(functionp (svref v {12 if secondary else 11}))"
+        # Dispatch publishes #(class function offset methods) as one unit.
+        check = (f"(let ((line (svref v {12 if secondary else 11}))) "
+                 "(and line (functionp (svref line 1)) (eq (svref line 3) (svref v 0))))")
         return call(f"(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'{name})) 3) "
                     "when (and (simple-vector-p v) (= (length v) 16)) "
                     f"return (if {check} :hot :cold))")
