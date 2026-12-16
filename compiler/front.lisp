@@ -210,6 +210,11 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (intern "%COMPILE-SOURCE" (world-package-library (session-world s)))))
     (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
       (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
+    ;; The resident compiler implements COMPILE itself.
+    (let ((xc (and (eq name (standard-name s "COMPILE")) (world-resident (session-world s))
+                   (registered-package (session-world s) "EGCL.XC"))))
+      (when xc
+        (return-from library-binding (intern "COMPILE-FUNCTION" xc))))
     (let ((w (session-world s)) (op (symbol-name name)))
       (multiple-value-bind (entry key) (library-function-entry op)
         (let ((pkg (cond (key (library-function-package w key))
