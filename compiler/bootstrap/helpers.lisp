@@ -662,6 +662,7 @@
         (extension 'egcl-thread:all-threads #'egcl-thread:all-threads)
         (extension 'egcl-thread:thread-yield #'egcl-thread:thread-yield)
         (extension 'egcl-thread:interrupt-thread #'egcl-thread:interrupt-thread)
+        (extension 'egcl-thread:print-thread-backtrace #'egcl-thread:print-thread-backtrace)
         (extension 'egcl-thread:make-mutex #'egcl-thread:make-mutex)
         (extension 'egcl-thread:mutex-p #'egcl-thread:mutex-p)
         (extension 'egcl-thread:grab-mutex #'egcl-thread:grab-mutex)

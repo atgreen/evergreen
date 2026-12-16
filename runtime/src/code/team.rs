@@ -750,6 +750,54 @@ unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
     exec.nil
 }
 
+/// Inside an interrupt, record the code it interrupted: the PCs of the
+/// suspended Lisp frames, innermost first, for PRINT-THREAD-BACKTRACE.
+/// Walking only reads frames; no root is published. Returns the count.
+unsafe fn record_suspended_frames(exec: &mut Execution) -> usize {
+    let Some(boundary) = (unsafe { exec.boundary.as_ref() }) else {
+        exec.pending = exec.type_error;
+        return exec.nil;
+    };
+    let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        return exec.nil;
+    };
+    let ctx = unsafe { &*exec.context.cast::<PollContext>() };
+    let registry = ctx
+        .registry
+        .iter()
+        .copied()
+        .chain(ctx.helpers.iter().flat_map(|a| a.ranges()))
+        .chain(ctx.live.iter().flat_map(super::live::Live::ranges));
+    let lookup = |pc| {
+        crate::walk::sorted_lookup(&ctx.registry, pc)
+            .or_else(|| ctx.helpers.as_deref().and_then(|a| a.lookup(pc)))
+            .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
+    };
+    let mut frames = Vec::new();
+    // The suspended segments are below this boundary and stay put while
+    // this thread runs the interrupt.
+    let walked = unsafe {
+        crate::walk::suspend(
+            boundary.fp,
+            boundary.pc,
+            boundary.host_fp,
+            boundary.prev,
+            registry,
+            lookup,
+            |pc| frames.push(pc),
+        )
+    };
+    if walked.is_err() {
+        return exec.nil;
+    }
+    let count = frames.len();
+    let mut state = team.state.lock().unwrap();
+    if let Some(record) = state.threads.get_mut(&exec.thread_id) {
+        record.frames = frames;
+    }
+    count << 1
+}
+
 /// The next function another thread queued for this one, if any.
 pub(super) fn next_interrupt(exec: &Execution) -> Option<usize> {
     let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
@@ -762,6 +810,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     }
     if let &[64, id, callable] = args {
         return unsafe { interrupt(exec, id, callable) };
+    }
+    if args == [66] {
+        return unsafe { record_suspended_frames(exec) };
     }
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         // An execution without a team, such as a synchronous worker,
@@ -881,7 +932,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let Some(record) = state.threads.get(&id) else {
                 return exec.nil;
             };
-            if record.result.is_some() || record.carrier.is_none() {
+            // A fiber's frames are those it parked with; a thread's, those
+            // it recorded for PRINT-THREAD-BACKTRACE.
+            if record.result.is_some() || (record.carrier.is_none() && record.frames.is_empty()) {
                 return exec.nil;
             }
             let ctx = unsafe { &*exec.context.cast::<PollContext>() };
