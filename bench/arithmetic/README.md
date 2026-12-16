@@ -2596,3 +2596,28 @@ timing at both widths. Four classes (12 pairs) went from 33.57 to
 47.23 to 46.38 ns, ratio 0.979 [0.927, 1.128]. Separate CPU 5
 comparisons with optimized SBCL gave 33.79 vs 8.77 ns at four and
 46.48 vs 8.23 ns at sixteen.
+
+### Keep selection out of wide CLOS hit frames (eg2-4ub8)
+
+Repeat the eg2-g99v protocol against 66be1e0ab on Linux x86-64 with
+automatic T2. Both builds keep the first two classes on the direct path.
+
+| Classes | Iterations | Faster pairs | Before | After | Paired ratio |
+|---|---:|---:|---:|---:|---:|
+| 2 | 11M | 6/12 | 23.26 | 23.20 | 1.000 [0.996, 1.003] |
+| 4 | 7.8M | 12/12 | 33.60 | 31.27 | 0.930 [0.924, 0.935] |
+| 16 | 5.72M | 20/24 | 60.03 | 44.84 | 0.748 [0.743, 0.960] |
+
+At 16 classes both builds have separate timing clusters near 45 and
+60 ns. The median moves between clusters. Do not assume a repeatable
+25% gain. CPU 5 perf stat (10M trips) measured 1294 to 1272 instructions
+per iteration at 16 classes and 822 on both builds at two.
+
+Disassembly of the installed %DISPATCH-ONE and %SECONDARY-MISS shows
+4206 to 2770 and 2271 to 971 bytes respectively. MOVUPS stores clearing
+stack roots fell from 64 to 40 and 28 to 10. The cold helpers now own
+the space for selection and cache updates. A miss pays an extra call.
+
+Separate seven-pair CPU 5 runs (11M EGCL, 65M SBCL iterations) gave
+23.32, 31.26 and 44.99 ns vs 7.11, 7.58 and 8.22 in SBCL 2.6.10
+(speed 3, safety 1, debug 0) at two, four and sixteen classes.

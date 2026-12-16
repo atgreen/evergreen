@@ -315,7 +315,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_generic_entry(call)
             check_optional_rest(call)
             check_repeated_reads(call)
-            check_primary_cache(call)
+            check_primary_cache(call, work)
             check_reader_loads(call, work)
             check_structure_read(call)
             check_designators(call)
@@ -336,6 +336,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert sum(op.startswith("jae ") for op in ops) == 1
             # No local root survives the terminal SVREF error handler.
             assert not any(op.startswith("movups") for op in ops)
+    # Wide hits should not initialize the roots for method selection.
+    for helper, limit in (("%DISPATCH-ONE", 40), ("%SECONDARY-MISS", 10)):
+        [body] = installed(dump, "EGCL-MOP::" + helper)
+        clears = sum(op.startswith("movups") for _, op in decode(body, work))
+        assert clears <= limit, (helper, clears)
     [baseline] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM", "T1")
     assert sum("$0xfffffffffffffe01," in op for _, op in decode(baseline, work)) == 4
     [body] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM")
@@ -628,6 +633,23 @@ def check_structure_read(call):
     assert call("(live-box-x *box*)") == "33"
 
 
+def warm_helpers(call, work, form, *helpers):
+    # The saved helpers have no user-visible package. Wait for their
+    # actual installed entries before checking the cache miss paths.
+    deadline = time.monotonic() + 30
+    pending = {f"T2:EGCL-MOP::{name}\0".encode() for name in helpers}
+    overlap = max(map(len, pending)) - 1
+    with (work / "profile.dump").open("rb") as stream:
+        tail = b""
+        while pending:
+            assert time.monotonic() < deadline, pending
+            assert call(f"(dotimes (i 20000) {form})") == "NIL"
+            time.sleep(.01)
+            data = tail + stream.read()
+            pending = {name for name in pending if name not in data}
+            tail = data[-overlap:]
+
+
 def check_reader_loads(call, work):
     call("(defclass field-base () ((x :initarg :x :accessor read-field)))")
     call("(defclass field-child (field-base) ((extra :initform 99)))")
@@ -664,20 +686,7 @@ def check_reader_loads(call, work):
     history = ("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'read-field)) 3) "
                "when (and (simple-vector-p v) (= (length v) 16)) return (svref v 15))")
     assert call(f"(svref {history} 28)") == "28"
-    # The saved helpers have no user-visible package. Wait for their
-    # actual installed entries before checking the cache miss paths.
-    deadline = time.monotonic() + 30
-    pending = {b"T2:EGCL-MOP::%LOOKUP-CLASS-ENTRY\0", b"T2:EGCL-MOP::%DISPATCH-ONE\0"}
-    overlap = max(map(len, pending)) - 1
-    with (work / "profile.dump").open("rb") as stream:
-        tail = b""
-        while pending:
-            assert time.monotonic() < deadline, pending
-            assert call("(dotimes (i 20000) (read-field *layout-16*))") == "NIL"
-            time.sleep(.01)
-            data = tail + stream.read()
-            pending = {name for name in pending if name not in data}
-            tail = data[-overlap:]
+    warm_helpers(call, work, "(read-field *layout-16*)", "%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE")
     assert call("(read-field *layout-16*)") == "16"
     assert call("(handler-case (read-field #(4)) (error () :miss))") == ":MISS"
     assert call("(handler-case (read-field nil) (error () :miss))") == ":MISS"
@@ -692,7 +701,7 @@ def check_reader_loads(call, work):
     assert call("(multiple-value-list (read-field *base*))") == "(7 :NEW)"
 
 
-def check_primary_cache(call):
+def check_primary_cache(call, work):
     # Inspect the live profile so a dispatcher that always misses fails too.
     def cached(name, secondary=False):
         check = f"(functionp (svref v {12 if secondary else 11}))"
@@ -857,6 +866,7 @@ def check_primary_cache(call):
         assert time.monotonic() < deadline
         assert call("(dotimes (i 5000) (wide-pick *obj* *wide-15*))") == "NIL"
         time.sleep(.01)
+    warm_helpers(call, work, "(wide-pick *obj* *wide-15*)", "%SECONDARY-MISS")
     assert call("(dotimes (i 300000) (cons i i))") == "NIL"
     for i in reversed(range(17)):
         assert call(f"(multiple-value-list (wide-pick *obj* *wide-{i}*))") == f"({i} :OLD)"

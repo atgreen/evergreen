@@ -585,23 +585,26 @@
                 (svref new 28) (+ count 2))
           new))))
 
+(defun %select-secondary (cache class a b name methods descriptor history)
+  (let* ((args (list a b))
+         (sorted (%applicable-methods methods args descriptor)))
+    (cond ((null sorted) (error "No applicable method for ~A" name))
+          ((cdr sorted) (%invoke-chain name methods descriptor sorted nil t args))
+          (t
+           (let ((fn (second (car sorted))))
+             (when class
+               (if (car cache)
+                   (setf (cdr cache) (%extend-class-history class fn history))
+                   (setf (car cache) (cons class fn))))
+             (funcall fn nil a b))))))
+
 (defun %secondary-miss (cache class a b name methods descriptor)
   ;; Keep full applicability and the wider history out of the two
   ;; common paths. Both fields point to immutable snapshots.
   (let* ((history (cdr cache))
          (hit (and class history (%lookup-class-entry class history))))
     (when hit (return-from %secondary-miss (funcall hit nil a b)))
-    (let* ((args (list a b))
-           (sorted (%applicable-methods methods args descriptor)))
-      (cond ((null sorted) (error "No applicable method for ~A" name))
-            ((cdr sorted) (%invoke-chain name methods descriptor sorted nil t args))
-            (t
-             (let ((fn (second (car sorted))))
-               (when class
-                 (if (car cache)
-                     (setf (cdr cache) (%extend-class-history class fn history))
-                     (setf (car cache) (cons class fn))))
-               (funcall fn nil a b)))))))
+    (%select-secondary cache class a b name methods descriptor history)))
 
 (defun %second-dispatch (name methods descriptor key primary)
   ;; The outer entry guards method-list identity and the first exact
@@ -685,6 +688,16 @@
           (setf (svref profile 15)
                 (%extend-class-history class offset (svref profile 15))))))))
 
+(defun %select-unary (name state a profile methods)
+  ;; Keep applicability and profile installation out of a reader hit's frame.
+  (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
+             (%matches (car (third (car methods))) a))
+    (let ((index (%observe-receiver profile methods a)))
+      (when index (%cache-primary profile methods a index))
+      (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
+    (return-from %select-unary (funcall (second (car methods)) nil a)))
+  (%dispatch name state (list a) profile))
+
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.
 ;; Check method identity again before trusting any cached offset.
 (defun %dispatch-one (name state a profile &optional (class (%receiver-class a)))
@@ -700,13 +713,7 @@
       (let ((value (svref (%instance-fields a) offset)))
         (return-from %dispatch-one
           (if (eq value '%unbound) (funcall (second (car methods)) nil a) value))))
-    (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
-               (%matches (car (third (car methods))) a))
-      (let ((index (%observe-receiver profile methods a)))
-        (when index (%cache-primary profile methods a index))
-        (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
-      (return-from %dispatch-one (funcall (second (car methods)) nil a)))
-    (%dispatch name state (list a) profile)))
+    (%select-unary name state a profile methods)))
 
 (defun %dispatch-two (name state a b profile)
   (let ((methods (car state)))
