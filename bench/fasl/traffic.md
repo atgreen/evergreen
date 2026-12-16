@@ -603,3 +603,46 @@ The [hash comparison](hash-prefix.csv) repeats the mask experiment
 above, including the same bootstrap procedure for all ratios. It
 shows no clear speedup and leaves open a small regression on hits.
 These are shared-machine timings with no code alignment sweep.
+
+### Bounding masked indices across integer helper calls
+
+[Raw samples](hash-bounds.csv) use the same dense EQL driver, CPU 4,
+warmup, randomized process order, and paired bootstrap as above.
+All EGCL builds require automatic promotion of both functions. The
+before-1315 build uses 5921a03d0, main uses db945f5bb, and bounded
+adds fixnum facts after successful generic integer operations. The
+intervening change to thread tests affects neither executable.
+
+To isolate the small miss regression, the quad experiment (16 rounds,
+seed 690) enabled the argument optimization only in functions without
+a KEY-CALL (caller), only in those with one (callee), both or neither.
+The installed caller/probe sizes were 757/2134, 784/2112, 757/2112
+and 784/2134 bytes respectively. Caller alone relative to neither
+gave 0.980 [0.971, 0.998] hits and 1.001 [0.980, 1.025] misses.
+Both relative to caller alone gave 1.024 [1.003, 1.045] hits and
+1.016 [1.010, 1.048] misses. The probe changed in a rarely taken
+comparison path, moving subsequent instructions by 22 bytes.
+
+The fact experiment (17 rounds, seed 690) compared bounded against
+main, before-1315 and SBCL 2.6.10 (speed 3, safety 1). Bounded took
+12.249/13.899 ms for hits/misses versus SBCL's 5.571/6.098 ms.
+Paired bounded/main ratios were 0.991 [0.956, 0.999] for hits and
+0.976 [0.960, 1.002] for misses. Other builds ran on CPU 6 during
+parts of these two experiments.
+
+The pad repeat (20 rounds, seed 2037) included an experimental main
+build with 22 NOPs before the optimized comparison argument shuffle.
+Disassembly confirmed that subsequent instructions returned to their
+original offsets. No padding or workload switches ship in the compiler.
+
+| Comparison | Hit time ratio | Miss time ratio |
+|---|---:|---:|
+| Main / before-1315 | 1.019 [1.000, 1.029] | 1.027 [1.005, 1.031] |
+| Padded / main | 0.985 [0.965, 1.000] | 0.986 [0.973, 1.008] |
+| Bounded / main | 0.971 [0.950, 1.001] | 0.953 [0.937, 0.994] |
+| Bounded / before-1315 | 1.005 [0.962, 1.022] | 0.970 [0.966, 0.978] |
+
+The placement control is inconclusive. Bounded removed two TEST/JNE
+pairs while retaining both unsigned bounds checks, shrinking the probe
+to 2092 bytes. Misses recovered on this machine. The measured result
+includes the new layout as well as the removed instructions.

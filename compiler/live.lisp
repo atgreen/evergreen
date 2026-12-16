@@ -217,6 +217,21 @@
        (equal (machine-op-clobbers op) '(:flags))
        (member (instruction-op (machine-op-source op)) '(:exit-ge :exit-lt))))
 
+(defun bounded-integer-result-p (op facts)
+  ;; A bignum input can take the returning helper. A nonnegative
+  ;; fixnum mask still bounds every successful result. A negative
+  ;; mask preserves high bits, so require a fixnum input in that case.
+  (when (eq (machine-op-opcode op) :generic-arithmetic)
+    (let ((args (machine-op-inputs op)) (imm (machine-op-immediate op)))
+      (case (instruction-op (machine-op-source op))
+        (:logand
+         (if imm
+             (and (typep imm '(signed-byte 31))
+                  (or (not (minusp imm)) (member (first args) facts)))
+             (and (member (first args) facts) (member (second args) facts))))
+        (:ash-right
+         (and (typep imm '(integer 0 62)) (member (first args) facts)))))))
+
 (defun fixnum-success (op facts)
   ;; Facts are about SSA definitions, never reusable frame slot numbers.
   ;; Only the normal edge sees the result and the checked operands.
@@ -226,6 +241,7 @@
       (dolist (arg args) (pushnew arg facts)))
     (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
                        (checked-size-p op)
+                       (bounded-integer-result-p op facts)
                        (and (eq code :copy) (member (first args) facts))))
       (pushnew dst facts)))
   facts)
@@ -422,8 +438,8 @@
                   when (member arg facts) do
                     (setf (machine-op-fixnum-mask op)
                           (logior (ash 1 bit) (machine-op-fixnum-mask op))))
-            ;; Generic arithmetic rejoins after a helper call. Consume facts
-            ;; but never infer a fixnum result or remove its overflow path.
+            ;; Generic +/- may return a bignum through the helper.
+            ;; Only guarded operations can drop the overflow edge.
             (when (and (member (machine-op-opcode op) '(:guard-add :guard-sub))
                        (eq (machine-function-target machine) :x64)
                        (not (cfg-origins (machine-function-cfg machine)))
