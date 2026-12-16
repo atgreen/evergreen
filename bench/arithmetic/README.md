@@ -3745,3 +3745,43 @@ RAX as a temporary also showed that effect (1.0033 [1.0005, 1.0046]
 over 13 rounds). Keep the direct register version for its smaller
 bodies and gains with a single primary method. The benchmark does
 not isolate code placement or imply a general application speedup.
+
+### Checking two primary method cache lines (eg2-kmog8)
+
+After the instance guard the old dispatcher still ran generic arithmetic
+and vector writes twice per hit. The x86-64 entry now tests the class and
+method list against one snapshot per line. Both tagged increments must
+succeed before either store. No pointer is overwritten or inserted on
+this path. Overflow returns to Lisp with the original counts. A reader
+still checks for an unbound slot and calls the method when necessary.
+
+With automatic T2, objdump shows BENCH-ADD shrinking from 3638 to 2465
+bytes (773 to 524 instructions) and BENCH-DELTA from 4247 to 3025
+(917 to 666). BENCH-METHOD stays at 373 bytes. These are static counts
+including recovery code. On the hit path the two ADD/JO pairs now lead
+straight to two stores. The shared native operation still reloads its
+inputs from frame slots.
+
+Use the ranged entry protocol above with main 742ffb9ab and probe,
+40M EGCL trips and seed 2791 for 17 randomized rounds. For one class
+use 42M trips and seed 2792 for 13 rounds. SBCL runs 60M in all cases.
+[Raw CPU samples](primary-line.csv) give these medians in ns/trip and
+paired 95% bootstrap intervals. Median elapsed warmup for main, probe
+and SBCL was 405, 382 and 9 ms across the alternating workloads and
+383, 379 and 8 ms for one class.
+
+| Receiver mix | Main | Probe | SBCL | Probe/main |
+|---|---:|---:|---:|---:|
+| One class | 12.248 | 10.579 | 5.310 | 0.8636 [0.8620, 0.8644] |
+| Parent and child | 12.814 | 10.597 | 5.960 | 0.8272 [0.8254, 0.8287] |
+| Siblings | 13.349 | 11.132 | 6.373 | 0.8334 [0.8322, 0.8349] |
+
+[Sibling control](primary-line-control.csv) with JIT dumps enabled,
+seven rounds (seed 2793), randomizing T1-only and automatic T2 order,
+then binary order. Define zero through six unrelated one-argument
+functions before each workload, one more each round. Verify (1 1 1)
+for 18M T1 trips and (2 2 2) for 40M T2 trips. T1 fell from 32.939
+to 17.282 ns/trip (0.5246 [0.5232, 0.5257]) and T2 from 13.337 to
+11.114 (0.8318 [0.8287, 0.8335]). Both generic entry addresses stayed
+at zero modulo 64 throughout. This checks definition order but cannot
+separate internal branch alignment from instruction selection.

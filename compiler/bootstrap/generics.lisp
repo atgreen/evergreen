@@ -72,18 +72,21 @@
     ;; only that line's function and offset.
     (let* ((line (gensym)) (other-line (gensym)) (methods (gensym))
            (offset (gensym)) (live (gensym)) (value (gensym))
-           (binding `(,class ,(if (eq egcl.abi::*machine-target* :x64)
+           (native (eq egcl.abi::*machine-target* :x64))
+           (binding `(,class ,(if native
                                   `(,*instance-field* :class-or-nil ,receiver)
                                   `(when (,*instance-field* nil ,receiver)
                                      (,*instance-field* 0 ,receiver)))))
-           (probe `(let ((,line (svref ,p 11)))
-                     (if (and ,line (eq ,class (svref ,line 0)) (eq ,methods (svref ,line 3)))
-                         (progn (incf (svref ,p 7)) ,line)
-                         (let ((,other-line (svref ,p 12)))
-                           (when (and ,other-line ,class (eq ,class (svref ,other-line 0))
-                                      (eq ,methods (svref ,other-line 3)))
-                             (incf (svref ,p 8))
-                             ,other-line))))))
+           (probe (if native
+                      `(,*instance-field* :primary-line ,p ,class ,methods)
+                      `(let ((,line (svref ,p 11)))
+                         (if (and ,line (eq ,class (svref ,line 0)) (eq ,methods (svref ,line 3)))
+                             (progn (incf (svref ,p 7)) ,line)
+                             (let ((,other-line (svref ,p 12)))
+                               (when (and ,other-line ,class (eq ,class (svref ,other-line 0))
+                                          (eq ,methods (svref ,other-line 3)))
+                                 (incf (svref ,p 8))
+                                 ,other-line)))))))
       ;; Only the unary miss path can reuse the class. Keep its lifetime
       ;; inside the guard for binary calls.
       `(let* ((,p ',profile) (,live ',state) (,methods (car ,live))
@@ -91,7 +94,7 @@
               (,line ,(if other `(let (,binding) ,probe) probe)))
          (if ,line
              (let ((,fn (svref ,line 1)))
-               (incf (svref ,p 1))
+               ,@(unless native `((incf (svref ,p 1))))
                ,(if other
                     `(funcall ,fn nil ,@args)
                     `(let ((,offset (svref ,line 2)))

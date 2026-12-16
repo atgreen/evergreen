@@ -1405,10 +1405,66 @@
 
 (defvar *structure-error-link* nil)
 
+(defun emit-primary-line (c load-input)
+  ;; Private live generic entry. Return the immutable line itself so a
+  ;; reader cannot mix the validated class with another line's offset.
+  (let ((next (fresh-label)) (hit (fresh-label)) (miss (fresh-label)) (done (fresh-label)))
+    (flet ((branch (condition label)
+             (octets c #x0f condition) (reference c 0 label))
+           (field (index) (+ (- 16 +heap-tag+) (* 8 index)))
+           (vector-check (size failure)
+             (check-rax-tag c +heap-tag+ failure)
+             (octets c #x83 #x78 (- 256 +heap-tag+) +simple-vector-layout+ #x0f #x85)
+             (reference c 0 failure)
+             (octets c #x48 #x83 #x78 (- 8 +heap-tag+) (* 2 size) #x0f #x85)
+             (reference c 0 failure)))
+      (funcall load-input 0 0)
+      (vector-check 16 miss)
+      (octets c #x48 #x89 #xc2) ; RDX = profile
+      (funcall load-input 6 1)
+      (octets c #x49 #x3b #x77 +exec-nil+)
+      (branch #x84 miss)
+      (funcall load-input 7 2)
+      (dotimes (i 2)
+        (let ((failure (if (zerop i) next miss)))
+          (when (plusp i) (mark-label c next))
+          (octets c #x48 #x8b #x42 (field (+ 11 i)))
+          (vector-check 4 failure)
+          (octets c #x48 #x39 #x70 (field 0)) ; class
+          (branch #x85 failure)
+          (octets c #x48 #x39 #x78 (field 3)) ; method list
+          (branch #x85 failure)
+          (octets c #x48 #x8d #x4a (field (+ 7 i))) ; RCX = count address
+          (when (zerop i) (octets c #xe9) (reference c 0 hit))))
+      (mark-label c hit)
+      ;; One heap owner, no poll. Both old and new values must be
+      ;; immediates, so neither a deletion nor a card barrier is needed.
+      ;; On overflow leave both untouched for %OBSERVE-RECEIVER.
+      (octets c #x48 #x8b #x72 (field 1) #x48 #x8b #x39)
+      (octets c #x41 #x89 #xf3 #x41 #x09 #xfb #x41 #xf6 #xc3 1)
+      (branch #x85 miss)
+      (octets c #x48 #x83 #xc6 2)
+      (branch #x80 miss)
+      (octets c #x48 #x83 #xc7 2)
+      (branch #x80 miss)
+      (octets c #x48 #x89 #x72 (field 1) #x48 #x89 #x39 #xe9)
+      (reference c 0 done)
+      (mark-label c miss)
+      (octets c #x49 #x8b #x47 +exec-nil+)
+      (mark-label c done))))
+
 (defun emit-structure (c descriptor inputs homes failure transfer)
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants &optional reader-error) descriptor
+    (when (eq kind :primary-line)
+      (assert (= 3 (length inputs)))
+      (return-from emit-structure
+        (emit-primary-line c (lambda (reg index)
+                               (let ((home (nth index inputs)))
+                                 (assert (<= 0 home (1- homes)))
+                                 (octets c #x48 #x8b (+ #x85 (* 8 reg)))
+                                 (little c (* -8 (1+ home)) 4))))))
     (let ((done (fresh-label)) (errors nil))
       (labels ((guard-error (home id index)
                  ;; A range check may have subtracted its lower bound.

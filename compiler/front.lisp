@@ -1713,6 +1713,9 @@ slots. Assign each ID before following any edge, including backedges."
                 (destructuring-bind (name home) (inputs (cdr x) vars)
                   (emit :poll)
                   (new :structure '(:allocate :symbol nil) name home)))
+               ((and (eq (car x) *instance-field*) (eq (second x) :primary-line))
+                (apply #'new :structure (list :primary-line *instance-field* nil)
+                       (inputs (cddr x) vars)))
                ((eq (car x) *instance-field*)
                 (destructuring-bind (op index object) x
                   (declare (ignore op))
@@ -2795,7 +2798,7 @@ slots. Assign each ID before following any edge, including backedges."
                                   ((eq kind :write) type))))))))
              (resolve (kind name index)
                (when (and instance-id (eq name *instance-field*))
-                 (unless (or (and (eq kind :test) (null index))
+                 (unless (or (and (member kind '(:test :primary-line)) (null index))
                              (and (eq kind :class-or-nil) (eql index 0))
                              (and (eq kind :read) (member index '(0 1))))
                    (error "Invalid instance field"))
