@@ -373,3 +373,29 @@ reader binding separately and loads the two fields at displacements
 3 and 11 from the tagged receiver. This measures repeated reads of a
 single instance. FASL relocation, new subclasses and redefinition
 are separate correctness tests in tests/asdf/loop-worker.py.
+
+## Required receivers with optional arguments (eg2-lhek4)
+
+Run the same REPL-defined pair with an optional bias defaulting to
+zero in DYNAMIC-ROW. Check an explicit bias of five once before warmup.
+Omit it for the timed loop. Both programs still read both fields and
+check the final sum. The control and candidate used 007c12a54 before
+the independent heap update in #1303.
+
+```sh
+taskset -c 4 python3 bench/fasl/dynamic_readers.py --optional BEFORE AFTER
+```
+
+[Thirteen fresh triples](optional-readers.csv) gave medians of 3.296 ms
+before, 3.110 ms after and 3.102 ms on SBCL 2.6.10 for 1048576 calls.
+Median paired patched/control was 0.943 (95% bootstrap interval
+0.918–0.958), patched/SBCL 0.997 (0.984–1.014). The comparison with
+SBCL is inconclusive. The new code tests the required receiver once
+before any default runs. The optional value itself is never assumed
+present. Tests exercise register and stack receivers, explicit NIL
+and an omitted default that collects and increments a counter.
+
+JIT disassembly of DYNAMIC-ROW showed two layout comparisons at offsets
+0x96 and 0xf7 before, one at 0x5a after. The field loads remain at
+displacements 3 and 11. The full function grew from 632 to 695 bytes
+including its cold exit.
