@@ -1391,12 +1391,32 @@
         (octets c #x4a #x89 #x54 #x98 displacement)
         (progn (octets c #x48 #x89 #x90) (little c displacement 4)))))
 
+(defun emit-octet-probe (c load-index)
+  ;; ELT uses the active length. Only a plain vector has its
+  ;; logical length in this header. Leave every descriptor to Lisp.
+  (let ((miss (fresh-label)) (done (fresh-label)))
+    (check-rax-tag c +heap-tag+ miss)
+    (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+
+            #x0f #x85)
+    (reference c 0 miss)
+    (check-array-index c load-index miss)
+    (emit-array-payload c +octet-vector-layout+)
+    (emit-array-tag c +octet-vector-layout+)
+    (octets c #xe9)
+    (reference c 0 done)
+    (mark-label c miss)
+    (octets c #x49 #x8b #x47 +exec-nil+)
+    (mark-label c done)))
+
 (defun emit-vector-call (c mode inputs homes failure transfer)
   (flet ((load-input (reg h)
            (assert (<= 0 h (1- homes)))
            (octets c (if (< reg 8) #x48 #x4c) #x8b (logior #x85 (ash (logand reg 7) 3)))
            (little c (* -8 (1+ h)) 4)))
     (ecase mode
+      (:try-octet
+       (load-input 0 (first inputs))
+       (emit-octet-probe c (lambda () (load-input 11 (second inputs)))))
       (:length
        (load-input 0 (first inputs))
        (emit-vector-access c :array-size nil failure :logical t))

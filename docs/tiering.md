@@ -1000,6 +1000,18 @@ sample thresholds selects `:GUARD-AREF` for a simple vector, packed
 octet vector or one of the three packed string widths. Other sites retain
 the generic read. Writes keep the existing store and barrier protocol.
 
+On x86-64 a direct two-argument CL:ELT call also has a fast path in
+both tiers unless declared NOTINLINE. The compiler evaluates the
+sequence and index once in order. A probe checks the exact plain
+octet layout and tests the tagged fixnum index against the current
+length using an unsigned comparison. A successful read returns a
+fixnum from 0 through 255. Zero is true in Lisp, so NIL can signal
+a miss. The miss calls ELT with the saved arguments. This also
+handles lists, displaced storage, fill pointers and index errors.
+The probe never unwraps a descriptor, since the backing vector can
+extend past the logical end of the sequence. The merged result has
+no byte guarantee because the ordinary ELT call can return any object.
+
 For a local guard both native backends check the heap tag, require
 the exact layout and compare the tagged fixnum index against the current
 tagged length as unsigned. A mismatch resumes before AREF with the original

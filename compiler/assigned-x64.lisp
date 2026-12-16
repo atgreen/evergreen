@@ -761,6 +761,11 @@
                    (load-field a (- (if (eq op :car) egcl.abi::+car-offset+
                                         egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
+          (:vector-call
+           (assert (eq (second args) :try-octet))
+           (input 0 src)
+           (egcl.abi::emit-octet-probe c (lambda () (input 11 (second inputs))))
+           (finish 0))
           (:svref
            (when (integerp access-proof)
              (let ((base (or (x64-assigned-register src) 0)))

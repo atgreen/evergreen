@@ -117,6 +117,27 @@ def check(work, disabled):
                 assert call("(handler-case (pick-high #(1 2 3) #(4 5) nil) "
                             "(error () :short))") == ":SHORT"
                 assert call("(multiple-value-list (pick-high #(1 2 3) #(4 5 6) nil))") == "(6 5)"
+                assert call("(defparameter *bytes* (make-array 4 :element-type '(unsigned-byte 8) "
+                            ":initial-contents '(0 255 100 67)))") == "*BYTES*"
+                assert call("(defparameter *slice* (make-array 2 :element-type '(unsigned-byte 8) "
+                            ":displaced-to *bytes* :displaced-index-offset 1))") == "*SLICE*"
+                assert call("(defparameter *short* (make-array 4 :element-type '(unsigned-byte 8) "
+                            ":fill-pointer 1 :initial-element 99))") == "*SHORT*"
+                assert call("(defun changing-byte (v i) (let ((n 0)) "
+                            "(list (elt (progn (incf n) v) (progn (setq v nil) (incf n) i)) n)))") == "CHANGING-BYTE"
+                for tier in (1, 2):
+                    if tier == 2:
+                        for name in ("file-elt", "changing-byte"):
+                            assert call(f"(dotimes (i 3000) ({name} *bytes* 1))") == "NIL"
+                            promoted(name)
+                    assert call(f"(egcl-ext:function-tier 'file-elt)") == str(tier)
+                    assert call("(list (file-elt *bytes* 0) (file-elt *bytes* 1) "
+                                "(file-elt *slice* 0) (file-elt *short* 0))") == "(0 255 255 99)"
+                    assert call("(multiple-value-list (file-elt #(nil) 0))") == "(NIL)"
+                    assert call('(char-code (file-elt "abc" 1))') == "98"
+                    assert call("(list (changing-byte *bytes* 0) (changing-byte '(4 5) 1))") == "((0 2) (5 2))"
+                    for args in ("*bytes* -1", "*bytes* 4", "*short* 1"):
+                        assert call(f"(handler-case (file-elt {args}) (type-error () :bad))") == ":BAD"
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"
             out, err = proc.communicate(timeout=15)
@@ -128,7 +149,8 @@ def check(work, disabled):
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
-    (work / "loop.lisp").write_text("(defun from-file (n) (let ((x 0)) (dotimes (i n x) (incf x))))")
+    (work / "loop.lisp").write_text("(defun from-file (n) (let ((x 0)) (dotimes (i n x) (incf x))))\n"
+                                    "(defun file-elt (v i) (elt v i))\n")
     for disabled in (False, True):
         check(work, disabled)
     # Worker creation can fail. Keep calling T1 without losing state.

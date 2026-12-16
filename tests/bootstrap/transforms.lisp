@@ -213,6 +213,21 @@
       (dolist (bad (list (list op) (list op 1 2)))
         (assert (eq bad (expand-for-core bad env)))))))
 
+;; A plain byte vector can bypass ELT. Keep a real fallback and
+;; respect NOTINLINE even when the source is compiled on the host.
+(let* ((s (new-session)) (slots (list (cons (standard-name s "ELT") 0)))
+       (egcl.abi::*machine-target* :x64))
+  (flet ((ops (text)
+           (with-input-from-string (in text)
+             (mapcar #'second (core-function-operations
+                               (lower-seed s (read-target (session-world s) in) slots))))))
+    (let ((fast (ops "(defun fetch (v i) (elt v i))"))
+          (slow (ops "(defun fetch-slow (v i) (declare (notinline elt)) (elt v i))")))
+      (assert (= 1 (count :vector-call fast)))
+      (assert (= 1 (count :call fast)))
+      (assert (not (member :vector-call slow)))
+      (assert (member :save-call slow)))))
+
 ;; The host compiler can also run without the target numeric library.
 (let* ((s (new-session)) (w (session-world s)) (env (environment s)))
   (flet ((parse (text) (with-input-from-string (in text) (read-target w in))))
