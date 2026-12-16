@@ -175,6 +175,20 @@
     (when (eq (first dst) :immediate)
       (assert (and (eq code :literal) (= imm (second dst))))
       (return-from encode-assigned-operation))
+    (when (eq code :octet-read)
+      ;; R11 holds the untagged subscript. Read through the live owner
+      ;; after each poll, never through a cached interior pointer.
+      (let ((owner (or (x64-assigned-register lhs) 0))
+            (out (or (x64-assigned-register dst) 0)))
+        (encode-assigned-move c homes load store (list :reg owner) lhs)
+        (encode-assigned-move c homes load store '(:reg 11) rhs)
+        (egcl.abi::octets c #x49 #xd1 #xeb
+                          (+ #x42 (if (> owner 7) 1 0) (if (> out 7) 4 0))
+                          #x0f #xb6 (+ #x44 (* 8 (mod out 8)))
+                          (+ #x18 (mod owner 8)) (- 16 egcl.abi::+heap-tag+))
+        (x64-rr c #x01 out out)
+        (return-from encode-assigned-operation
+          (encode-assigned-move c homes load store dst (list :reg out)))))
     (when (eq code :vector-read)
       (let ((owner (or (and *direct-operands* (x64-assigned-register lhs)) 0))
             (index (or (and *direct-operands* (x64-assigned-register rhs)) 11))
@@ -350,8 +364,8 @@
   ;; after redefinition. There is no Lisp argument buffer in mode 3.
   (egcl.abi::octets c #x4c #x89 #xff #xbe egcl.abi::+install-helper-miss+ 0 0 0
                       #x48 #x8d #x15 0 0 0 0) ; LEA RDX,[RIP]
-  ;; Zero denotes an entry miss. A Core ID must still match a sampled
-  ;; arithmetic operation in the exact T1 owner to qualify for retry.
+  ;; Zero denotes an unsampled miss. A Core ID must still match a
+  ;; sampled operation in the exact T1 owner to qualify for retry.
   (if site
       (progn (egcl.abi::octets c #xb9) (egcl.abi::little c site 4))
       (egcl.abi::octets c #x31 #xc9))
@@ -401,17 +415,24 @@
 (defun x64-entry-checks (c core checks load id inline-encoder helper-backoff)
   ;; The first :before PC owns this exit. All arguments still occupy
   ;; their canonical homes and the body has performed no effects.
-  (let ((fail (gensym)) (pass (gensym)))
+  (let ((fail (gensym)) (pass (gensym))
+        ;; Existing guards use (home . minimum) or (home). The sampled
+        ;; byte guard carries (home :octets minimum original-site).
+        (octets (and (consp (cdar checks)) (first checks))))
+    (when octets
+      (assert (and (eq (second octets) :octets) (null (rest checks)))))
     (flet ((reject (cc)
              (egcl.abi::octets c #x0f cc)
              (egcl.abi::reference c 0 fail)))
-      (loop for (home . length) in checks do
+      (loop for (home . bound) in checks
+            for length = (if octets (third octets) bound) do
         (funcall load 0 home)
         (if length
             (progn
               (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
               (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
-                                egcl.abi::+simple-vector-layout+)
+                                (if octets egcl.abi::+octet-vector-layout+
+                                    egcl.abi::+simple-vector-layout+))
               (reject #x85)
               (when (plusp length)
                 (egcl.abi::octets c #x48 #x81 #x78 (- 8 egcl.abi::+heap-tag+))
@@ -424,7 +445,7 @@
     (if inline-encoder
         (funcall inline-encoder :entry id c load nil)
         (progn
-          (when helper-backoff (x64-helper-miss c))
+          (when helper-backoff (x64-helper-miss c (fourth octets)))
           (emit-frame-exit c (core-function-homes core) nil id :before)))
     (egcl.abi::mark-label c pass)))
 

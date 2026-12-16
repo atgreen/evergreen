@@ -150,6 +150,43 @@ def check(work, disabled):
                 assert call("(dotimes (i 20000) (file-sum #(1 2 3) 3 *visits*))") == "NIL"
                 promoted("file-sum")
                 assert call("(file-sum *bytes* 4 *visits*)") == "422"
+                # A constant trip count admits an entry length check.
+                # Mutation after a moving collection must be visible.
+                assert call("(defun fixed-sum (v collect) (let ((s 0)) "
+                            "(dotimes (i 4 s) (when (and collect (= i 2)) "
+                            "(egcl-ext:gc :full t) (setf (aref v 3) 12)) "
+                            "(incf s (aref v i)))))") == "FIXED-SUM"
+                assert call("(dotimes (i 12000) (fixed-sum *bytes* nil))") == "NIL"
+                promoted("fixed-sum")
+                assert call("(fixed-sum *bytes* t)") == "367"
+                assert call("(setf (aref *bytes* 3) 67)") == "67"
+                assert call("(handler-case (fixed-sum (make-array 3 :element-type "
+                            "'(unsigned-byte 8)) nil) (error () :short))") == ":SHORT"
+                assert call("(fixed-sum *short* nil)") == "396"
+                for _ in range(6):
+                    assert call("(fixed-sum #(1 2 3 4.5) nil)") == "10.5"
+                assert call("(egcl-ext:function-tier 'fixed-sum)") == "1"
+                assert call("(dotimes (i 12000) (fixed-sum #(1 2 3 4) nil))") == "NIL"
+                promoted("fixed-sum")
+                assert call("(fixed-sum *bytes* nil)") == "422"
+                assert call("(defun sized-sum (v) (let ((s 0)) "
+                            "(dotimes (i (length v) s) (incf s (aref v i)))))") == "SIZED-SUM"
+                assert call("(dotimes (i 12000) (sized-sum *bytes*))") == "NIL"
+                promoted("sized-sum")
+                assert call("(list (sized-sum *bytes*) (sized-sum nil) (sized-sum *slice*) "
+                            "(sized-sum *short*) (sized-sum (make-array 0 :element-type "
+                            "'(unsigned-byte 8))))") == "(422 0 355 99 0)"
+                # An entry miss can precede a skipped read. A shared
+                # check must cover the largest of the loop bounds.
+                assert call("(defun two-reads (v more) (let ((s 0)) "
+                            "(dotimes (i 2) (incf s (aref v i))) "
+                            "(when more (dotimes (i 4) (incf s (aref v i)))) s))") == "TWO-READS"
+                assert call("(dotimes (i 12000) (two-reads *bytes* t))") == "NIL"
+                promoted("two-reads")
+                assert call("(two-reads *bytes* t)") == "677"
+                assert call("(let ((v (make-array 2 :element-type '(unsigned-byte 8) "
+                            ":initial-element 7))) (list (two-reads v nil) "
+                            "(handler-case (two-reads v t) (error () :short))))") == "(14 :SHORT)"
                 for tier in (1, 2):
                     if tier == 2:
                         for name in ("file-elt", "changing-byte"):

@@ -2520,6 +2520,30 @@ cannot overflow. For a running sum, retain overflow recovery unless
 the entire accumulator range is proved. Descriptors, including those
 with fill pointers, still use the original physical AREF semantics.
 
+For an ordinary fixed-arity x86-64 helper, T2 can move the byte guard
+to function entry. The owner must trace through copies to an argument.
+The index must be a proven fixnum that starts at zero and increments
+by one on the only backedge. The successful arm of the loop test must
+dominate the read and the latch. The compiler accepts two limits.
+
+* For the length of the same vector, the exact plain layout makes the
+  length immutable. No minimum length is needed.
+* For a positive constant limit, entry checks that the tagged length
+  covers the whole loop. The tagged minimum must fit a signed imm32.
+
+One entry guard covers reads of one owner, using the largest required
+minimum and its sampled operation ID for backoff. A miss resumes the
+original T1 function before any effects. A short vector can therefore
+still succeed if execution skips the read. Existing SVREF entry checks
+take precedence. Other owners and unproved paths retain local guards.
+OSR imports, optional arguments and cloned loops cannot use this proof.
+
+The allocator verifier reconstructs the loop proof and checks the
+owner, layout, minimum and sampled site. The loop keeps the tagged
+owner live at polls. Each read shifts a copy of the index, loads the
+current byte with MOVZBL and tags it. A collection can relocate the
+owner, and a write can change the next value.
+
 For a zero-initialized sum the successful checked ADD closes the
 induction proof for the accumulator. Test the new element and branch
 on overflow. Either failure resumes T1 at the arithmetic operation
