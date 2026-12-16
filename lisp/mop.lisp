@@ -500,7 +500,20 @@
     (if new (error "Changed applicable methods")))
   replacement)
 
+(defun %append-method-results (name sorted order args)
+  ;; %SELECT returns a fresh list, so reversing it leaves the applicable
+  ;; methods intact for replacement-argument checks in around methods.
+  (let ((functions (%select sorted 'append)) (parts nil))
+    (unless functions (error "No APPEND method for ~A" name))
+    (when (eq order :most-specific-last) (setf functions (nreverse functions)))
+    (dolist (fn functions)
+      (push (apply fn nil args) parts))
+    (apply #'append (nreverse parts))))
+
 (defun %invoke-chain (name methods descriptor sorted chain around args)
+  (when (and (null chain) (fourth (car descriptor)))
+    (return-from %invoke-chain
+      (%append-method-results name sorted (fourth (car descriptor)) args)))
   (if chain
       (let ((next
               (if (if around t (cdr chain))

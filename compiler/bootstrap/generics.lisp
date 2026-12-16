@@ -21,7 +21,9 @@
         until (member parameter lambda-list-keywords)
         collect parameter))
 
-;; Signature = (optional-count tail-kind keyword-names). Default forms,
+;; A generic using APPEND has a fourth signature field, its method order.
+;; It travels with the signature through cold images and native FASLs.
+;; Signature = (optional-count tail-kind keyword-names [order]). Default forms,
 ;; supplied-p variables and auxiliary bindings belong to individual methods.
 (defun generic-signature (tail)
   (let ((optional 0) (kind nil) (keys nil))
@@ -149,6 +151,12 @@
         (setf (gethash name (session-helper-generics s))
               (make-generic-plan :name name :arity (length (cddr state)) :state state))))))
 
+(defun check-combination-qualifier (name signature qualifier)
+  (unless (or (eq qualifier :around)
+              (if (fourth signature) (eq qualifier 'append)
+                  (member qualifier '(:primary :before :after))))
+    (error "Incompatible method qualifier ~S for ~S" qualifier name)))
+
 (defun ensure-generic-plan (s name args signature explicit early)
   (let* ((w (session-world s))
          (plan (if early (or (gethash name (session-helper-generics s))
@@ -173,6 +181,7 @@
     (if explicit
         (progn
           (dolist (row (generic-plan-methods plan))
+            (check-combination-qualifier name signature (first row))
             (check-method-signature name signature (fourth row)))
           (setf (car (cdr (generic-plan-state plan))) signature))
         (check-method-signature name (generic-plan-signature plan) signature))
@@ -225,6 +234,7 @@
     env))
 
 (defun install-method-row (s plan qualifier body specs signature early &optional reader)
+  (check-combination-qualifier (generic-plan-name plan) (generic-plan-signature plan) qualifier)
   ;; Qualifiers and ordered specializers identify a method. Keep the
   ;; private body identity distinct even when replacing a prior method.
   (let ((method (when (and early (session-function-publisher s))
@@ -261,7 +271,7 @@
          (body nil)
          (next (gensym))
          (*source-environment* (method-environment s next)))
-    (unless (member qualifier '(:primary :before :after :around))
+    (unless (member qualifier '(:primary :before :after :around append))
       (error "Unsupported method qualifier ~S" qualifier))
     (when (and (stringp (first tail)) (rest tail)) (pop tail))
     (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
@@ -311,7 +321,7 @@
                         collect (if (consp p) (method-specializer s (second p)) t)))
            (next (gensym "NEXT"))
            (rest (gensym "ARGS")))
-      (unless (member qualifier '(:primary :before :after :around))
+      (unless (member qualifier '(:primary :before :after :around append))
         (error "Unsupported method qualifier ~S" qualifier))
       (when (and (stringp (first tail)) (rest tail)) (pop tail))
       (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
@@ -328,11 +338,24 @@
                (list 'not (list 'not ',next))))
              (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail))))))))
 
+(defun combination-signature (signature options)
+  (let ((option (assoc :method-combination options)))
+    (cond ((null option) signature)
+          ((assoc :method-combination (cdr (member option options)))
+           (error "Duplicate method combination"))
+          ((and (eq (second option) 'append)
+                (or (= (length option) 2)
+                    (and (= (length option) 3)
+                         (member (third option) '(:most-specific-first :most-specific-last)))))
+           (append signature (list (or (third option) :most-specific-first))))
+          (t (error "Unsupported generic option ~S" option)))))
+
 (defun register-generic (s form early)
   (destructuring-bind (op name parameters &rest options) form
     (declare (ignore op))
     (let* ((args (required-parameters parameters))
-           (signature (generic-signature (nthcdr (length args) parameters)))
+           (signature (combination-signature (generic-signature (nthcdr (length args) parameters))
+                                             options))
            (plan (ensure-generic-plan s name args signature t early))
            (order (or (cdr (assoc :argument-precedence-order options)) args)))
       (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
@@ -346,7 +369,7 @@
         (case (car option)
           (:method (register-method s name (cdr option) early))
           ;; DECLARE allows only OPTIMIZE, which is advisory.
-          ((:documentation :argument-precedence-order declare))
+          ((:documentation :argument-precedence-order :method-combination declare))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
 (defun initialization-plan (s &optional reinitialize)
