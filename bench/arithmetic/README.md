@@ -2469,3 +2469,31 @@ BENCH-ADD used CACHING, hashing the pair of layouts and checking both
 keys. BENCH-DELTA used ONE-INDEX, checking layout membership and then
 loading the same slot position for all 16 classes. EGCL still compares
 up to fourteen extra class keys in sequence after its first two.
+
+### Reusing the reader's class (eg2-ea98)
+
+Repeat the eg2-uvtq protocol against 33633105f for 24 fresh process
+pairs. The unary generic now passes the class it has already checked
+to the wide reader path. Binary dispatch retains its previous scope.
+18 pairs improved. The median paired CPU ratio was 0.957 (95% bootstrap
+interval [0.811, 0.976], 10,000 draws). Separate medians were 73.49
+and 62.68 ns/iteration. Their quotient exaggerates the paired effect.
+
+A separate CPU 5 run with seven pairs per process and ten million
+iterations showed why placement and run length matter. Two classes
+went from 26.46 to 26.87 ns (ratio 1.017 [1.010, 1.021]), four from
+45.44 to 45.25 and sixteen from 69.62 to 69.01 (paired ratio 1.049
+[0.991, 1.076]). In a separate seven-pair comparison using 5.7M EGCL
+and 56M SBCL iterations, EGCL took 75.07 ns versus SBCL 2.6.10 at 8.23.
+
+Attach perf stat -e instructions:u,branches:u,branch-misses:u,cycles:u
+to each warmed child PID around one checked request (10M iterations,
+50M for SBCL). Retired instructions per iteration on CPU 5 went from
+872 to 878 at two classes, 1219 to 1186 at four and 1573 to 1510 at
+sixteen. SBCL used 206 at sixteen. Passing the class costs a little
+on direct hits and avoids a helper on wider hits.
+
+A discarded alternative (eg2-r06f) used a class hint into a 16-bucket
+open-addressed table. At sixteen classes the common probe reduced
+instructions to 1432 but raised branch misses from 0.07 to 0.59 per
+iteration in a CPU 5 sample. It lost 11 of 12 fresh CPU 3 pairs.

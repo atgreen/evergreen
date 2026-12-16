@@ -65,15 +65,19 @@
         (args (if other (list receiver other) (list receiver))))
     ;; A same-session COMPILE-FILE plan can already hold functions.
     ;; Keep that live literal outside AND's portable expansion check.
-    (let ((key (gensym)) (offset (gensym)) (live (gensym)) (value (gensym)))
+    (let* ((key (gensym)) (offset (gensym)) (live (gensym)) (value (gensym))
+           (binding `(,class (when (,*instance-field* nil ,receiver)
+                               (,*instance-field* 0 ,receiver))))
+           (probe `(cond ((eq ,class (svref ,p 3)) (incf (svref ,p 7)) 0)
+                         ((and ,class (eq ,class (svref ,p 4))
+                               (setf ,fn (svref ,p 12)))
+                          (incf (svref ,p 8)) 1))))
+      ;; Only the unary miss path can reuse the class. Keep its lifetime
+      ;; inside the guard for binary calls.
       `(let* ((,p ',profile) (,live ',state) (,fn (svref ,p 11))
+              ,@(unless other (list binding))
               (,key (and ,fn (eq (car ,live) (svref ,p 0))
-                         (let ((,class (when (,*instance-field* nil ,receiver)
-                                         (,*instance-field* 0 ,receiver))))
-                           (cond ((eq ,class (svref ,p 3)) (incf (svref ,p 7)) 0)
-                                 ((and ,class (eq ,class (svref ,p 4))
-                                       (setf ,fn (svref ,p 12)))
-                                  (incf (svref ,p 8)) 1))))))
+                         ,(if other `(let (,binding) ,probe) probe))))
          (if ,key
              (progn
                (incf (svref ,p 1))
@@ -85,7 +89,7 @@
                              (if (eq ,value ',(condition-symbol s "%UNBOUND"))
                                  (funcall ,fn nil ,receiver) ,value))
                            (funcall ,fn nil ,receiver)))))
-             (,slow ',name ,live ,@args ,p))))))
+             (,slow ',name ,live ,@args ,p ,@(unless other (list class))))))))
 
 (defun live-generic-entry (s plan profile)
   ;; Required arity is invariant. An empty generic may later accept

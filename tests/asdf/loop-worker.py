@@ -656,6 +656,8 @@ def check_reader_loads(call, work):
             tail = data[-overlap:]
     assert call("(read-field *layout-16*)") == "16"
     assert call("(handler-case (read-field #(4)) (error () :miss))") == ":MISS"
+    assert call("(handler-case (read-field nil) (error () :miss))") == ":MISS"
+    assert call("(read-field *layout-16*)") == "16"
     assert call("(setf (read-field *layout-16*) 77)") == "77"
     assert call("(funcall *reader-ref* *layout-16*)") == "77"
     assert call("(progn (change-class *layout-16* 'layout-3) (read-field *layout-16*))") == "77"
