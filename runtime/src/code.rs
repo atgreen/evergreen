@@ -294,6 +294,8 @@ struct Execution {
     boundary: *const crate::walk::Boundary,
 }
 
+type EnvironmentGuard = dyn Fn() -> bool + Send + Sync;
+
 const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -847,6 +849,7 @@ struct ClosureBinding {
 }
 
 struct PollContext<'a> {
+    before_env_write: Option<&'a EnvironmentGuard>,
     handoff: Option<threads::Handoff>,
     // A callable this thread runs at its next poll (INTERRUPT-THREAD).
     handshake: Option<usize>,
@@ -1267,6 +1270,8 @@ pub struct Window {
     pub conses: ConsSpace,
     pub numbers: Numbers,
     pub last_deopts: usize,
+    fp_traps: u32,
+    before_env_write: Option<Box<EnvironmentGuard>>,
     team: team::Team,
     packets: Packets,
     inline_data: Vec<usize>,
@@ -1419,10 +1424,12 @@ impl Window {
             conses,
             numbers: Numbers::default(),
             last_deopts: 0,
+            fp_traps: 0x0d,
             team: team::Team::default(),
             packets: Packets::default(),
             inline_data: Vec::new(),
             environment_writable: false,
+            before_env_write: None,
             directory_writable: false,
             directory_removal: false,
             directory_creation: false,
@@ -2354,6 +2361,7 @@ impl Window {
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            before_env_write: self.before_env_write.as_deref(),
             handoff: None,
             handshake: None,
             live: worker.map(|worker| live::Live {
@@ -2435,8 +2443,8 @@ impl Window {
             satb: self.conses.satb_buffer(),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             fp_region: float::region,
-            fp_traps: 0x0d,
             fp_fault: 0,
+            fp_traps: self.fp_traps,
             requested_gc: false,
             full_gc: false,
             parallel: false,
@@ -2472,7 +2480,8 @@ impl Window {
             symbol_cell: control::symbol_cell,
             install_code: helpers::install,
             process_env: environment::access,
-            environment_writable: self.environment_writable,
+            environment_writable: self.environment_writable
+                && (self.before_env_write.is_none() || context.is_some()),
             directory_writable: self.directory_writable,
             directory_removal: self.directory_removal,
             directory_creation: self.directory_creation,
@@ -2520,6 +2529,9 @@ impl Window {
             )
         };
         assert!(chain.empty(), "native return left live dynamic records");
+        // A stepped REPL resumes in a fresh Execution on the next input.
+        // Preserve its Lisp mask independently of the worker and host FP state.
+        self.fp_traps = exec.fp_traps;
         let installed = context
             .and_then(|c| c.live)
             .map(|live| {

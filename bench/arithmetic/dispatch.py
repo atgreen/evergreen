@@ -20,7 +20,7 @@ from local import process_clock
 
 def prepare(stack, binary, expected, iterations, alternate, designator,
             vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
-            warm_batches=0, first_present=False):
+            warm_batches=0, first_present=False, default_promotion=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -29,6 +29,8 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
                if sbcl else [str(Path(binary).resolve())])
     promotion = "0" if expected in ("(1 1 1)", "(1 1)") else "background"
     env = None if sbcl else dict(HOME=work, PATH="/nonexistent", EGCL_AUTO_T2=promotion)
+    if default_promotion and env is not None and promotion != "0":
+        del env["EGCL_AUTO_T2"]
     log = None if sbcl else stack.enter_context(tempfile.TemporaryFile())
     proc = stack.enter_context(subprocess.Popen(
         command, cwd=work, env=env, text=True, stdin=-1, stdout=-1,
@@ -192,6 +194,8 @@ def main():
     parser.add_argument("--iterations", type=int, default=2700000)
     parser.add_argument("--baseline-iterations", type=int, help="iterations for a slower EGCL baseline")
     parser.add_argument("--sbcl-iterations", type=int, default=80000000)
+    parser.add_argument("--default-promotion", action="store_true",
+                        help="use the ordinary bundle's automatic policy for T2 runs")
     promotion = parser.add_mutually_exclusive_group()
     promotion.add_argument("--baseline-t1-generics", action="store_true")
     promotion.add_argument("--t1", action="store_true", help="keep both EGCL workloads in T1")
@@ -239,7 +243,7 @@ def main():
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
                                     args.vector, args.declared, args.siblings, args.class_pairs,
                                     args.second_classes, args.fixed_reader, args.warm_batches,
-                                    args.first_present)
+                                    args.first_present, args.default_promotion)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

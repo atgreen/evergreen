@@ -1082,7 +1082,8 @@ fn execute(
     let background = application.as_ref().is_some_and(|app| app.repl)
         && matches!(mode.as_deref(), Some("background" | "adaptive"));
     // SAFETY: only the application invokes bridges. Process environment
-    // mutation is restricted to single-threaded CLI configurations.
+    // mutation is disabled with explicit background profiling. The
+    // ordinary REPL registers a worker shutdown guard before spawning.
     if !worker {
         if !unsafe { w.configure_bridges() } && !background {
             unsafe { w.enable_environment_writes() };
@@ -1131,11 +1132,21 @@ fn execute(
         w.enable_compiler().map_err(load_error)?;
     }
     let mut resident_tiering = None;
+    let mut automatic_helpers = None;
     let mut training_input = None;
     let entry = if let Some(app) = &mut application {
         let start = app.restore(w, count)?;
         if let Some(worker) = app.worker.take() {
             return worker.run(w, &names);
+        }
+        if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && app.repl
+            && mode.is_none()
+            && !w.has_profiles()
+            && env::var_os("EGCL_FORCE_T2").is_none()
+            && env::var_os("EGCL_PROFILE_WORKLOAD").is_none()
+        {
+            automatic_helpers = application::AutomaticHelpers::new(w, &names);
         }
         if app.repl
             && let Ok(value) = env::var("EGCL_PROFILE_WORKLOAD")
@@ -1213,7 +1224,8 @@ fn execute(
         return Ok(None);
     }
     let mut current = args;
-    let stepped = resident_tiering.is_some() || training_input.is_some();
+    let stepped =
+        resident_tiering.is_some() || training_input.is_some() || automatic_helpers.is_some();
     let mut repl_step = 1;
     let mut input_number = 0usize;
     let values = loop {
@@ -1313,6 +1325,8 @@ fn execute(
             if repl_step == 1 {
                 w.begin_workload();
             } else if let Some(owner) = &mut resident_tiering {
+                owner.promote(w, &names);
+            } else if let Some(owner) = &mut automatic_helpers {
                 owner.promote(w, &names);
             } else if let Some(target) = training_input {
                 input_number += 1;

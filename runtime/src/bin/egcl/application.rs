@@ -424,7 +424,7 @@ impl Background {
         Ok(())
     }
 
-    fn busy(&mut self, w: &mut Window, names: &[String]) -> bool {
+    fn busy(&mut self, w: &mut Window, names: &[String], report: bool) -> bool {
         use std::sync::mpsc::TryRecvError;
         // Arithmetic exits resume before the sampled T1 operation.
         // Check which baseline counters advanced so a miss in one body
@@ -475,6 +475,7 @@ impl Background {
                 // the owner ticket and the original trusted exporter.
                 unsafe { w.publish_helper(input, ticket, body) }.map_err(load_error)
             }) {
+                _ if !report => (),
                 Ok(()) => {
                     eprintln!("T2\t{definition}\t{revision}\thelper-{trigger}\t{heat}\t{name:?}")
                 }
@@ -508,6 +509,85 @@ impl Drop for Background {
         drop(self.sender.take());
         if self.thread.take().unwrap().join().is_err() {
             eprintln!("T2 worker panicked");
+        }
+    }
+}
+
+/// Ordinary bundles already count named REPL and FASL definitions. They
+/// don't archive the saved unit's Core or need its profiling tables.
+pub(super) struct AutomaticHelpers {
+    policy: Policy,
+    input: usize,
+    worker: Arc<std::sync::Mutex<Option<Background>>>,
+    attempted: std::collections::BTreeSet<(u32, Origin)>,
+    pending: Option<(u32, Origin)>,
+}
+
+impl AutomaticHelpers {
+    pub(super) fn new(w: &mut Window, names: &[String]) -> Option<Self> {
+        let input = names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT")?;
+        let worker = Arc::new(std::sync::Mutex::new(None::<Background>));
+        let handle = Arc::downgrade(&worker);
+        w.guard_environment_writes(move || {
+            let Some(handle) = handle.upgrade() else {
+                return true;
+            };
+            let Ok(mut slot) = handle.try_lock() else {
+                return false;
+            };
+            // Drop joins the worker, including any outstanding compilation.
+            // Its unpublished result is discarded. T1 remains callable.
+            drop(slot.take());
+            true
+        });
+        Some(Self {
+            input,
+            policy: Policy::new(Instant::now()),
+            worker,
+            attempted: Default::default(),
+            pending: None,
+        })
+    }
+
+    pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        let Ok(mut slot) = self.worker.lock() else {
+            return;
+        };
+        if slot.is_none()
+            && let Some(key) = self.pending.take()
+        {
+            // An environment change cancelled this compilation.
+            self.attempted.remove(&key);
+        }
+        let busy = slot.as_mut().is_some_and(|bg| bg.busy(w, names, false));
+        if !busy {
+            self.pending = None;
+        }
+        let rows = w.named_helper_counts().filter_map(|(site, heat, name)| {
+            let key = helper_attempt(w, site.definition);
+            (!self.attempted.contains(&key)).then_some((key.1, site, heat, name))
+        });
+        let Some(choice) = self.policy.choose(Instant::now(), busy, rows, |_| true) else {
+            return;
+        };
+        let key = (choice.site.definition, choice.origin);
+        self.attempted.insert(key);
+        if slot.is_none() {
+            *slot = Background::start().ok();
+        }
+        if let Some(bg) = slot.as_mut()
+            && bg
+                .submit_helper(
+                    w,
+                    self.input,
+                    choice.site,
+                    choice.heat,
+                    choice.trigger,
+                    choice.name.to_owned(),
+                )
+                .is_ok()
+        {
+            self.pending = Some(key);
         }
     }
 }
@@ -885,7 +965,10 @@ impl ResidentTiering {
         if let Some(entries) = &mut self.entries {
             entries.clear();
         }
-        let busy = self.background.as_mut().is_some_and(|bg| bg.busy(w, names));
+        let busy = self
+            .background
+            .as_mut()
+            .is_some_and(|bg| bg.busy(w, names, true));
         if let (Some(policy), Some(bg)) = (&mut self.adaptive, &mut self.background) {
             let saved = w.tiering_counts().filter_map(|(site, heat)| {
                 let slot = (site.definition as usize).checked_sub(1)?;

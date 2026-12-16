@@ -220,6 +220,7 @@ pub(super) unsafe fn dispatch(
     let mut child_chain = parent.child();
     let mut child_packets = Packets::default();
     let mut context = PollContext {
+        before_env_write: ctx.before_env_write,
         handoff: None,
         handshake: None,
         live: None,

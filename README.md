@@ -55,8 +55,8 @@ file or SBCL. After editing the source, run `make` again to rebuild.
 
 | Command | Code bundled in `target/release/egcl` |
 |---|---|
-| `make` | Fast development build with T1 |
-| `make profile` | T1 with counters for automatic T2 promotion |
+| `make` | T1 with automatic T2 promotion of hot REPL and FASL functions |
+| `make profile` | Instrument the saved image for explicit promotion and profiling experiments |
 | `make release` | All linked Lisp definitions compiled ahead of time with T2 |
 | `make packages` | Release build for the DEB, plus the source RPM |
 
@@ -183,7 +183,26 @@ For comparison, `--tier T2` still selects the older optimizer for user
 functions. Both forced modes fail if they encounter unsupported code.
 See the [compiler guide](docs/preview.md) for the differences.
 
-### Try automatic promotion
+### Automatic promotion
+
+On x86-64 Linux the normal REPL starts named functions in T1. At input
+boundaries it checks recent calls and loop activity, starts a compiler
+thread on demand and installs completed T2 code for subsequent calls.
+The first long-running input can finish entirely in T1. For example,
+enter each form separately and repeat the last query if the worker
+is still compiling.
+
+```lisp
+(defun bump (x) (+ x 1))
+(dotimes (i 20000) (bump i))
+(egcl-ext:explain-optimization 'bump)
+```
+
+Use `EGCL_AUTO_T2=0` to disable promotion. The default worker keeps a
+second compiler image in memory after the first job. See the
+[selection rules](docs/tiering.md#default-repl-promotion) for details.
+
+### Profiling the saved image
 
 The [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
 counts calls and loop iterations. A background thread waits until work

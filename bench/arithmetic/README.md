@@ -3813,3 +3813,26 @@ across alternating cases and 349, 345 and 7 ms for one class.
 These runs vary launch order and process addresses. As with the
 shared probe, changes in instruction alignment within each body
 could explain part of the gain. T1 uses the same code as in #1325.
+
+### Automatic promotion in the ordinary bundle (eg2-tree9)
+
+Use plain make on Linux x86-64. Compare the same binary with
+EGCL_AUTO_T2=0 and with the variable unset, plus optimized SBCL
+2.6.10 (speed 3, safety 1, debug 0). On CPU 4, use dispatch.py
+prepare with siblings=True, warm_batches=24 and default_promotion=True.
+Verify (1 1 1) for off and (2 2 2) for auto. Use Python Random(219)
+to sample the order of [off, auto, sbcl] in each of 13 rounds.
+Launch fresh processes, check one batch per process and read VmRSS
+after measurement. [Samples](default-promotion.csv) include elapsed
+warmup starting after definition, plus process CPU time for the loop.
+
+| Mode | Trips | Median ns/trip | Warmup ms | RSS KiB |
+|---|---:|---:|---:|---:|
+| Off | 18M | 17.274 | 26.8 | 105868 |
+| Auto | 40M | 8.968 | 194.1 | 211920 |
+| SBCL | 60M | 6.357 | 8.4 | 29408 |
+
+The paired median auto/off ratio was 0.5190 [0.5186, 0.5195]
+using the same 95% bootstrap procedure as above. These results
+include the cost of keeping a worker image resident. The extra
+warmup can outweigh steady-state savings on short jobs.
