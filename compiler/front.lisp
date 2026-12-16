@@ -2739,6 +2739,8 @@ slots. Assign each ID before following any edge, including backedges."
                      (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
+         (reader-error (and lookup (eq egcl.abi::*machine-target* :x64)
+                            (funcall lookup (condition-symbol session "%DECLARED-TYPE-ERROR"))))
          (layouts (session-layouts session))
          (order (coerce (session-layout-order session) 'list))
          (descendants (structure-descendants layouts order))
@@ -2792,8 +2794,11 @@ slots. Assign each ID before following any edge, including backedges."
                (unless (gethash name ids) (error "Unknown layout ~S" name))
                (if (eq kind :allocate)
                    (list kind (gethash name ids) (map 'list #'cdr (gethash name fields)))
-                   (list kind index (loop for child in (gethash name descendants)
-                                          collect (variant kind child index))))))
+                   ;; Retain the declared type even for inherited readers.
+                   (list* kind index (loop for child in (gethash name descendants)
+                                           collect (variant kind child index))
+                          (when (and reader-error (eq kind :read))
+                            (list (cons reader-error (symbol-index session name))))))))
       (loop for name in order for id from first-id
             for plan = (gethash name layouts)
             for inherited = (gethash (getf plan :parent) fields)

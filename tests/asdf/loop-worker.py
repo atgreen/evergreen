@@ -1501,26 +1501,38 @@ def warm_linked_reader(call, work):
 
 
 def check_linked_reader(work):
-    # A same-sized foreign layout must miss even when it has a slot
-    # at exactly the expected offset. A fixnum must miss before any load.
-    for obj in ("42", "(loop-worker::make-other-record :item 17)"):
-        env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
-                   EGCL_PERF_JITDUMP="reader.dump")
-        (work / "reader.dump").unlink(missing_ok=True)
-        with subprocess.Popen([binary], cwd=work, env=env, stdin=-1, stdout=-1,
-                              stderr=-1, text=True) as proc:
-            def call(form):
-                print(form, file=proc.stdin, flush=True)
-                assert select.select([proc.stdout], [], [], 15)[0], form
-                return proc.stdout.readline().strip()
+    env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
+               EGCL_PERF_JITDUMP="reader.dump")
+    (work / "reader.dump").unlink(missing_ok=True)
+    with subprocess.Popen([binary], cwd=work, env=env, stdin=-1, stdout=-1,
+                          stderr=-1, text=True) as proc:
+        def call(form):
+            print(form, file=proc.stdin, flush=True)
+            assert select.select([proc.stdout], [], [], 15)[0], form
+            return proc.stdout.readline().strip()
 
-            try:
-                warm_linked_reader(call, work)
-                out, err = proc.communicate(f"(loop-worker::read-item {obj})\n", timeout=15)
-                assert proc.returncode == 1 and "type error" in err.lower(), (out, err[-300:])
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
+        def check_errors(tier):
+            # A same-sized foreign layout must miss even at the right offset.
+            # A fixnum must miss before any load. Both must reach Lisp.
+            for fn in ("read-item", "read-item-indirect"):
+                assert call(f"(egcl-ext:function-tier 'loop-worker::{fn})") == tier
+                for obj in ("42", "(loop-worker::make-other-record :item 17)"):
+                    result = call(f"(let ((x {obj})) "
+                                  f"(handler-case (loop-worker::{fn} x) "
+                                  "(type-error (c) (and (eq x (type-error-datum c)) "
+                                  "(eq 'loop-worker::reader-record (type-error-expected-type c))))))")
+                    assert result == "T", (tier, fn, obj, result)
+
+        try:
+            check_errors("1")
+            warm_linked_reader(call, work)
+            check_errors("2")
+            assert call("(loop-worker::read-item *row*)") == "(71)"
+            out, err = proc.communicate(":quit\n", timeout=15)
+            assert proc.returncode == 0, (out, err[-300:])
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def check_sampling(work):
