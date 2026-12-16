@@ -235,6 +235,14 @@ impl Object {
         }
     }
 
+    /// The object's storage as 16-byte blocks.
+    fn words(&self) -> (*const Block, usize) {
+        match self {
+            Self::Double(w) | Self::PackedVector(w) | Self::Slots(w) => (w.as_ptr(), w.len()),
+            Self::String(s) => (s.0.as_ptr().cast(), s.0.len()),
+        }
+    }
+
     pub(super) fn bytes(&self) -> usize {
         match self {
             Self::Double(_) => size_of::<Block>(),
@@ -484,8 +492,125 @@ impl SlotCards {
     }
 }
 
+/// The young object space: one zeroed allocation, filled by bumping a
+/// cursor, as HotSpot's eden is. Objects here have no owner and no index
+/// entry; their headers describe them. A minor collection copies the
+/// survivors out and resets the cursor, so garbage costs nothing to
+/// free. Large objects, and anything allocated once eden is full, take
+/// the boxed path instead.
+#[derive(Default)]
+pub(super) struct Eden {
+    space: Box<[Block]>,
+    next: usize,
+}
+
+/// Larger objects are boxed: copying them on every minor collection
+/// would cost more than their allocation saves.
+const EDEN_OBJECT_BLOCKS: usize = 8 * 1024 / size_of::<Block>();
+
+/// An eden object's words as a borrowed Object, from its untagged base.
+fn eden_object(base: usize) -> Option<Object> {
+    let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
+    let blocks = object_words(header)?.div_ceil(2);
+    use super::storage::Storage;
+    Some(unsafe {
+        match header as u32 {
+            STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
+                Object::String(PackedString(Storage::borrowed(base, blocks)))
+            }
+            OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
+                Object::PackedVector(Storage::borrowed(base, blocks))
+            }
+            DOUBLE_LAYOUT => Object::Double(Storage::borrowed(base, blocks)),
+            _ => Object::Slots(Storage::borrowed(base, blocks)),
+        }
+    })
+}
+
+impl Eden {
+    fn base(&self) -> usize {
+        self.space.as_ptr().addr()
+    }
+
+    /// Whether a tagged value is an object in eden's allocated prefix.
+    pub(super) fn contains(&self, value: usize) -> bool {
+        let address = value & !(TAG_MASK as usize);
+        address.wrapping_sub(self.base()) < self.next * size_of::<Block>()
+    }
+
+    /// Room for `blocks` blocks, or None to fall back to a box. The
+    /// space is allocated on first use.
+    fn alloc(&mut self, blocks: usize, capacity: usize) -> Option<&mut [Block]> {
+        if blocks > EDEN_OBJECT_BLOCKS {
+            return None;
+        }
+        if self.space.is_empty() {
+            self.space = vec![Block::default(); capacity].into_boxed_slice();
+        }
+        let start = self.next;
+        let end = start.checked_add(blocks).filter(|&end| end <= self.space.len())?;
+        self.next = end;
+        Some(&mut self.space[start..end])
+    }
+
+    /// The first block of an eden object: its header and first word, or
+    /// a zero and the forwarding address once it is copied.
+    fn first_block(&mut self, value: usize) -> Option<&mut [usize; 2]> {
+        if !self.contains(value) {
+            return None;
+        }
+        let index = ((value & !(TAG_MASK as usize)) - self.base()) / size_of::<Block>();
+        Some(&mut self.space[index].0)
+    }
+
+    /// A live, unforwarded eden object as an Object over borrowed words.
+    /// The words stay in eden until the next minor collection, and the
+    /// caller holds the heap exclusively while it uses them.
+    fn object(&self, value: usize) -> Option<Object> {
+        self.contains(value).then(|| eden_object(value & !(TAG_MASK as usize))).flatten()
+    }
+
+    /// Copy a boxed object's words in. Returns its tagged eden address.
+    fn take(&mut self, object: &Object, capacity: usize) -> Option<usize> {
+        let (source, blocks) = object.words();
+        let tag = object.tagged() & TAG_MASK as usize;
+        let target = self.alloc(blocks, capacity)?;
+        // Block and Words are both two initialized usize words.
+        unsafe { std::ptr::copy_nonoverlapping(source, target.as_mut_ptr(), blocks) };
+        Some(target.as_ptr().expose_provenance() + tag)
+    }
+
+    /// Bytes of string objects in eden. A forwarded object is sized by
+    /// its copy, which keeps the original header.
+    fn string_bytes(&self) -> usize {
+        let mut bytes = 0;
+        let mut i = 0;
+        while i < self.next {
+            let [mut header, target] = self.space[i].0;
+            if header == 0 {
+                header = unsafe {
+                    std::ptr::with_exposed_provenance::<usize>(target & !(TAG_MASK as usize)).read()
+                };
+            }
+            let Some(words) = object_words(header) else { break };
+            if matches!(header as u32, STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT) {
+                bytes += words.div_ceil(2) * size_of::<Block>();
+            }
+            i += words.div_ceil(2);
+        }
+        bytes
+    }
+
+    fn reset(&mut self) {
+        #[cfg(debug_assertions)]
+        self.space[..self.next].fill(Block([usize::MAX; 2]));
+        self.next = 0;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Objects {
+    pub(super) eden: Eden,
     fresh: Owners,
     closures: ClosurePages,
     pub(super) survivors: AddressMap<Object>,
@@ -636,6 +761,7 @@ impl ClosurePages {
 enum Source<'a> {
     Object(&'a mut Object),
     Closure(&'a mut Closure),
+    Eden(&'a mut [usize; 2]),
 }
 
 impl Source<'_> {
@@ -643,10 +769,18 @@ impl Source<'_> {
         match self {
             Self::Object(object) => object.first_block(),
             Self::Closure(words) => &mut words[0].0,
+            Self::Eden(block) => block,
         }
     }
 
     fn copy(&self, arena: Option<&mut super::grove::Arena>) -> Object {
+        if let Self::Eden(block) = self {
+            // An owned copy of the words: eden is reset after this cycle.
+            let base = std::ptr::from_ref(*block).expose_provenance();
+            return eden_object(base)
+                .expect("unforwarded eden object")
+                .clone();
+        }
         if let (Some(arena), Self::Object(obj)) = (arena, self)
             && let Some(copy) = arena.copy(obj)
         {
@@ -655,12 +789,37 @@ impl Source<'_> {
         match self {
             Self::Object(object) => (**object).clone(),
             Self::Closure(words) => Object::Slots(words.to_vec().into_boxed_slice().into()),
+            Self::Eden(_) => unreachable!(),
         }
     }
 }
 
 impl Objects {
+    fn eden_capacity(&self) -> usize {
+        // Twice the budget between collections, so eden rarely fills
+        // before the next safepoint collects it.
+        2 * if self.compiler_heap() { COMPILER_NURSERY } else { 16 * BUDGET } / size_of::<Block>()
+    }
+
+    /// Build an object of `blocks` blocks directly in eden: a cursor bump
+    /// and the writes. `fill` must write every word, padding included,
+    /// since eden reuses memory. None if eden cannot take it; the caller
+    /// then boxes the object.
+    fn place(&mut self, blocks: usize, tag: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
+        let capacity = self.eden_capacity();
+        let words = self.eden.alloc(blocks, capacity)?;
+        fill(words);
+        let value = words.as_ptr().expose_provenance() + tag as usize;
+        self.allocated = self.allocated.checked_add(blocks * size_of::<Block>())?;
+        Some(value)
+    }
+
     fn insert(&mut self, object: Object) -> Option<usize> {
+        let capacity = self.eden_capacity();
+        if let Some(value) = self.eden.take(&object, capacity) {
+            self.allocated = self.allocated.checked_add(object.bytes())?;
+            return Some(value);
+        }
         let value = object.tagged();
         self.fresh.reserve_one()?;
         self.allocated = self.allocated.checked_add(object.bytes())?;
@@ -669,6 +828,10 @@ impl Objects {
     }
 
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
+        let header = header(DOUBLE_LAYOUT, 2).ok()? as usize;
+        if let Some(value) = self.place(1, HEAP_TAG, |w| w[0] = Block([header, bits as usize])) {
+            return Some(value);
+        }
         self.insert(Self::boxed_double(bits)?)
     }
 
@@ -708,6 +871,7 @@ impl Objects {
     /// it as young.
     pub(super) fn unregistered(&self, value: usize) -> bool {
         Self::object_tag(value)
+            && !self.eden.contains(value)
             && self.closures.get(value).is_none()
             && !self.fresh.index.contains_key(&value)
             && !self.survivors.contains_key(&value)
@@ -756,6 +920,19 @@ impl Objects {
     }
 
     pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
+        // The layout PackedString::filled builds, written in place.
+        let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
+        if logical & LITERAL_STRING_SIZE == 0 {
+            let header = header(STRING_LAYOUT, logical).ok()? as usize;
+            let pair = ch as usize | ((ch as usize) << 32);
+            let placed = self.place((logical as usize).div_ceil(2), HEAP_TAG, |w| {
+                w[0] = Block([header, len << 1]);
+                w[1..].fill(Block([pair; 2]));
+            });
+            if placed.is_some() {
+                return placed;
+            }
+        }
         self.insert(Object::String(PackedString::filled(len, ch)?))
     }
 
@@ -806,6 +983,16 @@ impl Objects {
     }
 
     pub(crate) fn octet_slice_mut(&mut self, value: usize) -> Option<&mut [u8]> {
+        if self.eden.contains(value) {
+            let Some(View::PackedVector(words)) = (unsafe { View::raw(value) }) else {
+                return None;
+            };
+            let len = Self::octet_len(words)?;
+            // Eden words are exclusive to this heap borrow, as a box's are.
+            return Some(unsafe {
+                std::slice::from_raw_parts_mut(words[1..].as_ptr().cast_mut().cast(), len)
+            });
+        }
         let Object::PackedVector(words) = self
             .old
             .get_mut(&value)
@@ -831,7 +1018,11 @@ impl Objects {
     pub(crate) fn literal_bits(&mut self, len: usize, words: &[u64]) -> Option<usize> {
         debug_assert_eq!(words.len(), len.div_ceil(64));
         let value = self.bits(len, false)?;
-        let Object::PackedVector(blocks) = self.fresh.get_mut(&value)? else {
+        let mut borrowed = self.eden.object(value);
+        let Object::PackedVector(blocks) = (match &mut borrowed {
+            Some(object) => object,
+            None => self.fresh.get_mut(&value)?,
+        }) else {
             return None;
         };
         for (i, &word) in words.iter().enumerate() {
@@ -875,8 +1066,21 @@ impl Objects {
     pub(crate) fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
         let len = values.len();
         let count = u32::try_from(len).ok()?.checked_add(2)?;
-        let mut words = Vec::new();
         let blocks = (count as usize).div_ceil(2);
+        let head = header(SIMPLE_VECTOR_LAYOUT, count).ok()? as usize;
+        let mut values = values;
+        let mut rest = Some(&mut values);
+        let placed = self.place(blocks, HEAP_TAG, |w| {
+            let values = rest.take().unwrap();
+            w[0] = Block([head, len << 1]);
+            for block in &mut w[1..] {
+                *block = Block([values.next().unwrap_or(0), values.next().unwrap_or(0)]);
+            }
+        });
+        if placed.is_some() {
+            return placed;
+        }
+        let mut words = Vec::new();
         words.try_reserve_exact(blocks).ok()?;
         words.push(Block([
             header(SIMPLE_VECTOR_LAYOUT, count).ok()? as usize,
@@ -949,6 +1153,19 @@ impl Objects {
             return None;
         }
         let len = (words as usize).div_ceil(2);
+        let head = header(layout, count).ok()? as usize;
+        self.sizes.try_reserve(1).ok()?;
+        let placed = self.place(len, INSTANCE_TAG, |w| {
+            w.fill(Block::default());
+            w[0].0[0] = head;
+            for (i, &value) in (1..).zip(slots) {
+                w[i / 2].0[i % 2] = value;
+            }
+        });
+        if let Some(value) = placed {
+            self.sizes.insert(layout, count);
+            return Some(value);
+        }
         let mut words = Vec::new();
         words.try_reserve_exact(len).ok()?;
         words.resize(len, Block::default());
@@ -996,7 +1213,7 @@ impl Objects {
     }
 
     pub(super) fn string_bytes(&self) -> usize {
-        self.fresh
+        self.eden.string_bytes() + self.fresh
             .owners
             .iter()
             .chain(self.survivors.values())
@@ -1005,7 +1222,7 @@ impl Objects {
                 Object::String(s) => Some(s.bytes()),
                 _ => None,
             })
-            .sum()
+            .sum::<usize>()
     }
 
     fn object_tag(value: usize) -> bool {
@@ -1023,6 +1240,9 @@ impl Objects {
         }
         if let Some(words) = self.closures.get_mut(value) {
             return Some((Source::Closure(words), true));
+        }
+        if let Some(block) = self.eden.first_block(value) {
+            return Some((Source::Eden(block), true));
         }
         self.fresh
             .get_mut(&value)
@@ -1045,10 +1265,15 @@ impl Objects {
     }
 
     pub(super) fn is_young(&self, value: usize) -> bool {
-        self.closures.get(value).is_some() || self.young(value).is_some()
+        (Self::object_tag(value) && self.eden.contains(value))
+            || self.closures.get(value).is_some()
+            || self.young(value).is_some()
     }
 
     pub(super) fn view(&self, value: usize) -> Option<View<'_>> {
+        if Self::object_tag(value) && self.eden.contains(value) {
+            return unsafe { View::raw(value) };
+        }
         if let Some(words) = self.closures.get(value) {
             return Some(View::Slots(words));
         }
@@ -1155,6 +1380,10 @@ impl Objects {
     }
 
     pub(crate) fn symbol_link(&mut self, value: usize) -> Option<&mut usize> {
+        if self.eden.contains(value) {
+            let block = self.eden.first_block(value)?;
+            return (block[0] as u32 == SYMBOL_LAYOUT).then(|| &mut block[1]);
+        }
         let Object::Slots(words) = self
             .old
             .get_mut(&value)
@@ -1220,10 +1449,13 @@ impl Objects {
     ) -> Option<usize> {
         // A privately allocated object is young but in no index yet.
         let unregistered = self.unregistered(new);
+        let mut in_eden = self.eden.object(value);
         // Initialization and mutation both come in runs. Predict only
         // which map to probe first. The hit determines the barrier even
         // if a collection has moved the owner since the previous write.
-        let fresh = if self.prefer_old_writes {
+        let fresh = if let Some(obj) = in_eden.as_mut() {
+            Some(obj)
+        } else if self.prefer_old_writes {
             None
         } else {
             self.fresh.get_mut(&value)
@@ -1237,6 +1469,7 @@ impl Objects {
                 || unregistered
                 || (Self::object_tag(new)
                     && (self.closures.get(new).is_some()
+                        || self.eden.contains(new)
                         || self.fresh.index.contains_key(&new)
                         || self.survivors.contains_key(&new)));
             (obj, young)
@@ -1395,6 +1628,7 @@ impl Copies {
     }
 
     pub fn finish(self, space: &mut Objects) {
+        space.eden.reset();
         space.fresh.clear();
         space.closures.clear();
         space.allocated = 0;
@@ -2119,7 +2353,9 @@ mod tests {
             .unwrap()];
             let hash = heap.identity_hash(roots[0]).unwrap();
             let dead = heap.cons(10, 12).unwrap();
-            let Object::PackedVector(words) = heap.objects.fresh.get_mut(&roots[0]).unwrap() else {
+            // Small objects start in eden, with no owner of their own.
+            let mut young = heap.objects.eden.object(roots[0]).unwrap();
+            let Object::PackedVector(words) = &mut young else {
                 panic!()
             };
             assert_eq!(words.len(), 3);
