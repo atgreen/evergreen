@@ -1017,14 +1017,18 @@
                (every (lambda (name) (< (ssa-name-variable name) arity))
                       (tagged-operands (cfg-initial cfg)))
                (every (lambda (form)
-                        (member (second form)
+                        ;; Hashing a key cannot poll or call Lisp, including
+                        ;; the identity-table fallback for heap objects.
+                        (or (and (eq (second form) :key-call) (eql (fourth form) 0)
+                                 (= (length form) 5))
+                            (member (second form)
                                 '(:constant :copy :nil :symbol :branch-nil :svref
                                   :add :sub :logand :branch-real-ge
                                   ;; DEFUN can leave a packet epilogue after
                                   ;; explicit returns. RESTORE has no GC point.
                                   :exit-ge :exit-lt :branch-eq :label :jump :call
                                   :return :return-saved :poll :ash-right
-                                  :save-call :bind-values :forward-call)))
+                                  :save-call :bind-values :forward-call))))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)

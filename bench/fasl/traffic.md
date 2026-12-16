@@ -241,3 +241,23 @@ the sum of n(n+1)/2 over bucket sizes goes from 6,128 to 6,133 hit
 visits. Summing bucket sizes for the missing keys gives 4,169 to 4,081
 visits. Both have a maximum chain length of six. This comparison says
 nothing about speedups for strings or heap objects.
+
+### Live roots across key hashing (eg2-ch6hg)
+
+Repeat the adaptive comparison with 4a19935f as BEFORE. Separate JIT
+dumps showed %HASH shrinking from 517 to 481 bytes. Six paired zero
+stores and one scalar zero store disappeared. The [first 13 pairs](hash-key-maps.csv)
+gave hit and miss ratios of 0.936 and 0.976, with slower control times
+than the preceding experiment. For the [second 13 pairs](hash-key-repeat.csv)
+add `--require-t2 EGCL-HASH::%HASH --require-t2 EGCL-HASH::%GETHASH`
+to check both promotions in every process before timing.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 19.50 | 18.92 | 0.972 | 0.957–0.991 |
+| Misses | 19.75 | 19.92 | 1.009 | 0.985–1.019 |
+
+The repeat favors hits, with no clear difference for misses. Placement
+can affect differences of this size. [Five optimized SBCL pairs](hash-key-sbcl.csv)
+in the first run gave 5.53 and 6.11 ms for SBCL versus 18.63 and 19.66 ms
+for EGCL.
