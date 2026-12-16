@@ -231,8 +231,9 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize
     if body.specialized
         || meta.definition as usize != definition
         || body.counter?.as_ptr().addr() != counter
+        // Future callers run the entire T2 prologue, including optional
+        // defaults. Only OSR has to enter an existing activation.
         || meta.rest_start.is_some()
-        || meta.arity.start() != meta.arity.end()
         || epoch == u64::MAX
         || !body.version.available()
         || ctx.bindings.get(id)?.load(Ordering::Acquire)
