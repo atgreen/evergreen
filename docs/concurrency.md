@@ -77,9 +77,15 @@ native stacks and discard the session.
 
 ### Mutex and condition state
 
-Lisp structures hold the name and recursion policy. A runtime entry
-keeps a table of held locks and a FIFO queue of condition waiters,
-guarded by the team mutex.
+Lisp mutexes are lightweight locks, as HotSpot's. Each holds a lock
+word: a cons whose car is the owner's token (NIL when free) and whose
+cdr counts parked waiters. An uncontended grab is one compare-and-swap
+of NIL to the token, and re-entry bumps a depth only the owner touches.
+Release swaps the token back and signals only if waiters are counted.
+The token is the execution's ID with a per-run tag in its high bits,
+so a lock held when an image was saved counts as abandoned after
+restore and the next grab takes it over. The runtime keeps a FIFO
+queue of condition waiters, guarded by the team mutex.
 The collector updates these Lisp identities when it moves an object.
 No native address, owner or waiter is stored in the Lisp structure.
 The table uses a linear scan of held locks, so the number of unlocked
@@ -233,9 +239,15 @@ JOIN-THREAD, GRAB-MUTEX, CONDITION-WAIT and fiber joins park instead
 of spinning. A waiter reads the team's event count before testing its
 condition and parks only if the count has not changed. Releases,
 notifications and exits bump it and wake parked threads, which retest.
-A per-thread Parker with targeted wakeups (HotSpot's Parker) is
-prototyped but not merged: while Lisp mutexes live in one runtime
-table, parking per lock lost to retrying.
+A contended mutex grabber counts itself in as a waiter before each
+attempt, so a release either sees the count and signals or leaves the
+lock free for the next attempt.
+
+Two HotSpot refinements were measured and not adopted. Keying each
+park to one lock word, as the Parker does, and spinning before parking
+both left eight threads contending one mutex within noise of the event
+count (130-200 ms against 157 ms for 160,000 increments). A park costs
+a stack walk and root publication, which dominates either way.
 
 ### Allocation
 
@@ -305,10 +317,14 @@ The current guarantees, on x86-64:
   happens-before a successful join.
 - Compare-and-swap is sequentially consistent.
 
-The seqlock reads and the publication of new conses and cache lines
-rely on x86-64 ordering. Weakly ordered targets need barriers and
-instruction-cache synchronization before they can run threads in
-parallel.
+On arm64 and ppc64le, inline cons allocation issues a store barrier
+(DMB ISHST or LWSYNC) after initializing the cons, and runtime
+allocation helpers issue a release fence, so an object's fields are
+visible before any store that publishes it. Synchronized tables read
+optimistically only on x86-64; elsewhere readers take the lock. These
+barriers have been checked only under QEMU, which does not reorder
+like hardware. Code installed while threads run still needs
+instruction-cache synchronization on other cores.
 
 ## One stack for both languages
 
