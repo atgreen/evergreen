@@ -47,3 +47,38 @@ when they were installed.
 T1 EGCL-HASH::%FIND-ENTRY accounted for about 42% stack moves within
 its own samples in both cold Babel and the resident compiler. Inspect
 its promotion decisions and generated calls before tuning the allocator.
+
+## Reading a hash table without computing deletion state (eg2-vmxp)
+
+The fixed-arity %GETHASH-UNLOCKED can promote automatically. Strong
+reads return the value and presence while the search still has the
+page and offset. Only updates, removal and weak reads need %FIND-ENTRY.
+The shared bucket walk expands during bootstrap.
+
+Build both revisions with the profiled bundle command above. BEFORE
+is 7a2d104d3. Use two performance cores and a private image per build.
+
+```sh
+taskset -c 1,2 python3 bench/fasl/hash_lookup.py --adaptive --pairs 9 BEFORE AFTER
+taskset -c 1,2 python3 bench/fasl/hash_lookup.py --adaptive --pairs 3 sbcl AFTER
+```
+
+Each process fills an EQL table with 4096 fixnum keys, then warms up
+with 30 batches of 1,048,576 hits. Check the EGCL perf map for T2
+installation of the caller and a probe before timing. Each row reports
+the median of five checked batches per case, alternating which case
+runs first across pairs. The function requests speed 3 and safety 1
+with no type declarations. The time includes the Lisp loop and REPL
+request. Warmup and process startup are excluded.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% bootstrap interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 39.84 | 36.18 | 0.909 | 0.894–0.924 |
+| Misses | 38.69 | 38.08 | 0.977 | 0.958–1.006 |
+
+The [nine pairs](hash-adaptive.csv) include a slow outlier. Resample
+paired ratios 10,000 times with replacement (Python Random seed 178),
+taking percentiles of the medians. The miss result is inconclusive.
+In a [separate comparison](hash-adaptive-sbcl.csv) SBCL 2.6.10-1.fc44
+took 5.70 ms for hits and 6.28 ms for misses against 36.43 and 38.01 ms
+for EGCL. These results cover dense fixnums on Linux x86-64 only.
