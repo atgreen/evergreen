@@ -1766,7 +1766,7 @@ returns, moving collection, prior special writes and redefinition.
 
 ### Sparse suspended callers on Linux x86-64
 
-For small fixed frames with ordinary named calls, the assigned backend
+For fixed frames with ordinary named calls, the assigned backend
 can omit clearing local homes on entry. It uses the same barrier point
 as assignment verification. A tagged SSA segment spanning the call
 clobber must survive in its canonical home. Set that bit in the
@@ -1795,10 +1795,11 @@ entry and clear holes on recovery. If there are no emitted calls the
 object still uses the ordinary zero-call header. A cold numeric or
 SVREF failure that calls a handler emits a zero mask. The callee owns
 the arguments and the caller has no continuation that reads locals.
-This also permits large fixed frames with more than 32 tagged words
-when there are no ordinary calls. A single ordinary call in such a
-frame retains dense initialization and scanning. Standalone polls
-remain ineligible. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
+For large fixed frames, check the highest live home at each call.
+Any root in slot 32 or higher forces dense initialization and scanning
+for the entire function. The packet return epilogue left after a DEFUN
+with explicit returns does not need a map. RESTORE reads the saved
+packet without a safepoint. Standalone polls remain ineligible. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
 
 ### Incoming arguments on Linux x86-64
 

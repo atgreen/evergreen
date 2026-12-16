@@ -20,7 +20,7 @@ from local import process_clock
 
 def prepare(stack, binary, expected, iterations, alternate, designator,
             vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
-            warm_batches=0):
+            warm_batches=0, first_present=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -47,7 +47,9 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
     names = ["bench-method", "bench-add"]
     if designator == "two-symbols":
         names.append("bench-other")
-    if not (designator or vector):
+    if first_present:
+        names.append("bench-first")
+    elif not (designator or vector):
         names.append("bench-delta")
     query = "(list " + " ".join(f"(egcl-ext:function-tier '{name})" for name in names) + ")"
 
@@ -99,6 +101,15 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
                  "(dotimes (i n x) (incf x (bench-add receiver (if (evenp i) op other))))))")
             call("(defparameter *op* (make-instance 'bench-left :delta 3))")
             call("(defparameter *other* (make-instance 'bench-right :delta 3))")
+    elif first_present:
+        # Keep V live across one opaque call, then read the remaining
+        # slots directly. The final non-NIL value exercises every read.
+        reads = " ".join(f"(svref v {i})" for i in range(1, 16))
+        call("(defun bench-first (v) (svref v 0))")
+        call(f"(defun bench-add (v) (declare (notinline bench-first)) (or (bench-first v) {reads}))")
+        call("(defun bench-method (n v) (declare (notinline bench-add)) "
+             "(let ((x 0)) (dotimes (i n x) (incf x (bench-add v)))))")
+        call("(defparameter *op* (vector " + "nil " * 15 + "3))")
     elif vector:
         reads = [f"(svref v {i})" for i in (3, 0, 1, 2)]
         declarations = ""
@@ -188,6 +199,7 @@ def main():
     mode.add_argument("--funcall", choices=["function", "symbol", "two-symbols"],
                       help="two-symbols makes two alternating calls per iteration")
     parser.add_argument("--declared", action="store_true", help="declare vector and integer ranges")
+    mode.add_argument("--first-present", action="store_true", help="search 16 slots across a call")
     mode.add_argument("--vector", action="store_true", help="four constant-index reads per named call")
     parser.add_argument("--fixed-reader", action="store_true", help="read the fixed first receiver")
     mode.add_argument("--second-classes", type=int, choices=(1, 2, 4, 8, 16, 32),
@@ -207,7 +219,7 @@ def main():
         parser.error("--declared requires --vector")
     if args.t1 and "sbcl" in (args.baseline, args.candidate):
         parser.error("--t1 requires two EGCL workloads")
-    if (args.funcall or args.vector) and args.baseline_t1_generics:
+    if (args.funcall or args.vector or args.first_present) and args.baseline_t1_generics:
         parser.error("--baseline-t1-generics requires CLOS")
     rng = random.Random(771)
     ratios = []
@@ -226,7 +238,8 @@ def main():
                 n = args.baseline_iterations
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
                                     args.vector, args.declared, args.siblings, args.class_pairs,
-                                    args.second_classes, args.fixed_reader, args.warm_batches)
+                                    args.second_classes, args.fixed_reader, args.warm_batches,
+                                    args.first_present)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

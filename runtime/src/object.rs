@@ -999,16 +999,22 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             live: &live,
         });
     }
+    let terminal = |pc: u32| {
+        result_start(pc as usize).is_some_and(|start| {
+            text.get(start..start + 7) == Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
+        })
+    };
     let mut return_masks = Vec::new();
     let mut selected = Vec::new();
     if sparse {
         if !polls.is_empty() {
             return Err(LoadError::Format);
         }
-        for _ in &returns {
+        for &pc in &returns {
             let mask = r.word()?;
-            // Large frames can encode only an empty suspended root set.
-            if (homes > 32 && mask != 0) || (homes < 32 && mask >> homes != 0) {
+            // A terminal failure has no continuation needing caller roots.
+            // Other sites can select any of the first 32 existing homes.
+            if (terminal(pc) && mask != 0) || (homes < 32 && mask >> homes != 0) {
                 return Err(LoadError::Format);
             }
             return_masks.push(mask);
@@ -1032,11 +1038,6 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     // A direct forwarding call has only a stack map. A register
     // return can have the same epilogue and an explicit live-results
     // resume at its first byte. Match that PC before skipping the call.
-    let terminal = |pc: u32| {
-        result_start(pc as usize).is_some_and(|start| {
-            text.get(start..start + 7) == Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
-        })
-    };
     let mut pending = returns.iter().copied();
     let mut osr_sources: Vec<crate::osr::Entry> = Vec::new();
     let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();

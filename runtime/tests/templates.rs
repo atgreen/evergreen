@@ -2207,6 +2207,13 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
     let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
     w.bind(0, poll).unwrap();
+    let low = w.install(verify(&files["ROOT-LARGE-LOW"]).unwrap()).unwrap();
+    assert_eq!(w.metadata(low).unwrap().return_masks, [1 << 31]);
+    let pair = w.conses.cons(92, w.conses.nil()).unwrap();
+    let values = unsafe { w.invoke_values(low, &[42, pair], Some(&mut [])) }.unwrap();
+    assert_eq!(values[1], 42);
+    assert_eq!(w.conses.fields(values[0]), Some((92, w.conses.nil())));
+
     let caller = w.install(verify(obj).unwrap()).unwrap();
     assert_eq!(w.metadata(caller).unwrap().return_masks, [2, 4]);
     let dense = w.install(verify(&files["ROOT-DENSE"]).unwrap()).unwrap();
