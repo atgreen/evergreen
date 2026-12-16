@@ -67,25 +67,32 @@
         (args (if other (list receiver other) (list receiver))))
     ;; A same-session COMPILE-FILE plan can already hold functions.
     ;; Keep that live literal outside AND's portable expansion check.
-    (let* ((key (gensym)) (offset (gensym)) (live (gensym)) (value (gensym))
+    ;; Each cache line is an immutable #(class function offset methods),
+    ;; read with one load. Validate its class and method list, then use
+    ;; only that line's function and offset.
+    (let* ((line (gensym)) (other-line (gensym)) (methods (gensym))
+           (offset (gensym)) (live (gensym)) (value (gensym))
            (binding `(,class (when (,*instance-field* nil ,receiver)
                                (,*instance-field* 0 ,receiver))))
-           (probe `(cond ((eq ,class (svref ,p 3)) (incf (svref ,p 7)) 0)
-                         ((and ,class (eq ,class (svref ,p 4))
-                               (setf ,fn (svref ,p 12)))
-                          (incf (svref ,p 8)) 1))))
+           (probe `(let ((,line (svref ,p 11)))
+                     (if (and ,line (eq ,class (svref ,line 0)) (eq ,methods (svref ,line 3)))
+                         (progn (incf (svref ,p 7)) ,line)
+                         (let ((,other-line (svref ,p 12)))
+                           (when (and ,other-line ,class (eq ,class (svref ,other-line 0))
+                                      (eq ,methods (svref ,other-line 3)))
+                             (incf (svref ,p 8))
+                             ,other-line))))))
       ;; Only the unary miss path can reuse the class. Keep its lifetime
       ;; inside the guard for binary calls.
-      `(let* ((,p ',profile) (,live ',state) (,fn (svref ,p 11))
+      `(let* ((,p ',profile) (,live ',state) (,methods (car ,live))
               ,@(unless other (list binding))
-              (,key (and ,fn (eq (car ,live) (svref ,p 0))
-                         ,(if other `(let (,binding) ,probe) probe))))
-         (if ,key
-             (progn
+              (,line ,(if other `(let (,binding) ,probe) probe)))
+         (if ,line
+             (let ((,fn (svref ,line 1)))
                (incf (svref ,p 1))
                ,(if other
                     `(funcall ,fn nil ,@args)
-                    `(let ((,offset (if (eql ,key 0) (svref ,p 13) (svref ,p 14))))
+                    `(let ((,offset (svref ,line 2)))
                        (if ,offset
                            (let ((,value (svref (,*instance-field* 1 ,receiver) ,offset)))
                              (if (eq ,value ',(condition-symbol s "%UNBOUND"))

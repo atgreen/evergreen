@@ -566,9 +566,12 @@
 ;; Keep four receiver classes per method set. Store class identities in
 ;; traced slots. A replacement method list starts a fresh profile.
 ;; 0 holds the method list, 1 and 2 the total and distinct counts,
-;; 3..6 class keys, 7..10 hit counts, 11..12 validated primary functions
-;; 13..14 optional slot offsets for those two functions, and 15 a
-;; bounded history of additional instance reader offsets.
+;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
+;; 15 a bounded history of additional instance reader offsets. 13..14
+;; are unused. A cache line is an immutable #(class function offset
+;; methods) published with one store, so a caller running in parallel
+;; with a writer never pairs one class with another's function or slot.
+;; Keys and counts are statistics; concurrent updates may be lost.
 (defun %receiver-profile (name)
   (let ((table (%read-cell '*receiver-profiles* nil)))
     (when table (gethash name table))))
@@ -613,8 +616,9 @@
 (defun %generic-receiver-profile (name)
   (let ((p (%receiver-profile name)) (rows nil))
     (when p
-      (dotimes (i (aref p 2))
-        (push (list (class-name (aref p (+ 3 i))) (aref p (+ 7 i))) rows)))
+      (dotimes (i (min 4 (aref p 2)))
+        (let ((class (aref p (+ 3 i))))
+          (when class (push (list (class-name class) (aref p (+ 7 i))) rows)))))
     (nreverse rows)))
 
 (defun %receiver-only-methods (methods)
@@ -707,11 +711,13 @@
   ;; Both the single-method shortcut and general selection have proved
   ;; that just one primary applies to these exact arguments.
   (cond ((%receiver-only-methods methods)
-         (%cache-primary profile sorted a index))
+         (%cache-primary profile sorted a index methods))
         ((and (%instance-p a) (%instance-p b) (%class-pair-methods methods))
          (setf (svref profile (+ 11 index))
-               (%second-dispatch name methods descriptor (%instance-class b)
-                                 (second (car sorted)))))))
+               (vector (%instance-class a)
+                       (%second-dispatch name methods descriptor (%instance-class b)
+                                         (second (car sorted)))
+                       nil methods)))))
 
 (defun %dispatch (name state args profile)
   (let* ((methods (car state)) (descriptor (cdr state))
@@ -746,20 +752,20 @@
 (defun %receiver-class (object)
   (when (%instance-p object) (%instance-class object)))
 
-(defun %cache-primary (profile methods receiver index)
+(defun %cache-primary (profile methods receiver index &optional (identity methods))
   ;; Called only after a successful singleton match. A profile key alone
   ;; is insufficient because failed calls also contribute to the counts.
+  ;; IDENTITY is the generic's method list, which callers compare.
   (let ((specs (third (car methods))) (class (%receiver-class receiver)))
-    (when (and class (symbolp (car specs))
+    (when (and class (< index 2) (symbolp (car specs))
                (or (null (cdr specs)) (eq t (second specs))))
       ;; Only generated readers carry a slot name. Shared slots live
       ;; outside the instance vector and keep their ordinary method.
       (let ((reader (sixth (car methods))))
-        (when (and reader (< index 2))
-          (setf (aref profile (+ 13 index)) (%slot-offset (%instance-fields receiver) reader))))
-      (case index
-        (0 (setf (aref profile 11) (second (car methods))))
-        (1 (setf (aref profile 12) (second (car methods))))))))
+        (setf (aref profile (+ 11 index))
+              (vector class (second (car methods))
+                      (and reader (%slot-offset (%instance-fields receiver) reader))
+                      identity))))))
 
 (defun %remember-reader (profile row receiver)
   ;; The two direct keys already have dedicated offsets. Only a

@@ -61,3 +61,26 @@
                           (egcl-thread:release-mutex held)
                           (setq *gate* nil))))
 (check "wait-timeout" (egcl-thread:with-mutex (*lock*) (egcl-thread:condition-wait *cv* *lock* :timeout 0.05)))
+
+;; Shared generic dispatch caches: several classes with different slot
+;; layouts, called from every thread at once. A torn cache line would
+;; read another class's slot.
+(defclass tt-a () ((x :initarg :x :reader tt-x)))
+(defclass tt-b () ((pad1 :initform :pad) (x :initarg :x :reader tt-x)))
+(defclass tt-c () ((pad1 :initform :pad) (pad2 :initform :pad) (x :initarg :x :reader tt-x)))
+(defclass tt-d () ((pad1 :initform :pad) (pad2 :initform :pad) (pad3 :initform :pad) (x :initarg :x :reader tt-x)))
+(defgeneric tt-pair (a b))
+(defmethod tt-pair ((a tt-a) (b tt-b)) (+ (tt-x a) (tt-x b)))
+(defmethod tt-pair ((a tt-b) (b tt-a)) (- (tt-x a) (tt-x b)))
+(check "dispatch" (let* ((objects (list (make-instance 'tt-a :x 1) (make-instance 'tt-b :x 2)
+                                        (make-instance 'tt-c :x 3) (make-instance 'tt-d :x 4)))
+                         (ts (loop for k below 4 collect
+                               (let ((k k))
+                                 (egcl-thread:make-thread
+                                  (lambda ()
+                                    (let ((sum 0))
+                                      (dotimes (i 50000 sum)
+                                        (incf sum (tt-x (nth (mod (+ i k) 4) objects)))
+                                        (incf sum (tt-pair (first objects) (second objects)))
+                                        (incf sum (tt-pair (second objects) (first objects)))))))))))
+                    (mapcar #'egcl-thread:join-thread ts)))

@@ -445,7 +445,7 @@ with tempfile.TemporaryDirectory() as directory:
 (defparameter *p* (make-instance 'parent-reader :field 3))
 (defparameter *c* (make-instance 'child-reader :field 4))
 (dotimes (i 40) (my-field *p*) (my-field *c*) (my-common *p*))
-(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-field)) 3) when (and (simple-vector-p v) (= (length v) 16)) return (list (svref v 13) (svref v 14)))
+(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-field)) 3) when (and (simple-vector-p v) (= (length v) 16)) return (list (svref (svref v 11) 2) (svref (svref v 12) 2)))
 (list (my-field *p*) (my-field *c*) (my-common *c*))
 (setf (my-field *p*) 11)
 (my-field *p*)
