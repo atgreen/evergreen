@@ -1261,6 +1261,30 @@
   (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
   (funcall branch #x85 transfer))
 
+(defun emit-arithmetic (c id op operands load-home store-home branch transfer cold-arithmetic)
+  (destructuring-bind (dst lhs rhs &optional slot) operands
+    (let ((slow (fresh-label)) (done (fresh-label))
+          (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
+      (funcall load-home 0 lhs)
+      (funcall load-home 2 rhs)
+      (when (or (member *profile-t1* '(t :arithmetic))
+                (and (consp *profile-t1*) (member id *profile-t1*)))
+        (emit-profile c +profile-tags+ id))
+      (octets c #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+      (funcall branch #x85 slow)
+      ;; Remove one tag factor. IMUL overflow then tests
+      ;; representability of the tagged product itself.
+      (if (eq op :rational-product)
+          (octets c #x48 #xd1 #xf8 #x48 #x0f #xaf #xc2)
+          (octets c #x48 (if (eq op :add) #x01 #x29) #xd0))
+      ;; Overflow keeps RDX and reloads LHS, so the helper
+      ;; can return the bignum result and execution resumes.
+      (funcall branch #x80 slow)
+      (push (list slow done lhs op (or miss transfer)) cold-arithmetic)
+      (mark-label c done)
+      (funcall store-home dst 0)
+      cold-arithmetic)))
+
 (defun emit-cold-arithmetic (c cold-arithmetic load-home)
   ;; Keep the fixnum path straight through to the result store.
   ;; Both exits preserve RDX. Reload LHS after possible overflow.
@@ -2222,27 +2246,9 @@
                                           (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
                (store-home dst 0)))
             ((:add :sub :rational-product)
-             (destructuring-bind (dst lhs rhs &optional slot) operands
-               (let ((slow (fresh-label)) (done (fresh-label))
-                     (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
-                 (load-home 0 lhs)
-                 (load-home 2 rhs)
-                 (when (or (member *profile-t1* '(t :arithmetic))
-                           (and (consp *profile-t1*) (member id *profile-t1*)))
-                   (emit-profile c +profile-tags+ id))
-                 (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
-                 (branch #x85 slow)
-                 ;; Remove one tag factor. IMUL overflow then tests
-                 ;; representability of the tagged product itself.
-                 (if (eq op :rational-product)
-                     (emit #x48 #xd1 #xf8 #x48 #x0f #xaf #xc2)
-                     (emit #x48 (if (eq op :add) #x01 #x29) #xd0))
-                 ;; Overflow keeps RDX and reloads LHS, so the helper
-                 ;; can return the bignum result and execution resumes.
-                 (branch #x80 slow)
-                 (push (list slow done lhs op (or miss transfer)) cold-arithmetic)
-                 (mark-label c done)
-                 (store-home dst 0))))
+             (setf cold-arithmetic
+                   (emit-arithmetic c id op operands #'load-home #'store-home #'branch
+                                    transfer cold-arithmetic)))
             ((:short-group :full-group)
              ;; The dominating signed test proved both tags and I < N.
              ;; Tagged N-I can span the entire unsigned word.
