@@ -282,7 +282,7 @@
               (cond
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
-                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
+                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))

@@ -2971,3 +2971,36 @@ All seven pairs improved, from 8.03 to 4.62 ns (paired ratio 0.578,
 95% bootstrap interval [0.538, 0.599]). SBCL 2.6.10 at speed 3,
 safety 1, debug 0 took 3.37 ns. Its 45-byte RELAY jumps to
 TAIL-CALL-CALLABLE-VARIABLE. EGCL still calls and returns.
+
+### Tracking lifted code (eg2-j8l3)
+
+With two or more predicates the designators harness now waits for
+both EXERCISE and its CONJOIN closure to reach T2. The closure_tier
+column records the final tier. Use --allow-untracked only for older
+builds, and check which rows report NIL. A one-predicate CONJOIN
+returns its input, so there is no closure to check.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/designators.py "$registry" "$before" "$after" \
+  --allow-untracked --widths 3 --iterations 7000000 --pairs 7
+taskset -c 5 python3 bench/arithmetic/designators.py "$registry" sbcl --widths 3 --pairs 7
+```
+
+All 21 rows on b1c872fb0 reported an untracked closure. All 21 new
+rows reported tier 2. The driver reached T2 in both builds. SBCL
+2.6.10 used speed 3, safety 1, debug 0 and 50M iterations separately.
+
+| Designator | Before ns | After ns | SBCL ns | Paired after/before, median [95% bootstrap CI] |
+|---|---:|---:|---:|---:|
+| Function objects | 15.93 | 12.86 | 6.30 | 0.810 [0.776, 0.820] |
+| User symbols | 136.18 | 137.28 | 7.87 | 0.998 [0.968, 1.063] |
+| Built-in symbols | 124.49 | 120.37 | 7.69 | 0.976 [0.952, 0.977] |
+
+Function objects improved in every pair. User symbol timing was
+inconclusive. The extra promotion and stricter warm-up condition cost
+time. Median warm-up process CPU across all rows rose from 333 to
+384 ms. This includes the driver's warm-up calls and worker activity.
+
+A separate 40M function-object profile attributed 419 samples to
+`T2:ALEXANDRIA::CONJOIN/LOCAL-0`. Its 6010-byte body reserves 576
+bytes and uses 33 MOVUPS stores to clear frame slots at entry.

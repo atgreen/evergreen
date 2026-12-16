@@ -255,6 +255,13 @@ pub(super) unsafe extern "C" fn access(
         let Some(ctx) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
             return exec.nil;
         };
+        // Only diagnostic reads follow the environment wrapper. A string
+        // query names the exact descriptor supplied during installation.
+        let function = if matches!(query, 0 | 2 | 4 | 6) {
+            heap.objects.closure_body(function).unwrap_or(function)
+        } else {
+            function
+        };
         let matches = |body: &super::Body| {
             std::ptr::from_ref(&*body.callable).addr() | crate::abi::CALLABLE_TAG as usize
                 == function

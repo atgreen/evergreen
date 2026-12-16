@@ -151,7 +151,8 @@
           (session-string-pool unit) (make-array 8 :adjustable t :fill-pointer 0)
           (session-literal-roots unit) (make-array 8 :adjustable t :fill-pointer 0)
           (session-literal-indices unit) (make-hash-table :test #'eq))
-    (let* ((definition (list* 'defun (gensym "HELPER") (cdr form)))
+    (let* ((local-index 0)
+           (definition (list* 'defun (gensym "HELPER") (cdr form)))
            (imports (when collect-body (make-hash-table :test #'equal)))
            (links (make-array 4 :adjustable t :fill-pointer 0)))
       (labels ((link (fn)
@@ -194,8 +195,11 @@
                        (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
-                         (when name
-                           (retain-loaded-core fn name (vector pools (packed-core-fields core))))
+                         (cond (name (retain-loaded-core fn name (vector pools (packed-core-fields core))))
+                               (published-name
+                                (retain-local-core fn published-name local-index
+                                                   (vector pools (packed-core-fields core)))
+                                (incf local-index)))
                          fn))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
