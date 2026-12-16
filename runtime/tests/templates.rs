@@ -2586,12 +2586,18 @@ fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_reader_exit(files: &HashMap<String, Vec<u8>>) {
-    let bytes = &files["READER-EXIT-T2"];
+    for prefix in ["READER-EXIT", "READER-RANGE"] {
+        check_reader_recovery(files, prefix);
+    }
+}
+
+fn check_reader_recovery(files: &HashMap<String, Vec<u8>>, prefix: &str) {
+    let bytes = &files[&format!("{prefix}-T2")];
     let mut w = Window::reserve(1).unwrap();
     let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
     w.bind(0, poll).unwrap();
     let base = w
-        .install(verify(&files["READER-EXIT-T1"]).unwrap())
+        .install(verify(&files[&format!("{prefix}-T1")]).unwrap())
         .unwrap();
     let hot = w
         .install_specialized(verify(bytes).unwrap(), base, &[])
@@ -2600,12 +2606,22 @@ fn check_reader_exit(files: &HashMap<String, Vec<u8>>) {
     let pair = w.conses.cons(42, nil).unwrap();
     let got = unsafe { w.invoke_values(hot, &[42, pair], Some(&mut [])) }.unwrap();
     assert_eq!(w.last_deopts, 1);
-    assert_eq!([got[0], got[2], got[3]], [42; 3]);
     assert_eq!(w.conses.fields(got[1]), Some((42, nil)));
+    if prefix == "READER-RANGE" {
+        assert_eq!([got[0], got[2], got[3]], [4, 0, 42]);
+        let pair = w.conses.cons(64, nil).unwrap();
+        let got = unsafe { w.invoke_values(hot, &[42, nil, pair], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!([got[0], got[1], got[3]], [6, nil, 42]);
+        assert_eq!(w.conses.fields(got[2]), Some((64, nil)));
+    } else {
+        assert_eq!([got[0], got[2], got[3]], [42; 3]);
+    }
 
     // A different comparison base, different miss targets or a different
     // recovery operation must not authorize an outlined entry exit.
     let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let text = bytes.len() - word(44) as usize;
     let records = (60..60 + 12 * word(48) as usize).step_by(12);
     let first = records
         .clone()
@@ -2615,16 +2631,22 @@ fn check_reader_exit(files: &HashMap<String, Vec<u8>>) {
                 && word(i + 16) == 0
                 && word(i + 8) == word(i + 20)
                 && word(i + 12) == word(i) + 13
+                // The two arity checks also have this spacing.
+                && bytes[text + word(i) as usize + 4..].starts_with(&[0x81, 0x7f, 0xfb])
         })
         .unwrap();
     let exit = records
         .into_iter()
         .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE)
         .unwrap();
-    let cmp = bytes
-        .windows(3)
-        .position(|b| b == [0x81, 0x7f, 0xfb])
-        .unwrap();
+    let cmp = text + word(first) as usize + 4;
+    if prefix == "READER-RANGE" {
+        let restore = text + word(exit) as usize - 29;
+        assert_eq!(&bytes[restore..restore + 4], &[0x48, 0x8b, 0x04, 0x24]);
+        let mut bad = bytes.clone();
+        bad[restore + 2] = 0x34;
+        assert!(matches!(verify(&bad), Err(LoadError::Resume)));
+    }
     for index in [cmp + 1, first + 8, exit + 8] {
         let mut bad = bytes.clone();
         bad[index] ^= 3;

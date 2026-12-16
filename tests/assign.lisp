@@ -16,9 +16,10 @@
 
 ;; Reader proofs follow the entry SSA name through copies. Distinct
 ;; arguments, a reassigned input or conflicting layouts cannot share one.
-(flet ((proofs (ops &optional excluded imports)
-         (let ((core (test-core 2 6 ops)))
-           (setf (core-function-notinline core) excluded)
+(flet ((proofs (ops &optional excluded imports minimum)
+         (let ((core (test-core (if minimum 3 2) 6 ops)))
+           (setf (core-function-notinline core) excluded
+                 (core-function-minimum core) minimum)
            (nth-value 1
              (x64-linked-reader-plan
               (build-assigned-machine core 1 1)
@@ -29,6 +30,8 @@
   (let ((same '((1 :copy 2 0) (2 :call 3 6 0) (3 :poll)
                 (4 :call 4 6 2) (5 :return 3 4))))
     (assert (equal '((0 . 7)) (proofs same)))
+    (assert (equal '((0 . 7)) (proofs same nil nil 1)))
+    (assert (null (proofs same nil nil 0)))
     (assert (equal '((0 . 3)) (proofs same nil #(0 0 0 0 0 0 3))))
     (assert (null (proofs same nil #(0 0 0 0 0 0 0))))
     (assert (null (proofs same nil #(7))))
@@ -736,6 +739,18 @@
   (with-open-file (out (merge-pathnames "READER-EXIT-T2" (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :reader-layouts '((0 . 7))) out)))
+
+;; Keep both the supplied count and an optional argument across the
+;; entry exit, T1 frame resize and a collection in the first caller.
+(let* ((ops '((1 :call 4 0 0) (2 :call 5 0 0) (3 :return 3 1 2 5)))
+       (core (make-core-function :arity 4 :minimum 2 :homes 16 :operations ops))
+       (machine (build-assigned-machine core 928 1 :bank nil)))
+  (flet ((save (name bytes)
+           (with-open-file (out (merge-pathnames name (pathname (second sb-ext:*posix-argv*)))
+                                :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+             (write-sequence bytes out))))
+    (save "READER-RANGE-T1" (egcl.abi::emit-baseline 928 1 4 16 ops 2))
+    (save "READER-RANGE-T2" (emit-assigned-x64 machine :reader-layouts '((0 . 7))))))
 
 (let ((ops '((1 :constant 1 2) (2 :branch-real-ge 0 1 large)
              (3 :constant 1 1) (4 :add 2 0 1) (5 :return 2)

@@ -14,7 +14,7 @@ import tempfile
 from alexandria import DRIVER, SBCL, request
 
 
-def measure(binary):
+def measure(binary, optional):
     sbcl = binary is None
     cmd = SBCL + ["--eval", DRIVER, "--quit"] if sbcl else [binary.resolve()]
     with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile() as log:
@@ -23,9 +23,14 @@ def measure(binary):
             try:
                 request(p, "(defstruct reader-record pad item)", "READER-RECORD")
                 request(p, "(defparameter *rec* (make-reader-record :pad 8 :item 9))", "*REC*")
-                request(p, """(defun dynamic-row (x)
+                params = "x &optional (bias 0)" if optional else "x"
+                fields = "(+ (reader-record-pad x) (reader-record-item x))"
+                result = f"(+ {fields} bias)" if optional else fields
+                request(p, f"""(defun dynamic-row ({params})
                   (declare (optimize (speed 3) (safety 1)))
-                  (+ (reader-record-pad x) (reader-record-item x)))""", "DYNAMIC-ROW")
+                  {result})""", "DYNAMIC-ROW")
+                if optional:
+                    request(p, "(dynamic-row *rec* 5)", "22")
                 request(p, """(defun sum-many (x n)
                   (declare (optimize (speed 3) (safety 1)))
                   (let ((sum 0)) (dotimes (i n sum) (incf sum (dynamic-row x)))))""", "SUM-MANY")
@@ -55,6 +60,7 @@ if __name__ == "__main__":
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--pairs", type=int, default=13)
+    parser.add_argument("--optional", action="store_true", help="add an omitted optional bias")
     args = parser.parse_args()
     rng = random.Random(7)
     writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -62,6 +68,6 @@ if __name__ == "__main__":
     binaries = {"c": args.before, "p": args.after, "s": None}
     for i in range(args.pairs):
         order = "".join(rng.sample(list(binaries), 3))
-        times = {key: measure(binaries[key]) for key in order}
+        times = {key: measure(binaries[key], args.optional) for key in order}
         writer.writerow([i, order, times["c"], times["p"], times["s"]])
         sys.stdout.flush()

@@ -1882,8 +1882,10 @@
                             for i below (core-function-arity core) do (funcall store i reg)))
                     (when return-roots
                       (egcl.abi::octets c #x31 #xc0)
-                      (egcl.abi::clear-local-homes c (core-function-arity core) homes store nil t))
-                    (emit-frame-exit c homes nil (caar ops) :before))
+                      ;; Arity includes the tagged count for optional entry.
+                      (egcl.abi::clear-local-homes c (core-function-arity core) homes store
+                                                   (core-function-minimum core) t))
+                    (emit-frame-exit c homes (core-function-minimum core) (caar ops) :before))
                   (dolist (stub retries)
                     (destructuring-bind (label opcode out other) (second stub)
                       (egcl.abi::mark-label c label)
@@ -2582,7 +2584,10 @@
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
   ;; copies and collections. Never infer identity from a reused slot.
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
-         (eligible (not (or (core-function-minimum core) (core-function-rest-p core)
+         ;; Omitted optional arguments have no incoming value to test.
+         ;; Rest collection can clobber the incoming argument registers.
+         (required (or (core-function-minimum core) (core-function-arity core)))
+         (eligible (not (or (core-function-rest-p core)
                             (cfg-origins cfg) (machine-function-entry-checks machine)
                             (eq (second (first (core-function-operations core))) :environment))))
          (sites (make-hash-table)) (seen nil) (shared nil) (conflicts nil))
@@ -2603,7 +2608,7 @@
               (when layout
                 (let* ((owner (copy-source (first (machine-op-inputs op))))
                        (home (and eligible (eq (ssa-name-origin owner) :entry)
-                                  (< (ssa-name-variable owner) (core-function-arity core))
+                                  (< (ssa-name-variable owner) required)
                                   (ssa-name-variable owner))))
                   ;; Zero selects a pinned helper, positive IDs select image bodies.
                   (setf (gethash id sites) (list slot desc home (and imports (if local 0 definition))))

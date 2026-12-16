@@ -1318,7 +1318,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 [.., 0x0f, 0x80] => Some(2),
                 [.., 0xa8, 1, 0x0f, 0x85] => Some(4),
                 [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some(6),
-                [.., 0x0f, 0x85] if index > 0 && !ranged => {
+                [.., 0x0f, 0x85] if index > 0 && rest_start.is_none() => {
                     reader_guard_width(text, &patches[index - 1], *pos, *target)
                 }
                 _ => None,

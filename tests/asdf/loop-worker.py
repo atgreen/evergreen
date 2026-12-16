@@ -1658,6 +1658,34 @@ def check_dynamic_readers(call, work):
         assert call(f"({name} *sample*)") == "27"
 
 
+def check_optional_readers(call, work):
+    call("(defparameter *default-count* 0)")
+    call("(defstruct optional-row x y)")
+    call("(defparameter *record* (make-optional-row :x 4 :y 8))")
+    for name, prefix, args in (("row-reg", "", ""), ("row-stack", "a b c d e f ", "1 2 3 4 5 6 ")):
+        call(f"(defun {name} ({prefix}r &optional (v (progn (egcl-ext:gc :full t) "
+             "(incf *default-count*)) supplied)) "
+             "(values (optional-row-x r) (optional-row-y r) v supplied))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 50000) ({name} {args}*record* nil))") == "NIL"
+            time.sleep(.01)
+        [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::" + name.upper())
+        ops = [op for _, op in decode(code, work)]
+        assert sum(op.startswith("cmpl") and "-0x5(" in op for op in ops) == 1, ops
+        assert call("*default-count*") == "0"
+        assert call(f"(multiple-value-list ({name} {args}*record* nil))") == "(4 8 NIL T)"
+        assert call(f"(multiple-value-list ({name} {args}*record*))") == "(4 8 1 NIL)"
+        # Entry deoptimization must run an omitted default exactly once
+        # and must leave an explicitly supplied NIL alone.
+        for suffix, count in (("", "2"), (" nil", "2")):
+            assert call(f"(handler-case ({name} {args}42{suffix}) "
+                        "(type-error (c) (eq 42 (type-error-datum c))))") == "T"
+            assert call("*default-count*") == count
+        call("(setf *default-count* 0)")
+
+
 def check_linked_optionals(call):
     # Both functions come from the saved image. Promote with all arguments
     # present, then change arity without rebuilding or replaying a default.
@@ -1712,6 +1740,7 @@ def check_linked_reader(work):
             check_reader_layouts(call, work)
             check_imported_readers(call, work)
             check_dynamic_readers(call, work)
+            check_optional_readers(call, work)
             check_linked_optionals(call)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
