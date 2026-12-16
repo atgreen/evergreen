@@ -24,13 +24,17 @@
      :types (copy-tree (aref fields 5)) :notinline (copy-list (aref fields 6))
      :trip-tests (copy-list (aref fields 7)) :recovery (copy-tree (aref fields 8)))))
 
-(defun linked-core (definition revision)
+(defun linked-core (definition revision &optional first-op)
   ;; Definition numbers are one-based and local to the original unit.
   ;; A replacement must supply its own Core even if the name is unchanged.
   (when (and *linked-core* (= revision 1) (= (aref *linked-core* 0) 1)
              (<= 1 definition (length (aref *linked-core* 1))))
-    (let ((record (aref (aref *linked-core* 1) (1- definition))))
-      (unpack-core-fields (car record) (cdr record)))))
+    ;; Reject unrelated callees before unpacking a whole function. The
+    ;; packed first operation begins with its length, ID and opcode.
+    (let* ((record (aref (aref *linked-core* 1) (1- definition)))
+           (words (aref (cdr record) 4)))
+      (when (or (not first-op) (and (> (length words) 2) (eq first-op (aref words 2))))
+        (unpack-core-fields (car record) (cdr record))))))
 
 (defun publish-loaded-function (s name body)
   ;; Keep calls through previously installed helpers late-bound too.

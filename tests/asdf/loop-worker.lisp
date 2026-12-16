@@ -26,3 +26,13 @@
     (declare (type (integer 0 50000000) sum))
     (dotimes (i n sum)
       (setq sum (1+ sum)))))
+
+(defstruct reader-record pad item)
+(defstruct other-record pad item)
+
+(defun read-item (x)
+  (list (reader-record-item x)))
+
+(defun read-item-indirect (x)
+  (declare (notinline reader-record-item))
+  (list (reader-record-item x)))

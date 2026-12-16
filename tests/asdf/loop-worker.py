@@ -1472,6 +1472,57 @@ def check_backoff(call):
     assert call("(egcl-ext:function-tier 'stable-input)") == "1"
 
 
+def warm_linked_reader(call, work):
+    reader = "loop-worker::reader-record-item"
+    assert call("(defparameter *row* (loop-worker::make-reader-record :item 42))") == "*ROW*"
+    for fn in ("read-item", "read-item-indirect"):
+        caller = "loop-worker::" + fn
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{caller})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 20000) ({caller} *row*))") == "NIL"
+            time.sleep(.01)
+        assert call(f"({caller} *row*)") == "(42)"
+        [code] = installed((work / "reader.dump").read_bytes(), caller.upper())
+        # Only the direct caller may compare the original callable and
+        # guard a layout load from the first argument register.
+        ops = [op for _, op in decode(code, work)]
+        assert any(op.startswith("cmpl") and "-0x5(%rdi)" in op for op in ops) == (fn == "read-item"), ops
+        assert any("0xb(%rdi),%rax" in op for op in ops) == (fn == "read-item"), ops
+    assert call(f"(setf ({reader} *row*) 71)") == "71"
+    assert call("(loop-worker::read-item *row*)") == "(71)"
+    assert call(f"(defparameter *old-reader* #'{reader})") == "*OLD-READER*"
+    assert call(f"(progn (setf (fdefinition '{reader}) "
+                "(lambda (x) (declare (ignore x)) (values 99 3))) :changed)") == ":CHANGED"
+    assert call("(loop-worker::read-item *row*)") == "(99)"
+    assert call("(egcl-ext:function-tier 'loop-worker::read-item)") == "2"
+    assert call(f"(progn (setf (fdefinition '{reader}) *old-reader*) :restored)") == ":RESTORED"
+    assert call("(loop-worker::read-item *row*)") == "(71)"
+
+
+def check_linked_reader(work):
+    # A same-sized foreign layout must miss even when it has a slot
+    # at exactly the expected offset. A fixnum must miss before any load.
+    for obj in ("42", "(loop-worker::make-other-record :item 17)"):
+        env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
+                   EGCL_PERF_JITDUMP="reader.dump")
+        (work / "reader.dump").unlink(missing_ok=True)
+        with subprocess.Popen([binary], cwd=work, env=env, stdin=-1, stdout=-1,
+                              stderr=-1, text=True) as proc:
+            def call(form):
+                print(form, file=proc.stdin, flush=True)
+                assert select.select([proc.stdout], [], [], 15)[0], form
+                return proc.stdout.readline().strip()
+
+            try:
+                warm_linked_reader(call, work)
+                out, err = proc.communicate(f"(loop-worker::read-item {obj})\n", timeout=15)
+                assert proc.returncode == 1 and "type error" in err.lower(), (out, err[-300:])
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 def check_sampling(work):
     source = ("(defun probe-vector (a) (let ((s 0)) "
               "(dotimes (i (length a) s) (incf s (svref a i)))))")
@@ -1498,6 +1549,7 @@ def check_sampling(work):
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     check_sampling(work)
+    check_linked_reader(work)
     # Compile the alternate entry independently after restoring the image.
     # The paired emitter supplies the byte-level reference and T1 maps.
     probe = subprocess.run([binary], cwd=work, env=dict(PATH="/nonexistent", HOME=directory),

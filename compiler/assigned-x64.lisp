@@ -1502,7 +1502,7 @@
   (egcl.abi::reference c 0 overflow))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff)
+                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -1894,7 +1894,7 @@
                      (cfg-origins cfg))
            (if (or return-roots stack-rest-site borrow-aggregate)
                t (x64-forwarding-mode core placed)))
-         helper-backoff)))))
+         helper-backoff reader-guard)))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair
@@ -1992,17 +1992,31 @@
                     layout))))
           (otherwise (return nil)))))))
 
-(defun instance-reader-fields (reader layout width)
+(defun instance-reader-descriptor (reader)
   (when (and reader (eql 1 (core-function-arity reader))
              (not (core-function-minimum reader)) (not (core-function-rest-p reader)))
     (let* ((ops (core-function-operations reader)) (op (first ops))
            (desc (fourth op)))
       (when (and (= 2 (length ops)) (eq :structure (second op))
                  (equal '(0) (cddddr op)) (eq :read (first desc))
-                 (<= 0 (second desc)) (< (second desc) width)
-                 (assoc layout (third desc))
+                 (<= 0 (second desc))
                  (equal (cdadr ops) (list :return (third op))))
-        (list (second desc))))))
+        desc))))
+
+(defun instance-reader-fields (reader layout width)
+  (let ((desc (instance-reader-descriptor reader)))
+    (when (and desc (< (second desc) width) (assoc layout (third desc)))
+      (list (second desc)))))
+
+(defun x64-guard-binding (c slot miss)
+  ;; Compare the current callable in R11 with the original pinned by
+  ;; the linker. Keep this sequence paired for the object verifier.
+  (egcl.abi::octets c #x4c #x8b #x1d)
+  (egcl.abi::reference c 5 slot)
+  (egcl.abi::octets c #x4c #x3b #x1d)
+  (egcl.abi::reference c 6 (1+ slot))
+  (egcl.abi::octets c #x0f #x85)
+  (egcl.abi::reference c 0 miss))
 
 (defun emit-aggregate-reader (core definition allocation call fields collecting shape)
   (let* ((site (first allocation)) (slot (fourth call))
@@ -2043,12 +2057,7 @@
                   (dolist (linked (cond (capture (list (second shape) slot))
                                         ((eq :call (second allocation)) (list (fourth allocation) slot))
                                         (t (list slot))))
-                    (egcl.abi::octets c #x4c #x8b #x1d)
-                    (egcl.abi::reference c 5 linked)
-                    (egcl.abi::octets c #x4c #x3b #x1d)
-                    (egcl.abi::reference c 6 (1+ linked))
-                    (egcl.abi::octets c #x0f #x85)
-                    (egcl.abi::reference c 0 miss)
+                    (x64-guard-binding c linked miss)
                     (when (and capture (/= linked slot))
                       (funcall store (third shape) 11)))
                   ;; Keep the exit inside the constructor's verified
@@ -2269,12 +2278,7 @@
                     (egcl.abi::octets c #x49 #xc1 #xeb 33 #x0f #x85)
                     (egcl.abi::reference c 0 miss))
                   (when slot
-                    (egcl.abi::octets c #x4c #x8b #x1d)
-                    (egcl.abi::reference c 5 slot)
-                    (egcl.abi::octets c #x4c #x3b #x1d)
-                    (egcl.abi::reference c 6 (1+ slot))
-                    (egcl.abi::octets c #x0f #x85)
-                    (egcl.abi::reference c 0 miss)))
+                    (x64-guard-binding c slot miss)))
                  ;; Earlier OSR arithmetic can fail before any virtual object exists.
                  (:exit
                   (let ((state (gethash (list definition 1 id :before) (assignment-recipes plan))))
@@ -2499,6 +2503,33 @@
                    (specialize-aggregate-call core definition allocation op shape resolve))))))
           (otherwise (return nil)))))))
 
+(defun x64-linked-reader (c slot reader)
+  ;; Only a single ordinary tagged field. Other layouts, raw fields
+  ;; and redefinitions take the original mapped call with RDI untouched.
+  (let* ((desc (instance-reader-descriptor reader))
+         (variants (third desc)))
+    (when (and variants (null (cdr variants)) (null (second (car variants))))
+      (let ((layout (caar variants)) (miss (gensym)) (hit (gensym)))
+        (x64-guard-binding c slot miss)
+        ;; LEA EAX,[RDI-tag] / TEST AL,mask
+        (egcl.abi::octets c #x8d #x47 (- 256 egcl.abi::+instance-tag+)
+                          #xa8 egcl.abi::+tag-mask+ #x0f #x85)
+        (egcl.abi::reference c 0 miss)
+        (egcl.abi::octets c #x81 #x7f (- 256 egcl.abi::+instance-tag+))
+        (egcl.abi::little c layout 4)
+        (egcl.abi::octets c #x0f #x85)
+        (egcl.abi::reference c 0 miss)
+        (let ((offset (- (* 8 (1+ (second desc))) egcl.abi::+instance-tag+)))
+          (if (< offset 128)
+              (egcl.abi::octets c #x48 #x8b #x47 offset)
+              (progn
+                (egcl.abi::octets c #x48 #x8b #x87)
+                (egcl.abi::little c offset 4))))
+        (egcl.abi::octets c #xe9)
+        (egcl.abi::reference c 0 hit)
+        (egcl.abi::mark-label c miss)
+        hit))))
+
 #+egcl
 (defun compile-linked-t2 (definition revision observations)
   ;; Each triple contains a Core operation ID, fixnum-pair hits and
@@ -2517,4 +2548,9 @@
             (when sites (hoist-loop-guards machine analysis sites))
             (let ((*prefer-ties* t))
               (attach-assignment (attach-liveness machine) (register-bank :x64)))
-            (coerce (emit-assigned-x64 machine) 'simple-vector)))))))
+            (flet ((reader-guard (c id slot)
+                     (unless (member id (core-function-notinline core))
+                       (let ((reader (linked-core (1+ slot) 1 :structure)))
+                         (when reader (x64-linked-reader c slot reader))))))
+              (coerce (emit-assigned-x64 machine :reader-guard #'reader-guard)
+                      'simple-vector))))))))

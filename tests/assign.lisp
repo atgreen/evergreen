@@ -4,6 +4,16 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; A nonmatching reader must emit nothing before the ordinary call.
+(dolist (ops '(((1 :structure 1 (:read 0 ((7 :double))) 0) (2 :return 1))
+               ((1 :structure 1 (:read 0 ((7 nil) (8 nil))) 0) (2 :return 1))
+               ((1 :structure 1 (:read 0 ((7 nil))) 0) (2 :return 0))
+               ((1 :structure 1 (:read 0 ((7 nil))) 0) (2 :return 1 0))
+               ((1 :structure 1 (:read 0 ((7 nil))) 0) (2 :poll) (3 :return 1))))
+  (let ((c (egcl.abi::make-body-code)))
+    (assert (null (x64-linked-reader c 1 (test-core 1 2 ops))))
+    (assert (zerop (egcl.abi::pc c)))))
+
 (dolist (case '((7 #x44 #x8d #x5f #xff) (12 #x45 #x8d #x5c #x24 #xff)))
   (let ((c (egcl.abi::make-body-code)))
     (x64-test-list c (first case))

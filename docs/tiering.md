@@ -478,8 +478,10 @@ occupying the only queue slot when a short first input qualifies for
 boundary promotion. The worker uses its own
 heap and compiles without arithmetic observations. Subsequent visits
 of that definition can install a verified result if the epoch, callable,
-T1 entry and signature still match. Reject recovery exits and speculative
-dependencies. An active T1 frame finishes in T1. Only future calls use
+T1 entry and signature still match. Resolve linked identity guards
+against the original revision-one callable. The live linker accepts
+mapped before-operation recovery into the baseline with matching
+frame extent. An active T1 frame finishes in T1. Only future calls use
 the new entry. This separate trigger does not use the boundary ranking.
 
 Without an explicit entry profile, internal EGCL- checkpoints rank
@@ -801,6 +803,39 @@ of each call to the next one. Timings include the loop and call overhead.
 On one Linux x86-64 machine the median paired guarded/generic ratios
 were 1.001 and 0.993 across two eight-pair runs. Neither run establishes
 a speedup.
+
+### Guarded structure reads in linked x86-64 T2 (eg2-hv72)
+
+An ordinary single-result call can bypass a reader when the original
+linked Core consists of exactly a structure read of argument zero and
+a return of that result. Require one fixed argument, one layout, and
+a tagged slot. Skip NOTINLINE sites, multiple-value calls, raw fields,
+setters and readers with additional effects. Check the packed first
+opcode before decoding a potential callee.
+
+The caller stages the object in RDI as usual. For a second tagged
+slot the successful path looks like this (Intel syntax).
+
+```asm
+mov  r11, [rip + binding]
+cmp  r11, [rip + original_callable]
+jne  miss
+lea  eax, [rdi - 5]
+test al, 15
+jne  miss
+cmp  dword ptr [rdi - 5], layout_id
+jne  miss
+mov  rax, [rdi + 11]
+jmp  result
+```
+
+The tag check precedes any dereference. A miss sets the argument count
+and runs the original named call, retaining its GC map and nonlocal
+transfer check. A hit rejoins at the normal result move. Neither path
+repeats argument evaluation. The original callable identity stays
+valid when the reader promotes. Redefinition changes the binding and
+the fallback observes the replacement. This path uses no speculative
+frame reconstruction and keeps the ordinary call's register clobbers.
 
 ### Preloading a caller and checking loop guards
 
