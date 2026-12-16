@@ -210,10 +210,14 @@ When two required arguments are specialized, a hot first class can
 instead select a closure that checks the exact class of the second
 instance. Both arguments must be instances on the training call. All
 competing methods must be primaries with class specializers. A closure
-remembers up to two second classes with a single applicable primary
-each. Other calls repeat applicability checks and preserve any chain
-of next methods. The outer dispatcher records each call once, including
-a second-class miss. Only the outer dispatcher promotes independently.
+checks two second-argument classes directly. A third eligible class creates
+a traced vector with room for 14 more class and method pairs. Each
+addition publishes a fresh snapshot. A full vector keeps its entries
+until the outer method-list guard fails. Only a single applicable
+primary can enter the cache. Other calls repeat applicability checks
+and preserve any chain of next methods. The outer dispatcher records
+each call once, including a second-class miss. Only the outer dispatcher
+promotes independently.
 
 Each hit checks method-list identity and the exact class object, updates
 both counts and forwards all return values. A miss uses ordinary dispatch

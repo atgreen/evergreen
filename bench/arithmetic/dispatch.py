@@ -17,7 +17,8 @@ import time
 from local import process_clock
 
 
-def prepare(stack, binary, expected, iterations, alternate, designator, vector=False, declared=False, siblings=False, pairs=False):
+def prepare(stack, binary, expected, iterations, alternate, designator,
+            vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -53,27 +54,45 @@ def prepare(stack, binary, expected, iterations, alternate, designator, vector=F
     def sample(n):
         before = time.clock_gettime_ns(clock)
         args = "*op* *other*" if alternate else "*op*"
-        if pairs:
+        if width:
+            args = "*receiver* *objects*"
+        elif pairs:
             args = "*receiver* " + args
         value = call(f"(bench-method {n} {args})")
         elapsed = time.clock_gettime_ns(clock) - before
-        assert int(value) == 3 * n + (n // 2 if alternate else 0), value
+        if width:
+            cycles, tail = divmod(n, width)
+            bonus = cycles * sum(range(width)) + sum(range(tail))
+        else:
+            bonus = n // 2 if alternate else 0
+        assert int(value) == 3 * n + bonus, value
         return elapsed
 
-    if pairs:
-        # A class-only cache on the first argument would return the wrong sum.
-        call("(defclass bench-receiver () ())")
+    if pairs or width:
         call("(defclass bench-base () ((delta :initarg :delta :reader bench-delta)))")
-        call("(defclass bench-left (bench-base) ())")
-        call("(defclass bench-right (bench-base) ())")
+        call("(defclass bench-receiver (bench-base) ())" if fixed_reader else
+             "(defclass bench-receiver () ())")
         call("(defgeneric bench-add (receiver op))")
-        call("(defmethod bench-add ((r bench-receiver) (op bench-left)) (bench-delta op))")
-        call("(defmethod bench-add ((r bench-receiver) (op bench-right)) (1+ (bench-delta op)))")
-        call("(defun bench-method (n receiver op other) (let ((x 0)) "
-             "(dotimes (i n x) (incf x (bench-add receiver (if (evenp i) op other))))))")
-        call("(defparameter *receiver* (make-instance 'bench-receiver))")
-        call("(defparameter *op* (make-instance 'bench-left :delta 3))")
-        call("(defparameter *other* (make-instance 'bench-right :delta 3))")
+        init = " :delta 3" if fixed_reader else ""
+        call(f"(defparameter *receiver* (make-instance 'bench-receiver{init}))")
+        if width:
+            source = "r" if fixed_reader else "op"
+            for i in range(width):
+                call(f"(defclass bench-{i} (bench-base) ())")
+                call(f"(defmethod bench-add ((r bench-receiver) (op bench-{i})) (+ {i} (bench-delta {source})))")
+            call("(defun bench-method (n receiver ops) (let ((x 0)) "
+                 f"(dotimes (i n x) (incf x (bench-add receiver (svref ops (logand i {width-1})))))))")
+            call("(defparameter *objects* (vector " + " ".join(
+                f"(make-instance 'bench-{i} :delta 3)" for i in range(width)) + "))")
+        else:
+            call("(defclass bench-left (bench-base) ())")
+            call("(defclass bench-right (bench-base) ())")
+            call("(defmethod bench-add ((r bench-receiver) (op bench-left)) (bench-delta op))")
+            call("(defmethod bench-add ((r bench-receiver) (op bench-right)) (1+ (bench-delta op)))")
+            call("(defun bench-method (n receiver op other) (let ((x 0)) "
+                 "(dotimes (i n x) (incf x (bench-add receiver (if (evenp i) op other))))))")
+            call("(defparameter *op* (make-instance 'bench-left :delta 3))")
+            call("(defparameter *other* (make-instance 'bench-right :delta 3))")
     elif vector:
         reads = [f"(svref v {i})" for i in (3, 0, 1, 2)]
         declarations = ""
@@ -142,11 +161,16 @@ def main():
     mode.add_argument("--funcall", choices=["function", "symbol"])
     parser.add_argument("--declared", action="store_true", help="declare vector and integer ranges")
     mode.add_argument("--vector", action="store_true", help="four constant-index reads per named call")
+    parser.add_argument("--fixed-reader", action="store_true", help="read the fixed first receiver")
+    mode.add_argument("--second-classes", type=int, choices=(1, 2, 4, 8, 16, 32),
+                      help="cycle through a vector of second-argument classes")
     mode.add_argument("--class-pairs", action="store_true", help="alternate second argument classes")
     mode.add_argument("--siblings", action="store_true", help="alternate disjoint primary methods")
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
+    if args.fixed_reader and not args.second_classes:
+        parser.error("--fixed-reader requires --second-classes")
     if args.declared and not args.vector:
         parser.error("--declared requires --vector")
     if args.t1 and "sbcl" in (args.baseline, args.candidate):
@@ -169,7 +193,8 @@ def main():
             if i == 0 and binary != "sbcl" and args.baseline_iterations:
                 n = args.baseline_iterations
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
-                                    args.vector, args.declared, args.siblings, args.class_pairs)
+                                    args.vector, args.declared, args.siblings, args.class_pairs,
+                                    args.second_classes, args.fixed_reader)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]
