@@ -554,6 +554,14 @@ def check_designators(call):
         assert call(f"(handler-case (test-missing {symbol}) "
                     "(undefined-function (e) (list (cell-error-name e) *effects*)))") == (
                         f"({symbol} {count})")
+    call("(defun missing-apply (fn) (apply fn (list (incf *effects*))))")
+    call("(defun missing-values (fn) (multiple-value-call fn (values (incf *effects*)) "
+         "(values (incf *effects*))))")
+    for name, count in (("missing-apply", 3), ("missing-values", 5)):
+        assert call(f"(handler-case ({name} 'many-results) "
+                    "(undefined-function (e) (list (cell-error-name e) *effects*)))") == (
+                        f"(MANY-RESULTS {count})")
+    assert call("(missing-values 'list)") == "(6 7)"
     call("(defun many-results (x) (values x :back))")
     for name in modes:
         assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(4 :BACK)"

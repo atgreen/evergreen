@@ -2105,12 +2105,15 @@ slots. Assign each ID before following any edge, including backedges."
                     (slot (and name (symbolp name) (not (or identity build-list))
                                (slot-for (list name))))
                     (target (unless (or identity build-list slot)
-                              (resolve-designator (new :copy (expanded-expr designator vars)))))
+                              (new :copy (expanded-expr designator vars))))
                     (groups (if spread 1 (length forms))))
                (if spread
                    (save-spread forms vars)
                    (dolist (producer forms)
                      (save-expanded (expand-for-core producer env) vars)))
+               ;; Snapshot the designator before the arguments, but look
+               ;; up a symbol only after their side effects are complete.
+               (when target (resolve-designator target))
                (cond (build-list (emit :save-values (packet-list groups)))
                      ;; A single producer already owns the complete result.
                      ((and identity (= groups 1)))
