@@ -56,9 +56,23 @@ impl Live<'_> {
             .is_some_and(|(b, _)| !b.metadata.osr_entries.is_empty())
     }
 
+    /// The installed body containing `pc`, by binary search: bodies are
+    /// installed at increasing offsets.
+    pub fn lookup(&self, pc: usize) -> Option<crate::walk::CodeRange<'_>> {
+        let offset = pc.checked_sub(self.base.as_ptr().addr())?;
+        let i = self.installed.partition_point(|(b, _)| b.start <= offset).checked_sub(1)?;
+        let (body, _) = &self.installed[i];
+        (offset - body.start <= body.len).then(|| crate::walk::CodeRange {
+            start: self.base.as_ptr().addr() + body.start,
+            len: body.len,
+            metadata: &body.metadata,
+        })
+    }
+
     pub fn ranges(&self) -> impl Iterator<Item = crate::walk::CodeRange<'_>> + Clone {
         self.installed.iter().map(|(b, _)| crate::walk::CodeRange {
             start: self.base.as_ptr().addr() + b.start,
+            len: b.len,
             metadata: &b.metadata,
         })
     }

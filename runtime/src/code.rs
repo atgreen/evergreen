@@ -889,7 +889,12 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             .copied()
             .chain(context.helpers.iter().flat_map(|arena| arena.ranges()))
             .chain(context.live.iter().flat_map(live::Live::ranges));
-        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry, |_| {}) }?;
+        let lookup = |pc| {
+            crate::walk::sorted_lookup(&context.registry, pc)
+                .or_else(|| context.helpers.as_deref().and_then(|a| a.lookup(pc)))
+                .or_else(|| context.live.as_ref().and_then(|l| l.lookup(pc)))
+        };
+        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry, lookup, |_| {}) }?;
         context.callers = homes.callers;
         if dispatch {
             let mut status = 0;
@@ -2276,6 +2281,7 @@ impl Window {
                 .iter()
                 .map(|b| crate::walk::CodeRange {
                     start: self.base.as_ptr().addr() + b.start,
+                    len: b.len,
                     metadata: &b.metadata,
                 })
                 .collect(),

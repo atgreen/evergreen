@@ -7,6 +7,9 @@ use crate::object::Metadata;
 #[derive(Clone, Copy)]
 pub(crate) struct CodeRange<'a> {
     pub start: usize,
+    // Code bytes. Lets the walker skip a body without touching its
+    // metadata, which otherwise costs cache misses per body per frame.
+    pub len: usize,
     pub metadata: &'a Metadata,
 }
 
@@ -33,11 +36,20 @@ impl Homes {
 /// FP and host_fp must delimit a live, uncorrupted frame chain on the
 /// current thread. All PCs must belong to trusted fixed-home bodies.
 /// Keep this activation suspended until the returned homes are consumed.
+/// The body containing `pc` among ranges sorted by start, by binary
+/// search. Callers fall back to a full scan if this misses.
+pub(crate) fn sorted_lookup<'a>(ranges: &[CodeRange<'a>], pc: usize) -> Option<CodeRange<'a>> {
+    let i = ranges.partition_point(|r| r.start <= pc).checked_sub(1)?;
+    let range = ranges[i];
+    (pc - range.start <= range.len).then_some(range)
+}
+
 pub(crate) unsafe fn suspend<'a>(
     mut fp: usize,
     mut pc: usize,
     host_fp: usize,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
+    lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
     mut frame: impl FnMut(usize),
 ) -> Result<Homes, ()> {
     let mut callers = 0;
@@ -47,10 +59,14 @@ pub(crate) unsafe fn suspend<'a>(
         if !fp.is_multiple_of(16) || fp >= host_fp {
             return Err(());
         }
-        let (meta, mask) = registry
-            .clone()
+        // Each code source is sorted by address, so try a binary search
+        // first; a full scan of every body per frame dominated parks.
+        let (meta, mask) = lookup(pc)
+            .into_iter()
+            .chain(registry.clone())
             .find_map(|range| {
-                let offset = u32::try_from(pc.checked_sub(range.start)?).ok()?;
+                let offset = pc.checked_sub(range.start).filter(|&o| o <= range.len)?;
+                let offset = u32::try_from(offset).ok()?;
                 let meta = range.metadata;
                 let (sites, masks) = if parent_size.is_none() {
                     (&meta.polls, &meta.poll_masks)
