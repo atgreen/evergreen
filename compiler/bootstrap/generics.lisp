@@ -65,7 +65,7 @@
         (args (if other (list receiver other) (list receiver))))
     ;; A same-session COMPILE-FILE plan can already hold functions.
     ;; Keep that live literal outside AND's portable expansion check.
-    (let ((key (gensym)) (live (gensym)))
+    (let ((key (gensym)) (offset (gensym)) (live (gensym)))
       `(let* ((,p ',profile) (,live ',state) (,fn (svref ,p 11))
               (,key (and ,fn (eq (car ,live) (svref ,p 0))
                          (let ((,class (,(mop-symbol s "%RECEIVER-CLASS") ,receiver)))
@@ -75,7 +75,12 @@
          (if ,key
              (progn
                (incf (svref ,p 1))
-               (funcall ,fn nil ,@args))
+               ,(if other
+                    `(funcall ,fn nil ,@args)
+                    `(let ((,offset (if (eql ,key 0) (svref ,p 13) (svref ,p 14))))
+                       (if ,offset
+                           (,(mop-symbol s "%READ-AT") ,receiver ,offset ,fn)
+                           (funcall ,fn nil ,receiver)))))
              (,slow ',name ,live ,@args ,p))))))
 
 (defun live-generic-entry (s plan profile)
@@ -211,20 +216,20 @@
           (environment-macros env))
     env))
 
-(defun install-method-row (s plan qualifier body specs signature early)
+(defun install-method-row (s plan qualifier body specs signature early &optional reader)
   ;; Qualifiers and ordered specializers identify a method. Keep the
   ;; private body identity distinct even when replacing a prior method.
   (let ((method (when (and early (session-function-publisher s))
                   (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
                            qualifier body specs signature))))
     (setf (car (generic-plan-state plan))
-          (cons (list* qualifier body specs signature (when method (list method)))
+          (cons (list* qualifier body specs signature (when method (if reader (list method reader) (list method))))
                 (remove-if (lambda (row) (and (eq qualifier (first row))
                                               (equal specs (third row))))
                            (generic-plan-methods plan))))
     method))
 
-(defun register-method (s name tail early)
+(defun register-method (s name tail early &optional reader)
   (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
          (lambda-list (pop tail))
          (parameters (required-parameters lambda-list))
@@ -260,7 +265,8 @@
         (when (and (not early) (session-native-file-p s))
           ;; Keep the lexical next-method continuation in scope while
           ;; emitting the native body. LOAD attaches it to the live plan.
-          (record-action s (list :method (list name qualifier specs signature)
+          (record-action s (list (if reader :reader-method :method)
+                                 (list* name qualifier specs signature (when reader (list reader)))
                                  (list* 'lambda params forms)))
           (return-from register-method nil))
         (if early
@@ -268,7 +274,7 @@
             (progn
               (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
-    (install-method-row s plan qualifier body specs signature early)))
+    (install-method-row s plan qualifier body specs signature early reader)))
 
 ;;; Attach a method closure to the live plan, as loading a FASL does.
 #+egcl
@@ -445,7 +451,7 @@
                (let ((object (gensym)) (arg (gensym))
                      (read (standard-name s "SLOT-VALUE")) (store (standard-name s "SETF")))
                  (unless (eq key :writer)
-                   (push (list value `(((,object ,name)) (,read ,object ',field))) methods))
+                   (push (list value `(((,object ,name)) (,read ,object ',field)) field) methods))
                  (unless (eq key :reader)
                    (push (list (if (eq key :writer) value (list store value))
                                `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))) methods))))
@@ -473,5 +479,5 @@
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))
           (when (and now (session-helper-installer s))
-            (register-method s (first method) (second method) t))
-          (when loadp (register-method s (first method) (second method) nil)))))))
+            (register-method s (first method) (second method) t (third method)))
+          (when loadp (register-method s (first method) (second method) nil (third method))))))))

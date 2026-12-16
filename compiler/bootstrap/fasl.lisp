@@ -175,7 +175,8 @@
 (defun fasl-effects ()
   ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
-    :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init))
+    :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init
+    :reader-method))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
@@ -184,6 +185,7 @@
     ((:constant :modify) 2)
     (:generic 3)
     (:method 4)
+    (:reader-method 5)
     (:condition 6)
     (t 1)))
 
@@ -238,7 +240,7 @@
                                       (t :compiler-macro))
                                 name (expander-lambda s (third form) (cdddr form)
                                                       (eq op 'define-compiler-macro))))
-                    ((eq op :method) (emit-body :method name (third form)))
+                    ((member op '(:method :reader-method)) (emit-body op name (third form)))
                     ((eq op :condition) (emit-body :condition name (third form)))
                     ((eq op :layout)
                      (let ((parent (getf name :parent)))
@@ -566,10 +568,10 @@
        (destructuring-bind (generic signature order) name
          (let ((plan (ensure-generic-plan s generic order signature t t)))
            (setf (cddr (generic-plan-state plan)) order))))
-      (:method
-       (destructuring-bind (generic qualifier specs signature) name
+      ((:method :reader-method)
+       (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))
-           (install-method-row s plan qualifier fn specs signature t))))
+           (install-method-row s plan qualifier fn specs signature t reader))))
       (:constant
        ;; Decoding a container literal creates a fresh object even when
        ;; the source initializer returned the original constant. Preserve

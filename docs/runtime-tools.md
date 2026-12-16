@@ -207,6 +207,12 @@ on the next observation. This relies on the current class installer
 preserving precedence for a given class identity. Extra arguments,
 auxiliary methods and multiple candidates use general method combination.
 
+Generated DEFCLASS readers carry their slot name through a dedicated
+FASL action. Each validated class can cache its own instance field
+offset. A hit reads the current value from the receiver. Shared slots
+and unbound values use the original method, preserving SLOT-UNBOUND.
+Replacing a method clears both offsets with the receiver keys.
+
 ## Linux perf
 
 Set EGCL_PERF_MAP=1 to create /tmp/perf-PID.map and

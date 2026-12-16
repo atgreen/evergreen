@@ -471,7 +471,7 @@ def check_primary_cache(call):
     def cached(name, secondary=False):
         check = "(svref v 12)" if secondary else "(functionp (svref v 11))"
         return call(f"(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'{name})) 3) "
-                    "when (and (simple-vector-p v) (= (length v) 13)) "
+                    "when (and (simple-vector-p v) (= (length v) 15)) "
                     f"return (if {check} :hot :cold))")
 
     call("(defclass cache-base () ())")

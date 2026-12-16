@@ -491,13 +491,14 @@
     (setf *receiver-profiles* (make-hash-table :test 'equal)))
   (or (gethash name *receiver-profiles*)
       (setf (gethash name *receiver-profiles*)
-            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil))))
+            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil))))
 
 (defun %observe-receiver (profile methods receiver)
   ;; The live entry roots this same profile in its literal pool. Keep
   ;; its identity stable across method replacement and saved callers.
   (unless (eq methods (aref profile 0))
     (setf (aref profile 11) nil (aref profile 12) nil
+          (aref profile 13) nil (aref profile 14) nil
           (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
@@ -553,12 +554,23 @@
 (defun %receiver-class (object)
   (when (%instance-p object) (%instance-class object)))
 
+(defun %read-at (receiver offset method)
+  ;; The generic entry checked the class and method list. Read the live
+  ;; value on every call and preserve SLOT-UNBOUND via the original reader.
+  (let ((value (svref (%instance-fields receiver) offset)))
+    (if (eq value '%unbound) (funcall method nil receiver) value)))
+
 (defun %cache-primary (profile methods receiver index)
   ;; Called only after a successful singleton match. A profile key alone
   ;; is insufficient because failed calls also contribute to the counts.
   (let ((specs (third (car methods))) (class (%receiver-class receiver)))
     (when (and class (symbolp (car specs))
                (or (null (cdr specs)) (eq t (second specs))))
+      ;; Only generated readers carry a slot name. Shared slots live
+      ;; outside the instance vector and keep their ordinary method.
+      (let ((reader (sixth (car methods))))
+        (when (and reader (< index 2))
+          (setf (aref profile (+ 13 index)) (%slot-offset (%instance-fields receiver) reader))))
       (case index
         (0 (setf (aref profile 11) (second (car methods))))
         (1 (setf (aref profile 12) class))))))

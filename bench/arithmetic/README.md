@@ -2025,3 +2025,21 @@ method list. It still calls the method. A separate perf run attributed
 27.3% of samples to the two T2 dispatchers and 22.7% to T1 slot
 lookup (%SLOT-OFFSET, %SLOT-VALUE, %SLOT-FIELDS, %REQUIRED-OFFSET).
 These results cover a single primary, with no auxiliary methods.
+
+### Generated slot readers (eg2-2w1q)
+
+Repeat dispatch.py on Linux x86-64 CPU 3 with --iterations 6500000,
+15 randomized pairs, using --alternate for the second row. The SBCL
+control uses 80M calls with speed 3, safety 1 and debug 0. These are
+warm process CPU times per iteration, including both generic calls.
+
+| Case | Baseline ns | Candidate ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---|
+| One class vs previous | 81.09 | 44.91 | 0.5535 [0.4797, 0.5580] |
+| Alternating vs previous | 81.94 | 47.78 | 0.5831 [0.5796, 0.5850] |
+| One class vs SBCL | 5.29 | 44.77 | 8.4667 [8.4405, 8.4777] |
+| Integrated with main at 231a55ee4, vs SBCL | 5.29 | 40.75 | 7.6851 [7.6555, 7.7284] |
+
+The final row also includes the same-session COMPILE-FILE fix. It is
+a separate comparison with SBCL. No timing difference is attributed
+to that fix. Warmup took 290 ms for EGCL and under 1 ms for SBCL.
