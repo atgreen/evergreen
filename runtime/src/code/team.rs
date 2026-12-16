@@ -197,7 +197,9 @@ impl Team {
                 }
                 state = self.state.lock().unwrap();
                 state.running -= 1;
-                if state.threads[&next].result.is_none() {
+                // A joiner may already have consumed a finished fiber's
+                // record before this carrier reacquired the state lock.
+                if state.threads.get(&next).is_some_and(|r| r.result.is_none()) {
                     state.stacks.insert(next, stack);
                 } else {
                     // Only now is it safe to unmap the completed stack.
