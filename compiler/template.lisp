@@ -10,7 +10,7 @@
   (cursor 0)
   unary-failures svref-failures indexed-failures numeric-inputs numeric-errors
   (labels (make-hash-table :test #'eql))
-  fixups calls resumes profile-stubs return-masks)
+  fixups calls resumes profile-stubs site-masks)
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
@@ -672,7 +672,7 @@
     (octets-5 c #xb9 2 0 0 0)
     (emit-named-dispatch c slot transfer)
     ;; A failed load cannot resume. The callee owns both arguments.
-    (when return-roots (push 0 (body-code-return-masks c)))
+    (when return-roots (push 0 (body-code-site-masks c)))
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
 ;; Forward the failure to Lisp. No normal continuation can resume the
@@ -1255,7 +1255,7 @@
     (emit-named-dispatch c slot transfer)
     ;; Sparse frames have no local handlers. The call never resumes
     ;; and the callee now owns the arguments.
-    (when return-roots (push 0 (body-code-return-masks c)))
+    (when return-roots (push 0 (body-code-site-masks c)))
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
 (defun emit-indexed-failures (c transfer return-roots load-home)
@@ -1524,8 +1524,10 @@
                      (loop for row in (body-code-resumes c)
                            always (and (typep (first row) '(unsigned-byte 16))
                                        (typep (second row) '(unsigned-byte 8))))))
-         (masks (body-code-return-masks c))
-         (start (+ 60 (* 4 (+ calls (length masks))) (* (if small 5 12) (+ fixups resumes))))
+         (masks (body-code-site-masks c))
+         (wide (and masks (or (some (lambda (pc) (logbitp 31 pc)) (body-code-calls c))
+                              (some (lambda (mask) (> mask #xffffffff)) masks))))
+         (start (+ 60 (* 4 calls) (* (if wide 8 4) (length masks)) (* (if small 5 12) (+ fixups resumes))))
          (obj (make-array (+ start (pc c)) :element-type '(unsigned-byte 8)))
          (pos 0) (high (byte 8 8)))
     (labels ((word32 (x)
@@ -1547,6 +1549,7 @@
                      (incf pos 5))
                    (progn (word32 a) (word32 kind) (word32 b)))))
       (check-type fixups (unsigned-byte 31))
+      (check-type calls (unsigned-byte 30))
       (mapc #'word32
             (list +object-magic+ *object-target* +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
@@ -1556,7 +1559,7 @@
                                              1 (max 0 (- arity 6))) 16)))
                   (pc c)
                   (if small (logior #x80000000 fixups) fixups)
-                  (if masks (logior #x80000000 calls) calls) resumes))
+                  (logior (cond (wide #xc0000000) (masks #x80000000) (t 0)) calls) resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (triple offset kind
                        (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
@@ -1566,7 +1569,9 @@
       (mapc #'word32 (reverse (body-code-calls c)))
       (when masks
         (assert (= calls (length masks)))
-        (mapc #'word32 (reverse masks)))
+        (dolist (mask (reverse masks))
+          (word32 (logand mask #xffffffff))
+          (when wide (word32 (ash mask -32)))))
       (loop for (id kind offset) in (reverse (body-code-resumes c))
             do (triple id kind offset))
       (assert (= pos start))
@@ -1593,9 +1598,8 @@
                   (if (logbitp 31 (first maps)) :poll :call)))
       (error "Wrong safepoint map for ~S at ~D" op id))
     (when (and return-roots point)
-      (assert (eq point :call))
       (push (or (gethash id return-roots) (error "Missing roots at ~D" id))
-            (body-code-return-masks c)))
+            (body-code-site-masks c)))
     (after-call-p contract point)))
 
 (defun emit-integer-bits (c op operands transfer bad-number load-home store-home branch)

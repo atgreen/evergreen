@@ -1776,9 +1776,16 @@ recursive Fibonacci the first call retains N in slot 0 and the second
 retains the first result in slot 4.
 
 Require that only arguments are live at entry and every emitted call
-has an SSA block. Restrict operations to arithmetic, simple data moves,
-symbol and NIL loads, SVREF, branches, calls and returns. Keep dense
-frames for other operations, polls, inline frames, OSR, entry guards,
+and poll has an SSA block. At a standalone poll use the verified
+before-state recipe. Register values are saved into their canonical
+homes on the slow path. Spill values remain in their assigned slots
+after the Core homes. Both locations must be updated by a moving GC.
+A packet call uses the same all-register clobber as a primary call.
+BIND-VALUES consumes its results before any further poll.
+
+Restrict operations to supported arithmetic, simple data moves, symbol
+and NIL loads, SVREF, branches, polls, calls, packet binds and returns.
+Keep dense frames for other operations, inline frames, OSR, entry guards,
 forced exits, return barriers and profiling instrumentation. A guard
 miss first repairs any destructive
 arithmetic and restores live recipe sources. Only then may it zero all
@@ -1795,11 +1802,12 @@ entry and clear holes on recovery. If there are no emitted calls the
 object still uses the ordinary zero-call header. A cold numeric or
 SVREF failure that calls a handler emits a zero mask. The callee owns
 the arguments and the caller has no continuation that reads locals.
-For large fixed frames, check the highest live home at each call.
-Any root in slot 32 or higher forces dense initialization and scanning
-for the entire function. The packet return epilogue left after a DEFUN
+Check the highest live physical slot at each site. Use wide maps
+when a poll is present or an ordinary call needs slots 32 through 63.
+Any higher slot forces dense initialization and scanning for the
+entire function. The packet return epilogue left after a DEFUN
 with explicit returns does not need a map. RESTORE reads the saved
-packet without a safepoint. Standalone polls remain ineligible. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
+packet without a safepoint. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
 
 ### Incoming arguments on Linux x86-64
 

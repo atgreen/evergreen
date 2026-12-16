@@ -838,8 +838,12 @@ fn disassemble(
     let meta = w.metadata(id).ok_or("missing installed metadata")?;
     let base = bytes.as_ptr() as u64;
     let mut notes = BTreeMap::<u32, Vec<String>>::new();
-    for &pc in &meta.polls {
-        notes.entry(pc).or_default().push("poll".into());
+    for (index, &pc) in meta.polls.iter().enumerate() {
+        let note = match meta.poll_masks.get(index) {
+            Some(mask) => format!("poll roots={mask:#x}"),
+            None => "poll".into(),
+        };
+        notes.entry(pc).or_default().push(note);
     }
     for (index, &pc) in meta.returns.iter().enumerate() {
         let note = match meta.return_masks.get(index) {

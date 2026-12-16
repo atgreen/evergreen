@@ -755,7 +755,21 @@
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))
                 964 1))
-;; Bit 31 is the last encodable suspended root, even in a large frame.
+;; Slot 63 must survive an ordinary call and a packet call, each of
+;; which collects. The caller also polls between those calls.
+(save-assigned "ROOT-WIDE"
+               (build-assigned-machine
+                (test-core 2 64 '((1 :copy 63 1) (2 :call 2 0 0) (3 :poll)
+                                  (4 :save-call nil 0 2) (5 :bind-values 3)
+                                  (6 :return 63 3)))
+                966 1))
+;; Force live values into the spill pool across an active poll.
+(save-assigned "ROOT-POLL-SPILL"
+               (build-assigned-machine
+                (test-core 2 6 '((1 :copy 4 1) (2 :copy 5 0) (3 :poll)
+                                (4 :copy 2 4) (5 :copy 3 5) (6 :return 2 3)))
+                967 1 :bank nil))
+;; Bit 31 is the last root in the compact return map.
 (save-assigned "ROOT-LARGE-LOW"
                (build-assigned-machine
                 (test-core 2 102 '((1 :copy 31 1) (2 :call 101 0 0) (3 :return 31 101)
