@@ -8,20 +8,24 @@
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
   test capacity buckets entries (count 0) free shared symbol-miss)
 
+(defun %lookup-designator (table fn ticket)
+  (if (symbolp fn)
+      (progn
+        (unless ticket
+          (setf ticket (cons nil nil) (%table-symbol-miss table) ticket))
+        (multiple-value-bind (helper present) (%gethash fn table)
+          (unless present (setf (car ticket) fn))
+          (or helper (%callable-binding fn)
+              (error 'undefined-function :name fn))))
+      fn))
+
 (defun %designator-resolver (table)
-  ;; Only the compiler's EQUAL helper table uses this negative cache.
-  ;; A miss returns the symbol itself. The native fallback then reads its
-  ;; current binding, including replacements and FMAKUNBOUND.
+  ;; Cache only a missing helper. On a hit load the current callable
+  ;; directly. Keep FN available to signal a named error on a miss.
   (lambda (fn)
     (let ((ticket (%table-symbol-miss table)))
-      (cond ((and fn (eq fn (car ticket))) fn)
-            ((symbolp fn)
-             (unless ticket
-               (setf ticket (cons nil nil) (%table-symbol-miss table) ticket))
-             (multiple-value-bind (helper present) (%gethash fn table)
-               (unless present (setf (car ticket) fn))
-               (or helper fn)))
-            (t fn)))))
+      (or (and fn (eq fn (car ticket)) (%callable-binding fn))
+          (%lookup-designator table fn ticket)))))
 
 (defun %copy-slots (slots)
   (let ((out (make-array (length slots))))

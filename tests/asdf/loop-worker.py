@@ -543,6 +543,17 @@ def check_designators(call):
         assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(6 :NEW)"
     assert call("(fmakunbound 'many-results)") == "MANY-RESULTS"
     assert call("(fboundp 'many-results)") == "NIL"
+    for name in modes:
+        for symbol in ("many-results", "never-defined-here"):
+            assert call(f"(handler-case ({name} '{symbol} 4) "
+                        "(undefined-function (e) (cell-error-name e)))") == symbol.upper()
+    # Evaluate arguments exactly once before reporting a missing function.
+    call("(defparameter *effects* 0)")
+    call("(defun test-missing (fn) (funcall fn (incf *effects*)))")
+    for count, symbol in enumerate(("NIL", ":ABSENT"), 1):
+        assert call(f"(handler-case (test-missing {symbol}) "
+                    "(undefined-function (e) (list (cell-error-name e) *effects*)))") == (
+                        f"({symbol} {count})")
     call("(defun many-results (x) (values x :back))")
     for name in modes:
         assert call(f"(multiple-value-list ({name} 'many-results 4))") == "(4 :BACK)"

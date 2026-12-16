@@ -144,9 +144,12 @@ with tempfile.TemporaryDirectory() as directory:
 (multiple-value-list (resolve-late 'late 3))
 (remhash 'late *h*)
 (resolve-late 'late 3)
+(fmakunbound 'late)
+(handler-case (resolve-late 'late 3) (undefined-function (e) (cell-error-name e)))
 (defun late (x) (+ x 2))
 (resolve-late 'late 3)
-""") == ["T", "LATE", "4", "4", "*H*", "NIL", "(3 :NEW)", "T", "4", "LATE", "5"]
+""") == ["T", "LATE", "4", "4", "*H*", "NIL", "(3 :NEW)", "T", "4",
+         "LATE", "LATE", "LATE", "5"]
 
     # A restored session must remember the embedded compiler's DEFVARs.
     # An ordinary lexical binding would be invisible in the reader function.

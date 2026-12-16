@@ -282,6 +282,15 @@ pub(super) unsafe extern "C" fn symbol_cell(
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
+    // The resolver needs only the ordinary (non-SETF) function.
+    // Targets without an inline symbol-link load use READ-FUNCTION.
+    let ordinary;
+    let (mode, args) = if let (13, &[symbol]) = (mode, args) {
+        ordinary = [symbol, exec.nil];
+        (9, ordinary.as_slice())
+    } else {
+        (mode, args)
+    };
     if let (9 | 11 | 12, &[symbol, writer]) | (10 | 11, &[symbol, writer, _]) = (mode, args) {
         let pinned = chain.index(symbol);
         let setter = writer != exec.nil;
