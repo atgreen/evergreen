@@ -189,7 +189,7 @@
                                   (:resolve (lambda (fn) (helper-designator s fn)))
                                   (:read #'symbol-value)
                                   (:bind #'helper-binding)))))))
-        (install (lower-seed unit definition #'slot :lift #'lift
+        (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body
                              :helper-slot (unless closed-layouts #'special-slot))
                  published-name)))))
 

@@ -249,7 +249,7 @@
 
 (defun private-helper-groups (w)
   (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
-                                        "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"
+                                        "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-PLIST" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
         (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))

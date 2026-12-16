@@ -172,7 +172,7 @@
 (defun fasl-effects ()
   ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
-    :method :special :function :modify :place :macro :compiler-macro :type :layout))
+    :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
@@ -247,7 +247,13 @@
                     ((eq op :generic) (list :generic name nil))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
                     ((eq op 'defconstant)
-                     (list :constant (list name (gethash name (session-constants s))) nil))
+                     ;; DEFCONSTANT evaluates its initializer at load time.
+                     ;; Compile it as a thunk for instances, which cannot
+                     ;; be represented by a literal graph.
+                     (let ((value (gethash name (session-constants s))))
+                       (if (instance-constant-p value)
+                           (emit-body :constant-init name (list 'lambda nil (third form)))
+                           (list :constant (list name value) nil))))
                     ((eq op 'declaim) (list :declaim (cdr form) nil))
                     ((eq op 'defpackage) (list :package (cdr form) nil))
                     ((eq op 'in-package) (list :select (string name) nil))
@@ -543,6 +549,7 @@
       (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
       (:select (setf *package* (select-package w name)))
       (:execute (funcall fn))
+      (:constant-init (install-target-constant s name (funcall fn)))
       (:condition
        (destructuring-bind (class parents order slots defaults report) name
          (publish-condition-class s class parents order)

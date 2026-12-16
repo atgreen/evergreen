@@ -239,6 +239,12 @@
     (return-from %report (format nil "Unbound variable ~S" (%cell-error-name condition))))
   (when (%match condition 'undefined-function)
     (return-from %report (format nil "Undefined function ~S" (%cell-error-name condition))))
+  (when (and (not (%condition-report condition)) (%match condition 'file-error)
+             (not (%match condition 'simple-condition)))
+    ;; Reporting must work even when the signaler omitted :PATHNAME.
+    (let ((path (%raw-slot condition :pathname)))
+      (when (and path (not (eq path '%unbound)))
+        (return-from %report (format nil "FILE-ERROR: ~S" path)))))
   (when (and (not (%condition-report condition)) (%match condition 'type-error)
              (not (%match condition 'simple-condition)))
     (return-from %report (format nil "The value ~S is not of type ~S"

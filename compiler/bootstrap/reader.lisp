@@ -52,7 +52,10 @@
                        do (write-char (read-char stream) out)))))
     (unless *suppress*
       (if (= 1 (length name)) first
-          (or (cdr (assoc name '(("Space" . #\Space) ("Newline" . #\Newline)
+          (or #+egcl (name-char name)
+              #-egcl (and (or (string-equal name "Null") (string-equal name "Nul"))
+                          (code-char 0))
+              #-egcl (cdr (assoc name '(("Space" . #\Space) ("Newline" . #\Newline)
                                  ("Linefeed" . #\Newline)
                                  ("Tab" . #\Tab) ("Return" . #\Return)
                                  ("Page" . #\Page) ("Backspace" . #\Backspace)

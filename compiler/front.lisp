@@ -753,7 +753,7 @@ slots. Assign each ID before following any edge, including backedges."
               (local-rest-site root packet reads)))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
-                                      outer-vars outer-blocks outer-tags local-name)
+                                      outer-vars outer-blocks outer-tags local-name file-body)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (setf body (definition-body body))
@@ -841,7 +841,7 @@ slots. Assign each ID before following any edge, including backedges."
                                 (multiple-value-bind (core free)
                                     (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
                                                 slots :primitive-slot primitive-slot :lift lift :nested t :local-name block-name
-                                                :helper-slot helper-slot
+                                                :helper-slot helper-slot :file-body file-body
                                                 :outer-vars bindings :outer-blocks blocks :outer-tags tags)
                                   (setf sources free)
                                   core))))
@@ -1076,6 +1076,12 @@ slots. Assign each ID before following any edge, including backedges."
              ;; an unbounded INTEGER need not fit in a fixnum.
              (let ((bounds (target-fixnum-interval s spec)))
                (cond ((member spec '(function fixnum)) spec)
+                     ;; Core tracks callability. A declared signature alone
+                     ;; cannot justify dropping argument or result checks.
+                     ((and (consp spec) (eq (first spec) 'function)
+                           (<= (length spec) 3)
+                           (or (eq (second spec) '*) (listp (second spec))))
+                      'function)
                      ((and (consp spec) (eq (first spec) 'simple-vector)
                            (= 2 (length spec)) (typep (second spec) '(unsigned-byte 30)))
                       spec)
@@ -1505,7 +1511,12 @@ slots. Assign each ID before following any edge, including backedges."
                     (and helper-slot (typep x '(vector (unsigned-byte 8))))
                     (simple-bit-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
-                (constant (gethash x (session-constants s))))
+                (let ((value (gethash x (session-constants s))))
+                  ;; Compile-time helpers share the private session object.
+                  ;; Only file code must wait for its load-time binding.
+                  (cond ((not (instance-constant-p value)) (constant value))
+                        (file-body (special-read (symbol-index s x)))
+                        (t (new :literal (literal-root s value))))))
                ((or (integerp x) (null x) (typep x 'ratio) (typep x 'complex)
                     (typep x 'single-float) (typep x 'double-float))
                 (constant x))

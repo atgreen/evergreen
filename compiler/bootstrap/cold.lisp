@@ -230,11 +230,12 @@
                                  ;; The new resident session needs declarations,
                                  ;; including DEFVARs without initializers. The
                                  ;; values themselves stay in the saved cells.
-                                 (when (session-load-specials source)
+                                 (let ((specials (append (session-load-specials source)
+                                                         (session-load-specials s))))
                                    (define (initializer
                                             (list (standard-name s "SETF")
                                                   (intern "*LINKED-SPECIALS*" (lookup-package world "EGCL.XC"))
-                                                  (list 'quote (session-load-specials source))) nil)))
+                                                  (list 'quote specials)) nil)))
                                  (when heat
                                    (setf archive (vector 1 nil))
                                    (define (initializer

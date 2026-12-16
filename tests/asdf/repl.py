@@ -44,6 +44,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert cli("--load").returncode == 1
     missing = cli("--load", "missing.lisp", "--eval", "(uiop:quit 42)")
     assert missing.returncode == 1 and missing.stderr, missing
+    nested = work / "nested.lisp"
+    nested.write_text('(with-open-file (s "absent-dependency.txt") (read-line s))')
+    failed_load = cli("--load", str(nested), "--eval", "(uiop:quit 42)")
+    assert failed_load.returncode == 1 and "absent-dependency.txt" in failed_load.stderr, failed_load
     registry = ('(asdf:initialize-source-registry (list :source-registry '
                 '(list :directory (uiop:getcwd)) :ignore-inherited-configuration))')
     quit_result = cli("--no-init", "--eval", registry, "--eval", "(uiop:quit 17)")
@@ -124,6 +128,30 @@ with tempfile.TemporaryDirectory() as directory:
                            capture_output=True, timeout=90)
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
+
+    assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
+""") == ["(0 0 10)"]
+
+    # A restored session must remember the embedded compiler's DEFVARs.
+    # An ordinary lexical binding would be invisible in the reader function.
+    assert run("""(defun read-ties () egcl.xc::*prefer-ties*)
+(let ((egcl.xc::*prefer-ties* :probe)) (read-ties))
+""") == ["READ-TIES", ":PROBE"]
+
+    proclaimed = run("""(proclaim '(inline bool->int int->bool))
+(funcall #'cl:proclaim (list 'special 'runtime-value))
+(defun read-runtime-value () runtime-value)
+(let ((runtime-value 37)) (read-runtime-value))
+""")
+    assert proclaimed == ["NIL", "NIL", "READ-RUNTIME-VALUE", "37"], proclaimed
+
+    callback = run("""(defun locate (fn v i)
+  (declare (type (function (vector fixnum) (or null fixnum)) fn))
+  (funcall fn v i))
+(list (locate (lambda (v i) (position i v)) #(4 5) 5)
+      (locate (lambda (v i) (position i v)) #(4 5) 6))
+""")
+    assert callback == ["LOCATE", "(1 NIL)"], callback
 
     # Tail calls bind in parallel, can change arity and preserve values.
     # Escaping functions, special bindings and non-tail uses keep closures.
@@ -1807,6 +1835,24 @@ egcl-fiber:*pinned-blocking-action*
 (list (boundp '+direct+) (symbol-value '+direct+))
 """)
     assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
+    points = work / "points.lisp"
+    points.write_text("""(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defclass point () ((x :initarg :x))))
+(defconstant +origin+ (if (boundp '+origin+) (symbol-value '+origin+)
+                          (make-instance 'point :x 9)))
+(defconstant +coordinate+ (slot-value +origin+ 'x))
+(defun origin () +origin+)
+""")
+    assert run("""(progn (compile-file "points.lisp") (boundp '+origin+))
+""") == ["NIL"]
+    points.unlink()
+    output = run("""(load "points.fasl")
+(list (constantp '+origin+) (eq (origin) +origin+) (slot-value (origin) 'x) +coordinate+)
+(defparameter *saved-origin* (origin))
+(load "points.fasl")
+(eq *saved-origin* (origin))
+""")
+    assert output == ["T", "(T T 9 9)", "*SAVED-ORIGIN*", "T", "T"], output
     # Loading the same vector literal twice preserves the first object.
     # A distinct payload in a separately compiled FASL must still fail.
     for stem, last in (("original", 2), ("changed", 3)):
