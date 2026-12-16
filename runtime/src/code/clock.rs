@@ -13,6 +13,8 @@
 //! | 2  |              | seconds since the Unix epoch                      |
 //! | 3  | microseconds | NIL, after sleeping at least that long            |
 //! | 4  | Unix seconds | UTC offset in seconds east * 2 + 1 if DST applies |
+//! | 5  |              | allocated bytes on the current heap              |
+//! | 6  |              | cumulative collection pause microseconds         |
 //!
 //! Internal time units are microseconds.
 use super::Execution;
@@ -65,6 +67,12 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             micros(Duration::new(t[0] as u64, t[1] as u32))
         }
+        (Some(5), []) => {
+            let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+            heap.advance(exec.cons_next);
+            heap.allocated_bytes().min(isize::MAX as usize >> 1) << 1
+        }
+        (Some(6), []) => micros(unsafe { &*exec.heap.cast::<super::ConsSpace>() }.gc_pause),
         (Some(2), []) => match SystemTime::now().duration_since(UNIX_EPOCH) {
             Ok(d) => (d.as_secs() as usize) << 1,
             Err(e) => (-(e.duration().as_secs() as isize) as usize) << 1,

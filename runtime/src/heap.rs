@@ -86,6 +86,8 @@ pub struct ConsSpace {
     // Neither the Lisp token nor its referent keeps the other alive.
     weak: objects::AddressMap<usize>,
     serial: u32,
+    completed_bytes: usize,
+    pub(crate) gc_pause: std::time::Duration,
 }
 
 impl ConsSpace {
@@ -127,6 +129,8 @@ impl ConsSpace {
             young_hashes: Vec::new(),
             weak: Default::default(),
             serial: 0,
+            completed_bytes: 0,
+            gc_pause: std::time::Duration::ZERO,
         }
     }
 
@@ -444,15 +448,22 @@ impl ConsSpace {
         needed
     }
 
+    // Exclude the copied prefix and promotions. Only bytes created by
+    // the mutator count, including conses bumped directly by native code.
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.completed_bytes
+            .saturating_add((self.next - self.survivors) * STRIDE)
+            .saturating_add(self.objects.allocated)
+    }
+
     pub fn collect(
         &mut self,
         roots: &mut [usize],
         major: bool,
     ) -> Result<Collection, PromotionFailure> {
         static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let pause = TRACE
-            .get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some())
-            .then(std::time::Instant::now);
+        let trace = *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some());
+        let start = std::time::Instant::now();
         // No forwarding or root mutation until every possible promotion fits.
         let forced = major || self.available() < self.survivors;
         let cycle = self.finish_mark(roots, forced);
@@ -575,6 +586,7 @@ impl ConsSpace {
         evacuation.stats.vector_moves += evacuation.objects.packed_moves;
         self.objects
             .account_promoted_conses(evacuation.stats.promoted, self.grove.is_some());
+        self.completed_bytes = self.allocated_bytes();
         evacuation.objects.finish(&mut self.objects);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
@@ -583,7 +595,8 @@ impl ConsSpace {
         self.next = self.survivors;
         evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
         self.after_minor(roots, cycle, &mut evacuation.stats);
-        if let Some(start) = pause {
+        self.gc_pause += start.elapsed();
+        if trace {
             eprintln!("gc pause_us={}", start.elapsed().as_micros());
         }
         Ok(evacuation.stats)
@@ -679,6 +692,24 @@ impl Evacuation {
 #[cfg(test)]
 mod reservation_tests {
     use super::*;
+
+    #[test]
+    fn allocation_clock_counts_new_bytes_once_across_promotion() {
+        let mut heap = ConsSpace::program(128);
+        let initial = heap.allocated_bytes();
+        let mut roots = [heap.cons(0, 0).unwrap()];
+        assert_eq!(heap.allocated_bytes(), initial + STRIDE);
+        roots[0] = heap.objects.vector(roots.into_iter()).unwrap();
+        let total = heap.allocated_bytes();
+        assert!(total > initial + STRIDE);
+        for major in [false, false, true] {
+            heap.collect(&mut roots, major).unwrap();
+            assert_eq!(heap.allocated_bytes(), total);
+        }
+        heap.cons(0, 0).unwrap();
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.allocated_bytes(), total + STRIDE);
+    }
 
     #[test]
     fn weak_handles_follow_moves_and_expire_before_reuse() {

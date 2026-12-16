@@ -5,6 +5,7 @@
 import os
 from pathlib import Path
 import pty
+import re
 import shutil
 import subprocess
 import tempfile
@@ -128,6 +129,26 @@ with tempfile.TemporaryDirectory() as directory:
                            capture_output=True, timeout=90)
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
+
+    # Check the interactive and FASL paths, including zero values,
+    # a dynamically redirected report, and an allocation across a GC.
+    report = r"(\d+) us elapsed, (\d+) us CPU, (\d+) us GC, (\d+) bytes allocated"
+    rows = run("(cl:time (+ 2 3))\n(time (values))\n(time (values 11 22 33))\n")
+    assert len(rows) == 7 and rows[1] == "5" and rows[4:] == ["11", "22", "33"], rows
+    assert all(re.fullmatch(report, rows[i]) for i in [0, 2, 3]), rows
+    (work / "timed.lisp").write_text("""
+(defun timed-list (x)
+  (time (progn (egcl-ext:gc :full t) (list x x x))))
+(defun timed-once ()
+  (let ((n 0))
+    (let ((text (with-output-to-string (*trace-output*) (time (incf n)))))
+      (list n (not (null (search "bytes allocated" text)))))))
+""")
+    run('(compile-file "timed.lisp")')
+    rows = run('(load "timed.fasl")\n(timed-list 3)\n(timed-once)\n')
+    assert rows[0] == "T" and rows[2:] == ["(3 3 3)", "(1 T)"], rows
+    match = re.fullmatch(report, rows[1])
+    assert match and int(match[3]) > 0 and int(match[4]) >= 48, rows
 
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
