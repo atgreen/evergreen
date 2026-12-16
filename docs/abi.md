@@ -875,8 +875,16 @@ size, outside the traced homes. The walker validates that count against
 the installed range and derives the padded incoming width from it.
 This copy survives calls, polls and tier changes even after the tagged
 count used by default forms dies. Omitted register and stack arguments
-are never read. The collector sees initialized homes throughout default
-evaluation, including while an initializer calls another function.
+are never used as Lisp values. Missing stack words are never read.
+The collector sees initialized roots throughout default evaluation,
+including while an initializer calls another function.
+
+The first optional is absent exactly when the count equals the minimum.
+Without a rest or keyword tail, the last optional is present exactly
+when the count equals the maximum. If it has no supplied-p variable,
+that equality can skip the initializer directly. Intermediate positions
+still require an ordered comparison because several arguments can be
+absent at once.
 
 For the general `&rest` path, the entry spills the six incoming registers below the frame
 for the nonpolling helper at execution offset 248. Only supplied surplus

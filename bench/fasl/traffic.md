@@ -197,3 +197,15 @@ and selects the optional argument with CMOVA before storing it once.
 change including any code placement effects. In [five separate pairs
 with optimized SBCL](hash-optional-maps-sbcl.csv), SBCL took 5.55 and
 6.12 ms per 1,048,576 lookups versus EGCL's 27.16 and 29.38 ms.
+
+### Optional count comparisons (eg2-cr0a1)
+
+Against 3bc279be, the same [13 adaptive pairs](hash-count.csv)
+gave hit and miss ratios of 1.002 (0.988–1.011) and 0.991 (0.986–1.007).
+Neither interval establishes a speedup. [Five pairs against optimized
+SBCL](hash-count-sbcl.csv) gave hit and miss medians of 5.58 and 6.10 ms
+for SBCL and 27.39 and 30.09 ms for EGCL. The measured build preceded
+the rest-drain recognition fix. The promoted %GETHASH wrapper was
+byte-identical after that fix. It shrank from 362 to 334 bytes by
+replacing the ordered type-checked comparison and a jump with one
+equality branch over the default.

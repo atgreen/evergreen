@@ -2458,10 +2458,19 @@ slots. Assign each ID before following any edge, including backedges."
            (optional-source (index init supplied)
              (lambda (scope)
                (let ((missing (gensym)) (done (gensym)))
-                 (emit :exit-ge (constant index) (1- arity) missing)
-                 (when supplied (emit :copy supplied (constant t)))
-                 (emit :jump done)
-                 (emit :label missing)
+                 ;; At the upper bound a supplied last argument can
+                 ;; skip its initializer directly. Rest and key calls
+                 ;; may have more arguments than positional homes.
+                 (cond ((and (not (or supplied keys rest-tail)) (= (1+ index) (1- arity)))
+                        (emit :branch-eq (constant (1+ index)) (1- arity) done))
+                       (t
+                        ;; The entry check already excludes counts below
+                        ;; MINIMUM. Only later defaults need an inequality.
+                        (emit (if (= index minimum) :branch-eq :exit-ge)
+                              (constant index) (1- arity) missing)
+                        (when supplied (emit :copy supplied (constant t)))
+                        (emit :jump done)
+                        (emit :label missing)))
                  (emit :copy index (expr init scope))
                  (when supplied (emit :copy supplied (constant nil)))
                  (emit :label done)
