@@ -128,9 +128,16 @@ impl Window {
     ///
     /// # Safety
     /// No other thread or signal handler may access the environment,
-    /// including through libc, during any invocation of this window.
+    /// including through libc, during a write. A registered guard must
+    /// stop any such threads before granting permission.
     pub unsafe fn enable_environment_writes(&mut self) {
         self.environment_writable = true;
+    }
+
+    /// Require the embedding application's worker to stop before libc
+    /// may mutate the environment. This never grants write permission.
+    pub fn guard_environment_writes(&mut self, guard: impl Fn() -> bool + Send + Sync + 'static) {
+        self.before_env_write = Some(Box::new(guard));
     }
 }
 
@@ -652,6 +659,12 @@ pub(super) unsafe extern "C" fn access(
     }
     if !exec.environment_writable
         || super::embedded::STARTED.load(std::sync::atomic::Ordering::Acquire)
+        || exec.parallel
+        // SAFETY: a non-null context belongs to the active invocation.
+        // Guarded windows refuse context-free writes at entry.
+        || unsafe { exec.context.cast::<super::PollContext>().as_ref() }
+            .and_then(|ctx| ctx.before_env_write)
+            .is_some_and(|guard| !guard())
     {
         exec.pending = exec.type_error;
         return 0;

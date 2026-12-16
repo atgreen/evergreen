@@ -263,6 +263,28 @@ The resident allocator uses ordinary vectors for occupancy until packed
 bit vectors are available. It compares weights per live position by
 cross multiplication, preserving exact priority and stable tie order.
 
+### Default REPL promotion
+
+On Linux x86-64, plain `make` keeps the saved image in T1. Named
+functions defined in the REPL or loaded from FASLs already have
+entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner
+feeds those counters to the [adaptive scheduler](#experimental-adaptive-scheduling)
+between inputs. Its unscaled thresholds are 1,024 calls, 16,384 total
+backedges, or at least 128 calls with 16,384 combined events. The
+ordinary build has no saved-unit profiles or live OSR checkpoints.
+Use `EGCL_AUTO_T2=0` for a T1 control.
+
+The first eligible job starts a single worker. Publication is quiet
+and happens only at a later input boundary. A failed compilation
+leaves the original entry active. An environment write joins the
+worker before changing libc state. An unpublished job can be retried
+at a subsequent boundary. The worker has its own heap and floating-point
+trap settings. The application keeps its trap settings across inputs.
+
+Run `python3 tests/asdf/default-promotion.py` on a normal bundle.
+The separate profile build below additionally instruments saved
+definitions and provides explicit modes for tracing and live OSR.
+
 ### Automatic promotion in the saved REPL
 
 Build the profile bundle above and start it with
