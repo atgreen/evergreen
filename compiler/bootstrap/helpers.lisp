@@ -50,6 +50,19 @@
                                 (t (funcall callee))))))))))))
 
 #+egcl
+(defun helper-import (s name)
+  ;; Reserve the identity of a forward reference without defining it.
+  ;; The resolver remains callable before publication and after removal.
+  (let ((fn (helper-callable s name)))
+    (if (and fn (session-function-publisher s)
+             (not (gethash name (session-helpers s))))
+        (let ((base (if (consp name) (second name) name)) (writer (consp name)))
+          (unless (eq :loaded (gethash name (session-functions s)))
+            (egcl-prim::library-helper "%RESERVE-FUNCTION" base writer))
+          (vector base writer fn))
+        fn)))
+
+#+egcl
 (defun link-resident-structures (s core)
   ;; Reserve the upper range for dynamic layouts, disjoint from the
   ;; dense image layouts. FASLs also retain the symbolic descriptors.
@@ -195,7 +208,7 @@
                  ;; test. Share its index within this body, including
                  ;; separately read (SETF name) forms.
                  (or (and imports (gethash name imports))
-                     (let ((fn (helper-callable s name)))
+                     (let ((fn (helper-import s name)))
                        (when fn
                          (if imports
                              (setf (gethash name imports)

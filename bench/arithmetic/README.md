@@ -1828,3 +1828,85 @@ prior EGCL gave automatic 0.9777 [0.9727, 0.9818] and T1 1.0053
 [0.9457, 1.0309]. Both promoted integer bodies measured 1047 bytes
 and the inner loop disassembled identically. No speedup attributed
 to this change on integer inputs.
+
+### Live named linkage (eg2-v3f1, eg2-59xy)
+
+The short mixed-vector gap was mostly in the call. Reusing the same
+mixed-capable body with #(1 2 4) still cost about 30 ns, as did calling it
+with an empty vector. The old caller's MOV/CALL reached a Lisp forwarding
+closure that resolved the symbol and repacked arguments. Optimized SBCL
+called LENGTH and GENERIC-+ inside the reduction, yet finished sooner.
+
+With perf record -e cpu_core/cycles/u -c 400009 on CPU 3 over startup,
+promotion and 90M short calls, symbol_link, symbol_cell and five packet
+functions (save_rest, pop_value, reserve_packet, restore, prepare)
+accounted for 53.5% of samples before and 0.16% after linking the
+caller directly through the [shared slot](../../docs/abi.md#named-linkage).
+These sample shares include warmup. They are not exact cycle counts.
+
+Use the preceding automatic promotion protocol on x86-64 Linux. Run
+local.py with --mixed-vector MODE --cpu on CPU 3, 15 randomized pairs.
+The driver and callee must both reach T2. First, last and integers
+change the input only after training the same short retry. SBCL used
+speed 3, safety 1 and debug 0. Times are median process CPU ns per
+call, ratios are medians of paired ratios with 95% bootstrap intervals.
+
+| Baseline | Mode | Calls/sample | Baseline ns | EGCL ns | CPU ratio |
+|---|---|---:|---:|---:|---|
+| Previous EGCL | short | 56M | 32.36 | 5.05 | 0.1562 [0.1434, 0.1646] |
+| Previous EGCL | long | 6M | 84.21 | 58.40 | 0.6926 [0.6261, 0.6956] |
+| SBCL | long | 6M | 101.39 | 58.25 | 0.5745 [0.5641, 0.5987] |
+| SBCL | short | 56M | 7.74 | 5.06 | 0.6618 [0.5822, 0.6643] |
+| SBCL | short repeat | 66M | 7.61 | 5.05 | 0.6641 [0.6622, 0.6652] |
+| SBCL | first | 66M | 8.25 | 6.11 | 0.7399 [0.6919, 0.7417] |
+| SBCL | last | 66M | 5.85 | 4.44 | 0.7586 [0.7548, 0.7654] |
+| SBCL | integers | 66M | 4.69 | 3.79 | 0.8022 [0.7871, 0.8086] |
+| SBCL | short, shifted | 56M | 7.60 | 5.63 | 0.7407 [0.7376, 0.7478] |
+
+The repeat and order controls follow a linker refactor. For the
+placement control, rebuild with the last install_body argument in
+Arena::link_body set to 16 for promoted bodies only. The installed
+initial and retry bodies both began at page offset 16 in the JIT dump.
+Validation jobs overlapped some runs. Results cover warmed calls only.
+EGCL still took hundreds of milliseconds to promote and retry, including
+the driver's sleeps. SBCL was ready in under 3 ms.
+
+EGCL 0.1.0 and SBCL 2.6.10-1.fc44 used undeclared Lisp. EGCL warmup
+and phase change were 291 and 32 ms for the short repeat and 286 and
+41 ms for the long comparison. As an independent control, --sum-vector
+--iterations 6000000 --cpu against previous EGCL gave automatic T2
+0.5691 [0.5654, 0.5722] and --t1 0.8277 [0.7737, 0.8877]. Both tiers
+benefit from resolving names at link time. This comparison does not
+isolate speculative arithmetic or establish a whole-application gain.
+
+### Forward calls (eg2-whxe)
+
+Add --forward to local.py to define MANY-WALK-ARRAY before WALK-ARRAY.
+Previously the call used a forwarding closure forever, even when the
+target was available by the time T2 compiled the caller. In a diagnostic
+build, increment a dynamically bound counter at entry to the forwarding
+closure in helper-callable. A thousand calls through a forward reference
+to a one-argument increment produced 1,000 wrapper entries with early
+reservation disabled and zero with reservation enabled. The live JIT test
+checks that the T1 forward caller, its T2 replacement and a second T2
+caller defined after publication load the same slot.
+
+Uninstrumented binaries, same x86-64 CPU 3, versions, undeclared
+source and safety settings as above. Use --forward --cpu, 15 paired
+samples. Median CPU ns/call and paired CPU ratios with 95% intervals.
+
+| Mode | Baseline | Calls/sample | Baseline ns | EGCL ns | Ratio |
+|---|---|---:|---:|---:|---|
+| --mixed-vector short | previous EGCL | 56M | 33.36 | 5.07 | 0.1549 [0.1512, 0.1624] |
+| --mixed-vector short | SBCL | 56M | 7.60 | 5.06 | 0.6647 [0.6629, 0.6660] |
+| --sum-vector --t1 | previous EGCL | 3.6M | 185.70 | 156.09 | 0.8342 [0.8236, 0.8407] |
+
+Warmup and phase change for the SBCL comparison took 238 and 30 ms
+on EGCL and under 1 ms each on SBCL. Other validation work overlapped.
+Normal-order and forward-order EGCL now have similar short-vector times.
+
+In the same counter experiment, 1,000 conversions of "Héλ🌲" with
+BABEL:STRING-TO-OCTETS and :ENCODING :UTF-8 returned 9,000 octets
+in total. Both driver and conversion reached T2. Neither configuration
+entered the forwarding closure during these conversions. No Babel
+speedup is inferred from the named-call benchmark.

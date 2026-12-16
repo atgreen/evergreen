@@ -42,6 +42,34 @@ jc .Ltransfer
 
 Two dependent data reads, matching the count in the SBCL control. Reserve a single contiguous 1.75 GiB virtual window for code, veneers and linkage at startup. Commit pages on demand. Give each binding one canonical aligned slot. Code in the window reaches every slot via signed RIP displacement or ADRP. Reject reservation failure explicitly. On exhaustion first reclaim retired bodies, decline speculative jobs and signal storage exhaustion for mandatory installs that still cannot fit. Rebinding updates a single slot without a global stop. Invalidating elided dependencies still follows the separate tiering protocol. On Arm use ADRP/ADD, LDR X7 from the slot, LDUR X10,[X7,#5] and BLR X10, subject to [instruction publication](targets.md). GC patches slots during a stop. Prohibit polls from slot load through entry publication. Per-instance closure promotion may use a shared dispatch stub with its costs reported separately. Benchmark actual linked sequences, including cache misses, before claiming parity.
 
+Live calls to arena functions use that sequence in both
+T1 and T2. The running Lisp compiler supplies a three-element import
+vector containing the base symbol, SETF flag and forwarding closure.
+Only the symbolic name goes into a FASL. At installation the arena
+shares one pair of adjacent pool slots per name and SETF flag across
+callers. For a movable symbol the key uses the stable function-cell
+address copied by GC. A pinned symbol is its own key. Two aliases of
+the same function have independent slots.
+
+The first slot holds the current callable. The second roots the resolver
+for FMAKUNBOUND. Both are traced. Publish new slot indices only after
+the body has linked successfully. Under the current single-mutator
+publication protocol, replacing a definition updates the call slot and
+function cell before returning to Lisp. Removal selects the resolver,
+which signals UNDEFINED-FUNCTION until the next definition. A captured
+function object keeps its old identity.
+
+Primitive version 56 adds SYMBOL-CELL mode 12, %RESERVE-FUNCTION.
+For a forward reference, reserve the stable pair before linking the
+caller. Leave the reader and writer cells empty. FBOUNDP stays false
+and the call slot starts with the resolver, so calling an undefined
+function still signals UNDEFINED-FUNCTION. Later publication fills
+the slot without patching executable code or recompiling the caller.
+The same rule applies to imports resolved while loading a FASL.
+Static image bindings and recorded image builds retain their existing
+resolution paths. Dynamic arena linkage cannot be dumped into a saved image.
+
+
 ### Large calls
 
 Up to 256 actuals use the ordinary stack overflow area. Above 256 retain the first six registers and put a tagged vector of the remaining arguments in the first overflow slot. Determine shape from count alone. Generate the extra comparison only in variable or wide entries and common error stubs. Fixed small entries compare the exact count as usual. A rejected wide call roots the vector instead of scanning count minus six stack words. Use bounded chunks and polls while packing APPLY or MULTIPLE-VALUE-CALL. Do not expose the vector as an escaping rest list. Tail jumps require compatible storage and ownership. Check 255, 256, 257, 65536 and a million arguments, allocation failure, invalid lists and overflow. Test large counts via internal probes before allocating. The advertised limit does not guarantee memory availability.

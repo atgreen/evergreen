@@ -75,6 +75,8 @@ impl Preflight {
     }
 }
 
+type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
+
 pub(super) struct Arena {
     preflight: Preflight,
     pub(super) code: Window,
@@ -82,6 +84,9 @@ pub(super) struct Arena {
     // Keys are pinned symbol identities or stable addresses of the pair
     // for movable symbols. Only immutable native bodies may occupy them.
     pub(super) functions: std::collections::BTreeMap<usize, Box<[AtomicUsize; 2]>>,
+    // The first slot holds the current target, the next the resolver
+    // used on FMAKUNBOUND. Both participate in ordinary pool tracing.
+    pub(super) named_slots: NamedSlots,
     used: u32,
     collections: std::cell::Cell<usize>,
     moves: std::cell::Cell<usize>,
@@ -234,6 +239,7 @@ impl Window {
                 preflight: Preflight::default(),
                 code,
                 functions: Default::default(),
+                named_slots: Default::default(),
                 used: 0,
                 recording: None,
                 collections: Default::default(),
@@ -411,6 +417,46 @@ impl Arena {
         self.code.callable(id)
     }
 
+    // Live imports are #(base-symbol writer-p resolver). FASLs carry only
+    // symbolic names. Never use the current callable as the key: aliases
+    // can be rebound independently. A moving symbol carries the stable
+    // address of its pair, while a pinned symbol is its own key.
+    fn named_slot(
+        &mut self,
+        heap: &ConsSpace,
+        import: usize,
+        resolver: usize,
+        pending: &mut NamedSlots,
+        next: &mut u32,
+    ) -> Result<Option<u32>, LoadError> {
+        let symbol = heap.element(import, 0).ok_or(LoadError::Format)?;
+        let writer = heap.element(import, 1).ok_or(LoadError::Format)? != heap.nil();
+        let key = heap.objects.symbol_link_key(symbol).unwrap_or(symbol);
+        let name = (key, writer);
+        if self.recording.is_some() {
+            return Ok(None);
+        }
+        if let Some(&slot) = self.named_slots.get(&name).or_else(|| pending.get(&name)) {
+            return Ok(Some(slot));
+        }
+        let Some(pair) = self.functions.get(&key) else {
+            return Ok(None);
+        };
+        let bound = pair[usize::from(writer)].load(Ordering::Acquire);
+        let target = if bound == 0 { resolver } else { bound };
+        let slot = *next;
+        if slot as usize + 1 >= self.code.slots {
+            self.grow_pool()?;
+        }
+        // Publish the indices only after the entire body links. A failed
+        // install leaves both slots outside the traced prefix for reuse.
+        self.code.slot(slot)?.store(target, Ordering::Relaxed);
+        self.code.slot(slot + 1)?.store(resolver, Ordering::Relaxed);
+        pending.insert(name, slot);
+        *next += 2;
+        Ok(Some(slot))
+    }
+
     fn link_body(
         &mut self,
         mut obj: Verified<'_>,
@@ -420,11 +466,21 @@ impl Arena {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
         // Never reconstruct compiler identities from printed names.
+        let mut pending = std::collections::BTreeMap::new();
         let mut next = self.used;
         let mut indices = std::collections::BTreeMap::new();
         for (_, patch) in &mut obj.patches {
             let key = match *patch {
                 Destination::Local(_) | Destination::Profile { .. } => continue,
+                // A checked increment resumes the original helper before
+                // ADD. Match the restored frame to its actual T1 owner.
+                Destination::Resume(_, Phase::Before, Some(bytes))
+                    if baseline.is_some_and(|id| {
+                        self.code.bodies[id].metadata.frame.tagged_end == bytes
+                    }) =>
+                {
+                    continue;
+                }
                 Destination::Slot(i) => (0, i),
                 Destination::Symbol(i) => (1, i),
                 Destination::String(i) => (2, i),
@@ -441,10 +497,21 @@ impl Arena {
                         .element(pools, key.0)
                         .and_then(|v| heap.element(v, key.1 as usize))
                         .ok_or(LoadError::Bounds)?;
-                    if key.0 == 0 && value & TAG_MASK as usize != CALLABLE_TAG as usize {
-                        return Err(LoadError::Format);
+                    if key.0 != 0 || value & TAG_MASK as usize == CALLABLE_TAG as usize {
+                        value
+                    } else {
+                        let resolver = heap.element(value, 2).ok_or(LoadError::Format)?;
+                        if resolver & TAG_MASK as usize != CALLABLE_TAG as usize {
+                            return Err(LoadError::Format);
+                        }
+                        if let Some(slot) =
+                            self.named_slot(heap, value, resolver, &mut pending, &mut next)?
+                        {
+                            *patch = Destination::Slot(slot);
+                            continue;
+                        }
+                        resolver
                     }
-                    value
                 } else {
                     0
                 };
@@ -463,6 +530,7 @@ impl Arena {
         let id = self
             .code
             .install_body(obj, baseline, &[], super::LinkMode::Helper, 0)?;
+        self.named_slots.extend(pending);
         self.used = next;
         Ok(id)
     }

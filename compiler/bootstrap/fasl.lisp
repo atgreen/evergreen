@@ -334,7 +334,7 @@
     (t (ecase (first link)
          (:layout-miss (layout-miss-helper s link))
          (:structure-error (structure-error-handler (second link)))
-         (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
+         (:name (or (helper-import s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
 (defun check-fasl-program (nodes count)

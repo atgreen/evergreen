@@ -280,7 +280,7 @@
             (declare (ignore env))
             (let ((arg (second form)))
               (cond
-                ((member arg '("%READ-FUNCTION" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
+                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))

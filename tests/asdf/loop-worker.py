@@ -309,6 +309,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                             assert call("(dotimes (i 5000) (pass-small 42))") == "NIL"
                             time.sleep(.01)
             check_backoff(call)
+            check_linkage(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -420,6 +421,38 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert any(op.startswith("add ") for op in hot), hot
     check_leaf(leaf, work)
     check_loop(body, work)
+
+
+def check_linkage(call):
+    # The first reader and writer precede both definitions. Reserving
+    # linkage must neither bind them nor make them visible to FBOUNDP.
+    assert call("(defun read-link (x) (linked x))") == "READ-LINK"
+    assert call("(defun write-link (v x) (setf (linked x) v))") == "WRITE-LINK"
+    assert call("(list (fboundp 'linked) (fboundp '(setf linked)))") == "(NIL NIL)"
+    assert call("(handler-case (read-link 4) (undefined-function () :ok))") == ":OK"
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(defun linked (x) (+ x 1))") == "LINKED"
+    assert call("(handler-case (write-link 10 4) (undefined-function () :ok))") == ":OK"
+    assert call("(defun (setf linked) (y x) (+ y x))") == "(SETF LINKED)"
+    assert call("(defparameter *old-link* #'linked)") == "*OLD-LINK*"
+    assert call("(defun other-link (x) (linked x))") == "OTHER-LINK"
+    for caller in ("read-link", "other-link"):
+        assert call(f"({caller} 4)") == "5"
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{caller})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 20000) ({caller} 1))") == "NIL"
+            time.sleep(.01)
+    assert call("(write-link 10 4)") == "14"
+    assert call("(defun linked (x) (+ x 2))") == "LINKED"
+    assert call("(defun (setf linked) (y x) (- y x))") == "(SETF LINKED)"
+    assert call("(list (read-link 4) (other-link 5) (write-link 10 4))") == "(6 7 6)"
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(fmakunbound 'linked)") == "LINKED"
+    assert call("(handler-case (read-link 4) (undefined-function () :ok))") == ":OK"
+    assert call("(write-link 10 4)") == "6"
+    assert call("(defun linked (x) (+ x 3))") == "LINKED"
+    assert call("(list (other-link 4) (funcall *old-link* 4))") == "(7 5)"
 
 
 def check_backoff(call):

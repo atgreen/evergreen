@@ -669,6 +669,39 @@ with tempfile.TemporaryDirectory() as directory:
         "EMPTY-TAIL", "((NIL NIL NIL) (T NIL NIL) (T 1 (2 3)))", "(1 2 3 4 5 6 7)",
         "NORMAL-KEYS", "((NIL NIL) (12 (:X 12)))"]
 
+    # A FASL stores the name, never a slot address from its builder.
+    # Link it in another process and replace a native target by a closure.
+    client = work / "call.lisp"
+    client.write_text("(defun fasl-call (x) (link-fn x))")
+    run('(defun link-fn (x) (+ x 1))\n(compile-file "call.lisp")')
+    client.unlink()
+    assert run("""
+(defun link-fn (x) (+ x 2))
+(load "call.fasl")
+(fasl-call 40)
+(let ((offset 3)) (defun link-fn (x) (+ x offset)))
+(dotimes (i 300000) (cons i i))
+(fasl-call 40)
+(fmakunbound 'link-fn)
+(handler-case (fasl-call 40) (undefined-function () :gone))
+(defun link-fn (x) (+ x 4))
+(fasl-call 40)
+""") == ["LINK-FN", "T", "42", "LINK-FN", "NIL", "43", "LINK-FN", ":GONE", "LINK-FN", "44"]
+    # Repeat with the imported function still undefined at load time.
+    assert run("""
+(load "call.fasl")
+(fboundp 'link-fn)
+(handler-case (fasl-call 40) (undefined-function () :missing))
+(dotimes (i 300000) (cons i i))
+(defun link-fn (x) (+ x 5))
+(fasl-call 40)
+(fmakunbound 'link-fn)
+(handler-case (fasl-call 40) (undefined-function () :gone))
+(defun link-fn (x) (+ x 6))
+(fasl-call 40)
+""") == ["T", "NIL", ":MISSING", "NIL", "LINK-FN", "45", "LINK-FN", ":GONE", "LINK-FN", "46"]
+    (work / "call.fasl").unlink()
+
     # Installed callers must follow replacement and removal, including
     # setter names, missing optional arguments, NIL values and rest tails.
     assert run("""
