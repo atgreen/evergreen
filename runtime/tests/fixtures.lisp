@@ -37,16 +37,21 @@
              (12 :bind-values 3) (13 :read-special 5 0)
              (14 :return 1 2 3 4 5)))
 ;; Force GC with a queued closure, a parked worker and a completed result.
+;; Threads run in parallel, so yield until the worker's status is final.
 (save-test "TEAM-PARK" 607 1 4 8
            '((1 :bind-special 2 0) (2 :save-values 3)
              (3 :constant 4 1) (4 :process-env 5 33 4 0 1)
              (5 :constant 0 0) (6 :constant 2 0) (7 :constant 3 0)
              (8 :constant 4 6) (9 :process-env 6 33 4) (10 :poll)
              (11 :process-env 6 33 4) (12 :poll) (13 :poll)
-             (14 :constant 4 5) (15 :process-env 4 33 4 5)
-             (16 :read-special 2 0) (17 :unbind-special)
-             (18 :bind-values 3) (19 :read-special 7 0)
-             (20 :return 1 2 3 4 7)))
+             (14 :label wait) (15 :constant 4 2) (16 :process-env 6 33 4 5)
+             (17 :constant 4 0) (18 :branch-eq 6 4 again) (19 :jump joined)
+             (20 :label again) (21 :constant 4 6) (22 :process-env 6 33 4)
+             (23 :poll) (24 :jump wait) (25 :label joined)
+             (26 :constant 4 5) (27 :process-env 4 33 4 5)
+             (28 :read-special 2 0) (29 :unbind-special)
+             (30 :bind-values 3) (31 :read-special 7 0)
+             (32 :return 1 2 3 4 7)))
 ;; Both fibers must yield once before either can finish. GC at every
 ;; poll moves the two environments across carrier and sibling execution.
 (save-test "FIBER-PAIR" 609 1 2 8

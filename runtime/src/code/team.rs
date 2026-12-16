@@ -1061,7 +1061,13 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
                     heap.advance(exec.cons_next);
                     unsafe { refill(exec) };
                 }
-                exec.requested_gc || exec.cons_next >= exec.cons_end || heap.objects.due()
+                // Forced mode collects at every poll, as with one thread.
+                let forced = unsafe { exec.context.cast::<PollContext>().as_ref() }
+                    .is_some_and(|ctx| ctx.force);
+                forced
+                    || exec.requested_gc
+                    || exec.cons_next >= exec.cons_end
+                    || heap.objects.due()
             };
             if !needed {
                 break;
