@@ -495,6 +495,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                      if op.startswith("cmp ") and ",%rcx" in op
                      and rows[i + 1][1].startswith("jne "))
         slow = int(rows[guard + 1][1].split()[-1], 16)
+        if entry_name == "FLEXIBLE":
+            # Both arguments are optional in the dispatch entry. Its
+            # exact-count guard fits imm8 and there is no lower bound.
+            assert not any(op.startswith("jb ") for _, op in rows[:guard]), rows[:guard]
+            assert body[rows[guard][0]:rows[guard + 1][0]] == bytes.fromhex("48 83 f9 02")
         fast = [op for pc, op in rows[guard + 2:] if pc < slow]
         assert all(op.startswith(("mov", "xor", "lea")) for op in fast[:-1]), fast
         assert fast[-1].startswith("jmp ") and int(fast[-1].split()[-1], 16) > restore, fast

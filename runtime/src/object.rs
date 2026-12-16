@@ -564,6 +564,20 @@ fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
     Ok(end)
 }
 
+// CMP RCX, count followed by a near conditional branch. The short
+// immediate sign-extends, so only its nonnegative half denotes a count.
+fn count_guard(code: &[u8]) -> Result<(u32, u8, &[u8]), LoadError> {
+    let (count, branch) = match code {
+        [0x48, 0x83, 0xf9, n @ 0..=127, rest @ ..] => (u32::from(*n), rest),
+        [0x48, 0x81, 0xf9, a, b, c, d, rest @ ..] => (u32::from_le_bytes([*a, *b, *c, *d]), rest),
+        _ => return Err(LoadError::Format),
+    };
+    let [0x0f, condition, _, _, _, _, rest @ ..] = branch else {
+        return Err(LoadError::Format);
+    };
+    Ok((count, *condition, rest))
+}
+
 /// Check frame and root map bounds. Instruction selection and the
 /// completeness of compiler-generated liveness maps are trusted.
 pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
@@ -652,19 +666,18 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     {
         return Err(LoadError::Format);
     }
+    let (first, condition, rest) = count_guard(&body[11..])?;
     let arity = if ranged {
-        // Both unsigned bounds precede the raw count spill at [rsp].
-        let code = body.get(11..41).ok_or(LoadError::Format)?;
-        if code[..3] != [0x48, 0x81, 0xf9]
-            || code[7..9] != [0x0f, 0x82]
-            || code[13..16] != [0x48, 0x81, 0xf9]
-            || code[20..22] != [0x0f, 0x87]
-            || code[26..30] != [0x48, 0x89, 0x0c, 0x24]
-        {
+        // A leading JA implies minimum zero. Accept older explicit
+        // JB 0 bounds as well. The raw count must still spill at [rsp].
+        let (min, (max, upper, spill)) = match condition {
+            0x82 => (first, count_guard(rest)?),
+            0x87 => (0, (first, condition, rest)),
+            _ => return Err(LoadError::Format),
+        };
+        if upper != 0x87 || !spill.starts_with(&[0x48, 0x89, 0x0c, 0x24]) {
             return Err(LoadError::Format);
         }
-        let min = u32::from_le_bytes(code[3..7].try_into().unwrap());
-        let max = u32::from_le_bytes(code[16..20].try_into().unwrap());
         if let Some(start) = rest_start {
             if start < min || start >= homes || max != COUNT_LIMIT - 1 {
                 return Err(LoadError::Format);
@@ -674,13 +687,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         min..=max
     } else {
-        let arity = match body.get(11..) {
-            Some([0x48, 0x83, 0xf9, n @ 0..=127, 0x0f, 0x85, ..]) => u32::from(*n),
-            Some([0x48, 0x81, 0xf9, a, b, c, d, 0x0f, 0x85, ..]) => {
-                u32::from_le_bytes([*a, *b, *c, *d])
-            }
-            _ => return Err(LoadError::Format),
-        };
+        if condition != 0x85 {
+            return Err(LoadError::Format);
+        }
+        let arity = first;
         let expected = if arity > STACK_ARGUMENT_LIMIT {
             1
         } else {
@@ -1515,7 +1525,20 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, ResumeKeys, literal_load};
+    use super::{Phase, ResumeKeys, count_guard, literal_load};
+
+    #[test]
+    fn count_guards_require_complete_branches_and_nonnegative_short_counts() {
+        let mut short = [0x48, 0x83, 0xf9, 127, 0x0f, 0x87, 0, 0, 0, 0];
+        assert_eq!(count_guard(&short).unwrap(), (127, 0x87, &[][..]));
+        for len in 0..short.len() {
+            assert!(count_guard(&short[..len]).is_err());
+        }
+        short[3] = 128;
+        assert!(count_guard(&short).is_err());
+        let long = [0x48, 0x81, 0xf9, 128, 0, 0, 0, 0x0f, 0x82, 0, 0, 0, 0];
+        assert_eq!(count_guard(&long).unwrap(), (128, 0x82, &[][..]));
+    }
 
     #[test]
     fn resume_keys_reject_duplicates_across_dense_and_sparse_ids() {

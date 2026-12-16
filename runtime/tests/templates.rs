@@ -2421,6 +2421,16 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
         .unwrap();
     let meta = w.metadata(optional).unwrap();
     assert_eq!(meta.arity, 6..=7);
+    // Both count comparisons fit imm8. Reject a signed short count,
+    // reversed branch conditions or a damaged raw-count spill.
+    let original = &files["ROOT-OPTIONAL"];
+    let guards = original.len() - w.text(optional).unwrap().len() + 11;
+    assert_eq!(&original[guards..guards + 4], &[0x48, 0x83, 0xf9, 6]);
+    for (offset, byte) in [(3, 128), (5, 0x87), (15, 0x82), (23, 0)] {
+        let mut damaged = original.clone();
+        damaged[guards + offset] = byte;
+        assert!(verify(&damaged).is_err(), "bad count guard at {offset}");
+    }
     assert_eq!(meta.return_masks, [1, 0]);
     assert_eq!(meta.poll_masks.len(), 1);
     // The untagged count below the homes must never be a GC root.
