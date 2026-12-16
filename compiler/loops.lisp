@@ -82,11 +82,12 @@
 
 (defstruct induction counter bound stride update test latch)
 
-(defun copy-source (name)
+(defun copy-source (name &optional block)
   ;; Stop at phis, including a loop-carried copy. A chain of pure
   ;; instructions cannot cycle without going through a phi.
   (loop for origin = (ssa-name-origin name)
-        while (and (instruction-p origin) (eq :copy (instruction-op origin)))
+        while (and (or (null block) (eq block (ssa-name-block name)))
+                   (instruction-p origin) (eq :copy (instruction-op origin)))
         do (setf name (first (instruction-inputs origin))))
   name)
 

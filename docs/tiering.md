@@ -1372,6 +1372,24 @@ cycles, then perform two narrowing sweeps. Check the resulting bounds
 against every propagated edge before using arithmetic proofs. An unknown
 generic sum may return a non-fixnum. Sampled tags provide no proof.
 
+For a local call lowered to bindings, a successful integer test
+applies to every unchanged copy of the tested value. For example,
+
+```lisp
+(defun bounded (x)
+  (flet ((step-up (y)
+           (let ((ok (typep y '(integer 0 100))))
+             (if ok (+ x 1) 0))))
+    (step-up x)))
+```
+
+T2 follows the saved predicate back to the test and the parameter
+back to the original argument. On the true branch it can increment X
+without another tag or overflow check. It stops at a phi, where paths
+can disagree. When compiling with OSR imports, it follows only copies
+and tests in the branch's own block. Imported homes may hold unrelated
+values even when the ordinary entry would have made them equal.
+
 For ASH-RIGHT with a proven fixnum dividend and a count interval
 within 0 through 62, shift each endpoint by the count that makes
 its bound conservative. For example, shifting -101 through -5 right
