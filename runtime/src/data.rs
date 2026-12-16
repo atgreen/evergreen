@@ -378,32 +378,37 @@ impl PackedString {
     }
 
     pub fn text(&self) -> String {
-        self.slice(0, self.0[0].0[1] >> 1).unwrap()
+        string_text(&self.0)
     }
+}
 
-    pub(crate) fn slice(&self, start: usize, count: usize) -> Option<String> {
-        let end = start.checked_add(count)?;
-        if end > self.0[0].0[1] >> 1 {
-            return None;
-        }
-        Some(match self.0[0].0[0] as u32 {
-            LATIN1_STRING_LAYOUT => self.unpack::<8>(start, end),
-            BMP_STRING_LAYOUT => self.unpack::<16>(start, end),
-            STRING_LAYOUT => self.unpack::<32>(start, end),
-            _ => unreachable!("invalid string layout"),
+/// The whole text of a packed string, wherever its words live.
+pub(crate) fn string_text(words: &[Words]) -> String {
+    string_slice(words, 0, words[0].0[1] >> 1).unwrap()
+}
+
+pub(crate) fn string_slice(words: &[Words], start: usize, count: usize) -> Option<String> {
+    let end = start.checked_add(count)?;
+    if end > words[0].0[1] >> 1 {
+        return None;
+    }
+    Some(match words[0].0[0] as u32 {
+        LATIN1_STRING_LAYOUT => unpack::<8>(words, start, end),
+        BMP_STRING_LAYOUT => unpack::<16>(words, start, end),
+        STRING_LAYOUT => unpack::<32>(words, start, end),
+        _ => unreachable!("invalid string layout"),
+    })
+}
+
+fn unpack<const BITS: usize>(words: &[Words], start: usize, end: usize) -> String {
+    let per_word = 64 / BITS;
+    (start..end)
+        .map(|i| {
+            let word = i / per_word;
+            let bits = words[1 + word / 2].0[word % 2] >> lane_shift::<BITS>(i);
+            char::from_u32((bits & ((1 << BITS) - 1)) as u32).unwrap()
         })
-    }
-
-    fn unpack<const BITS: usize>(&self, start: usize, end: usize) -> String {
-        let per_word = 64 / BITS;
-        (start..end)
-            .map(|i| {
-                let word = i / per_word;
-                let bits = self.0[1 + word / 2].0[word % 2] >> lane_shift::<BITS>(i);
-                char::from_u32((bits & ((1 << BITS) - 1)) as u32).unwrap()
-            })
-            .collect()
-    }
+        .collect()
 }
 
 #[cfg(test)]

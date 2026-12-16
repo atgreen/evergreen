@@ -8,9 +8,11 @@ use crate::{
     abi::{
         ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT,
         FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, RATIO_LAYOUT, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT,
-        SYMBOL_LAYOUT, TAG_MASK,
+        SYMBOL_LAYOUT, TAG_MASK, STRING_LAYOUT, BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT,
+        LITERAL_STRING_SIZE, OCTET_VECTOR_LAYOUT, BIT_VECTOR_LAYOUT, DOUBLE_VECTOR_LAYOUT,
+        BIGNUM_LAYOUT, DOUBLE_LAYOUT,
     },
-    data::PackedString,
+    data::{PackedString, Words},
     verify::header,
 };
 use std::collections::{HashMap, HashSet};
@@ -103,12 +105,70 @@ pub(super) enum Object {
 // objects. The collector and image writer must trace the same words.
 pub(super) enum View<'a> {
     Double(&'a [Block]),
-    String(&'a PackedString),
+    String(&'a [Words]),
     PackedVector(&'a [Block]),
     Slots(&'a [Block]),
 }
 
-impl View<'_> {
+/// Words an object occupies, from its header alone. Literal strings flag
+/// their size field, and mixed instances encode a raw suffix in it. A
+/// zero header (a forwarded object) has no size.
+pub(super) fn object_words(header: usize) -> Option<usize> {
+    let layout = header as u32;
+    let size = (header >> SIZE_SHIFT) as u32;
+    let words = match layout {
+        STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => (size & !LITERAL_STRING_SIZE) as usize,
+        id if id >= FIRST_INSTANCE_LAYOUT => Object::instance_words(size)?.0,
+        _ => size as usize,
+    };
+    (words != 0).then_some(words)
+}
+
+impl<'a> View<'a> {
+    /// Read an object from its own header, with no index. This is how
+    /// objects in a contiguous space will be read.
+    ///
+    /// # Safety
+    /// `value` must be a tagged pointer to a live object with an intact
+    /// header, valid for `'a` and not mutated through another reference.
+    pub(super) unsafe fn raw(value: usize) -> Option<View<'a>> {
+        let base = value & !(TAG_MASK as usize);
+        let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
+        let blocks = object_words(header)?.div_ceil(2);
+        let blocks_at = || unsafe {
+            std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<Block>(base), blocks)
+        };
+        Some(match header as u32 {
+            STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => View::String(unsafe {
+                std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<Words>(base), blocks)
+            }),
+            OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
+                View::PackedVector(blocks_at())
+            }
+            DOUBLE_LAYOUT => View::Double(blocks_at()),
+            _ => View::Slots(blocks_at()),
+        })
+    }
+
+    /// The same kind over the same words.
+    fn same(&self, other: &View<'_>) -> bool {
+        let span = |v: &View<'_>| match v {
+            View::Double(w) => (0, w.as_ptr().addr(), w.len()),
+            View::String(w) => (1, w.as_ptr().addr(), w.len()),
+            View::PackedVector(w) => (2, w.as_ptr().addr(), w.len()),
+            View::Slots(w) => (3, w.as_ptr().addr(), w.len()),
+        };
+        span(self) == span(other)
+    }
+
+    /// The header of a slot object, as Object::header reports it.
+    fn header(&self) -> Option<usize> {
+        match self {
+            Self::Slots(words) => Some(words[0].0[0]),
+            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => None,
+        }
+    }
+
     pub(super) fn bounds(&self) -> std::ops::Range<usize> {
         match self {
             Self::Slots(words) => Object::slot_bounds(words[0].0[0]),
@@ -736,7 +796,7 @@ impl Objects {
     }
 
     pub(crate) fn octet_slice(&self, value: usize) -> Option<&[u8]> {
-        let Object::PackedVector(words) = self.get(value)? else {
+        let View::PackedVector(words) = self.view(value)? else {
             return None;
         };
         let len = Self::octet_len(words)?;
@@ -1000,12 +1060,16 @@ impl Objects {
                 .flatten()
                 .map(|words| View::Slots(words));
         };
-        Some(match object {
+        let view = match object {
             Object::Double(words) => View::Double(words),
-            Object::String(text) => View::String(text),
+            Object::String(text) => View::String(&text.0),
             Object::PackedVector(words) => View::PackedVector(words),
             Object::Slots(words) => View::Slots(words),
-        })
+        };
+        // Every indexed object must describe itself: the contiguous object
+        // space reads objects this way.
+        debug_assert!(unsafe { View::raw(value) }.is_some_and(|raw| raw.same(&view)));
+        Some(view)
     }
 
     // Independently owned objects only. Use view for all live objects.
@@ -1017,14 +1081,14 @@ impl Objects {
         let mut offset = 0usize;
         let mut length = None;
         loop {
-            match self.get(value)? {
-                Object::String(s) => {
+            match self.view(value)? {
+                View::String(s) => {
                     return match length {
-                        Some(n) => s.slice(offset, n),
-                        None => Some(s.text()),
+                        Some(n) => crate::data::string_slice(s, offset, n),
+                        None => Some(crate::data::string_text(s)),
                     };
                 }
-                Object::Slots(words) if words[0].0[0] as u32 == ADJUSTABLE_VECTOR_LAYOUT => {
+                View::Slots(words) if words[0].0[0] as u32 == ADJUSTABLE_VECTOR_LAYOUT => {
                     // Parent fill pointers do not restrict storage shared by a view.
                     let capacity = self.read(value, 3)? >> 1;
                     let fill = self.read(value, 1)?;
@@ -1052,7 +1116,7 @@ impl Objects {
                 || (!self.closures.covers(value) && raw_closure(value).is_some()))
                 .then_some(CALLABLE_LAYOUT);
         }
-        Some(self.get(value)?.header()? as u32)
+        Some(self.view(value)?.header()? as u32)
     }
 
     /// Closure instances move, but share a pinned code descriptor.
@@ -1075,7 +1139,7 @@ impl Objects {
     }
 
     pub(crate) fn symbol_fields(&self, value: usize) -> Option<[usize; 2]> {
-        let Object::Slots(words) = self.get(value)? else {
+        let View::Slots(words) = self.view(value)? else {
             return None;
         };
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[1].0)
@@ -1084,7 +1148,7 @@ impl Objects {
     // Raw window-owned linkage is copied intact by evacuation. It never
     // points into the moving heap and does not participate in card marking.
     pub(crate) fn symbol_link_key(&self, value: usize) -> Option<usize> {
-        let Object::Slots(words) = self.get(value)? else {
+        let View::Slots(words) = self.view(value)? else {
             return None;
         };
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[0].0[1])
@@ -1103,14 +1167,14 @@ impl Objects {
     }
 
     pub(crate) fn symbol_value(&self, value: usize) -> Option<usize> {
-        let Object::Slots(words) = self.get(value)? else {
+        let View::Slots(words) = self.view(value)? else {
             return None;
         };
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[0])
     }
 
     pub(crate) fn symbol_plist(&self, value: usize) -> Option<usize> {
-        let Object::Slots(words) = self.get(value)? else {
+        let View::Slots(words) = self.view(value)? else {
             return None;
         };
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[1])
@@ -1120,7 +1184,7 @@ impl Objects {
         if let Some(words) = self.closures.get(value) {
             return (index == 0).then_some(words[1].0[0]);
         }
-        let obj = self.get(value)?;
+        let obj = self.view(value)?;
         if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
             return None;
         }
@@ -1128,7 +1192,7 @@ impl Objects {
         if word >= obj.bounds().end {
             return None;
         }
-        let Object::Slots(words) = obj else {
+        let View::Slots(words) = obj else {
             return None;
         };
         Some(words[word / 2].0[word % 2])
