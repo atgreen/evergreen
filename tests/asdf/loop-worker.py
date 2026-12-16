@@ -327,6 +327,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    # The resolver probe must actually reach the promoted caller. Look
+    # for the closure environment and four checked CAR loads before the
+    # first call, not the separate symbol fallback at the end of the body.
+    [indirect] = installed(dump, "COMMON-LISP-USER::INDIRECT")
+    ops = [op for _, op in decode(indirect, work)]
+    probe = ops[:next(i for i, op in enumerate(ops) if op.startswith("call"))]
+    assert any(op.endswith("0xd(%rax),%rax") for op in probe), probe
+    assert sum(op.endswith("-0x1(%rax),%rax") for op in probe) == 4, probe
     for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
         [body] = installed(dump, "EGCL-MOP::" + helper)
         assert body
@@ -532,6 +540,13 @@ def check_designators(call):
     call("(defparameter *helpers* (egcl.xc::session-helpers (egcl.xc::resident-session)))")
     call("(defpackage :other-designators (:use :cl))")
     call("(defun other-designators::many-results (x) (+ x 20))")
+    # Keep allocating between probes. The closure and its ticket are
+    # traced Lisp objects and no raw cache address can survive a poll.
+    call("(defparameter *designator-sink* nil)")
+    call("(defun probe-many (fn) (let ((total 0)) (dotimes (i 1000000 total) "
+         "(setq *designator-sink* (cons i nil)) (setq total (indirect fn total)))))")
+    assert call("(probe-many 'many-results)") == "2000000"
+    assert call("(multiple-value-list (indirect 'many-results 3))") == "(5 :NEW)"
     for name in modes:
         assert call(f"(dotimes (i 10000) ({name} 'many-results i))") == "NIL"
         call("(setf (gethash 'many-results *helpers*) (lambda (x) (values x :override)))")

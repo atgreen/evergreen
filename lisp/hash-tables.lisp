@@ -8,24 +8,26 @@
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
   test capacity buckets entries (count 0) free shared symbol-miss)
 
-(defun %lookup-designator (table fn ticket)
+(defun %lookup-designator (state fn ticket)
   (if (symbolp fn)
       (progn
         (unless ticket
-          (setf ticket (cons nil nil) (%table-symbol-miss table) ticket))
-        (multiple-value-bind (helper present) (%gethash fn table)
+          (setf ticket (cons nil nil) (car state) ticket))
+        (multiple-value-bind (helper present) (%gethash fn (cdr state))
           (unless present (setf (car ticket) fn))
           (or helper (%callable-binding fn)
               (error 'undefined-function :name fn))))
       fn))
 
 (defun %designator-resolver (table)
-  ;; Cache only a missing helper. On a hit load the current callable
-  ;; directly. Keep FN available to signal a named error on a miss.
-  (lambda (fn)
-    (let ((ticket (%table-symbol-miss table)))
-      (or (and fn (eq fn (car ticket)) (%callable-binding fn))
-          (%lookup-designator table fn ticket)))))
+  ;; The sole capture is shared across this session's resolver closures.
+  ;; Its CAR points to a replaceable ticket. Only the name is cached.
+  (let ((state (or (%table-symbol-miss table)
+                   (setf (%table-symbol-miss table) (cons nil table)))))
+    (lambda (fn)
+      (let ((ticket (car state)))
+        (or (and fn (eq fn (car ticket)) (%callable-binding fn))
+            (%lookup-designator state fn ticket))))))
 
 (defun %copy-slots (slots)
   (let ((out (make-array (length slots))))
@@ -236,7 +238,7 @@
           ;; lookup may still be filling it. Only insertion can turn
           ;; an absent symbol into a present one in an EQUAL table.
           (when (and (symbolp key) (%table-symbol-miss table))
-            (setf (%table-symbol-miss table) nil)))))
+            (setf (car (%table-symbol-miss table)) nil)))))
     value))
 
 (defun %fill-literal-table (table objects edges)

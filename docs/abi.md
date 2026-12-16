@@ -78,6 +78,28 @@ Other emitters can use the noncollecting mode 9 lookup with writer NIL.
 The session resolver checks helper overrides first and retains the
 symbol for signaling UNDEFINED-FUNCTION when no binding exists.
 
+Primitive version 58 adds SYMBOL-CELL mode 14, an optional probe
+taking the original designator and the session resolver closure.
+The x86-64 front end emits it only on the non-function edge in both
+tiers. Other targets leave resolution to Lisp. The portable helper
+returns NIL to force the same fallback.
+
+The resolver has one lexical capture. Starting at the callable's
+environment, four checked CAR loads yield the captured variable cell,
+the shared session state, the current ticket and the last symbol known
+absent from the helper table. Inserting a symbol retires the ticket
+by clearing CAR of the shared state. An older lookup that finishes
+writing the retired ticket cannot make it visible again. Separate
+helper tables have separate states. As with the table itself, mutation
+requires synchronization by the owner.
+
+On an identity match, check the symbol layout and read the ordinary
+function cell exactly as in mode 13. No raw pointer crosses a poll.
+A tag mismatch, different name, NIL or missing binding goes to the
+Lisp resolver with the original designator. No function is cached.
+FASL loading links the destination session's resolver. A change to
+the closure representation must update this probe and its version.
+
 
 ### Large calls
 
