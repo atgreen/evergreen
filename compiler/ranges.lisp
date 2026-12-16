@@ -95,12 +95,12 @@
                  (cons (car b) (min (cdr b) (cdr a)))))))))
 
 (defun propagate-block-ranges (block parameters emit analysis)
-  (let ((env (make-hash-table)) last)
+  (let ((env (make-hash-table)) previous last)
     (flet ((fact (name) (gethash name env)))
       (loop for name in (bb-parameters block) for range in parameters
             do (setf (gethash name env) range))
       (dolist (inst (bb-instructions block))
-        (setf last inst)
+        (setf previous last last inst)
         (let ((result (instruction-range inst (mapcar #'fact (instruction-inputs inst)) analysis)))
           (when result
             (let ((dst (first (instruction-results inst))))
@@ -109,8 +109,25 @@
       (dolist (edge (bb-outgoing block))
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
           (let ((group (and last (full-group-edge-p block last kind))))
-            (if (or group (and last (member (instruction-op last) '(:exit-ge :exit-lt))
-                               (member kind '(:next :exit))))
+            (cond
+              ;; Only the non-NIL edge proves the operand is in range.
+              ;; Compare SSA identities because the result may overwrite
+              ;; the source home. Never infer through an OSR entry.
+              ((and (eq kind :next) previous
+                    (eq (instruction-op last) :branch-nil)
+                    (eq (instruction-op previous) :fixnum-test)
+                    (eq (first (instruction-results previous)) (first (instruction-inputs last))))
+               (let* ((value (first (instruction-inputs previous)))
+                      (bounds (instruction-args previous))
+                      (prior (or (fact value) (fix-range)))
+                      (lo (max (car prior) (fourth bounds)))
+                      (hi (min (cdr prior) (fifth bounds))))
+                 (when (<= lo hi)
+                   (funcall emit edge
+                            (loop for name in args
+                                  collect (if (eq name value) (cons lo hi) (fact name)))))))
+              ((or group (and last (member (instruction-op last) '(:exit-ge :exit-lt))
+                              (member kind '(:next :exit))))
                 (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
                   (multiple-value-bind (a b)
                       (comparison-ranges (if group :next (comparison-edge (instruction-op last) kind))
@@ -119,8 +136,8 @@
                       (funcall emit edge
                                (loop for name in args
                                      collect (cond ((eq name x) a) ((eq name y) b)
-                                                   (t (fact name))))))))
-                (funcall emit edge (mapcar #'fact args)))))))))
+                                                   (t (fact name)))))))))
+              (t (funcall emit edge (mapcar #'fact args))))))))))
 
 (defun analyze-ranges (cfg &key unknown-entries)
   (let* ((analysis (make-range-analysis))

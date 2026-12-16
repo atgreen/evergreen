@@ -1101,3 +1101,28 @@ tag test, `cmp rbx,0xc8` and `ja` reject values outside 0..100 directly.
 Negative fixnums compare above the tagged upper bound as unsigned words.
 All 15 pairs still perform checks in the loop. These timings measure
 the cost of branching without constructing a Lisp Boolean.
+
+### Carry checked intervals into T2 arithmetic (eg2-v0pt)
+
+Repeat the checked run above against 2e53e8b1b. On the same x86-64
+machine, the automatically promoted SUM-DOWN body shrank from 1341
+to 993 bytes. The checks prove that subtracting one from 0..100
+and adding 0..100 to 0..5050 fit in a fixnum. The loop now uses
+`sub` and `add` without overflow branches. A sum of 5051 still
+fails its declaration on the next iteration.
+
+| T2 shift | SUM-DOWN median before → after | Paired ratio (95% bootstrap CI) | SUM-JUMP before → after |
+|---|---|---|---|
+| 0 | 535.0 → 407.0 ms | 0.7609 (0.7507–0.7631) | 537.2 → 406.6 ms |
+| 16 | 574.5 → 531.4 ms | 0.8021 (0.7797–1.0718) | 530.0 → 420.1 ms |
+
+The shifted interval includes parity. Other builds and tests overlapped
+that run. Treat it as inconclusive.
+
+Against SBCL at speed 3, safety 1, using `--typed --iterations 8000000`
+and `sbcl` as the baseline, EGCL/SBCL paired SUM-DOWN ratios were
+3.3228 (3.2995–3.5066) and 3.9100 (3.3017–4.0861) at 0 and 16 bytes.
+The overflow checks are gone, but repeated declaration checks remain.
+
+Without declarations the 957-byte SUM-DOWN disassembly was identical
+before and after at both placements.
