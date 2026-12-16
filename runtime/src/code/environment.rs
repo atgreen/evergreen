@@ -119,6 +119,11 @@ impl Window {
         self.subprocesses = true;
     }
 
+    /// Permit opening TCP connections and listeners in this window.
+    pub fn enable_network(&mut self) {
+        self.network = true;
+    }
+
     /// Allow Lisp code to mutate the process environment.
     ///
     /// # Safety
@@ -155,6 +160,12 @@ pub(super) unsafe extern "C" fn access(
     }
     if mode == 35 {
         return unsafe { super::ffi::operation(exec, args) };
+    }
+    if mode == 36 {
+        return unsafe { super::sockets::operation(exec, args) };
+    }
+    if mode == 37 {
+        return unsafe { super::clock::operation(exec, args) };
     }
     if mode == 33 {
         return unsafe { super::team::operation(exec, args) };

@@ -1089,6 +1089,7 @@ fn execute(
         w.enable_file_output();
         w.enable_file_management();
         w.enable_subprocesses();
+        w.enable_network();
     }
     w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
     w.install_symbol_names(&symbols, &bare_names);
