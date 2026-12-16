@@ -395,6 +395,10 @@
       (register-condition s (list nil (standard-name s (car spec))
                                   (mapcar (lambda (name) (standard-name s name)) (cdr spec))
                                   (loop for key in keys collect (list key :initarg key :initform nil))) t)))
+  (let ((pkg (lookup-package (session-world s) "EGCL-EXT")))
+    (when pkg
+      (register-condition s
+        (list nil (intern "INTERRUPT-CONDITION" pkg) (list (standard-name s "CONDITION")) nil) t)))
   (let ((pkg (lookup-package (session-world s) "EGCL-FIBER")))
     (when pkg
       (register-condition s
