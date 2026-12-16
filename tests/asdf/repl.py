@@ -1002,6 +1002,22 @@ with tempfile.TemporaryDirectory() as directory:
         "LINK-SAVED", "135", "UIOP/LAUNCH-PROGRAM::%SIGNAL-TO-EXIT-CODE", "-3",
     ]
 
+    # The EGCL named-readtables port enumerates only installed syntax.
+    assert run(r"""
+(let ((*readtable* (copy-readtable nil)) (seen nil) (entry nil))
+  (set-syntax-from-char #\; #\A)
+  (make-dispatch-macro-character #\!)
+  (set-dispatch-macro-character #\! #\z (lambda (s c n) (declare (ignore s c n)) 42))
+  (egcl-ext:map-readtable-macro-characters
+   (lambda (c f nt alist)
+     (declare (ignore f nt))
+     (push (char-code c) seen)
+     (when (char= c #\!) (setf entry (caar alist))))
+   *readtable*)
+  (list (nreverse seen) entry (read-from-string "!z")
+        (symbol-name (read-from-string ";hi;"))))
+""") == [r'((33 34 35 39 40 41 44 96) #\Z 42 ";HI;")']
+
     # Reader macros run at compile time. A later process can load the
     # resulting code without the source or the temporary readtable.
     custom = work / "answer.lisp"

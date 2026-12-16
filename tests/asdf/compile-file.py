@@ -96,3 +96,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run("""(load "package-literal.fasl")
 (eq (egcl-literal-probe::current-package-literal) (find-package :egcl-literal-probe))
 """, work) == ["T", "T"]
+
+    # LOCAL-TIME computes month offsets at read time and defines a
+    # parameter inside a macro-generated conditional at load time.
+    (work / "offsets.lisp").write_text("""
+(defun month-lengths () #.(coerce #(31 28) '(simple-array fixnum (*))))
+(defun install-offset (x)
+  (when x (defparameter *offset* (+ x 1))))
+""")
+    run('(compile-file "offsets.lisp")\n', work)
+    assert run("""(load "offsets.fasl")
+(progn (install-offset nil) (boundp '*offset*))
+(install-offset 3)
+(list *offset* (month-lengths) (coerce '(31 28) '(simple-array fixnum (2))))
+(let ((spec (list 'simple-array 'fixnum (list '*))))
+  (typep (coerce '(1 2) spec) spec))
+""", work) == ["T", "NIL", "*OFFSET*", "(4 #(31 28) #(31 28))", "T"]

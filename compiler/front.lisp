@@ -185,6 +185,10 @@ slots. Assign each ID before following any edge, including backedges."
                (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "EMBEDDED-FOREIGN-LIBRARY-P" "LOAD-EMBEDDED-LIBRARY") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
+    (when (and (symbolp name) (world-package-library w)
+               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
+               (equal (symbol-name name) "MAP-READTABLE-MACRO-CHARACTERS"))
+      (return-from library-binding (intern "%MAP-READTABLE-MACRO-CHARACTERS" (world-package-library w))))
     (when (and (symbolp name) (world-hash-package w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
@@ -1598,15 +1602,16 @@ slots. Assign each ID before following any edge, including backedges."
            (expanded-expr (x vars)
              (cond
                ((and (consp x) (world-resident (session-world s))
-                     (eq (car x) (standard-name s "DEFCONSTANT")))
+                     (or (eq (car x) (standard-name s "DEFCONSTANT"))
+                         (eq (car x) (standard-name s "DEFPARAMETER"))))
                 (destructuring-bind (op name init &optional doc) x
-                  (declare (ignore op))
                   (unless (and name (symbolp name) (symbol-package name)
                                (not (member (symbol-home (session-world s) name)
                                             '("COMMON-LISP" "KEYWORD") :test #'equal))
                                (or (null doc) (stringp doc)))
                     (error 'program-error))
-                  (expr `(,(intern "ADD-NESTED-CONSTANT"
+                  (expr `(,(intern (if (eq op (standard-name s "DEFCONSTANT"))
+                                       "ADD-NESTED-CONSTANT" "ADD-NESTED-PARAMETER")
                                    (lookup-package (session-world s) "EGCL.XC"))
                           ',name ,init) vars)))
                ((and (consp x) (world-mop-package (session-world s))

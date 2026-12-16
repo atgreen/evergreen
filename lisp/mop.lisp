@@ -292,7 +292,7 @@
         ((member element '(character base-char standard-char)) (stringp x))
         ((eq element 'bit) (bit-vector-p x))
         ((equal element '(unsigned-byte 8)) (typep x '(vector (unsigned-byte 8))))
-        ((or (eq element t)
+        ((or (member element '(t fixnum))
              (and (consp element) (member (car element) '(unsigned-byte signed-byte integer mod))))
          (equal (array-element-type x) (upgraded-array-element-type element)))
         (t (equal (array-element-type x) element))))

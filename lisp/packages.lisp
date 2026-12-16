@@ -1177,9 +1177,32 @@
   (%check-character sub)
   (let ((table (%designated-readtable table)))
     (or (%dispatch-function char sub table)
-        (and (eq char #\#) (not (digit-char-p sub))
+        (and (eq char #\#) (not (%macro-entry-of char table)) (not (digit-char-p sub))
              (loop for c across "\\'(:|*+-.BCOXRP" thereis (eq c (char-upcase sub)))
              (%standard-dispatch-function)))))
+
+;;; Enumerate installed syntax in character-code order without probing
+;;; every Unicode code point. Never give the callback the internal alist.
+(defun %map-readtable-macro-characters (function readtable)
+  (let* ((table (%designated-readtable readtable))
+         (chars (loop for pair in (%readtable-macros table) collect (car pair))))
+    (loop for c across "()'\";`,#" do (unless (member c chars) (push c chars)))
+    (dolist (c (sort chars (lambda (a b) (< (char-code a) (char-code b)))) nil)
+      (multiple-value-bind (fn nonterm) (%get-macro-character c table)
+        (when fn
+          (let* ((entry (%macro-entry-of c table))
+                 (dispatch (if entry (%macro-entry-dispatching entry) (eq c #\#)))
+                 (subs (when dispatch
+                         (loop for pair in (if entry (%macro-entry-table entry) (%readtable-sharp table))
+                               collect (car pair))))
+                 (alist nil))
+            (when (and dispatch (null entry) (eq c #\#))
+              (loop for sub across "\\'(:|*+-.BCOXRP" do
+                (unless (member sub subs) (push sub subs))))
+            (dolist (sub (sort subs (lambda (a b) (< (char-code a) (char-code b)))))
+              (let ((reader (%get-dispatch-macro-character c sub table)))
+                (when reader (push (cons sub reader) alist))))
+            (funcall function c fn nonterm (nreverse alist))))))))
 
 (defun %read-dispatch (stream char)
   (let ((arg nil) (sub nil))
@@ -1201,7 +1224,8 @@
      to
      (cond (entry (%copy-macro-entry entry))
            ((%standard-macro-character-p from)
-            (%macro-entry (%standard-macro-function from) (eq from #\#) nil nil)))
+            (%macro-entry (%standard-macro-function from) (eq from #\#) nil nil))
+           ((%standard-macro-character-p to) (%macro-entry nil nil nil nil)))
      to-table))
   t)
 
@@ -1221,4 +1245,6 @@
   (let ((table *readtable*))
     (and (%readtable-p table) (%readtable-macros table)
          (let ((entry (%macro-entry-of char table)))
-           (and entry (not (%macro-entry-non-terminating entry)))))))
+           (cond ((null entry) nil)
+                 ((null (%macro-entry-function entry)) :constituent)
+                 (t (not (%macro-entry-non-terminating entry))))))))
