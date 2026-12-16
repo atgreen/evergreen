@@ -336,6 +336,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         local = "COMMON-LISP-USER::" + source + "-FACTORY/LOCAL-0"
         assert len(list(installed(dump, local, "T1"))) == 2
         assert len(list(installed(dump, local))) == 1
+    # The ranged closure used to clear a 176-byte frame. Both tiers
+    # must see the compact layout saved in the retained Core.
+    for tier in ("T1", "T2"):
+        [body] = installed(dump, "COMMON-LISP-USER::MAKE-FORWARDER/LOCAL-0", tier)
+        rows = decode(body, work)
+        frame = next(int(op.split("$")[1].split(",")[0], 16) for _, op in rows
+                     if op.startswith("sub ") and op.endswith(",%rsp") and "$" in op)
+        assert frame <= 128, (tier, frame)
     [greater] = installed(dump, "COMMON-LISP-USER::ORDER-GREATER")
     # The tag match must jump directly to a signed comparison, bypassing
     # the arithmetic helper. No ordinary call to the variadic > remains.
@@ -756,8 +764,14 @@ def check_rest_forwarding(call):
     # Capture the callee across the lifted closure's ranged entry.
     call("(defun make-forwarder (fn) (lambda (&rest xs) (apply fn xs)))")
     call("(defparameter *forwarder* (make-forwarder #'list))")
-    for args, result in (("", "NIL"), (" nil", "(NIL)"), (" 1 2 3", "(1 2 3)")):
-        assert call("(funcall *forwarder*" + args + ")") == result
+    for tier in ("1", "2"):
+        deadline = time.monotonic() + 20
+        while call("(egcl-ext:function-tier *forwarder*)") != tier:
+            assert time.monotonic() < deadline, tier
+            assert call("(dotimes (i 10000) (funcall *forwarder* i))") == "NIL"
+            time.sleep(.02)
+        for args, result in (("", "NIL"), (" nil", "(NIL)"), (" 1 2 3", "(1 2 3)")):
+            assert call("(funcall *forwarder*" + args + ")") == result
     call("(defun escape-tail (fn &rest xs) (list (apply fn xs) (lambda () xs)))")
     assert call("(funcall (second (escape-tail #'list 42)))") == "(42)"
     # Preserve escaping lists and reread both fields after mutation.

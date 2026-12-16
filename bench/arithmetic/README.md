@@ -3004,3 +3004,30 @@ time. Median warm-up process CPU across all rows rose from 333 to
 A separate 40M function-object profile attributed 419 samples to
 `T2:ALEXANDRIA::CONJOIN/LOCAL-0`. Its 6010-byte body reserves 576
 bytes and uses 33 MOVUPS stores to clear frame slots at entry.
+
+### Compact closure frames (eg2-6r34)
+
+Compare 0cfa101d0 and the same compiler with temporary slot reuse
+enabled for captured &rest bodies. Use the preceding width-3 command
+without --allow-untracked. Both driver and closure reached T2 on all
+42 runs. The GC still scans a fully initialized frame. T1 and the
+retained Core now share the compact numbering, including type facts.
+
+| Designator | Before ns | After ns | Paired after/before, median [95% bootstrap CI] | Faster pairs |
+|---|---:|---:|---:|---:|
+| Function objects | 12.87 | 11.01 | 0.860 [0.845, 0.864] | 7/7 |
+| User symbols | 136.51 | 129.52 | 0.943 [0.932, 0.949] | 7/7 |
+| Built-in symbols | 120.67 | 112.83 | 0.926 [0.920, 1.131] | 5/7 |
+
+The built-in result is inconclusive. Median warm-up CPU over the
+21 rows per build was 373 ms before and 386 ms after. The preceding
+optimized SBCL object control was 6.30 ns.
+
+The T1 and T2 CONJOIN/LOCAL-0 disassemblies both went from
+`sub $0x240,%rsp` and 33 MOVUPS clears to `sub $0xf0,%rsp` and
+12 clears. A separate (lambda (&rest xs) (apply fn xs)) dropped
+from 176 to 112 bytes and eight to four MOVUPS clears in both tiers.
+These measurements include the changed code layout.
+
+The unchanged named --relay control on CPU 4 (12M calls, seven
+pairs) measured 4.65 and 4.62 ns, ratio 1.020 [0.987, 1.042].
