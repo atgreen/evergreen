@@ -24,7 +24,7 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1):
     defs = [f"(defun check-{i} ({params}) {body})" for i, body in enumerate(bodies)]
     actuals = " 7" * arguments
     names = [f"check-{i}" for i in range(width)]
-    prefix = "#'" if mode == "object" else "'"
+    prefix = "#'" if mode in ("object", "relay") else "'"
     args = " ".join(prefix + key for key in (predicates if mode == "builtin" else names))
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
@@ -62,9 +62,14 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1):
         for form in defs:
             call(form)
         call(f"(defparameter *test* (alexandria:conjoin {args}))")
+        if mode == "relay":
+            call("(defun relay (fn &rest args) (apply fn args))")
+        operator = "relay" if mode == "relay" else "funcall"
         call("(defun exercise (fn n) (let ((k 0)) (dotimes (i n k) "
-             f"(when (funcall fn{actuals}) (incf k)))))")
+             f"(when ({operator} fn{actuals}) (incf k)))))")
         query = "(egcl-ext:function-tier 'exercise)"
+        if mode == "relay":
+            query = f"(min {query} (egcl-ext:function-tier 'relay))"
         clock = process_clock(p.pid)
         start = time.clock_gettime_ns(clock)
         if not counts:
@@ -111,6 +116,8 @@ def main():
     parser.add_argument("--widths", type=int, choices=range(1, 6), nargs="+", default=range(1, 6))
     parser.add_argument("--arguments", type=int, choices=(0, 1, 2, 8), default=1,
                         help="arguments per predicate (non-unary trials use function objects only)")
+    parser.add_argument("--relay", action="store_true",
+                        help="pass one function object through a named &rest/APPLY relay")
     args = parser.parse_args()
     if args.counts and Path("sbcl") in args.binaries:
         parser.error("--counts requires profiled EGCL")
@@ -118,8 +125,11 @@ def main():
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["pair", "binary", "mode", "predicates", "iterations",
                   "warm_cpu_ns", "cpu_ns", "lookups"])
+    modes = ("symbol", "object", "builtin") if args.arguments == 1 else ("object",)
+    if args.relay:
+        args.widths, modes = (1,), ("relay",)
     for width in args.widths:
-        for mode in (("symbol", "object", "builtin") if args.arguments == 1 else ("object",)):
+        for mode in modes:
             for pair in range(args.pairs):
                 for binary in args.binaries[::1 if pair % 2 == 0 else -1]:
                     n = args.sbcl_iterations if str(binary) == "sbcl" else args.iterations

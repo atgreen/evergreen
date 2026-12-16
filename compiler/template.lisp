@@ -788,6 +788,18 @@
     (funcall store item 0)
     (funcall store present 2)))
 
+(defun saved-return-labels (operations)
+  ;; A normal call can return its registers directly if the continuation
+  ;; does nothing but join another path returning its top packet. Work
+  ;; backwards so only forward chains qualify, never loops or cleanups.
+  (let ((labels (make-hash-table)) (returns nil))
+    (dolist (op (reverse operations) labels)
+      (case (second op)
+        (:return-saved (setf returns t))
+        (:label (when returns (setf (gethash (third op) labels) t)))
+        (:jump (setf returns (gethash (third op) labels)))
+        (otherwise (setf returns nil))))))
+
 (defun result-binding-mode (remaining shuffle selected id c load store)
   (when (member (second (car remaining)) '(:bind-values :return-saved))
     (cond (shuffle
@@ -1714,7 +1726,8 @@
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests)
+                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
+                        (forward-joins (not (or shuffle selected))))
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1731,7 +1744,7 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
-        (exact-rest nil)
+        (exact-rest nil) (return-labels nil)
         (drain (and rest-p minimum (<= arity 128) (rest-drain-sites operations)))
         (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-call (fresh-label))
         (unbound-call (fresh-label)) (symbol-calls nil)
@@ -1910,7 +1923,8 @@
         (loop for ((id op . operands) . remaining) on operations
               for contract = (core-contract op)
               for replacement = (and selected (gethash id selected))
-              for prior-maps = (body-code-calls c) do
+              for prior-maps = (body-code-calls c)
+              for forward = nil do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -2240,8 +2254,18 @@
              (destructuring-bind (dst slot &rest inputs) operands
                (when (member op '(:save-call :save-invoke))
                  (assert (null dst))
-                 (setf register-bind (result-binding-mode remaining shuffle selected id c
-                                                          #'load-home #'store-home))
+                 ;; Named calls also have inline recovery descriptors.
+                 ;; Keep their packet convention unchanged here.
+                 (when (and forward-joins (eq op :save-invoke) (not return-roots)
+                            (member (second (car remaining)) '(:jump :label)))
+                   (unless return-labels
+                     (setf return-labels (saved-return-labels operations)))
+                   (setf forward (gethash (third (car remaining)) return-labels)))
+                 (setf register-bind
+                       (if forward
+                           (if shuffle :registers :recover)
+                           (result-binding-mode remaining shuffle selected id c
+                                                #'load-home #'store-home)))
                  (unless register-bind (prepare 0)))
                (check-type slot (unsigned-byte 32))
                (emit-overflow c inputs #'load-home)
@@ -2387,6 +2411,12 @@
               (resume id (cond (reg (+ 16 reg))
                                ((eq register-bind :registers) 32)
                                (t 1)))))
+          (when forward
+            ;; As for an adjacent RETURN-SAVED, the T1 after-call entry
+            ;; consumes a recovered packet. Normal returns skip the load.
+            (emit-register-bind c nil #'store-home (not shuffle))
+            (epilogue #xf8)
+            (setf register-bind nil))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       ;; Keep call maps and AfterPoll records in physical PC order.

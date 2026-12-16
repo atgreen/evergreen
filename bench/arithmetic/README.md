@@ -2935,3 +2935,39 @@ Predicates test the first position or return T for zero arguments.
 | 0 | 62.83 | 56.11 | 0.897 [0.871, 0.900] | 6/7 |
 | 2 | 95.42 | 81.08 | 0.852 [0.838, 0.857] | 7/7 |
 | 8 | 238.16 | 227.53 | 0.962 [0.957, 0.968] | 7/7 |
+
+### Indirect returns across joins (eg2-d1ub)
+
+Compare 77718e460 and the direct return path on Linux x86-64 with
+profiled builds and pinned Alexandria, using the same width-3 protocol.
+After a successful indirect call, ordinary assigned T2 can emit CLC,
+LEA, POP, RET directly. T1 jumps over a verified 25-byte restore for
+after-call recovery. A forced exit verifies all 130 returned values.
+
+| Three predicates | Before ns | After ns | Paired after/before, median [95% bootstrap CI] | Faster pairs |
+|---|---:|---:|---:|---:|
+| Function objects | 19.31 | 16.18 | 0.846 [0.822, 0.908] | 6/7 |
+| User symbols | 148.95 | 138.98 | 0.921 [0.913, 0.946] | 6/7 |
+| Built-in symbols | 125.81 | 129.27 | 1.004 [0.944, 1.089] | 3/7 |
+
+The built-in result is inconclusive. A separate 40M function-object
+profile had no packet helper in 1174 samples. The driver reached T2,
+but EXPLAIN-OPTIMIZATION reported the closure as untracked.
+
+To verify promotion of the actual forwarding function, use a single
+predicate with a named intermediary. The timed call is (relay fn 7).
+
+```lisp
+(defun relay (fn &rest args) (apply fn args))
+```
+
+```sh
+taskset -c 4 python3 bench/arithmetic/designators.py "$registry" "$before" "$after" sbcl \
+  --relay --iterations 12000000 --sbcl-iterations 50000000 --pairs 7
+```
+
+Both EXERCISE and RELAY were in T2 before and after measurement.
+All seven pairs improved, from 8.03 to 4.62 ns (paired ratio 0.578,
+95% bootstrap interval [0.538, 0.599]). SBCL 2.6.10 at speed 3,
+safety 1, debug 0 took 3.37 ns. Its 45-byte RELAY jumps to
+TAIL-CALL-CALLABLE-VARIABLE. EGCL still calls and returns.

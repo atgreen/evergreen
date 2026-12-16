@@ -1678,7 +1678,9 @@
                      (core-function-minimum core) egcl.abi::*profile-t1*)
            (x64-early-return ops (core-function-arity core) cfg schedule))
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
-         ordinary inverted)))))
+         ordinary inverted
+         (not (or force-exit return-barriers inline-encoder osr-entries recovery
+                  (cfg-origins cfg))))))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair

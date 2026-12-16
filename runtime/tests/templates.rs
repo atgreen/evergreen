@@ -2721,7 +2721,7 @@ fn check_assigned(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.conses.fields(moved), Some((22, 44)));
         }
     }
-    for (name, leaf) in [("PRIMARY", "add1"), ("PACKET", "LONG")] {
+    for (name, leaf) in [("PRIMARY", "add1"), ("PACKET", "LONG"), ("JOIN", "LONG")] {
         let mut w = Window::reserve(1).unwrap();
         let f = w.install(verify(&files[leaf]).unwrap()).unwrap();
         w.bind(0, f).unwrap();
@@ -2733,6 +2733,11 @@ fn check_assigned(files: &HashMap<String, Vec<u8>>) {
             .unwrap();
         if name == "PRIMARY" {
             assert_eq!(unsafe { w.invoke_values(id, &[12], None) }.unwrap(), [14]);
+        } else if name == "JOIN" {
+            assert_eq!(
+                unsafe { w.invoke_values(id, &[12], None) }.unwrap(),
+                [12; 130]
+            );
         } else {
             w.conses = egcl_runtime::heap::ConsSpace::new(2);
             let old = w.conses.cons(22, 44).unwrap();
