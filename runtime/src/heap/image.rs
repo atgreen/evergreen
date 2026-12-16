@@ -146,7 +146,7 @@ impl ConsSpace {
             let object = self.objects.view(v).unwrap();
             let start = out.len();
             match object {
-                View::String(s) => out.extend(s.0.iter().flat_map(|w| w.0)),
+                View::String(s) => out.extend(s.iter().flat_map(|w| w.0)),
                 View::Double(b) => out.extend(b[0].0),
                 View::PackedVector(b) => out.extend(b.iter().flat_map(|w| w.0)),
                 View::Slots(b) => {
@@ -243,15 +243,9 @@ impl ConsSpace {
             let header = unsafe { mapping.range::<usize>(offset, 1)? }[0];
             let layout = header as u32;
             let count = header >> SIZE_SHIFT;
-            let words = if layout >= FIRST_INSTANCE_LAYOUT {
-                Object::instance_words(count as u32).ok_or("bad instance size")?.0
-            } else {
-                count
-            };
-            let n = words.div_ceil(2);
-            if n == 0 {
-                return Err("empty core object".into());
-            }
+            let n = super::objects::object_words(header)
+                .ok_or("bad core object size")?
+                .div_ceil(2);
             // Each object gets exactly one exclusive range, consumed in file order.
             let object = unsafe {
                 match layout {
