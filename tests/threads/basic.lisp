@@ -1,0 +1,47 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; Each top-level form prints one line. run.sh compares with basic.expected.
+
+(defpackage :thread-tests (:use :cl))
+(in-package :thread-tests)
+
+(defmacro check (name form) `(format t "~A ~S~%" ,name (handler-case ,form (error (e) (list :error (type-of e))))))
+
+;; Join values, names and liveness.
+(check "join" (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (+ 40 2)) :name "adder")))
+(check "name" (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (egcl-thread:thread-name (egcl-thread:current-thread))) :name "named")))
+
+;; Each thread allocates and keeps a private list across collections.
+(defun build (n tag) (let ((l nil)) (dotimes (i n) (push (cons tag i) l)) (reduce #'+ l :key #'cdr)))
+(check "alloc" (let ((ts (loop for k below 4 collect (let ((k k)) (egcl-thread:make-thread (lambda () (build 200000 k)))))))
+                 (mapcar #'egcl-thread:join-thread ts)))
+
+;; Strings, vectors and bignums go through runtime helpers.
+(check "objects" (let ((ts (loop repeat 3 collect (egcl-thread:make-thread (lambda () (let ((acc 0)) (dotimes (i 20000) (incf acc (length (format nil "~D" (expt 3 (mod i 50)))))) acc))))))
+                   (mapcar #'egcl-thread:join-thread ts)))
+
+;; Special bindings are per thread; global values are shared.
+(defvar *special* :global)
+(check "specials" (let ((ts (loop for k below 3 collect (let ((k k)) (egcl-thread:make-thread (lambda () (let ((*special* k)) (dotimes (i 1000) (egcl-thread:thread-yield)) *special*)))))))
+                    (list (mapcar #'egcl-thread:join-thread ts) *special*)))
+(check "setq-global" (progn (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (setq *special* :changed)))) (prog1 *special* (setq *special* :global))))
+
+;; A mutex protects a shared counter.
+(defvar *count* 0)
+(defvar *lock* (egcl-thread:make-mutex :name "count"))
+(check "mutex" (let ((ts (loop repeat 4 collect (egcl-thread:make-thread (lambda () (dotimes (i 5000) (egcl-thread:with-mutex (*lock*) (incf *count*))))))))
+                 (mapc #'egcl-thread:join-thread ts) *count*))
+
+;; Condition variables hand work between threads.
+(defvar *queue* nil)
+(defvar *cv* (egcl-thread:make-condition-variable))
+(check "condvar" (let ((consumer (egcl-thread:make-thread (lambda () (let ((got nil)) (loop while (< (length got) 100) do (egcl-thread:with-mutex (*lock*) (loop until *queue* do (egcl-thread:condition-wait *cv* *lock*)) (push (pop *queue*) got))) (reduce #'+ got))))))
+                   (dotimes (i 100) (egcl-thread:with-mutex (*lock*) (setf *queue* (append *queue* (list i))) (egcl-thread:condition-notify *cv*)))
+                   (egcl-thread:join-thread consumer)))
+
+;; An error in a thread is reported at join.
+(check "error" (handler-case (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (error "boom")))) (error () :joined-error)))
+
+;; Hash tables owned by one thread each, forced collection in between.
+(check "tables" (let ((ts (loop for k below 3 collect (let ((k k)) (egcl-thread:make-thread (lambda () (let ((h (make-hash-table :test 'equal))) (dotimes (i 3000) (setf (gethash (format nil "~D-~D" k i) h) i)) (egcl-ext:gc :full t) (loop for i below 3000 sum (gethash (format nil "~D-~D" k i) h)))))))))
+                  (mapcar #'egcl-thread:join-thread ts)))

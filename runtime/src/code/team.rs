@@ -330,6 +330,13 @@ impl Worker {
         let mut packets = Packets::default();
         exec.packets = std::ptr::from_mut(&mut packets).cast();
         exec.scratch = packets.scratch.as_mut_ptr();
+        // Private dynamic bindings and control records. Only the global
+        // values and property lists stay shared with the parent's chain.
+        let mut chain = unsafe { &mut *exec.chain.cast::<Chain>() }.child();
+        exec.chain = std::ptr::from_mut(&mut chain).cast();
+        // Inline deoptimization stages at most HOME_LIMIT words per exit.
+        let mut inline_data = vec![0usize; crate::abi::HOME_LIMIT as usize];
+        exec.inline_data = inline_data.as_mut_ptr();
         (exec.cons_next, exec.cons_end) =
             unsafe { &mut *exec.heap.cast::<ConsSpace>() }.allocation_range();
         let mut prefix = [0; 4];
@@ -356,7 +363,7 @@ impl Worker {
             }
         }
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
-        unsafe { &mut *exec.chain.cast::<Chain>() }.swap_local(&mut Local::default());
+        drop(inline_data);
         let mut state = team.state.lock().unwrap();
         state.threads.get_mut(&id).unwrap().result = Some(if status != 0 {
             Err(())
