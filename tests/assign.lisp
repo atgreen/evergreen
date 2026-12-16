@@ -614,6 +614,19 @@
                                  (30 :return 0) (40 :label slow) (50 :poll) (60 :return 1)))
                 928 1))
 
+(egcl.abi::save-test "ROOT-HANDLER" 961 1 2 2 '((1 :poll) (2 :return 0 1)))
+(save-assigned "ROOT-LARGE-READ"
+               (build-assigned-machine
+                (test-core 2 102 '((1 :svref 101 0 1 0) (2 :return 101))) 962 1))
+(save-assigned "ROOT-MIXED-READ"
+               (build-assigned-machine
+                (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))
+                964 1))
+(save-assigned "ROOT-LARGE-CALL"
+               (build-assigned-machine
+                (test-core 2 102 '((1 :copy 100 1) (2 :call 101 0 0) (3 :return 100 101)))
+                963 1))
+
 ;; The first call must preserve Y, the second must preserve the first
 ;; result. The callee evacuates the nursery at each poll in this test.
 (egcl.abi::save-test "ROOT-POLL" 929 1 1 1 '((1 :poll) (2 :return 0)))

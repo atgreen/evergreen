@@ -72,8 +72,14 @@ pub(crate) unsafe fn suspend<'a>(
         // The installer verified tagged_end <= frame.size and the generated
         // prologue reserves exactly that frame before reaching a mapped PC.
         let base = std::ptr::with_exposed_provenance_mut::<usize>(fp);
-        for i in 1..=meta.frame.tagged_end / 8 {
-            if mask.is_none_or(|bits| bits & (1 << (i - 1)) != 0) {
+        if let Some(mut bits) = mask {
+            // The loader checked every selected slot against tagged_end.
+            while bits != 0 {
+                locations.push(base.wrapping_sub(bits.trailing_zeros() as usize + 1));
+                bits &= bits - 1;
+            }
+        } else {
+            for i in 1..=meta.frame.tagged_end / 8 {
                 locations.push(base.wrapping_sub(i as usize));
             }
         }

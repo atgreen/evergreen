@@ -550,7 +550,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let call_header = r.word()?;
     let sparse = call_header & 0x8000_0000 != 0;
     let calls = call_header & 0x7fff_ffff;
-    if sparse && (ranged || homes > 32 || calls == 0) {
+    if sparse && (ranged || calls == 0) {
         return Err(LoadError::Format);
     }
     let states = r.word()?;
@@ -981,12 +981,14 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         for _ in &returns {
             let mask = r.word()?;
-            if u64::from(mask) >> homes != 0 {
+            // Large frames can encode only an empty suspended root set.
+            if (homes > 32 && mask != 0) || (homes < 32 && mask >> homes != 0) {
                 return Err(LoadError::Format);
             }
             return_masks.push(mask);
             selected.push(
                 live.iter()
+                    .take(32)
                     .enumerate()
                     .filter_map(|(i, &loc)| (mask & (1 << i) != 0).then_some(loc))
                     .collect::<Vec<_>>(),

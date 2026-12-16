@@ -911,12 +911,16 @@
          (arity (core-function-arity (cfg-core cfg)))
          (live (machine-function-liveness machine))
          (roots (make-hash-table)))
-    (when (and *sparse-return-roots* (<= total 32) (< arity total)
+    ;; Large leaves have only terminal failure calls, whose callees
+    ;; own every argument. No live home needs a bit above 31.
+    (when (and *sparse-return-roots* (< arity total)
+               (or (<= total 32) (not (find :call ops :key #'second)))
                (every (lambda (name) (< (ssa-name-variable name) arity))
                       (tagged-operands (cfg-initial cfg)))
                (every (lambda (form)
                         (member (second form)
-                                '(:constant :copy :add :sub :logand :branch-real-ge
+                                '(:constant :copy :nil :symbol :branch-nil :svref
+                                  :add :sub :logand :branch-real-ge
                                   :exit-ge :exit-lt :branch-eq :label :jump :call :return)))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do

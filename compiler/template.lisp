@@ -657,7 +657,6 @@
 
 (defun emit-svref-failures (c transfer return-roots)
   (loop for (slot owner index) in (body-code-svref-failures c) do
-    (assert (null return-roots))
     (mark-label c owner)
     ;; The tag check uses R11 as scratch. Supply a safe tagged zero
     ;; when the owner failed before the index was loaded.
@@ -666,6 +665,8 @@
     (octets c #x48 #x89 #xc7 #x4c #x89 #xde) ; RDI = owner, RSI = index
     (octets-5 c #xb9 2 0 0 0)
     (emit-named-dispatch c slot transfer)
+    ;; A failed load cannot resume. The callee owns both arguments.
+    (when return-roots (push 0 (body-code-return-masks c)))
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
 ;; Forward the failure to Lisp. No normal continuation can resume the

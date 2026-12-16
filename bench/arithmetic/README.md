@@ -2555,3 +2555,27 @@ instructions per iteration. The smaller code change is more reliable
 than the timing effect. Separate CPU 5 comparisons with SBCL 2.6.10
 using the eg2-ogvm settings gave 42.22 vs 7.58 ns at four classes and
 68.08 vs 8.24 at sixteen.
+
+### Large leaves with no suspended roots (eg2-g99v)
+
+Repeat the eg2-ogvm fresh-pair protocol against b4b608041 on Linux
+x86-64. Use CPU 3, --warm-batches 24 and one pair per launch, alternating
+launch order. Ratios use the median of paired CPU times with a 95%
+bootstrap interval from 10,000 draws. Times are ns per iteration.
+
+| Classes | Iterations | Faster pairs | Before | After | Paired ratio |
+|---|---:|---:|---:|---:|---:|
+| 2 | 11M | 6/12 | 23.24 | 23.23 | 1.000 [0.996, 1.003] |
+| 4 | 7.8M | 12/12 | 42.52 | 33.57 | 0.791 [0.786, 0.792] |
+| 16 | 5.72M | 26/36 | 58.14 | 47.07 | 0.809 [0.804, 0.930] |
+
+The first two keys bypass %LOOKUP-CLASS-ENTRY. Its automatic T2 body
+shrank from 1253 to 887 bytes. The entry no longer issues 50 MOVUPS
+stores. The only call is the terminal SVREF failure handler, so the
+suspended frame has no roots. With 16 classes, perf stat on CPU 5
+reported 1410 to 1312 instructions per iteration (10M trips).
+
+Process variation persists. In separate CPU 5 comparisons with
+--pairs 7 --iterations 11000000 --sbcl-iterations 65000000, medians
+for two, four and sixteen classes were 23.10, 33.49 and 63.74 vs
+7.11, 7.58 and 8.24 in SBCL 2.6.10 (speed 3, safety 1, debug 0).
