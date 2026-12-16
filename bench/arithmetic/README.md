@@ -1910,3 +1910,118 @@ BABEL:STRING-TO-OCTETS and :ENCODING :UTF-8 returned 9,000 octets
 in total. Both driver and conversion reached T2. Neither configuration
 entered the forwarding closure during these conversions. No Babel
 speedup is inferred from the named-call benchmark.
+
+### Live generic dispatch (eg2-e5i1, eg2-9172)
+
+Run taskset -c 3 python3 bench/arithmetic/dispatch.py sbcl "$candidate".
+The harness reads the BENCH-ADDER definitions from bench/thesis.lisp.
+BENCH-METHOD repeatedly calls BENCH-ADD, whose one method calls the
+BENCH-DELTA slot reader. Each iteration adds 3 to the previous result.
+There are no type declarations. SBCL 2.6.10-1.fc44 uses speed 3,
+safety 1, debug 0. EGCL 0.1.0 uses a profiling image, ordinary checking
+and background promotion. Each comparison uses 15 randomized pairs,
+process CPU time and a minimum 200 ms per sample. SBCL uses 80M
+iterations to clear the timing floor. Compare time per iteration.
+
+Before the change, the live generic installer published a native
+entry without retaining its Core. HELPER-T2-INPUT returned NIL and
+the worker reported Stale. With --baseline-t1-generics the old driver
+must reach T2 while both generic entries stay at T1. The candidate
+must promote all three. This check covers the generated dispatchers,
+not inlining or independent compilation of the method bodies.
+
+| Change | EGCL iterations | Baseline ns | Candidate ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|---|
+| Retain dispatcher Core | 600k | 588.77 | 558.88 | 0.9471 [0.9037, 0.9771] |
+| Direct one/two-argument primary after matching | 800k | 558.98 | 439.10 | 0.7919 [0.7819, 0.8006] |
+| Drop resident compile-binding wrapper | 1.1M | 437.10 | 249.17 | 0.5720 [0.5623, 0.5794] |
+| All three vs original | 1.2M | 643.42 | 253.23 | 0.4238 [0.3859, 0.4332] |
+| All three vs SBCL | 1.1M | 5.29 | 251.06 | 47.2712 [47.0248, 49.1857] |
+
+Warmup took 394 and 304 ms in the combined comparison. In the SBCL
+comparison it took 0.1 and 328 ms. Warmup includes polling sleeps.
+Overlapping validation work and placement can affect absolute times.
+The old live method wrapper gathered rest arguments and invoked
+CALL-WITH-COMPILE-BINDINGS even though its resident case simply
+reapplied them. FASL methods already bypassed this wrapper.
+
+### Receiver lookup (eg2-272i)
+
+In the preceding build, sampling 3M warmed iterations with perf on CPU 3
+and resolving PCs with the JIT map put 16.1% of samples in
+%OBSERVE-RECEIVER and 6.5% in Objects::symbol_plist. The generated
+generic now roots a shared receiver vector as a literal. Diagnostics
+resolve the name separately. Replacing the user plist does not affect it.
+
+Repeat the dispatch.py protocol with --iterations 1700000. Only the
+original comparison needs --baseline-t1-generics. Warmup took 409 ms
+for the original and 296 ms for the candidate. Against SBCL, warmup
+was 0.1 and 324 ms respectively. These comparisons include the full
+loop and both method calls.
+
+| Baseline | Baseline ns | Candidate ns | CPU ratio (95% interval) |
+|---|---:|---:|---|
+| Previous, per-call profile lookup | 253.39 | 187.71 | 0.7419 [0.7363, 0.7519] |
+| Original, both generics in T1 | 602.35 | 186.75 | 0.3114 [0.3068, 0.3269] |
+| Optimized SBCL | 5.29 | 186.70 | 35.2589 [34.9878, 35.3150] |
+
+The installed x86-64 BENCH-METHOD driver measured 387 bytes. BENCH-ADD
+and BENCH-DELTA each measured 486 bytes. Both generated entries bind
+&REST, pushing R10, R9, R8, RDX, RSI and RDI before SAVE-REST at
+0xf8(R15). POP-VALUE at 0xe0(R15) feeds a cons loop. The GC refill
+branch is cold. SBCL's driver also calls BENCH-ADD, but its warmed
+discriminating function probes a dispatch cache. Promotion alone does
+not eliminate argument-list construction or general CLOS dispatch.
+
+### Direct generic arguments and empty rest packets (eg2-o8sj)
+
+Continue the same dispatch.py comparison on CPU 3. The generated live
+entries for one and two required arguments pass the values directly for
+an exact call. A separate emitter change skips saving and draining a
+packet when there are no surplus arguments. The installed-code test in
+tests/asdf/loop-worker.py checks the branches around SAVE-REST, POP-VALUE
+and RESTORE in both T1 and promoted T2. The fallback remains present
+for extra arguments. In particular, a two-argument entry grew from 486
+to 1,337 bytes in the instrumented comparison. This trades extra code
+for less work and allocation on each exact call.
+
+| Comparison | EGCL iterations | Baseline ns | Candidate ns | CPU ratio (95% interval) |
+|---|---:|---:|---:|---|
+| Direct arguments only vs previous | 1.8M | 188.36 | 143.75 | 0.7730 [0.6626, 0.7808] |
+| Empty packet bypass vs direct only | 2.6M | 166.48 | 135.08 | 0.8092 [0.8034, 0.8163] |
+| Both vs previous, final drain matcher | 2.7M | 188.36 | 133.88 | 0.7108 [0.7043, 0.7144] |
+| Both vs optimized SBCL | 2.7M | 5.29 | 134.37 | 25.4192 [25.3079, 25.5176] |
+| Full series vs original T1 generics | 2.5M | 601.17 | 151.24 | 0.2512 [0.2444, 0.2534] |
+
+Use --baseline-t1-generics only on the last row. Warmup took
+412 and 417 ms there, versus 0.1 and 311 ms on the SBCL comparison.
+Validation overlapped the measurements. In a separate 3M iteration
+perf run, %OBSERVE-RECEIVER accounted for 20% of samples and
+%DISPATCH-ONE and %DISPATCH-TWO together for 24.8%. These library
+helpers still ran in T1 even though the generic entries reached T2.
+
+### Guarding repeated CLOS calls (eg2-vfdd)
+
+Run dispatch.py BASELINE CANDIDATE --iterations 4800000 on CPU 3
+with the profile bundles described above. Use sbcl as BASELINE for
+the third row (80M iterations). Each row uses 15 randomized pairs.
+The driver, generic and slot reader all reached T2 automatically.
+One iteration calls BENCH-ADD and, inside it, BENCH-DELTA. Times
+therefore include method bodies and slot access. The --alternate
+control alternates a parent and subclass with different slot values
+and checks the resulting sum. Validation ran concurrently.
+
+| Comparison | Baseline ns | Candidate ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---|
+| One class vs previous | 136.50 | 82.70 | 0.6036 [0.5963, 0.6064] |
+| --alternate vs previous | 140.78 | 80.47 | 0.5739 [0.5193, 0.6686] |
+| One class vs optimized SBCL | 5.29 | 80.54 | 15.1806 [15.0631, 15.3586] |
+
+A first experiment cleared the cached target on a second receiver
+class. It helped one class (0.5840 [0.5287, 0.5931], 5.2M) but hurt
+alternating calls (1.6302 [1.5214, 1.6482], 2.5M). The revised
+dispatcher validates two classes independently and checks the live
+method list. It still calls the method. A separate perf run attributed
+27.3% of samples to the two T2 dispatchers and 22.7% to T1 slot
+lookup (%SLOT-OFFSET, %SLOT-VALUE, %SLOT-FIELDS, %REQUIRED-OFFSET).
+These results cover a single primary, with no auxiliary methods.

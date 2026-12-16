@@ -310,6 +310,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                             time.sleep(.01)
             check_backoff(call)
             check_linkage(call)
+            check_generic_entry(call)
+            check_primary_cache(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -421,6 +423,111 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert any(op.startswith("add ") for op in hot), hot
     check_leaf(leaf, work)
     check_loop(body, work)
+
+
+def check_generic_entry(call):
+    # The generated dispatcher needs retained Core just like a DEFUN.
+    # Method replacement must still update the original live plan.
+    call("(defgeneric dispatch-it (x))")
+    call("(defmethod dispatch-it ((x integer)) (values (+ x 1) :old))")
+    call("(defmethod dispatch-it ((x string)) (length x))")
+    assert call("(defparameter *saved-dispatch* #'dispatch-it)") == "*SAVED-DISPATCH*"
+    assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'dispatch-it)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (dispatch-it i))") == "NIL"
+        time.sleep(.02)
+    assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
+    assert call('(dispatch-it "XYZ")') == "3"
+    call("(defmethod dispatch-it ((x integer)) (values (+ x 2) :new))")
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(multiple-value-list (funcall *saved-dispatch* 41))") == "(43 :NEW)"
+    assert call("(egcl-ext:function-tier 'dispatch-it)") == "2"
+
+    # A generic with no methods can change its optional tail without
+    # replacing the callable. NIL is a supplied argument in either slot.
+    call("(defgeneric flexible (x y))")
+    call("(defparameter *flex* #'flexible)")
+    call("(defgeneric flexible (x y &optional z))")
+    call("(defmethod flexible (x y &optional z) (list x y z))")
+    deadline = time.monotonic() + 30
+    for tier in ("1", "2"):
+        while call("(egcl-ext:function-tier 'flexible)") != tier:
+            assert time.monotonic() < deadline
+            assert call("(dotimes (i 5000) (flexible i nil))") == "NIL"
+            time.sleep(.02)
+        assert call("(funcall *flex* nil nil)") == "(NIL NIL NIL)"
+        assert call("(flexible 1 2 3)") == "(1 2 3)"
+        assert call("(handler-case (flexible 1) (error () :short))") == ":SHORT"
+        assert call("(handler-case (flexible 1 2 3 4) (error () :long))") == ":LONG"
+        assert call("(multiple-value-list (multiple-value-prog1 (values 7 8 9 10 11) "
+                    "(flexible 1 2)))") == "(7 8 9 10 11)"
+
+
+
+def check_primary_cache(call):
+    # Inspect the live profile so a dispatcher that always misses fails too.
+    def cached(name, secondary=False):
+        check = "(svref v 12)" if secondary else "(functionp (svref v 11))"
+        return call(f"(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'{name})) 3) "
+                    "when (and (simple-vector-p v) (= (length v) 13)) "
+                    f"return (if {check} :hot :cold))")
+
+    call("(defclass cache-base () ())")
+    call("(defclass cache-child (cache-base) ())")
+    call("(defparameter *obj* (make-instance 'cache-base))")
+    call("(defparameter *child* (make-instance 'cache-child))")
+    call("(defgeneric cache-add (x y))")
+    call("(defmethod cache-add ((x cache-base) y) (values (+ 1 y) :old))")
+    call("(defparameter *add* #'cache-add)")
+    assert call("(dotimes (i 31) (cache-add *obj* i))") == "NIL"
+    assert cached("cache-add") == ":COLD"
+    assert call("(values (cache-add *obj* 31))") == "32"
+    assert cached("cache-add") == ":HOT"
+    count = 32
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'cache-add)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (cache-add *obj* i))") == "NIL"
+        count += 5000
+        time.sleep(.02)
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(multiple-value-list (cache-add *obj* 41))") == "(42 :OLD)"
+    assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == f"((CACHE-BASE {count + 1}))"
+    assert call("(egcl-ext:generic-receiver-profile-count 'cache-add)") == str(count + 1)
+    call("(defmethod cache-add ((x cache-base) y) (values (+ 2 y) :new))")
+    assert call("(multiple-value-list (funcall *add* *obj* 41))") == "(43 :NEW)"
+    assert cached("cache-add") == ":COLD"
+    assert call("(dotimes (i 31) (cache-add *obj* i))") == "NIL"
+    assert cached("cache-add") == ":HOT"
+    assert call("(values (cache-add *child* 3))") == "5"
+    assert cached("cache-add") == ":HOT"
+    assert cached("cache-add", secondary=True) == ":COLD"
+    assert call("(dotimes (i 40) (cache-add *child* i))") == "NIL"
+    assert cached("cache-add", secondary=True) == ":HOT"
+    assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == "((CACHE-BASE 32) (CACHE-CHILD 41))"
+    assert call("(handler-case (cache-add nil 5) (error () :miss))") == ":MISS"
+    call("(defmethod cache-add ((x cache-child) y) (+ y 10))")
+    assert call("(funcall *add* *child* 3)") == "13"
+    assert cached("cache-add") == ":COLD"
+    assert cached("cache-add", secondary=True) == ":COLD"
+
+    # A non-instance cannot match an empty secondary slot.
+    call("(defmethod cache-one ((x cache-base)) :hit)")
+    assert call("(dotimes (i 40) (cache-one *obj*))") == "NIL"
+    assert cached("cache-one") == ":HOT"
+    assert call("(handler-case (cache-one nil) (error () :miss))") == ":MISS"
+
+    # Matching one argument by class cannot prove either EQL constraint.
+    for name, args, good, bad in [
+        ("cache-id", "((x (eql *obj*)))", "*obj*", "(make-instance 'cache-base)"),
+        ("cache-key", "((x cache-base) (y (eql 2)))", "*obj* 2", "*obj* 3"),
+    ]:
+        call(f"(defmethod {name} {args} :hit)")
+        assert call(f"(dotimes (i 40) ({name} {good}))") == "NIL"
+        assert cached(name) == ":COLD"
+        assert call(f"(handler-case ({name} {bad}) (error () :miss))") == ":MISS"
 
 
 def check_linkage(call):

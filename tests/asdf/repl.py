@@ -669,6 +669,59 @@ with tempfile.TemporaryDirectory() as directory:
         "EMPTY-TAIL", "((NIL NIL NIL) (T NIL NIL) (T 1 (2 3)))", "(1 2 3 4 5 6 7)",
         "NORMAL-KEYS", "((NIL NIL) (12 (:X 12)))"]
 
+    # A lone primary can use direct calls for required arguments. Exercise
+    # both specializers, keyword fallback, then change the method set.
+    assert run("""
+(defclass leaf () ())
+(defclass child-leaf (leaf) ())
+(defparameter *leaf* (make-instance 'child-leaf))
+(defgeneric leaf-pair (a b &key delta))
+(defmethod leaf-pair ((a leaf) (b (eql 2)) &key (delta 10)) (values (+ b delta) (next-method-p)))
+(multiple-value-list (leaf-pair *leaf* 2))
+(multiple-value-list (leaf-pair *leaf* 2 :delta 3))
+(handler-case (leaf-pair *leaf* 3) (error () :miss))
+(handler-case (leaf-pair *leaf* 2 :wrong 3) (error () :bad-key))
+(egcl-ext:generic-receiver-profile-count 'leaf-pair)
+(defmethod leaf-pair ((a child-leaf) (b (eql 2)) &key delta) (if (next-method-p) (1+ (call-next-method)) delta))
+(leaf-pair *leaf* 2)
+(egcl-ext:generic-receiver-profile-count 'leaf-pair)
+""")[-8:] == ["(12 NIL)", "(5 NIL)", ":MISS", ":BAD-KEY", "4", "#<STANDARD-METHOD>", "13", "1"]
+
+    # Retained and replacement entries share diagnostics by name, while
+    # changing the method list resets the four recorded receiver classes.
+    assert run("""
+(defclass pear-link () ())
+(defclass plum-link () ())
+(defparameter *pear* (make-instance 'pear-link))
+(defparameter *plum* (make-instance 'plum-link))
+(defmethod classify-link ((x pear-link)) :old)
+(defparameter *old* #'classify-link)
+(setf (symbol-plist 'classify-link) nil)
+(classify-link *pear*)
+(egcl-ext:generic-receiver-profile 'classify-link)
+(fmakunbound 'classify-link)
+(defmethod classify-link ((x plum-link)) :new)
+(dotimes (i 300000) (cons i i))
+(list (classify-link *plum*) (egcl-ext:generic-receiver-profile 'classify-link))
+(list (funcall *old* *pear*) (egcl-ext:generic-receiver-profile 'classify-link))
+(list (classify-link *plum*) (egcl-ext:generic-receiver-profile 'classify-link))
+""")[-7:] == ["((PEAR-LINK 1))", "CLASSIFY-LINK", "#<STANDARD-METHOD>", "NIL",
+               "(:NEW ((PLUM-LINK 1)))", "(:OLD ((PEAR-LINK 1)))", "(:NEW ((PLUM-LINK 1)))"]
+
+    # Reader and writer share a base symbol but count different receivers.
+    assert run("""
+(defclass ink () ())
+(defparameter *ink* (make-instance 'ink))
+(defmethod pigment ((x ink)) 1)
+(defmethod (setf pigment) (value (x ink)) value)
+(pigment *ink*)
+(setf (pigment *ink*) *ink*)
+(setf (pigment *ink*) *ink*)
+(setf (symbol-plist 'pigment) (list :source :user))
+(get 'pigment :source)
+(list (egcl-ext:generic-receiver-profile 'pigment) (egcl-ext:generic-receiver-profile '(setf pigment)))
+""")[-3:] == ["(:SOURCE :USER)", ":USER", "(((INK 1)) ((INK 2)))"]
+
     # A FASL stores the name, never a slot address from its builder.
     # Link it in another process and replace a native target by a closure.
     client = work / "call.lisp"

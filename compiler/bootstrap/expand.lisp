@@ -313,7 +313,12 @@
   (let ((install (session-helper-installer s)))
     (unless install (error "No native helper installer in this session"))
     (let ((fn (funcall install s (list* 'lambda args body) (or env (session-root s)))))
-      (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))
+      ;; Resident specials already use application bindings. In particular
+      ;; a live DEFMETHOD can invoke this entry directly, just as a FASL
+      ;; method does, without collecting and reapplying its arguments.
+      (if (world-resident (session-world s))
+          fn
+          (lambda (&rest actuals) (call-with-compile-bindings s fn actuals))))))
 
 #+(or sbcl egcl-host)
 (defun compile-helper (s args body &optional env)

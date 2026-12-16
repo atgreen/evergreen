@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *class-table* *generic-states* *structure-classes* *derived-types*))
+(declaim (special *class-table* *generic-states* *receiver-profiles* *structure-classes* *derived-types*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -155,7 +155,7 @@
 
 (defun %initialize-instance (object &rest args)
   (let ((state (%initialization-state)))
-    (%dispatch 'initialize-instance (car state) (cdr state) (cons object args))))
+    (%dispatch 'initialize-instance state (cons object args) nil)))
 
 (defun %standard-reinitialize (next object &rest args)
   (declare (ignore next))
@@ -481,27 +481,38 @@
 ;; Keep four receiver classes per method set. Store class identities in
 ;; traced slots. A replacement method list starts a fresh profile.
 (defun %receiver-profile (name)
-  (get (if (consp name) (second name) name)
-       (if (consp name) '%writer-receivers '%receivers)))
+  (let ((table (%read-cell '*receiver-profiles* nil)))
+    (when table (gethash name table))))
 
-(defun %observe-receiver (name methods receiver)
-  (let ((profile (%receiver-profile name)))
-    (unless (and profile (eq methods (aref profile 0)))
-      (setf profile (vector methods 0 0 nil nil nil nil 0 0 0 0)
-            (get (if (consp name) (second name) name)
-                 (if (consp name) '%writer-receivers '%receivers)) profile))
-    (incf (aref profile 1))
-    (let ((class (if (%instance-p receiver) (%instance-class receiver)
-                     (ignore-errors (%class-of receiver)))))
-      (when class
-        (dotimes (i 4)
-          (let ((key (aref profile (+ 3 i))))
-            (when (or (null key) (eq key class))
-              (unless key
-                (setf (aref profile (+ 3 i)) class)
-                (incf (aref profile 2)))
-              (incf (aref profile (+ 7 i)))
-              (return))))))))
+(defun %ensure-receiver-profile (name)
+  ;; The application's symbol plist can be replaced independently.
+  ;; EQUAL keeps separately read (SETF name) keys together.
+  (unless (%read-cell '*receiver-profiles* nil)
+    (setf *receiver-profiles* (make-hash-table :test 'equal)))
+  (or (gethash name *receiver-profiles*)
+      (setf (gethash name *receiver-profiles*)
+            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil))))
+
+(defun %observe-receiver (profile methods receiver)
+  ;; The live entry roots this same profile in its literal pool. Keep
+  ;; its identity stable across method replacement and saved callers.
+  (unless (eq methods (aref profile 0))
+    (setf (aref profile 11) nil (aref profile 12) nil
+          (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
+    (dotimes (i 4)
+      (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
+  (incf (aref profile 1))
+  (let ((class (if (%instance-p receiver) (%instance-class receiver)
+                   (ignore-errors (%class-of receiver)))))
+    (when class
+      (dotimes (i 4)
+        (let ((key (aref profile (+ 3 i))))
+          (when (or (null key) (eq key class))
+            (unless key
+              (setf (aref profile (+ 3 i)) class)
+              (incf (aref profile 2)))
+            ;; Offer the first two keys for validation only at the threshold.
+            (return (when (= (incf (aref profile (+ 7 i))) 32) i))))))))
 
 (defun %generic-receiver-profile-count (name)
   (let ((p (%receiver-profile name))) (if p (aref p 1) 0)))
@@ -516,12 +527,57 @@
         (push (list (class-name (aref p (+ 3 i))) (aref p (+ 7 i))) rows)))
     (nreverse rows)))
 
-(defun %dispatch (name methods descriptor args)
-  (when (and args name) (%observe-receiver name methods (car args)))
-  (let ((sorted (%applicable-methods methods args descriptor)))
-    (if (not sorted) (error "No applicable method for ~A" name))
-    ;; Applicability and keyword checks are complete. A lone primary
-    ;; has no next method and no auxiliary lists to construct.
-    (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
-        (apply (second (car sorted)) nil args)
-        (%invoke-chain name methods descriptor sorted (%select sorted :around) t args))))
+(defun %dispatch (name state args profile)
+  (let ((methods (car state)) (descriptor (cdr state)))
+    (when (and args name)
+      (%observe-receiver (or profile (%ensure-receiver-profile name)) methods (car args)))
+    ;; A single primary invoked with exactly its required arguments
+    ;; needs neither keyword processing nor a next-method chain. Read
+    ;; the current row on every invocation, including after replacement.
+    (when (and args methods (null (cdr methods)) (eq (caar methods) :primary))
+      (let* ((row (car methods)) (specs (third row)))
+        (when (and specs (%matches (car specs) (car args)))
+          (cond ((and (null (cdr specs)) (null (cdr args)))
+                 (return-from %dispatch (funcall (second row) nil (car args))))
+                ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
+                      (%matches (second specs) (second args)))
+                 (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
+    (let ((sorted (%applicable-methods methods args descriptor)))
+      (if (not sorted) (error "No applicable method for ~A" name))
+      ;; Applicability and keyword checks are complete. A lone primary
+      ;; has no next method and no auxiliary lists to construct.
+      (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
+          (apply (second (car sorted)) nil args)
+          (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))))
+
+(defun %receiver-class (object)
+  (when (%instance-p object) (%instance-class object)))
+
+(defun %cache-primary (profile methods receiver index)
+  ;; Called only after a successful singleton match. A profile key alone
+  ;; is insufficient because failed calls also contribute to the counts.
+  (let ((specs (third (car methods))) (class (%receiver-class receiver)))
+    (when (and class (symbolp (car specs))
+               (or (null (cdr specs)) (eq t (second specs))))
+      (case index
+        (0 (setf (aref profile 11) (second (car methods))))
+        (1 (setf (aref profile 12) class))))))
+
+(defun %dispatch-one (name state a profile)
+  (let ((methods (car state)))
+    (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
+               (%matches (car (third (car methods))) a))
+      (let ((index (%observe-receiver profile methods a)))
+        (when index (%cache-primary profile methods a index)))
+      (return-from %dispatch-one (funcall (second (car methods)) nil a)))
+    (%dispatch name state (list a) profile)))
+
+(defun %dispatch-two (name state a b profile)
+  (let ((methods (car state)))
+    (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
+               (%matches (car (third (car methods))) a)
+               (%matches (second (third (car methods))) b))
+      (let ((index (%observe-receiver profile methods a)))
+        (when index (%cache-primary profile methods a index)))
+      (return-from %dispatch-two (funcall (second (car methods)) nil a b)))
+    (%dispatch name state (list a b) profile)))
