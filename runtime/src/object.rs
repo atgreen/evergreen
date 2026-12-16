@@ -232,6 +232,51 @@ fn poll_request(code: &[u8]) -> bool {
         && code.get(7..10) == Some(&[0, 0x0f, 0x85])
 }
 
+// X64-READER-ENTRY tests the instance tag in R11D, then compares the
+// layout through the same base. Both branches must share the exit.
+fn reader_guard_width(
+    text: &[u8],
+    previous: &(u32, Destination),
+    pos: u32,
+    target: u32,
+) -> Option<u32> {
+    let (tag, Destination::Local(miss)) = previous else {
+        return None;
+    };
+    let distance = pos.checked_sub(*tag)?;
+    if *miss != target || !matches!(distance, 13 | 14) {
+        return None;
+    }
+    let high = distance == 14;
+    let offset = 0u8.wrapping_sub(INSTANCE_TAG as u8);
+    let prefix = text.get(tag.checked_sub(10)? as usize..*tag as usize)?;
+    let low = prefix[2] & 7;
+    let base = low + if high { 8 } else { 0 };
+    let cmp = text.get((*tag + 4) as usize..pos as usize)?;
+    let cmp = if high {
+        cmp.strip_prefix(&[0x41])?
+    } else {
+        cmp
+    };
+    (matches!(base, 0 | 2 | 6..=10)
+        && prefix
+            == [
+                0x44 + high as u8,
+                0x8d,
+                0x58 + low,
+                offset,
+                0x41,
+                0xf6,
+                0xc3,
+                TAG_MASK as u8,
+                0x0f,
+                0x85,
+            ]
+        && cmp[..3] == [0x81, 0x78 + low, offset]
+        && cmp[7..] == [0x0f, 0x85])
+    .then_some(distance + 10)
+}
+
 fn callable_home(code: &[u8], opcode: u8, homes: u32) -> bool {
     let [0x48, op, 0x85, a, b, c, d, ..] = code else {
         return false;
@@ -1273,6 +1318,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 [.., 0x0f, 0x80] => Some(2),
                 [.., 0xa8, 1, 0x0f, 0x85] => Some(4),
                 [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some(6),
+                [.., 0x0f, 0x85] if index > 0 && !ranged => {
+                    reader_guard_width(text, &patches[index - 1], *pos, *target)
+                }
                 _ => None,
             }
         {
@@ -1280,6 +1328,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             if let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) {
                 let i = resumes.partition_point(|r| r.pc <= pos - width);
                 if i == 0
+                    || (width > 6 && i != 1)
                     || resumes[i - 1].phase != Phase::Before
                     || resumes[i - 1].operation != *op
                     || *phase != Phase::Before

@@ -496,14 +496,14 @@
     (octets c #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
     (funcall store home 0)))
 
-(defun clear-local-homes (c first homes store ranged)
+(defun clear-local-homes (c first homes store ranged &optional cold)
   ;; RAX is zero. Clear [first, homes) without touching the padding,
   ;; raw count, environment or arguments.
   (let ((count (- homes first)))
     (cond
       ((< count 8)
        (loop for i from first below homes do (funcall store i 0)))
-      ((< count 384)
+      ((and (not cold) (< count 384))
        ;; Pair stores on a 16-byte boundary. Both endpoints can be odd.
        (when (oddp first) (funcall store first 0) (incf first))
        (octets-3 c #x0f #x57 #xc0) ; xorps xmm0,xmm0

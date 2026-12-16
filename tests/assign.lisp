@@ -14,6 +14,25 @@
     (assert (null (x64-linked-reader c 1 (test-core 1 2 ops))))
     (assert (zerop (egcl.abi::pc c)))))
 
+;; Reader proofs follow the entry SSA name through copies. Distinct
+;; arguments, a reassigned input or conflicting layouts cannot share one.
+(flet ((proofs (ops &optional excluded)
+         (let ((core (test-core 2 6 ops)))
+           (setf (core-function-notinline core) excluded)
+           (nth-value 1
+             (x64-linked-reader-plan
+              (build-assigned-machine core 1 1)
+              (lambda (definition revision kind)
+                (assert (and (= revision 1) (eq kind :structure)))
+                (test-core 1 2 `((1 :structure 1 (:read 0 ((,definition nil))) 0)
+                                 (2 :return 1)))))))))
+  (let ((same '((1 :copy 2 0) (2 :call 3 6 0) (3 :poll)
+                (4 :call 4 6 2) (5 :return 3 4))))
+    (assert (equal '((0 . 7)) (proofs same)))
+    (assert (null (proofs same '(4)))))
+  (assert (null (proofs '((1 :call 3 6 0) (2 :copy 0 1) (3 :call 4 6 0) (4 :return 3 4)))))
+  (assert (null (proofs '((1 :call 3 6 0) (2 :call 4 6 0) (3 :call 5 7 0) (4 :return 3 4 5))))))
+
 (dolist (case '((7 #x44 #x8d #x5f #xff) (12 #x45 #x8d #x5c #x24 #xff)))
   (let ((c (egcl.abi::make-body-code)))
     (x64-test-list c (first case))
@@ -707,6 +726,13 @@
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
+
+(let* ((ops '((1 :call 2 0 0) (2 :call 3 0 0) (3 :return 0 1 2 3)))
+       (machine (build-assigned-machine (test-core 2 16 ops) 927 1)))
+  (egcl.abi::save-test "READER-EXIT-T1" 927 1 2 16 ops)
+  (with-open-file (out (merge-pathnames "READER-EXIT-T2" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (emit-assigned-x64 machine :reader-layouts '((0 . 7))) out)))
 
 (let ((ops '((1 :constant 1 2) (2 :branch-real-ge 0 1 large)
              (3 :constant 1 1) (4 :add 2 0 1) (5 :return 2)

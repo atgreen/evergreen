@@ -37,6 +37,21 @@
   (declare (notinline reader-record-item))
   (list (reader-record-item x)))
 
+(defun sum-row (x)
+  (declare (optimize (speed 3) (safety 1)))
+  (+ (reader-record-pad x) (reader-record-item x)))
+
+(defun read-both (x)
+  (list (reader-record-pad x) (reader-record-item x)))
+
+(defun read-separate (x y)
+  (list (reader-record-pad x) (reader-record-item y)))
+
+(defun read-wide (a b c d x f y)
+  (declare (ignore b c d f))
+  (values a (reader-record-pad x) (reader-record-item y)
+          (reader-record-item x) (reader-record-pad y)))
+
 (defvar *optional-defaults* 0)
 
 (defun optional-step (x &optional (y (incf *optional-defaults*) supplied))

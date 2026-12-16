@@ -415,6 +415,22 @@
           (emit-frame-exit c (core-function-homes core) nil id :before)))
     (egcl.abi::mark-label c pass)))
 
+(defun x64-reader-entry (c layouts load fail)
+  ;; Only RAX and R11 are scratch before the argument shuffle. The
+  ;; loader recognizes this pair of branches to the same cold exit.
+  (loop for (home . layout) in layouts
+        for reg = (or (nth home (argument-registers :x64)) 0) do
+    (when (zerop reg) (funcall load 0 home))
+    (egcl.abi::octets c (if (> reg 7) #x45 #x44) #x8d (+ #x58 (mod reg 8))
+                      (- 256 egcl.abi::+instance-tag+) #x41 #xf6 #xc3
+                      egcl.abi::+tag-mask+ #x0f #x85)
+    (egcl.abi::reference c 0 fail)
+    (when (> reg 7) (egcl.abi::octets c #x41))
+    (egcl.abi::octets c #x81 (+ #x78 (mod reg 8)) (- 256 egcl.abi::+instance-tag+))
+    (egcl.abi::little c layout 4)
+    (egcl.abi::octets c #x0f #x85)
+    (egcl.abi::reference c 0 fail)))
+
 (defun x64-zero-branches (machine schedule)
   ;; Tagged zero is the all-zero word. TEST sets the same equality flag
   ;; as CMP without materializing a second operand. Keep the literal if
@@ -1529,7 +1545,7 @@
   (egcl.abi::reference c 0 overflow))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard)
+                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -1544,6 +1560,8 @@
                                (x64-predicate-branches cfg schedule)))
          (numeric-stubs nil) (guard-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
+         (fused-entry nil)
+         (reader-exit (and reader-layouts (gensym)))
          (exits (make-hash-table))
          (recipe (when force-exit
                    (or (gethash force-exit (assignment-recipes plan))
@@ -1757,9 +1775,13 @@
                            (recipe (gethash key (assignment-recipes plan))))
                       (assert recipe)
                       (emit-return-barrier c core recipe id :before load store))))
-                 (:register-entry (x64-register-entry schedule (core-function-arity core)))
-                 (:entry (unless checks (moves (move-schedule-entry schedule))))
+                 (:register-entry
+                  (setf fused-entry (x64-register-entry schedule (core-function-arity core))))
+                 (:entry (unless (or checks reader-layouts) (moves (move-schedule-entry schedule))))
                  (:before
+                  (when (and reader-layouts (= id (caar ops)))
+                    (x64-reader-entry c reader-layouts load reader-exit)
+                    (moves (move-schedule-entry schedule)))
                   (when (and checks (= id (caar ops)))
                     (x64-entry-checks c core checks load id inline-encoder helper-backoff)
                     (moves (move-schedule-entry schedule)))
@@ -1852,6 +1874,16 @@
                             (otherwise (x64-checked-arithmetic c kind a b undo))))
                         (egcl.abi::mark-label c scalar)))))
                  (:stubs
+                  (when reader-exit
+                    (egcl.abi::mark-label c reader-exit)
+                    ;; Reconstruct delayed T1 argument and local homes before resuming.
+                    (when fused-entry
+                      (loop for reg in (argument-registers :x64)
+                            for i below (core-function-arity core) do (funcall store i reg)))
+                    (when return-roots
+                      (egcl.abi::octets c #x31 #xc0)
+                      (egcl.abi::clear-local-homes c (core-function-arity core) homes store nil t))
+                    (emit-frame-exit c homes nil (caar ops) :before))
                   (dolist (stub retries)
                     (destructuring-bind (label opcode out other) (second stub)
                       (egcl.abi::mark-label c label)
@@ -2538,22 +2570,57 @@
                    (specialize-aggregate-call core definition allocation op shape resolve))))))
           (otherwise (return nil)))))))
 
-(defun x64-linked-reader (c slot reader)
+(defun x64-reader-layout (desc)
+  (let ((variants (third desc)))
+    (when (and variants (null (cdr variants)) (null (second (car variants))))
+      (caar variants))))
+
+(defun x64-linked-reader-plan (machine resolve)
+  ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
+  ;; copies and collections. Never infer identity from a reused slot.
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (eligible (not (or (core-function-minimum core) (core-function-rest-p core)
+                            (cfg-origins cfg) (machine-function-entry-checks machine)
+                            (eq (second (first (core-function-operations core))) :environment))))
+         (sites (make-hash-table)) (seen nil) (shared nil) (conflicts nil))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (let* ((inst (machine-op-source op)) (id (instruction-id inst)))
+          (when (and (eq (instruction-op inst) :call) (= 1 (length (machine-op-inputs op)))
+                     (not (member id (core-function-notinline core))))
+            (let* ((slot (second (instruction-args inst)))
+                   (reader (funcall resolve (1+ slot) 1 :structure))
+                   (layout (x64-reader-layout (instance-reader-descriptor reader))))
+              (when layout
+                (let* ((owner (copy-source (first (machine-op-inputs op))))
+                       (home (and eligible (eq (ssa-name-origin owner) :entry)
+                                  (< (ssa-name-variable owner) (core-function-arity core))
+                                  (ssa-name-variable owner))))
+                  (setf (gethash id sites) (list slot reader home))
+                  (when home
+                    (let ((prior (assoc home seen)))
+                      (cond ((not prior) (push (cons home layout) seen))
+                            ((eql layout (cdr prior)) (pushnew prior shared))
+                            (t (pushnew home conflicts))))))))))))
+    (values sites (remove-if (lambda (pair) (member (car pair) conflicts)) shared))))
+
+(defun x64-linked-reader (c slot reader &optional checked-layout)
   ;; Only a single ordinary tagged field. Other layouts, raw fields
   ;; and redefinitions take the original mapped call with RDI untouched.
   (let* ((desc (instance-reader-descriptor reader))
-         (variants (third desc)))
-    (when (and variants (null (cdr variants)) (null (second (car variants))))
-      (let ((layout (caar variants)) (miss (gensym)) (hit (gensym)))
+         (layout (x64-reader-layout desc)))
+    (when layout
+      (let ((miss (gensym)) (hit (gensym)))
         (x64-guard-binding c slot miss)
-        ;; LEA EAX,[RDI-tag] / TEST AL,mask
-        (egcl.abi::octets c #x8d #x47 (- 256 egcl.abi::+instance-tag+)
-                          #xa8 egcl.abi::+tag-mask+ #x0f #x85)
-        (egcl.abi::reference c 0 miss)
-        (egcl.abi::octets c #x81 #x7f (- 256 egcl.abi::+instance-tag+))
-        (egcl.abi::little c layout 4)
-        (egcl.abi::octets c #x0f #x85)
-        (egcl.abi::reference c 0 miss)
+        (unless (eql layout checked-layout)
+          ;; LEA EAX,[RDI-tag] / TEST AL,mask
+          (egcl.abi::octets c #x8d #x47 (- 256 egcl.abi::+instance-tag+)
+                            #xa8 egcl.abi::+tag-mask+ #x0f #x85)
+          (egcl.abi::reference c 0 miss)
+          (egcl.abi::octets c #x81 #x7f (- 256 egcl.abi::+instance-tag+))
+          (egcl.abi::little c layout 4)
+          (egcl.abi::octets c #x0f #x85)
+          (egcl.abi::reference c 0 miss))
         (let ((offset (- (* 8 (1+ (second desc))) egcl.abi::+instance-tag+)))
           (if (< offset 128)
               (egcl.abi::octets c #x48 #x8b #x47 offset)
@@ -2583,9 +2650,10 @@
             (when sites (hoist-loop-guards machine analysis sites))
             (let ((*prefer-ties* t))
               (attach-assignment (attach-liveness machine) (register-bank :x64)))
-            (flet ((reader-guard (c id slot)
-                     (unless (member id (core-function-notinline core))
-                       (let ((reader (linked-core (1+ slot) 1 :structure)))
-                         (when reader (x64-linked-reader c slot reader))))))
-              (coerce (emit-assigned-x64 machine :reader-guard #'reader-guard)
-                      'simple-vector))))))))
+            (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core)
+              (flet ((reader-guard (c id slot)
+                       (let ((site (gethash id readers)))
+                         (when (eql slot (first site))
+                           (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts)))))))
+                (coerce (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts)
+                        'simple-vector)))))))))
