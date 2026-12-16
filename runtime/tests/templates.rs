@@ -291,6 +291,34 @@ fn native_pipeline() {
         let id = numbers
             .install(verify(&files["GENERIC-LINKED"]).unwrap())
             .unwrap();
+        let big = unsafe { numbers.invoke(id, &[max, 16, 0]) }.unwrap()[1];
+        assert_eq!(integer_value(big), Some((1i128 << 62) + 7));
+        let homes = numbers
+            .install(verify(&files["BIT-AND-HOMES"]).unwrap())
+            .unwrap();
+        for name in ["BIT-AND-0", "BIT-AND-1", "BIT-AND-2"] {
+            let body = numbers.install(verify(&files[name]).unwrap()).unwrap();
+            if name == "BIT-AND-2" {
+                let before = hit_counts(&numbers, homes, 3);
+                let after = hit_counts(&numbers, body, 3);
+                eprintln!("Generic LOGAND {before:?} -> {after:?}");
+                assert!(after.1 < before.1);
+            }
+            for inputs in [[14, 6, 2], [big, 6, 2], [14, big, 2], [14, 6, big]] {
+                let result = unsafe { numbers.invoke_values(body, &inputs, None) }.unwrap();
+                let expected = if inputs[2] == big { 6 } else { 2 };
+                assert_eq!(result, [expected, inputs[0], inputs[1]]);
+            }
+            let minus_one = (-2isize) as usize;
+            let args = [minus_one, big, big];
+            let result = unsafe { numbers.invoke_values(body, &args, None) }.unwrap();
+            assert_eq!(integer_value(result[0]), Some((1i128 << 62) + 7));
+            assert_eq!(&result[1..], &args[..2]);
+            for (inputs, operands) in [([nil, 6, 2], [nil, 6]), ([12, 6, nil], [4, nil])] {
+                let result = unsafe { numbers.invoke_values(body, &inputs, None) }.unwrap();
+                assert_eq!(result, [operands[side]]);
+            }
+        }
         assert_eq!(hit_counts(&numbers, id, 3), after);
         // Overflow no longer reaches the handler. It resumes with a bignum.
         for (inputs, sum) in [([max, 2, 0], 1i128 << 62), ([min, 0, 2], -(1i128 << 62) - 1)] {

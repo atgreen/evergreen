@@ -752,7 +752,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                 ;; A poll can relocate the saved values.
                 (assert (if (member :slow-poll (machine-op-clobbers op))
                             (eq :poll (instruction-op inst))
-                            (member (instruction-op inst) '(:add :sub))))
+                            (member (instruction-op inst) '(:add :sub :logand))))
                 (let ((names (recovery-names (instruction-before inst))))
                   (assert (= (length names)
                              (length (remove-duplicates names :key #'ssa-name-variable))))

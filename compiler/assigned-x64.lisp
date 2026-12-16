@@ -1680,6 +1680,9 @@
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                               detail c homes load store
                                               (and access-proofs (gethash id access-proofs)))))))
+                 (:slow-arithmetic-p
+                  ;; A scheduled helper may have no registers to preserve.
+                  (nth-value 1 (gethash id (move-schedule-numeric-saves schedule))))
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) detail
                     (declare (ignore overflow))
@@ -1703,7 +1706,9 @@
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
-                          (x64-checked-arithmetic c kind a b undo)
+                          (if (eq kind :logand)
+                              (x64-rr c #x21 a b)
+                              (x64-checked-arithmetic c kind a b undo))
                           (egcl.abi::mark-label c done)
                           (moves (list (list (assigned-leaf-output leaf) (list :reg a))))
                           (push (list miss done id kind transfer a b undo failure) numeric-stubs))))))
@@ -1859,8 +1864,9 @@
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. RHS is
                     ;; untouched, so the tag-miss path sees both originals.
-                    (egcl.abi::mark-label c undo)
-                    (x64-rr c (if (eq kind :add) #x29 #x01) a b)
+                    (unless (eq kind :logand)
+                      (egcl.abi::mark-label c undo)
+                      (x64-rr c (if (eq kind :add) #x29 #x01) a b))
                     (egcl.abi::mark-label c miss)
                     (when (assigned-leaf-mixed-add (gethash site (move-schedule-leaves schedule)))
                       (x64-mixed-add c a b done))
@@ -1869,7 +1875,7 @@
                     (unless (= b 2) (x64-rr c #x89 2 b))
                     (x64-rr c #x89 6 0)
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
-                    (egcl.abi::little c (if (eq kind :add) 0 1) 4)
+                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:logand 7)) 4)
                     ;; The noncollecting host helper clobbers its inputs.
                     ;; Preserve alignment and pop into Lisp argument order.
                     (when failure (egcl.abi::octets c #x56 #x52))

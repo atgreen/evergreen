@@ -676,9 +676,15 @@
   (let* ((core (test-core 3 5 '((1 :constant 3 63) (2 :logand 0 0 3) (3 :logand 1 1 3)
                                 (4 :logand 2 2 3) (5 :add 4 0 1) (6 :add 2 1 2)
                                 (7 :add 4 4 2) (8 :return 4))))
-         (m (build-live-machine core 1 1 :target target))
+         ;; Keep the three bounded inputs as the only simultaneous
+         ;; spills. Splitting LOGAND also keeps the mask live.
+         (m (let ((*split-arithmetic* nil))
+              (build-live-machine core 1 1 :target target)))
          (plan (assign-machine m :bank nil)))
     (assert (= 3 (assignment-spill-count plan)))
+    (when (eq target :x64)
+      (let ((split (build-live-machine core 1 1 :target target)))
+        (assert (= 4 (assignment-spill-count (assign-machine split :bank nil))))))
     (dolist (id '(6 7))
       (let ((edge (first (bb-incoming (at-site (machine-function-cfg m) id)))))
         (assert edge)
@@ -688,7 +694,8 @@
   ;; register for the next arithmetic result.
   (let* ((core (test-core 1 2 '((1 :constant 1 63) (2 :logand 0 0 1)
                                 (3 :add 0 0 0) (4 :add 0 0 0) (5 :return 0))))
-         (m (build-live-machine core 1 1 :target target))
+         (m (let ((*split-arithmetic* nil))
+              (build-live-machine core 1 1 :target target)))
          (plan (assign-machine m :bank (list (first (register-bank target)))))
          (edge (first (bb-incoming (at-site (machine-function-cfg m) 4)))))
     (assert (null (gethash edge (assignment-edges plan))))
@@ -989,7 +996,8 @@
        (core (test-core 3 5 ops)))
   (egcl.abi::save-test "ASSIGN-T1" 11 1 3 5 ops)
   (loop for bank in '(nil (14) (12 14) (2 3)) for i from 0
-        for machine = (let ((*allocated-tests* nil)) (build-assigned-machine core 11 1 :bank bank))
+        for machine = (let ((*allocated-tests* nil) (*split-arithmetic* nil))
+                        (build-assigned-machine core 11 1 :bank bank))
         for plan = (machine-function-assignment machine) do
           (assert (= (max 0 (- 2 (length bank))) (assignment-spill-count plan)))
           (assert (move-schedule-stubs (schedule-assignment machine)))
@@ -1434,6 +1442,14 @@
         (save-assigned (format nil "GENERIC-~D" i) machine))
 
 ;; Return one cold argument at a time to inspect the register shuffle.
+(let ((core (test-core 3 4 '((1 :logand 3 0 1 0) (2 :logand 3 3 2 0) (3 :return 3 0 1)))))
+  (let ((*split-arithmetic* nil))
+    (save-assigned "BIT-AND-HOMES" (build-assigned-machine core 977 1 :bank '(2 3 6 7 8))))
+  (loop for bank in '(nil (2) (2 3 6 7 8)) for i from 0
+        for machine = (build-assigned-machine core (+ 974 i) 1 :bank bank) do
+          (dolist (site '(1 2))
+            (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine site)))))
+          (save-assigned (format nil "BIT-AND-~D" i) machine)))
 (egcl.abi::save-test "NUMERIC-LEFT" 952 1 2 2 '((1 :return 0)))
 (egcl.abi::save-test "NUMERIC-RIGHT" 953 1 2 2 '((1 :return 1)))
 (let ((core (test-core 3 4 '((1 :add 3 0 1 0) (2 :sub 3 3 2 0) (3 :return 3 0 1)))))
