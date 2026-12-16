@@ -160,17 +160,34 @@
   (loop for i from 0 below (length fields) by 2
         when (eq (svref fields i) name) return (1+ i)))
 
+#+egcl
+(defun %structure-slot (object name required)
+  (let ((row (%structure-row object)))
+    (when row
+      (or (assoc name (fifth row))
+          (when required (error "Missing structure slot ~S" name))))))
+
 (defun %slot-exists-p (object name)
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object) (functionp object))
+    (return-from %slot-exists-p (not (null (%structure-slot object name nil)))))
   (not (null (%slot-offset (%slot-fields object name) name))))
 
 (defun %required-offset (fields name)
   (or (%slot-offset fields name) (error "Missing slot ~S" name)))
 
 (defun %slot-boundp (object name)
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object) (functionp object))
+    (when (%structure-slot object name t) (return-from %slot-boundp t)))
   (let ((fields (%slot-fields object name)))
     (not (eq (svref fields (%required-offset fields name)) '%unbound))))
 
 (defun %slot-value (object name)
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object) (functionp object))
+    (let ((slot (%structure-slot object name t)))
+      (when slot (return-from %slot-value (funcall (second slot) object)))))
   (let* ((fields (%slot-fields object name))
          (value (svref fields (%required-offset fields name))))
     (if (eq value '%unbound)
@@ -178,10 +195,19 @@
         value)))
 
 (defun %write-slot (object name value)
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object) (functionp object))
+    (let ((slot (%structure-slot object name t)))
+      (when slot
+        (unless (third slot) (error "Read-only structure slot ~S" name))
+        (return-from %write-slot (funcall (fdefinition (third slot)) value object)))))
   (let ((fields (%slot-fields object name)))
     (setf (svref fields (%required-offset fields name)) value)))
 
 (defun %slot-makunbound (object name)
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object) (functionp object))
+    (when (%structure-slot object name t) (error "Cannot unbind structure slot ~S" name)))
   (%write-slot object name '%unbound)
   object)
 

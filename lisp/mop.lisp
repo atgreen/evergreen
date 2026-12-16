@@ -29,18 +29,18 @@
 ;;; Structures defined in a resident session register their name, their
 ;;; :INCLUDE chain (most specific first) and a compiled type test. Method
 ;;; dispatch and run-time TYPEP use these rows.
-(defun %register-structure (name lineage test)
-  ;; Rows are (NAME LINEAGE TEST DEPTH). Car and cdr walks keep the MOP
+(defun %register-structure (name lineage test slots)
+  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS). Car and cdr walks keep the MOP
   ;; library from linking sequence functions into every unit.
   (let ((rows (%read-cell '*structure-classes* nil)) (kept nil) (depth 0) (tail lineage))
     (loop while tail do (setf depth (+ depth 1) tail (cdr tail)))
     (loop while rows do
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
-    (setf *structure-classes* (cons (list name lineage test depth) kept)))
+    (setf *structure-classes* (cons (list name lineage test depth slots) kept)))
   name)
 
-(defun %structure-lineage (object)
+(defun %structure-row (object)
   ;; A parent's test also accepts its descendants, so keep the deepest
   ;; matching chain.
   (let ((rows (%read-cell '*structure-classes* nil)) (best nil) (depth 0))
@@ -48,8 +48,12 @@
       (let ((row (car rows)))
         (when (and (> (car (cdr (cdr (cdr row)))) depth)
                    (funcall (car (cdr (cdr row))) object))
-          (setf best (car (cdr row)) depth (car (cdr (cdr (cdr row)))))))
+          (setf best row depth (car (cdr (cdr (cdr row)))))))
       (setf rows (cdr rows)))
+    best))
+
+(defun %structure-lineage (object)
+  (let ((best (second (%structure-row object))))
     (when best
       (let ((out (list 'structure-object)) (names nil))
         (loop while best do (setf names (cons (car best) names) best (cdr best)))

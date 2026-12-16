@@ -213,3 +213,33 @@ with tempfile.TemporaryDirectory() as tmp:
 (check-advance)
 (advance "a" :b)
 """, work) == ["T", "(T (2 (:X)) (1 (:X)))", '(5 T ("a" (:B)))']
+
+    (work / "slotbase.lisp").write_text("""(defstruct (save-item (:constructor build-item (id &aux (value (1+ id)))))
+  (id 0 :read-only t) (value 0))
+(defmethod make-load-form ((x save-item) &optional environment)
+  (make-load-form-saving-slots x :environment environment))
+(defmacro sample-item ()
+  (let ((x (build-item 7)))
+    (with-slots (value) x (setf value 13))
+    x))
+(setf (macro-function 'alias-item) (macro-function 'sample-item))
+""")
+
+    (work / "slotuse.lisp").write_text("""(defun get-sample () (alias-item))
+""")
+    run('(compile-file "slotbase.lisp")\n', work)
+    run('(load "slotbase.fasl")\n(compile-file "slotuse.lisp")\n', work)
+    assert run("""(load "slotbase.fasl")
+(load "slotuse.fasl")
+(let ((x (get-sample)))
+  (list (save-item-id x) (save-item-value x) (slot-exists-p x 'id)
+        (slot-boundp x 'value) (eq x (get-sample))))
+(handler-case (setf (slot-value (build-item 3) 'id) 5) (error () :readonly))
+(handler-case (slot-makunbound (get-sample) 'value) (error () :bound))
+""", work) == ["T", "T", "(7 13 T T T)", ":READONLY", ":BOUND"]
+    assert run("""(defmacro local-probe (&environment env)
+  (let ((f (macro-function 'hook env))) (if f (funcall f '(hook) env) :none)))
+(defmacro hook () 10)
+(list (local-probe) (macrolet ((hook () 20)) (local-probe))
+      (flet ((hook () 30)) (local-probe)))
+""", work) == ["LOCAL-PROBE", "HOOK", "(10 20 :NONE)"]
