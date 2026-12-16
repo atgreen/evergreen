@@ -2292,3 +2292,39 @@ the four assertions. The T2 callee remains 755 bytes.
 | Checked T1 | 6.56 | 6.35 | 0.9672 [0.9545, 0.9693] |
 | Checked T1 repeat | 6.57 | 6.36 | 0.9708 [0.9624, 0.9758] |
 | Automatic T2 | 2.11 | 2.10 | 1.0015 [0.9948, 1.2282] |
+
+### Distinct primary methods for two sibling classes (eg2-151b)
+
+The existing `--alternate` workload calls the same inherited method
+on a parent and child. With `--siblings`, two subclasses share the
+slot reader and define separate BENCH-ADD methods. Both instances
+store 3. The second method also adds 1, so using the wrong method
+changes the checksum. Both workloads expect 3*n + floor(n/2).
+
+Compare profiled bundles against fa9aa7cad on Linux x86-64, CPU 3.
+Use `dispatch.py BASELINE CANDIDATE --siblings --iterations 22000000
+--baseline-iterations 1800000` to keep sample durations comparable.
+For optimized SBCL 2.6.10 use 65 million SBCL iterations and 19 million
+EGCL iterations. Controls use 25 million iterations on both builds.
+BENCH-METHOD, BENCH-ADD and BENCH-DELTA all promoted automatically
+except in the explicit T1 control (1.25 million baseline and 14 million
+candidate iterations). The SBCL repeat and T1 control ran during local
+validation. Each comparison used 15 randomized pairs. Times are process CPU
+ns per iteration, including the loop and reader.
+
+| Comparison | Baseline ns | Candidate ns | Paired CPU ratio and 95% interval |
+|---|---:|---:|---:|
+| Siblings | 220.92 | 17.86 | 0.0817 [0.0805, 0.0832] |
+| Siblings vs SBCL | 6.32 | 17.86 | 2.8215 [2.8115, 2.8354] |
+| Siblings vs SBCL repeat | 6.35 | 17.92 | 2.8276 [2.8117, 2.8376] |
+| Siblings T1 | 231.70 | 28.47 | 0.1228 [0.1199, 0.1239] |
+| One class | 16.42 | 16.46 | 1.0061 [0.8751, 1.0104] |
+| Parent and child | 17.18 | 17.46 | 1.0176 [1.0104, 1.0207] |
+
+The second hit now checks a separate function slot after matching
+the receiver class. The parent-and-child control regressed slightly.
+Previously every sibling call went through general applicability and
+method selection. The live entry can now cache a different validated
+primary for each of its two receiver keys. EQL constraints, auxiliary
+methods, dispatch on a second argument and method chains still use
+the general path. The generated dispatcher still calls the method.
