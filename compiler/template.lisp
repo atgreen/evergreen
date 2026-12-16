@@ -1391,7 +1391,7 @@
         (octets c #x4a #x89 #x54 #x98 displacement)
         (progn (octets c #x48 #x89 #x90) (little c displacement 4)))))
 
-(defun emit-octet-probe (c load-index)
+(defun emit-octet-probe (c load-index &optional known-fixnum)
   ;; ELT uses the active length. Only a plain vector has its
   ;; logical length in this header. Leave every descriptor to Lisp.
   (let ((miss (fresh-label)) (done (fresh-label)))
@@ -1399,7 +1399,7 @@
     (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+
             #x0f #x85)
     (reference c 0 miss)
-    (check-array-index c load-index miss)
+    (check-array-index c load-index miss known-fixnum)
     (emit-array-payload c +octet-vector-layout+)
     (emit-array-tag c +octet-vector-layout+)
     (octets c #xe9)

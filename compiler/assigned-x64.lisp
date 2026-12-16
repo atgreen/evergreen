@@ -764,7 +764,8 @@
           (:vector-call
            (assert (eq (second args) :try-octet))
            (input 0 src)
-           (egcl.abi::emit-octet-probe c (lambda () (input 11 (second inputs))))
+           (egcl.abi::emit-octet-probe c (lambda () (input 11 (second inputs)))
+                                        (logbitp 1 (assigned-leaf-fixnum-mask leaf)))
            (finish 0))
           (:svref
            (when (integerp access-proof)

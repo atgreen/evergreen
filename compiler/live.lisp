@@ -215,6 +215,12 @@
   (and (eq (machine-op-opcode op) :leaf)
        (eq (instruction-op (machine-op-source op)) :svref)))
 
+(defun indexed-leaf-p (op)
+  (or (svref-leaf-p op)
+      (and (eq (machine-op-opcode op) :leaf)
+           (eq (instruction-op (machine-op-source op)) :vector-call)
+           (eq (instruction-immediate (machine-op-source op)) :try-octet))))
+
 (defun signed-loop-comparison-p (op)
   (and (eq (machine-op-opcode op) :template)
        (equal (machine-op-clobbers op) '(:flags))
@@ -432,9 +438,10 @@
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
           ;; A tag fact alone cannot remove the unsigned bounds check.
-          (when (and (svref-leaf-p op) (member (second (machine-op-inputs op)) facts))
+          (when (and (indexed-leaf-p op) (member (second (machine-op-inputs op)) facts))
             (setf (machine-op-fixnum-mask op) 2
-                  (machine-op-in-bounds op) (svref-bounds-proved-p machine block op)))
+                  (machine-op-in-bounds op) (and (svref-leaf-p op)
+                                                 (svref-bounds-proved-p machine block op))))
           (when (or (signed-loop-comparison-p op)
                     (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))
             (loop for arg in (machine-op-inputs op) for bit from 0
@@ -475,7 +482,7 @@
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
-                                        (svref-leaf-p op)
+                                        (indexed-leaf-p op)
                                         (signed-loop-comparison-p op)
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))

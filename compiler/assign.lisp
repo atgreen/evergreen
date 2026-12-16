@@ -685,7 +685,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                       (:ash-right (typep (machine-op-immediate op) '(integer 0 62)))
                                       (:logand (typep (machine-op-immediate op) '(signed-byte 31))))))
                            (or (member code '(:guard-add :guard-sub :generic-arithmetic))
-                               (and (= mask 2) (or (svref-leaf-p op) (eq code :vector-read)))
+                               (and (= mask 2) (or (indexed-leaf-p op) (eq code :vector-read)))
                                (and (eq code :template)
                                     (member (instruction-op (machine-op-source op))
                                             '(:exit-lt :exit-ge))))))

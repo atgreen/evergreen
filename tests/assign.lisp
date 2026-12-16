@@ -371,6 +371,24 @@
          (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
 
+(flet ((probe (index &optional osr)
+         (let ((core (test-core 2 6
+                       `((1 :constant 2 100) (2 :constant 3 0)
+                         (3 :label head) (4 :poll) (5 :exit-ge 3 2 done)
+                         (6 :vector-call 4 :try-octet 0 ,index)
+                         (7 :constant 5 1) (8 :add 3 3 5)
+                         (9 :jump head) (10 :label done) (11 :return 3)))))
+           (if osr (build-osr-machine core 929 1 :x64 (register-bank :x64))
+               (build-assigned-machine core 929 1 :target :x64)))))
+  (let ((op (live-site (probe 3) 6)))
+    (assert (= 2 (machine-op-fixnum-mask op)))
+    (assert (not (machine-op-in-bounds op))))
+  (dolist (m (list (probe 1) (probe 1 t)))
+    (let ((op (live-site m 6)))
+      (assert (zerop (machine-op-fixnum-mask op)))
+      (setf (machine-op-fixnum-mask op) 2)
+      (allocation-must-fail m (machine-function-assignment m)))))
+
 (flet ((walk (owner seed step &optional osr)
          (let ((core (test-core 2 7
                        `((1 :vector-call 2 :length 0) (2 :constant 3 ,seed)
