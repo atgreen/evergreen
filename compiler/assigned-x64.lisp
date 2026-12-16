@@ -100,6 +100,14 @@
                     (+ #x80 (* 8 (mod index 8)) (mod owner 8))
                     (- 16 egcl.abi::+heap-tag+)))
 
+(defun x64-test-list (c reg)
+  ;; Subtract the expected tag in R11D. TEST needs only the low
+  ;; nibble and the failure path still needs the original object.
+  (let ((base (mod reg 8)))
+    (egcl.abi::octets-3 c (if (> reg 7) #x45 #x44) #x8d (+ #x58 base))
+    (when (= base 4) (egcl.abi::octets c #x24)) ; SIB for R12
+    (egcl.abi::octets-5 c (- 256 egcl.abi::+list-tag+) #x41 #xf6 #xc3 egcl.abi::+tag-mask+)))
+
 (defun x64-test-fixnum (c reg)
   ;; A REX prefix selects SIL/DIL instead of the legacy high bytes.
   (if (zerop reg) (egcl.abi::octets c #xa8 1)
@@ -559,14 +567,28 @@
              (or (cdr (assoc arg sources)) (list :slot (ssa-name-variable arg)))))
       (list index (source (first args)) (source (third args))))))
 
-(defun x64-vector-access-proofs (machine schedule)
+(defun x64-access-proofs (machine schedule)
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
   ;; Keep only facts from blocks that dominate the current access.
-  (let ((blocks (machine-function-blocks machine)) proofs known)
+  (let ((blocks (machine-function-blocks machine)) proofs known lists)
     (dolist (block (cfg-blocks (machine-function-cfg machine)))
       (let (oldest previous prior)
         (dolist (op (aref blocks (bb-index block)))
+          ;; CAR and CDR accept NIL. Reuse only the tag check, never
+          ;; the field value or REQUIRE-CONS's separate NIL exclusion.
+          (when (and (eq (machine-op-opcode op) :leaf)
+                     (member (instruction-op (machine-op-source op)) '(:car :cdr :require-cons)))
+            (unless lists (setf lists (make-hash-table :test #'eq)))
+            (let* ((owner (copy-source (first (machine-op-inputs op))))
+                   ;; One witness per owner bounds work on wide branches.
+                   ;; An unrelated block can only force another check.
+                   (check (gethash owner lists)))
+              (if (and check (dominates-block-p check block))
+                  (progn
+                    (unless proofs (setf proofs (make-hash-table)))
+                    (setf (gethash (instruction-id (machine-op-source op)) proofs) :list))
+                  (setf (gethash owner lists) block))))
           (when (or (svref-leaf-p op)
                     (and known (eq :svstore (instruction-op (machine-op-source op)))))
             (unless known (setf known (make-hash-table :test #'eq)))
@@ -599,7 +621,7 @@
           (setf oldest previous previous prior prior op))))
     proofs))
 
-(defun encode-x64-leaf (leaf context c homes load store vector-proof)
+(defun encode-x64-leaf (leaf context c homes load store access-proof)
   (destructuring-bind (op args bad-list bad-arity bad-number) context
     (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
            (src (first inputs)) (r (or (x64-assigned-register dst) 0)))
@@ -637,10 +659,9 @@
           ((:car :cdr :require-cons)
            (let ((a (or (x64-assigned-register src) 0)))
              (input a src)
-             ;; R11D is reserved even if RDX holds a live argument.
-             (emit (if (> a 7) #x45 #x41) #x89 (+ #xc3 (* 8 (mod a 8)))
-                   #x41 #x83 #xe3 egcl.abi::+tag-mask+ #x41 #x83 #xfb egcl.abi::+list-tag+)
-             (branch #x85 (egcl.abi::unary-failure-label c a (third args) bad-list))
+             (unless (eq access-proof :list)
+               (x64-test-list c a)
+               (branch #x85 (egcl.abi::unary-failure-label c a (third args) bad-list)))
              (if (eq op :require-cons)
                  (progn (compare-nil a) (branch #x84 bad-arity))
                  (progn
@@ -648,20 +669,20 @@
                                         egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
           (:svref
-           (when (integerp vector-proof)
+           (when (integerp access-proof)
              (let ((base (or (x64-assigned-register src) 0)))
                (input base src)
-               (load-field base (x64-vector-displacement vector-proof))
+               (load-field base (x64-vector-displacement access-proof))
                (return-from encode-x64-leaf (finish r))))
            ;; Failure paths take RAX and R11. Once both checks succeed,
            ;; load directly into the assigned destination, even on a tie.
            (let* ((slot (fourth args))
-                  (bounded (or (assigned-leaf-in-bounds leaf) (eq vector-proof :bounds)))
-                  (labels (and slot (not (and vector-proof bounded))
+                  (bounded (or (assigned-leaf-in-bounds leaf) (eq access-proof :bounds)))
+                  (labels (and slot (not (and access-proof bounded))
                                (egcl.abi::svref-failure-labels c slot)))
                   (failure (or (second labels) bad-list)))
              (input 0 src)
-             (unless vector-proof
+             (unless access-proof
                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ failure)
                (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
                      egcl.abi::+simple-vector-layout+)
@@ -1369,8 +1390,8 @@
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine)) (register-call nil)
-         (vector-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
-                          (x64-vector-access-proofs machine schedule)))
+         (access-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
+                          (x64-access-proofs machine schedule)))
          (zero-branches (unless (or force-exit (cfg-origins cfg))
                           (x64-zero-branches machine schedule)))
          (predicate-branches (unless (or force-exit (cfg-origins cfg))
@@ -1433,7 +1454,7 @@
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
              (let ((id (instruction-id (machine-op-source op))))
-               (when (or (and vector-proofs (eq :omit (gethash id vector-proofs)))
+               (when (or (and access-proofs (eq :omit (gethash id access-proofs)))
                          (and zero-branches (eq :omit (gethash id zero-branches))))
                  (return-from encode nil)))
              (let ((offset (and offsets (gethash (instruction-id (machine-op-source op)) offsets))))
@@ -1475,7 +1496,7 @@
                  (return-from shuffle t))
                (ecase phase
                  (:svstore
-                  (let ((proof (and vector-proofs (gethash id vector-proofs))))
+                  (let ((proof (and access-proofs (gethash id access-proofs))))
                     (when proof
                       (destructuring-bind (index owner value) proof
                         ;; RAX is reserved. Copy the owner before writing RDX.
@@ -1494,7 +1515,7 @@
                            (encode-interval-branch c homes load store source (second (second detail))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                               detail c homes load store
-                                              (and vector-proofs (gethash id vector-proofs)))))))
+                                              (and access-proofs (gethash id access-proofs)))))))
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) detail
                     (declare (ignore overflow))
