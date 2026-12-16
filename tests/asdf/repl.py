@@ -250,23 +250,30 @@ with tempfile.TemporaryDirectory() as directory:
     # Restore generated reader metadata from the FASL in a fresh image.
     reader = work / "reader.lisp"
     reader.write_text("""(defclass parent-reader () ((field :initarg :field :accessor my-field) (common :initform 7 :allocation :class :reader my-common)))
-(defclass child-reader (parent-reader) ((extra :initform 99)))""")
+(defclass child-reader (parent-reader) ((extra :initform 99)))
+(defclass next-reader (child-reader) ((another :initform 77)))""")
     run('(compile-file "reader.lisp")')
     reader.unlink()
     fields = run("""(load "reader.fasl")
 (defparameter *p* (make-instance 'parent-reader :field 3))
 (defparameter *c* (make-instance 'child-reader :field 4))
 (dotimes (i 40) (my-field *p*) (my-field *c*) (my-common *p*))
-(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-field)) 3) when (and (simple-vector-p v) (= (length v) 15)) return (list (svref v 13) (svref v 14)))
+(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-field)) 3) when (and (simple-vector-p v) (= (length v) 16)) return (list (svref v 13) (svref v 14)))
 (list (my-field *p*) (my-field *c*) (my-common *c*))
 (setf (my-field *p*) 11)
 (my-field *p*)
+(defparameter *third* (make-instance 'next-reader :field 5))
+(dotimes (i 40) (my-field *third*) (my-common *third*))
+(list (my-field *third*) (my-common *third*))
+(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-field)) 3) when (and (simple-vector-p v) (= (length v) 16)) return (svref (svref v 15) 28))
+(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'my-common)) 3) when (and (simple-vector-p v) (= (length v) 16)) return (svref v 15))
 (slot-makunbound *p* 'field)
 (handler-case (my-field *p*) (error () :unbound))
 (defmethod my-field ((x parent-reader)) :changed)
 (my-field *p*)
 """)
     assert fields[4:8] == ["(1 3)", "(3 4 7)", "11", "11"], fields
+    assert fields[10:13] == ["(5 7)", "2", "NIL"], fields
     assert fields[-3] == ":UNBOUND" and fields[-1] == ":CHANGED", fields
 
     bounds = work / "bounds.lisp"

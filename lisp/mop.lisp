@@ -482,7 +482,8 @@
 ;; traced slots. A replacement method list starts a fresh profile.
 ;; 0 holds the method list, 1 and 2 the total and distinct counts,
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated primary functions
-;; and 13..14 optional slot offsets for those two functions.
+;; 13..14 optional slot offsets for those two functions, and 15 a
+;; bounded history of additional instance reader offsets.
 (defun %receiver-profile (name)
   (let ((table (%read-cell '*receiver-profiles* nil)))
     (when table (gethash name table))))
@@ -494,14 +495,14 @@
     (setf *receiver-profiles* (make-hash-table :test 'equal)))
   (or (gethash name *receiver-profiles*)
       (setf (gethash name *receiver-profiles*)
-            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil))))
+            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil))))
 
 (defun %observe-receiver (profile methods receiver)
   ;; The live entry roots this same profile in its literal pool. Keep
   ;; its identity stable across method replacement and saved callers.
   (unless (eq methods (aref profile 0))
     (setf (aref profile 11) nil (aref profile 12) nil
-          (aref profile 13) nil (aref profile 14) nil
+          (aref profile 13) nil (aref profile 14) nil (aref profile 15) nil
           (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
@@ -548,10 +549,10 @@
                    (symbolp (first specs)) (symbolp (second specs)))
         (return nil)))))
 
-(defun %lookup-secondary (class entries)
+(defun %lookup-class-entry (class entries)
   ;; The caller excludes NIL, so empty keys can never match. Keep these
   ;; comparisons straight-line for the bootstrap compiler. Two direct
-  ;; entries in the closure plus fourteen here bound the history at 16.
+  ;; entries in the caller plus fourteen here bound the history at 16.
   (cond
     ((eq class (svref entries 0)) (svref entries 1))
     ((eq class (svref entries 2)) (svref entries 3))
@@ -569,16 +570,16 @@
     ((eq class (svref entries 26)) (svref entries 27))
     (t nil)))
 
-(defun %extend-secondary (class fn history)
+(defun %extend-class-history (class payload history)
   ;; The final word counts occupied words. Publish a fresh snapshot
-  ;; so a lookup sees both the key and its validated method together.
+  ;; so a lookup sees both the key and its validated payload together.
   (let ((count (if history (svref history 28) 0)))
     (if (= count 28)
         history
         (let ((new (make-array 29 :initial-element nil)))
           (dotimes (i count) (setf (svref new i) (svref history i)))
           (setf (svref new count) class
-                (svref new (1+ count)) fn
+                (svref new (1+ count)) payload
                 (svref new 28) (+ count 2))
           new))))
 
@@ -586,7 +587,7 @@
   ;; Keep full applicability and the wider history out of the two
   ;; common paths. Both fields point to immutable snapshots.
   (let* ((history (cdr cache))
-         (hit (and class history (%lookup-secondary class history))))
+         (hit (and class history (%lookup-class-entry class history))))
     (when hit (return-from %secondary-miss (funcall hit nil a b)))
     (let* ((args (list a b))
            (sorted (%applicable-methods methods args descriptor)))
@@ -596,7 +597,7 @@
              (let ((fn (second (car sorted))))
                (when class
                  (if (car cache)
-                     (setf (cdr cache) (%extend-secondary class fn history))
+                     (setf (cdr cache) (%extend-class-history class fn history))
                      (setf (car cache) (cons class fn))))
                (funcall fn nil a b)))))))
 
@@ -670,12 +671,36 @@
         (0 (setf (aref profile 11) (second (car methods))))
         (1 (setf (aref profile 12) (second (car methods))))))))
 
+(defun %remember-reader (profile row receiver)
+  ;; The two direct keys already have dedicated offsets. Only a
+  ;; generated reader for a physical instance slot can enter here.
+  (let ((class (%receiver-class receiver)))
+    (when (and class (not (eq class (svref profile 3)))
+               (not (eq class (svref profile 4)))
+               (symbolp (car (third row))) (sixth row))
+      (let ((offset (%slot-offset (%instance-fields receiver) (sixth row))))
+        (when offset
+          (setf (svref profile 15)
+                (%extend-class-history class offset (svref profile 15))))))))
+
 (defun %dispatch-one (name state a profile)
-  (let ((methods (car state)))
+  (let* ((methods (car state)) (history (svref profile 15))
+         (class (and history (eq methods (svref profile 0)) (%receiver-class a)))
+         (offset (and class (%lookup-class-entry class history))))
+    (when offset
+      ;; The profile reports only its first four keys. Count every hit
+      ;; once and update the two remaining visible per-class counters.
+      (incf (svref profile 1))
+      (cond ((eq class (svref profile 5)) (incf (svref profile 9)))
+            ((eq class (svref profile 6)) (incf (svref profile 10))))
+      (let ((value (svref (%instance-fields a) offset)))
+        (return-from %dispatch-one
+          (if (eq value '%unbound) (funcall (second (car methods)) nil a) value))))
     (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
                (%matches (car (third (car methods))) a))
       (let ((index (%observe-receiver profile methods a)))
-        (when index (%cache-primary profile methods a index)))
+        (when index (%cache-primary profile methods a index))
+        (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
       (return-from %dispatch-one (funcall (second (car methods)) nil a)))
     (%dispatch name state (list a) profile)))
 

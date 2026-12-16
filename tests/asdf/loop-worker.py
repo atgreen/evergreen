@@ -620,8 +620,31 @@ def check_reader_loads(call):
     assert call("(list (read-field *base*) (slot-value *base* 'extra))") == "(42 99)"
     assert call("(progn (change-class *base* 'field-base) (read-field *base*))") == "42"
     assert call("(progn (slot-makunbound *base* 'x) (read-field *base*))") == "(:MISSING X)"
+    # Use distinct layouts beyond the two direct class checks. The
+    # diagnostic API counts all hits but names only the first four keys.
+    call("(defparameter *reader-ref* #'read-field)")
+    total = int(call("(egcl-ext:generic-receiver-profile-count 'read-field)"))
+    for i in range(3, 18):
+        slots = " ".join(f"(pad-{j} :initform -1)" for j in range(i % 4))
+        call(f"(defclass layout-{i} (field-base) ({slots}))")
+        call(f"(defparameter *layout-{i}* (make-instance 'layout-{i} :x {i}))")
+        assert call(f"(read-field *layout-{i}*)") == str(i)
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    for i in reversed(range(3, 18)):
+        assert call(f"(read-field *layout-{i}*)") == str(i)
+    assert call("(egcl-ext:generic-receiver-profile-count 'read-field)") == str(total + 30)
+    assert call("(cddr (egcl-ext:generic-receiver-profile 'read-field))") == "((LAYOUT-3 2) (LAYOUT-4 2))"
+    history = ("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'read-field)) 3) "
+               "when (and (simple-vector-p v) (= (length v) 16)) return (svref v 15))")
+    assert call(f"(svref {history} 28)") == "28"
     assert call("(handler-case (read-field #(4)) (error () :miss))") == ":MISS"
+    assert call("(setf (read-field *layout-16*) 77)") == "77"
+    assert call("(funcall *reader-ref* *layout-16*)") == "77"
+    assert call("(progn (change-class *layout-16* 'layout-3) (read-field *layout-16*))") == "77"
+    assert call("(progn (slot-makunbound *layout-16* 'x) (read-field *layout-16*))") == "(:MISSING X)"
     call("(defmethod read-field ((obj field-base)) (values 7 :new))")
+    assert call("(multiple-value-list (funcall *reader-ref* *layout-4*))") == "(7 :NEW)"
+    assert call(history) == "NIL"
     assert call("(multiple-value-list (read-field *base*))") == "(7 :NEW)"
 
 
@@ -630,7 +653,7 @@ def check_primary_cache(call):
     def cached(name, secondary=False):
         check = f"(functionp (svref v {12 if secondary else 11}))"
         return call(f"(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'{name})) 3) "
-                    "when (and (simple-vector-p v) (= (length v) 15)) "
+                    "when (and (simple-vector-p v) (= (length v) 16)) "
                     f"return (if {check} :hot :cold))")
 
     call("(defclass cache-base () ())")
