@@ -774,7 +774,17 @@
                (process-top-level s (list (intern "%REGISTER-STRUCTURE" mop)
                                           (list 'quote name)
                                           (list 'quote (structure-lineage layouts name))
-                                          (list (standard-name s "FUNCTION") test))
+                                          (list (standard-name s "FUNCTION") test)
+                                          ;; EVAL-WHEN may register before the accessors
+                                          ;; have been linked. Keep their function names.
+                                          (list 'quote
+                                                (loop for slot in (getf plan :slots)
+                                                      for access = (getf slot :accessor)
+                                                      collect
+                                                      (list (getf slot :name) access
+                                                            (unless (getf slot :read-only)
+                                                              (list (standard-name s "SETF")
+                                                                    access))))))
                                   now later))))
          name))
       ((or (eq op (standard-name s "DEFSETF"))

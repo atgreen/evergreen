@@ -55,6 +55,41 @@
   (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
   (write-fdefinition fn name))
 
+(defun read-macro-function (name &optional environment)
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  (let* ((s (or *active-compile-session* (resident-session)))
+         (env (and environment (checked-environment s environment))))
+    (or (and env (cdr (assoc name (environment-macros env))))
+        (unless (and env (member name (environment-shadowed env)))
+          (values (gethash name (session-macros s)))))))
+
+(defun write-macro-function (fn name &optional environment)
+  (when environment (error 'program-error))
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
+  (let ((s (or *active-compile-session* (resident-session))))
+    (setf (gethash name (session-macros s)) fn)))
+
+(defun save-structure-slots (object &key (slot-names nil supplied) environment)
+  (declare (ignore environment))
+  (let* ((s (or *active-compile-session* (resident-session)))
+         (name (type-of object))
+         (layout (gethash name (session-layouts s)))
+         (slots (getf layout :slots)))
+    (unless layout (error "No structure layout for ~S" name))
+    ;; A BOA constructor can run arbitrary code. Restore the stored
+    ;; values directly, including read-only and inherited slots.
+    (when supplied
+      (dolist (key slot-names)
+        (unless (slot-exists-p object key) (error "Unknown slot ~S" key))))
+    (values
+     (list* '%allocate-structure name
+            (loop for slot in slots for key = (getf slot :name)
+                  collect (if (or (not supplied) (member key slot-names))
+                              (list 'quote (slot-value object key))
+                              (getf slot :init))))
+     nil)))
+
 (defun resident-session ()
   (or *resident-session*
       (let* ((s (cold-session)) (w (session-world s)))
@@ -80,6 +115,11 @@
               (world-resident w) t
               (world-feature-reader w) (lambda () *features*)
               *resident-session* s)
+        (setf (gethash (standard-name s "MAKE-LOAD-FORM-SAVING-SLOTS") (session-helpers s))
+              #'save-structure-slots)
+        (let ((macro (standard-name s "MACRO-FUNCTION")))
+          (setf (gethash macro (session-helpers s)) #'read-macro-function
+                (gethash (list 'setf macro) (session-helpers s)) #'write-macro-function))
         (setf (gethash '(setf fdefinition) (session-helpers s)) #'write-fdefinition
               (gethash '(setf symbol-function) (session-helpers s)) #'write-symbol-function)
         s)))
