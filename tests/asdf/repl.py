@@ -132,6 +132,36 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
 
+    # Compare the native chipz adapter with independently compressed data.
+    def vector(data):
+        return "#(" + " ".join(map(str, data)) + ")"
+
+    def compressed(data, bits, level=6):
+        encoder = zlib.compressobj(level, wbits=bits)
+        return encoder.compress(data) + encoder.flush()
+
+    payload = b"EGCL" * 4096
+    raw = compressed(payload, -15)
+    wrapped = compressed(payload, 15)
+    member = compressed(payload, 31)
+    stored = compressed(b"abc", -15, 0)
+    forms = f"""
+(egcl-ext:octets-to-string (egcl-ext:inflate {vector(stored)}))
+(defparameter *expected* (egcl-ext:inflate {vector(raw)} :deflate))
+(list (length *expected*) (aref *expected* 0) (aref *expected* 16383))
+(equalp *expected* (egcl-ext:inflate {vector(wrapped)} :zlib))
+(length (egcl-ext:inflate {vector(member + member)} :gzip))
+(length (egcl-ext:inflate '(3 0)))
+(defun bad-stream (bytes kind)
+  (handler-case (egcl-ext:inflate bytes kind) (stream-error () :invalid)))
+(bad-stream #(7) :deflate)
+(bad-stream {vector(wrapped[:-1] + bytes([wrapped[-1] ^ 1]))} :zlib)
+(bad-stream {vector(member[:-1])} :gzip)
+(handler-case (egcl-ext:inflate #(0) :bad) (type-error () :bad-format))
+"""
+    assert run(forms) == ['"abc"', '*EXPECTED*', '(16384 69 76)', 'T', '32768', '0',
+                          'BAD-STREAM', ':INVALID', ':INVALID', ':INVALID', ':BAD-FORMAT']
+
     assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
 """) == ["(0 0 10)"]
 
