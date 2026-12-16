@@ -16,10 +16,13 @@ import time
 from local import process_clock
 
 
-def trial(binary, registry, mode, width, iterations, counts):
+def trial(binary, registry, mode, width, iterations, counts, arguments=1):
     sbcl = str(binary) == "sbcl"
     predicates = ["integerp", "plusp", "oddp", "realp", "numberp"][:width]
-    defs = [f"(defun check-{i} (x) (> x {i}))" for i in range(width)]
+    params = " ".join(f"x{i}" for i in range(arguments))
+    bodies = [f"(> x0 {i})" if arguments else "t" for i in range(width)]
+    defs = [f"(defun check-{i} ({params}) {body})" for i, body in enumerate(bodies)]
+    actuals = " 7" * arguments
     names = [f"check-{i}" for i in range(width)]
     prefix = "#'" if mode == "object" else "'"
     args = " ".join(prefix + key for key in (predicates if mode == "builtin" else names))
@@ -60,7 +63,7 @@ def trial(binary, registry, mode, width, iterations, counts):
             call(form)
         call(f"(defparameter *test* (alexandria:conjoin {args}))")
         call("(defun exercise (fn n) (let ((k 0)) (dotimes (i n k) "
-             "(when (funcall fn 7) (incf k)))))")
+             f"(when (funcall fn{actuals}) (incf k)))))")
         query = "(egcl-ext:function-tier 'exercise)"
         clock = process_clock(p.pid)
         start = time.clock_gettime_ns(clock)
@@ -106,6 +109,8 @@ def main():
     parser.add_argument("--sbcl-iterations", type=int, default=50000000)
     parser.add_argument("--pairs", type=int, default=1)
     parser.add_argument("--widths", type=int, choices=range(1, 6), nargs="+", default=range(1, 6))
+    parser.add_argument("--arguments", type=int, choices=(0, 1, 2, 8), default=1,
+                        help="arguments per predicate (non-unary trials use function objects only)")
     args = parser.parse_args()
     if args.counts and Path("sbcl") in args.binaries:
         parser.error("--counts requires profiled EGCL")
@@ -114,11 +119,11 @@ def main():
     out.writerow(["pair", "binary", "mode", "predicates", "iterations",
                   "warm_cpu_ns", "cpu_ns", "lookups"])
     for width in args.widths:
-        for mode in ("symbol", "object", "builtin"):
+        for mode in (("symbol", "object", "builtin") if args.arguments == 1 else ("object",)):
             for pair in range(args.pairs):
                 for binary in args.binaries[::1 if pair % 2 == 0 else -1]:
                     n = args.sbcl_iterations if str(binary) == "sbcl" else args.iterations
-                    row = trial(binary, registry, mode, width, n, args.counts)
+                    row = trial(binary, registry, mode, width, n, args.counts, args.arguments)
                     out.writerow([pair, binary, mode, width, n, *row])
                     sys.stdout.flush()
 

@@ -2896,3 +2896,42 @@ context and count, indirect calls and a final jump to TAIL-CALL-CALL.
 After 100,000 warm-up calls, TIME reported zero bytes consed across
 50M calls of the closure, including the driver. This excludes creation
 of the closure. The earlier SBCL timing remains the comparison control.
+
+### Keeping the first rest argument in a positional slot (eg2-azuv)
+
+Same width-3 protocol and CPU as above, comparing d9b4c7c48 and a
+build that keeps one argument in a GC-tracked home when all uses of
+the rest list are private copies for APPLY. The benchmark driver
+reached T2. The anonymous closure's tier was not measured separately.
+
+| Designator | Before ns | After ns | Paired after/before, median [95% bootstrap CI] | Faster pairs |
+|---|---:|---:|---:|---:|
+| Function objects | 33.05 | 19.53 | 0.593 [0.585, 0.599] | 7/7 |
+| User symbols | 178.50 | 153.63 | 0.861 [0.746, 0.930] | 7/7 |
+| Built-in symbols | 141.79 | 126.40 | 0.888 [0.807, 0.983] | 6/7 |
+
+The function-object case still takes about 3.1 times the earlier
+optimized SBCL control. Separate 40M object runs on CPU 5 with
+EGCL_GC_TRACE and perf sampling over the timed interval recorded
+152 pauses before and zero after. A pause count cannot establish
+bytes allocated. The new profile has 453 of 1360 samples in packet
+prepare, capture, reserve_packet and restore. Neither save_rest nor
+pop_value appeared in the samples.
+
+This covers required parameters followed by &rest with room for
+one more register argument. Zero and multiple arguments still use
+ordinary APPLY dispatch. Larger tails are materialized. Observed,
+reassigned or captured rest lists keep their original representation.
+
+A first version rebuilt the peeled cons for multi-argument APPLY,
+slowing two-argument CONJOIN. The final version seeds the outgoing
+packet directly with the first argument when the suffix is nonempty.
+Repeat with `--arguments N --widths 3 --pairs 7 --iterations 2000000`
+on CPU 5. These function-object controls pass 7 in every position.
+Predicates test the first position or return T for zero arguments.
+
+| Arguments | Before ns | After ns | Paired after/before, median [95% bootstrap CI] | Faster pairs |
+|---|---:|---:|---:|---:|
+| 0 | 62.83 | 56.11 | 0.897 [0.871, 0.900] | 6/7 |
+| 2 | 95.42 | 81.08 | 0.852 [0.838, 0.857] | 7/7 |
+| 8 | 238.16 | 227.53 | 0.962 [0.957, 0.968] | 7/7 |

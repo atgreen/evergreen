@@ -392,6 +392,16 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         # The instance tag is 5, so their displacements are 8-5 and 16-5.
         for offset in (3, 11):
             assert bytes([0x48, 0x8b, 0x80, offset, 0, 0, 0]) in reader, (tier, offset)
+        # One required argument plus one forwarded argument bypass
+        # save_rest. A larger tail still needs the helper.
+        for forwarder in ("FORWARD-FIRST", "FORWARD-ALL"):
+            [body] = installed(dump, "COMMON-LISP-USER::" + forwarder, tier)
+            rows = decode(body, work)
+            save = next(pc for pc, op in rows if op.startswith("call") and "0xf8(%r15)" in op)
+            assert any(pc < save < int(op.split()[-1], 16)
+                       and "$0x2,%rcx" in prev and prev.startswith("cmp")
+                       for (_, prev), (pc, op) in zip(rows, rows[1:])
+                       if op.startswith("jbe ")), (tier, forwarder)
         [body] = installed(dump, "COMMON-LISP-USER::FLEXIBLE", tier)
         rows = decode(body, work)
         for offset, jump in (("0xf8", "jbe"), ("0xe0", "ja"), ("0x90", "jbe")):
@@ -680,6 +690,10 @@ def check_rest_forwarding(call):
         for fn in ("#'many", "'many"):
             assert call(f"(multiple-value-list (forward-all {fn} 7))") == "(7 8 3 4 5 6)"
             assert call(f"(forward-first {fn} 7)") == "(7 7)"
+        assert call("(forward-first #'list nil)") == "((NIL) (NIL))"
+        assert call("(forward-first #'list 1 2)") == "((1 2) (1 2))"
+        assert call("(forward-first (lambda (x) (forward-all #'list x)) '(a b))") == (
+            "(((A B)) ((A B)))")
         assert call("(multiple-value-list (forward-all #'values))") == "NIL"
         assert call("(multiple-value-list (forward-all #'values nil))") == "(NIL)"
         assert call("(forward-first #'values)") == "(NIL NIL)"
@@ -689,6 +703,13 @@ def check_rest_forwarding(call):
                     "(forward-all #'many 9)))") == "(1 2 3 4 5)"
         assert call("(handler-case (forward-all 'missing-rest-target 3) "
                     "(undefined-function (e) (cell-error-name e)))") == "MISSING-REST-TARGET"
+    # Capture the callee across the lifted closure's ranged entry.
+    call("(defun make-forwarder (fn) (lambda (&rest xs) (apply fn xs)))")
+    call("(defparameter *forwarder* (make-forwarder #'list))")
+    for args, result in (("", "NIL"), (" nil", "(NIL)"), (" 1 2 3", "(1 2 3)")):
+        assert call("(funcall *forwarder*" + args + ")") == result
+    call("(defun escape-tail (fn &rest xs) (list (apply fn xs) (lambda () xs)))")
+    assert call("(funcall (second (escape-tail #'list 42)))") == "(42)"
     # Preserve escaping lists and reread both fields after mutation.
     call("(defun change-tail (fn &rest xs) (list (apply fn xs) "
          "(progn (setf (car xs) 9) (apply fn xs)) "

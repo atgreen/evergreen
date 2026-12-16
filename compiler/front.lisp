@@ -700,7 +700,65 @@ slots. Assign each ID before following any edge, including backedges."
             (otherwise (return-from local-rest-site nil))))))
     (first (find :cons packet :key #'second))))
 
-(defun eliminate-temporaries (ops homes id arity pairs root packet &optional (depth 0) vectors local-rest)
+(defun forwarded-rest-only-p (root sites reads writes)
+  ;; The cursor handed to FORWARD-REST is a fresh private copy. Stop
+  ;; there: its slow path destructively advances only that private cursor.
+  ;; Reject even a single alternate definition or non-copy observation.
+  (let ((pending (list root)) (remaining sites))
+    (loop while pending for home = (pop pending) do
+      (dolist (op (aref reads home))
+        (unless (eq (second op) :copy) (return-from forwarded-rest-only-p nil))
+        (let ((site (assoc (third op) remaining)) (defs (aref writes (third op))))
+          (cond (site (setf remaining (remove site remaining)))
+                ((and (eq (car defs) op) (null (cdr defs))) (push (third op) pending))
+                (t (return-from forwarded-rest-only-p nil))))))
+    (null remaining)))
+
+(defun map-core-homes (instruction home)
+  ;; Rebuild the operand spine since the source can share tails.
+  (let ((roles (egcl.abi::core-contract-roles
+                (egcl.abi::core-contract (second instruction)))))
+    (setf (cddr instruction)
+          (loop for arg in (cddr instruction) for role = (car roles)
+                unless (member role '(:inputs :outputs :parameters)) do (pop roles)
+                collect (case role
+                          ((:dst :src :out :inputs :outputs) (funcall home arg))
+                          (:out-list (mapcar home arg))
+                          (otherwise arg))))))
+
+(defun peel-rest-argument (ops arity sites)
+  ;; Reserve one optional positional home before the tagged count.
+  ;; The ordinary ranged entry roots it across calls, including callbacks.
+  (let ((edits (make-hash-table :test 'eq))
+        (id 0) (argument (1- arity)))
+    (flet ((shift (h) (if (< h argument) h (1+ h))))
+      (dolist (op ops)
+        (setf id (max id (first op)))
+        (map-core-homes op #'shift))
+      ;; The total argument count includes the required prefix. Its
+      ;; tagged value distinguishes a single NIL from no argument.
+      (loop for (cursor guard slow single arg start) in sites
+            for tmp = (third (car guard)) do
+        ;; On the slow path a nonempty suffix means at least two
+        ;; arguments. Seed the packet with the peeled argument instead
+        ;; of rebuilding and then traversing the first cons.
+        (let ((empty (gensym)) (ready (gensym)))
+          (setf (gethash start edits)
+                (list (list (incf id) :branch-nil (shift cursor) empty)
+                      (list (incf id) :save-values argument)
+                      (list (incf id) :jump ready)
+                      (list (incf id) :label empty)
+                      start (list (incf id) :label ready))))
+        (dolist (op guard) (setf (gethash op edits) nil))
+        (setf (gethash (car guard) edits)
+              (list (list (incf id) :constant tmp arity)
+                    (list (incf id) :branch-eq arity tmp single)
+                    (list (incf id) :jump slow)
+                    (list (incf id) :label single)
+                    (list (incf id) :copy (shift arg) argument)))))
+    (loop for op in ops append (gethash op edits (list op)))))
+
+(defun eliminate-temporaries (ops homes id arity pairs root packet &optional (depth 0) vectors local-rest forwards)
   (let ((reads (make-array homes :initial-element nil))
         (writes (make-array homes :initial-element nil))
         (edits (make-hash-table :test 'eq)))
@@ -741,6 +799,12 @@ slots. Assign each ID before following any edge, including backedges."
           (eliminate-temporaries
            (loop for op in ops append (gethash op edits (list op)))
            homes id arity pairs root packet (1+ depth) vectors))))
+    (when (and forwards (< homes egcl.abi::+home-limit+)
+               (not (aref writes root))
+               (forwarded-rest-only-p root forwards reads writes))
+      (return-from eliminate-temporaries
+        (values (peel-rest-argument ops arity forwards)
+                (1+ homes) nil t)))
     (when root
       (unless (aref writes root)
         (setf homes (project-rest root packet (max 0 (- 6 (1- arity))) reads writes edits homes)))
@@ -773,7 +837,7 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
-           (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil)
+           (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil) (forwards nil)
            (trip-tests nil) (active-counters nil) (check-labels nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -2124,12 +2188,14 @@ slots. Assign each ID before following any edge, including backedges."
            (spread-homes (prefix cursor)
              (let ((head (gensym)) (done (gensym)))
                (apply #'emit :save-values prefix)
-               (emit :label head)
-               (emit :extend-values cursor cursor)
-               (emit :branch-nil cursor done)
-               (emit :poll)
-               (emit :jump head)
-               (emit :label done)))
+               (let ((start (car ops)))
+                 (emit :label head)
+                 (emit :extend-values cursor cursor)
+                 (emit :branch-nil cursor done)
+                 (emit :poll)
+                 (emit :jump head)
+                 (emit :label done)
+                 start)))
            (dispatch-packets (groups slot &optional target)
              (let ((head (gensym)) (done (gensym)))
                (emit :label head)
@@ -2141,17 +2207,19 @@ slots. Assign each ID before following any edge, including backedges."
            (forward-rest (target cursor primary)
              ;; A mutable rest variable can be rebound, shortened or
              ;; extended between calls. Inspect its current value each time.
-             (let ((slow (gensym)) (single (gensym)) (done (gensym)))
+             (let ((slow (gensym)) (single (gensym)) (done (gensym)) (before ops))
                (emit :branch-nil (new :tag-test cursor (constant t) :cons) slow)
                (emit :branch-nil (new :cdr cursor) single)
                (emit :jump slow)
                (emit :label single)
-               (let ((arg (new :car cursor)))
+               (let* ((arg (new :car cursor))
+                      (guard (nreverse (ldiff ops before))))
                  (resolve-designator target)
-                 (emit (if primary :invoke :save-invoke) primary target arg))
-               (emit :jump done)
-               (emit :label slow)
-               (spread-homes nil cursor)
+                 (emit (if primary :invoke :save-invoke) primary target arg)
+                 (emit :jump done)
+                 (emit :label slow)
+                 (let ((start (spread-homes nil cursor)))
+                   (push (list cursor guard slow single arg start) forwards)))
                (resolve-designator target)
                (dispatch-packets 1 nil target)
                (when primary (emit :bind-values primary))
@@ -2519,12 +2587,19 @@ slots. Assign each ID before following any edge, including backedges."
         ;; uses. The resident compiler sees saved packets until this step.
         (when targets (setf ops (lower-local-exits ops)))
         (when (or pairs vectors rest-home)
-          (multiple-value-bind (rewritten size site)
+          (multiple-value-bind (rewritten size site peeled)
               (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors
                 (and rest-home
                      (loop for decl in (declaration-specs body)
                            thereis (and (eq (car decl) 'dynamic-extent)
-                                        (member (second rest-tail) (cdr decl))))))
+                                        (member (second rest-tail) (cdr decl)))))
+                ;; Keep the peeled argument in the register prefix and
+                ;; leave optional default processing unchanged.
+                (and (not marker) (<= arity 6) forwards))
+            (when peeled
+              (dolist (fact types)
+                (when (>= (car fact) (1- arity)) (incf (car fact))))
+              (incf arity))
             (setf ops rewritten next size rest-site site)))
         (let ((core (make-core-function :name name :arity arity :minimum minimum
                                         :rest-p (not (null (or keys rest-tail))) :homes next
@@ -2767,9 +2842,7 @@ slots. Assign each ID before following any edge, including backedges."
         (incf width)))
     ;; Allocate on first mention. Retire a slot only after the complete
     ;; instruction, including every packet output and repeated operand.
-    ;; Rebuild argument spines since the source can share tails.
-    (loop for instruction in ops for (nil op . args) = instruction
-          for roles = (egcl.abi::core-contract-roles (egcl.abi::core-contract op))
+    (loop for instruction in ops
           for retire = nil do
       (flet ((home (i)
                (let ((slot (or (aref index i)
@@ -2778,11 +2851,7 @@ slots. Assign each ID before following any edge, including backedges."
                    (setf (aref last-use i) nil)
                    (push slot retire))
                  slot)))
-        (setf (cddr instruction)
-              (loop for arg in args for role = (car roles)
-                    unless (member role '(:inputs :outputs :parameters)) do (pop roles)
-                    collect (if (member role '(:dst :src :out :inputs :outputs))
-                                (home arg) arg))))
+        (map-core-homes instruction #'home))
       (setf free (nconc retire free)))
     (setf (core-function-homes core) width)))
 
