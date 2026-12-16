@@ -2441,3 +2441,31 @@ None of the 2,849 candidate samples landed in those routines.
 %DISPATCH-ONE still took 20.9% of samples and the shared class
 lookup took 20.3%. Both helpers ran in T1. The three automatically
 promoted benchmark entries still call into these helpers.
+
+### Sustained CLOS dispatch (eg2-uvtq)
+
+Compare profiled loop-worker bundles on Linux x86-64 with
+`taskset -c 3 python3 bench/arithmetic/dispatch.py BEFORE AFTER --warm-batches 24 --second-classes 16 --iterations 5700000 --pairs 1`.
+Repeat in 12 fresh process pairs, alternating binary order. Each batch
+adds 50,000 checked iterations after the three benchmark entries reach
+T2. All 12 candidates logged seven saved MOP promotions before timing.
+Median process CPU ns/iteration went from 75.41 to 64.33, but only
+eight pairs improved. Candidate results ranged from 63.83 to 90.95.
+One warmed process pair with 15 samples gave 75.65 and 64.26.
+A separate 15-pair comparison against SBCL 2.6.10 (speed 3, safety 1,
+debug 0, --sbcl-iterations 56000000) gave 75.73 and 8.24 respectively.
+Repeated samples in the same process understate the variation.
+
+Including launch, definitions, worker time and shutdown without waiting
+for promotion (seven runs each, 50,000 iterations per request), median
+CPU ms before/after were 645/644 at one batch, 727/736 at 20 and
+1625/1603 at 200. Median MOP installs were zero, zero and seven after
+the change. These data do not establish a startup or total runtime win.
+
+After a million iterations on SBCL, inspect
+`(type-of (sb-pcl::gf-dfun-info #'bench-add))` and disassemble
+`(car (sb-pcl::safe-gf-dfun-state #'bench-add))`. Repeat for BENCH-DELTA.
+BENCH-ADD used CACHING, hashing the pair of layouts and checking both
+keys. BENCH-DELTA used ONE-INDEX, checking layout membership and then
+loading the same slot position for all 16 classes. EGCL still compares
+up to fourteen extra class keys in sequence after its first two.
