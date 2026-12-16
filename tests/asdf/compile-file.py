@@ -39,6 +39,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert progress[offset + 3] == ":DONE"
     assert progress[8:] == [":QUIET", ":QUIET", "42"], progress
 
+    forms = run("""(progn (compile-file "progress.lisp" :print t) :done)
+(let ((*compile-print* t)) (compile-file "progress.lisp") :done)
+(let ((*compile-print* t)) (compile-file "progress.lisp" :print nil) :quiet)
+""", work)
+    assert forms == ["; processing (DEFUN PROGRESS ...)", ":DONE"] * 2 + [":QUIET"], forms
+
     (work / "forms.lisp").write_text("""(defpackage :cf-test (:use :cl))
 (in-package :cf-test)
 (eval-when (:compile-toplevel :load-toplevel :execute)

@@ -847,9 +847,21 @@
          (record-action s (funcall (session-load-initializer s) form
                                    (1+ (length (session-actions s))))))))))
 
-(defun process-source (s stream)
+(defun report-source-form (form)
+  ;; Avoid printing arbitrary literals, including circular reader data.
+  (cond ((and (consp form) (symbolp (car form)))
+         (let ((op (symbol-name (car form))))
+           (if (and (consp (cdr form)) (symbolp (second form)))
+               (format t "~&; processing (~A ~A ...)~%" op (symbol-name (second form)))
+               (format t "~&; processing (~A ...)~%" op))))
+        (t (format t "~&; processing ...~%")))
+  (finish-output))
+
+(defun process-source (s stream &optional print-forms)
   (loop with end = (gensym)
         for form = (progn (when *source-offsets* (clrhash *source-offsets*))
                           (read-target (session-world s) stream nil end))
-        until (eq form end) do (process-top-level s form))
+        until (eq form end) do
+          (when print-forms (report-source-form form))
+          (process-top-level s form))
   s)

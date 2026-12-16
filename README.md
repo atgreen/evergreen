@@ -117,7 +117,9 @@ You can also register a file with `(asdf:load-asd (truename "my-system.asd"))`.
 When EGCL compiles a file, it prints the source path, the FASL it wrote
 and the elapsed time. Loading a cached FASL skips these messages. To
 silence them, use `(compile-file "demo.lisp" :verbose nil)` or bind
-`*compile-verbose*` to `nil` around `asdf:load-system`.
+`*compile-verbose*` to `nil` around `asdf:load-system`. For a short summary of
+each top-level form, use `(compile-file "demo.lisp" :print t)` or bind
+`*compile-print*` to `t`. This works even with `:verbose nil`.
 
 For a working example, install the pinned library ports with ocicl
 from the repository root.
