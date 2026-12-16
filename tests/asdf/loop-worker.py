@@ -1871,6 +1871,29 @@ def check_call_prefix(call, work):
     assert call("(prefix-user 4 2)") == "520"
 
 
+def check_fasl_recovery(call):
+    # PROBE.FASL was built without a worker. Rebind the name after
+    # promotion. A miss must resume the saved callable's own T1.
+    assert call('(load "probe.fasl")') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'probe-vector)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 20000) (probe-vector #(1 2 3)))") == "NIL"
+        time.sleep(.01)
+    call("(defparameter *saved-probe* #'probe-vector)")
+    assert call("(defun probe-vector (a) (declare (ignore a)) :replacement)") == "PROBE-VECTOR"
+    assert call("(progn (egcl-ext:gc :full t) (egcl-ext:function-tier *saved-probe*))") == "2"
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    for data, expected in [("1 2 3.5 4", "10.5"), ("4611686018427387903 0 1 2", "4611686018427387906")]:
+        assert call("(let ((loop-worker::*calls* 0)) "
+                    f"(list (funcall *saved-probe* #({data})) loop-worker::*calls*))") == f"({expected} 1)"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert sum(e["value"] for e in events if e["kind"] == "deopts-at-return") == 2, events
+    assert call("(probe-vector #(1 2 3))") == ":REPLACEMENT"
+
+
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
@@ -1895,6 +1918,7 @@ def check_linked_reader(work):
                     assert result == "T", (tier, fn, obj, result)
 
         try:
+            check_fasl_recovery(call)
             check_errors("1")
             warm_linked_reader(call, work)
             check_errors("2")
@@ -1918,7 +1942,7 @@ def check_linked_reader(work):
 
 
 def check_sampling(work):
-    source = ("(defun probe-vector (a) (let ((s 0)) "
+    source = ("(defun probe-vector (a) (incf loop-worker::*calls*) (let ((s 0)) "
               "(dotimes (i (length a) s) (incf s (svref a i)))))")
     path = work / "probe.lisp"
     path.write_text(source)
