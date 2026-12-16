@@ -3236,3 +3236,38 @@ twelve slow lookups per process. Three symbols do not exercise the loop.
 Function-object controls bypass it and show substantial placement and
 host noise, including a slower twelve-object median at +16. Retain the
 outliers. The sample is too small to infer an overall application speedup.
+
+### Short assigned frame moves (eg2-sf1u)
+
+Repeat the paired symbol lookup experiment above against 8b0f9b10e,
+including both placements, with the same Linux x86-64 setup. The
+installed Alexandria closure at PC +0xcc loads RDX from [RBP-24]
+using `48 8b 55 e8` in place of `48 8b 95 e8 ff ff ff`. The frame
+layout and root maps are unchanged. Poll saves, reloads and primary
+return stores retain their verified widths. Jitdump confirms 6,724 to
+6,514 bytes for CONJOIN/LOCAL-0 and 1,217 to 1,148 for EXERCISE at
+both offsets. The final frame bounds check produced byte-identical
+driver and closure text to the measured candidate at offset zero.
+
+Median CPU ns per conjunction, three alternating pairs per placement.
+The last column covers the full range of six paired candidate/base ratios.
+
+| Inputs | Base | Short | Base +16 | Short +16 | Ratio range |
+|---|---:|---:|---:|---:|---:|
+| 3 symbols | 14.80 | 14.68 | 15.60 | 15.23 | 0.960–1.014 |
+| 8 symbols | 48.29 | 47.66 | 48.83 | 47.67 | 0.969–0.988 |
+| 12 symbols | 81.64 | 79.21 | 79.66 | 79.14 | 0.949–1.027 |
+| 8 functions | 32.96 | 32.65 | 33.65 | 32.78 | 0.958–1.000 |
+| 12 functions | 51.25 | 52.29 | 54.84 | 55.13 | 0.962–1.808 |
+
+The size reduction is clear. Speed differences are small on this
+shared host. Twelve function objects had slower medians and large
+outliers. Optimized SBCL remains faster on these conjunctions.
+
+On CPU 8, `bench/arithmetic/loop.py BASE NEW --pairs 9` at its default
+1.25 billion iterations showed 657 to 633 bytes for ACCUMULATE-STEP.
+Wall ratios and bootstrap 95% intervals were 1.0007 [0.9985, 1.0038]
+and 0.9999 [0.9992, 1.3755] at +16. An earlier five-pair run was
+1.0029 [1.0020, 1.7305]. Treat the loop as inconclusive. With SBCL
+as BASE the three-pair ratio was 0.1490 [0.1489, 0.1494] on this
+undeclared arithmetic loop. That advantage predates the encoding change.

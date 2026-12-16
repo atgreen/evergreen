@@ -31,19 +31,28 @@
            (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 low))
            (egcl.abi::little-tagged-difference c value)))))
 
-(defun encode-assigned-move (c homes load store dst src)
+(defun encode-assigned-move (c homes load store dst src &optional compact-limit)
   ;; R11 may be holding the saved side of a parallel copy cycle.
   ;; Use the separately reserved RAX for a memory-to-memory copy.
   (unless (equal dst src)
-    (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
-      (cond ((eq (first src) :immediate)
-             (let ((r (or d 0)))
-               (x64-load-fixnum c r (second src))
-               (unless d (funcall store (x64-assigned-slot dst homes) r))))
-            ((and d s) (x64-rr c #x89 d s))
-            (d (funcall load d (x64-assigned-slot src homes)))
-            (t (unless s (funcall load 0 (x64-assigned-slot src homes)))
-               (funcall store (x64-assigned-slot dst homes) (or s 0)))))))
+    (flet ((frame-move (opcode reg loc)
+             (let ((slot (x64-assigned-slot loc homes)))
+               (cond ((and compact-limit (<= 0 slot 15) (< slot compact-limit))
+                      ;; Slot zero is [RBP-8], slot 15 is [RBP-128].
+                      (egcl.abi::octets-4 c (if (< reg 8) #x48 #x4c) opcode
+                                         (+ #x45 (* 8 (mod reg 8)))
+                                         (- 256 (* 8 (1+ slot)))))
+                     ((eql opcode #x8b) (funcall load reg slot))
+                     (t (funcall store slot reg))))))
+      (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
+        (cond ((eq (first src) :immediate)
+               (let ((r (or d 0)))
+                 (x64-load-fixnum c r (second src))
+                 (unless d (frame-move #x89 r dst))))
+              ((and d s) (x64-rr c #x89 d s))
+              (d (frame-move #x8b d src))
+              (t (unless s (frame-move #x8b 0 src))
+                 (frame-move #x89 (or s 0) dst)))))))
 
 (defun encode-assigned-single (machine choice c homes load store bad-number)
   (multiple-value-bind (inputs dst) (single-locations machine choice)
@@ -1449,8 +1458,13 @@
                      (encode-assigned-operation machine op c load store base)))))
            (shuffle (phase id c load store &optional detail)
              (flet ((moves (pairs)
-                      (loop for (dst src) in pairs
-                            do (encode-assigned-move c homes load store dst src))))
+                      ;; The loader verifies full-width poll saves and
+                      ;; primary result stores at resume PCs. Delegate
+                      ;; out-of-frame locations to the checked callbacks.
+                      (let ((limit (unless (member phase '(:save-poll :result))
+                                     (+ homes (assignment-spill-count plan)))))
+                        (loop for (dst src) in pairs
+                              do (encode-assigned-move c homes load store dst src limit)))))
                (when (and recipe (eql id (third force-exit))
                           (eq phase (if (eq (fourth force-exit) :before) :before :after)))
                  ;; Before snapshots follow input splits. After snapshots
