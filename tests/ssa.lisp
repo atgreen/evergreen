@@ -7,6 +7,21 @@
 (defun test-core (arity homes ops)
   (make-core-function :name 'fixture :arity arity :homes homes :operations ops))
 
+;; The count and environment keep their positions. The typed local
+;; moves before the two temporaries, whose lifetimes do not overlap.
+(let ((core (make-core-function
+             :name 'typed-frame :arity 2 :minimum 1 :rest-p t :homes 6
+             :types '((0 . fixnum) (5 . fixnum))
+             :operations (copy-tree '((1 :environment 2) (2 :copy 3 0)
+                                      (3 :copy 5 3) (4 :copy 4 5) (5 :return 4 5))))))
+  (dotimes (i 2)
+    (pack-local-homes core)
+    (assert (= 5 (core-function-homes core)))
+    (assert (equal '((0 . fixnum) (3 . fixnum)) (core-function-types core)))
+    (assert (equal '((1 :environment 2) (2 :copy 4 0) (3 :copy 3 4)
+                     (4 :copy 4 3) (5 :return 4 3))
+                   (core-function-operations core)))))
+
 (let* ((core (test-core 1 5
                '((1 :constant 1 2)
                  (2 :constant 2 3)

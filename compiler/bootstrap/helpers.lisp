@@ -176,7 +176,10 @@
                    pool))
                (install (core &optional name)
                  ;; Pack before T1 emission so retained Core and T2 agree on homes.
-                 (when (and name (eq kind :generic)) (pack-local-homes core))
+                 (when (or (and name (eq kind :generic))
+                           (and (core-function-rest-p core)
+                                (eq (second (first (core-function-operations core))) :environment)))
+                   (pack-local-homes core))
                  (let* ((descriptors (loop for op in (core-function-operations core)
                                            when (eq (second op) :structure)
                                              collect (fourth op)))

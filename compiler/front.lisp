@@ -2853,7 +2853,11 @@ slots. Assign each ID before following any edge, including backedges."
                  slot)))
         (map-core-homes instruction #'home))
       (setf free (nconc retire free)))
-    (setf (core-function-homes core) width)))
+    ;; Fixed slots remain distinct but may move past packed temporaries.
+    (setf (core-function-types core)
+          (loop for (i . spec) in (core-function-types core)
+                collect (cons (aref index i) spec))
+          (core-function-homes core) width)))
 
 (defun emit-seed (core id revision)
   (forward-result-calls core)
