@@ -1159,10 +1159,13 @@ unsafe fn heap_symbol_value(exec: *mut Execution, symbol: usize, default: usize)
     Some(if value == MARKER_TAG as usize { default } else { value })
 }
 
-/// Boxing a double needs no index or lock: the box goes on this thread's
-/// private list. Other instances allocate into the shared tables.
+/// Boxing a double or making a closure needs no index or lock: the
+/// object goes on this thread's private list or pages. Other instances
+/// allocate into the shared tables.
 unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *const usize, len: usize) -> usize {
-    if layout == crate::abi::DOUBLE_LAYOUT && !unsafe { (*exec).local_objects }.is_null() {
+    if matches!(layout, crate::abi::DOUBLE_LAYOUT | crate::abi::CALLABLE_LAYOUT)
+        && !unsafe { (*exec).local_objects }.is_null()
+    {
         return unsafe { super::instance(exec, layout, args, len) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
