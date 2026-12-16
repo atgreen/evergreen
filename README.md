@@ -210,6 +210,19 @@ Run `EGCL_GC=grove target/release/egcl` to try Grove. Leave `EGCL_GC`
 unset or set it to `timber` for Timber. The choice applies at startup.
 Both collectors use the same saved images and FASLs.
 
+Use `(egcl-ext:gc :full t)` to request a full collection. Explicit
+`egcl-ext:gc` calls also run pending zero-argument callbacks registered
+with `egcl-ext:finalize`. Keep the watched object out of its callback's
+closure. Use `egcl-ext:cancel-finalization` to cancel registrations.
+
+`make-hash-table` accepts `:weakness` of `:key`, `:value` or
+`:key-and-value`. Inspect it with `egcl-ext:hash-table-weakness`.
+An entry disappears from lookup when a weak slot dies. Counting,
+enumeration and growth reclaim its storage. A strong partner that points
+back to the weak object can keep it alive. Weak associations and finalizer
+registrations are local to the running heap, including when `:dont-save`
+is omitted.
+
 ## Platform support
 
 Linux x86-64 is the development and self-hosting target. AArch64, s390x

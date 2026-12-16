@@ -140,3 +140,46 @@
   (import names :egcl-ext)
   (export names :egcl-ext))
 (in-package :cl-user)
+
+;;; Only the token and callback are strong. The collector updates the token's
+;;; association after moving live objects and discards it before address reuse.
+(defvar *finalizers* nil)
+;; Weak tokens are process-local. Restoring an image must not run stale callbacks.
+(push (lambda () (setq *finalizers* nil)) egcl-ext:*init-hooks*)
+(defvar *finalizer-lock* (egcl-thread:make-mutex :name "Finalizers" :recursive t))
+
+(defun finalize (object function &key dont-save)
+  (declare (ignore dont-save))
+  (unless (functionp function)
+    (error 'type-error :datum function :expected-type 'function))
+  (let ((token (egcl-prim:weak-reference (cons nil nil) object)))
+    (unless token (error 'type-error :datum object :expected-type '(or cons array standard-object)))
+    (egcl-thread:with-mutex (*finalizer-lock*)
+      (push (cons token function) *finalizers*)))
+  object)
+
+(defun cancel-finalization (object)
+  (egcl-thread:with-mutex (*finalizer-lock*)
+    (when object
+      (setf *finalizers*
+            (delete-if (lambda (entry)
+                         (eq object (egcl-prim:weak-reference (car entry))))
+                       *finalizers*))))
+  nil)
+
+(defun gc (&key full verbose)
+  (declare (ignore verbose))
+  (egcl-prim:request-gc full)
+  ;; Detach first. A callback may register a new finalizer or collect again.
+  (let ((pending nil) (live nil))
+    (egcl-thread:with-mutex (*finalizer-lock*)
+      (dolist (entry *finalizers*)
+        (if (egcl-prim:weak-reference (car entry))
+            (push entry live)
+            (push (cdr entry) pending)))
+      (setf *finalizers* (nreverse live)))
+    (dolist (callback pending) (ignore-errors (funcall callback))))
+  nil)
+
+(import '(gc finalize cancel-finalization) :egcl-ext)
+(export '(gc finalize cancel-finalization) :egcl-ext)
