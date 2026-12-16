@@ -573,3 +573,33 @@ now uses three spill slots instead of four.
 
 Paired median ratios of 0.998 [0.977, 1.037] for hits and 0.995
 [0.963, 1.024] for misses show no clear timing change.
+
+### Passing arguments directly to an ordinary call
+
+With two profiled x86-64 builds (before is 5921a03d0), run
+`taskset -c 4 python3 bench/fasl/call_prefix.py BEFORE AFTER`.
+The [raw call samples](call-prefix.csv) cover 15 rounds in randomized
+order, 190 warmups per process, then the median of nine batches of
+1,048,576 calls. Both EGCL functions must reach T2 through the
+background worker. Each batch checks the sum of the first arguments.
+SBCL 2.6.10 and EGCL both use speed 3, safety 1 without type declarations.
+Disassembly confirms the NOTINLINE call survives in both implementations.
+This measures the whole loop including arithmetic and call setup.
+
+The promoted caller shrank from 535 to 508 bytes. Three stores and
+three reloads of private argument slots became two register moves
+and a literal load directly into RDX. The callee stayed at 105 bytes.
+Retaining the stores and forwarding only the reloads gave no clear
+improvement in a separate trial (ratio 1.012 [0.976, 1.095]).
+
+| Workload (ms) | Before | After | SBCL | After / before, paired 95% interval |
+|---|---:|---:|---:|---:|
+| Three-argument call | 2.425 | 2.230 | 2.443 | 0.895 [0.866, 0.954] |
+| Dense EQL hit | 12.364 | 12.760 | 5.581 | 1.023 [0.993, 1.048] |
+| Dense EQL miss | 14.398 | 14.404 | 6.083 | 1.003 [0.992, 1.016] |
+
+The paired call-loop ratio against SBCL was 0.893 [0.853, 0.944].
+The [hash comparison](hash-prefix.csv) repeats the mask experiment
+above, including the same bootstrap procedure for all ratios. It
+shows no clear speedup and leaves open a small regression on hits.
+These are shared-machine timings with no code alignment sweep.

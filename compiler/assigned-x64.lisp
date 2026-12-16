@@ -1011,6 +1011,56 @@
         (setf (move-schedule-entry schedule) (parallel-moves pairs))
         t))))
 
+(defun x64-call-prefix (prefix stores)
+  ;; Don't change the verified shuffle unless every intervening move
+  ;; is a simple store. Re-schedule for register cycles and fan-out.
+  (when (and stores
+             (every (lambda (move) (and (eq :slot (caar move))
+                                        (member (caadr move) '(:reg :immediate)))) stores)
+             (every (lambda (move) (and (eq :reg (caar move)) (eq :slot (caadr move)))) prefix))
+    (values (parallel-moves
+             (loop for (dst home) in prefix
+                   for store = (find home stores :key #'first :test #'equal :from-end t)
+                   collect (list dst (if store (second store) home))))
+            t)))
+
+(defun x64-call-prefixes (machine schedule ops roots self-sites)
+  ;; Walk backwards from ordinary calls. Only adjacent slot stores
+  ;; qualify. Stop at every label, branch, poll or other instruction.
+  (let ((plan (machine-function-assignment machine))
+        (positions (live-plan-positions (machine-function-liveness machine)))
+        (prefixes (make-hash-table)))
+    (loop for ((id kind) . prior) on (reverse ops)
+          when (and (eq kind :call) (not (member id self-sites))) do
+      (let ((fixed (gethash id (assignment-fixed plan)))
+            (stores (gethash id (move-schedule-before schedule)))
+            (mask (gethash id roots)) (producers nil))
+        (when (and mask fixed (null (fixed-transfer-tail fixed)))
+          ;; The callee owns dying inputs at the collection point.
+          ;; Only omit a private store when its slot is not a root.
+          (loop for (site source) in prior repeat 6
+                for op = (gethash site (machine-function-sites machine))
+                while (and op (member source '(:copy :constant))
+                           (member (machine-op-opcode op) '(:copy :literal)))
+                do (let* ((at (gethash op positions))
+                          (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))
+                          (src (if (eq source :constant) (list :immediate (machine-op-immediate op))
+                                   (assigned-location plan (first (machine-op-inputs op)) at))))
+                     (unless (and (eq (first dst) :slot) (not (logbitp (second dst) mask))
+                                  (find dst (fixed-transfer-prefix fixed) :key #'second :test #'equal)
+                                  (member (first src) '(:reg :immediate))) (return))
+                     (push site producers)
+                     (setf stores (append (gethash site (move-schedule-before schedule))
+                                          (list (list dst src))
+                                          (gethash site (move-schedule-after schedule))
+                                          stores))))
+          (when producers
+            (multiple-value-bind (moves valid) (x64-call-prefix (fixed-transfer-prefix fixed) stores)
+              (when valid
+                (setf (gethash id prefixes) moves)
+                (dolist (site producers) (setf (gethash site prefixes) :omit))))))))
+    prefixes))
+
 (defvar *register-call-results* t)
 
 (defun x64-result-registers (plan schedule)
@@ -1599,6 +1649,7 @@
                                 (cfg-origins cfg) (core-function-rest-p core) egcl.abi::*profile-t1*)))
          (return-roots (when normal-calls
                          (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
+         (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          (result-registers (when (and *register-call-results* normal-calls)
                              (x64-result-registers plan schedule))))
     (when (or checks (cfg-origins cfg))
@@ -1635,7 +1686,8 @@
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
              (let ((id (instruction-id (machine-op-source op))))
-               (when (or (and access-proofs (eq :omit (gethash id access-proofs)))
+               (when (or (and prefixes (eq :omit (gethash id prefixes)))
+                         (and access-proofs (eq :omit (gethash id access-proofs)))
                          (and zero-branches (eq :omit (gethash id zero-branches))))
                  (return-from encode nil)))
              (let ((offset (and offsets (gethash (instruction-id (machine-op-source op)) offsets))))
@@ -1787,6 +1839,8 @@
                             ((and offsets (gethash id offsets))
                              (x64-offset-argument c (gethash id offsets)))
                             ((and forwards (gethash id forwards)) (x64-rr c #x89 7 0))
+                            ((and prefixes (nth-value 1 (gethash id prefixes)))
+                             (moves (gethash id prefixes)))
                             (t (moves (fixed-transfer-prefix fixed))))
                       t)))
                  (:landing

@@ -1791,6 +1791,29 @@ def check_immediate_mask(call, work):
     assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
 
 
+def check_call_prefix(call, work):
+    call("(defun prefix-target (a b c) (+ a b c))")
+    call("(defun prefix-user (a b) (declare (notinline prefix-target)) "
+         "(1+ (prefix-target (1+ a) b -1)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'prefix-user)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (prefix-user i 3))") == "NIL"
+        time.sleep(.01)
+    assert call("(prefix-user 4 2)") == "7"
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::PREFIX-USER")
+    ops = [op for _, op in decode(code, work)]
+    end = next(i for i, op in enumerate(ops) if op.startswith("call"))
+    # No frame traffic between the checked addition and the call.
+    # The last argument materializes directly in RDX.
+    start = next(i for i in range(end) if ops[i].startswith("jo"))
+    assert any("$0xfffffffffffffffe,%rdx" in op for op in ops[start:end]), ops
+    assert not any("(%rbp)" in op for op in ops[start:end]), ops
+    # Make argument order observable across redefinition and a moving collection.
+    call("(defun prefix-target (a b c) (egcl-ext:gc :full t) (+ (* a 100) (* b 10) c))")
+    assert call("(prefix-user 4 2)") == "520"
+
+
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
@@ -1827,6 +1850,7 @@ def check_linked_reader(work):
             check_forwarders(call, work)
             check_immediate_shifts(call, work)
             check_immediate_mask(call, work)
+            check_call_prefix(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
         finally:

@@ -4,6 +4,37 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; Reloading argument 0 from RSI and argument 1 from RDI is a swap.
+;; Argument 2 repeats the original RSI, while argument 3 needs its home.
+(let* ((prefix '(((:reg 7) (:slot 0)) ((:reg 6) (:slot 1))
+                 ((:reg 2) (:slot 0)) ((:reg 1) (:slot 3))))
+       (stores '(((:slot 0) (:reg 6)) ((:slot 1) (:reg 7))))
+       (state (make-hash-table :test #'equal)))
+  (setf (gethash '(:reg 6) state) :a (gethash '(:reg 7) state) :b
+        (gethash '(:slot 3) state) :c)
+  (replay-shuffle state stores)
+  (let ((moves (x64-call-prefix prefix stores)))
+    (assert (= 1 (count :slot moves :key #'caadr)))
+    (replay-shuffle state moves)
+    (assert (equal '(:a :b :a :c)
+                   (loop for (dst) in prefix collect (gethash dst state)))))
+  (multiple-value-bind (moves valid) (x64-call-prefix '(((:reg 6) (:slot 0))) stores)
+    (assert (and valid (null moves))))
+  (let ((clobber (append stores '(((:reg 6) (:slot 3))))))
+    (assert (null (nth-value 1 (x64-call-prefix prefix clobber))))))
+
+;; A private argument can disappear only with a precise map and no
+;; possible self-call exit. Keep a value needed after the call.
+(dolist (live '(nil t))
+  (let* ((ops `((1 :constant 1 9) (2 :call 2 0 0 1) (3 :return 2 ,@(when live '(1)))))
+         (m (build-assigned-machine (test-core 1 3 ops) 1 1 :target :x64))
+         (schedule (schedule-assignment m))
+         (roots (x64-return-roots m ops 3 nil)))
+    (assert (eql live (logbitp 1 (gethash 2 roots))))
+    (assert (eq (unless live :omit) (gethash 1 (x64-call-prefixes m schedule ops roots nil))))
+    (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots '(2)))))
+    (assert (null (gethash 1 (x64-call-prefixes m schedule ops (make-hash-table) nil))))))
+
 ;; A wrapper must supply exactly the NIL default and the original
 ;; arguments. Even a single changed operand invalidates this shortcut.
 (let* ((ops '((1 :constant 4 3) (2 :branch-eq 4 3 supplied) (3 :nil 5)
