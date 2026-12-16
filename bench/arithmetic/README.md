@@ -2392,3 +2392,23 @@ A third eligible class allocates a 29-element simple vector. Each
 subsequent eligible addition up to 16 classes copies the vector so
 old readers can finish using their snapshot. The rotating reader
 remains a separate cost (eg2-j2du).
+
+### Cache admission for one method (eg2-ueuq)
+
+Use the fixed-reader protocol above against 613796b9d on Linux x86-64, CPU 3.
+A single method specialized on both
+arguments used a shortcut that never installed the second class
+check. Allow the shortcut to use the same admission rules as general
+selection. Both specializers must match before warming the cache.
+The table gives 15 randomized pairs, process CPU ns per iteration and
+the paired candidate/baseline ratio. The last row uses the existing
+one-receiver workload without a second argument specializer.
+
+| Case | B / C millions | Baseline | Candidate | Ratio and 95% interval |
+|---|---|---:|---:|---:|
+| 1 fixed T2 | 5 / 14 | 74.14 | 26.62 | 0.3583 [0.3048, 0.3608] |
+| 1 fixed T1 | 5 / 10 | 83.70 | 37.11 | 0.4433 [0.4424, 0.4441] |
+| 1 fixed vs SBCL 2.6.10 | 60 / 14 | 5.93 | 26.60 | 4.4844 [4.4602, 4.5036] |
+| 2 fixed | 14 / 14 | 27.03 | 27.21 | 1.0080 [1.0004, 1.2065] |
+| 2 fixed repeat | 16 / 16 | 27.04 | 27.18 | 1.0041 [0.9961, 1.0076] |
+| Receiver only | 22 / 22 | 16.43 | 16.52 | 1.0050 [1.0023, 1.0117] |

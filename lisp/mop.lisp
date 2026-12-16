@@ -612,6 +612,16 @@
               ((and entry (eq class (car entry))) (funcall (cdr entry) nil a b))
               (t (%secondary-miss cache class a b name methods descriptor)))))))
 
+(defun %cache-selected-primary (name methods descriptor profile index sorted a b)
+  ;; Both the single-method shortcut and general selection have proved
+  ;; that just one primary applies to these exact arguments.
+  (cond ((%receiver-only-methods methods)
+         (%cache-primary profile sorted a index))
+        ((and (%instance-p a) (%instance-p b) (%class-pair-methods methods))
+         (setf (svref profile (+ 11 index))
+               (%second-dispatch name methods descriptor (%instance-class b)
+                                 (second (car sorted)))))))
+
 (defun %dispatch (name state args profile)
   (let* ((methods (car state)) (descriptor (cdr state))
          (index (when (and args name)
@@ -637,14 +647,8 @@
             (when (and profile index (< index 2) (cdr methods)
                        (<= (length args) 2)
                        (= (length args) (length (third (car sorted)))))
-              (cond ((%receiver-only-methods methods)
-                     (%cache-primary profile sorted (car args) index))
-                    ((and (%instance-p (car args)) (%instance-p (second args))
-                          (%class-pair-methods methods))
-                     (setf (svref profile (+ 11 index))
-                           (%second-dispatch name methods descriptor
-                                             (%instance-class (second args))
-                                             (second (car sorted)))))))
+              (%cache-selected-primary name methods descriptor profile index
+                                       sorted (car args) (second args)))
             (apply (second (car sorted)) nil args))
           (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))))
 
@@ -681,6 +685,7 @@
                (%matches (car (third (car methods))) a)
                (%matches (second (third (car methods))) b))
       (let ((index (%observe-receiver profile methods a)))
-        (when index (%cache-primary profile methods a index)))
+        (when (and index (< index 2))
+          (%cache-selected-primary name methods (cdr state) profile index methods a b)))
       (return-from %dispatch-two (funcall (second (car methods)) nil a b)))
     (%dispatch name state (list a b) profile)))

@@ -753,6 +753,27 @@ def check_primary_cache(call):
     assert call("(multiple-value-list (funcall *pick* *obj* *peer*))") == "(:NEW 3)"
     assert cached("pair-pick") == cached("pair-pick", secondary=True) == ":COLD"
 
+    # A single method specialized on both arguments bypasses general
+    # selection. Its cache still has to check both exact classes.
+    call("(defmethod lone-pair ((x cache-base) (y cache-peer)) (values :hit 7))")
+    call("(defparameter *lone* #'lone-pair)")
+    assert call("(dotimes (i 31) (lone-pair *obj* *peer*))") == "NIL"
+    assert cached("lone-pair") == ":COLD"
+    assert call("(multiple-value-list (lone-pair *obj* *peer*))") == "(:HIT 7)"
+    assert cached("lone-pair") == ":HOT"
+    for tier in ("1", "2"):
+        deadline = time.monotonic() + 30
+        while call("(egcl-ext:function-tier 'lone-pair)") != tier:
+            assert tier == "2" and time.monotonic() < deadline
+            assert call("(dotimes (i 5000) (lone-pair *obj* *peer*))") == "NIL"
+            time.sleep(.01)
+        for args in ("*obj* *obj*", "*peer* *peer*", "*obj* nil"):
+            assert call(f"(handler-case (lone-pair {args}) (error () :miss))") == ":MISS"
+        assert call("(multiple-value-list (funcall *lone* *obj* *peer*))") == "(:HIT 7)"
+    call("(defmethod lone-pair ((x cache-base) (y cache-peer)) :changed)")
+    assert call("(funcall *lone* *obj* *peer*)") == ":CHANGED"
+    assert cached("lone-pair") == ":COLD"
+
     # Fill two direct entries and the remaining fourteen keys. Check
     # an uncached seventeenth and the last cached key after replacement.
     for i in range(17):
