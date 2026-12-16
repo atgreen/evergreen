@@ -753,6 +753,30 @@ def check_primary_cache(call):
     assert call("(multiple-value-list (funcall *pick* *obj* *peer*))") == "(:NEW 3)"
     assert cached("pair-pick") == cached("pair-pick", secondary=True) == ":COLD"
 
+    # Fill two direct entries and the remaining fourteen keys. Check
+    # an uncached seventeenth and the last cached key after replacement.
+    for i in range(17):
+        call(f"(defclass wide-{i} () ())")
+        call(f"(defparameter *wide-{i}* (make-instance 'wide-{i}))")
+        call(f"(defmethod wide-pick ((x cache-base) (y wide-{i})) (values {i} :old))")
+    call("(defparameter *wide-pick* #'wide-pick)")
+    assert call("(dotimes (i 32) (wide-pick *obj* *wide-0*))") == "NIL"
+    assert cached("wide-pick") == ":HOT"
+    for i in range(17):
+        assert call(f"(values (wide-pick *obj* *wide-{i}*))") == str(i)
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'wide-pick)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (wide-pick *obj* *wide-15*))") == "NIL"
+        time.sleep(.01)
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    for i in reversed(range(17)):
+        assert call(f"(multiple-value-list (wide-pick *obj* *wide-{i}*))") == f"({i} :OLD)"
+    assert call("(handler-case (wide-pick *obj* nil) (error () :missing))") == ":MISSING"
+    call("(defmethod wide-pick ((x cache-base) (y wide-15)) :new)")
+    assert call("(funcall *wide-pick* *obj* *wide-15*)") == ":NEW"
+    assert cached("wide-pick") == ":COLD"
+
     # Matching one argument by class cannot prove either EQL constraint.
     for name, args, good, bad in [
         ("cache-id", "((x (eql *obj*)))", "*obj*", "(make-instance 'cache-base)"),

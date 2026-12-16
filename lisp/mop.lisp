@@ -548,29 +548,69 @@
                    (symbolp (first specs)) (symbolp (second specs)))
         (return nil)))))
 
+(defun %lookup-secondary (class entries)
+  ;; The caller excludes NIL, so empty keys can never match. Keep these
+  ;; comparisons straight-line for the bootstrap compiler. Two direct
+  ;; entries in the closure plus fourteen here bound the history at 16.
+  (cond
+    ((eq class (svref entries 0)) (svref entries 1))
+    ((eq class (svref entries 2)) (svref entries 3))
+    ((eq class (svref entries 4)) (svref entries 5))
+    ((eq class (svref entries 6)) (svref entries 7))
+    ((eq class (svref entries 8)) (svref entries 9))
+    ((eq class (svref entries 10)) (svref entries 11))
+    ((eq class (svref entries 12)) (svref entries 13))
+    ((eq class (svref entries 14)) (svref entries 15))
+    ((eq class (svref entries 16)) (svref entries 17))
+    ((eq class (svref entries 18)) (svref entries 19))
+    ((eq class (svref entries 20)) (svref entries 21))
+    ((eq class (svref entries 22)) (svref entries 23))
+    ((eq class (svref entries 24)) (svref entries 25))
+    ((eq class (svref entries 26)) (svref entries 27))
+    (t nil)))
+
+(defun %extend-secondary (class fn history)
+  ;; The final word counts occupied words. Publish a fresh snapshot
+  ;; so a lookup sees both the key and its validated method together.
+  (let ((count (if history (svref history 28) 0)))
+    (if (= count 28)
+        history
+        (let ((new (make-array 29 :initial-element nil)))
+          (dotimes (i count) (setf (svref new i) (svref history i)))
+          (setf (svref new count) class
+                (svref new (1+ count)) fn
+                (svref new 28) (+ count 2))
+          new))))
+
+(defun %secondary-miss (cache class a b name methods descriptor)
+  ;; Keep full applicability and the wider history out of the two
+  ;; common paths. Both fields point to immutable snapshots.
+  (let* ((history (cdr cache))
+         (hit (and class history (%lookup-secondary class history))))
+    (when hit (return-from %secondary-miss (funcall hit nil a b)))
+    (let* ((args (list a b))
+           (sorted (%applicable-methods methods args descriptor)))
+      (cond ((null sorted) (error "No applicable method for ~A" name))
+            ((cdr sorted) (%invoke-chain name methods descriptor sorted nil t args))
+            (t
+             (let ((fn (second (car sorted))))
+               (when class
+                 (if (car cache)
+                     (setf (cdr cache) (%extend-secondary class fn history))
+                     (setf (car cache) (cons class fn))))
+               (funcall fn nil a b)))))))
+
 (defun %second-dispatch (name methods descriptor key primary)
   ;; The outer entry guards method-list identity and the first exact
   ;; class. This closure is private to that pair of guards. Its callers
   ;; already counted the receiver, including on a second-class miss.
-  (let ((extra nil))
+  (let ((cache (cons nil nil)))
     (lambda (next a b)
       (declare (ignore next))
-      ;; Read a single immutable class/function pair, even if two
-      ;; misses compete to populate the second entry.
-      (let ((class (when (%instance-p b) (%instance-class b))) (entry extra))
+      (let ((class (when (%instance-p b) (%instance-class b))) (entry (car cache)))
         (cond ((eq class key) (funcall primary nil a b))
               ((and entry (eq class (car entry))) (funcall (cdr entry) nil a b))
-              (t
-               (let* ((args (list a b))
-                      (sorted (%applicable-methods methods args descriptor)))
-                 (cond ((null sorted) (error "No applicable method for ~A" name))
-                       ((cdr sorted)
-                        (%invoke-chain name methods descriptor sorted nil t args))
-                       (t
-                        (let ((fn (second (car sorted))))
-                          (when (and class (null entry))
-                            (setf extra (cons class fn)))
-                          (funcall fn nil a b)))))))))))
+              (t (%secondary-miss cache class a b name methods descriptor)))))))
 
 (defun %dispatch (name state args profile)
   (let* ((methods (car state)) (descriptor (cdr state))

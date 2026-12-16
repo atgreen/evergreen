@@ -2355,3 +2355,40 @@ class. A closure then checks the second class and calls the validated
 primary. Both tiers avoid repeated applicability calculations. These
 figures include the closure and ordinary method call. They measure
 the benefit of caching, with no claim of method inlining.
+
+### Wider second-argument histories (eg2-ttpr)
+
+Use `dispatch.py BASELINE CANDIDATE --second-classes N --fixed-reader
+--baseline-iterations B --iterations C` against 1c12e17e3 with profiled
+bundles on x86-64 Linux, CPU 3. A vector rotates N objects past the
+same first receiver using a masked index. Method i adds i to the slot
+value 3. Check the sum over full cycles and any remaining prefix.
+The fixed reader always reads the first receiver. Omit `--fixed-reader`
+to also rotate the reader's receiver. The one-class case has a single
+method and uses a different dispatch path (eg2-ueuq).
+
+Rows give median CPU ns per iteration over 15 randomized pairs with
+paired candidate/baseline ratios. All three functions reached T2
+automatically except in the `--t1` control. The SBCL comparison uses
+`--sbcl-iterations 60000000` at speed 3, safety 1 and debug 0. Local
+builds and validation overlapped some runs.
+
+| N and mode | B / C millions | Baseline | Candidate | Ratio and 95% interval |
+|---|---|---:|---:|---:|
+| 1 fixed | 3 / 3 | 74.08 | 73.85 | 0.9968 [0.9942, 1.0013] |
+| 2 fixed | 11 / 11 | 29.26 | 27.14 | 0.9268 [0.9199, 0.9327] |
+| 4 fixed | 2.3 / 10.5 | 163.68 | 37.42 | 0.2285 [0.2195, 0.2307] |
+| 16 fixed | 0.65 / 9 | 668.27 | 54.05 | 0.0812 [0.0803, 0.0814] |
+| 16 rotating | 0.5 / 2.8 | 820.45 | 180.80 | 0.2208 [0.2188, 0.2221] |
+| 16 fixed T1 | 0.65 / 7.6 | 690.84 | 64.36 | 0.0930 [0.0928, 0.0936] |
+| 16 fixed vs SBCL 2.6.10 | 60 / 9 | 7.45 | 54.05 | 7.2498 [7.1999, 7.2707] |
+
+A 16-class fixed-reader experiment compared a flat list with straight-line
+vector tests at 10 million iterations each. The vector took 45.18 ns
+against 50.11 ns (0.9038 [0.8985, 0.9045]). Keeping all miss handling
+in the closure cost 5.2% at two classes. Moving it into a separate
+function favors the common case, with an extra call on wider hits.
+A third eligible class allocates a 29-element simple vector. Each
+subsequent eligible addition up to 16 classes copies the vector so
+old readers can finish using their snapshot. The rotating reader
+remains a separate cost (eg2-j2du).
