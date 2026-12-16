@@ -191,13 +191,16 @@ walk, binary search the suspended caller's return PC and use the mask
 at the same index. Frame extent, argument cleanup and unwind rules stay
 unchanged. Unselected slots may contain uninitialized data.
 
-For a sparse Linux x86-64 caller, resume kind 16 + r records a primary
-result in register r at an after-call PC. Require a nonzero allocatable
+For Linux x86-64 callers with either dense or sparse GC maps, resume
+kind 16 + r records a primary result in register r at an after-call PC.
+The map describes the suspended caller before the result exists. Dense
+frames still initialize every home, even when the result bypasses it.
+Require a nonzero allocatable
 register from the x86-64 root mask and exactly the matching 64-bit MOV
 from RAX between the carry check and the PC. Preserve the ordinary
 after-call key for duplicate detection. Kind 1 retains the full home
 store, packet capture or direct binding recovery entry described below.
-Older readers reject the new kinds. The
+Older readers reject register records with dense maps. The
 installer rejects canonical after-call transfers to or from register
 records, including inline reconstruction into such a continuation.
 The suspended GC map still uses the return PC before the carry check.

@@ -777,6 +777,9 @@
   (save-assigned "RESULT-GENERIC" (build-assigned-machine (test-core 2 4 ops) 935 1))
   (save-assigned "RESULT-EXIT" (build-assigned-machine (test-core 2 4 ops) 935 1)
                  '(935 1 1 :after-call))
+  (let ((*sparse-return-roots* nil))
+    (save-assigned "RESULT-DENSE"
+                   (build-assigned-machine (test-core 2 4 ops) 935 1 :guard-fixnums t)))
   (save-assigned "RESULT-T2"
                  (build-assigned-machine (test-core 2 4 ops) 935 1 :guard-fixnums t)))
 

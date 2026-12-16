@@ -1651,7 +1651,8 @@ fn check_publication(files: &HashMap<String, Vec<u8>>) {
     check_direct_recursion(files);
     check_frameless_return(files);
     check_sparse_return_maps(files);
-    check_register_result(files);
+    check_register_result(files, "RESULT-T2");
+    check_register_result(files, "RESULT-DENSE");
     let body = |name: &str| verify(&files[name]).unwrap();
     let mut w = Window::reserve(3).unwrap();
     let old = w.install(body("add1")).unwrap();
@@ -2108,7 +2109,7 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.entry(caller), w.entry(base));
 }
 
-fn check_register_result(files: &HashMap<String, Vec<u8>>) {
+fn check_register_result(files: &HashMap<String, Vec<u8>>, name: &str) {
     let mut w = Window::reserve(1).unwrap();
     let callee = w.install(verify(&files["RESULT-PAIR"]).unwrap()).unwrap();
     w.bind(0, callee).unwrap();
@@ -2130,11 +2131,12 @@ fn check_register_result(files: &HashMap<String, Vec<u8>>) {
         unsafe { w.invoke_values(generic, &[6, 8], None) }.unwrap(),
         [14]
     );
-    let obj = &files["RESULT-T2"];
+    let obj = &files[name];
     let hot = w
         .install_specialized(verify(obj).unwrap(), base, &[])
         .unwrap();
     let meta = w.metadata(hot).unwrap();
+    assert_eq!(meta.return_masks.is_empty(), name == "RESULT-DENSE");
     let resume = meta
         .resumes
         .iter()
