@@ -2238,3 +2238,40 @@ operands. The declared comparison measures this limitation (eg2-4966).
 Use the eg2-35jq CLOS protocol. The repeat measures a smaller effect
 in dispatch. The combined BENCH-ADD and BENCH-DELTA disassemblies
 contain 9 vector layout comparisons, down from 23 across all paths.
+
+### Checked integer THE and smaller frames (eg2-4966, eg2-dm1e)
+
+Repeat the declared vector comparison above on Linux x86-64, CPU 3,
+with baseline 7fe51e3f7. Use profiled bundles with loop-worker.lisp
+preloaded, and run `dispatch.py BASELINE CANDIDATE --vector --declared
+--iterations 120000000 --sbcl-iterations 160000000`. For the SBCL
+rows use SBCL 2.6.10 as BASELINE (speed 3, safety 1, debug 0).
+Both EGCL functions automatically promoted. For the T1 control use
+`--t1 --iterations 45000000`. The placement control changes only the
+live T2 installation offset in LinkMode::Helper. Jitdump confirmed
+page offsets of 16 for both caller and callee instead of zero.
+
+| Comparison | Baseline ns | Candidate ns | Paired CPU ratio and 95% interval |
+|---|---:|---:|---:|
+| Main vs checked T2 | 2.76 | 2.10 | 0.7632 [0.7604, 0.7659] |
+| Main vs checked T2 shifted 16 bytes | 2.76 | 2.08 | 0.7554 [0.7525, 0.7586] |
+| SBCL vs checked T2 | 2.07 | 2.10 | 1.0181 [1.0112, 1.0202] |
+| SBCL vs shifted checked T2 | 2.06 | 2.08 | 1.0088 [1.0067, 1.0107] |
+| Main vs checked T1 | 5.54 | 6.58 | 1.1832 [1.1768, 1.1914] |
+
+Times include the loop and call. Each comparison used 15 randomized
+pairs. Some runs overlapped builds and validation. Main dropped the
+element assertions, so it did less checking. T1 now pays for the extra
+work (eg2-5k2r). This benchmark uses single values. Checking an unknown
+number of results currently builds a temporary list (eg2-u1qe).
+
+The assigned x86-64 body checks each signed byte with a bias of 256
+and a TEST against -511. Only bits 1 through 8 may be set. Four ADDs
+need no overflow branches because even the largest possible sum fits
+a fixnum. The combined mask alone shrank the checked body from 961
+to 865 bytes with no clear timing gain (3.59 ns both ways, ratio
+0.9985 [0.9934, 1.0000]). Packing temporary homes across private
+error branches then reduced the frame from 352 to 80 bytes and the
+body to 755 bytes. Entry dropped from 21 SIMD clears to four. The
+packed version took 2.10 ns against 3.59 ns for the unpacked checks
+(0.5856 [0.5842, 0.5873]).
