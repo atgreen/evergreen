@@ -102,17 +102,7 @@ pub(super) unsafe fn request(exec: &mut Execution, mode: u32, args: &[usize]) ->
     }
     match (mode, args) {
         (31, &[callable]) if ctx.handoff.is_none() && ctx.route.is_none() => {
-            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-            if heap.objects.layout(callable) != Some(crate::abi::CALLABLE_LAYOUT)
-                && !ctx
-                    .bodies
-                    .iter()
-                    .chain(ctx.helpers.iter().flat_map(|a| a.code.bodies.iter()))
-                    .any(|b| {
-                        std::ptr::from_ref(&*b.callable).addr() | crate::abi::CALLABLE_TAG as usize
-                            == callable
-                    })
-            {
+            if !callable_value(exec, ctx, callable) {
                 exec.pending = exec.type_error;
                 return exec.nil;
             }
@@ -132,6 +122,44 @@ pub(super) unsafe fn request(exec: &mut Execution, mode: u32, args: &[usize]) ->
             exec.nil
         }
     }
+}
+
+/// A closure, or the callable of an installed body.
+pub(super) fn callable_value(exec: &Execution, ctx: &PollContext, callable: usize) -> bool {
+    let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+    heap.objects.layout(callable) == Some(crate::abi::CALLABLE_LAYOUT)
+        || ctx
+            .bodies
+            .iter()
+            .chain(ctx.helpers.iter().flat_map(|a| a.code.bodies.iter()))
+            .any(|b| {
+                std::ptr::from_ref(&*b.callable).addr() | crate::abi::CALLABLE_TAG as usize == callable
+            })
+}
+
+/// Thread operation 30: run a callable on this thread at its next poll,
+/// nested below the interrupted code (INTERRUPT-THREAD). Returns NIL, or
+/// 0 when an interrupt is already queued. Stage 0 of eg2-ynwn.19: this
+/// thread only, while no worker runs and outside another interrupt.
+pub(super) unsafe fn handshake(exec: &mut Execution, args: &[usize]) -> usize {
+    let (Some(ctx), &[60, callable]) = (unsafe { exec.context.cast::<PollContext>().as_mut() }, args) else {
+        exec.pending = exec.type_error;
+        return exec.nil;
+    };
+    let busy = unsafe { exec.team.cast::<super::team::Team>().as_ref() }.is_some_and(|t| t.busy());
+    // Nested entry is verified on x86-64 only; other targets refuse.
+    let supported = cfg!(target_arch = "x86_64");
+    if !supported || busy || !exec.boundary.is_null() || !callable_value(exec, ctx, callable) {
+        exec.pending = exec.type_error;
+        return exec.nil;
+    }
+    if ctx.handshake.is_some() {
+        return 0;
+    }
+    ctx.handshake = Some(callable);
+    exec.poll = Some(super::poll);
+    exec.poll_requested = true;
+    exec.nil
 }
 
 struct Active<'a> {
@@ -193,6 +221,7 @@ pub(super) unsafe fn dispatch(
     let mut child_packets = Packets::default();
     let mut context = PollContext {
         handoff: None,
+        handshake: None,
         live: None,
         closure_bindings: ctx.closure_bindings,
         bodies: ctx.bodies,
@@ -228,6 +257,7 @@ pub(super) unsafe fn dispatch(
         host_fp: 0,
         inline_entry: 0,
         deopts: 0,
+        boundary: std::ptr::null(),
         ..*exec
     };
     let outcome = std::thread::scope(|scope| {

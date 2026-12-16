@@ -94,6 +94,7 @@ pub(super) struct Local {
     bindings: Table,
     records: Vec<Record>,
     target: usize,
+    floor: usize,
 }
 
 #[derive(Default)]
@@ -106,6 +107,10 @@ pub(super) struct Chain<'a> {
     writers: &'a [usize],
     records: Vec<Record>,
     target: usize,
+    /// Records below this index belong to Lisp frames suspended under a
+    /// nested entry. No transfer may select them: the native frames in
+    /// between cannot be unwound.
+    floor: usize,
 }
 
 pub(super) fn pinned_index(symbols: &[super::Symbol], symbol: usize) -> Option<usize> {
@@ -139,6 +144,22 @@ impl<'a> Chain<'a> {
         std::mem::swap(&mut self.bindings, &mut local.bindings);
         std::mem::swap(&mut self.records, &mut local.records);
         std::mem::swap(&mut self.target, &mut local.target);
+        std::mem::swap(&mut self.floor, &mut local.floor);
+    }
+
+    /// Hide every current record from transfers while Lisp runs nested
+    /// on this stack. Returns the floor to restore.
+    pub(super) fn enter_nested(&mut self) -> (usize, usize) {
+        let saved = (self.floor, self.target);
+        self.floor = self.records.len();
+        saved
+    }
+
+    /// The nested Lisp has returned and popped everything it pushed.
+    pub(super) fn leave_nested(&mut self, (floor, target): (usize, usize)) {
+        assert_eq!(self.records.len(), self.floor, "nested entry left dynamic records");
+        self.floor = floor;
+        self.target = target;
     }
 
     /// This thread's PROGV binding of a heap symbol, if any.
@@ -736,10 +757,10 @@ pub(super) unsafe extern "C" fn control(
             exec.pending = exec.storage_error;
         }
         CTRL_RETURN | CTRL_GO => {
-            if let Some(target) = chain.records.iter().rposition(|r| {
+            if let Some(target) = chain.records[chain.floor..].iter().rposition(|r| {
                 matches!(r.kind,Kind::Lexical{token,tags} if token == key &&
                     (if op == CTRL_GO {landing < tags} else {tags == 0}))
-            }) {
+            }).map(|i| i + chain.floor) {
                 chain.target = target;
                 exec.pending = if op == CTRL_GO {
                     GO_BASE + landing
@@ -753,10 +774,10 @@ pub(super) unsafe extern "C" fn control(
         CTRL_THROW => {
             // Selection must precede cleanup. Indexes below the top remain
             // stable through nested calls and vector reallocations.
-            if let Some(target) = chain
-                .records
+            if let Some(target) = chain.records[chain.floor..]
                 .iter()
                 .rposition(|r| matches!(r.kind,Kind::Catch(tag) if unsafe { eql(tag,key) }))
+                .map(|i| i + chain.floor)
             {
                 chain.target = target;
                 exec.pending = DELIVER;

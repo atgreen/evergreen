@@ -289,6 +289,9 @@ struct Execution {
     // While threads run, objects this thread allocates without the heap
     // lock, adopted into the young index at the next collection.
     local_objects: *mut std::ffi::c_void,
+    // Lisp segments suspended below nested entries on this stack, innermost
+    // first. Null unless a poll has re-entered Lisp.
+    boundary: *const crate::walk::Boundary,
 }
 
 const _: () = {
@@ -845,6 +848,8 @@ struct ClosureBinding {
 
 struct PollContext<'a> {
     handoff: Option<threads::Handoff>,
+    // A callable this thread runs at its next poll (INTERRUPT-THREAD).
+    handshake: Option<usize>,
     live: Option<live::Live<'a>>,
     closure_bindings: &'a mut std::collections::BTreeMap<u32, ClosureBinding>,
     bodies: &'a [Body],
@@ -867,11 +872,57 @@ struct PollContext<'a> {
     profile_base: *mut u8,
 }
 
+/// Run the queued callable on this thread, nested below the poll at
+/// (FP, PC), then resume. The suspended segment stays walkable through a
+/// boundary record; transfers cannot select its dynamic records. Nested
+/// polls may collect: the suspended frames' homes are updated in place.
+#[inline(never)]
+unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize) {
+    let Some(callable) = (unsafe { &mut *exec.context.cast::<PollContext>() }).handshake.take() else {
+        unreachable!()
+    };
+    let boundary = crate::walk::Boundary {
+        prev: exec.boundary,
+        fp,
+        pc,
+        host_fp: exec.host_fp,
+    };
+    let saved = (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault);
+    let floor = unsafe { &mut *exec.chain.cast::<control::Chain>() }.enter_nested();
+    let depth = unsafe { &*exec.packets.cast::<Packets>() }.depth();
+    exec.boundary = &raw const boundary;
+    let mut prefix = [0usize; 4];
+    let args = [0usize; 6];
+    let entry = std::panic::AssertUnwindSafe(|| unsafe {
+        egcl_enter(exec, callable, 0, args.as_ptr(), prefix.as_mut_ptr())
+    });
+    // A panic cannot unwind through the suspended Lisp frames.
+    let status = std::panic::catch_unwind(entry).unwrap_or_else(|_| std::process::abort());
+    exec.boundary = boundary.prev;
+    exec.host_fp = boundary.host_fp;
+    (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault) = saved;
+    // A transfer that escaped the nested Lisp has already unwound its own
+    // records; the floor kept it from selecting the suspended ones.
+    unsafe { &mut *exec.chain.cast::<control::Chain>() }.leave_nested(floor);
+    unsafe { &mut *exec.packets.cast::<Packets>() }.unwind_to(depth, false);
+    // An interrupt returns no value. A transfer that escaped it stops
+    // at the boundary; the interrupted code resumes either way.
+    if status != 0 {
+        exec.pending = 0;
+    }
+}
+
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Keep the walker and scheduler stack frames off the idle path.
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
     let exec = unsafe { &mut *exec };
+    if unsafe { exec.context.cast::<PollContext>().as_ref() }
+        .is_some_and(|c| c.handshake.is_some())
+    {
+        // Then service whatever else armed this poll.
+        unsafe { run_handshake(exec, fp, pc) };
+    }
     if exec.parallel {
         unsafe { team::leave_parallel_if_idle(exec) };
     }
@@ -941,7 +992,8 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 .or_else(|| context.helpers.as_deref().and_then(|a| a.lookup(pc)))
                 .or_else(|| context.live.as_ref().and_then(|l| l.lookup(pc)))
         };
-        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry, lookup, |_| {}) }?;
+        let homes =
+            unsafe { crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, |_| {}) }?;
         context.callers = homes.callers;
         if dispatch {
             let mut status = 0;
@@ -967,6 +1019,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     .handoff
                     .iter_mut()
                     .map(threads::Handoff::root)
+                    .chain(context.handshake.iter_mut())
                     .map(|v| *v),
             );
             let team_start = roots.len();
@@ -1014,9 +1067,18 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 context
                     .external
                     .copy_from_slice(&roots[slots.len()..handoff_start]);
-                if let Some(value) = context.handoff.as_mut().map(threads::Handoff::root) {
-                    *value = roots[handoff_start];
+                // In the order collected: the handoff, then the handshake.
+                let mut moved = roots[handoff_start..team_start].iter();
+                for value in context
+                    .handoff
+                    .as_mut()
+                    .map(threads::Handoff::root)
+                    .into_iter()
+                    .chain(context.handshake.as_mut())
+                {
+                    *value = *moved.next().unwrap();
                 }
+                assert!(moved.next().is_none());
                 if let Some(team) = team {
                     let mut updated = roots[team_start..literal_start].iter();
                     team.trace(|root| *root = *updated.next().unwrap());
@@ -2293,6 +2355,7 @@ impl Window {
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
             handoff: None,
+            handshake: None,
             live: worker.map(|worker| live::Live {
                 worker,
                 base: self.base,
@@ -2378,6 +2441,7 @@ impl Window {
             full_gc: false,
             parallel: false,
             local_objects: std::ptr::null_mut(),
+            boundary: std::ptr::null(),
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),
