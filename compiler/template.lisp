@@ -816,19 +816,29 @@
       (check +heap-tag+)
       (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
       (funcall branch #x85 miss)
-      (octets c #x48 #x83 #x78 (- 8 +heap-tag+) 30) ; tagged length 15
+      (octets c #x48 #x83 #x78 (- 8 +heap-tag+) 50) ; tagged length 25
       (funcall branch #x85 miss)
       (octets c #x49 #x89 #xc3)
       (funcall load-home 0 symbol)
       (octets c #x49 #x3b #x47 +exec-nil+)
       (funcall branch #x84 miss)
-      ;; Each miss skips MOV and JMP. Hits load the corresponding
-      ;; helper and skip the remaining 12-byte probes and miss JMP.
-      (dotimes (i 7)
+      ;; Match the first two keys directly. The last ordinary name
+      ;; was already checked above, so three rotating names stay fast.
+      ;; Each short jump skips the remaining 12-byte probes and the
+      ;; 29-byte indexed search (5+5+2+2+3+2+5+5).
+      (dotimes (i 2)
         (let ((offset (- (+ 16 (* i 8)) +heap-tag+)))
           (octets c #x49 #x3b #x43 offset #x75 6
-                    #x4d #x8b #x5b (+ offset 56) #xeb (+ 5 (* 12 (- 6 i))))))
+                    #x4d #x8b #x5b (+ offset 96) #xeb (+ 29 (* 12 (- 1 i))))))
+      ;; RCX is free after argument homing. No poll or call can
+      ;; intervene between the key check and the matching helper load.
+      (octets c #xb9 2 0 0 0                   ; mov ecx,2
+                #x49 #x3b #x44 #xcb (- 16 +heap-tag+) ; cmp rax,[r11+rcx*8+9]
+                #x74 12                       ; je hit
+                #xff #xc1 #x83 #xf9 12        ; inc ecx / cmp ecx,12
+                #x72 #xf2)                    ; jb compare
       (funcall branch nil miss)
+      (octets c #x4d #x8b #x5c #xcb (- 112 +heap-tag+))
       (octets c #x4d #x3b #x5f +exec-nil+)
       (funcall branch #x84 ordinary)
       (octets c #x4c #x89 #xd8)

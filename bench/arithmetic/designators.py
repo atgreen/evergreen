@@ -22,7 +22,7 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1, allow_
     params = " ".join(f"x{i}" for i in range(arguments))
     bodies = [f"(> x0 {i})" if arguments else "t" for i in range(width)]
     defs = [f"(defun check-{i} ({params}) {body})" for i, body in enumerate(bodies)]
-    actuals = " 7" * arguments
+    actuals = (" 7" if width <= 7 else " 17") * arguments
     names = [f"check-{i}" for i in range(width)]
     relay = mode in ("relay", "fixed")
     prefix = "#'" if relay or mode == "object" else "'"
@@ -128,7 +128,7 @@ def main():
     parser.add_argument("--iterations", type=int, default=10000)
     parser.add_argument("--sbcl-iterations", type=int, default=50000000)
     parser.add_argument("--pairs", type=int, default=1)
-    parser.add_argument("--widths", type=int, choices=range(1, 6), nargs="+", default=range(1, 6))
+    parser.add_argument("--widths", type=int, choices=range(1, 14), nargs="+", default=range(1, 6))
     parser.add_argument("--arguments", type=int, choices=(0, 1, 2, 8), default=1,
                         help="arguments per predicate (non-unary trials use function objects only)")
     relays = parser.add_mutually_exclusive_group()
@@ -154,6 +154,8 @@ def main():
         args.widths, modes = (1,), ("relay",)
     for width in args.widths:
         for mode in modes:
+            if mode == "builtin" and width > 5:
+                continue
             for pair in range(args.pairs):
                 for binary in args.binaries[::1 if pair % 2 == 0 else -1]:
                     n = args.sbcl_iterations if str(binary) == "sbcl" else args.iterations

@@ -3132,3 +3132,55 @@ Shifting both builds by 16 bytes and repeating just the object row
 with 28M trips and seven pairs measured 11.16 vs 11.38 ns, ratio
 1.022 [1.006, 1.037]. The default placement was neutral. The shared
 host and different code sizes limit attribution.
+
+### Indexed session lookup (eg2-smqo)
+
+On x86-64 Linux compare 0fdcb128f with the indexed probe, both built
+with `compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp`.
+Use Alexandria f283e25 and fresh processes with alternating build order.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" "$BASE" "$NEW" sbcl \
+  --widths 8 12 --iterations 1500000 --sbcl-iterations 7000000 --pairs 3
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" "$NEW" \
+  --counts --widths 8 12 13 --iterations 10000
+```
+
+Median process CPU ns per complete conjunction, after automatic T2
+promotion of both driver and closure. SBCL 2.6.10 used speed 3, safety 1,
+debug 0. The range shows the smallest and largest paired NEW/BASE ratio.
+Three pairs on a shared host give limited precision.
+
+| Inputs | BASE | NEW | SBCL | Ratio range |
+|---|---:|---:|---:|---:|
+| 8 symbols | 2041.94 | 122.44 | 51.77 | 0.059–0.060 |
+| 8 functions | 80.80 | 81.15 | 44.01 | 0.996–1.014 |
+| 12 symbols | 3253.28 | 203.25 | 77.04 | 0.062–0.063 |
+| 12 functions | 126.49 | 125.03 | 68.22 | 0.970–1.039 |
+
+With promotion disabled, %LOOKUP-DESIGNATOR entries fell from 80,000
+to 8 and 120,000 to 12. At 13 names the new cache still missed 130,000
+times. All function-object controls had zero lookups. For widths above
+seven the driver passes 17 so every predicate runs. The built-in set
+only has five distinct names and is skipped above that width.
+
+Jitdump shows six copies of the probe in CONJOIN/LOCAL-0. The T2 body
+shrank from 6880 to 6664 bytes and T1 from 7117 to 6901. The ticket
+costs ten more traced vector slots per session. Two direct comparisons
+and the recent ordinary name cover the common three-name case. The
+remaining comparisons use RCX as a bounded index after argument homing.
+The loop has no calls or safepoints and ordinary hits reload the binding.
+
+With `--widths 3 --iterations 5000000 --pairs 5` on CPU 3 and EGCL only,
+median times were 36.21 to 35.32 ns for user symbols, 39.07 to 37.88 for
+built-ins and 26.62 to 26.56 for objects. With `dispatch.py BASE NEW
+--funcall MODE --iterations 100000000 --pairs 7` on CPU 6, the symbol,
+two-symbols and function controls measured 10.19 to 10.20, 21.50 to
+20.75 and 6.00 to 6.01 ns. Treat small changes as inconclusive.
+
+Repeat with the Helper install offset in runtime/src/code/helpers.rs set
+to 16 in both builds. Jitdump confirmed both T2 entry offsets. Over
+three pairs of 1M trips on CPU 4 the eight-name median went from 1899.89
+to 125.20 ns, paired ratios 0.065–0.066. Eight function objects went
+from 82.96 to 81.26 ns. The three-object control on CPU 5 (five pairs,
+7M trips) measured 27.22 to 26.53 ns. Track larger rotations in eg2-9k7b.

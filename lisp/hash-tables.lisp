@@ -24,20 +24,20 @@
 (defun %lookup-designator (state fn ticket)
   (unless (symbolp fn) (return-from %lookup-designator fn))
   (unless ticket
-    (let ((entries (make-array 15 :initial-element nil)))
-      (setf (svref entries 14) 0
+    (let ((entries (make-array 25 :initial-element nil)))
+      (setf (svref entries 24) 0
             ticket (cons nil entries)
             (car state) ticket)))
   (let ((helper (%designator-helper (cdr state) fn)) (entries (cdr ticket)))
-    ;; Seven keys, seven helper overrides and a replacement cursor.
+    ;; Twelve keys, twelve helper overrides and a replacement cursor.
     ;; Ordinary functions always come from the current linkage cell.
     (when fn
       (unless helper (setf (car ticket) fn))
-      (let ((i (svref entries 14)))
+      (let ((i (svref entries 24)))
         (setf (svref entries i) nil
-              (svref entries (+ i 7)) helper
+              (svref entries (+ i 12)) helper
               (svref entries i) fn
-              (svref entries 14) (if (= i 6) 0 (1+ i)))))
+              (svref entries 24) (if (= i 11) 0 (1+ i)))))
     (or helper (%callable-binding fn) (error 'undefined-function :name fn))))
 
 (defun %designator-resolver (table)
@@ -49,9 +49,9 @@
         (or (and ticket fn
                  (or (and (eq fn (car ticket)) (%callable-binding fn))
                      (let ((entries (cdr ticket)))
-                       (loop for i below 7
+                       (loop for i below 12
                              when (eq fn (svref entries i))
-                               return (or (svref entries (+ i 7)) (%callable-binding fn))))))
+                               return (or (svref entries (+ i 12)) (%callable-binding fn))))))
             (%lookup-designator state fn ticket))))))
 
 (defun %retire-designators (table)
