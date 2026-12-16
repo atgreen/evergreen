@@ -2275,3 +2275,20 @@ error branches then reduced the frame from 352 to 80 bytes and the
 body to 755 bytes. Entry dropped from 21 SIMD clears to four. The
 packed version took 2.10 ns against 3.59 ns for the unpacked checks
 (0.5856 [0.5842, 0.5873]).
+
+### Sharing the tagged interval test with T1 (eg2-5k2r)
+
+Use the preceding declared vector protocol with 2bb85413c as the
+baseline. Run 60 million iterations with `--t1` and 160 million for
+the automatic T2 control. A shorter T2 pilot fell below the 200 ms
+sample minimum and was discarded. Both T1 runs checked both functions'
+tiers. The T1 callee shrank from 2009 to 1921 bytes. Each signed-byte
+assertion now uses a biased TEST, retaining the ordinary boolean result
+and error handling. This recovers only part of the T1 cost of checking
+the four assertions. The T2 callee remains 755 bytes.
+
+| Comparison | Baseline ns | Candidate ns | Paired CPU ratio and 95% interval |
+|---|---:|---:|---:|
+| Checked T1 | 6.56 | 6.35 | 0.9672 [0.9545, 0.9693] |
+| Checked T1 repeat | 6.57 | 6.36 | 0.9708 [0.9624, 0.9758] |
+| Automatic T2 | 2.11 | 2.10 | 1.0015 [0.9948, 1.2282] |

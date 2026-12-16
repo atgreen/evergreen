@@ -479,23 +479,13 @@
   (destructuring-bind (source low high) guard
     (let* ((full (and (= low -4611686018427387904) (= high 4611686018427387903)))
            (small (and (zerop low) (typep high '(unsigned-byte 30))))
-           ;; Bound both operands before subtracting. The bias and the
-           ;; sign-extended TEST immediate must both fit signed 32 bits.
-           (span (and (typep low '(signed-byte 30)) (typep high '(signed-byte 30))
-                      (- high low)))
-           (maskable (and span (<= 0 span) (zerop (logand span (1+ span)))))
+           (mask (egcl.abi::x64-interval-mask low high))
            ;; General intervals subtract LOW destructively in scratch RAX.
-           (reg (or (and (or full small maskable) (x64-assigned-register source)) 0)))
+           (reg (or (and (or full small mask) (x64-assigned-register source)) 0)))
       (encode-assigned-move c homes load store (list :reg reg) source)
-      (cond (maskable
-             ;; A 2^n-wide interval becomes 0..2^n-1 after biasing.
-             ;; Tagged values may then set only bits 1 through n.
-             ;; Test the complement, including the low tag bit.
+      (cond (mask
              (x64-biased-address c 0 reg (* -2 low))
-             (egcl.abi::octets c #x48 #xa9)
-             (egcl.abi::little c (- -1 (* 2 span)) 4)
-             (egcl.abi::octets c #x0f #x85)
-             (egcl.abi::reference c 0 miss))
+             (egcl.abi::emit-interval-mask c mask miss))
             ((or full small)
              (x64-test-fixnum c reg)
              (egcl.abi::octets c #x0f #x85)

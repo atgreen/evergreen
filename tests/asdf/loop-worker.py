@@ -326,6 +326,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    [baseline] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM", "T1")
+    assert sum("$0xfffffffffffffe01," in op for _, op in decode(baseline, work)) == 4
     [body] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM")
     instructions = [op for _, op in decode(body, work)]
     path = instructions[:instructions.index("ret")]
