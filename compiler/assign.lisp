@@ -423,6 +423,14 @@ lets the overflow edge invert an in-place operation modulo word size."
                                     (and reg (available reg pieces) reg))
                                   (choose pieces))))
                      (when loc (dolist (piece pieces) (place loc piece))))))))
+      ;; A fixed scratch may be overwritten before the last input is
+      ;; read. Reserve both input and execution positions. The output
+      ;; can use that register as soon as the operation finishes.
+      (dolist (reservation (live-plan-reservations live))
+        (let* ((start (car reservation))
+               (piece (make-fragment :start start :end (+ start 2))))
+          (dolist (r (cdr reservation))
+            (place (list :reg r) piece))))
       ;; Terminal returns can consume existing homes directly. Give
       ;; computed results spare registers only after ordinary uses have
       ;; been colored. Try secondary and tertiary ABI registers first,
@@ -750,6 +758,10 @@ lets the overflow edge invert an in-place operation modulo word size."
                    (at (gethash op (live-plan-positions live)))
                    (out (+ at 2)))
               (shuffle at)
+              ;; Invalidate early clobbers before verifying inputs. This
+              ;; also catches an unrelated live value left in a scratch.
+              (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
+                (remhash (list :reg r) state))
               (require-names (machine-op-inputs op) at)
               (check-frame (instruction-before inst) at)
               (verify-fixed-transfer (machine-function-target machine) inst state allocation at)

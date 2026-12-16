@@ -749,6 +749,11 @@
                (x64-vector-read c 0 (or index 11) r))
              (finish r)))
           (otherwise
+           (when (and (eq op :structure) (eq (car (second args)) :primary-line))
+             (assert (= 3 (length inputs)))
+             (egcl.abi::emit-primary-line c (lambda (reg index)
+                                              (input reg (nth index inputs))))
+             (return-from encode-x64-leaf (finish 0)))
            (when (and (eq op :structure) (eq (car (second args)) :class-or-nil))
              ;; Keep the receiver intact until the layout matches. An
              ;; unrelated structure can have a class in the same slot.

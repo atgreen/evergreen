@@ -10,7 +10,7 @@
 (defstruct live-segment block start end uses stay-home)
 (defstruct live-interval name segments)
 (defstruct live-block start exit segments barriers weight)
-(defstruct live-plan blocks intervals by-name positions)
+(defstruct live-plan blocks intervals by-name positions reservations)
 
 (defun machine-block-weights (machine)
   ;; Observed branch counts are relative costs, never reachability.
@@ -53,7 +53,7 @@
          (blocks (make-array (length weights)))
          (positions (make-hash-table))
          (by-name (make-hash-table))
-         (point 0) intervals)
+         (point 0) intervals reservations)
     (dolist (b (cfg-blocks (machine-function-cfg machine)))
       (let* ((index (bb-index b)) (weight (aref weights index))
              (current (make-hash-table))
@@ -82,6 +82,8 @@
           (dolist (op (aref (machine-function-blocks machine) index))
             (let ((inst (machine-op-source op)))
               (setf (gethash op positions) point)
+              (let ((fixed (member :fixed (machine-op-clobbers op))))
+                (when fixed (push (cons point (cdr fixed)) reservations)))
               (recover (instruction-before inst))
               (dolist (name (machine-op-inputs op)) (use name :input op weight))
               (incf point)
@@ -108,7 +110,7 @@
     (dolist (range intervals)
       (setf (live-interval-segments range) (nreverse (live-interval-segments range))))
     (make-live-plan :blocks blocks :intervals (nreverse intervals)
-                    :by-name by-name :positions positions)))
+                    :by-name by-name :positions positions :reservations reservations)))
 
 (defun verify-live-plan (machine plan)
   ;; Reverse replay from outgoing edge arguments. A last use fixes
