@@ -5,4 +5,8 @@ cleanup 1
 special (:INNER :OUTER)
 error :RESUMED
 handled-inside :RESUMED
-other-thread :REFUSED
+cross-thread (:INTERRUPTED :GLOBAL)
+in-order (0 1 2)
+parked (T (7 8 9))
+finished :REFUSED
+sleep (NIL :DONE)

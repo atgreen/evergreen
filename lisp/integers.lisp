@@ -233,10 +233,6 @@
 
 (defun %get-internal-run-time () (egcl-prim:clock 1))
 
-(defun %sleep (seconds)
-  (%require (and (or (%rationalp seconds) (floatp seconds)) (>= seconds 0)))
-  (egcl-prim:clock 3 (ceiling (* seconds 1000000)))
-  nil)
 
 ;;; A random state owns a copy of the generator's 56 words. NIL copies
 ;;; the current generator, T starts a fresh, reproducible sequence.

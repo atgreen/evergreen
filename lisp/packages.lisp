@@ -44,15 +44,26 @@
 (defun %thread-alive-p (thread) (eq (%thread-op 2 (%registered-key thread)) 0))
 (defun %thread-yield () (%thread-op 6))
 
+(defun %sleep (seconds)
+  (%require (and (realp seconds) (>= seconds 0)))
+  ;; Park in the runtime, not in a helper that holds the heap lock, so
+  ;; other threads run and collect meanwhile. Waking early, for an
+  ;; interrupt, resumes the wait.
+  (let ((total (ceiling (* seconds 1000000))) (start (%thread-op 7)))
+    (loop
+      (let ((left (- total (- (%thread-op 7) start))))
+        (when (<= left 0) (return))
+        (%thread-op 17 (min left 60000000)))))
+  nil)
+
 ;;; Run FUNCTION in THREAD at its next safepoint, nested below whatever it
-;;; was doing, which then resumes. A THROW or RETURN-FROM cannot leave the
-;;; interrupt: it stops at the interrupted code. For now only the current
-;;; thread, while no other thread runs (eg2-ynwn.19).
+;;; was doing, which then resumes, as SBCL's INTERRUPT-THREAD does. A
+;;; parked thread wakes to run it. Interrupts run one at a time, in the
+;;; order queued. A THROW or RETURN-FROM cannot leave the interrupt: it
+;;; stops at the interrupted code (eg2-ynwn.19).
 (defun %interrupt-thread (thread function)
-  (unless (eq thread (%current-thread))
-    (error "INTERRUPT-THREAD of another thread is not supported yet"))
-  (loop until (null (%thread-op 30 (lambda () (funcall function))))
-        do (%thread-yield))
+  (when (eql (%thread-op 32 (%registered-key thread) (lambda () (funcall function))) 0)
+    (error "Thread ~A has finished" (%thread-name thread)))
   thread)
 ;;; Read the team's event count before testing a wait condition, then
 ;;; park only if no release, notification or exit happened since.

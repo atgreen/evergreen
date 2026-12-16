@@ -292,6 +292,9 @@ struct Execution {
     // Lisp segments suspended below nested entries on this stack, innermost
     // first. Null unless a poll has re-entered Lisp.
     boundary: *const crate::walk::Boundary,
+    // Another thread queued an interrupt for this one. Set by that thread
+    // with the poll armed; cleared here before the queue is drained.
+    interrupted: bool,
 }
 
 type EnvironmentGuard = dyn Fn() -> bool + Send + Sync;
@@ -880,10 +883,7 @@ struct PollContext<'a> {
 /// boundary record; transfers cannot select its dynamic records. Nested
 /// polls may collect: the suspended frames' homes are updated in place.
 #[inline(never)]
-unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize) {
-    let Some(callable) = (unsafe { &mut *exec.context.cast::<PollContext>() }).handshake.take() else {
-        unreachable!()
-    };
+unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: usize) {
     let boundary = crate::walk::Boundary {
         prev: exec.boundary,
         fp,
@@ -920,12 +920,21 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
     let exec = unsafe { &mut *exec };
-    if unsafe { exec.context.cast::<PollContext>().as_ref() }
-        .is_some_and(|c| c.handshake.is_some())
-    {
-        // Then service whatever else armed this poll.
-        unsafe { run_handshake(exec, fp, pc) };
+    if exec.boundary.is_null() {
+        if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
+            .and_then(|c| c.handshake.take())
+        {
+            unsafe { run_handshake(exec, fp, pc, callable) };
+        }
+        // Interrupts from other threads, one at a time, oldest first.
+        if unsafe { std::ptr::read_volatile(&raw const exec.interrupted) } {
+            exec.interrupted = false;
+            while let Some(callable) = team::next_interrupt(exec) {
+                unsafe { run_handshake(exec, fp, pc, callable) };
+            }
+        }
     }
+    // Then service whatever else armed this poll.
     if exec.parallel {
         unsafe { team::leave_parallel_if_idle(exec) };
     }
@@ -2450,6 +2459,7 @@ impl Window {
             parallel: false,
             local_objects: std::ptr::null_mut(),
             boundary: std::ptr::null(),
+            interrupted: false,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),
