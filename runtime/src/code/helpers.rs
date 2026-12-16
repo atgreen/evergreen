@@ -970,6 +970,33 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     #[test]
+    fn helper_rejects_late_results_after_returning_to_t1() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = object(1, 0);
+        arena.link(&bytes, None).unwrap();
+        let first = window.begin_helper(1).unwrap();
+        let late = window.begin_helper(1).unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let candidate = arena
+            .link_body(crate::object::verify(&bytes).unwrap(), None, Some(0))
+            .unwrap();
+        arena.code.promote(first, candidate).unwrap();
+        let during = arena.code.body_ticket(0).unwrap();
+        arena.code.demote(candidate).unwrap();
+
+        // Even though the entry address is back to T1, neither job
+        // observed the current generation. A fresh job can still win.
+        for job in [late, during] {
+            assert_eq!(arena.code.promote(job, candidate), Err(LoadError::Stale));
+        }
+        let fresh = arena.code.body_ticket(0).unwrap();
+        arena.code.promote(fresh, candidate).unwrap();
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
     fn helper_resume_requires_matching_baseline_frame() {
         let mut window = Window::reserve(1).unwrap();
         window.enable_compiler().unwrap();

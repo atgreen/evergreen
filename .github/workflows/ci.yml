@@ -66,3 +66,4 @@ jobs:
           compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
           python3 tests/asdf/live-entry.py
           python3 tests/asdf/live-osr.py
+          python3 tests/asdf/loop-worker.py
