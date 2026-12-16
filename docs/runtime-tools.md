@@ -170,6 +170,28 @@ counts. T1 counters saturate at 2^32−1 and measure heat since the last
 drain. T2 calls do not increase T1 heat. A saved function object retains
 its own counter after a redefinition.
 
+Closures created by the same nested lambda share its code, T1 entry
+count and tier. The captured variables remain private to each instance.
+For example, after evaluating these forms in a fresh REPL, both queries
+refer to the same two T1 calls.
+
+```lisp
+(defun make-adder (n) (lambda (x) (+ x n)))
+(defparameter *a* (make-adder 10))
+(defparameter *b* (make-adder 20))
+(list (funcall *a* 1) (funcall *b* 1))       ; (11 21)
+(egcl-ext:function-invoke-count *a*)          ; 2
+(egcl-ext:explain-optimization *b*)
+```
+
+REPL and FASL DEFUN bodies give each lifted function a zero-based
+ordinal in installation order. Look for labels such as
+`T2:COMMON-LISP-USER::MAKE-ADDER/LOCAL-0` in perf maps and jitdump.
+A new definition may reuse the label. Existing closures keep their
+old code identity, counters and relocation pools. Temporary evaluation
+forms outside named definitions do not gain retained Core or worker
+eligibility through this mechanism.
+
 For a generic function G, use these calls to inspect first-argument
 dispatches and the first four receiver classes observed.
 

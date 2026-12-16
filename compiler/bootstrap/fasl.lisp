@@ -53,6 +53,17 @@
   (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
   (setf (gethash fn *loaded-core*) (cons name body)))
 
+#+egcl
+(defun retain-local-core (fn owner index body)
+  ;; The label is for humans. The pinned callable, never a printed
+  ;; name or a particular environment, identifies this compilation.
+  (let* ((base (if (consp owner) (second owner) owner))
+         (package (symbol-package base))
+         (label (format nil "~A~A::~A/LOCAL-~D" (if (consp owner) "SETF-" "")
+                        (if package (package-name package) "#") (symbol-name base) index)))
+    (egcl-prim::library-helper "%NATIVE-BODY" fn label)
+    (retain-loaded-core fn (cons :local label) body)))
+
 (defun loaded-core (fn)
   ;; A redefinition can leave older callers holding the previous function.
   ;; Each optimizer gets private operation lists for that exact callable.
@@ -66,8 +77,13 @@
   ;; actual relocation pools on the owner through the final check.
   (let* ((record (and *loaded-core* (gethash fn *loaded-core*)))
          (name (car record)) (writer (consp name)))
-    (when (and record (eq fn (egcl-prim::library-helper "%READ-FUNCTION"
-                                                        (if writer (second name) name) writer)))
+    ;; Lifted bodies have no global binding to re-read. Redefining the
+    ;; enclosing DEFUN installs new descriptors. Old closures retain
+    ;; their own code and pools, still checked by the worker ticket.
+    (when (and record
+               (or (and writer (eq (car name) :local))
+                   (eq fn (egcl-prim::library-helper "%READ-FUNCTION"
+                                                     (if writer (second name) name) writer))))
       (if exportp
           (handler-case
               (coerce (encode-metadata (session-world (resident-session))
@@ -511,7 +527,7 @@
         (prog1 (emit-core-t1 core 1 1)
           (setf (aref pools 0) (coerce links 'simple-vector)))))))
 
-(defun fop-load-code (s name body span data installed i)
+(defun fop-load-code (s name body span data installed i localp)
   (let* ((pools (aref body 0)) (links (aref pools 0)))
     (let ((symbols (aref pools 1)))
       (dotimes (j (length symbols))
@@ -529,7 +545,8 @@
            (fn (if bytes (egcl-prim:install-code bytes pools 0 (length bytes))
                    (egcl-prim:install-code data pools (car span) (cdr span)))))
       (setf (aref installed i) fn)
-      (retain-loaded-core fn name body))))
+      (if localp (retain-local-core fn name i body)
+          (retain-loaded-core fn name body)))))
 
 (defun apply-fasl-action (s root objects data)
   ;; Preflight bounds the stack to six literal operands. LOAD-CODE
@@ -542,7 +559,11 @@
         (cond ((< op 16) (push (aref root (+ 3 op)) stack))
               ((< op 32) (setf stack (list (nreverse stack))))
               ((= op 32)
-               (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i)
+               ;; Nested bodies are emitted before the defining function.
+               (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i
+                              (and (< (1+ i) (length bodies))
+                                   (= (aref code (1- (length code)))
+                                      (+ 64 (position :function (fasl-effects))))))
                (incf i))
               (t (return-from apply-fasl-action
                    (apply-fasl-effect s (aref (fasl-effects) (- op 64))

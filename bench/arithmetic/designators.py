@@ -16,7 +16,7 @@ import time
 from local import process_clock
 
 
-def trial(binary, registry, mode, width, iterations, counts, arguments=1):
+def trial(binary, registry, mode, width, iterations, counts, arguments=1, allow_untracked=False):
     sbcl = str(binary) == "sbcl"
     predicates = ["integerp", "plusp", "oddp", "realp", "numberp"][:width]
     params = " ".join(f"x{i}" for i in range(arguments))
@@ -70,10 +70,20 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1):
         query = "(egcl-ext:function-tier 'exercise)"
         if mode == "relay":
             query = f"(min {query} (egcl-ext:function-tier 'relay))"
+        # A width-one CONJOIN returns the designator itself. With
+        # several predicates the timed function is a lifted closure.
+        closure = ""
+        if not sbcl and width > 1:
+            closure = call("(egcl-ext:function-tier *test*)")
+            if closure == "NIL":
+                if not allow_untracked:
+                    raise RuntimeError("untracked CONJOIN closure")
+            else:
+                query = f"(min {query} (egcl-ext:function-tier *test*))"
         clock = process_clock(p.pid)
         start = time.clock_gettime_ns(clock)
         if not counts:
-            for _ in range(50):
+            for _ in range(100):
                 check("(exercise *test* 20000)", "20000")
                 if sbcl or call(query) == "2":
                     break
@@ -89,11 +99,13 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1):
             raise RuntimeError((result, iterations))
         if not sbcl:
             check(query, "1" if counts else "2")
+            if closure:
+                closure = call("(egcl-ext:function-tier *test*)")
         p.communicate("" if sbcl else ":quit\n", timeout=30)
         if p.returncode:
             raise RuntimeError(p.returncode)
         if not counts:
-            return warm, elapsed, ""
+            return warm, elapsed, "", closure
         log.seek(0)
         entries = {}
         for line in log:
@@ -102,7 +114,7 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1):
                 entries[fields[6]] = int(fields[5])
         if b'"EGCL-HASH::%DESIGNATOR-RESOLVER"' not in entries:
             raise RuntimeError("missing entry counters, use a --profile bundle")
-        return warm, elapsed, entries.get(b'"EGCL-HASH::%LOOKUP-DESIGNATOR"', 0)
+        return warm, elapsed, entries.get(b'"EGCL-HASH::%LOOKUP-DESIGNATOR"', 0), closure
 
 
 def main():
@@ -118,13 +130,15 @@ def main():
                         help="arguments per predicate (non-unary trials use function objects only)")
     parser.add_argument("--relay", action="store_true",
                         help="pass one function object through a named &rest/APPLY relay")
+    parser.add_argument("--allow-untracked", action="store_true",
+                        help="allow older baselines that cannot identify the closure tier")
     args = parser.parse_args()
     if args.counts and Path("sbcl") in args.binaries:
         parser.error("--counts requires profiled EGCL")
     registry = args.registry.resolve(strict=True)
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["pair", "binary", "mode", "predicates", "iterations",
-                  "warm_cpu_ns", "cpu_ns", "lookups"])
+                  "warm_cpu_ns", "cpu_ns", "lookups", "closure_tier"])
     modes = ("symbol", "object", "builtin") if args.arguments == 1 else ("object",)
     if args.relay:
         args.widths, modes = (1,), ("relay",)
@@ -133,7 +147,8 @@ def main():
             for pair in range(args.pairs):
                 for binary in args.binaries[::1 if pair % 2 == 0 else -1]:
                     n = args.sbcl_iterations if str(binary) == "sbcl" else args.iterations
-                    row = trial(binary, registry, mode, width, n, args.counts, args.arguments)
+                    row = trial(binary, registry, mode, width, n, args.counts, args.arguments,
+                                args.allow_untracked)
                     out.writerow([pair, binary, mode, width, n, *row])
                     sys.stdout.flush()
 

@@ -919,6 +919,17 @@ impl Objects {
         Some(self.get(value)?.header()? as u32)
     }
 
+    /// Closure instances move, but share a pinned code descriptor.
+    pub(crate) fn closure_body(&self, value: usize) -> Option<usize> {
+        if value & TAG_MASK as usize != CALLABLE_TAG as usize {
+            return None;
+        }
+        let View::Slots(words) = self.view(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == CALLABLE_LAYOUT).then_some(words.get(2)?.0[0])
+    }
+
     pub(crate) fn symbol_fields(&self, value: usize) -> Option<[usize; 2]> {
         let Object::Slots(words) = self.get(value)? else {
             return None;
@@ -1758,12 +1769,14 @@ mod tests {
         let env = heap.cons(6, 8).unwrap();
         // Make every opaque field look exactly like a live nursery pointer.
         let mut roots = [heap.objects.closure(raw, env, raw, raw).unwrap()];
+        assert_eq!(heap.objects.closure_body(roots[0]), Some(raw));
         for pass in 0..3 {
             let report = heap.collect(&mut roots, pass == 2).unwrap();
             assert_eq!(report.copied + report.promoted, usize::from(pass < 2));
             let Object::Slots(words) = heap.objects.get(roots[0]).unwrap() else {
                 panic!()
             };
+            assert_eq!(heap.objects.closure_body(roots[0]), Some(raw));
             assert_eq!([words[0].0[1], words[1].0[1], words[2].0[0]], [raw; 3]);
             assert_eq!(heap.fields(words[1].0[0]), Some((6, 8)));
         }

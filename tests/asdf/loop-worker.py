@@ -321,6 +321,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_structure_read(call)
             check_designators(call)
             check_order(call)
+            check_closure_code(call, work)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -329,6 +330,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    # Redefining the parent creates another T1 body with the same
+    # printable name. Only the original code reached T2.
+    for source in ("REPL", "FILE"):
+        local = "COMMON-LISP-USER::" + source + "-FACTORY/LOCAL-0"
+        assert len(list(installed(dump, local, "T1"))) == 2
+        assert len(list(installed(dump, local))) == 1
     [greater] = installed(dump, "COMMON-LISP-USER::ORDER-GREATER")
     # The tag match must jump directly to a signed comparison, bypassing
     # the arithmetic helper. No ordinary call to the variadic > remains.
@@ -680,6 +687,34 @@ def check_repeated_reads(call):
                         ("(read-join :wrong nil)", ":WRONG"), ("(read-join #(1) nil)", "1"),
                         ("(read-new #(1 2 3) :other)", ":OTHER"), ("(read-new #(1 2 3) #())", "1")):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == datum, form
+
+
+def check_closure_code(call, work):
+    for source in ("repl", "file"):
+        factory = source + "-factory"
+        form = f"(defun {factory} (a) (lambda (b) (+ a b)))"
+        if source == "file":
+            (work / "nested.lisp").write_text(form)
+            assert call('(load (compile-file "nested.lisp"))') == "T"
+        else:
+            call(form)
+        call(f"(defparameter *left* ({factory} 10))")
+        call(f"(defparameter *right* ({factory} 20))")
+        values = "(list (funcall *left* 2) (funcall *right* 3))"
+        assert call(values) == "(12 23)"
+        assert call("(egcl-ext:function-invoke-count *left*)") == "2"
+        call(f"(defun {factory} (a) (lambda (b) (- a b)))")
+        call(f"(defparameter *replacement* ({factory} 30))")
+        assert call("(egcl-ext:function-invoke-count *replacement*)") == "0"
+        deadline = time.monotonic() + 20
+        while call("(egcl-ext:function-tier *left*)") != "2":
+            assert time.monotonic() < deadline, factory
+            assert call("(dotimes (i 10000) (funcall *left* i))") == "NIL"
+            time.sleep(.02)
+        assert call("(egcl-ext:function-tier *right*)") == "2"
+        assert call("(egcl-ext:function-tier *replacement*)") == "1"
+        assert call(values) == "(12 23)"
+        assert call("(funcall *replacement* 4)") == "26"
 
 
 def check_rest_forwarding(call):
