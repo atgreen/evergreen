@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (work / "package-literal.lisp").write_text("""
 (defpackage :egcl-literal-probe (:use :cl))
 (in-package :egcl-literal-probe)
-(defun current-package-literal () '#.*package*)
+(defun current-package-literal () (and (eq #.*package* '#.*package*) #.*package*))
 """)
     run('(compile-file "package-literal.lisp")\n', work)
     assert run("""(load "package-literal.fasl")
@@ -112,3 +112,21 @@ with tempfile.TemporaryDirectory() as tmp:
 (let ((spec (list 'simple-array 'fixnum (list '*))))
   (typep (coerce '(1 2) spec) spec))
 """, work) == ["T", "NIL", "*OFFSET*", "(4 #(31 28) #(31 28))", "T"]
+    assert run("""(coerce #(1000000000 1) '(simple-array (integer 0 1000000000) (2)))
+""", work) == ["#(1000000000 1)"]
+    bad = subprocess.run([egcl, "--no-init", "--eval",
+                          "(coerce '(1 2) '(simple-array (integer 0 1000000000) (3)))"],
+                         cwd=work, capture_output=True, text=True, timeout=30)
+    assert bad.returncode and "type error" in bad.stderr.lower(), bad
+
+    # UIOP creates packages through already-compiled library code.
+    (work / "uiop-package.lisp").write_text("""
+(uiop:define-package #:egcl-api-test (:use #:cl) (:nicknames #:egcl-api) (:export #:answer))
+(in-package #:egcl-api-test)
+(defun answer () 42)
+""")
+    run('(compile-file "uiop-package.lisp")\n', work)
+    assert run("""(load "uiop-package.fasl")
+(egcl-api:answer)
+(eq (find-package :egcl-api-test) (find-package :egcl-api))
+""", work) == ["T", "42", "T"]

@@ -49,8 +49,22 @@
   (let ((lookup (world-terminator-lookup world)))
     (and lookup (funcall lookup char))))
 
-(defun lookup-package (world name)
+(defun registered-package (world name)
   (or (gethash name (world-packages world))
+      ;; Compiled libraries such as UIOP can create packages directly
+      ;; in the running image, outside the compiler's package helpers.
+      #+egcl
+      (when (world-resident world)
+        (let ((pkg (find-package name)))
+          (when pkg
+            (let ((canonical (package-name pkg)))
+              (setf (gethash pkg (world-names world)) canonical)
+              (dolist (alias (cons canonical (package-nicknames pkg)))
+                (setf (gethash alias (world-packages world)) pkg)))
+            pkg)))))
+
+(defun lookup-package (world name)
+  (or (registered-package world name)
       (error "No target package ~S" name)))
 
 (defun select-package (world name)

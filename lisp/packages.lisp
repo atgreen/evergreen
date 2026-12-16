@@ -208,7 +208,7 @@
   canonical aliases uses index shadows users)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
-  names home-index packages docs pending macro-query)
+  names home-index packages docs pending macro-query standard-macros)
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -1112,11 +1112,20 @@
       (setf (%readtable-bypass table) nil)
       t)))
 
-(defun %standard-macro-function (char)
+(defun %make-standard-macro-function (char)
   (if (eq char #\;)
       (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values))
       ;; CHAR, not C, names the syntax when another character copies it.
       (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char))))
+
+(defun %standard-macro-function (char)
+  ;; A readtable merge can copy a standard handler back onto its own
+  ;; character. Keep its identity so that READ stays in the current
+  ;; parser, including the enclosing backquote and label scope.
+  (unless (%registry-standard-macros *registry*)
+    (setf (%registry-standard-macros *registry*)
+          (loop for c across "()'\";`,#" collect (cons c (%make-standard-macro-function c)))))
+  (cdr (%alist-cell char (%registry-standard-macros *registry*))))
 
 (defun %standard-dispatch-function ()
   (lambda (stream sub arg)
@@ -1129,8 +1138,14 @@
 (defun %set-macro-character (char function &optional non-terminating (table *readtable*))
   (%check-character char)
   ;; A NIL function leaves CHAR a constituent.
-  (%set-macro-entry char (and function (%macro-entry function non-terminating nil nil))
-                    (%designated-readtable table))
+  (%set-macro-entry
+   char
+   (cond ((and (not non-terminating) (not (eq char #\#))
+               (%standard-macro-character-p char)
+               (eq function (%standard-macro-function char))) nil)
+         (function (%macro-entry function non-terminating nil nil))
+         ((%standard-macro-character-p char) (%macro-entry nil nil nil nil)))
+   (%designated-readtable table))
   t)
 
 (defun %get-macro-character (char &optional (table *readtable*))
@@ -1239,7 +1254,12 @@
                (%dispatch-function char sub table))
           (and (%readtable-macros table)
                (let ((entry (%macro-entry-of char table)))
-                 (and entry (%macro-entry-function entry))))))))
+                 (and entry
+                      ;; The shared reader dispatches sharp subcharacters itself.
+                      ;; Calling %READ-DISPATCH here would re-enter a copied
+                      ;; standard handler before its subcharacter bypass.
+                      (not (and (eq char #\#) (%macro-entry-dispatching entry)))
+                      (%macro-entry-function entry))))))))
 
 (defun %user-terminator-p (char)
   (let ((table *readtable*))
