@@ -192,13 +192,13 @@
   ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
     :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init
-    :reader-method))
+    :reader-method :short-defsetf))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
   ;; circular or shared with a pool, stay in the literal table.
   (case kind
-    ((:constant :modify) 2)
+    ((:constant :modify :short-defsetf) 2)
     (:generic 3)
     (:method 4)
     (:reader-method 5)
@@ -246,6 +246,8 @@
                      (emit-body :function name
                                 (list* 'lambda (third form)
                                        (named-function-body name (cdddr form) 'block))))
+                    ((and (eq op (standard-name s "DEFSETF")) (symbolp (third form)) (third form))
+                     (list :short-defsetf (list name (third form)) nil))
                     ((eq op 'define-modify-macro)
                      (emit-body :modify (list name (fourth form))
                                 (modify-binder-lambda s (cddr form))))
@@ -368,7 +370,8 @@
            (index (and (plusp end) (- (aref code end) 64)))
            (effects (fasl-effects)))
       (unless (and index (<= 0 index) (< index (length effects))
-                   (eq (or (< index 5) (eq (aref effects index) :layout))
+                   (eq (or (< index 5) (eq (aref effects index) :layout)
+                           (eq (aref effects index) :short-defsetf))
                        (zerop count)))
         (error "Invalid FASL effect or body count"))
       (let* ((kind (aref effects index)) (fields (fop-fields kind))
@@ -627,6 +630,9 @@
       (:function (publish-loaded-function s name fn))
       (:modify (setf (gethash (first name) (session-macros s))
                      (wrap-modify-expander s (second name) fn)))
+      (:short-defsetf
+       (setf (gethash (first name) (session-place-expanders s))
+             (make-defsetf-expander s (list (second name)))))
       (:place (setf (gethash name (session-place-expanders s)) fn))
       (:macro (setf (gethash name (session-macros s)) fn))
       (:compiler-macro (setf (gethash name (session-compiler-macros s)) fn))

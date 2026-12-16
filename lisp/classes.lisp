@@ -41,6 +41,7 @@
                  (double-float built-in-class float)
                  (package built-in-class t)
                  (hash-table built-in-class t)
+                 (readtable built-in-class t)
                  (pathname built-in-class t)
                  (stream built-in-class t)
                  (function built-in-class t))))

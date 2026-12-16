@@ -45,3 +45,54 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run("""(progn (load "forms.fasl") :loaded)
 (list (cf-test::thing-1) (cf-test::early-value) (cf-test::operation-tag (asdf:make-operation 'asdf:compile-op)))
 """, work) == [":LOADED", "(:ALPHA 7 :COMPILE)"]
+
+    # Chunga stores both directions of a header-name dictionary as constants.
+    (work / "headers.lisp").write_text("""
+(defconstant +headers+
+  (let ((h (make-hash-table :test 'equal)))
+    (setf (gethash "zulu" h) :zulu (gethash "alpha" h) :alpha)
+    h))
+(defconstant +names+
+  (let ((h (make-hash-table :test 'eq)))
+    (setf (gethash :zulu h) "zulu" (gethash :alpha h) "alpha")
+    h))
+(defun header-roundtrip (s) (gethash (gethash s +headers+) +names+))
+""")
+    run('(compile-file "headers.lisp")\n', work)
+    (work / "headers.lisp").unlink()
+    assert run("""(load "headers.fasl")
+(list (header-roundtrip "alpha") (header-roundtrip "zulu") (header-roundtrip "missing"))
+""", work) == ["T", '("alpha" "zulu" NIL)']
+
+    # MGL-PAX registers a named update function with short DEFSETF.
+    (work / "setter.lisp").write_text("""
+(defun first-item (x) (car x))
+(defun put-first-item (x value) (setf (car x) value))
+(defsetf first-item put-first-item "Update the first item.")
+""")
+    run('(compile-file "setter.lisp")\n', work)
+    (work / "setter.lisp").unlink()
+    assert run("""(load "setter.fasl")
+(let ((cell (list 1))) (list (setf (first-item cell) 2) (first-item cell)))
+""", work) == ["T", "(2 2)"]
+
+    (work / "readtables.lisp").write_text("""
+(defgeneric classify-table (x))
+(defmethod classify-table (x) :other)
+(defmethod classify-table ((x readtable)) :reader)
+""")
+    run('(compile-file "readtables.lisp")\n', work)
+    assert run("""(load "readtables.fasl")
+(list (eq (class-of *readtable*) (find-class 'readtable))
+      (classify-table (copy-readtable nil)) (classify-table nil))
+""", work) == ["T", "(T :READER :OTHER)"]
+
+    (work / "package-literal.lisp").write_text("""
+(defpackage :egcl-literal-probe (:use :cl))
+(in-package :egcl-literal-probe)
+(defun current-package-literal () '#.*package*)
+""")
+    run('(compile-file "package-literal.lisp")\n', work)
+    assert run("""(load "package-literal.fasl")
+(eq (egcl-literal-probe::current-package-literal) (find-package :egcl-literal-probe))
+""", work) == ["T", "T"]

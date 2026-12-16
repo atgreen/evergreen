@@ -376,6 +376,7 @@
             ((simple-vector-p object) '(simple-vector vector array sequence))
             (t '(vector array sequence)))))
   (when (streamp object) (return-from %classes '(stream)))
+  (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
   (if (%condition-p object) (%condition-classes object)
