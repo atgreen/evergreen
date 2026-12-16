@@ -66,6 +66,20 @@ fn loader_error() -> String {
     }
 }
 
+/// Make the C math library global once, as SBCL's runtime does, so a
+/// library that uses it without linking it still loads. Where libm is
+/// part of libc the call simply fails.
+fn preload_libm() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for name in [c"libm.so.6", c"libm.so"] {
+            if !unsafe { dlopen(name.as_ptr(), RTLD_NOW | RTLD_GLOBAL) }.is_null() {
+                break;
+            }
+        }
+    });
+}
+
 /// The low 64 bits of a Lisp integer, as C sees a value of any width.
 fn word(v: usize) -> Option<u64> {
     let n = unsafe { crate::data::integer(v) }?;
@@ -244,6 +258,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 let path = text(exec, path).ok_or("library path must be a string")?;
                 let path = CString::new(path).map_err(|_| "NUL in library path")?;
                 super::embedded::STARTED.store(true, std::sync::atomic::Ordering::Release);
+                preload_libm();
                 let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW | RTLD_GLOBAL) } as usize;
                 if handle == 0 {
                     return Err(loader_error());

@@ -17,6 +17,7 @@ C call.
 | `WITH-POINTER-TO-VECTOR-DATA` | The body works on a foreign copy that is written back on every exit. Pinned storage is eg2-6i0.3. |
 | `FOREIGN-CALL-BUFFERED`, aggregates | Done on all four targets. Lisp computes each descriptor's size, alignment and scalar leaves, as Evergreen does. The runtime reads each argument from its buffer and applies the target's rules: System V eightbyte classes; AAPCS64 HFAs, small aggregates in GPRs, larger ones by reference and the X8 result; ELFv2 homogeneous float aggregates and doubleword images; and s390x 1-, 2-, 4- and 8-byte aggregates in registers, others by reference and every aggregate result in memory. The call returns the result buffer, or NIL for void. |
 | Callbacks | Signals `FFI-ERROR` (eg2-6i0.4). |
+| CFFI | The pinned fork, `cffi-grovel` and `cffi-tests` load and build their C libraries. `uiop:define-package` still needs `ensure-package` recompiled at the REPL (eg2-e9ac), and loading `cffi-tests` needs callbacks or a stand-in. The suite has not yet run to completion (eg2-1wa). |
 
 A foreign call runs on the calling thread inside a runtime helper, like a
 blocking read. Run `make test-ffi` for the C fixtures. Set `EGCL`, `CC`

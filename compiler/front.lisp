@@ -1739,6 +1739,13 @@ slots. Assign each ID before following any edge, including backedges."
                     (destructuring-bind (object name) (cdr place)
                       (return-from expanded-expr
                         (named-call (list (mop-symbol s "%WRITE-SLOT") object name rhs) vars nil))))
+                  (when (and (consp place) (eq (car place) (standard-name s "FIND-CLASS"))
+                             (world-mop-package (session-world s)))
+                    ;; The optional ERRORP and ENVIRONMENT are ignored.
+                    (destructuring-bind (name &optional errorp environment) (cdr place)
+                      (declare (ignore errorp environment))
+                      (return-from expanded-expr
+                        (named-call (list (mop-symbol s "%SET-FIND-CLASS") name rhs) vars nil))))
                   (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
                     (destructuring-bind (key table &optional default) (cdr place)
                       (return-from expanded-expr

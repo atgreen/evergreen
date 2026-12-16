@@ -264,6 +264,30 @@
   (dolist (op '("PUSH" "PUSHNEW" "POP"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (expand-stack-place s form env))))
+  ;; REMF splices the indicator's pair out of the plist, storing the
+  ;; place only when the first pair goes. True when a pair was removed.
+  (setf (gethash (standard-name s "REMF") (session-macros s))
+        (lambda (form env)
+          (destructuring-bind (op place indicator) form
+            (declare (ignore op))
+            (multiple-value-bind (vars inits stores writer reader) (target-place s place env)
+              (let ((key (gensym "KEY")) (previous (gensym "PREVIOUS")) (tail (gensym "TAIL"))
+                    (top (gensym "TOP")) (done (gensym "REMF"))
+                    (n (lambda (name) (standard-name s name))))
+                `(let* (,@(mapcar #'list vars inits) (,key ,indicator))
+                   (,(funcall n "BLOCK") ,done
+                    (let ((,previous nil) (,tail ,reader))
+                      (,(funcall n "TAGBODY")
+                       ,top
+                       (if (not ,tail) (,(funcall n "RETURN-FROM") ,done nil))
+                       (if (eq (car ,tail) ,key)
+                           (,(funcall n "PROGN")
+                            (if ,previous
+                                (,(funcall n "RPLACD") (cdr ,previous) (cdr (cdr ,tail)))
+                                (let ((,(first stores) (cdr (cdr ,tail)))) ,writer))
+                            (,(funcall n "RETURN-FROM") ,done t)))
+                       (,(funcall n "SETF") ,previous ,tail ,tail (cdr (cdr ,tail)))
+                       (,(funcall n "GO") ,top))))))))))
   (dolist (name '("INCF" "DECF"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env)

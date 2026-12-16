@@ -130,6 +130,15 @@
   (%require (and (symbolp name) (null environment)))
   (%lookup-class (%classes-table) name errorp))
 
+;;; (SETF FIND-CLASS). The class keeps its own name; NIL removes the entry.
+(defun %set-find-class (name class)
+  (%require (symbolp name))
+  (if class
+      (progn (%require (%meta-p class))
+             (setf (gethash name (%classes-table)) class))
+      (remhash name (%classes-table)))
+  class)
+
 (defun %define-class (name bases order slots &optional defaults)
   (%install-class (%classes-table) 'standard-class name bases order slots defaults))
 

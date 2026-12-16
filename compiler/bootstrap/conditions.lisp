@@ -137,7 +137,9 @@
   ;; free of restart allocation and argument evaluation.
   (destructuring-bind (op test &optional places &rest arguments) form
     (declare (ignore op))
-    (when places (error "Interactive ASSERT places require the debugger"))
+    ;; PLACES name values a debugger would let the user store before
+    ;; retrying. Without one, CONTINUE simply retries the test.
+    (unless (listp places) (error "Invalid ASSERT places ~S" places))
     (let ((retry (gensym "RETRY")))
       `(,(standard-name s "TAGBODY") ,retry
         (if ,test nil
