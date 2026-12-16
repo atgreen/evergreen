@@ -192,7 +192,7 @@
   ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
     :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init
-    :reader-method :short-defsetf))
+    :reader-method :short-defsetf :declaration))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
@@ -248,6 +248,8 @@
                                        (named-function-body name (cdddr form) 'block))))
                     ((and (eq op (standard-name s "DEFSETF")) (symbolp (third form)) (third form))
                      (list :short-defsetf (list name (third form)) nil))
+                    ((eq op (cltl2-name s "DEFINE-DECLARATION"))
+                     (emit-body :declaration name (cons 'lambda (cddr form))))
                     ((eq op 'define-modify-macro)
                      (emit-body :modify (list name (fourth form))
                                 (modify-binder-lambda s (cddr form))))
@@ -635,6 +637,7 @@
              (make-defsetf-expander s (list (second name)))))
       (:place (setf (gethash name (session-place-expanders s)) fn))
       (:macro (setf (gethash name (session-macros s)) fn))
+      (:declaration (setf (gethash name (session-declarations s)) fn))
       (:compiler-macro (setf (gethash name (session-compiler-macros s)) fn))
       (:type (setf (gethash name (session-types s)) fn)))))
 

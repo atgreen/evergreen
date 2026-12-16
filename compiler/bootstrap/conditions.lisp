@@ -93,11 +93,23 @@
                           (,(standard-name s "APPLY") (lambda ,parameters ,@body) ,args)))
                    cases))
     (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
-      (let ((c (gensym)) (default (if (eq op (standard-name s "ERROR"))
-                                     "SIMPLE-ERROR" "SIMPLE-CONDITION")))
+      ;; The cold dispatcher knows only conditions in the image. Resident
+      ;; MAKE-CONDITION also resolves classes installed by loaded files.
+      ;; Evaluate the datum and arguments once, before associating restarts.
+      (let* ((c (gensym)) (datum (gensym)) (initargs (gensym))
+             (default (if (eq op (standard-name s "ERROR"))
+                          "SIMPLE-ERROR" "SIMPLE-CONDITION"))
+             (coerce-form `(,(condition-symbol s "%COERCE-CONDITION")
+                            ,datum ,initargs ',(standard-name s default))))
         (setf expression
-              `(let ((,c (,(condition-symbol s "%COERCE-CONDITION")
-                           ,(second expression) (list ,@(cddr expression)) ',(standard-name s default))))
+              `(let* ((,datum ,(second expression))
+                      (,initargs (list ,@(cddr expression)))
+                      (,c ,(if (world-resident (session-world s))
+                               `(if (symbolp ,datum)
+                                    (apply (function ,(standard-name s "MAKE-CONDITION"))
+                                           ,datum ,initargs)
+                                    ,coerce-form)
+                               coerce-form)))
                  (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
     `(let ((,choice nil) (,args nil))
        (,block ,done
