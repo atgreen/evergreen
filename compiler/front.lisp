@@ -2003,7 +2003,17 @@ slots. Assign each ID before following any edge, including backedges."
                       (and (eq (car x) (standard-name s "FUNCALL"))
                            (cdr x) (not (call-name s x))))))
            (resolve-designator (target)
-             (if helper-slot (new :call (funcall helper-slot :resolve) target) target))
+             ;; Both callers snapshot the designator in a private home.
+             ;; A function is already callable. Preserve the helper lookup
+             ;; and ordinary invocation errors for all other designators.
+             (when helper-slot
+               (let ((resolve (gensym)) (done (gensym)))
+                 (emit :branch-nil (new :tag-test target (constant t) :function) resolve)
+                 (emit :jump done)
+                 (emit :label resolve)
+                 (emit :copy target (new :call (funcall helper-slot :resolve) target))
+                 (emit :label done)))
+             target)
            (computed-call (x vars save)
              ;; Snapshot the designator before any argument can rebind it.
              (let* ((call (if (consp (car x)) x (cdr x)))

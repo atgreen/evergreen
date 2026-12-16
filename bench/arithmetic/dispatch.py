@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Compare warmed BENCH-METHOD on the same Lisp source, checking driver, generic and reader tiers."""
+"""Compare warmed CLOS or FUNCALL loops and check promoted tiers."""
 import argparse
 from contextlib import ExitStack
 import csv
@@ -17,7 +17,7 @@ import time
 from local import process_clock
 
 
-def prepare(stack, binary, expected, iterations, alternate):
+def prepare(stack, binary, expected, iterations, alternate, designator):
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
     command = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
@@ -38,10 +38,13 @@ def prepare(stack, binary, expected, iterations, alternate):
         assert result, form
         return result
 
+    names = ["bench-method", "bench-add"]
+    if not designator:
+        names.append("bench-delta")
+    query = "(list " + " ".join(f"(egcl-ext:function-tier '{name})" for name in names) + ")"
+
     def ready():
-        return sbcl or call("(list (egcl-ext:function-tier 'bench-method) "
-                            "(egcl-ext:function-tier 'bench-add) "
-                            "(egcl-ext:function-tier 'bench-delta))") == expected
+        return sbcl or call(query) == expected
 
     clock = process_clock(proc.pid)
 
@@ -53,18 +56,25 @@ def prepare(stack, binary, expected, iterations, alternate):
         assert int(value) == 3 * n + (n // 2 if alternate else 0), value
         return elapsed
 
-    text = Path(__file__).resolve().parents[1].joinpath("thesis.lisp").read_text()
-    block = text[text.index("(defclass bench-adder"):text.index("(defun bench-closure")]
-    if alternate:
-        block = block[:block.index("(defun bench-method")] + (
-            "(defclass bench-child (bench-adder) ())\n"
-            "(defun bench-method (n op other) (let ((x 0)) "
-            "(dotimes (i n x) (setf x (bench-add (if (evenp i) op other) x)))))")
-    for form in block.strip().replace("\n  ", " ").splitlines():
-        call(form)
-    call("(defparameter *op* (make-instance 'bench-adder :delta 3))")
-    if alternate:
-        call("(defparameter *other* (make-instance 'bench-child :delta 4))")
+    if designator:
+        call("(defun bench-add (x) (+ x 3))")
+        call("(defun bench-method (n op) (let ((x 0)) "
+             "(dotimes (i n x) (setf x (funcall op x)))))")
+        target = "#'bench-add" if designator == "function" else "'bench-add"
+        call(f"(defparameter *op* {target})")
+    else:
+        text = Path(__file__).resolve().parents[1].joinpath("thesis.lisp").read_text()
+        block = text[text.index("(defclass bench-adder"):text.index("(defun bench-closure")]
+        if alternate:
+            block = block[:block.index("(defun bench-method")] + (
+                "(defclass bench-child (bench-adder) ())\n"
+                "(defun bench-method (n op other) (let ((x 0)) "
+                "(dotimes (i n x) (setf x (bench-add (if (evenp i) op other) x)))))")
+        for form in block.strip().replace("\n  ", " ").splitlines():
+            call(form)
+        call("(defparameter *op* (make-instance 'bench-adder :delta 3))")
+        if alternate:
+            call("(defparameter *other* (make-instance 'bench-child :delta 4))")
     start = time.monotonic()
     while True:
         sample(5000)
@@ -89,9 +99,13 @@ def main():
     parser.add_argument("--iterations", type=int, default=2700000)
     parser.add_argument("--sbcl-iterations", type=int, default=80000000)
     parser.add_argument("--baseline-t1-generics", action="store_true")
-    parser.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--funcall", choices=["function", "symbol"])
+    mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
+    if args.funcall and args.baseline_t1_generics:
+        parser.error("--baseline-t1-generics requires CLOS")
     rng = random.Random(771)
     ratios = []
     out = csv.writer(sys.stdout, lineterminator="\n")
@@ -100,8 +114,10 @@ def main():
         runs = []
         for i, binary in enumerate((args.baseline, args.candidate)):
             tiers = "(2 1 1)" if i == 0 and args.baseline_t1_generics else "(2 2 2)"
+            if args.funcall:
+                tiers = "(2 2)"
             n = args.sbcl_iterations if binary == "sbcl" else args.iterations
-            proc, measure = prepare(stack, binary, tiers, n, args.alternate)
+            proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]
