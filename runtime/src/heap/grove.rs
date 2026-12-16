@@ -899,8 +899,8 @@ impl ConsSpace {
                 .collect();
         }
         for (&old, &new) in &forwarding {
-            if let Some(hash) = self.hashes.remove(&old) {
-                self.hashes.insert(new, hash);
+            if let Some(hash) = self.identity.remove(old) {
+                self.identity.insert(new, hash);
             }
         }
         self.objects.dirty = self

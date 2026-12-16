@@ -1075,7 +1075,6 @@ locked! {
     locked_instance = super::instance: (a: u32, b: *const usize, c: usize) -> usize;
     locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
     locked_vector = super::allocate_vector: (a: u32, b: *const usize, c: usize) -> usize;
-    locked_key = super::key_operation: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
 }
 
@@ -1095,6 +1094,18 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
     unsafe { super::control::symbol_cell(exec, mode, args, len) }
+}
+
+/// Identity hashes (mode 0) take their own reader-writer lock and EQL
+/// (mode 1) is pure, so neither needs the heap lock. Integer operations
+/// allocate and stay locked.
+unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    if mode <= 1 {
+        return unsafe { super::key_operation(exec, mode, args, len) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    unsafe { super::key_operation(exec, mode, args, len) }
 }
 
 /// Dynamic bindings, catch and unwind records live in the thread's own

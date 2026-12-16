@@ -1091,7 +1091,7 @@ impl Objects {
     pub(super) fn sweep(
         &mut self,
         marked: &AddressSet,
-        hashes: &mut AddressMap<u32>,
+        hashes: &mut super::Identity,
         live_cons_bytes: usize,
         trace: bool,
     ) -> u128 {
@@ -1109,7 +1109,7 @@ impl Objects {
             }
             compacting = true;
             self.old.index.remove(&key);
-            hashes.remove(&key);
+            hashes.remove(key);
             false
         });
         self.dirty.retain(|(word, _)| marked.contains(word));

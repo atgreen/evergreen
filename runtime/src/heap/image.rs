@@ -113,7 +113,7 @@ impl ConsSpace {
             roots.len(),
             pairs.len(),
             other.len(),
-            self.serial as usize,
+            self.identity.serial() as usize,
             0,
             0,
             0,
@@ -130,7 +130,7 @@ impl ConsSpace {
             out.push(encode(root)?)
         }
         for &v in pins.iter().chain(&pairs).chain(&other) {
-            if let Some(&hash) = self.hashes.get(&v) {
+            if let Some(hash) = self.identity.get(v) {
                 out.extend([encode(v)?, hash as usize]);
                 out[9] += 1
             }
@@ -227,7 +227,7 @@ impl ConsSpace {
         if self.objects.compiler_heap() {
             heap.objects.configure_compiler();
         }
-        heap.serial = words[8] as u32;
+        heap.identity.set_serial(words[8] as u32);
         drop(words);
         // The first external is NIL, which belongs to the replacement heap.
         let mut ids = pins;
@@ -330,7 +330,7 @@ impl ConsSpace {
             heap.objects.old.insert(object.tagged(), object);
         }
         for h in table[nr..].chunks_exact(2) {
-            heap.hashes.insert(decode(h[0])?, h[1] as u32);
+            heap.identity.insert(decode(h[0])?, h[1] as u32);
         }
         let roots = table[..nr]
             .iter()
@@ -428,10 +428,10 @@ mod tests {
         // Check both independent mappings before any lookup can assign
         // a missing identity. No bucket from the dumping heap is reusable.
         for (heap, roots) in [(&first, &a), (other, &b)] {
-            assert_eq!(heap.hashes.get(&roots[0]), Some(&id));
-            assert_eq!(heap.hashes.get(&roots[1]), Some(&vector_id));
-            assert_eq!(heap.hashes.get(&roots[5]), Some(&pin_hash));
-            assert_eq!(heap.hashes.get(&roots[6]), Some(&nil_hash));
+            assert_eq!(heap.identity.get(roots[0]), Some(id));
+            assert_eq!(heap.identity.get(roots[1]), Some(vector_id));
+            assert_eq!(heap.identity.get(roots[5]), Some(pin_hash));
+            assert_eq!(heap.identity.get(roots[6]), Some(nil_hash));
         }
         assert_eq!(first.identity_hash(a[0]), Some(id));
         assert_eq!(first.identity_hash(first.nil()), Some(nil_hash));

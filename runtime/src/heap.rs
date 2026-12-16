@@ -60,6 +60,79 @@ impl Collection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromotionFailure;
 
+/// Identity hashes, sharded by address so threads hashing different
+/// objects take different locks. Readers share a shard's read lock; the
+/// first hash of an object takes its write lock. The collector, which
+/// runs with every other thread stopped, uses `get_mut` and no locks.
+#[derive(Default)]
+struct Identity {
+    shards: [std::sync::RwLock<Shard>; 16],
+    serial: std::sync::atomic::AtomicU32,
+}
+
+#[derive(Default)]
+struct Shard {
+    map: objects::AddressMap<u32>,
+    // Hashed since the last collection, not yet classified young or old.
+    pending: Vec<usize>,
+}
+
+impl Identity {
+    fn shard(v: usize) -> usize {
+        (v >> 4) % 16
+    }
+
+    fn get(&self, v: usize) -> Option<u32> {
+        self.shards[Self::shard(v)].read().unwrap().map.get(&v).copied()
+    }
+
+    fn assign(&self, v: usize) -> u32 {
+        if let Some(hash) = self.get(v) {
+            return hash;
+        }
+        let mut shard = self.shards[Self::shard(v)].write().unwrap();
+        if let Some(&hash) = shard.map.get(&v) {
+            return hash;
+        }
+        let serial = self
+            .serial
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+            .max(1);
+        let hash = serial.wrapping_mul(0x9e3779b9);
+        shard.map.insert(v, hash);
+        shard.pending.push(v);
+        hash
+    }
+
+    fn map_mut(&mut self, v: usize) -> &mut objects::AddressMap<u32> {
+        &mut self.shards[Self::shard(v)].get_mut().unwrap().map
+    }
+
+    fn remove(&mut self, v: usize) -> Option<u32> {
+        self.map_mut(v).remove(&v)
+    }
+
+    fn insert(&mut self, v: usize, hash: u32) {
+        self.map_mut(v).insert(v, hash);
+    }
+
+    fn take_pending(&mut self) -> Vec<usize> {
+        self.shards
+            .iter_mut()
+            .flat_map(|s| std::mem::take(&mut s.get_mut().unwrap().pending))
+            .collect()
+    }
+
+    fn serial(&self) -> u32 {
+        self.serial.load(Ordering::Relaxed)
+    }
+
+    fn set_serial(&mut self, serial: u32) {
+        *self.serial.get_mut() = serial;
+    }
+}
+
 pub struct ConsSpace {
     pub(crate) objects: objects::Objects,
     grove: Option<grove::Collector>,
@@ -79,13 +152,15 @@ pub struct ConsSpace {
     cards: Vec<AtomicU8>,
     // The address selects a bucket only. The assigned identity moves with
     // the object and is the only hash persisted in an image.
-    hashes: objects::AddressMap<u32>,
+    // Identity hashes. Readers on any thread share the read lock; the
+    // first hash of an object takes the write lock. The collector, which
+    // runs with every other thread stopped, uses `get_mut`.
+    identity: Identity,
     // Weak keys in from-space. Track each on first assignment only.
     // Old, mapped and pinned keys stay in the main table across minors.
     young_hashes: Vec<usize>,
     // Neither the Lisp token nor its referent keeps the other alive.
     weak: objects::AddressMap<usize>,
-    serial: u32,
     completed_bytes: usize,
     pub(crate) gc_pause: std::time::Duration,
 }
@@ -125,10 +200,9 @@ impl ConsSpace {
             occupied: Vec::new(),
             free: Vec::new(),
             cards: Vec::new(),
-            hashes: objects::AddressMap::default(),
+            identity: Default::default(),
             young_hashes: Vec::new(),
             weak: Default::default(),
-            serial: 0,
             completed_bytes: 0,
             gc_pause: std::time::Duration::ZERO,
         }
@@ -333,14 +407,28 @@ impl ConsSpace {
         Some(self.ensure_hash(v))
     }
     pub(crate) fn ensure_hash(&mut self, v: usize) -> u32 {
-        *self.hashes.entry(v).or_insert_with(|| {
+        self.assign_hash(v)
+    }
+
+    /// The identity hash of a heap object, assigning one on first use.
+    /// Safe to call from any thread running Lisp. Whether the object is
+    /// young is decided at the next collection, when it is safe to ask.
+    pub(crate) fn assign_hash(&self, v: usize) -> u32 {
+        self.identity.assign(v)
+    }
+
+    /// Track newly hashed young keys so a minor collection forwards them.
+    /// Run at the start of a collection, before anything moves.
+    fn classify_new_hashes(&mut self) {
+        let pending = self.identity.take_pending();
+        for v in pending {
             if index(&self.young[..self.next], v).is_some() || self.objects.is_young(v) {
                 self.young_hashes.push(v);
             }
-            self.serial = self.serial.wrapping_add(1).max(1);
-            self.serial.wrapping_mul(0x9e3779b9)
-        })
+        }
     }
+
+
 
     /// Both words of an aligned pair lie on the same logical 512-byte card.
     pub fn store(&mut self, v: usize, cdr: bool, new: usize) -> bool {
@@ -465,7 +553,8 @@ impl ConsSpace {
                     self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
                 }
             } else if self.occupied[i] {
-                self.hashes.remove(&word(self.old_pair(i)));
+                let pair = word(self.old_pair(i));
+                self.identity.remove(pair);
                 self.occupied[i] = false;
                 self.free.push(i);
             }
@@ -473,10 +562,11 @@ impl ConsSpace {
         let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
         let elapsed = self
             .objects
-            .sweep(&objects, &mut self.hashes, live_cons_bytes, trace);
+            .sweep(&objects, &mut self.identity, live_cons_bytes, trace);
         // The weak identity index drops swept addresses before any reuse.
+        let identity = &mut self.identity;
         self.weak
-            .retain(|k, v| self.hashes.contains_key(k) && self.hashes.contains_key(v));
+            .retain(|k, v| identity.map_mut(*k).contains_key(k) && identity.map_mut(*v).contains_key(v));
         elapsed
     }
 
@@ -503,6 +593,7 @@ impl ConsSpace {
         static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let trace = *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some());
         let start = std::time::Instant::now();
+        self.classify_new_hashes();
         // No forwarding or root mutation until every possible promotion fits.
         let forced = major || self.available() < self.survivors;
         let cycle = self.finish_mark(roots, forced);
@@ -608,8 +699,9 @@ impl ConsSpace {
                 .filter_map(|(k, v)| Some((moved(k)?, moved(v)?)))
                 .collect();
         }
+        let identity = &mut self.identity;
         self.young_hashes.retain_mut(|key| {
-            let hash = self.hashes.remove(key).expect("assigned young hash");
+            let hash = identity.remove(*key).expect("assigned young hash");
             let dest = match index(&self.young[..self.next], *key) {
                 Some(i) => evacuation.forward[i],
                 None => self.objects.forwarded(*key).unwrap_or(0),
@@ -617,7 +709,7 @@ impl ConsSpace {
             if dest == 0 {
                 return false;
             }
-            self.hashes.insert(dest, hash);
+            identity.insert(dest, hash);
             *key = dest;
             index(&self.spare[..evacuation.stats.copied], dest).is_some()
                 || evacuation.objects.contains(dest)

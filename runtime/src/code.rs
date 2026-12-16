@@ -438,14 +438,18 @@ unsafe extern "C" fn key_operation(
             } else if let Some(parts) = unsafe { complex_key(key) } {
                 parts.hash(&mut hash);
             } else {
-                let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
-                heap.advance(exec.cons_next);
                 // Pinned identities must survive ASLR when restoring a core.
+                // Other threads may run: take only a shared reference and
+                // leave publishing the cursor to a lone thread.
                 if matches!(
                     (key & 15) as u32,
                     LIST_TAG | CALLABLE_TAG | INSTANCE_TAG | HEAP_TAG
                 ) {
-                    heap.ensure_hash(key).hash(&mut hash);
+                    if unsafe { team::parallel(exec) }.is_none() {
+                        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+                    }
+                    let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+                    heap.assign_hash(key).hash(&mut hash);
                 } else {
                     key.hash(&mut hash);
                 }
