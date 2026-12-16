@@ -60,7 +60,7 @@
   ;; The direct superclass names of a class defined in the running image,
   ;; so code compiled later can subclass it.
   (let ((class (find-class name nil)) (names nil))
-    (when (and class (%meta-p class))
+    (when (and class (%meta-p class) (not (%meta-pending class)))
       (let ((parents (%meta-parents class)))
         (loop while parents do
           (setf names (cons (%meta-name (car parents)) names) parents (cdr parents))))
@@ -142,8 +142,37 @@
       (remhash name (%classes-table)))
   class)
 
-(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class))
-  (%install-class (%classes-table) metaclass name bases order slots defaults))
+(defun %forward-class (table name)
+  (or (gethash name table)
+      (let ((class (%new-meta name)))
+        (setf (%meta-metaclass class) (%lookup-class table 'standard-class t)
+              (%meta-pending class) t
+              (gethash name table) class))))
+
+(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class) resolve)
+  (let ((table (%classes-table)))
+    ;; Retain the actual class identity and defer slot layout. Wait on
+    ;; just one parent at a time, so a diamond finalizes only once.
+    (when resolve
+      (let* ((parents (mapcar (lambda (base) (%forward-class table base)) bases))
+             (missing (find-if #'%meta-pending parents)))
+        (when missing
+          (let ((class (%forward-class table name)))
+            (when (or (not (%meta-pending class))
+                      (some (lambda (parent) (%inherits-name parent name)) parents))
+              (error "Invalid forward superclass for ~S" name))
+            (setf (%meta-parents class) parents
+                  (%meta-metaclass class) (%lookup-class table metaclass t)
+                  (%meta-waiters missing)
+                  (acons name (lambda () (%define-class name bases nil slots defaults metaclass resolve))
+                         (loop for row in (%meta-waiters missing) unless (eq name (car row)) collect row)))
+            (return-from %define-class class)))
+        (unless order (setf order (funcall resolve name bases #'%class-direct-names)))))
+    (let* ((class (%install-class table metaclass name bases order slots defaults))
+           (waiting (%meta-waiters class)))
+      (setf (%meta-waiters class) nil)
+      (dolist (row waiting) (funcall (cdr row)))
+      class)))
 
 ;; The single captured pair owns both the storage and the current function.
 ;; Neither the instance nor an obsolete target needs a global table entry.

@@ -4,7 +4,7 @@
 ;;; Bootstrap class identities. The host supplies the translation from
 ;;; syntax names to target symbols. Native calls use identity translation.
 (defstruct (%meta (:constructor %new-meta (name)) (:copier nil))
-  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults)
+  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults pending waiters)
 
 (defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
   class fields)
@@ -91,7 +91,11 @@
 ;;; zero-argument initializer and a shared flag. The most specific
 ;;; direct slot selects storage. Only its defining class owns the cell.
 (defun %install-class (table metaclass name bases order slots &optional defaults)
-  (let ((old (gethash name table)) (class (%new-meta name)) (effective nil))
+  (let* ((existing (gethash name table))
+         (pending (and existing (%meta-pending existing)))
+         (old (unless pending existing))
+         (class (if pending existing (%new-meta name)))
+         (effective nil))
     ;; Reload a compatible definition without invalidating instances,
     ;; specializers or shared cells. Bootstrap classes have no precedence.
     (when old
@@ -140,7 +144,8 @@
         (let ((row (assoc (car slot) effective)))
           (when (third row)
             (setf (svref (fourth row) 1) (funcall (third row)))))))
-    (setf (%meta-slots class) (nreverse effective)
+    (setf (%meta-pending class) nil
+          (%meta-slots class) (nreverse effective)
           (gethash name table) class)))
 
 (defun %slot-fields (object name)

@@ -74,6 +74,7 @@
     next))
 
 (defvar *local-lambda* (make-symbol "LOCAL-LAMBDA"))
+(defvar *method-scope* (make-symbol "METHOD-SCOPE"))
 (defvar *function-scope* (make-symbol "FUNCTION-SCOPE"))
 
 (defun local-function-form (s form)
@@ -99,12 +100,14 @@
          (,*function-scope* ,names ,@(nreverse stores) (locally ,@body))))))
 
 (defun scope-operator-p (s op)
-  (or (eq op *function-scope*) (eq op 'locally) (eq op (standard-name s "MACROLET"))
+  (or (eq op *method-scope*) (eq op *function-scope*) (eq op 'locally) (eq op (standard-name s "MACROLET"))
       (eq op (standard-name s "SYMBOL-MACROLET"))))
 
 (defun scope-body (env form)
   (let ((s (environment-session env)) (next (copy-environment env))
         (body (cdr form)) (seen nil))
+    (when (eq (car form) *method-scope*)
+      (return-from scope-body (values (method-environment s (second form) env) (cddr form))))
     (when (eq (car form) *function-scope*)
       (dolist (binding (pop body))
         (push binding (environment-local-functions next))

@@ -168,3 +168,48 @@ with tempfile.TemporaryDirectory() as tmp:
 (property-results)
 """, work) == ["T", expected, ":REJECTED", expected, ":UPDATED",
                "((:AROUND :NEW :BASE) (:BASE :CHILD) ((:BASE)))"]
+
+    # CL-TAR loads its derived archive before the base class. Split a
+    # diamond across two FASLs and load both in a fresh process.
+    (work / "child.lisp").write_text("""
+(defclass future-child (future-left future-right) ((own :initform 3 :reader own)))
+(defvar *child* (find-class 'future-child))
+(defgeneric child-values (obj))
+(defmethod child-values ((obj future-child)) (list (base obj) (own obj) (side obj)))
+""")
+    (work / "parents.lisp").write_text("""
+(defclass future-left (future-base) ())
+(defclass future-right (future-base) ((side :initform 5 :reader side)))
+(defclass future-base () ((base :initform 7 :reader base)))
+""")
+    for source in ("child.lisp", "parents.lisp"):
+        run(f'(compile-file "{source}")\n', work)
+    assert run("""(load "child.fasl")
+(handler-case (make-instance 'future-child) (error () :pending))
+(load "parents.fasl")
+(list (eq *child* (find-class 'future-child)) (child-values (make-instance 'future-child)))
+(progn (defclass cycle-a (cycle-b) ()) :declared)
+(handler-case (eval '(defclass cycle-b (cycle-a) ())) (error () :cycle))
+""", work) == ["T", ":PENDING", "T", "(T (7 3 5))", ":DECLARED", ":CYCLE"]
+
+    # CL-TAR uses APPLY on CALL-NEXT-METHOD. Also check lexical lifetime,
+    # replacement arguments and a DEFMETHOD closing over an outer LET.
+    (work / "next.lisp").write_text("""
+(defgeneric advance (x &rest more))
+(defmethod advance (x &rest more) (list x more))
+(defmethod advance ((x integer) &rest more)
+  (list (funcall #'next-method-p)
+        (apply #'call-next-method (1+ x) more)
+        #'call-next-method))
+(defun check-advance ()
+  (let ((saved (advance 1 :x)))
+    (list (first saved) (second saved) (funcall (third saved)))))
+(let ((n 5))
+  (defmethod advance ((x string) &rest more)
+    (list n (funcall #'next-method-p) (apply #'call-next-method x more))))
+""")
+    run('(compile-file "next.lisp")\n', work)
+    assert run("""(load "next.fasl")
+(check-advance)
+(advance "a" :b)
+""", work) == ["T", "(T (2 (:X)) (1 (:X)))", '(5 T ("a" (:B)))']
