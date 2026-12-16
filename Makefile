@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-ffi test-sockets test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
+        test-preview test-asdf test-ffi test-sockets test-threads test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -58,7 +58,10 @@ test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded librar
 test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
 	python3 tests/sockets/sockets.py
 
-test-all: test test-selfhost test-preview test-asdf test-ffi test-sockets ## Every suite above
+test-threads: $(EGCL) ## Run Lisp threads in parallel: GC, specials, locks, waits
+	tests/threads/run.sh
+
+test-all: test test-selfhost test-preview test-asdf test-ffi test-sockets test-threads ## Every suite above
 
 lint: ## Run Clippy and check the generated library helper table
 	cargo clippy --release --locked --offline

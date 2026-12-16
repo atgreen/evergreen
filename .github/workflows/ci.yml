@@ -59,6 +59,7 @@ jobs:
           python3 tests/ffi/aggregates.py
           python3 tests/ffi/embedded.py
           python3 tests/sockets/sockets.py
+          tests/threads/run.sh
 
       - name: Exercise live promotion, OSR and deoptimization
         run: |

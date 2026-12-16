@@ -8,3 +8,6 @@ mutex 20000
 condvar 4950
 error :JOINED-ERROR
 tables (4498500 4498500 4498500)
+join-timeout ((NIL NIL) :DONE)
+grab-timeout (NIL :RELEASED T)
+wait-timeout NIL

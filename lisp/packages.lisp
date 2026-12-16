@@ -43,6 +43,10 @@
 (defun %thread-name (thread) (%thread-op 3 (%registered-key thread)))
 (defun %thread-alive-p (thread) (eq (%thread-op 2 (%registered-key thread)) 0))
 (defun %thread-yield () (%thread-op 6))
+;;; Read the team's event count before testing a wait condition, then
+;;; park only if no release, notification or exit happened since.
+(defun %thread-events () (%thread-op 26))
+(defun %thread-wait (seen) (%thread-op 25 seen))
 (defun %all-threads ()
   (let ((threads (list (%thread-handle 0))) (id 0))
     (loop while (setq id (%thread-op 4 id)) do
@@ -74,13 +78,14 @@
 (defun %join-execution (thread timeout)
   (let ((start (%timeout-start timeout)))
     (loop
-      (let ((status (%thread-op 2 thread)))
+      (let* ((seen (%thread-events))
+             (status (%thread-op 2 thread)))
         (cond ((null status) (error "Unknown or already joined thread"))
               ((eq status 1) (return (values (%thread-op 5 thread) t)))
               ((eq status 2) (%thread-op 5 thread) (error "Native thread failed"))
               ((%expired start timeout)
                (return (values nil nil)))
-              (t (%thread-yield)))))))
+              (t (%thread-wait seen)))))))
 
 ;;; Keep durable metadata on the Lisp heap. Ownership and wait queues
 ;;; live only for this execution, so restored locks start unlocked.
@@ -111,11 +116,12 @@
   (%check-mutex mutex)
   (let ((start (%timeout-start timeout)))
     (loop
-      (let ((status (%thread-op 8 mutex (%mutex-recursive mutex))))
+      (let* ((seen (%thread-events))
+             (status (%thread-op 8 mutex (%mutex-recursive mutex))))
         (when (eq status 1) (error "Recursive acquisition of a nonrecursive mutex"))
-        (when status (return t)))
-      (when (or (not waitp) (%expired start timeout)) (return nil))
-      (%thread-yield))))
+        (when status (return t))
+        (when (or (not waitp) (%expired start timeout)) (return nil))
+        (%thread-wait seen)))))
 
 (defun %release-mutex (mutex &key (if-not-owner :error))
   (%check-mutex mutex)
@@ -135,9 +141,10 @@
     (unless depth (error "Condition wait requires ownership of the mutex"))
     (unwind-protect
          (loop
-           (let ((status (%thread-op 11 (%expired start timeout))))
-             (when status (return (eq status 1))))
-           (%thread-yield))
+           (let* ((seen (%thread-events))
+                  (status (%thread-op 11 (%expired start timeout))))
+             (when status (return (eq status 1)))
+             (%thread-wait seen)))
       (%thread-op 11 t)
       (dotimes (i depth) (%grab-mutex mutex)))))
 

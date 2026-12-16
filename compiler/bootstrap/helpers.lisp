@@ -544,6 +544,7 @@
       (helper "COPY-PPRINT-DISPATCH" #'copy-pprint-dispatch)
       (helper "SET-PPRINT-DISPATCH" #'set-pprint-dispatch)
       (helper "PPRINT-DISPATCH" #'pprint-dispatch)
+      (helper "READ" #'read)
       (helper "READ-DELIMITED-LIST" #'read-delimited-list)
       ;; END library table helpers
       (install-registry-helpers w #'helper)
