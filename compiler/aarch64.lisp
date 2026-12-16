@@ -304,6 +304,7 @@
              (branch :eq (guard-target p))
              (egcl.abi::a64-str c (register a) 0 egcl.abi::+car-offset+)
              (egcl.abi::a64-str c (register b) 0 egcl.abi::+cdr-offset+)
+             (egcl.abi::a64-store-barrier c)
              (egcl.abi::a64-add-imm c 16 0 egcl.abi::+alignment+)
              (egcl.abi::a64-str c 16 egcl.abi::+a64-exec+ egcl.abi::+exec-cons-next+)
              (egcl.abi::a64-add-imm c 0 0 egcl.abi::+list-tag+)
