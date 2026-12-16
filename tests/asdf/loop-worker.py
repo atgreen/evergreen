@@ -1759,6 +1759,23 @@ def check_forwarders(call, work):
         assert call(f"(progn (setf (fdefinition '{target}) *old-target*) :ok)") == ":OK"
 
 
+def check_immediate_shifts(call, work):
+    # Keep exercising the same promoted body after a bignum miss.
+    call("(defun shift-literal (x) (ash x -10))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'shift-literal)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (shift-literal i))") == "NIL"
+        time.sleep(.01)
+    for x in (-1025, 1 << 91, -(1 << 91), -1, 0, 1024):
+        assert call(f"(shift-literal {x})") == str(x >> 10)
+    assert call("(egcl-ext:function-tier 'shift-literal)") == "2"
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::SHIFT-LITERAL")
+    ops = [op for _, op in decode(code, work)]
+    assert any(op.startswith("sar") and "$0xa," in op for op in ops), ops
+    assert not any(op.startswith("sar") and "%cl," in op for op in ops), ops
+
+
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
@@ -1793,6 +1810,7 @@ def check_linked_reader(work):
             check_optional_readers(call, work)
             check_linked_optionals(call)
             check_forwarders(call, work)
+            check_immediate_shifts(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
         finally:

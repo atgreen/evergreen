@@ -271,6 +271,69 @@ fn native_pipeline() {
     let shifts =
         ["SHIFT-T1", "SHIFT-T2"].map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::right_shifts(&mut floats, &shifts);
+    for (reg, sar) in [(2, [0x48, 0xc1, 0xfa, 10]), (8, [0x49, 0xc1, 0xf8, 10])] {
+        let file = &files[&format!("SHIFT-TIED-{reg}")];
+        let id = floats.install(verify(file).unwrap()).unwrap();
+        assert!(floats.text(id).unwrap().windows(4).any(|w| w == sar));
+        for x in [-1025i128, 1 << 40, -(1 << 91), 1 << 91] {
+            let factors = if x.abs() > 1 << 62 {
+                [((x >> 45) as usize) << 1, 1 << 46]
+            } else {
+                [(x as usize) << 1, 2]
+            };
+            let word = unsafe { floats.invoke(products[0], &factors) }.unwrap()[1];
+            let result = unsafe { floats.invoke(id, &[word]) }.unwrap();
+            assert_eq!(integer_value(result[1]), Some(x >> 20));
+        }
+    }
+    for count in [10, 64] {
+        let file = &files[&format!("SHIFT-KNOWN-{count}")];
+        let id = floats.install(verify(file).unwrap()).unwrap();
+        let result = unsafe { floats.invoke(id, &[]) };
+        let expected = ((-1025i128 >> count) as usize) << 1;
+        assert_eq!(
+            result.map(|r| (r[0], r[1])),
+            Ok((1, expected)),
+            "shift by {count}"
+        );
+    }
+    for count in [0, 1, 10, 62, 63, 64, -1] {
+        let file = &files[&format!("SHIFT-IMMEDIATE-{count}")];
+        let id = floats.install(verify(file).unwrap()).unwrap();
+        if (1..=62).contains(&count) {
+            let sar = [0x48, 0xc1, 0xf8, count as u8];
+            assert!(floats.text(id).unwrap().windows(4).any(|w| w == sar));
+        }
+        for x in [
+            -(1i128 << 91),
+            -(1 << 62),
+            -1025,
+            -1,
+            0,
+            1025,
+            (1 << 62) - 1,
+            1 << 91,
+        ] {
+            let word = if let Some(word) = floats.numbers.rational(x, 1) {
+                word
+            } else {
+                // Construct the managed bignum by multiplying two fixnums.
+                let factors = [((x >> 45) as usize) << 1, 1 << 46];
+                unsafe { floats.invoke(products[0], &factors) }.unwrap()[1]
+            };
+            assert_eq!(integer_value(word), Some(x));
+            let result = unsafe { floats.invoke(id, &[word, 82]) };
+            if count < 0 {
+                assert!(result.is_err());
+            } else {
+                let [n, shifted, original, neighbour] = result.unwrap();
+                assert_eq!((n, original, neighbour), (3, word, 82));
+                assert_eq!(integer_value(shifted), Some(x >> count));
+            }
+        }
+        let nil = floats.conses.nil();
+        assert!(unsafe { floats.invoke(id, &[nil, 82]) }.is_err());
+    }
     let chars = ["CHARACTER-T1", "CHARACTER-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::characters(&mut floats, &chars);

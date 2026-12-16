@@ -85,7 +85,11 @@
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
          (outputs (tagged-operands (instruction-results inst)))
-         (fold (and analysis (gethash inst (range-analysis-constants analysis)))))
+         (fold (and analysis (gethash inst (range-analysis-constants analysis))))
+         (shift (and (eq op :ash-right) (eq target :x64) analysis *select-leaves*
+                     (let ((rhs (second (gethash inst (range-analysis-inputs analysis)))))
+                       (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
+                            (<= 0 (car rhs) 62) (car rhs))))))
     (cond
       ;; A terminal register-only return has no scratch growth helper
       ;; and no continuation. The fixed shuffle consumes allocated inputs.
@@ -152,6 +156,15 @@
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
+      ;; Drop the count input only when every incoming path agrees.
+      ;; Unknown dividends retain the returning integer helper.
+      ((and shift (instruction-before inst) *split-arithmetic*)
+       ;; The last range belongs to the effect token. Only the first
+       ;; two describe the dividend and count.
+       (let ((known (integer-fact-p (first (gethash inst (range-analysis-inputs analysis))))))
+         (make-machine-op :source inst :opcode (if known :leaf :generic-arithmetic)
+                          :inputs (list (first inputs)) :outputs outputs :immediate shift
+                          :clobbers (if known '(:rax :flags) '(:slow-arithmetic :flags)))))
       ((and *select-leaves* (or analysis guard-fixnums)
             (or (leaf-operation-p op target)
                 (and (eq target :x64) (eq op :structure)
