@@ -726,25 +726,29 @@ slots. Assign each ID before following any edge, including backedges."
                           (:out-list (mapcar home arg))
                           (otherwise arg))))))
 
-(defun peel-rest-argument (ops arity root bind sites)
+(defun peel-rest-argument (ops arity sites)
   ;; Reserve one optional positional home before the tagged count.
   ;; The ordinary ranged entry roots it across calls, including callbacks.
-  ;; Only a nonempty residual tail needs the first cons put back.
-  (let ((edits (make-hash-table :test 'eq)) (done (gensym))
+  (let ((edits (make-hash-table :test 'eq))
         (id 0) (argument (1- arity)))
     (flet ((shift (h) (if (< h argument) h (1+ h))))
       (dolist (op ops)
         (setf id (max id (first op)))
         (map-core-homes op #'shift))
-      (let ((tail (shift root)))
-        (setf (gethash bind edits)
-              (list bind (list (incf id) :branch-nil tail done)
-                    (list (incf id) :cons tail argument tail)
-                    (list (incf id) :label done))))
       ;; The total argument count includes the required prefix. Its
       ;; tagged value distinguishes a single NIL from no argument.
-      (loop for (nil guard slow single arg) in sites
+      (loop for (cursor guard slow single arg start) in sites
             for tmp = (third (car guard)) do
+        ;; On the slow path a nonempty suffix means at least two
+        ;; arguments. Seed the packet with the peeled argument instead
+        ;; of rebuilding and then traversing the first cons.
+        (let ((empty (gensym)) (ready (gensym)))
+          (setf (gethash start edits)
+                (list (list (incf id) :branch-nil (shift cursor) empty)
+                      (list (incf id) :save-values argument)
+                      (list (incf id) :jump ready)
+                      (list (incf id) :label empty)
+                      start (list (incf id) :label ready))))
         (dolist (op guard) (setf (gethash op edits) nil))
         (setf (gethash (car guard) edits)
               (list (list (incf id) :constant tmp arity)
@@ -799,7 +803,7 @@ slots. Assign each ID before following any edge, including backedges."
                (not (aref writes root))
                (forwarded-rest-only-p root forwards reads writes))
       (return-from eliminate-temporaries
-        (values (peel-rest-argument ops arity root (car packet) forwards)
+        (values (peel-rest-argument ops arity forwards)
                 (1+ homes) nil t)))
     (when root
       (unless (aref writes root)
@@ -2184,12 +2188,14 @@ slots. Assign each ID before following any edge, including backedges."
            (spread-homes (prefix cursor)
              (let ((head (gensym)) (done (gensym)))
                (apply #'emit :save-values prefix)
-               (emit :label head)
-               (emit :extend-values cursor cursor)
-               (emit :branch-nil cursor done)
-               (emit :poll)
-               (emit :jump head)
-               (emit :label done)))
+               (let ((start (car ops)))
+                 (emit :label head)
+                 (emit :extend-values cursor cursor)
+                 (emit :branch-nil cursor done)
+                 (emit :poll)
+                 (emit :jump head)
+                 (emit :label done)
+                 start)))
            (dispatch-packets (groups slot &optional target)
              (let ((head (gensym)) (done (gensym)))
                (emit :label head)
@@ -2206,13 +2212,14 @@ slots. Assign each ID before following any edge, including backedges."
                (emit :branch-nil (new :cdr cursor) single)
                (emit :jump slow)
                (emit :label single)
-               (let ((arg (new :car cursor)))
-                 (push (list cursor (nreverse (ldiff ops before)) slow single arg) forwards)
+               (let* ((arg (new :car cursor))
+                      (guard (nreverse (ldiff ops before))))
                  (resolve-designator target)
-                 (emit (if primary :invoke :save-invoke) primary target arg))
-               (emit :jump done)
-               (emit :label slow)
-               (spread-homes nil cursor)
+                 (emit (if primary :invoke :save-invoke) primary target arg)
+                 (emit :jump done)
+                 (emit :label slow)
+                 (let ((start (spread-homes nil cursor)))
+                   (push (list cursor guard slow single arg start) forwards)))
                (resolve-designator target)
                (dispatch-packets 1 nil target)
                (when primary (emit :bind-values primary))
