@@ -153,6 +153,26 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
 
+    # named-readtables jumps back to a keyword tag in a PROG.
+    assert run("""(let ((x 7))
+  (list (prog ((x 1) (y x))
+          (declare (type fixnum x))
+          :again (incf x) (when (< x 3) (go :again)) (return (list x y)))
+        (prog* ((x 1) (y x)) (return y))
+        (prog () :end)))
+""") == ["((3 7) 1 NIL)"]
+
+    # CCASE must correct the place without repeating its argument side effects.
+    assert run("""(let ((n 0) (pair (list :bad)))
+  (list (handler-bind ((type-error (lambda (c) (store-value nil c))))
+          (multiple-value-list
+           (ccase (car (progn (incf n) pair))
+             ((nil) (values 1 2))
+             ((:keep-last t) 3))))
+        n (car pair)))
+""") == ["((1 2) 1 NIL)"]
+    assert run("(let ((x t)) (ccase x ((nil) 1) (t 2)))\n") == ["2"]
+
     # Old EVAL-WHEN names still occur in with-user-abort. The reader
     # needs the helper before it reads the following #. expression.
     (work / "situations.lisp").write_text("""

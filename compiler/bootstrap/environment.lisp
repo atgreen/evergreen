@@ -380,7 +380,7 @@
                    ;; Anything the literal graph cannot hold may have a
                    ;; MAKE-LOAD-FORM method.
                    (not (or (consp x) (symbolp x) (numberp x) (characterp x)
-                            (arrayp x) (hash-table-p x) (pathnamep x) (functionp x))))
+                            (arrayp x) (hash-table-p x) (pathnamep x) (packagep x) (functionp x))))
                  (load-form (x)
                    ;; Without a method, keep the object for the literal
                    ;; checks to report.

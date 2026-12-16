@@ -203,7 +203,7 @@
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
                                      "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
-                                     "STREAM" "PATHNAME" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
+                                     "STREAM" "PATHNAME" "READTABLE" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
 

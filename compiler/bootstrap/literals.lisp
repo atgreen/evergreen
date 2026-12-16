@@ -70,6 +70,14 @@
     (dotimes (i n) (setf (aref elements i) (md-literal-element x i)))
     (list :md-array (cons code (copy-list (array-dimensions x))) (funcall visit elements))))
 
+(defun literal-key-kind (w key test)
+  ;; Require one family with a strict, reproducible ordering per table.
+  ;; Identity-based tables can contain distinct strings of equal content.
+  (cond ((typep key '(signed-byte 63)) :integer)
+        ((and (member test '(equal equalp)) (typep key 'simple-string)) :string)
+        ((and (symbolp key) (eq (symbol-package key) (world-keyword-package w))) :keyword)
+        (t (error "Unsupported literal hash key"))))
+
 (defun literal-graph (w object &optional metadata)
   "Encode a target literal as a vector of nodes, rooted at index zero.
 Edges are indices. Assign an index before traversing any children."
@@ -102,6 +110,8 @@ Edges are indices. Assign an index before traversing any children."
                  (return-from describe-node (md-literal-node x #'visit)))
                (typecase x
                  (symbol (list :symbol (symbol-home w x) (symbol-name x)))
+                 (package (list :package (or (gethash x (world-names w))
+                                             (error "Unknown target package literal"))))
                  (integer (if metadata x (list :integer x)))
                  (ratio (list :ratio (numerator x) (denominator x)))
                  (character (list :character (char-code x)))
@@ -130,17 +140,23 @@ Edges are indices. Assign an index before traversing any children."
                   (let* ((n (hash-table-count x)) (keys (make-array n))
                          (edges (make-array (* 2 n))) (i 0)
                          (test (position (hash-table-test x) '(eq eql equal equalp)))
+                         (kind nil)
                          (packed (and (eq metadata :fasl) (plusp n))))
                     (unless test (error "Unsupported literal hash test"))
                     (maphash (lambda (key value)
-                               (unless (typep key '(signed-byte 63))
-                                 (error "Unsupported literal hash key"))
+                               (let ((next (literal-key-kind w key (hash-table-test x))))
+                                 (when (and kind (not (eq kind next)))
+                                   (error "Mixed literal hash key types"))
+                                 (setf kind next))
                                (unless (and (typep key '(unsigned-byte 16))
                                             (typep value '(unsigned-byte 16)))
                                  (setf packed nil))
                                (setf (aref keys i) key)
                                (incf i)) x)
-                    (setf keys (sort keys #'<))
+                    (setf keys (case kind
+                                 (:keyword (sort keys #'string< :key #'symbol-name))
+                                 (:string (sort keys #'string<))
+                                 (t (sort keys #'<))))
                     (dotimes (j n)
                       (let* ((key (aref keys j)) (value (gethash key x)))
                         (setf (aref edges (* 2 j)) (if packed key (visit key))
@@ -225,6 +241,7 @@ vector and its private pairs and edge vectors to this function."
                    (ecase kind
                      (:keyword (materialize-keyword w a))
                      (:symbol (if a (target-symbol w a b t) (make-symbol b)))
+                     (:package (lookup-package w a))
                      (:cons (cons a b))
                      (:vector (if consume a (copy-seq a)))
                      (:integer a)
@@ -253,15 +270,22 @@ vector and its private pairs and edge vectors to this function."
                                        (aref objects (third node))))))
     (dolist (entry tables)
       (let ((table (aref objects (car entry))) (edges (cdr entry)))
-        #+egcl
-        (funcall (egcl-prim::library-helper "%FILL-LITERAL-TABLE") table objects edges)
-        #-egcl
-        (let ((previous nil))
-          (loop for j from 0 below (length edges) by 2 do
-            (let ((key (aref objects (aref edges j))))
-              (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
-                (error "Invalid literal hash key order"))
-              (setf previous key (gethash key table) (aref objects (aref edges (1+ j)))))))))
+        (let ((kind (when (plusp (length edges))
+                      (literal-key-kind w (aref objects (aref edges 0)) (hash-table-test table)))))
+          (cond
+            #+egcl
+            ((eq kind :integer)
+             (funcall (egcl-prim::library-helper "%FILL-LITERAL-TABLE") table objects edges))
+            (t
+             (let ((previous nil))
+               (loop for j from 0 below (length edges) by 2 do
+                 (let ((key (aref objects (aref edges j))))
+                   (unless (and (eq kind (literal-key-kind w key (hash-table-test table)))
+                                (or (not previous)
+                                    (if (eq kind :integer) (< previous key) (string< previous key)))
+                                (not (nth-value 1 (gethash key table))))
+                     (error "Invalid literal hash key order"))
+                   (setf previous key (gethash key table) (aref objects (aref edges (1+ j))))))))))))
     ;; Only conses and simple general vectors contain unresolved indices.
     ;; Visit each shell once by ID, even for cycles and shared tails.
     (dotimes (i (length objects))

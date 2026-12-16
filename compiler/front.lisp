@@ -1111,7 +1111,7 @@ slots. Assign each ID before following any edge, including backedges."
                    ((characterp value) (new :character (char-code value)))
                    ((stringp value) (new :string (string-index s value)))
                    ((or (consp value) (simple-vector-p value) (simple-bit-vector-p value)
-                        (and helper-slot (or (hash-table-p value)
+                        (and helper-slot (or (hash-table-p value) (packagep value)
                                              (typep value '(vector (unsigned-byte 8)))
                                              ;; The FASL graph rebuilds these.
                                              (md-array-literal-p value)))

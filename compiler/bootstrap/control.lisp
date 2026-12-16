@@ -148,7 +148,6 @@
             ,@body))))))
 
 (defun expand-case (s form env)
-  (declare (ignore env))
   (destructuring-bind (op keyform &rest clauses) form
     ;; Evergreen lib/boot.lisp: NIL names no keys, (NIL) names one.
     ;; A matched clause with no body returns NIL. Only CASE has defaults.
@@ -162,6 +161,24 @@
                  (dolist (choice choices) (push choice keys))
                  (push `((or ,@(loop for choice in choices collect `(eql ,key ',choice)))
                          ,@(or body '(nil))) branches)))))
+      (when (eq op (standard-name s "CCASE"))
+        ;; Save place arguments once. Re-read the value after STORE-VALUE
+        ;; because the writer may normalize or reject the replacement.
+        (multiple-value-bind (vars inits stores writer reader) (target-place s keyform env)
+          (let* ((retry (gensym "RETRY")) (done (gensym "DONE"))
+                 (type (cons (standard-name s "MEMBER") (nreverse keys)))
+                 (correction (list (condition-symbol s "%CHECK-TYPE-ERROR") key
+                                   (list 'quote type) nil)))
+            (return-from expand-case
+              `(let* ,(mapcar #'list vars inits)
+                 (,(standard-name s "BLOCK") ,done
+                   (,(standard-name s "TAGBODY")
+                     ,retry
+                     (let ((,key ,reader))
+                       (,(standard-name s "RETURN-FROM") ,done
+                         (cond ,@(nreverse branches)
+                               (t ,(store-form s stores correction writer)
+                                  (,(standard-name s "GO") ,retry))))))))))))
       (unless (eq op 'case)
         (push `(t (,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
                    :datum ,key :expected-type '(,(standard-name s "MEMBER") ,@(nreverse keys))))
@@ -508,7 +525,18 @@
                        run)
                   (,(intern "%CLOSE-INPUT" package) ,stream)))))))
   (install-place-macros s)
-  (dolist (name '("CASE" "ECASE"))
+  (dolist (name '("PROG" "PROG*"))
+    (setf (gethash (standard-name s name) (session-macros s))
+          (lambda (form env)
+            (declare (ignore env))
+            (destructuring-bind (op bindings &rest body) form
+              (let ((binder (if (eq op (standard-name s "PROG")) 'let 'let*))
+                    (decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                                 collect (pop body))))
+                `(,(standard-name s "BLOCK") nil
+                   (,binder ,bindings ,@decls
+                     (,(standard-name s "TAGBODY") ,@body))))))))
+  (dolist (name '("CASE" "ECASE" "CCASE"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (expand-case s form env))))
   (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
