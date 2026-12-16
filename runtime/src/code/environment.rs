@@ -161,6 +161,24 @@ pub(super) unsafe extern "C" fn access(
     if mode == 35 {
         return unsafe { super::ffi::operation(exec, args) };
     }
+    // Compare-and-swap: kind 0 car, 1 cdr, 2 vector element. Returns the
+    // value observed, which equals EXPECTED exactly when the swap happened.
+    if mode == 43 {
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        heap.advance(exec.cons_next);
+        let observed = match *args {
+            [0, cell, _, expected, new] => heap.compare_exchange_cons(cell, false, expected, new),
+            [2, cell, _, expected, new] => heap.compare_exchange_cons(cell, true, expected, new),
+            [4, object, index, expected, new] if index & 1 == 0 => {
+                heap.compare_exchange_field(object, index >> 1, expected, new)
+            }
+            _ => None,
+        };
+        return observed.unwrap_or_else(|| {
+            exec.pending = exec.type_error;
+            exec.nil
+        });
+    }
     if mode == 36 {
         return unsafe { super::sockets::operation(exec, args) };
     }

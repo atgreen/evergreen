@@ -3,6 +3,7 @@
 
 //! Variable-sized objects share forwarding and promotion. A layout number
 //! describes physical storage only. Lisp owns slot names and inheritance.
+use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::{
     abi::{
         ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT,
@@ -1005,6 +1006,19 @@ impl Objects {
         new: usize,
         nursery_cons: bool,
     ) -> Option<()> {
+        self.exchange(value, field, None, new, nursery_cons).map(|_| ())
+    }
+
+    /// Store `new`, or with `expected` compare-and-swap it, returning the
+    /// value observed in the field. Both apply the same barriers.
+    pub(super) fn exchange(
+        &mut self,
+        value: usize,
+        field: Field,
+        expected: Option<usize>,
+        new: usize,
+        nursery_cons: bool,
+    ) -> Option<usize> {
         // Initialization and mutation both come in runs. Predict only
         // which map to probe first. The hit determines the barrier even
         // if a collection has moved the owner since the previous write.
@@ -1038,7 +1052,10 @@ impl Objects {
             let Field::Element(index) = field else {
                 return None;
             };
-            return text.set(index, crate::data::character(new)?);
+            if expected.is_some() {
+                return None;
+            }
+            return text.set(index, crate::data::character(new)?).map(|()| new);
         }
         let index = match (obj.header()? as u32, field) {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
@@ -1055,8 +1072,20 @@ impl Objects {
             self.dirty.insert((value, (index + first) / WORDS_PER_CARD));
             self.satb.record(*field);
         }
+        if let Some(expected) = expected {
+            // A hardware compare-exchange: atomic against plain stores
+            // from compiled code running on other threads. Recording
+            // the card above even when it fails is harmless.
+            let atomic = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) };
+            return Some(
+                atomic
+                    .compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst)
+                    .unwrap_or_else(|observed| observed),
+            );
+        }
+        let old = *field;
         *field = new;
-        Some(())
+        Some(old)
     }
 
     pub(super) fn sweep(
