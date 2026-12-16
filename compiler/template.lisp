@@ -550,7 +550,7 @@
           (cons (first take) (first bind)))))))
 
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
-                          &optional environment empty-rest exact-rest)
+                          &optional environment empty-rest exact-rest sparse)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -564,7 +564,19 @@
     (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
     (funcall store maximum 0)
     (octets c #x31 #xc0)
-    (clear-local-homes c (+ maximum (if environment 2 1)) homes store t)
+    ;; Omitted optional inputs still need valid placeholders. Only locals
+    ;; beyond the argument count can skip initialization.
+    (unless sparse
+      (clear-local-homes c (+ maximum (if environment 2 1)) homes store t))
+    ;; Select the supplied register or the zero already in RAX. Never
+    ;; conditionally read memory for a possibly missing stack argument.
+    (when (and sparse (not rest-p) (= maximum (1+ minimum)) (<= maximum 6))
+      (dotimes (i minimum) (funcall store i (aref registers i)))
+      (let ((reg (aref registers minimum)))
+        (octets c #x48 #x83 #xf9 minimum ; cmp rcx, minimum
+                (if (< reg 8) #x48 #x49) #x0f #x47 (+ #xc0 (mod reg 8))) ; cmova rax, reg
+        (funcall store minimum 0))
+      (return-from emit-ranged-entry nil))
     (when exact-rest
       ;; The equality guard proves every argument register is supplied.
       ;; A miss still has the original registers and zero in RAX.
@@ -1973,7 +1985,7 @@
             (when stores (setf exact-rest (cons (fresh-label) stores)))))
         (if minimum
             (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment
-                               (when drain (fresh-label)) exact-rest)
+                               (when drain (fresh-label)) exact-rest return-roots)
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)

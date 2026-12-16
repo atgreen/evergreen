@@ -769,6 +769,26 @@
                 (test-core 2 6 '((1 :copy 4 1) (2 :copy 5 0) (3 :poll)
                                 (4 :copy 2 4) (5 :copy 3 5) (6 :return 2 3)))
                 967 1 :bank nil))
+;; Six arguments use only registers. The seventh comes from the caller's
+;; stack. Forward the selected object after both kinds of collection.
+(save-assigned "ROOT-OPTIONAL"
+               (build-assigned-machine
+                (make-core-function
+                 :arity 8 :minimum 6 :homes 10
+                 :operations '((1 :constant 8 6) (2 :branch-eq 7 8 omitted)
+                               (3 :copy 0 6) (4 :label omitted)
+                               (5 :call 9 0 1) (6 :poll) (7 :forward-call nil 0 0)))
+                968 1))
+
+;; The fifth argument uses an extended register. Keep both its selected
+;; value and the tagged count observable across a guard and a moving poll.
+(let ((ops '((1 :add 6 0 4) (2 :poll) (3 :return 1 5 6))))
+  (egcl.abi::save-test "ROOT-COUNT-T1" 969 1 6 7 ops 4)
+  (save-assigned "ROOT-COUNT-T2"
+                 (build-assigned-machine
+                  (make-core-function :arity 6 :minimum 4 :homes 7 :operations ops)
+                  969 1 :guard-fixnums t)))
+
 ;; Bit 31 is the last root in the compact return map.
 (save-assigned "ROOT-LARGE-LOW"
                (build-assigned-machine
