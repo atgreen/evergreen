@@ -15,6 +15,8 @@
 //! | 4  | Unix seconds | UTC offset in seconds east * 2 + 1 if DST applies |
 //! | 5  |              | allocated bytes on the current heap              |
 //! | 6  |              | cumulative collection pause microseconds         |
+//! | 7  |              | wall clock nanoseconds since the Unix epoch      |
+//! | 8  |              | monotonic nanoseconds since the first call        |
 //!
 //! Internal time units are microseconds.
 use super::Execution;
@@ -53,11 +55,29 @@ fn local_offset(unix: i64) -> Option<(i64, bool)> {
 }
 
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
+    static START: OnceLock<Instant> = OnceLock::new();
     let fixnum = |v: usize| (v & 1 == 0).then_some((v as isize) >> 1);
-    match (args.first().copied().and_then(fixnum), &args[args.len().min(1)..]) {
-        (Some(0), []) => {
-            static START: OnceLock<Instant> = OnceLock::new();
-            micros(START.get_or_init(Instant::now).elapsed())
+    match (
+        args.first().copied().and_then(fixnum),
+        &args[args.len().min(1)..],
+    ) {
+        (Some(0), []) => micros(START.get_or_init(Instant::now).elapsed()),
+        (Some(mode @ (7 | 8)), []) => {
+            let ns = if mode == 7 {
+                match SystemTime::now().duration_since(UNIX_EPOCH) {
+                    Ok(d) => d.as_nanos() as i128,
+                    Err(e) => -(e.duration().as_nanos() as i128),
+                }
+            } else {
+                START.get_or_init(Instant::now).elapsed().as_nanos() as i128
+            };
+            if (-(1i128 << 62)..(1i128 << 62)).contains(&ns) {
+                return (ns as usize) << 1;
+            }
+            let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+            let result =
+                crate::data::integer_value(&mut heap.objects, &crate::bignum::Int::from_i128(ns));
+            super::allocation_result(exec, result, heap.objects.due())
         }
         (Some(1), []) => {
             // A timespec: seconds and nanoseconds.

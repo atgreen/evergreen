@@ -153,6 +153,10 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
 
+    shutil.copyfile(here / "function-cells.lisp", work / "function-cells.lisp")
+    run('(compile-file "function-cells.lisp")')
+    assert run('(load "function-cells.fasl")\n') == ["T"]
+
     shutil.copyfile(here / "crypto.lisp", work / "crypto.lisp")
     assert run('(load "crypto.lisp")\n') == ["T"]
     shutil.copyfile(here / "funcallable.lisp", work / "funcallable.lisp")

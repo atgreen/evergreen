@@ -322,18 +322,20 @@ pub(super) unsafe extern "C" fn symbol_cell(
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
             heap.objects.layout(value) == Some(CALLABLE_LAYOUT)
         };
+        // A new name in the helper arena may alias a pinned image
+        // function just as an existing primary binding can.
         let publishable = mode == 11
             && args.len() == 3
             && (closure(args[2])
-                || context
-                    .as_ref()
-                    .and_then(|ctx| ctx.helpers.as_ref())
-                    .is_some_and(|arena| {
-                        arena.code.bodies.iter().any(|b| {
-                            std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize
-                                == args[2]
-                        })
-                    }));
+                || context.as_ref().is_some_and(|ctx| {
+                    let matches = |b: &super::Body| {
+                        std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == args[2]
+                    };
+                    ctx.helpers
+                        .as_ref()
+                        .is_some_and(|arena| arena.code.bodies.iter().any(matches))
+                        || ctx.bodies.iter().any(matches)
+                }));
         if !static_slot {
             let Some(arena) = context.and_then(|ctx| ctx.helpers.as_deref_mut()) else {
                 return exec.nil;
@@ -436,11 +438,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
             args[2]
         } else if let Some(&body) = args.get(2) {
             // Accept only installed code or a managed closure.
-            if !publishable
-                && !context.bodies.iter().any(|b| {
-                    std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == body
-                })
-            {
+            if !publishable {
                 exec.pending = exec.type_error;
                 return exec.nil;
             }

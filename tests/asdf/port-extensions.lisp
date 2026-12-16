@@ -86,3 +86,10 @@
 (let ((threads (loop repeat 3 collect (egcl-thread:make-thread #'increment-with-cas))))
   (mapc #'egcl-thread:join-thread threads))
 (assert (= 1500 (car *cas-cell*)))
+
+(let ((before (get-universal-time))
+      (start (egcl-ext:real-time-nanoseconds)))
+  (multiple-value-bind (seconds nanos) (egcl-ext:get-precise-time)
+    (assert (<= before seconds (get-universal-time)))
+    (assert (<= 0 nanos 999999999)))
+  (assert (<= start (egcl-ext:real-time-nanoseconds))))
