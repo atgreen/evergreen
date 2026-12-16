@@ -716,6 +716,43 @@ def check_primary_cache(call):
         assert cached(name) == ":COLD"
         assert call(f"({name} {arg})") == ":SPECIAL"
 
+    # An EQL competitor for an object with the same class as the hot
+    # second argument invalidates a class-pair proof.
+    call("(defmethod pair-id ((x cache-peer) (y cache-base)) :ordinary)")
+    call("(defmethod pair-id ((x cache-peer) (y (eql *same-base*))) :special)")
+    assert call("(dotimes (i 40) (pair-id *peer* *obj*))") == "NIL"
+    assert cached("pair-id") == ":COLD"
+    assert call("(pair-id *peer* *same-base*)") == ":SPECIAL"
+
+    # Keep the first argument fixed and vary only the second. Two exact
+    # classes fit, while a third has a next-method chain and must miss.
+    call("(defmethod pair-pick ((x cache-base) (y cache-base)) (values :base 1))")
+    call("(defmethod pair-pick ((x cache-base) (y cache-peer)) (values :peer 2))")
+    call("(defmethod pair-pick ((x cache-base) (y cache-child)) (list :child (call-next-method)))")
+    call("(defmethod pair-pick ((x cache-peer) (y cache-base)) :reverse)")
+    call("(defparameter *pick* #'pair-pick)")
+    assert call("(dotimes (i 32) (pair-pick *obj* *obj*))") == "NIL"
+    assert cached("pair-pick") == ":HOT"
+    assert call("(multiple-value-list (pair-pick *obj* *peer*))") == "(:PEER 2)"
+    assert call("(egcl-ext:generic-receiver-profile 'pair-pick)") == "((CACHE-BASE 33))"
+    for tier in ("1", "2"):
+        deadline = time.monotonic() + 30
+        while call("(egcl-ext:function-tier 'pair-pick)") != tier:
+            assert tier == "2" and time.monotonic() < deadline
+            assert call("(dotimes (i 5000) (pair-pick *obj* *obj*) (pair-pick *obj* *peer*))") == "NIL"
+            time.sleep(.01)
+        assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+        assert call("(multiple-value-list (pair-pick *obj* *obj*))") == "(:BASE 1)"
+        assert call("(multiple-value-list (pair-pick *obj* *peer*))") == "(:PEER 2)"
+        assert call("(pair-pick *obj* *child*)") == "(:CHILD :BASE)"
+        assert call("(handler-case (pair-pick *obj* 1) (error () :missing))") == ":MISSING"
+        assert call("(dotimes (i 40) (pair-pick *peer* *obj*))") == "NIL"
+        assert call("(pair-pick *peer* *obj*)") == ":REVERSE"
+        assert cached("pair-pick", secondary=True) == ":HOT"
+    call("(defmethod pair-pick ((x cache-base) (y cache-peer)) (values :new 3))")
+    assert call("(multiple-value-list (funcall *pick* *obj* *peer*))") == "(:NEW 3)"
+    assert cached("pair-pick") == cached("pair-pick", secondary=True) == ":COLD"
+
     # Matching one argument by class cannot prove either EQL constraint.
     for name, args, good, bad in [
         ("cache-id", "((x (eql *obj*)))", "*obj*", "(make-instance 'cache-base)"),

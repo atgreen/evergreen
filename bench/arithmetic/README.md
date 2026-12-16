@@ -2328,3 +2328,30 @@ method selection. The live entry can now cache a different validated
 primary for each of its two receiver keys. EQL constraints, auxiliary
 methods, dispatch on a second argument and method chains still use
 the general path. The generated dispatcher still calls the method.
+
+### Two specialized arguments (eg2-64tw)
+
+Run `dispatch.py BASELINE CANDIDATE --class-pairs --baseline-iterations
+1450000 --iterations 14000000` on Linux x86-64, CPU 3, against bb979283e.
+The first receiver stays fixed. The second alternates between two sibling
+classes that both store 3. Only one method adds 1 to the reader result.
+Check 3*n + floor(n/2) and the tiers of the driver, generic and reader.
+Use `--t1` for the T1 control and `--sbcl-iterations 65000000` for SBCL
+2.6.10 (speed 3, safety 1, debug 0). Use 24 million iterations per
+binary for one-class and sibling controls. Each row reports median
+process CPU ns per iteration and a paired ratio over 15 randomized
+pairs. Local verification overlapped the T1 and receiver controls.
+
+| Comparison | Baseline ns | Candidate ns | Paired CPU ratio and 95% interval |
+|---|---:|---:|---:|
+| Class pairs T2 | 227.52 | 29.75 | 0.1306 [0.1285, 0.1517] |
+| Class pairs T1 | 243.84 | 39.68 | 0.1628 [0.1622, 0.1630] |
+| Class pairs vs SBCL | 6.46 | 29.99 | 4.5582 [4.4492, 4.6008] |
+| One class T2 | 16.42 | 16.51 | 1.0047 [0.9959, 1.0088] |
+| Siblings T2 | 17.83 | 17.83 | 1.0008 [0.9947, 1.0105] |
+
+The outer dispatcher checks the current method list and receiver
+class. A closure then checks the second class and calls the validated
+primary. Both tiers avoid repeated applicability calculations. These
+figures include the closure and ordinary method call. They measure
+the benefit of caching, with no claim of method inlining.
