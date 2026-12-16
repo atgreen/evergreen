@@ -312,6 +312,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_linkage(call)
             check_generic_entry(call)
             check_primary_cache(call)
+            check_designators(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -423,6 +424,29 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert any(op.startswith("add ") for op in hot), hot
     check_leaf(leaf, work)
     check_loop(body, work)
+
+
+def check_designators(call):
+    # Change the target after training. Function objects retain identity,
+    # whereas a symbol must see the replacement and builtins need lookup.
+    call("(defun many-results (x) (values (+ x 1) :saved))")
+    call("(defparameter *old-results* #'many-results)")
+    call("(defparameter *adder* (let ((n 5)) (lambda (x) (+ n x))))")
+    modes = {"indirect": "(funcall fn x)", "spread": "(apply fn (list x))",
+             "through-values": "(multiple-value-call fn (values x))"}
+    for name, body in modes.items():
+        call(f"(defun {name} (fn x) {body})")
+        assert call(f"(multiple-value-list ({name} *old-results* 4))") == "(5 :SAVED)"
+        deadline = time.monotonic() + 20
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 5000) ({name} *old-results* i))") == "NIL"
+            time.sleep(.02)
+    call("(defun many-results (x) (values (+ x 2) :new))")
+    for name in modes:
+        for target, expected in [("*old-results*", "(5 :SAVED)"), ("'many-results", "(6 :NEW)"),
+                                 ("'1+", "(5)"), ("*adder*", "(9)")]:
+            assert call(f"(multiple-value-list ({name} {target} 4))") == expected, (name, target)
 
 
 def check_generic_entry(call):

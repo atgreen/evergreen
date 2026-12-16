@@ -2043,3 +2043,38 @@ warm process CPU times per iteration, including both generic calls.
 The final row also includes the same-session COMPILE-FILE fix. It is
 a separate comparison with SBCL. No timing difference is attributed
 to that fix. Warmup took 290 ms for EGCL and under 1 ms for SBCL.
+
+### Calling a function object directly (eg2-9tqb)
+
+Use dispatch.py BASELINE CANDIDATE with --funcall function
+--iterations 180000000 or --funcall symbol --iterations 7000000.
+For the SBCL rows use sbcl as BASELINE and --sbcl-iterations 160000000.
+The CLOS control uses the original harness with --iterations 8000000.
+The loop and callee both reach T2 automatically. Each iteration calls
+the supplied OP on the previous result. The harness checks the final
+sum on every sample.
+
+```lisp
+(defun bench-add (x) (+ x 3))
+(defun bench-method (n op)
+  (let ((x 0)) (dotimes (i n x) (setf x (funcall op x)))))
+```
+
+Linux x86-64, CPU 3, 15 randomized pairs per row. Median warm process
+CPU ns per iteration and median paired ratios with 95% bootstrap
+intervals. Baseline EGCL is b922af0c0. SBCL uses speed 3, safety 1
+and debug 0 on the same undeclared Lisp.
+
+| OP | Baseline | Baseline ns | Candidate ns | CPU ratio |
+|---|---|---:|---:|---|
+| #'bench-add | EGCL | 4.659 | 1.605 | 0.3440 [0.3437, 0.3453] |
+| #'bench-add | SBCL | 2.099 | 1.607 | 0.7657 [0.7639, 0.7677] |
+| 'bench-add | EGCL | 44.678 | 43.263 | 0.9670 [0.9600, 0.9774] |
+| 'bench-add | SBCL | 2.310 | 45.432 | 19.6720 [19.5571, 19.7443] |
+| BENCH-METHOD CLOS | EGCL | 40.696 | 38.581 | 0.9479 [0.9460, 0.9556] |
+
+The installed T2 function grew from 547 to 644 bytes. In the new body
+a callable jumps from +0xd6 to +0x10c, skipping the resolver call at
++0xee. The ordinary invocation still tests the callable tag and executes
+CALL *0x5(%rax) at +0x130. The backedge at +0x167 returns to the poll.
+Symbols still need the resolver. See eg2-mk71 for their remaining cost.
