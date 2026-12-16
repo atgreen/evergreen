@@ -93,7 +93,7 @@
           (aref (cdr record) 0)))))
 
 #+egcl
-(defun compile-helper-t2 (bytes observations)
+(defun compile-helper-t2 (bytes observations imports)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
   ;; AArch64 and ppc64le have no optimizing tier yet.
@@ -111,7 +111,9 @@
           (declare (special *prefer-ties*))
           (coerce (if (eq egcl.abi::*target-architecture* :s390x)
                       (funcall 'emit-assigned-s390x machine)
-                      (funcall 'emit-assigned-x64 machine :helper-backoff t))
+                      (if imports
+                          (funcall 'emit-reader-t2 machine imports)
+                          (funcall 'emit-assigned-x64 machine :helper-backoff t)))
                   'simple-vector)))
     (error () nil)))
 

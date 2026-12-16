@@ -142,10 +142,16 @@ use egcl_runtime::code::{LiveRequest, LiveWorker};
 enum Request {
     Osr(LiveRequest),
     Linked(u32, u32, Vec<usize>),
-    Helper(Vec<u8>, Vec<usize>),
+    Helper(Vec<u8>, Vec<usize>, Vec<usize>),
 }
 
-fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>, samples: &[usize]) -> Response {
+fn emit_helper(
+    w: &mut Window,
+    compiler: usize,
+    bytes: Vec<u8>,
+    samples: &[usize],
+    imports: &[usize],
+) -> Response {
     let data = w
         .conses
         .vector(bytes.len(), 0)
@@ -156,9 +162,10 @@ fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>, samples: &[usize
         }
     }
     let observations = profile_vector(w, samples)?;
-    // SAFETY: both vectors belong to the worker. No collection runs
+    let imports = profile_vector(w, imports)?;
+    // SAFETY: all vectors belong to the worker. No collection runs
     // during construction. The compiler roots its arguments on entry.
-    let result = unsafe { w.invoke_allocating(compiler, &[data, observations]) }
+    let result = unsafe { w.invoke_allocating(compiler, &[data, observations, imports]) }
         .map_err(|code| format!("helper compilation failed (transfer {code})"))?;
     copy_object(w, &result, "helper")
 }
@@ -226,9 +233,9 @@ impl Worker {
                     &names[definition as usize - 1],
                     &samples,
                 ),
-                Request::Helper(bytes, samples) => helper
+                Request::Helper(bytes, samples, imports) => helper
                     .ok_or_else(|| "missing helper compiler".to_owned())
-                    .and_then(|slot| emit_helper(w, slot, bytes, &samples)),
+                    .and_then(|slot| emit_helper(w, slot, bytes, &samples, &imports)),
             };
             if let Some((id, start)) = entry {
                 let us = start.elapsed().as_micros() as u64;
@@ -386,6 +393,14 @@ impl Background {
         // cross to the worker, never tagged words or addresses.
         let data = unsafe { w.helper_input(input, &ticket, true) }.map_err(load_error)?;
         let bytes = copy_object(w, &[data], &name)?;
+        // SAFETY: obtain the owner's pools only after copying Core. No
+        // pool pointer survives another invocation or reaches the worker.
+        let imports = if cfg!(target_arch = "x86_64") {
+            let pools = unsafe { w.helper_input(input, &ticket, false) }.map_err(load_error)?;
+            w.helper_imports(pools)
+        } else {
+            Vec::new()
+        };
         let samples = w.helper_arithmetic_samples(site);
         let trigger = if w.helper_generic_retry(site.definition) {
             "generic-retry"
@@ -396,7 +411,7 @@ impl Background {
         self.sender
             .as_ref()
             .unwrap()
-            .send(Request::Helper(bytes, samples))
+            .send(Request::Helper(bytes, samples, imports))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
             helper: Some((input, name)),

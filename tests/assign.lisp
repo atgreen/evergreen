@@ -16,7 +16,7 @@
 
 ;; Reader proofs follow the entry SSA name through copies. Distinct
 ;; arguments, a reassigned input or conflicting layouts cannot share one.
-(flet ((proofs (ops &optional excluded)
+(flet ((proofs (ops &optional excluded imports)
          (let ((core (test-core 2 6 ops)))
            (setf (core-function-notinline core) excluded)
            (nth-value 1
@@ -25,10 +25,13 @@
               (lambda (definition revision kind)
                 (assert (and (= revision 1) (eq kind :structure)))
                 (test-core 1 2 `((1 :structure 1 (:read 0 ((,definition nil))) 0)
-                                 (2 :return 1)))))))))
+                                 (2 :return 1)))) imports)))))
   (let ((same '((1 :copy 2 0) (2 :call 3 6 0) (3 :poll)
                 (4 :call 4 6 2) (5 :return 3 4))))
     (assert (equal '((0 . 7)) (proofs same)))
+    (assert (equal '((0 . 3)) (proofs same nil #(0 0 0 0 0 0 3))))
+    (assert (null (proofs same nil #(0 0 0 0 0 0 0))))
+    (assert (null (proofs same nil #(7))))
     (assert (null (proofs same '(4)))))
   (assert (null (proofs '((1 :call 3 6 0) (2 :copy 0 1) (3 :call 4 6 0) (4 :return 3 4)))))
   (assert (null (proofs '((1 :call 3 6 0) (2 :call 4 6 0) (3 :call 5 7 0) (4 :return 3 4 5))))))
