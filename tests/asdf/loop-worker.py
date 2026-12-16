@@ -967,6 +967,8 @@ def check_generic_entry(call):
     # The generated dispatcher needs retained Core just like a DEFUN.
     # Method replacement must still update the original live plan.
     call("(defgeneric dispatch-it (x))")
+    call("(defmethod sibling-dispatch ((x integer)) (- x 1))")
+    assert call("(eq #'dispatch-it #'sibling-dispatch)") == "NIL"
     def check_results():
         assert call("(multiple-value-list (dispatch-it -1))") == "NIL"
         assert call("(multiple-value-list (dispatch-it -2))") == "(1 2 3 4 5 6 7 8 9)"
@@ -993,6 +995,9 @@ def check_generic_entry(call):
     assert call("(dotimes (i 300000) (cons i i))") == "NIL"
     assert call("(multiple-value-list (funcall *saved-dispatch* 41))") == "(43 :NEW)"
     assert call("(egcl-ext:function-tier 'dispatch-it)") == "2"
+    assert call("(sibling-dispatch 41)") == "40"
+    assert call("(egcl-ext:function-tier 'sibling-dispatch)") == "1"
+    assert call("(egcl-ext:generic-receiver-profile-count 'sibling-dispatch)") == "1"
 
     # A generic with no methods can change its optional tail without
     # replacing the callable. NIL is a supplied argument in either slot.

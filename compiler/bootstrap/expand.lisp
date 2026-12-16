@@ -23,6 +23,7 @@
   (compile-values (make-hash-table))
   (helpers (make-hash-table :test #'equal))
   (helper-generics (make-hash-table :test #'equal))
+  generic-installer
   (helper-links (make-hash-table :test #'equal))
   (condition-constructors (make-hash-table))
   (macros (make-hash-table))
