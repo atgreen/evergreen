@@ -540,6 +540,38 @@
                    (or (null (cdr specs)) (eq (second specs) t)))
         (return nil)))))
 
+(defun %class-pair-methods (methods)
+  ;; Check even the rows that failed to match on the training call.
+  (dolist (row methods t)
+    (let ((specs (third row)))
+      (unless (and (eq (car row) :primary) (= 2 (length specs))
+                   (symbolp (first specs)) (symbolp (second specs)))
+        (return nil)))))
+
+(defun %second-dispatch (name methods descriptor key primary)
+  ;; The outer entry guards method-list identity and the first exact
+  ;; class. This closure is private to that pair of guards. Its callers
+  ;; already counted the receiver, including on a second-class miss.
+  (let ((extra nil))
+    (lambda (next a b)
+      (declare (ignore next))
+      ;; Read a single immutable class/function pair, even if two
+      ;; misses compete to populate the second entry.
+      (let ((class (when (%instance-p b) (%instance-class b))) (entry extra))
+        (cond ((eq class key) (funcall primary nil a b))
+              ((and entry (eq class (car entry))) (funcall (cdr entry) nil a b))
+              (t
+               (let* ((args (list a b))
+                      (sorted (%applicable-methods methods args descriptor)))
+                 (cond ((null sorted) (error "No applicable method for ~A" name))
+                       ((cdr sorted)
+                        (%invoke-chain name methods descriptor sorted nil t args))
+                       (t
+                        (let ((fn (second (car sorted))))
+                          (when (and class (null entry))
+                            (setf extra (cons class fn)))
+                          (funcall fn nil a b)))))))))))
+
 (defun %dispatch (name state args profile)
   (let* ((methods (car state)) (descriptor (cdr state))
          (index (when (and args name)
@@ -564,9 +596,15 @@
           (progn
             (when (and profile index (< index 2) (cdr methods)
                        (<= (length args) 2)
-                       (= (length args) (length (third (car sorted))))
-                       (%receiver-only-methods methods))
-              (%cache-primary profile sorted (car args) index))
+                       (= (length args) (length (third (car sorted)))))
+              (cond ((%receiver-only-methods methods)
+                     (%cache-primary profile sorted (car args) index))
+                    ((and (%instance-p (car args)) (%instance-p (second args))
+                          (%class-pair-methods methods))
+                     (setf (svref profile (+ 11 index))
+                           (%second-dispatch name methods descriptor
+                                             (%instance-class (second args))
+                                             (second (car sorted)))))))
             (apply (second (car sorted)) nil args))
           (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))))
 

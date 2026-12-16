@@ -194,7 +194,7 @@ worker can promote a dispatcher without freezing its method list. For
 one primary with exactly one or two required arguments supplied, the
 dispatcher calls the method with an empty next-method continuation.
 After 32 observations of the first receiver class, a successful match
-can cache the primary function. This requires a standard instance,
+can cache a primary directly. This requires a standard instance,
 a class specializer (including T) and an unrestricted second argument
 if present. The second observed class can cache its own function
 after a successful check at 32 observations. If the first class
@@ -205,6 +205,15 @@ The dispatcher checks that exactly one method applies to this receiver
 and that every competing method is also a primary whose applicability
 depends only on the receiver class. An EQL specializer anywhere in
 the method list rules this out, even if it missed on the training call.
+
+When two required arguments are specialized, a hot first class can
+instead select a closure that checks the exact class of the second
+instance. Both arguments must be instances on the training call. All
+competing methods must be primaries with class specializers. A closure
+remembers up to two second classes with a single applicable primary
+each. Other calls repeat applicability checks and preserve any chain
+of next methods. The outer dispatcher records each call once, including
+a second-class miss. Only the outer dispatcher promotes independently.
 
 Each hit checks method-list identity and the exact class object, updates
 both counts and forwards all return values. A miss uses ordinary dispatch
