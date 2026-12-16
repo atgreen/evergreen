@@ -1552,6 +1552,28 @@ egcl-fiber:*pinned-blocking-action*
 """)
     assert output[-1] == "(T 0 NIL 270 NIL T 299 2401)", output
 
+    # The lookup strategy follows the table through growth and a moving GC.
+    # A present NIL must still be distinguishable from a missing entry.
+    output = run("""(dolist (sync '(nil t))
+  (dolist (weak '(nil :key :value :key-and-value))
+    (dolist (test '(eq eql equal equalp))
+      (let ((h (make-hash-table :test test :weakness weak :synchronized sync))
+            (k (copy-seq "AA")) (v (copy-seq "B8")))
+        (setf (gethash k h) nil (gethash v h) k)
+        (dotimes (i 32) (setf (gethash i h) i))
+        (egcl-ext:gc :full t)
+        (assert (equal (multiple-value-list (gethash k h 99)) '(nil t)))
+        (assert (eq (gethash v h) k))
+        (assert (eq (gethash (copy-seq "B8") h)
+                    (if (member test '(equal equalp)) k nil)))
+        (assert (remhash k h))
+        (assert (equal (multiple-value-list (gethash k h 99)) '(99 nil)))))))
+(let ((h (make-hash-table :test 'eql)))
+  (setf (gethash (+ 1d0 2d0) h) :float (gethash 3 h) :integer)
+  (list (gethash 3d0 h) (gethash 3 h)))
+""")
+    assert output[-2:] == ["NIL", "(:FLOAT :INTEGER)"], output
+
     # Exercise both the recursive CAR and iterative CDR paths in the
     # resident compiler, then share that cycle across a deep graph.
     output = run("""(in-package :egcl.xc)
