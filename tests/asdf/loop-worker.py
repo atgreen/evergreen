@@ -423,7 +423,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                 call_and_check = rb"\xff\x50\x05\x0f\x82.{4}"
                 recovery = rb"\xeb\x19.{25}" if tier == "T1" else b""
                 epilogue = rb"\xf8\x48\x8d\x65\x00\x5d\xc3"
-                assert re.search(call_and_check + recovery + epilogue, body, re.S), tier
+                tail = bytes.fromhex("48 83 3c 24 06 77 08 48 8d 65 00 5d ff 60 05")
+                assert (tail in body) == (tier == "T2")
+                prefix = re.escape(tail) if tier == "T2" else b""
+                assert re.search(prefix + call_and_check + recovery + epilogue, body, re.S), tier
         [body] = installed(dump, "COMMON-LISP-USER::FLEXIBLE", tier)
         rows = decode(body, work)
         for offset, jump in (("0xf8", "jbe"), ("0xe0", "ja"), ("0x90", "jbe")):
@@ -755,6 +758,19 @@ def check_rest_forwarding(call):
                     "(forward-all #'many 9)))") == "(1 2 3 4 5)"
         assert call("(handler-case (forward-all 'missing-rest-target 3) "
                     "(undefined-function (e) (cell-error-name e)))") == "MISSING-REST-TARGET"
+    # An ordinary recursive CALL would overflow the native stack.
+    call("(defun bounce (fn n) (if (> n 0) (funcall fn fn (- n 1)) (values 7 8 9 10 11)))")
+    call("(defun send-one (fn x &rest xs) (funcall fn x))")
+    for name, form in (("bounce", "(bounce #'bounce 30)"), ("send-one", "(send-one #'1+ i)")):
+        deadline = time.monotonic() + 20
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 2000) {form})") == "NIL"
+            time.sleep(.02)
+    assert call("(multiple-value-list (bounce #'bounce 250000))") == "(7 8 9 10 11)"
+    # Stack arguments require a mapped fallback even with just one outgoing value.
+    assert call("(multiple-value-list (send-one 'many 7 1 2 3 4 5 6))") == "(7 8 3 4 5 6)"
+    assert call("(multiple-value-list (catch 'done (send-one #'leave-now 5 1 2 3 4 5)))") == "(5 :LEFT)"
     # A pending cleanup must still run before the caller receives results.
     call("(defparameter *cleaned* nil)")
     call("(defun protected-relay (fn &rest xs) "

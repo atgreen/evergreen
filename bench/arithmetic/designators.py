@@ -24,7 +24,8 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1, allow_
     defs = [f"(defun check-{i} ({params}) {body})" for i, body in enumerate(bodies)]
     actuals = " 7" * arguments
     names = [f"check-{i}" for i in range(width)]
-    prefix = "#'" if mode in ("object", "relay") else "'"
+    relay = mode in ("relay", "fixed")
+    prefix = "#'" if relay or mode == "object" else "'"
     args = " ".join(prefix + key for key in (predicates if mode == "builtin" else names))
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
@@ -64,11 +65,13 @@ def trial(binary, registry, mode, width, iterations, counts, arguments=1, allow_
         call(f"(defparameter *test* (alexandria:conjoin {args}))")
         if mode == "relay":
             call("(defun relay (fn &rest args) (apply fn args))")
-        operator = "relay" if mode == "relay" else "funcall"
+        elif mode == "fixed":
+            call("(defun relay (fn x) (funcall fn x))")
+        operator = "relay" if relay else "funcall"
         call("(defun exercise (fn n) (let ((k 0)) (dotimes (i n k) "
              f"(when ({operator} fn{actuals}) (incf k)))))")
         query = "(egcl-ext:function-tier 'exercise)"
-        if mode == "relay":
+        if relay:
             query = f"(min {query} (egcl-ext:function-tier 'relay))"
         # A width-one CONJOIN returns the designator itself. With
         # several predicates the timed function is a lifted closure.
@@ -128,8 +131,11 @@ def main():
     parser.add_argument("--widths", type=int, choices=range(1, 6), nargs="+", default=range(1, 6))
     parser.add_argument("--arguments", type=int, choices=(0, 1, 2, 8), default=1,
                         help="arguments per predicate (non-unary trials use function objects only)")
-    parser.add_argument("--relay", action="store_true",
+    relays = parser.add_mutually_exclusive_group()
+    relays.add_argument("--relay", action="store_true",
                         help="pass one function object through a named &rest/APPLY relay")
+    relays.add_argument("--fixed-relay", action="store_true",
+                        help="pass one function object through a named unary FUNCALL relay")
     parser.add_argument("--allow-untracked", action="store_true",
                         help="allow older baselines that cannot identify the closure tier")
     args = parser.parse_args()
@@ -140,7 +146,11 @@ def main():
     out.writerow(["pair", "binary", "mode", "predicates", "iterations",
                   "warm_cpu_ns", "cpu_ns", "lookups", "closure_tier"])
     modes = ("symbol", "object", "builtin") if args.arguments == 1 else ("object",)
-    if args.relay:
+    if args.fixed_relay:
+        if args.arguments != 1:
+            parser.error("--fixed-relay requires one argument")
+        args.widths, modes = (1,), ("fixed",)
+    elif args.relay:
         args.widths, modes = (1,), ("relay",)
     for width in args.widths:
         for mode in modes:

@@ -30,6 +30,37 @@ Before touching a large frame compare prospective low address to the execution l
 * Global, captured, generic and primitive function objects have the same entry prefix. A primitive requiring Rust has a generated adapter. A generic dispatch miss runs Lisp method selection with a rooted argument vector. Neither changes the public entry convention. No direct global address constant without a dependency protocol.
 * Self and mutual tail jumps require sufficient rounded incoming space, restored frame and stack pointers, no outstanding cleanup, catch, binding, handler, restart or live lexical target, and a valid poll on cycles. Parallel move before teardown. Otherwise CALL and forward all results or transfer. No guarantee of unbounded arbitrary tail recursion.
 
+### Indirect tail calls on x86-64
+
+T2 can return a complete result packet by jumping to a resolved callable.
+An eligible SAVE-INVOKE leads directly to RETURN-SAVED or reaches it
+through unconditional joins. Before packing arguments, check for a poll
+request. The slow edge saves live registers to mapped homes and reloads
+them after collection. Resolve symbols and check the callable tag while
+the forwarding frame can still report an error.
+
+Both argument lists must fit in six registers. A ranged entry checks its
+original count at [rsp] because removing a frame with incoming stack
+arguments would hide those words from the stack walker. The resolved
+target is in RAX and ECX holds the outgoing count.
+
+```asm
+cmpq $6, (%rsp)       # ranged entries only
+ja .Lordinary         # skip eight bytes
+lea (%rbp), %rsp
+pop %rbp
+jmp *5(%rax)
+.Lordinary:           # ranged entries only
+call *5(%rax)
+jc .Ltransfer
+```
+
+The jump inherits the caller's return address. All values and the
+transfer flag propagate directly. Only the fallback CALL needs a return
+map. Keep ordinary calls for dynamic bindings and control records,
+borrowed stack storage, recovery barriers, and OSR entries. T1 retains
+the original after-call continuation for recovery.
+
 ### Named linkage
 
 Each global reference has a stable, traced binding slot in a nearby writable linkage page. Put the raw entry directly at byte 8 of the callable, tagged 0011. Publish a replacement callable on redefinition. Promotion atomically updates the entry in the same callable. Preserve older callable identities. On x86-64 the hot sequence is
