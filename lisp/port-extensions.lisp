@@ -4,24 +4,65 @@
 (defpackage :egcl-ports (:use :cl))
 (in-package :egcl-ports)
 
-;;; Serialize compare-and-swap operations across native threads. Keep
-;;; user argument evaluation outside the lock. The normal SETF writer
-;;; supplies any generational and concurrent collector barriers.
+;;; Compare-and-swap. CAR, CDR, FIRST, REST and SVREF use a hardware
+;;; compare-exchange on the field, atomic even against plain stores from
+;;; other threads, and return the value observed: the swap happened
+;;; exactly when it is EQ to OLD. Place subforms, OLD and NEW are each
+;;; evaluated once, in that order. Other places still serialize through
+;;; one lock, which is not atomic against plain stores.
 (defvar *cas-lock* (egcl-thread:make-mutex :name "CAS" :recursive t))
 
+(defun atomic-place (place env)
+  ;; (kind object index) for a hardware compare-exchange, or NIL.
+  (declare (ignore env))
+  (progn
+    (when (consp place)
+      (case (car place)
+        ((car first) (and (= (length place) 2) (list 0 (second place) 0)))
+        ((cdr rest) (and (= (length place) 2) (list 1 (second place) 0)))
+        (svref (and (= (length place) 3) (list 2 (second place) (third place))))))))
+
 (defmacro cas (place old new &environment env)
-  (multiple-value-bind (temps values stores writer reader)
-      (get-setf-expansion place env)
-    (unless (= (length stores) 1)
-      (error "CAS requires a single-valued place: ~S" place))
-    (let ((expected (gensym)) (actual (gensym)))
-      `(let* (,@(mapcar #'list temps values)
-              (,expected ,old)
-              (,(car stores) ,new))
-         (egcl-thread:with-mutex (*cas-lock*)
-           (let ((,actual ,reader))
-             (when (eq ,expected ,actual) ,writer)
-             ,actual))))))
+  (let ((atomic (atomic-place place env)))
+    (if atomic
+        (destructuring-bind (kind object index) atomic
+          `(egcl-prim:atomic-operation ,kind ,object ,index ,old ,new))
+        (multiple-value-bind (temps values stores writer reader)
+            (get-setf-expansion place env)
+          (unless (= (length stores) 1)
+            (error "CAS requires a single-valued place: ~S" place))
+          (let ((expected (gensym)) (actual (gensym)))
+            `(let* (,@(mapcar #'list temps values)
+                    (,expected ,old)
+                    (,(car stores) ,new))
+               (egcl-thread:with-mutex (*cas-lock*)
+                 (let ((,actual ,reader))
+                   (when (eq ,expected ,actual) ,writer)
+                   ,actual))))))))
+
+(defun atomic-update-expansion (place delta operator env)
+  ;; Retry a compare-exchange until it installs OPERATOR applied to the
+  ;; value it read. Return the previous value, as SB-EXT:ATOMIC-INCF.
+  (let ((atomic (atomic-place place env)))
+    (unless atomic
+      (error "Atomic update requires a CAR, CDR or SVREF place: ~S" place))
+    (destructuring-bind (kind object index) atomic
+      (let ((o (gensym)) (i (gensym)) (d (gensym)) (old (gensym)))
+        `(let ((,o ,object) (,i ,index) (,d ,delta))
+           (declare (ignorable ,i))
+           (loop
+             (let ((,old ,(ecase kind
+                            (0 `(car ,o))
+                            (1 `(cdr ,o))
+                            (2 `(svref ,o ,i)))))
+               (when (eq ,old (egcl-prim:atomic-operation ,kind ,o ,i ,old (,operator ,old ,d)))
+                 (return ,old)))))))))
+
+(defmacro atomic-incf (place &optional (delta 1) &environment env)
+  (atomic-update-expansion place delta '+ env))
+
+(defmacro atomic-decf (place &optional (delta 1) &environment env)
+  (atomic-update-expansion place delta '- env))
 
 (defun ascii-format-p (format)
   (let ((name (and (symbolp format) (symbol-name format))))
@@ -103,8 +144,8 @@
     (or (egcl-prim:inflate (packed-octets sequence) mode)
         (error 'stream-error :stream nil))))
 
-(import '(cas string-to-octets octets-to-string inflate) :egcl-ext)
-(export '(cas string-to-octets octets-to-string inflate) :egcl-ext)
+(import '(cas atomic-incf atomic-decf string-to-octets octets-to-string inflate) :egcl-ext)
+(export '(cas atomic-incf atomic-decf string-to-octets octets-to-string inflate) :egcl-ext)
 ;;; Ironclad owns the state vectors. These operations update them in
 ;;; place and return NIL. The numeric selectors match code/crypto.rs.
 (defmacro define-block-operation (name mode &rest args)

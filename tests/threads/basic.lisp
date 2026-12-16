@@ -142,3 +142,17 @@
                                     (progn (write-byte 7 client) (finish-output client)
                                            (egcl-thread:join-thread reader)))
                          (close client) (close server) (egcl::%socket-close listener))))
+
+;; Hardware compare-and-swap: returns the value observed; exact counts
+;; under contention.
+(check "cas" (let ((c (list 0)) (v (vector 0 :a)))
+               (list (egcl-ext:cas (car c) 0 1) (egcl-ext:cas (car c) 0 2) (car c)
+                     (egcl-ext:cas (cdr c) nil :tail) (cdr c)
+                     (egcl-ext:cas (svref v 1) :a :b) (svref v 1)
+                     (egcl-ext:atomic-incf (car c) 5) (egcl-ext:atomic-decf (svref v 0) 3) v)))
+(check "atomic-incf" (let* ((cell (list 0)) (v (vector 0))
+                            (ts (loop repeat 6 collect
+                                  (egcl-thread:make-thread
+                                   (lambda () (dotimes (i 20000) (egcl-ext:atomic-incf (car cell)) (egcl-ext:atomic-decf (svref v 0))))))))
+                       (mapc #'egcl-thread:join-thread ts)
+                       (list (car cell) (svref v 0))))

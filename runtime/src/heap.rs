@@ -368,6 +368,45 @@ impl ConsSpace {
         true
     }
 
+    /// Compare-and-swap the car or cdr of a cons, returning the value
+    /// observed. A success applies the barriers of `store`.
+    pub fn compare_exchange_cons(&mut self, v: usize, cdr: bool, expected: usize, new: usize) -> Option<usize> {
+        let old = self.tenured(v);
+        let young = old.is_some() && (self.objects.marking || self.young_reference(new));
+        let pair: *mut Pair = if let Some(i) = old {
+            self.old_pair_mut(i)
+        } else if let Some(i) = self.nursery(v) {
+            &mut self.young[i]
+        } else {
+            return None;
+        };
+        let field = unsafe { if cdr { &raw mut (*pair).1 } else { &raw mut (*pair).0 } };
+        let atomic = unsafe { std::sync::atomic::AtomicUsize::from_ptr(field) };
+        match atomic.compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(previous) => {
+                if let Some(i) = old {
+                    self.objects.satb.record(previous);
+                    if young {
+                        self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+                    }
+                }
+                Some(previous)
+            }
+            Err(observed) => Some(observed),
+        }
+    }
+
+    /// Compare-and-swap an instance slot or vector element.
+    pub fn compare_exchange_field(&mut self, value: usize, index: usize, expected: usize, new: usize) -> Option<usize> {
+        let tag = value & TAG_MASK as usize;
+        if tag != INSTANCE_TAG as usize && tag != HEAP_TAG as usize {
+            return None;
+        }
+        let nursery = self.nursery(new).is_some();
+        self.objects
+            .exchange(value, objects::Field::Element(index), Some(expected), new, nursery)
+    }
+
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn trace(&self, roots: &[usize], marks: &mut grove::Marks) -> usize {
