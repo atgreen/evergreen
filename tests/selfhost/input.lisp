@@ -19,7 +19,7 @@
   (list 'quote (list (char-code (char-upcase #\λ)) (string-equal "É" "é"))))
 
 (defun main ()
-  (let ((index 99) (events nil))
+  (let ((index 99) (events nil) (world (egcl.xc::%world)))
     (values
      (multiple-value-list
       (with-input-from-string (s (progn (push :source events) "?! abc!")
@@ -45,7 +45,12 @@
      (with-input-from-string (s " ; first
 ; second
    q; final")
-       (list (egcl.xc::next-char s) (read-char s) (egcl.xc::next-char s)))
+       (list (egcl.xc::next-char world s) (read-char s) (egcl.xc::next-char world s)))
+     (with-input-from-string (s ";visible")
+       (setf (egcl.xc::world-terminator-lookup world)
+             (lambda (char) (when (eql char #\;) :constituent)))
+       (assert (eql #\; (egcl.xc::next-char world s)))
+       (read-char s))
      (read-character-token "nEwLiNe)" nil)
      (read-character-token ");" nil)
      (read-character-token "unknown;" t)
