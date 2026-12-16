@@ -129,6 +129,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
+    assert run('(load "port-extensions.lisp")\n') == ["T"]
+
     assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
 """) == ["(0 0 10)"]
 
