@@ -243,3 +243,26 @@ with tempfile.TemporaryDirectory() as tmp:
 (list (local-probe) (macrolet ((hook () 20)) (local-probe))
       (flet ((hook () 30)) (local-probe)))
 """, work) == ["LOCAL-PROBE", "HOOK", "(10 20 :NONE)"]
+
+    (work / "declaration.lisp").write_text("""(egcl-cltl2:define-declaration budget (spec env)
+  (declare (ignore env))
+  (values :declare (cons 'budget (1+ (second spec)))))
+""")
+    run('(compile-file "declaration.lisp")\n', work)
+    assert run("""(load "declaration.fasl")
+(defmacro check-budget (&environment env)
+  (egcl-cltl2:declaration-information
+   'budget (egcl-cltl2:augment-environment env :declare '((budget 41)))))
+(check-budget)
+""", work) == ["T", "CHECK-BUDGET", "42"]
+
+    (work / "restarts.lisp").write_text("""(define-condition wildcard () ())
+(defun try-match ()
+  (restart-case (signal 'wildcard) (resume (answer) answer)))
+""")
+    run('(compile-file "restarts.lisp")\n', work)
+    assert run("""(load "restarts.fasl")
+(try-match)
+(handler-bind ((wildcard (lambda (c) (invoke-restart (find-restart 'resume c) 42))))
+  (try-match))
+""", work) == ["T", "NIL", "42"]
