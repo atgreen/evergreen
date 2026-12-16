@@ -30,6 +30,12 @@
 (defstruct reader-record pad item)
 (defstruct other-record pad item)
 
+(defun forward-item (key row &optional default)
+  (funcall (reader-record-item row) key row default))
+
+(defun linked-forward (key row)
+  (forward-item key row))
+
 (defun read-item (x)
   (list (reader-record-item x)))
 

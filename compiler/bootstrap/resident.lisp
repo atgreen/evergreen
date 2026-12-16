@@ -33,7 +33,9 @@
     ;; packed first operation begins with its length, ID and opcode.
     (let* ((record (aref (aref *linked-core* 1) (1- definition)))
            (words (aref (cdr record) 4)))
-      (when (or (not first-op) (and (> (length words) 2) (eq first-op (aref words 2))))
+      (when (or (not first-op) (and (> (length words) 2) (eq first-op (aref words 2)))
+                (and (eq first-op :reader-forwarder) (eql 4 (aref (cdr record) 0))
+                     (eql 2 (aref (cdr record) 1)) (eql 10 (aref (cdr record) 3))))
         (unpack-core-fields (car record) (cdr record))))))
 
 (defun publish-loaded-function (s name body)

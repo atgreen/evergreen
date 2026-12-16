@@ -2580,6 +2580,51 @@
     (when (and variants (null (cdr variants)) (null (second (car variants))))
       (caar variants))))
 
+(defun x64-reader-forwarder (wrapper resolve)
+  ;; (a b &optional c) -> (funcall (reader b) a b c). Prove the
+  ;; default, argument order and multiple-value return from linked Core.
+  ;; Home 3 holds the argument count and contributes to Core arity.
+  (when (and wrapper (eql 4 (core-function-arity wrapper))
+             (eql 2 (core-function-minimum wrapper)) (not (core-function-rest-p wrapper))
+             (eql 10 (core-function-homes wrapper)) (null (core-function-types wrapper))
+             (null (core-function-notinline wrapper)))
+    (let* ((ops (core-function-operations wrapper)) (slot (fourth (sixth ops)))
+           (label (fifth (second ops))))
+      (when (and (integerp slot)
+                 (equal (mapcar #'cdr ops)
+                        `((:constant 4 3) (:branch-eq 4 3 ,label) (:nil 5)
+                          (:copy 2 5) (:label ,label) (:call 6 ,slot 1)
+                          (:copy 7 6) (:copy 8 0) (:copy 9 1)
+                          (:save-invoke nil 7 8 9 2) (:return-saved))))
+        (let* ((desc (instance-reader-descriptor (funcall resolve (1+ slot) 1 :structure)))
+               (layout (x64-reader-layout desc)))
+          (when layout (list slot layout (second desc))))))))
+
+(defun x64-forwarded-call (c slot projection count imported)
+  (destructuring-bind (reader layout field) projection
+    (let ((miss (gensym)) (selected (gensym)))
+      (x64-guard-binding c slot miss imported)
+      ;; A helper's own slot numbers are local. Mark the nested slot
+      ;; as belonging to the primary image for the publishing thread.
+      (x64-guard-binding c (if imported (+ #x80000000 reader) reader)
+                         miss (and imported (1+ reader)))
+      ;; The receiver is RSI. Leave all arguments intact on every miss.
+      (egcl.abi::octets c #x8d #x46 (- 256 egcl.abi::+instance-tag+)
+                        #xa8 egcl.abi::+tag-mask+ #x0f #x85)
+      (egcl.abi::reference c 0 miss)
+      (egcl.abi::octets c #x81 #x7e (- 256 egcl.abi::+instance-tag+))
+      (egcl.abi::little c layout 4)
+      (egcl.abi::octets c #x0f #x85)
+      (egcl.abi::reference c 0 miss)
+      (egcl.abi::octets c #x48 #x8b #x86)
+      (egcl.abi::little c (- (* 8 (1+ field)) egcl.abi::+instance-tag+) 4)
+      (egcl.abi::check-rax-tag c egcl.abi::+callable-tag+ miss)
+      (when (= count 2) (egcl.abi::octets c #x49 #x8b #x57 egcl.abi::+exec-nil+))
+      (egcl.abi::octets c #xb9 3 0 0 0 #xe9)
+      (egcl.abi::reference c 0 selected)
+      (egcl.abi::mark-label c miss)
+      selected)))
+
 (defun x64-linked-reader-plan (machine resolve &optional imports dynamic)
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
   ;; copies and collections. Never infer identity from a reused slot.
@@ -2594,17 +2639,25 @@
     (loop for block across (machine-function-blocks machine) do
       (dolist (op block)
         (let* ((inst (machine-op-source op)) (id (instruction-id inst)))
-          (when (and (eq (instruction-op inst) :call) (= 1 (length (machine-op-inputs op)))
+          (when (and (case (instruction-op inst)
+                       (:call (<= 1 (length (machine-op-inputs op)) 3))
+                       ((:save-call :forward-call) (<= 2 (length (machine-op-inputs op)) 3)))
                      (not (member id (core-function-notinline core))))
             (let* ((slot (second (instruction-args inst)))
                    (definition (if imports
                                    (and (< slot (length imports)) (aref imports slot))
                                    (1+ slot)))
-                   (local (cdr (assoc slot dynamic)))
-                   (desc (or local (and definition (plusp definition)
+                   (unary (= 1 (length (machine-op-inputs op))))
+                   (local (and unary (cdr (assoc slot dynamic))))
+                   (desc (or local (and unary definition (plusp definition)
                                         (instance-reader-descriptor
                                          (funcall resolve definition 1 :structure)))))
                    (layout (x64-reader-layout desc)))
+              (when (and (not unary) definition (plusp definition))
+                (let ((projection (x64-reader-forwarder
+                                   (funcall resolve definition 1 :reader-forwarder) resolve)))
+                  (when projection
+                    (setf (gethash id sites) (list slot projection nil (and imports definition))))))
               (when layout
                 (let* ((owner (copy-source (first (machine-op-inputs op))))
                        (home (and eligible (eq (ssa-name-origin owner) :entry)
@@ -2649,11 +2702,13 @@
 #+egcl
 (defun emit-reader-t2 (machine &optional imports dynamic)
   (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core imports dynamic)
-    (flet ((reader-guard (c id slot)
+    (flet ((reader-guard (c id slot count)
              (let ((site (gethash id readers)))
                (when (eql slot (first site))
-                 (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
-                                    (fourth site))))))
+                 (if (= count 1)
+                     (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
+                                        (fourth site))
+                     (x64-forwarded-call c slot (second site) count (fourth site)))))))
       (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts
                          :helper-backoff (not (null imports))))))
 

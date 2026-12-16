@@ -1709,6 +1709,56 @@ def check_linked_optionals(call):
     assert call(f"(multiple-value-list ({stack} 1 2 3 4 5 6 7))") == "(7 T)"
 
 
+def check_forwarders(call, work):
+    wrapper = "loop-worker::forward-item"
+    reader = "loop-worker::reader-record-item"
+    call("(defparameter *dispatch* (loop-worker::make-reader-record :item "
+         "(lambda (k row d) (declare (ignore row)) (or d k))))")
+    call(f"(defun repl-forward (k row) ({wrapper} k row 55))")
+    call(f"(defun saved-forward (k row) (multiple-value-list ({wrapper} k row)))")
+    call(f"(defun indirect-forward (k row) (declare (notinline {wrapper})) ({wrapper} k row))")
+    (work / "forward.lisp").write_text(f"(defun disk-forward (k row) ({wrapper} k row))")
+    assert call('(progn (load (compile-file "forward.lisp" :verbose nil)) :ready)') == ":READY"
+    names = ("loop-worker::linked-forward", "repl-forward", "disk-forward", "indirect-forward")
+    for name in (*names, "saved-forward"):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 30000) ({name} i *dispatch*))") == "NIL"
+            time.sleep(.01)
+        expected = {"repl-forward": "55", "saved-forward": "(42)"}.get(name, "42")
+        assert call(f"({name} 42 *dispatch*)") == expected
+        label = name if "::" in name else "common-lisp-user::" + name
+        [code] = installed((work / "reader.dump").read_bytes(), label.upper())
+        ops = [op for _, op in decode(code, work)]
+        assert any("cmpl" in op and "-0x5(%rsi)" in op for op in ops) == (
+            name != "indirect-forward"), (name, ops)
+
+    # Change the field, then the reader, then the entire wrapper.
+    call(f"(progn (setf ({reader} *dispatch*) (lambda (k r d) "
+         "(declare (ignore r d)) (egcl-ext:gc :full t) (values (1+ k) 8 9 10 11))) :ok)")
+    for name in names:
+        assert call(f"(multiple-value-list ({name} 42 *dispatch*))") == "(43 8 9 10 11)"
+        assert call(f"(handler-case ({name} 42 0) (type-error () :miss))") == ":MISS"
+    assert call("(saved-forward 42 *dispatch*)") == "(43 8 9 10 11)"
+    # FUNCALL also accepts a symbol. A non-callable tag must miss before
+    # replacing the argument count or filling the absent default.
+    call("(defun symbol-target (k r d) (declare (ignore r)) (list k d))")
+    assert call(f"(setf ({reader} *dispatch*) 'symbol-target)") == "SYMBOL-TARGET"
+    for name in names:
+        expected = "(42 55)" if name == "repl-forward" else "(42 NIL)"
+        assert call(f"({name} 42 *dispatch*)") == expected
+    for target, body, expected in [
+            (reader, "(lambda (r) (declare (ignore r)) (lambda (a b c) "
+                     "(declare (ignore a b c)) 71))", "71"),
+            (wrapper, "(lambda (&rest args) (declare (ignore args)) 82)", "82")]:
+        call(f"(defparameter *old-target* #'{target})")
+        assert call(f"(progn (setf (fdefinition '{target}) {body}) :ok)") == ":OK"
+        for name in names:
+            assert call(f"({name} 42 *dispatch*)") == expected, (name, target)
+        assert call(f"(progn (setf (fdefinition '{target}) *old-target*) :ok)") == ":OK"
+
+
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
@@ -1742,6 +1792,7 @@ def check_linked_reader(work):
             check_dynamic_readers(call, work)
             check_optional_readers(call, work)
             check_linked_optionals(call)
+            check_forwarders(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
         finally:

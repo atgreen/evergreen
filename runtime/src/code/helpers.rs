@@ -79,6 +79,9 @@ type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 
 pub(super) struct Arena {
     preflight: Preflight,
+    // Pinned image functions can be imported directly, without a symbol
+    // vector. Index their identities lazily on the first such promotion.
+    originals: std::cell::OnceCell<std::collections::HashMap<usize, u32>>,
     pub(super) code: Window,
     pub(super) recording: Option<Vec<Vec<u8>>>,
     // Keys are pinned symbol identities or stable addresses of the pair
@@ -249,8 +252,25 @@ impl Window {
     // Only original linked definitions have matching Core in the worker.
     // The primary callable stays pinned across promotions and collections.
     fn linked_import(&self, pools: usize, index: u32) -> Option<(u32, usize, usize)> {
+        let import = self
+            .conses
+            .element(self.conses.element(pools, 0)?, index as usize)?;
+        if import & TAG_MASK as usize == CALLABLE_TAG as usize {
+            let originals = self.helpers.as_ref()?.originals.get_or_init(|| {
+                (0..self.bodies.len())
+                    .filter_map(|id| Some((self.callable(id).ok()?, u32::try_from(id).ok()?)))
+                    .collect()
+            });
+            return self.original_slot(*originals.get(&import)?);
+        }
         let cell = self.primary_import(pools, index)?;
         let id = (cell - self.base.as_ptr().addr()) / size_of::<AtomicUsize>();
+        self.original_slot(u32::try_from(id).ok()?)
+    }
+
+    fn original_slot(&self, slot: u32) -> Option<(u32, usize, usize)> {
+        let id = slot as usize;
+        let cell = self.slot(slot).ok()?.as_ptr().addr();
         let body = self.bodies.get(id)?;
         let def = body.metadata.definition;
         if body.specialized || body.metadata.revision != 1 || def as usize != id + 1 {
@@ -331,6 +351,10 @@ impl Window {
                 };
                 let (original, cell, callable) = if *def == 0 {
                     self.reader_import(pools, *index, &ticket)
+                } else if index & 0x8000_0000 != 0 {
+                    // The nested reader belongs to the linked wrapper,
+                    // not the helper's local import vector.
+                    self.original_slot(index & 0x7fff_ffff)
                 } else {
                     self.linked_import(pools, *index)
                 }
@@ -403,6 +427,7 @@ impl Window {
             code.next = POOL_BYTES;
             self.helpers = Some(Box::new(Arena {
                 preflight: Preflight::default(),
+                originals: Default::default(),
                 code,
                 functions: Default::default(),
                 named_slots: Default::default(),
@@ -905,7 +930,10 @@ mod tests {
         let import = heap.vector([symbol, nil, nil].into_iter()).unwrap();
         let imports = heap.vector([import, callable, import].into_iter()).unwrap();
         let pools = heap.vector([imports].into_iter()).unwrap();
-        assert_eq!(w.helper_imports(pools), [2, 0, 2]);
+        w.enable_compiler().unwrap();
+        assert_eq!(w.helper_imports(pools), [2, 1, 2]);
+        assert_eq!(w.linked_import(pools, 1), w.original_slot(0));
+        assert_eq!(w.original_slot(u32::MAX), None);
         let original = w.linked_import(pools, 0).unwrap();
         assert_eq!(original.2, w.callable(second).unwrap());
         w.bind(1, first).unwrap();

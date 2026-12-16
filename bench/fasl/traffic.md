@@ -446,3 +446,28 @@ zero compilations per process using separate warm caches. Median
 LOAD-SYSTEM times were 3.201 and 3.239 s. The paired ratio was 1.006
 (0.975–1.037). Profiled bundles gave 1.016 (0.943–1.038). Neither
 comparison establishes a change in load time.
+
+### Call through a structure field in the promoted caller
+
+Using the same machine and procedure as hash-dispatch.csv, compare
+3d1810e5 with this change. Preload the same loop-worker.lisp fixture
+on both sides. The recorded run also required %GETHASH in the control
+T2 map. After inlining, the wrapper itself may stay cold.
+
+```sh
+taskset -c 4 python3 bench/fasl/hash_lookup.py --adaptive --pairs 13 \
+  --with-sbcl --require-t2 EGCL-HASH::%GETHASH-SIMPLE BEFORE AFTER
+```
+
+| Probe | Before (ms) | After (ms) | SBCL (ms) | Paired after/before (95% interval) |
+|---|---:|---:|---:|---:|
+| Hit | 14.736 | 13.914 | 5.558 | 0.933 (0.927–0.948) |
+| Miss | 18.577 | 17.352 | 6.095 | 0.941 (0.925–0.954) |
+
+Raw rounds are in hash-forward.csv. RUN-LOOKUPS grew from 668 to 784
+bytes. Its promoted code checks the wrapper and reader bindings, tests
+RSI for the table layout, then loads the callable at displacement 0x5b.
+A successful tag check skips the named load and jumps to the same CALL
+as the fallback. This removes the wrapper frame, argument copies and
+tail transfer for hits and misses. The loop still polls. These dense
+integer probes do not measure startup or library loading.

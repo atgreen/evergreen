@@ -668,10 +668,11 @@
               label)))
       fallback))
 
-(defun emit-named-dispatch (c slot transfer &optional frame site)
+(defun emit-named-dispatch (c slot transfer &optional frame site selected)
   (octets c #x48 #x8b #x05)
   (reference c (if site +profile-slot+ 1) slot)
   (when site (emit-profile c +profile-call+ site))
+  (when selected (mark-label c selected))
   (emit-callable-dispatch c transfer frame))
 
 (defun emit-svref-failures (c transfer return-roots)
@@ -2389,9 +2390,9 @@
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
-               (let ((cleanup (and (> (length inputs) 6) frame))
-                     (hit (and reader-guard (eq op :call) (= 1 (length inputs))
-                               (funcall reader-guard c id slot))))
+               (let* ((cleanup (and (> (length inputs) 6) frame))
+                      (guard (and reader-guard (member op '(:call :save-call :forward-call))
+                                  (funcall reader-guard c id slot (length inputs)))))
                  (unless borrow-aggregate
                    (emit #xb9)
                    (little c (length inputs) 4))
@@ -2400,7 +2401,7 @@
                         (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
                         (invoke (car borrow-aggregate) frame))
                        ((member op '(:invoke :save-invoke)) (invoke slot cleanup tail-invoke))
-                       ((and self-dispatch (eq op :call) (not cleanup)
+                       ((and self-dispatch (not guard) (eq op :call) (not cleanup)
                              (= arity (length inputs))
                              (funcall self-dispatch c id slot transfer prefix)))
                        (t
@@ -2409,8 +2410,11 @@
                         ;; without moving the CALL or its return map at link time.
                         (when (and wide-named-loads (not *profile-t1*))
                           (emit #x0f #x1f #x00))
-                        (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id))))
-                 (when hit (mark-label c hit)))
+                        ;; A projected callable joins just before CALL, so
+                        ;; both paths use one return PC and one root map.
+                        (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)
+                                             (and (/= 1 (length inputs)) guard))))
+                 (when (and guard (= 1 (length inputs))) (mark-label c guard)))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  ((:save-call :save-invoke)
