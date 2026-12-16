@@ -3517,3 +3517,39 @@ T1 code. Each pair executes two indexed loads, two tag checks and two
 adds with JO in source order. One poll covers the pair. LEA computes
 the tagged next index for the pair test. A final single element branches
 directly to the second copy. Both copies share the original failure paths.
+
+### Pairing speculative reductions without declarations (eg2-lhfc)
+
+Use the previous placement protocol with ab6ccf84d as the old automatic
+T2. Omit `--typed` for **both** implementations and set the iteration
+count to `$((1100000000 / n))`. These are seven paired CPU samples on
+Linux x86-64, CPU 4, after automatic promotion. SBCL 2.6.10 used speed 3,
+safety 1 and debug 0. The data are fixnums in an ordinary simple vector.
+Intervals are bootstrap 95% intervals on median pair ratios.
+
+| Length | Offset | New / previous T2 | New / SBCL | SBCL / new median ns per sum |
+|---:|---:|---:|---:|---:|
+| 16 | 0 | .945 [.831, .950] | .449 [.448, .450] | 13.39 / 6.01 |
+| 16 | 16 | .883 [.880, .885] | .416 [.416, .417] | 13.46 / 5.60 |
+| 100 | 0 | .794 [.791, .810] | .409 [.401, .414] | 73.50 / 30.10 |
+| 100 | 16 | .814 [.809, .816] | .420 [.416, .422] | 73.35 / 30.79 |
+| 1024 | 0 | .757 [.755, .758] | .336 [.328, .337] | 673.45 / 226.53 |
+| 1024 | 16 | .771 [.770, .773] | .348 [.344, .485] | 674.05 / 296.40 |
+
+The shifted 1024 comparison was noisy. Repeating yielded .343
+[.340, .345] and 673.27 / 230.87 ns. Ratios use matched samples,
+so they can differ from dividing the two independent medians.
+
+Jitdump shows 1,062 bytes of installed T2 code, up from 1,017.
+A first-element type miss branches to the second copy's tag test
+without reloading the vector element. Overflow first undoes the
+destructive ADD or SUB. The original scalar guard therefore owns the
+only deoptimization exit, with this iteration's index and operands.
+The declared T2 reduction was byte-identical to ab6ccf84d.
+
+With `--mixed-vector short --cpu --iterations 56000000 --pairs 7`,
+the driver warms on integers, changes an input to a float and waits
+for the worker to replace the speculative body. Warmup took 264 ms
+for both builds and the transition took 34 / 31 ms (one observation).
+The replacement kept one read per iteration. Its steady-state ratio
+against previous T2 was .996 [.994, 1.001], consistent with no change.

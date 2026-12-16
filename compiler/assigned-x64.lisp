@@ -1419,10 +1419,10 @@
                (check (not (or (gethash id (move-schedule-before schedule))
                                (gethash id (move-schedule-after schedule)))))))
       (check step)
-      ;; Limit code growth and reject any operation with its own slow path.
+      ;; Limit code growth. Only arithmetic can share a slow path.
       (loop repeat 24 for (id kind dst src) = (first tail)
             for op = (gethash id sites)
-            for guard = (gethash id predicates) do
+            for guard = (and predicates (gethash id predicates)) do
         (stationary id)
         (when (and (eq kind :label) (eq dst head)) (return))
         (cond (op
@@ -1432,7 +1432,13 @@
                (when (member (machine-op-opcode op) '(:add :sub))
                  (check (not update))
                  (setf update (machine-op-source op)))
-               (check (member (machine-op-opcode op) '(:vector-read :copy :literal :add :sub)))
+               (when (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                 ;; A speculative miss restores this iteration's operands
+                 ;; and index before resuming T1 at the arithmetic site.
+                 (check (and read (not arithmetic)))
+                 (setf arithmetic id checked t))
+               (check (member (machine-op-opcode op)
+                              '(:vector-read :copy :literal :add :sub :guard-add :guard-sub)))
                (push (list :selected op) body))
               ((eq guard :omit))
               ((eq kind :branch-nil)
@@ -1509,7 +1515,7 @@
                           (x64-zero-branches machine schedule)))
          (predicate-branches (unless (or force-exit (cfg-origins cfg))
                                (x64-predicate-branches cfg schedule)))
-         (numeric-stubs nil) (guard-stubs nil) (pairs nil)
+         (numeric-stubs nil) (guard-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -1576,6 +1582,8 @@
                    (let ((stub (x64-offset-guard machine op c offset)))
                      (when stub (push stub guard-stubs))))
                  (return-from encode nil)))
+             (when (and pairs (gethash op pairs))
+               (egcl.abi::mark-label c (gethash op pairs)))
              (if (guarded-operation-p op)
                  (let* ((id (instruction-id (machine-op-source op)))
                         (stub (encode-guarded-operation machine op c load store
@@ -1796,11 +1804,26 @@
                       (destructuring-bind (scalar undo body) pair
                         (loop for (kind a b) in body do
                           (case kind
-                            (:selected (encode a c load store))
+                            (:selected
+                             (if (guarded-operation-p a)
+                                 ;; Only the scalar instruction owns a resume PC.
+                                 ;; On a miss, retry its guard with the current
+                                 ;; operands, skipping the read and earlier effects.
+                                 (let ((stub (encode-guarded-operation machine a c load store)))
+                                   (when stub
+                                     (setf (gethash a pairs) (first stub))
+                                     (when (second stub) (push stub retries))))
+                                 (encode a c load store)))
                             (:check (encode-interval-branch c homes load store a b))
                             (otherwise (x64-checked-arithmetic c kind a b undo))))
                         (egcl.abi::mark-label c scalar)))))
                  (:stubs
+                  (dolist (stub retries)
+                    (destructuring-bind (label opcode out other) (second stub)
+                      (egcl.abi::mark-label c label)
+                      (x64-rr c opcode out other)
+                      (egcl.abi::octets c #xe9)
+                      (egcl.abi::reference c 0 (first stub))))
                   (dolist (stub (nreverse guard-stubs))
                     (emit-guard-exit stub cfg c load store inline-encoder exits return-roots helper-backoff))
                   (loop for (miss done site kind transfer a b undo failure) in numeric-stubs
@@ -1848,7 +1871,7 @@
                                 (and (not (eq (second (first placed)) :label))
                                      (every (lambda (check) (eql (cdr check) 0)) checks)))
                             (x64-rotate-exits placed schedule regions))))
-        (when (and inverted checks predicate-branches (not offsets))
+        (when (and inverted checks (not offsets))
           (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))
         (egcl.abi::emit-baseline
          (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)

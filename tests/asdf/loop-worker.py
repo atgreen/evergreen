@@ -49,7 +49,7 @@ def hot_iteration(rows, *, short_backedge=False):
         op = rows[i][1]
         hot.append(op)
         jump = re.fullmatch(r"(jmp|jne|jl)\s+0x([0-9a-f]+)", op)
-        if jump and (jump[1] == "jmp" or int(jump[2], 16) < rows[header][0]):
+        if jump and (jump[1] == "jmp" or int(jump[2], 16) < rows[i][0]):
             if short_backedge:
                 assert jump[1] in ("jne", "jl") and rows[i+1][0] - rows[i][0] == 2, op
             i = positions[int(jump[2], 16)]
@@ -506,10 +506,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
 
     assert slot("READ-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
+    [subtract] = installed(dump, "COMMON-LISP-USER::PAIR-SUBTRACT")
+    assert sum("0x9(%" in op and ",4)" in op for _, op in decode(subtract, work)) == 2
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
     for candidate, checks in ((first, 1), (retry, 2)):
         ops = [op for _, op in decode(candidate, work)]
-        [read] = [i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op]
+        reads = [i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op]
+        assert len(reads) == (2 if checks == 1 else 1), (checks, reads)
+        read = reads[0]
         overflow = next(i for i in range(read, len(ops)) if ops[i].startswith("jo "))
         assert sum("test" in op and "$0x1," in op for op in ops[read:overflow]) == checks
     assert not any(op.startswith("addss") for _, op in decode(first, work))
@@ -542,7 +546,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         assert any("$0x1,%r11b" in op for op in ops) == tagged, ops
         # LENGTH also contains an unsigned layout branch. Inspect only
         # the instruction immediately before the indexed payload load.
-        [read] = [i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op]
+        reads = [i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op]
+        paired = fn in ("SUM-VECTOR", "SUM-ONCE")
+        assert len(reads) == (2 if paired else 1), (fn, reads)
+        read = reads[0]
+        if paired:
+            path = hot_iteration(decode(vector, work)[read:], short_backedge=True)
+            assert sum(op.startswith("jo ") for op in path) == 2, path
+            assert sum("0x157(%r15)" in op for op in path) == 1, path
         if fn in ("SUM-VECTOR", "SUM-ONCE", "SUM-MIXED"):
             guards = [i for i, op in enumerate(ops) if "$0x3,-0x7(%rax)" in op]
             assert guards and guards[0] < next(i for i, op in enumerate(ops) if "0x157(%r15)" in op)
@@ -1320,15 +1331,34 @@ def check_integer_assertions(call):
 
 
 def check_backoff(call):
-    def promote(name):
+    def promote(name, update="incf"):
         form = (f"(defun {name} (a) (incf loop-worker::*calls*) "
-                "(let ((s 0)) (dotimes (i (length a) s) (incf s (svref a i)))))")
+                f"(let ((s 0)) (dotimes (i (length a) s) ({update} s (svref a i)))))")
         assert call(form) == name.upper()
         deadline = time.monotonic() + 30
         while call(f"(egcl-ext:function-tier '{name})") != "2":
             assert time.monotonic() < deadline
             assert call(f"(dotimes (i 20000) ({name} #(1 2 3)))") == "NIL"
             time.sleep(.01)
+
+    # Give each miss its own fixnum profile. The first addition in a
+    # pair must recover without replaying the entry effect or the prefix.
+    for i, (data, result) in enumerate((
+            ("#(1 2 3.5 4 5)", "15.5"),
+            ("#(2 3 4 5.5 6)", "20.5"),
+            ("#(4611686018427387903 0 1 5)", "4611686018427387909"),
+            ("#(-4611686018427387904 0 -1 -5)", "-4611686018427387910"),
+            ("#(1 2 :first :second)", ":FIRST"))):
+        name = f"pair-miss-{i}"
+        promote(name)
+        assert call(f"(let ((loop-worker::*calls* 40) (v (copy-seq {data}))) "
+                    "(egcl-ext:gc) "
+                    f"(list (handler-case ({name} v) (type-error (c) (type-error-datum c))) "
+                    f"loop-worker::*calls*))") == f"({result} 41)", name
+
+    promote("pair-subtract", "decf")
+    assert call("(pair-subtract #(1 2 3 4))") == "-10"
+    assert call("(pair-subtract #(0 0 -4611686018427387904 3))") == "4611686018427387901"
 
     promote("change-input")
     promote("stable-input")
