@@ -145,6 +145,7 @@
     ;; A join before submission must leave the fiber lock available to
     ;; the submitter. Only the first join consumes the native result.
     (loop
+     (let ((seen (%thread-events)))
       (when interruptible (%check-fiber-cancellation))
       (egcl-thread:with-mutex ((%fiber-lock fiber) :waitp nil)
         (when (%fiber-packet fiber) (return (%fiber-packet fiber)))
@@ -154,7 +155,7 @@
               (setf (%fiber-packet fiber) packet)
               (return packet)))))
       (when (%expired start timeout) (return nil))
-      (%thread-yield))))
+      (%thread-wait seen)))))
 
 (defun %fiber-join (fiber &key timeout)
   (when (%fiber-alive-p fiber) (%check-pinned-wait))

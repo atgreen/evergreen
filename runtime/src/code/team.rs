@@ -34,6 +34,8 @@ struct Record {
     parked: Vec<usize>,
     // The running execution, armed by a collector. Zero when not running.
     exec: usize,
+    // Parked until the team's event count differs from this value.
+    seen: Option<u64>,
 }
 
 struct Held {
@@ -55,19 +57,32 @@ struct State {
     // OS threads executing Lisp. A collector waits until it is the last.
     running: usize,
     stop: bool,
+    // Releases, notifications and exits, for waiters that park.
+    events: u64,
     // Collections so far. A parked thread keeps its cons buffer unless
     // a collection reset the nursery meanwhile.
     epoch: u64,
 }
 
 impl State {
+    /// Waiting for an event that has since happened, or due.
+    fn ready(&self, r: &Record, now: u64) -> bool {
+        self.closing || r.wake_at <= now || r.seen.is_some_and(|seen| seen != self.events)
+    }
+
+    /// Record an event and make every waiter that parked on it runnable.
+    /// Waiters re-check their condition, so a broad wakeup is safe.
+    fn signal(&mut self) {
+        self.events = (self.events + 1) & ((1 << 60) - 1);
+    }
+
     /// A runnable fiber bound to this carrier, round robin by ID.
     #[cfg(target_arch = "x86_64")]
     fn runnable_fiber(&self, carrier: usize, after: usize, now: u64) -> Option<usize> {
         let ready = |(&id, r): (&usize, &Record)| {
             (r.carrier == Some(carrier)
                 && r.result.is_none()
-                && (self.closing || r.wake_at <= now)
+                && self.ready(r, now)
                 && self.stacks.contains_key(&id))
             .then_some(id)
         };
@@ -188,7 +203,9 @@ impl Team {
             #[cfg(target_arch = "x86_64")]
             if let Some(next) = state.runnable_fiber(id, last, now) {
                 last = next;
-                state.threads.get_mut(&next).unwrap().wake_at = 0;
+                let fiber = state.threads.get_mut(&next).unwrap();
+                fiber.wake_at = 0;
+                fiber.seen = None;
                 state.running += 1;
                 let stack = state.stacks.remove(&next).unwrap();
                 drop(state);
@@ -204,6 +221,7 @@ impl Team {
                 } else {
                     // Only now is it safe to unmap the completed stack.
                     drop(stack);
+                    state.signal();
                     if self.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
                         state.arm_others(id);
                     }
@@ -211,8 +229,7 @@ impl Team {
                 self.wake.notify_all();
                 continue;
             }
-            let due = state.threads[&id].wake_at;
-            if state.closing || due <= now {
+            if state.ready(&state.threads[&id], now) {
                 break;
             }
             let wait = state.next_wake(id).max(now + 1) - now;
@@ -222,7 +239,9 @@ impl Team {
                 .unwrap()
                 .0;
         }
-        state.threads.get_mut(&id).unwrap().wake_at = 0;
+        let record = state.threads.get_mut(&id).unwrap();
+        record.wake_at = 0;
+        record.seen = None;
         state.running += 1;
         self.unpark(state, id)
     }
@@ -548,6 +567,7 @@ impl Worker {
             return;
         }
         state.running -= 1;
+        state.signal();
         if team.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
             // Let the survivors leave parallel mode at their next poll.
             state.arm_others(id);
@@ -831,6 +851,24 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             record.result.unwrap().unwrap_or(exec.nil)
         }
+        // Park until another thread releases, notifies or exits, unless
+        // that already happened after the caller read `seen`. Recheck
+        // Lisp timeouts at least every 50 ms.
+        &[50, seen] => {
+            if !team.busy() {
+                thread::yield_now();
+            } else if (seen >> 1) as u64 == state.events {
+                let events = state.events;
+                let record = state.threads.get_mut(&exec.thread_id).unwrap();
+                record.seen = Some(events);
+                record.wake_at = micros() + 50_000;
+                exec.yield_now = true;
+                exec.poll_requested = true;
+                exec.poll = Some(super::poll);
+            }
+            exec.nil
+        }
+        [52] => (state.events as usize) << 1,
         [12] => {
             if team.busy() {
                 exec.yield_now = true;
@@ -874,6 +912,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             state.locks[i].depth -= 1;
             if state.locks[i].depth == 0 {
                 state.locks.swap_remove(i);
+                state.signal();
+                team.wake.notify_all();
             }
             0
         }
@@ -888,6 +928,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             // Enqueue and unlock under one guard. The caller restores
             // the entire recursive depth, including after a timeout.
             state.waiters.push((cv, exec.thread_id));
+            state.signal();
+            team.wake.notify_all();
             state.locks.swap_remove(i).depth << 1
         }
         &[22, cancel] => {
@@ -914,6 +956,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     true
                 }
             });
+            if woke != 0 {
+                state.signal();
+                team.wake.notify_all();
+            }
             woke
         }
         _ => {

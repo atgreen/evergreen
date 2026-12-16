@@ -45,3 +45,42 @@
 ;; Hash tables owned by one thread each, forced collection in between.
 (check "tables" (let ((ts (loop for k below 3 collect (let ((k k)) (egcl-thread:make-thread (lambda () (let ((h (make-hash-table :test 'equal))) (dotimes (i 3000) (setf (gethash (format nil "~D-~D" k i) h) i)) (egcl-ext:gc :full t) (loop for i below 3000 sum (gethash (format nil "~D-~D" k i) h)))))))))
                   (mapcar #'egcl-thread:join-thread ts)))
+
+;; Waiters park until an event or their timeout.
+(defvar *gate* nil)
+(check "join-timeout" (let ((th (egcl-thread:make-thread (lambda () (loop until *gate* do (egcl-thread:thread-yield)) :done))))
+                        (prog1 (list (multiple-value-list (egcl-thread:join-thread th :timeout 0.05))
+                                     (progn (setq *gate* t) (egcl-thread:join-thread th)))
+                          (setq *gate* nil))))
+(check "grab-timeout" (let* ((held (egcl-thread:make-mutex :name "held"))
+                             (owner (egcl-thread:make-thread (lambda () (egcl-thread:with-mutex (held) (loop until *gate* do (egcl-thread:thread-yield))) :released))))
+                        (loop until (not (egcl-thread:grab-mutex held :waitp nil)) do (egcl-thread:release-mutex held) (egcl-thread:thread-yield))
+                        (prog1 (list (egcl-thread:grab-mutex held :timeout 0.05)
+                                     (progn (setq *gate* t) (egcl-thread:join-thread owner))
+                                     (egcl-thread:grab-mutex held :timeout 1))
+                          (egcl-thread:release-mutex held)
+                          (setq *gate* nil))))
+(check "wait-timeout" (egcl-thread:with-mutex (*lock*) (egcl-thread:condition-wait *cv* *lock* :timeout 0.05)))
+
+;; Shared generic dispatch caches: several classes with different slot
+;; layouts, called from every thread at once. A torn cache line would
+;; read another class's slot.
+(defclass tt-a () ((x :initarg :x :reader tt-x)))
+(defclass tt-b () ((pad1 :initform :pad) (x :initarg :x :reader tt-x)))
+(defclass tt-c () ((pad1 :initform :pad) (pad2 :initform :pad) (x :initarg :x :reader tt-x)))
+(defclass tt-d () ((pad1 :initform :pad) (pad2 :initform :pad) (pad3 :initform :pad) (x :initarg :x :reader tt-x)))
+(defgeneric tt-pair (a b))
+(defmethod tt-pair ((a tt-a) (b tt-b)) (+ (tt-x a) (tt-x b)))
+(defmethod tt-pair ((a tt-b) (b tt-a)) (- (tt-x a) (tt-x b)))
+(check "dispatch" (let* ((objects (list (make-instance 'tt-a :x 1) (make-instance 'tt-b :x 2)
+                                        (make-instance 'tt-c :x 3) (make-instance 'tt-d :x 4)))
+                         (ts (loop for k below 4 collect
+                               (let ((k k))
+                                 (egcl-thread:make-thread
+                                  (lambda ()
+                                    (let ((sum 0))
+                                      (dotimes (i 50000 sum)
+                                        (incf sum (tt-x (nth (mod (+ i k) 4) objects)))
+                                        (incf sum (tt-pair (first objects) (second objects)))
+                                        (incf sum (tt-pair (second objects) (first objects)))))))))))
+                    (mapcar #'egcl-thread:join-thread ts)))

@@ -1846,7 +1846,7 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :install-code 2 (inputs (cdr x) vars)))
                ((and thread-op (eq (car x) thread-op))
                 (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
-                  (when (member (second x) '(6 17)) (emit :poll))
+                  (when (member (second x) '(6 17 25)) (emit :poll))
                   result))
                ((eq (car x) run-worker)
                 ;; The buffer helper only stages a request. Transfer the
