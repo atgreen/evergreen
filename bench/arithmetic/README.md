@@ -2828,3 +2828,45 @@ Warmup CPU ms (main / candidate / SBCL) was 443 / 419 / 1.24,
 driver promotion plus another 100000 trips. SBCL warms 120000 trips.
 The loop cost includes the rest-argument closure and APPLY. The large
 remaining gap even for function objects is tracked in eg2-ulzo.
+
+### Binary real comparisons in CONJOIN (eg2-v5qf, eg2-ulzo)
+
+Repeat the three-predicate EGCL comparison above with 379110ce6 as
+main and 2M invocations per process. Each user predicate compares its
+argument with a small integer using >. On main the T2 body for CHECK-1
+loaded a linkage slot and called the variadic function. In a separate
+perf record at 2000 Hz on the object workload, data::exact accounted
+for 1142 of 6901 samples and code::arithmetic for 1019 more. The JIT
+dump also located 463 samples in %ORDERED and %> combined. The driver
+and predicates reached T2. No T2 body for the anonymous CONJOIN
+closure was identified.
+
+Both tiers now branch around the general numeric helper for two
+fixnums. CHECK-1 emitted this sequence on Linux x86-64, comparing
+the literal against the input because 1 < x is equivalent to x > 1.
+
+```asm
+mov    %esi,%eax
+or     %edx,%eax
+test   $0x1,%al
+je     0x86
+# General real comparison and condition transfer on a tag miss
+# ...
+0x86: cmp %rdx,%rsi
+0x89: jge 0xa2
+```
+
+| Predicates | Main ns | Candidate ns | Paired ratio [95%] | Warmup CPU ms, main / candidate |
+|---|---:|---:|---:|---:|
+| User symbols | 408.72 | 215.91 | 0.530 [0.515, 0.532] | 464 / 370 |
+| Function objects | 260.71 | 76.13 | 0.293 [0.289, 0.298] | 386 / 324 |
+| Built-in symbols | 182.09 | 175.48 | 0.966 [0.948, 0.977] | 367 / 352 |
+
+All seven pairs improved in each case. The built-in predicates do
+not use the same user-defined comparison bodies. Do not attribute
+that small change to the same instruction sequence. The preceding
+SBCL control is still much faster. In a follow-up 2593-sample object
+run, packet combination, capture and list extension alone accounted
+for 708, 303 and 235 samples. GC pause logs during that interval
+totaled 61.7 ms out of 1.35 seconds of process CPU time. The pauses
+are elapsed times, not an exclusive CPU attribution.
