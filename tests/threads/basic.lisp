@@ -198,3 +198,26 @@
                (egcl-thread:join-thread
                 (egcl-thread:make-thread
                  (lambda () (egcl-thread:join-thread (egcl-thread:make-thread (let ((x 41)) (lambda () (1+ x)))))))))))
+
+;; Threads LOAD source in different packages at once. Each reader keeps
+;; its own current package, and none leaks into this file's LOAD.
+(defpackage :load-a (:use :cl))
+(defpackage :load-b (:use :cl))
+(defvar *load-dir* (merge-pathnames (format nil "egcl-thread-load-~D/" (random 1000000 (make-random-state t)))
+                                    (uiop:temporary-directory)))
+(check "load" (progn
+                (ensure-directories-exist *load-dir*)
+                (dolist (p '("LOAD-A" "LOAD-B"))
+                  (with-open-file (out (merge-pathnames (format nil "~A.lisp" p) *load-dir*) :direction :output :if-exists :supersede)
+                    (format out "(in-package :~A)~%" p)
+                    (dotimes (i 30) (format out "(defun f~D () 'sym~D)~%" i i))))
+                (mapc #'egcl-thread:join-thread
+                      (loop for k below 4 collect
+                        (let ((file (merge-pathnames (if (evenp k) "LOAD-A.lisp" "LOAD-B.lisp") *load-dir*)))
+                          (egcl-thread:make-thread (lambda () (dotimes (r 5) (load file)))))))
+                (list (loop for p in '("LOAD-A" "LOAD-B") sum
+                        (loop for i below 30
+                              for f = (find-symbol (format nil "F~D" i) p)
+                              count (not (and f (fboundp f) (equal (package-name (symbol-package (funcall f))) p))))))))
+;; LOAD sets *PACKAGE* from its reader after each form, so a leak shows here.
+(check "load-package" (package-name *package*))

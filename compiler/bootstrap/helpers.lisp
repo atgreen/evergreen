@@ -135,6 +135,8 @@
 
 #+egcl
 (defun install-cold-helper (s form env &optional collect-body closed-layouts published-name kind)
+  ;; Every compile and install in the resident world comes through here.
+  (with-world-lock
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
   ;; Each body receives a session copy. Build these read-only lists on
@@ -238,7 +240,7 @@
                                   (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body
                              :helper-slot (unless closed-layouts #'special-slot))
-                 published-name)))))
+                 published-name))))))
 
 #+egcl
 (defun compile-generic-entry (s arity writer)

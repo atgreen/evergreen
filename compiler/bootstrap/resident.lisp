@@ -138,17 +138,13 @@
 (defun call-with-source-reader (s fn)
   ;; LOAD and COMPILE-FILE share a world, but a nested file can have
   ;; different compile-time helpers. Restore the enclosing reader on exit.
-  (let* ((w (session-world s)) (*active-compile-session* s)
-         (previous (world-current w)) (evaluator (world-evaluator w))
-         (validator (world-literal-validator w)))
-    (unwind-protect
-         (progn
-           (setf (world-current w) *package*
-                 (world-evaluator w) (lambda (form) (funcall (compile-helper s nil (list form))))
-                 (world-literal-validator w) #'literal-graph)
-           (funcall fn))
-      (setf (world-current w) previous (world-evaluator w) evaluator
-            (world-literal-validator w) validator))))
+  ;; Bind them for this thread only: other threads may read source in
+  ;; the same world at the same time.
+  (let ((*active-compile-session* s)
+        (*source-reader* (vector (session-world s) *package*
+                                 (lambda (form) (funcall (compile-helper s nil (list form))))
+                                 #'literal-graph)))
+    (funcall fn)))
 
 (defun evaluate-source (form)
   ;; EVAL can be called inside an ASD load. Use the global lexical
