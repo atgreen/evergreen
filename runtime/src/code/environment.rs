@@ -247,10 +247,25 @@ pub(super) unsafe extern "C" fn access(
             }
             12 => {
                 // Share Rust's buffered stdin with the interactive reader.
-                let mut line = String::new();
-                match std::io::stdin().read_line(&mut line) {
-                    Ok(0) => return (-1isize as usize) << 1,
-                    Ok(_) => heap.string(&line),
+                // While other threads run, read at the next park so that
+                // collections need not wait for input. Return -2; the
+                // caller yields and asks again for the line.
+                let read = || {
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line).map(|n| (n, line))
+                };
+                let result = match unsafe {
+                    super::team::take_native_result::<std::io::Result<(usize, String)>>(exec)
+                } {
+                    Some(result) => result,
+                    None => match unsafe { super::team::defer_native(exec, Box::new(read)) } {
+                        None => return (-2isize as usize) << 1,
+                        Some(read) => read(),
+                    },
+                };
+                match result {
+                    Ok((0, _)) => return (-1isize as usize) << 1,
+                    Ok((_, line)) => heap.string(&line),
                     Err(_) => return exec.nil,
                 }
             }

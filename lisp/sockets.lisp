@@ -67,6 +67,16 @@
                 :format-arguments (list operation
                                         (egcl-prim:socket-operation 10 (- code)))))))
 
+(defun %socket-wait (handle timeout-ms)
+  ;; Wait until HANDLE is readable. While other threads run, a wait that
+  ;; can block is deferred to this thread's next park, so collections
+  ;; need not wait for it: the runtime answers -65538, the thread yields
+  ;; and asks again for the result.
+  (loop
+    (let ((result (egcl-prim:socket-operation 7 handle timeout-ms)))
+      (unless (eql result -65538) (return result))
+      (egcl-thread:thread-yield))))
+
 (defun checked (result operation &optional stream)
   (if (and (integerp result) (minusp result))
       (socket-failure result operation stream)
@@ -101,7 +111,8 @@
   (with-slots (input input-start input-end eof) stream
     (cond ((< input-start input-end) t)
           (eof nil)
-          (t (let ((end (checked (egcl-prim:socket-operation
+          (t (%socket-wait (live-handle stream) -2)
+             (let ((end (checked (egcl-prim:socket-operation
                                   4 (live-handle stream) input 0 +buffer-size+)
                                  "read" stream)))
                (setf input-start 0 input-end end)
@@ -217,6 +228,7 @@
 (defun %socket-accept (listener)
   "Wait for a connection on LISTENER and return its stream."
   (check-type listener integer)
+  (%socket-wait listener -2)
   (open-socket-stream (checked (egcl-prim:socket-operation 2 listener) "accept")))
 
 (defun %socket-close (listener)
@@ -230,7 +242,7 @@
   "Whether LISTENER has a pending connection within TIMEOUT-MS (negative waits)."
   (check-type listener integer)
   (check-type timeout-ms integer)
-  (and (checked (egcl-prim:socket-operation 7 listener timeout-ms) "listener wait") t))
+  (and (checked (%socket-wait listener (max timeout-ms -1)) "listener wait") t))
 
 (defun %socket-local-port (listener)
   (when (integerp listener)
@@ -268,7 +280,8 @@ NIL or a negative timeout waits indefinitely and zero polls."
   (check-type timeout-ms (or null integer))
   (with-slots (input-start input-end eof) stream
     (or (< input-start input-end) eof
-        (and (checked (egcl-prim:socket-operation 7 (live-handle stream) (or timeout-ms -1))
+        (and (checked (%socket-wait (live-handle stream)
+                                    (if (and timeout-ms (>= timeout-ms 0)) timeout-ms -1))
                       "wait")
              t))))
 

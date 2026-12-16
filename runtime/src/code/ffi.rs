@@ -347,7 +347,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
         }
         // The result of a call deferred by operation 9 or 12.
-        (Some(13), &[]) => match unsafe { super::team::take_native_result(exec) } {
+        (Some(13), &[]) => match unsafe { super::team::take_native_result::<Option<(u8, u64)>>(exec) } {
             Some(Some((code, raw))) => result_integer(exec, code, raw),
             _ => {
                 exec.pending = exec.type_error;

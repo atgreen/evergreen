@@ -77,6 +77,11 @@
 (defun %available (stream)
   (when (and (%input-standard stream) (eq (%input-cursor stream) (%input-end stream)))
     (let ((line (%stdin-line)))
+      ;; While other threads run, the runtime reads the line at this
+      ;; thread's next park and answers -2. Yield, then ask again.
+      (loop while (eql line -2)
+            do (egcl-thread:thread-yield)
+               (setq line (%stdin-line)))
       (unless line (error 'stream-error :stream stream))
       (when (eql line -1) (return-from %available nil))
       (setf (%input-source stream) line (%input-cursor stream) 0
