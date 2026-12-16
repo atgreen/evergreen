@@ -807,6 +807,15 @@
 ;; The first call must preserve Y, the second must preserve the first
 ;; result. The callee evacuates the nursery at each poll in this test.
 (egcl.abi::save-test "ROOT-POLL" 929 1 1 1 '((1 :poll) (2 :return 0)))
+(save-assigned "ROOT-HASH"
+               (build-assigned-machine
+                (test-core 1 8 '((1 :key-call 1 0 0) (2 :call 2 0 1)
+                                 (3 :poll) (4 :key-call 3 0 0) (5 :return 0 2 3)))
+                972 1))
+(save-assigned "ROOT-OTHER-KEY"
+               (build-assigned-machine
+                (test-core 1 8 '((1 :key-call 1 1 0 0) (2 :poll) (3 :return 1)))
+                973 1))
 (save-assigned "ROOT-CALLER"
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0) (2 :call 3 0 1) (3 :return 2 3)))

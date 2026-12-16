@@ -2191,6 +2191,20 @@ fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
     let hash = unsafe { w.invoke(a, &[pair]) }.unwrap()[1];
     assert_ne!(hash, 0);
     assert_eq!(unsafe { w.invoke(b, &[pair]) }.unwrap()[1], hash);
+
+    let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
+    w.bind(0, poll).unwrap();
+    let caller = w.install(verify(&files["ROOT-HASH"]).unwrap()).unwrap();
+    let meta = w.metadata(caller).unwrap();
+    assert_eq!(meta.return_masks, [1]);
+    assert_eq!(meta.poll_masks.len(), 1);
+    let nil = w.conses.nil();
+    let pair = w.conses.cons(42, nil).unwrap();
+    let got = unsafe { w.invoke_values(caller, &[pair], Some(&mut [])) }.unwrap();
+    assert_eq!(w.conses.fields(got[0]), Some((42, nil)));
+    assert_eq!(got[1], got[2]);
+    let other = w.install(verify(&files["ROOT-OTHER-KEY"]).unwrap()).unwrap();
+    assert!(w.metadata(other).unwrap().poll_masks.is_empty());
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {

@@ -1796,6 +1796,9 @@ BIND-VALUES consumes its results before any further poll.
 
 Restrict operations to supported arithmetic, simple data moves, symbol
 and NIL loads, SVREF, branches, polls, calls, packet binds and returns.
+Single-key hashing also qualifies. The heap-key helper may update
+identity metadata but cannot collect or call Lisp. Other key helper
+modes keep dense frames.
 Keep dense frames for other operations, inline frames, OSR, entry guards,
 forced exits, return barriers and profiling instrumentation. A guard
 miss first repairs any destructive

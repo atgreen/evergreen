@@ -19,7 +19,7 @@ def lookup(p, base):
     return request(p, f"(run-lookups *lookup-table* {base} 1048576)", expected)
 
 
-def measure(binary, order, adaptive=False):
+def measure(binary, order, adaptive=False, require_t2=()):
     sbcl = str(binary) == "sbcl"
     cmd = SBCL + ["--eval", DRIVER, "--quit"] if sbcl else [binary.resolve()]
     policy = "(declare (optimize (speed 3) (safety 1)))" if adaptive else ""
@@ -46,6 +46,9 @@ def measure(binary, order, adaptive=False):
                         if not ({"T2:EGCL-HASH::%FIND-ENTRY", "T2:EGCL-HASH::%GETHASH-UNLOCKED"}
                                 & names and "T2:COMMON-LISP-USER::RUN-LOOKUPS" in names):
                             raise RuntimeError("missing T2 caller or hash probe after warmup")
+                        missing = {f"T2:{name}" for name in require_t2} - names
+                        if missing:
+                            raise RuntimeError(f"missing after warmup: {sorted(missing)}")
                 times = {base: [] for base in order}
                 for _ in range(5 if adaptive else 1):
                     for base in order:
@@ -64,14 +67,18 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs=2)
     parser.add_argument("--adaptive", action="store_true", help="warm profiled EGCL or sbcl at speed 3")
     parser.add_argument("--pairs", type=int, default=21)
+    parser.add_argument("--require-t2", action="append", default=[], metavar="NAME",
+                        help="require an additional EGCL function in the T2 map after warmup")
     args = parser.parse_args()
+    if args.require_t2 and not args.adaptive:
+        parser.error("--require-t2 needs --adaptive")
     rng = random.Random(690)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["pair", "order", "binary", "first", "hit_ms", "miss_ms"])
     for pair in range(args.pairs):
         order = [0, 4096] if pair % 2 == 0 else [4096, 0]
         for index, side in enumerate(rng.sample([0, 1], 2)):
-            times = measure(args.binary[side], order, args.adaptive)
+            times = measure(args.binary[side], order, args.adaptive, args.require_t2)
             writer.writerow([pair, index, ("before", "after")[side],
                              "miss" if order[0] else "hit", times[0], times[4096]])
             sys.stdout.flush()
