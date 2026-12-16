@@ -49,6 +49,7 @@ pub(super) type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHash
 #[derive(Default)]
 pub struct LocalObjects {
     objects: Vec<Object>,
+    closures: ClosurePages,
     bytes: usize,
 }
 
@@ -62,6 +63,13 @@ impl LocalObjects {
         self.objects.try_reserve(1).ok()?;
         self.objects.push(object);
         Some(value)
+    }
+
+    /// Allocate a closure on this thread's own pages.
+    pub fn closure(&mut self, entry: usize, env: usize, version: usize, body: usize) -> Option<usize> {
+        let data = closure_words(entry, env, version, body)?;
+        self.bytes += size_of_val(&data);
+        self.closures.push(data)
     }
 
     /// A private list's budget. Each full list stops the world, so keep
@@ -437,6 +445,27 @@ pub(crate) struct Objects {
 // The closure ABI fixes the size, including the padding word. Each page
 // reserves its full capacity before exposing addresses to generated code.
 type Closure = [Block; 3];
+
+fn closure_words(entry: usize, env: usize, version: usize, body: usize) -> Option<Closure> {
+    Some([
+        Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]),
+        Block([env, version]),
+        Block([body, 0]),
+    ])
+}
+
+/// A closure no index knows: allocated by a thread that has not been
+/// adopted. Its words describe themselves; compiled function descriptors
+/// carry a different header.
+fn raw_closure<'a>(value: usize) -> Option<&'a Closure> {
+    if value & TAG_MASK as usize != CALLABLE_TAG as usize {
+        return None;
+    }
+    let base = value - CALLABLE_TAG as usize;
+    let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
+    (header == self::header(CALLABLE_LAYOUT, 5).ok()? as usize)
+        .then(|| unsafe { &*std::ptr::with_exposed_provenance::<Closure>(base) })
+}
 const PER_PAGE: usize = 1024;
 
 #[derive(Default)]
@@ -444,15 +473,22 @@ struct ClosurePages {
     pages: Vec<Box<[Closure]>>,
     // Sorted by tagged base. The index into pages stays in allocation order.
     bases: Vec<(usize, usize)>,
-    live: usize,
+    // Slots used in each page. Pages adopted from a thread can be partial.
+    fill: Vec<usize>,
+    // The first page that may still have a free slot.
+    current: usize,
 }
 
 impl ClosurePages {
     fn push(&mut self, words: Closure) -> Option<usize> {
-        let i = self.live / PER_PAGE;
+        while self.current < self.pages.len() && self.fill[self.current] == PER_PAGE {
+            self.current += 1;
+        }
+        let i = self.current;
         if i == self.pages.len() {
             self.pages.try_reserve(1).ok()?;
             self.bases.try_reserve(1).ok()?;
+            self.fill.try_reserve(1).ok()?;
             let mut page = Vec::<Closure>::new();
             page.try_reserve_exact(PER_PAGE).ok()?;
             page.resize(PER_PAGE, Closure::default());
@@ -461,11 +497,29 @@ impl ClosurePages {
             let pos = self.bases.partition_point(|&(start, _)| start < base);
             self.bases.insert(pos, (base, i));
             self.pages.push(page);
+            self.fill.push(0);
         }
-        let slot = &mut self.pages[i][self.live % PER_PAGE];
+        let slot = &mut self.pages[i][self.fill[i]];
         *slot = words;
-        self.live += 1;
+        self.fill[i] += 1;
         Some(std::ptr::from_mut(slot).expose_provenance() + CALLABLE_TAG as usize)
+    }
+
+    /// Take over another thread's pages, keeping every closure's address.
+    fn adopt(&mut self, other: &mut ClosurePages) {
+        for (page, fill) in other.pages.drain(..).zip(other.fill.drain(..)) {
+            if fill == 0 {
+                continue;
+            }
+            let i = self.pages.len();
+            let base = page.as_ptr().expose_provenance() + CALLABLE_TAG as usize;
+            let pos = self.bases.partition_point(|&(start, _)| start < base);
+            self.bases.insert(pos, (base, i));
+            self.pages.push(page);
+            self.fill.push(fill);
+        }
+        other.bases.clear();
+        other.current = 0;
     }
 
     fn position(&self, value: usize) -> Option<(usize, usize)> {
@@ -484,9 +538,16 @@ impl ClosurePages {
         let offset = value - base;
         let slot = offset / size_of::<Closure>();
         (slot < PER_PAGE
-            && i * PER_PAGE + slot < self.live
+            && slot < self.fill[i]
             && offset.is_multiple_of(size_of::<Closure>()))
         .then_some((i, slot))
+    }
+
+    /// Whether `value` lies on one of these pages, live or not.
+    fn covers(&self, value: usize) -> bool {
+        let end = self.bases.partition_point(|&(base, _)| base <= value);
+        end > 0
+            && value - self.bases[end - 1].0 < PER_PAGE * size_of::<Closure>()
     }
 
     fn get(&self, value: usize) -> Option<&Closure> {
@@ -500,12 +561,15 @@ impl ClosurePages {
     }
 
     fn clear(&mut self) {
-        let used = self.live.div_ceil(PER_PAGE);
+        // Every young closure has been evacuated. Keep enough pages for
+        // the next cycle and reuse them from the start.
+        let used = self.fill.iter().filter(|&&f| f != 0).count();
         if used < self.pages.len().div_ceil(2) {
             self.pages.truncate(used);
             self.bases.retain(|&(_, i)| i < used);
         }
-        self.live = 0;
+        self.fill = vec![0; self.pages.len()];
+        self.current = 0;
     }
 }
 
@@ -561,6 +625,10 @@ impl Objects {
     /// Called with every thread stopped, before a collection, or by the
     /// owner under the heap lock as it leaves.
     pub(crate) fn adopt(&mut self, local: &mut LocalObjects) {
+        self.allocated = self.allocated.saturating_add(
+            local.closures.fill.iter().sum::<usize>() * size_of::<Closure>(),
+        );
+        self.closures.adopt(&mut local.closures);
         for object in local.objects.drain(..) {
             let value = object.tagged();
             let bytes = object.bytes();
@@ -783,11 +851,7 @@ impl Objects {
         version: usize,
         body: usize,
     ) -> Option<usize> {
-        let data = [
-            Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]),
-            Block([env, version]),
-            Block([body, 0]),
-        ];
+        let data = closure_words(entry, env, version, body)?;
         let allocated = self.allocated.checked_add(size_of_val(&data))?;
         let value = self.closures.push(data)?;
         self.allocated = allocated;
@@ -928,7 +992,15 @@ impl Objects {
         if let Some(words) = self.closures.get(value) {
             return Some(View::Slots(words));
         }
-        Some(match self.get(value)? {
+        let Some(object) = self.get(value) else {
+            // A closure on another thread's private pages. A dead slot on
+            // a shared page keeps its header, so trust it only off them.
+            return (!self.closures.covers(value))
+                .then(|| raw_closure(value))
+                .flatten()
+                .map(|words| View::Slots(words));
+        };
+        Some(match object {
             Object::Double(words) => View::Double(words),
             Object::String(text) => View::String(text),
             Object::PackedVector(words) => View::PackedVector(words),
@@ -976,7 +1048,8 @@ impl Objects {
             // Ordinary fresh allocations never carry a callable tag.
             return (self.closures.get(value).is_some()
                 || self.survivors.contains_key(&value)
-                || self.old.index.contains_key(&value))
+                || self.old.index.contains_key(&value)
+                || (!self.closures.covers(value) && raw_closure(value).is_some()))
                 .then_some(CALLABLE_LAYOUT);
         }
         Some(self.get(value)?.header()? as u32)

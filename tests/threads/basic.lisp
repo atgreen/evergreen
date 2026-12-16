@@ -174,3 +174,25 @@
          (list (mapcar #'egcl-thread:join-thread ts)
                (progn (egcl-ext:gc :full t)
                       (loop for x across *old-floats* always (typep x 'double-float))))))
+
+;; Closures made on a thread's private pages survive collections, work
+;; from other threads and can start new threads.
+(defvar *old-closures* (make-array 500 :initial-element nil))
+(egcl-ext:gc :full t)
+(check "private-closures"
+       (let ((ts (loop for k below 6 collect
+                   (let ((k k))
+                     (egcl-thread:make-thread
+                      (lambda ()
+                        (let ((s 0))
+                          (dotimes (i 60000 s)
+                            (let ((f (let ((i i)) (lambda () (+ i k)))))
+                              (incf s (funcall f))
+                              (when (zerop (mod i 499)) (setf (svref *old-closures* (mod (+ i k) 500)) f))
+                              (when (zerop (mod i 20000)) (egcl-ext:gc)))))))))))
+         (list (mapcar #'egcl-thread:join-thread ts)
+               (progn (egcl-ext:gc :full t)
+                      (loop for f across *old-closures* always (or (null f) (integerp (funcall f)))))
+               (egcl-thread:join-thread
+                (egcl-thread:make-thread
+                 (lambda () (egcl-thread:join-thread (egcl-thread:make-thread (let ((x 41)) (lambda () (1+ x)))))))))))

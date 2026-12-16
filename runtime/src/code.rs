@@ -412,12 +412,13 @@ unsafe extern "C" fn instance(
             exec.pending = exec.type_error;
             return 0;
         };
-        objects.closure(
-            egcl_closure_entry as *const () as usize,
-            env,
-            version as usize,
-            body,
-        )
+        let entry = egcl_closure_entry as *const () as usize;
+        // While threads run, allocate on this thread's own pages.
+        if let Some(local) = unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
+            let due = local.due();
+            return allocation_result(exec, local.closure(entry, env, version as usize, body), due);
+        }
+        objects.closure(entry, env, version as usize, body)
     } else {
         objects.instance_with_raw(layout, slots, raw)
     };
