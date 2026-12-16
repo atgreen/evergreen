@@ -11,7 +11,7 @@ use crate::{abi::*, data::exact};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CONTROL_ERROR: usize = 5;
-const DELIVER: usize = 6;
+pub(super) const DELIVER: usize = 6;
 const UNBOUND_VARIABLE: usize = 7;
 const GO_BASE: usize = 1 << 31;
 
@@ -95,6 +95,7 @@ pub(super) struct Local {
     records: Vec<Record>,
     target: usize,
     floor: usize,
+    propagate: bool,
 }
 
 #[derive(Default)]
@@ -108,9 +109,18 @@ pub(super) struct Chain<'a> {
     records: Vec<Record>,
     target: usize,
     /// Records below this index belong to Lisp frames suspended under a
-    /// nested entry. No transfer may select them: the native frames in
-    /// between cannot be unwound.
+    /// nested entry. Unless the entry propagates transfers, none may be
+    /// selected: the native frames in between cannot be unwound.
     floor: usize,
+    /// Whether the innermost nested entry hands a transfer that leaves it
+    /// to the suspended frames, as an interrupt does.
+    propagate: bool,
+}
+
+/// Whether PENDING is a transfer under way: values delivered to a CATCH
+/// or BLOCK, or a GO.
+pub(super) fn transferring(pending: usize) -> bool {
+    pending == DELIVER || pending >= GO_BASE
 }
 
 pub(super) fn pinned_index(symbols: &[super::Symbol], symbol: usize) -> Option<usize> {
@@ -145,21 +155,33 @@ impl<'a> Chain<'a> {
         std::mem::swap(&mut self.records, &mut local.records);
         std::mem::swap(&mut self.target, &mut local.target);
         std::mem::swap(&mut self.floor, &mut local.floor);
+        std::mem::swap(&mut self.propagate, &mut local.propagate);
     }
 
-    /// Hide every current record from transfers while Lisp runs nested
-    /// on this stack. Returns the floor to restore.
-    pub(super) fn enter_nested(&mut self) -> (usize, usize) {
-        let saved = (self.floor, self.target);
+    /// Mark the current records as suspended while Lisp runs nested on
+    /// this stack. Unless PROPAGATE, transfers cannot select them.
+    /// Returns the state to restore.
+    pub(super) fn enter_nested(&mut self, propagate: bool) -> (usize, usize, bool) {
+        let saved = (self.floor, self.target, self.propagate);
         self.floor = self.records.len();
+        self.propagate = propagate;
         saved
     }
 
-    /// The nested Lisp has returned and popped everything it pushed.
-    pub(super) fn leave_nested(&mut self, (floor, target): (usize, usize)) {
+    /// The nested Lisp has returned and popped everything it pushed. A
+    /// transfer escaping it keeps its target in the suspended records.
+    pub(super) fn leave_nested(&mut self, (floor, target, propagate): (usize, usize, bool), escaping: bool) {
         assert_eq!(self.records.len(), self.floor, "nested entry left dynamic records");
         self.floor = floor;
-        self.target = target;
+        self.propagate = propagate;
+        if !escaping {
+            self.target = target;
+        }
+    }
+
+    /// The lowest record a transfer may select.
+    fn selectable(&self) -> usize {
+        if self.propagate { 0 } else { self.floor }
     }
 
     /// This thread's PROGV binding of a heap symbol, if any.
@@ -757,10 +779,11 @@ pub(super) unsafe extern "C" fn control(
             exec.pending = exec.storage_error;
         }
         CTRL_RETURN | CTRL_GO => {
-            if let Some(target) = chain.records[chain.floor..].iter().rposition(|r| {
+            let low = chain.selectable();
+            if let Some(target) = chain.records[low..].iter().rposition(|r| {
                 matches!(r.kind,Kind::Lexical{token,tags} if token == key &&
                     (if op == CTRL_GO {landing < tags} else {tags == 0}))
-            }).map(|i| i + chain.floor) {
+            }).map(|i| i + low) {
                 chain.target = target;
                 exec.pending = if op == CTRL_GO {
                     GO_BASE + landing
@@ -774,10 +797,11 @@ pub(super) unsafe extern "C" fn control(
         CTRL_THROW => {
             // Selection must precede cleanup. Indexes below the top remain
             // stable through nested calls and vector reallocations.
-            if let Some(target) = chain.records[chain.floor..]
+            let low = chain.selectable();
+            if let Some(target) = chain.records[low..]
                 .iter()
                 .rposition(|r| matches!(r.kind,Kind::Catch(tag) if unsafe { eql(tag,key) }))
-                .map(|i| i + chain.floor)
+                .map(|i| i + low)
             {
                 chain.target = target;
                 exec.pending = DELIVER;

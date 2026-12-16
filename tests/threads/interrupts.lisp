@@ -27,13 +27,24 @@
 ;; A full collection inside the interrupt moves the suspended frame's objects.
 (check "gc" (interrupted (lambda ()
                            (let ((l nil)) (dotimes (i 200000) (push (list i) l)) (egcl-ext:gc :full t) (length l)))))
-;; A THROW cannot leave the interrupt; the interrupted code resumes.
+;; A THROW leaves the interrupt for the interrupted code's CATCH.
 (check "throw" (list (catch 'outer (interrupted (lambda () (throw 'outer :escaped)))) :resumed))
+(check "throw-values" (multiple-value-list (catch 'outer (interrupted (lambda () (throw 'outer (values 1 2 3)))))))
+(check "return-from" (block outer (interrupted (lambda () (return-from outer :left)))))
+(check "go" (let ((n 0))
+              (tagbody
+               again (incf n)
+                     (when (< n 3) (interrupted (lambda () (go again)))))
+              n))
+;; Cleanups in the interrupted frames run as the transfer passes them.
+(check "outer-cleanup" (let ((cleaned 0))
+                         (list (catch 'outer (unwind-protect (interrupted (lambda () (throw 'outer :escaped)))
+                                               (incf cleaned)))
+                               cleaned)))
 (check "cleanup" (let ((cleaned 0)) (interrupted (lambda () (unwind-protect (incf *ran*) (incf cleaned)))) cleaned))
 (check "special" (progn (interrupted (lambda () (let ((*special* :inner)) (setf *ran* *special*))))
                         (list *ran* *special*)))
-;; An error handled outside cannot reach its handler through the
-;; interrupt either. For now it is dropped there (eg2-ynwn.19.3).
+;; An error inside the interrupt reaches a handler in the interrupted code.
 (check "error" (handler-case (progn (interrupted (lambda () (error "boom"))) :resumed)
                  (error () :caught-outside)))
 (check "handled-inside" (progn (interrupted (lambda () (handler-case (error "boom") (error () :ok)))) :resumed))
@@ -68,6 +79,16 @@
 (check "finished" (let ((th (egcl-thread:make-thread (lambda () :done))))
                     (egcl-thread:join-thread th)
                     (handler-case (egcl-thread:interrupt-thread th (lambda ())) (error () :refused))))
+;; Cancel a worker by interrupting it with a THROW to its own CATCH,
+;; even while it is parked.
+(check "cancel" (let ((th (egcl-thread:make-thread (lambda () (catch 'stop (loop) :never)))))
+                  (sleep 0.05)
+                  (egcl-thread:interrupt-thread th (lambda () (throw 'stop :cancelled)))
+                  (egcl-thread:join-thread th)))
+(check "cancel-parked" (let ((th (egcl-thread:make-thread (lambda () (catch 'stop (sleep 30) :slept)))))
+                         (sleep 0.05)
+                         (egcl-thread:interrupt-thread th (lambda () (throw 'stop :cancelled)))
+                         (egcl-thread:join-thread th)))
 ;; A sleeping thread holds no lock: a worker allocates and collects meanwhile.
 (check "sleep" (let ((th (egcl-thread:make-thread (lambda ()
                                                     (let ((l nil)) (dotimes (i 100000) (push (list i) l)))
