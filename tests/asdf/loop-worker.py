@@ -1776,6 +1776,21 @@ def check_immediate_shifts(call, work):
     assert not any(op.startswith("sar") and "%cl," in op for op in ops), ops
 
 
+def check_immediate_mask(call, work):
+    call("(defun mask-literal (x) (logand x 1023))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'mask-literal)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (mask-literal i))") == "NIL"
+        time.sleep(.01)
+    for x in (-1, (1 << 91) + 17, -(1 << 91) - 17, 1024):
+        assert call(f"(mask-literal {x})") == str(x & 1023)
+    assert call("(egcl-ext:function-tier 'mask-literal)") == "2"
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::MASK-LITERAL")
+    ops = [op for _, op in decode(code, work)]
+    assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
+
+
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
@@ -1811,6 +1826,7 @@ def check_linked_reader(work):
             check_linked_optionals(call)
             check_forwarders(call, work)
             check_immediate_shifts(call, work)
+            check_immediate_mask(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
         finally:
