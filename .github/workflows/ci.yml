@@ -68,3 +68,6 @@ jobs:
           python3 tests/asdf/live-entry.py
           python3 tests/asdf/live-osr.py
           python3 tests/asdf/loop-worker.py
+
+      - name: Assign and verify every saved x86-64 function
+        run: python3 tests/asdf/ssa.py --assign
