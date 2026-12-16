@@ -17,6 +17,14 @@ forms = [f"""(let ((a (cons {x} {x})))
                       (car (egcl.xc::comparison-ranges :next a b nil 4)))))"""
          for x in points]
 
+# Exercise the compiler's own variable shifts, including negative
+# dividends and the largest count accepted by the x86-64 fast path.
+shifts = [(0, 0), (1, 3), (0, 62), (61, 62), (62, 62)]
+forms.extend(f"""(let ((inst (egcl.xc::make-instruction :op :ash-right)))
+  (loop for counts in '({" ".join(f"({a} . {b})" for a, b in shifts)})
+        collect (egcl.xc::instruction-range inst (list (cons {x} {x}) counts) nil)))"""
+             for x in points)
+
 # Widen at the backedge, then recover the exact exit value. Compare by
 # operation ID so a different block order cannot affect this check.
 forms.append("""
@@ -50,7 +58,11 @@ with tempfile.TemporaryDirectory() as directory:
                        timeout=60, check=True)
 lines = p.stdout.splitlines()
 assert lines and lines.pop() == "(1 1 (0 . 10) (0 . 9) (10 . 10))", (p.stdout, p.stderr[:500])
-assert len(lines) == len(points), (p.stdout, p.stderr[:500])
+assert len(lines) == 2 * len(points), (p.stdout, p.stderr[:500])
+for x, line in zip(points, lines[len(points):]):
+    ranges = [sorted((x >> a, x >> b)) for a, b in shifts]
+    expected = "(" + " ".join(f"({a} . {b})" for a, b in ranges) + ")"
+    assert line == expected, (x, line, expected)
 for x, line in zip(points, lines):
     expected = "(" + " ".join(expect(x, y) for y in points) + ")"
     assert line == expected, (x, line, expected)

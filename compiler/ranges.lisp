@@ -87,6 +87,13 @@
       ;; unsigned 32-bit hash plus one, including the upper endpoint.
       (:key-call (when (key-hash-instruction-p inst) (cons 1 #x100000000)))
       (:vector-call (when (eq imm :length) (cons 0 +fix-high+)))
+      (:ash-right
+       ;; Right shift is monotone in the dividend. A larger count
+       ;; increases negative results and decreases positive ones.
+       (let ((value (first inputs)) (count (second inputs)))
+         (when (and value count (<= 0 (car count) (cdr count) 62))
+           (cons (ash (car value) (- (if (minusp (car value)) (car count) (cdr count))))
+                 (ash (cdr value) (- (if (minusp (cdr value)) (cdr count) (car count))))))))
       ((:add :sub :logand)
        (multiple-value-bind (range safe)
            (arithmetic-proof op (first inputs) (second inputs))

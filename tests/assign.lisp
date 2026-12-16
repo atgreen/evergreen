@@ -1580,6 +1580,15 @@
         (assert (= (if fits 1 2) (length (machine-op-inputs selected))))
         (save-assigned (format nil "MASK-IMMEDIATE-~D" mask) machine))
 
+;; Masking alone leaves a possible fixnum overflow on adding one.
+;; A right shift by one proves enough headroom for an unchecked ADD.
+(let* ((core (test-core 1 4 `((1 :constant 1 ,+fix-high+) (2 :logand 2 0 1)
+                              (3 :constant 1 1) (4 :ash-right 3 2 1)
+                              (5 :add 3 3 1) (6 :return 3))))
+       (machine (build-assigned-machine core 1140 1)))
+  (assert (eq :add (machine-op-opcode (live-site machine 5))))
+  (save-assigned "SHIFT-BOUNDED" machine))
+
 ;; The cold helper must preserve the dividend and a live neighbour.
 (loop for count in '(0 1 10 62 63 64 -1) for id from 1100
       for core = (test-core 2 4 `((1 :constant 2 ,count) (2 :ash-right 3 0 2)
