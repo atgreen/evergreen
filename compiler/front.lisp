@@ -185,6 +185,10 @@ slots. Assign each ID before following any edge, including backedges."
                (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "EMBEDDED-FOREIGN-LIBRARY-P" "LOAD-EMBEDDED-LIBRARY") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
+    (when (and (symbolp name) (world-package-library w)
+               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
+               (equal (symbol-name name) "MAP-READTABLE-MACRO-CHARACTERS"))
+      (return-from library-binding (intern "%MAP-READTABLE-MACRO-CHARACTERS" (world-package-library w))))
     (when (and (symbolp name) (world-hash-package w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))

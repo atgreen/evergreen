@@ -36,10 +36,17 @@
               ((and (eql ch #\|) (eql (peek-char nil stream nil) #\#))
                (read-char stream) (decf depth)))))))
 
-(defun next-char (stream)
+(defun constituent-override-p (w c)
+  (eq (reader-terminator-p w c) :constituent))
+
+(defun token-terminator-p (w c)
+  (let ((syntax (reader-terminator-p w c)))
+    (and (not (eq syntax :constituent)) (or syntax (find c "()'\";`,")))))
+
+(defun next-char (w stream)
   (loop for c = (peek-char nil stream nil nil)
         do (cond ((whitespace c) (read-char stream))
-                 ((eql c #\;) (read-line stream nil nil))
+                 ((and (eql c #\;) (not (constituent-override-p w c))) (read-line stream nil nil))
                  (t (return c)))))
 
 (defun character-token (stream)
@@ -193,8 +200,7 @@
         (buffer (make-array 12 :element-type 'character :adjustable t :fill-pointer 0)))
     (loop for c = (peek-char nil stream nil nil)
           until (or (null c) (and (not bars)
-                                  (or (whitespace c) (find c "()'\";`,")
-                                      (reader-terminator-p w c))))
+                                  (or (whitespace c) (token-terminator-p w c))))
           do (read-char stream)
              (cond ((eql c #\\)
                     (setf escaped t)
@@ -291,15 +297,15 @@
                    (cond ((eq x +end+) (incomplete-input "Expected form"))
                          ((eq x +dot+) (error "Expected form")) (t x))))
          (sequence-form ()
-           (loop with elements = nil for c = (next-char stream)
+           (loop with elements = nil for c = (next-char w stream)
                  do (cond ((null c) (incomplete-input "Unclosed list"))
-                          ((eql c #\)) (read-char stream) (return (nreverse elements)))
+                          ((and (eql c #\)) (not (constituent-override-p w c))) (read-char stream) (return (nreverse elements)))
                           (t (let ((x (item)))
                                (cond ((eq x +skip+))
                                      ((eq x +dot+)
                                       (unless elements (error "Missing head"))
                                       (let ((tail (required)))
-                                        (loop until (eql (next-char stream) #\)) do
+                                        (loop until (eql (next-char w stream) #\)) do
                                           (unless (eq (item) +skip+)
                                             (error "Expected close after dotted tail")))
                                         (read-char stream)
@@ -322,8 +328,7 @@
            (let ((bits (unless *suppress*
                          (make-array 16 :element-type 'bit :adjustable t :fill-pointer 0))))
              (loop for c = (peek-char nil stream nil nil)
-                   until (or (null c) (whitespace c) (find c "()'\";`,")
-                             (reader-terminator-p w c))
+                   until (or (null c) (whitespace c) (token-terminator-p w c))
                    do (read-char stream)
                       (unless *suppress*
                         (vector-push-extend
@@ -413,8 +418,9 @@
                                (unless found (error "Undefined label ~D" n)) v)))
                       (otherwise (error "Unsupported dispatch #~D~A" n sub)))))))))
          (item ()
-           (let ((ch (next-char stream)))
+           (let ((ch (next-char w stream)))
              (unless ch (return-from item +end+))
+             (when (constituent-override-p w ch) (return-from item (token w stream)))
              (let ((user (reader-macro w ch)))
                (when user
                  (read-char stream)
