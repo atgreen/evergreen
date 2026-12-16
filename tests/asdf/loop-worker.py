@@ -316,7 +316,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_optional_rest(call)
             check_repeated_reads(call)
             check_primary_cache(call)
-            check_reader_loads(call)
+            check_reader_loads(call, work)
             check_designators(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -326,6 +326,9 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             if proc.poll() is None:
                 proc.kill()
     dump = (work / "profile.dump").read_bytes()
+    for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
+        [body] = installed(dump, "EGCL-MOP::" + helper)
+        assert body
     [baseline] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM", "T1")
     assert sum("$0xfffffffffffffe01," in op for _, op in decode(baseline, work)) == 4
     [body] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM")
@@ -601,7 +604,7 @@ def check_generic_entry(call):
 
 
 
-def check_reader_loads(call):
+def check_reader_loads(call, work):
     call("(defclass field-base () ((x :initarg :x :accessor read-field)))")
     call("(defclass field-child (field-base) ((extra :initform 99)))")
     call("(defparameter *base* (make-instance 'field-base :x 3))")
@@ -637,6 +640,21 @@ def check_reader_loads(call):
     history = ("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'read-field)) 3) "
                "when (and (simple-vector-p v) (= (length v) 16)) return (svref v 15))")
     assert call(f"(svref {history} 28)") == "28"
+    # The saved helpers have no user-visible package. Wait for their
+    # actual installed entries before checking the cache miss paths.
+    deadline = time.monotonic() + 30
+    pending = {b"T2:EGCL-MOP::%LOOKUP-CLASS-ENTRY\0", b"T2:EGCL-MOP::%DISPATCH-ONE\0"}
+    overlap = max(map(len, pending)) - 1
+    with (work / "profile.dump").open("rb") as stream:
+        tail = b""
+        while pending:
+            assert time.monotonic() < deadline, pending
+            assert call("(dotimes (i 20000) (read-field *layout-16*))") == "NIL"
+            time.sleep(.01)
+            data = tail + stream.read()
+            pending = {name for name in pending if name not in data}
+            tail = data[-overlap:]
+    assert call("(read-field *layout-16*)") == "16"
     assert call("(handler-case (read-field #(4)) (error () :miss))") == ":MISS"
     assert call("(setf (read-field *layout-16*) 77)") == "77"
     assert call("(funcall *reader-ref* *layout-16*)") == "77"

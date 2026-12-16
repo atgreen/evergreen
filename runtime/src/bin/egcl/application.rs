@@ -520,6 +520,26 @@ fn eligible(name: &str) -> bool {
     name.contains("::") && !name.starts_with("EGCL-") && !name.starts_with("EGCL.")
 }
 
+// The MOP also runs while loading code. Require sustained use before
+// spending a worker slot on a saved helper. Keep compiler code and
+// synchronous promotion on the existing application-only policy.
+fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
+    eligible(name) || (background && heat >= 65_536 && name.starts_with("EGCL-MOP::"))
+}
+
+#[test]
+fn saved_mop_requires_sustained_background_heat() {
+    let mop = "EGCL-MOP::%DISPATCH-ONE";
+    assert!(!eligible_saved(mop, 65_535, true));
+    assert!(eligible_saved(mop, 65_536, true));
+    assert!(!eligible_saved(mop, u32::MAX, false));
+    assert!(!eligible(mop));
+    for excluded in ["EGCL-MOP-TEST::F", "EGCL.XC::F", "EGCL-ARRAY::F", "F"] {
+        assert!(!eligible_saved(excluded, u32::MAX, true));
+    }
+    assert!(eligible_saved("APP::F", 1024, false));
+}
+
 #[test]
 fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let (sender, requests) = std::sync::mpsc::channel();
@@ -815,12 +835,8 @@ impl ResidentTiering {
             let saved = w.tiering_counts().filter_map(|(site, heat)| {
                 let slot = (site.definition as usize).checked_sub(1)?;
                 let name = names.get(slot)?.as_str();
-                (!self.attempted.contains(&site.definition) && eligible(name)).then_some((
-                    Origin::Saved,
-                    site,
-                    heat,
-                    name,
-                ))
+                (!self.attempted.contains(&site.definition) && eligible_saved(name, heat, true))
+                    .then_some((Origin::Saved, site, heat, name))
             });
             let helpers = w.named_helper_counts().filter_map(|(site, heat, name)| {
                 let key = helper_attempt(w, site.definition);
@@ -893,9 +909,7 @@ impl ResidentTiering {
             let Some(name) = names.get(slot) else {
                 continue;
             };
-            // Restrict this pilot to package-qualified application code.
-            // The resident compiler and runtime also run during compilation.
-            if !eligible(name)
+            if !eligible_saved(name, heat, self.background.is_some())
                 || self.attempted.contains(&site.definition)
                 || (self.background.is_some() && w.awaiting_arithmetic_samples(site, heat, 256))
             {

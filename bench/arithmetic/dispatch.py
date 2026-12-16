@@ -5,6 +5,7 @@
 import argparse
 from contextlib import ExitStack
 import csv
+import os
 from pathlib import Path
 import random
 import select
@@ -18,7 +19,8 @@ from local import process_clock
 
 
 def prepare(stack, binary, expected, iterations, alternate, designator,
-            vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False):
+            vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
+            warm_batches=0):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -27,9 +29,10 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
                if sbcl else [str(Path(binary).resolve())])
     promotion = "0" if expected in ("(1 1 1)", "(1 1)") else "background"
     env = None if sbcl else dict(HOME=work, PATH="/nonexistent", EGCL_AUTO_T2=promotion)
+    log = None if sbcl else stack.enter_context(tempfile.TemporaryFile())
     proc = stack.enter_context(subprocess.Popen(
         command, cwd=work, env=env, text=True, stdin=-1, stdout=-1,
-        stderr=None if sbcl else stack.enter_context(tempfile.TemporaryFile())))
+        stderr=log))
 
     def call(form):
         if sbcl:
@@ -137,6 +140,20 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             break
         assert time.monotonic() - start < 30, (binary, expected)
         time.sleep(.02)
+    if warm_batches:
+        before = time.clock_gettime_ns(clock)
+        for _ in range(warm_batches):
+            sample(50000)
+        cpu = time.clock_gettime_ns(clock) - before
+        assert ready()
+        # Read the child's promotion log without moving its file offset.
+        if log:
+            fd = log.fileno()
+            rows = os.pread(fd, os.fstat(fd).st_size, 0).decode(errors="replace").splitlines()
+            promoted = [row.split("::")[-1].strip('"') for row in rows
+                        if row.startswith("T2\t") and '"EGCL-MOP::' in row]
+            print(binary, "MOP", promoted, file=sys.stderr)
+        print(binary, "warm batches CPU ns", cpu, file=sys.stderr)
     print(binary, "warmup", round(time.monotonic() - start, 4), file=sys.stderr)
 
     def measure():
@@ -167,8 +184,12 @@ def main():
     mode.add_argument("--class-pairs", action="store_true", help="alternate second argument classes")
     mode.add_argument("--siblings", action="store_true", help="alternate disjoint primary methods")
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
+    parser.add_argument("--warm-batches", type=int, default=0,
+                        help="run additional 50000-iteration batches to warm saved helpers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
+    if args.warm_batches < 0:
+        parser.error("--warm-batches must be nonnegative")
     if args.fixed_reader and not args.second_classes:
         parser.error("--fixed-reader requires --second-classes")
     if args.declared and not args.vector:
@@ -194,7 +215,7 @@ def main():
                 n = args.baseline_iterations
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
                                     args.vector, args.declared, args.siblings, args.class_pairs,
-                                    args.second_classes, args.fixed_reader)
+                                    args.second_classes, args.fixed_reader, args.warm_batches)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]
