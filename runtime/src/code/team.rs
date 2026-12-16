@@ -60,6 +60,9 @@ struct Record {
     // it runs with roots published, and its raw result.
     native: Option<NativeJob>,
     native_result: Option<Box<dyn std::any::Any + Send>>,
+    // Functions other threads asked this one to run at its next poll
+    // (INTERRUPT-THREAD), oldest first. Collection roots.
+    interrupts: std::collections::VecDeque<usize>,
 }
 
 /// Work that touches no managed memory, such as a foreign call whose
@@ -107,6 +110,7 @@ impl State {
     /// Waiting for an event that has since happened, or due.
     fn ready(&self, r: &Record, now: u64) -> bool {
         self.closing
+            || !r.interrupts.is_empty()
             || r.wake_at <= now
             || r.seen.is_some_and(|seen| seen != EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1))
     }
@@ -213,6 +217,7 @@ impl Team {
                 visit(word);
             }
             record.parked.iter_mut().for_each(&mut visit);
+            record.interrupts.iter_mut().for_each(&mut visit);
         }
     }
 
@@ -609,6 +614,11 @@ impl Worker {
             let record = state.threads.get_mut(&id).unwrap();
             record.state = ThreadState::InLisp;
             record.exec = std::ptr::from_mut(exec).addr();
+            if !record.interrupts.is_empty() {
+                exec.interrupted = true;
+                exec.poll = Some(super::poll);
+                exec.poll_requested = true;
+            }
             (record.start.take().unwrap(), state.closing)
         };
         let mut packets = Packets::default();
@@ -699,9 +709,59 @@ unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> u
     }
 }
 
+/// Queue CALLABLE to run in thread ID at its next poll, nested below
+/// whatever it is doing (a per-thread handshake). A parked thread wakes to
+/// run it. Returns NIL when queued, 0 when the thread has finished.
+unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
+    if callable & crate::abi::TAG_MASK as usize != crate::abi::CALLABLE_TAG as usize
+        || !cfg!(target_arch = "x86_64")
+    {
+        exec.pending = exec.type_error;
+        return exec.nil;
+    }
+    let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        // A lone execution has only itself.
+        return if id == exec.thread_id {
+            unsafe { super::threads::handshake(exec, &[60, callable]) }
+        } else {
+            0
+        };
+    };
+    let mut state = team.state.lock().unwrap();
+    let Some(record) = state.threads.get_mut(&id).filter(|r| r.result.is_none()) else {
+        return 0;
+    };
+    if record.interrupts.try_reserve(1).is_err() {
+        exec.pending = exec.storage_error;
+        return exec.nil;
+    }
+    record.interrupts.push_back(callable);
+    // Queue before the flag; the target clears the flag before draining.
+    if record.exec != 0 {
+        let target = record.exec as *mut Execution;
+        unsafe {
+            std::ptr::write_volatile(&raw mut (*target).interrupted, true);
+            std::ptr::write_volatile(&raw mut (*target).poll, Some(super::poll));
+            std::ptr::write_volatile(&raw mut (*target).poll_requested, true);
+        }
+    }
+    drop(state);
+    team.wake.notify_all();
+    exec.nil
+}
+
+/// The next function another thread queued for this one, if any.
+pub(super) fn next_interrupt(exec: &Execution) -> Option<usize> {
+    let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
+    team.state.lock().unwrap().threads.get_mut(&exec.thread_id)?.interrupts.pop_front()
+}
+
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     if matches!(args, [60, _]) {
         return unsafe { super::threads::handshake(exec, args) };
+    }
+    if let &[64, id, callable] = args {
+        return unsafe { interrupt(exec, id, callable) };
     }
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         // An execution without a team, such as a synchronous worker,
@@ -751,13 +811,19 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // A sleeping fiber gives its stack back to the carrier at the
         // poll immediately following this operation. A sticky cancellation
         // closes the race between the Lisp check and publishing the timer.
+        // A thread sleeping while others run parks there too, as HotSpot's
+        // sleeping threads are blocked: safe for a collection and holding
+        // no lock. SLEEP loops, since an interrupt can wake it early.
         &[34, delay] if delay & 1 == 0 => {
+            let busy = team.busy();
             let record = state.threads.get_mut(&exec.thread_id).unwrap();
             if record.carrier.is_some() {
                 if !record.cancelled {
                     record.wake_at = micros().saturating_add((delay >> 1) as u64);
                 }
-            } else if !team.busy() {
+            } else if busy {
+                record.wake_at = micros().saturating_add((delay >> 1) as u64);
+            } else {
                 drop(state);
                 thread::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
                 return exec.nil;
@@ -924,6 +990,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 checkpoint: Some(checkpoint),
                 // A new stack has no suspended segments.
                 boundary: std::ptr::null(),
+                interrupted: false,
                 ..*exec
             });
             if fiber {

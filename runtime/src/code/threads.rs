@@ -259,6 +259,7 @@ pub(super) unsafe fn dispatch(
         inline_entry: 0,
         deopts: 0,
         boundary: std::ptr::null(),
+        interrupted: false,
         ..*exec
     };
     let outcome = std::thread::scope(|scope| {
