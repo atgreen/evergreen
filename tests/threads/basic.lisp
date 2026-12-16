@@ -84,3 +84,33 @@
                                         (incf sum (tt-pair (first objects) (second objects)))
                                         (incf sum (tt-pair (second objects) (first objects)))))))))))
                     (mapcar #'egcl-thread:join-thread ts)))
+
+;; INTERN from every thread at once yields one symbol per name.
+(check "intern" (let* ((names (loop for i below 300 collect (format nil "TT-SYM-~D" i)))
+                       (ts (loop repeat 4 collect (egcl-thread:make-thread (lambda () (mapcar (lambda (n) (intern n :cl-user)) names)))))
+                       (results (mapcar #'egcl-thread:join-thread ts)))
+                  (list (every (lambda (r) (every #'eq r (first results))) results)
+                        (every (lambda (s) (eq s (find-symbol (symbol-name s) :cl-user))) (first results)))))
+
+;; A synchronized table survives concurrent growth and removal.
+(check "synchronized" (let* ((h (make-hash-table :test 'equal :synchronized t))
+                             (ts (loop for k below 4 collect
+                                   (let ((k k))
+                                     (egcl-thread:make-thread
+                                      (lambda ()
+                                        (dotimes (i 3000) (setf (gethash (list k i) h) i))
+                                        (dotimes (i 1000) (remhash (list k (* 3 i)) h))))))))
+                        (mapc #'egcl-thread:join-thread ts)
+                        (list (hash-table-count h) (gethash (list 2 1) h) (gethash (list 2 3) h))))
+
+;; Packages created from several threads are each created once.
+(check "packages" (let ((ts (loop for k below 4 collect
+                              (let ((k k))
+                                (egcl-thread:make-thread
+                                 (lambda () (dotimes (i 20)
+                                              (let ((name (format nil "TT-PKG-~D-~D" k i)))
+                                                (make-package name :use nil)
+                                                (export (intern "X" name) name)))
+                                   :ok))))))
+                    (list (mapcar #'egcl-thread:join-thread ts)
+                          (loop for k below 4 sum (loop for i below 20 count (find-package (format nil "TT-PKG-~D-~D" k i)))))))

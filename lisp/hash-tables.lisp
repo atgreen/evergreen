@@ -6,7 +6,25 @@
 ;;; pages contain 1024 heads. Both pages and directories are simple
 ;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
-  test capacity buckets entries (count 0) free shared symbol-miss weakness)
+  test capacity buckets entries (count 0) free shared symbol-miss weakness synchronized)
+
+;;; A :SYNCHRONIZED table serializes every operation while other threads
+;;; run, as in SBCL. The runtime keys the recursive lock by the table's
+;;; identity. Waiters park on the team event count.
+(defun %table-locked-p (table)
+  (and (%table-synchronized table) (%thread-op 24)))
+
+(defun %call-with-lock (key fn)
+  ;; A recursive runtime lock keyed by KEY's identity. Callers take it
+  ;; only while other threads run.
+  (loop
+    (let ((seen (%thread-op 26)))
+      (when (%thread-op 8 key t) (return))
+      (%thread-op 25 seen)))
+  (unwind-protect (funcall fn)
+    (%thread-op 9 key)))
+
+(defun %call-with-table-lock (table fn) (%call-with-lock table fn))
 
 (defun %designator-helper (table fn)
   ;; This EQUAL table also contains compound names, but only an EQ
@@ -106,7 +124,7 @@
   (unless (%table-p table) (error 'type-error :datum table :expected-type 'hash-table))
   (%table-weakness table))
 
-(defun %make-hash-table (&key (test 'eql) (size 8) weakness)
+(defun %make-hash-table (&key (test 'eql) (size 8) weakness synchronized)
   (unless (member weakness '(nil :key :value :key-and-value))
     (error 'type-error :datum weakness :expected-type '(member nil :key :value :key-and-value)))
   (%require (member test '(eq eql equal equalp)))
@@ -116,6 +134,7 @@
           do (setf capacity (+ capacity capacity)))
     (let ((table (%new-table test capacity (%directory capacity) (%entry-directory capacity))))
       (when weakness (setf (%table-weakness table) weakness))
+      (when synchronized (setf (%table-synchronized table) t))
       table)))
 
 (defun %eql (a b)
@@ -248,6 +267,20 @@
     (values nil nil previous)))
 
 (defun %gethash (key table &optional default)
+  (if (%table-synchronized table)
+      (%gethash-synchronized key table default)
+      (multiple-value-bind (page entry previous weak-value) (%find-entry table key (%hash table key))
+        (declare (ignore previous))
+        (if page
+            (values (if (%table-weakness table) weak-value (svref page (+ (logand entry 1023) 2))) t)
+            (values default nil)))))
+
+(defun %gethash-synchronized (key table default)
+  (if (%thread-op 24)
+      (%call-with-table-lock table (lambda () (%gethash-unlocked key table default)))
+      (%gethash-unlocked key table default)))
+
+(defun %gethash-unlocked (key table &optional default)
   (multiple-value-bind (page entry previous weak-value) (%find-entry table key (%hash table key))
     (declare (ignore previous))
     (if page
@@ -286,6 +319,11 @@
           (%table-capacity table) capacity)))
 
 (defun %put (key table default value)
+  (if (and (%table-synchronized table) (%thread-op 24))
+      (%call-with-table-lock table (lambda () (%put-unlocked key table default value)))
+      (%put-unlocked key table default value)))
+
+(defun %put-unlocked (key table default value)
   (declare (ignore default))
   (when (and (%table-weakness table) (eq (%table-count table) (%table-capacity table)))
     (%weak-scan table nil nil))
@@ -361,6 +399,11 @@
     (setf (%table-count table) (ash limit -1))))
 
 (defun %remhash (key table)
+  (if (%table-locked-p table)
+      (%call-with-table-lock table (lambda () (%remhash-unlocked key table)))
+      (%remhash-unlocked key table)))
+
+(defun %remhash-unlocked (key table)
   (when (%table-shared table) (%detach-table table))
   (let ((hash (%hash table key)) (entries (%table-entries table)))
     (multiple-value-bind (page entry previous) (%find-entry table key hash)
@@ -383,7 +426,12 @@
             t)))))
 
 (defun %table-values (table &optional keys)
-  (when (%table-weakness table) (return-from %table-values (%weak-scan table t keys)))
+  (if (%table-locked-p table)
+      (%call-with-table-lock table (lambda () (%table-values-unlocked table keys)))
+      (%table-values-unlocked table keys)))
+
+(defun %table-values-unlocked (table &optional keys)
+  (when (%table-weakness table) (return-from %table-values-unlocked (%weak-scan table t keys)))
   (let ((buckets (%table-buckets table)) (entries (%table-entries table))
         (offset (if keys 1 2))
         (result (make-array (%table-count table))) (index 0))
@@ -398,12 +446,22 @@
                   (setf index (+ index 1) entry (svref page (+ at 3))))))))))))
 
 (defun %hash-table-count (table)
+  (if (%table-locked-p table)
+      (%call-with-table-lock table (lambda () (%hash-table-count-unlocked table)))
+      (%hash-table-count-unlocked table)))
+
+(defun %hash-table-count-unlocked (table)
   (when (%table-weakness table) (%weak-scan table nil nil))
   (%table-count table))
 (defun %hash-table-size (table) (%table-capacity table))
 (defun %hash-table-test (table) (%table-test table))
 (defun %hash-table-p (obj) (%table-p obj))
 (defun %clrhash (table)
+  (if (%table-locked-p table)
+      (%call-with-table-lock table (lambda () (%clrhash-unlocked table)))
+      (%clrhash-unlocked table)))
+
+(defun %clrhash-unlocked (table)
   (%retire-designators table)
   (let ((buckets (%table-buckets table)) (entries (%table-entries table)))
     (if (%table-shared table)
