@@ -1717,9 +1717,10 @@ slots. Assign each ID before following any edge, including backedges."
                 (destructuring-bind (op index object) x
                   (declare (ignore op))
                   (let ((home (expr object vars)))
-                    (if index
-                        (new :structure (list :read *instance-field* index) home)
-                        (new :structure (list :test *instance-field* nil) home (constant t))))))
+                    (cond ((eq index :class-or-nil)
+                           (new :structure (list :class-or-nil *instance-field* 0) home))
+                          (index (new :structure (list :read *instance-field* index) home))
+                          (t (new :structure (list :test *instance-field* nil) home (constant t)))))))
                ((eq (car x) *structure-test*)
                 (expanded-expr (cons '%structure-p (cdr x)) vars))
                ((member (car x) '(%allocate-structure %structure-p %copy-structure
@@ -2795,6 +2796,7 @@ slots. Assign each ID before following any edge, including backedges."
              (resolve (kind name index)
                (when (and instance-id (eq name *instance-field*))
                  (unless (or (and (eq kind :test) (null index))
+                             (and (eq kind :class-or-nil) (eql index 0))
                              (and (eq kind :read) (member index '(0 1))))
                    (error "Invalid instance field"))
                  (return-from resolve (list kind index (list (list instance-id nil)))))

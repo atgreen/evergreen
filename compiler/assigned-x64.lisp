@@ -108,13 +108,13 @@
                     (+ #x80 (* 8 (mod index 8)) (mod owner 8))
                     (- 16 egcl.abi::+heap-tag+)))
 
-(defun x64-test-list (c reg)
+(defun x64-test-pointer-tag (c reg tag)
   ;; Subtract the expected tag in R11D. TEST needs only the low
   ;; nibble and the failure path still needs the original object.
   (let ((base (mod reg 8)))
     (egcl.abi::octets-3 c (if (> reg 7) #x45 #x44) #x8d (+ #x58 base))
     (when (= base 4) (egcl.abi::octets c #x24)) ; SIB for R12
-    (egcl.abi::octets-5 c (- 256 egcl.abi::+list-tag+) #x41 #xf6 #xc3 egcl.abi::+tag-mask+)))
+    (egcl.abi::octets-5 c (- 256 tag) #x41 #xf6 #xc3 egcl.abi::+tag-mask+)))
 
 (defun x64-test-fixnum (c reg)
   ;; A REX prefix selects SIL/DIL instead of the legacy high bytes.
@@ -713,7 +713,7 @@
            (let ((a (or (x64-assigned-register src) 0)))
              (input a src)
              (unless (eq access-proof :list)
-               (x64-test-list c a)
+               (x64-test-pointer-tag c a egcl.abi::+list-tag+)
                (branch #x85 (egcl.abi::unary-failure-label c a (third args) bad-list)))
              (if (eq op :require-cons)
                  (progn (compare-nil a) (branch #x84 bad-arity))
@@ -749,6 +749,27 @@
                (x64-vector-read c 0 (or index 11) r))
              (finish r)))
           (otherwise
+           (when (and (eq op :structure) (eq (car (second args)) :class-or-nil))
+             ;; Keep the receiver intact until the layout matches. An
+             ;; unrelated structure can have a class in the same slot.
+             (let* ((a (or (x64-assigned-register src) 0)) (base (mod a 8))
+                    (miss (gensym)) (hit (gensym)) (done (gensym)))
+               (input a src)
+               (x64-test-pointer-tag c a egcl.abi::+instance-tag+)
+               (branch #x85 miss)
+               (when (> a 7) (emit #x41))
+               (emit #x81 (+ #x78 base))
+               (when (= base 4) (emit #x24))
+               (emit (- 256 egcl.abi::+instance-tag+))
+               (egcl.abi::little c (caar (third (second args))) 4)
+               (branch #x84 hit)
+               (egcl.abi::mark-label c miss)
+               (load-field 15 egcl.abi::+exec-nil+)
+               (emit #xe9) (egcl.abi::reference c 0 done)
+               (egcl.abi::mark-label c hit)
+               (load-field a (- 8 egcl.abi::+instance-tag+))
+               (egcl.abi::mark-label c done)
+               (return-from encode-x64-leaf (finish r))))
            ;; A proven immediate shift has no failure edge and only
            ;; one input. Write its assigned register directly.
            (when (and (eq op :ash-right) (eq (first (second inputs)) :immediate))

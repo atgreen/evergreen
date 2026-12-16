@@ -1471,7 +1471,7 @@
                             (type (if mixed (third payload) payload)))
                        (ecase kind
                          (:test (load-argument (second inputs)))
-                         (:read
+                         ((:read :class-or-nil)
                           (octets c #x48 #x8b #x80)
                           (little c (- (* 8 (1+ index)) +instance-tag+) 4)
                           (when (eq type :double) (box-raw-double c transfer)))
@@ -1522,7 +1522,7 @@
                                       (append (reverse tagged) (reverse raw)) homes transfer
                                       :raw (length raw)))
                   (emit-buffer-call c +exec-instance+ operand inputs homes transfer)))
-            (if (eq kind :test)
+            (if (member kind '(:test :class-or-nil))
                 (let ((miss (fresh-label)))
                   (dispatch miss)
                   (mark-label c miss)

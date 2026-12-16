@@ -72,8 +72,10 @@
     ;; only that line's function and offset.
     (let* ((line (gensym)) (other-line (gensym)) (methods (gensym))
            (offset (gensym)) (live (gensym)) (value (gensym))
-           (binding `(,class (when (,*instance-field* nil ,receiver)
-                               (,*instance-field* 0 ,receiver))))
+           (binding `(,class ,(if (eq egcl.abi::*machine-target* :x64)
+                                  `(,*instance-field* :class-or-nil ,receiver)
+                                  `(when (,*instance-field* nil ,receiver)
+                                     (,*instance-field* 0 ,receiver)))))
            (probe `(let ((,line (svref ,p 11)))
                      (if (and ,line (eq ,class (svref ,line 0)) (eq ,methods (svref ,line 3)))
                          (progn (incf (svref ,p 7)) ,line)
