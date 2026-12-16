@@ -694,9 +694,19 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         if args == [48] {
             return exec.nil;
         }
+        // A lone execution's mutex owner token.
+        if args == [54] {
+            return mutex_token(exec);
+        }
         exec.pending = 3;
         return exec.nil;
     };
+    // A mutex owner token: this execution's ID, a fixnum unique among
+    // running threads and fibers. Lisp mutexes compare-and-swap it into
+    // their lock word, so it must not take the state mutex.
+    if args == [54] {
+        return mutex_token(exec);
+    }
     // Synchronized tables and the package lock ask this on every access.
     // Answer from the atomic worker count without the state mutex.
     if args == [48] {
@@ -971,6 +981,20 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             exec.nil
         }
         [52] => (state.events as usize) << 1,
+        // A Lisp mutex was released with waiters parked on it.
+        [56] => {
+            state.signal();
+            team.wake.notify_all();
+            exec.nil
+        }
+        // Queue this thread as a condition waiter. The caller releases
+        // its mutex itself, then polls operation 22.
+        &[58, cv] => {
+            state.waiters.push((cv, exec.thread_id));
+            state.signal();
+            team.wake.notify_all();
+            exec.nil
+        }
         [12] => {
             if team.busy() {
                 exec.yield_now = true;
@@ -1416,4 +1440,19 @@ pub(super) unsafe fn take_native_result<T: 'static>(exec: &Execution) -> Option<
         return None;
     }
     slot.take()?.downcast::<T>().ok().map(|b| *b)
+}
+
+/// A Lisp mutex owner token: this execution's ID with a tag unique to
+/// this process run in the high bits. A lock word saved in an image keeps
+/// its owner's token; after restore the tag differs, so Lisp treats the
+/// lock as abandoned. Both parts are even, so the word is a fixnum.
+fn mutex_token(exec: &Execution) -> usize {
+    static TAG: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let tag = *TAG.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as usize);
+        ((std::process::id() as usize ^ nanos) & 0xff_ffff).max(1)
+    });
+    (tag << 32) | exec.thread_id
 }

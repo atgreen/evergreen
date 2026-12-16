@@ -90,7 +90,12 @@
 ;;; Keep durable metadata on the Lisp heap. Ownership and wait queues
 ;;; live only for this execution, so restored locks start unlocked.
 (defstruct (%mutex (:constructor %new-mutex (name recursive)) (:copier nil))
-  name recursive)
+  name recursive
+  ;; A lightweight lock, as HotSpot's: the car holds the owner's token
+  ;; (NIL when free) and the cdr counts parked waiters. Only the owner
+  ;; touches DEPTH.
+  (word (cons nil 0))
+  (depth 0))
 (defstruct (%condition-variable (:constructor %new-condition-variable (name)) (:copier nil))
   name)
 
@@ -112,41 +117,94 @@
   (unless (%condition-variable-p cv)
     (error 'type-error :datum cv :expected-type 'egcl-thread:condition-variable)))
 
+;;; The current execution's mutex owner token. No team lock.
+(defun %mutex-token () (%thread-op 27))
+
 (defun %grab-mutex (mutex &key (waitp t) timeout)
   (%check-mutex mutex)
-  (let ((start (%timeout-start timeout)))
-    (loop
-      (let* ((seen (%thread-events))
-             (status (%thread-op 8 mutex (%mutex-recursive mutex))))
-        (when (eq status 1) (error "Recursive acquisition of a nonrecursive mutex"))
-        (when status (return t))
-        (when (or (not waitp) (%expired start timeout)) (return nil))
-        (%thread-wait seen)))))
+  (let ((word (%mutex-word mutex)) (me (%mutex-token)))
+    (cond ((eq (car word) me)
+           (unless (%mutex-recursive mutex)
+             (error "Recursive acquisition of a nonrecursive mutex"))
+           (setf (%mutex-depth mutex) (+ (%mutex-depth mutex) 1))
+           t)
+          ;; Uncontended: one compare-and-swap.
+          ((null (egcl-prim:atomic-operation 0 word 0 nil me))
+           (setf (%mutex-depth mutex) 1)
+           t)
+          ;; Held by a thread of an earlier run, saved in an image.
+          ((let ((owner (car word)))
+             (and (%abandoned-p owner me)
+                  (eq owner (egcl-prim:atomic-operation 0 word 0 owner me))))
+           (setf (%mutex-depth mutex) 1)
+           t)
+          ((not waitp) nil)
+          (t (%grab-contended mutex word me (%timeout-start timeout) timeout)))))
+
+;;; Tokens carry a per-run tag above bit 31 of the fixnum.
+(defun %abandoned-p (owner me)
+  (and owner (not (eql (ash owner -31) (ash me -31)))))
+
+(defun %adjust-waiters (word delta)
+  (loop
+    (let ((n (cdr word)))
+      (when (eq n (egcl-prim:atomic-operation 1 word 0 n (+ n delta)))
+        (return)))))
+
+;;; Count in as a waiter before each attempt, so a release that misses
+;;; the count finds the lock free for the next attempt, and one that sees
+;;; it signals. Park between attempts only if no signal came since.
+(defun %grab-contended (mutex word me start timeout)
+  (%adjust-waiters word 1)
+  (unwind-protect
+       (loop
+         (let ((seen (%thread-events)))
+           (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
+             (setf (%mutex-depth mutex) 1)
+             (return t))
+           (when (%expired start timeout) (return nil))
+           (%thread-wait seen)))
+    (%adjust-waiters word -1)))
+
+(defun %unlock-word (word me)
+  (egcl-prim:atomic-operation 0 word 0 me nil)
+  (when (> (cdr word) 0) (%thread-op 28)))
 
 (defun %release-mutex (mutex &key (if-not-owner :error))
   (%check-mutex mutex)
   (unless (member if-not-owner '(:error :warn :ignore))
     (error 'type-error :datum if-not-owner :expected-type '(member :error :warn :ignore)))
-  (unless (%thread-op 9 mutex)
-    (case if-not-owner
-      (:error (error "Current thread does not own the mutex"))
-      (:warn (warn "Current thread does not own the mutex"))))
+  (let ((word (%mutex-word mutex)) (me (%mutex-token)))
+    (cond ((not (eq (car word) me))
+           (case if-not-owner
+             (:error (error "Current thread does not own the mutex"))
+             (:warn (warn "Current thread does not own the mutex"))))
+          ((> (%mutex-depth mutex) 1)
+           (setf (%mutex-depth mutex) (- (%mutex-depth mutex) 1)))
+          (t (setf (%mutex-depth mutex) 0)
+             (%unlock-word word me))))
   nil)
 
 (defun %condition-wait (cv mutex &key timeout)
   (%check-cv cv)
   (%check-mutex mutex)
-  (let* ((start (%timeout-start timeout))
-         (depth (%thread-op 10 cv mutex)))
-    (unless depth (error "Condition wait requires ownership of the mutex"))
-    (unwind-protect
-         (loop
-           (let* ((seen (%thread-events))
-                  (status (%thread-op 11 (%expired start timeout))))
-             (when status (return (eq status 1)))
-             (%thread-wait seen)))
-      (%thread-op 11 t)
-      (dotimes (i depth) (%grab-mutex mutex)))))
+  (let ((word (%mutex-word mutex)) (me (%mutex-token)))
+    (unless (eq (car word) me) (error "Condition wait requires ownership of the mutex"))
+    (let ((start (%timeout-start timeout)) (depth (%mutex-depth mutex)))
+      ;; Queue first, then release the whole depth, so a notification
+      ;; after the release cannot be missed.
+      (%thread-op 29 cv)
+      (setf (%mutex-depth mutex) 0)
+      (%unlock-word word me)
+      (unwind-protect
+           (loop
+             (let* ((seen (%thread-events))
+                    (status (%thread-op 11 (%expired start timeout))))
+               (when status (return (eq status 1)))
+               (%thread-wait seen)))
+        (%thread-op 11 t)
+        (%grab-mutex mutex)
+        (setf (%mutex-depth mutex) depth)))))
 
 (defun %condition-notify (cv &optional (count 1))
   (%check-cv cv)
