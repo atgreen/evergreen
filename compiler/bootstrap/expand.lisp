@@ -199,7 +199,14 @@
             ;; A macro loaded from another file can evaluate constants
             ;; defined by the current file before they are published.
             (let ((session (or *active-compile-session* s)))
-              (funcall (compile-helper session nil (list form) (session-root session)))))
+              (if (and #+egcl (world-resident (session-world session))
+                       #-egcl nil
+                       (definition-form-p session form))
+                  ;; A defining form is processed as at top level, as
+                  ;; CLHS 3.2.3.1 requires of EVAL; a lambda body would
+                  ;; treat DEFCLASS or IN-PACKAGE as a function call.
+                  (evaluate-definition session form)
+                  (funcall (compile-helper session nil (list form) (session-root session))))))
           (gethash (standard-name s "VALUES") (session-helpers s)) #'values
           (gethash (standard-name s "FUNCALL") (session-helpers s))
           (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
@@ -665,6 +672,42 @@
     #+(or sbcl egcl-host) (proclaim `(special ,name))
     (push name (session-special-names s))
     (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
+
+#+egcl
+(defun add-nested-variable (name)
+  ;; DEFVAR of a bound variable, or without a value, only proclaims.
+  (declare-target-special (resident-session) name)
+  name)
+
+;;; Defining macros that the front end processes only as top-level forms.
+;;; Elsewhere, in a LET or through EVAL, they need top-level processing.
+(defun definition-operators (s)
+  (mapcar (lambda (name) (standard-name s name))
+          '("DEFVAR" "DEFTYPE" "DEFCLASS" "DEFGENERIC" "DEFMETHOD" "DEFSTRUCT"
+            "DEFINE-CONDITION" "DEFPACKAGE" "IN-PACKAGE" "DEFSETF" "DEFINE-SETF-EXPANDER"
+            "DECLAIM" "DEFINE-MODIFY-MACRO" "DEFINE-COMPILER-MACRO")))
+
+(defun definition-form-p (s form)
+  (and (consp form)
+       (or (member (car form) (definition-operators s))
+           (and (member (car form) (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")))
+                (some (lambda (x) (definition-form-p s x)) (rest form))))))
+
+;;; EVAL of a defining form: process it at top level in the global
+;;; environment, then return what the standard says the macro returns.
+#+egcl
+(defun evaluate-definition (s form)
+  (let ((results (multiple-value-list (evaluate-source form)))
+        (op (car form)))
+    (cond ((member op (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")))
+           (values-list results))
+          ((eq op (standard-name s "DEFCLASS")) (find-class (second form)))
+          ((eq op (standard-name s "DEFGENERIC")) (fdefinition (second form)))
+          ((member op (list (standard-name s "DEFPACKAGE") (standard-name s "IN-PACKAGE")))
+           (find-package (second form)))
+          ((member op (list (standard-name s "DEFMETHOD") (standard-name s "DECLAIM")))
+           (values-list results))
+          (t (second form)))))
 
 #+egcl
 (defun add-nested-parameter (name value)
