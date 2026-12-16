@@ -2412,3 +2412,32 @@ one-receiver workload without a second argument specializer.
 | 2 fixed | 14 / 14 | 27.03 | 27.21 | 1.0080 [1.0004, 1.2065] |
 | 2 fixed repeat | 16 / 16 | 27.04 | 27.18 | 1.0041 [0.9961, 1.0076] |
 | Receiver only | 22 / 22 | 16.43 | 16.52 | 1.0050 [1.0023, 1.0117] |
+
+### Reader offsets beyond the first two classes (eg2-j2du)
+
+Compare against 12e9ed6c5 with the preceding `--second-classes N`
+protocol on Linux x86-64, CPU 3. In the rotating case both method
+selection and the reader see N different classes. The fixed control
+uses `--fixed-reader`. The final control omits both flags. The table
+reports median process CPU ns per iteration and paired ratios over
+15 randomized pairs. All three functions promoted automatically in
+the EGCL runs except with `--t1`. Validation overlapped some runs.
+
+| N and mode | B / C millions | Baseline | Candidate | Ratio and 95% interval |
+|---|---|---:|---:|---:|
+| 2 rotating | 14.5 / 14.5 | 26.83 | 26.90 | 1.0018 [0.9987, 1.0052] |
+| 4 rotating | 3.9 / 8.5 | 123.46 | 51.04 | 0.4136 [0.4128, 0.4160] |
+| 16 rotating | 2.5 / 5.6 | 183.14 | 75.60 | 0.4122 [0.3456, 0.4154] |
+| 16 rotating T1 | 2.6 / 5.1 | 197.10 | 86.20 | 0.4373 [0.4297, 0.4433] |
+| 16 rotating vs SBCL 2.6.10 | 55 / 5.6 | 8.23 | 75.56 | 9.1838 [9.1689, 9.1948] |
+| 16 fixed | 8.3 / 8.3 | 53.87 | 53.30 | 0.9884 [0.9871, 0.9923] |
+| One receiver | 23 / 23 | 16.53 | 16.44 | 0.9954 [0.9912, 0.9977] |
+
+Attach `perf record -e cpu-clock:u -c 250000` after promotion and
+match sample IPs against EGCL_PERF_MAP for ten million iterations
+with 16 rotating classes. Of 6,391 baseline samples, 13.5% landed in
+%OBSERVE-RECEIVER, 7.5% in %SLOT-OFFSET and 5.1% in %MATCHES.
+None of the 2,849 candidate samples landed in those routines.
+%DISPATCH-ONE still took 20.9% of samples and the shared class
+lookup took 20.3%. Both helpers ran in T1. The three automatically
+promoted benchmark entries still call into these helpers.

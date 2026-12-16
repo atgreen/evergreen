@@ -231,7 +231,12 @@ Generated DEFCLASS readers carry their slot name through a dedicated
 FASL action. Each validated class can cache its own instance field
 offset. A hit reads the current value from the receiver. Shared slots
 and unbound values use the original method, preserving SLOT-UNBOUND.
-Replacing a method clears both offsets with the receiver keys.
+A single generated reader can remember 14 further exact class and
+offset pairs beyond the two direct keys. This history is built only
+on successful instance-slot lookups. Diagnostic counts still cover
+the first four classes and the total includes every class. The next
+observation after method replacement clears the history and both
+direct offsets.
 
 ## Linux perf
 
