@@ -174,6 +174,8 @@
                         :clobbers '(:rax :rcx :r11 :flags :fixed 2 6 7)))
       ((and *select-leaves* (or analysis guard-fixnums)
             (or (leaf-operation-p op target)
+                (and (eq target :x64) (eq op :vector-call)
+                     (eq (instruction-immediate inst) :try-octet))
                 (and (eq target :x64) (eq op :structure)
                      (destructuring-bind (kind index variants &optional reader-error) (instruction-immediate inst)
                        (declare (ignore index reader-error))
