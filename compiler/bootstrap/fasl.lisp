@@ -418,7 +418,8 @@
      s (lambda ()
          (with-open-file (file input :element-type '(unsigned-byte 8))
            (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-           (with-input-from-string (in (source-text file)) (process-source s in)))))
+           (with-input-from-string (in (source-text file))
+             (process-source s in print)))))
     (write-native-file path data)
     (let ((output (truename path)))
       (when verbose
