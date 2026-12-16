@@ -459,11 +459,18 @@ impl ConsSpace {
     /// Compare-and-swap the car or cdr of a cons, returning the value
     /// observed. A success applies the barriers of `store`.
     pub fn compare_exchange_cons(&mut self, v: usize, cdr: bool, expected: usize, new: usize) -> Option<usize> {
+        // This runs without the heap lock while threads run in parallel.
+        // The nursery's fill mark and the object indexes change under that
+        // lock, and this thread may see them mid-update or, on weakly
+        // ordered machines, stale. Use only what changes with every thread
+        // stopped: the whole young semispace and old space. Card any
+        // pointer stored into an old cons; an extra card only costs a
+        // collection a scan.
         let old = self.tenured(v);
-        let young = old.is_some() && (self.objects.marking || self.young_reference(new));
+        let young = old.is_some() && (self.objects.marking || new & 1 != 0);
         let pair: *mut Pair = if let Some(i) = old {
             self.old_pair_mut(i)
-        } else if let Some(i) = self.nursery(v) {
+        } else if let Some(i) = index(&self.young[..], v) {
             &mut self.young[i]
         } else {
             return None;
