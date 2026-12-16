@@ -1024,7 +1024,7 @@
                                   ;; explicit returns. RESTORE has no GC point.
                                   :exit-ge :exit-lt :branch-eq :label :jump :call
                                   :return :return-saved :poll :ash-right
-                                  :save-call :bind-values)))
+                                  :save-call :bind-values :forward-call)))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
@@ -1034,6 +1034,9 @@
                      (when (>= slot 64) (return-from x64-return-roots nil))
                      (setf mask (logior mask (ash 1 slot)))))
               (case kind
+                (:forward-call
+                 ;; The callee owns its arguments. Only the epilogue follows.
+                 (setf (gethash id roots) 0))
                 ((:call :save-call)
                  (assert (member :all (machine-op-clobbers op)))
                  (let ((point (1+ (gethash op (live-plan-positions live)))))
@@ -1060,7 +1063,9 @@
       ;; A leaf with no polls or calls needs no roots on its hot path.
       ;; The empty table still requests dense T1 homes on guard exits.
       (when (= (hash-table-count roots)
-               (count-if (lambda (form) (member (second form) '(:call :save-call :poll))) ops))
+               (count-if (lambda (form)
+                           (member (second form) '(:call :save-call :forward-call :poll)))
+                         ops))
         roots))))
 
 (defun x64-enter-fp-region (c slow)
@@ -1552,7 +1557,7 @@
          ;; The result arrives after the call's GC point. Its destination
          ;; depends on the verified edge moves, not the width of the root map.
          (normal-calls (not (or checks force-exit return-barriers inline-encoder osr-entries
-                                (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)))
+                                (cfg-origins cfg) (core-function-rest-p core) egcl.abi::*profile-t1*)))
          (return-roots (when normal-calls
                          (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
          (result-registers (when (and *register-call-results* normal-calls)

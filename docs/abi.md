@@ -185,7 +185,8 @@ resume directory. This extends the internal object transport only.
 
 Use physical PC order for both arrays, including outlined slow paths.
 Older loaders reject wide records on length. Bit i selects the tagged
-word at RBP − 8(i + 1). Zero is a valid empty set. Require fixed arity,
+word at RBP − 8(i + 1). Zero is a valid empty set. Require fixed or
+bounded optional arity (the raw argument count stays outside the map),
 at least one site, no bits beyond the tagged extent and zero masks on
 terminal failure calls. Check each register save in an outlined poll
 against the poll mask. The trusted compiler proves liveness and slot

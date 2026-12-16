@@ -180,3 +180,20 @@ code placement to matter. [Five pairs with speed 3 SBCL](hash-optional-sbcl.csv)
 gave medians of 5.56 and 6.18 ms for SBCL and 28.06 and 30.89 ms
 for EGCL. Separate checks exercised weak and synchronized tables
 with both the wrapper and bucket probe installed in T2.
+
+### Optional and forwarding root maps (eg2-btnpr)
+
+Repeat the adaptive comparison above against 66a8ad361 with identical
+loop-worker preloads. Separate jitdumps showed the promoted %GETHASH
+wrapper shrinking from 431 to 362 bytes. It skips seven local clears
+and selects the optional argument with CMOVA before storing it once.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 27.83 | 27.41 | 0.984 | 0.978–0.996 |
+| Misses | 30.25 | 29.67 | 0.983 | 0.975–0.989 |
+
+[Thirteen fresh pairs](hash-optional-maps.csv) measure the combined
+change including any code placement effects. In [five separate pairs
+with optimized SBCL](hash-optional-maps-sbcl.csv), SBCL took 5.55 and
+6.12 ms per 1,048,576 lookups versus EGCL's 27.16 and 29.38 ms.

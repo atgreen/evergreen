@@ -519,8 +519,8 @@ fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
     Ok(end)
 }
 
-/// Only accepts the fixed-home x86-64 template subset. Treat all homes as
-/// tagged at every call. Instruction selection itself is trusted.
+/// Check frame and root map bounds. Instruction selection and the
+/// completeness of compiler-generated liveness maps are trusted.
 pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if bytes.get(4..8) == Some(LINUX_S390X.to_le_bytes().as_slice()) {
         return s390x::verify(bytes);
@@ -558,7 +558,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let sparse = call_header & 0x8000_0000 != 0;
     let wide = call_header & 0x4000_0000 != 0;
     let calls = call_header & 0x3fff_ffff;
-    if (wide && !sparse) || (sparse && (ranged || calls == 0)) {
+    if (wide && !sparse) || (sparse && (rest_start.is_some() || calls == 0)) {
         return Err(LoadError::Format);
     }
     let states = r.word()?;

@@ -1770,7 +1770,7 @@ returns, moving collection, prior special writes and redefinition.
 
 ### Sparse suspended callers on Linux x86-64
 
-For fixed frames with ordinary named calls, the assigned backend
+For fixed or bounded optional entries with ordinary named calls, the assigned backend
 can omit clearing local homes on entry. It uses the same barrier point
 as assignment verification. A tagged SSA segment spanning the call
 clobber must survive in its canonical home. Set that bit in the
@@ -1778,6 +1778,13 @@ clobber must survive in its canonical home. Set that bit in the
 at the call belongs to the callee. The result has yet to arrive. For
 recursive Fibonacci the first call retains N in slot 0 and the second
 retains the first result in slot 4.
+
+A terminal forwarding call needs no caller roots. The callee owns the
+arguments and only the epilogue follows. Optional entries still save
+the raw count for stack walking and initialize omitted arguments to
+tagged zero. A single optional register argument uses CMOVA to select
+the supplied value before storing it once. Stack arguments still use
+branches so an absent argument is never read. Rest entries stay dense.
 
 Require that only arguments are live at entry and every emitted call
 and poll has an SSA block. At a standalone poll use the verified

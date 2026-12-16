@@ -2214,6 +2214,51 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
     let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
     w.bind(0, poll).unwrap();
+    let optional = w
+        .install(verify(&files["ROOT-OPTIONAL"]).unwrap())
+        .unwrap();
+    let meta = w.metadata(optional).unwrap();
+    assert_eq!(meta.arity, 6..=7);
+    assert_eq!(meta.return_masks, [1, 0]);
+    assert_eq!(meta.poll_masks.len(), 1);
+    // The untagged count below the homes must never be a GC root.
+    let mut bad = files["ROOT-OPTIONAL"].clone();
+    let fixups = u32::from_le_bytes(bad[48..52].try_into().unwrap()) as usize;
+    let mask = 60 + 12 * fixups + 12;
+    let out_of_range = 1u64 << (meta.frame.tagged_end / 8);
+    bad[mask..mask + 8].copy_from_slice(&(1 | out_of_range).to_le_bytes());
+    assert!(verify(&bad).is_err());
+    for n in [6, 7] {
+        let nil = w.conses.nil();
+        let x = w.conses.cons(42, nil).unwrap();
+        let y = w.conses.cons(84, nil).unwrap();
+        let args = [x, nil, nil, nil, nil, nil, y];
+        let got = unsafe { w.invoke_values(optional, &args[..n], Some(&mut [])) }.unwrap();
+        let expected = if n == 6 { 42 } else { 84 };
+        assert_eq!(w.conses.fields(got[0]), Some((expected, nil)));
+    }
+    let base = w.install(verify(&files["ROOT-COUNT-T1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["ROOT-COUNT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(w.metadata(hot).unwrap().poll_masks.len(), 1);
+    for n in [5, 4, 5] {
+        let nil = w.conses.nil();
+        let x = w.conses.cons(42, nil).unwrap();
+        let args = [10, x, nil, nil, 6];
+        let got = unsafe { w.invoke_values(hot, &args[..n], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 0);
+        assert_eq!(w.conses.fields(got[0]), Some((42, nil)));
+        assert_eq!(&got[1..], if n == 4 { &[8, 10] } else { &[10, 16] });
+    }
+    let nil = w.conses.nil();
+    let x = w.conses.cons(84, nil).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    let args = [half, x, nil, nil, half];
+    let got = unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(w.conses.fields(got[0]), Some((84, nil)));
+    assert_eq!(&got[1..], &[10, 2]);
     let wide = w.install(verify(&files["ROOT-WIDE"]).unwrap()).unwrap();
     let meta = w.metadata(wide).unwrap();
     assert_eq!(meta.return_masks, [1 << 63, 1 << 63]);
