@@ -68,17 +68,23 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path, nargs=2)
     parser.add_argument("--adaptive", action="store_true", help="warm profiled EGCL or sbcl at speed 3")
     parser.add_argument("--pairs", type=int, default=21)
-    parser.add_argument("--dispatch-triples", action="store_true",
-                        help="compare old and specialized probes with optimized SBCL")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--dispatch-triples", action="store_true",
+                           help="compare old and specialized probes with optimized SBCL")
+    reference.add_argument("--with-sbcl", action="store_true",
+                           help="include optimized SBCL in each adaptive round")
     parser.add_argument("--require-t2", action="append", default=[], metavar="NAME",
                         help="require an additional EGCL function in the T2 map after warmup")
     args = parser.parse_args()
     if args.require_t2 and not args.adaptive:
         parser.error("--require-t2 needs --adaptive")
     cases = [("before", args.binary[0], []), ("after", args.binary[1], [])]
-    if args.dispatch_triples:
+    if args.dispatch_triples or args.with_sbcl:
         if not args.adaptive or Path("sbcl") in args.binary:
-            parser.error("--dispatch-triples needs --adaptive and two EGCL binaries")
+            parser.error("three-way comparisons need --adaptive and two EGCL binaries")
+    if args.with_sbcl:
+        cases.append(("sbcl", Path("sbcl"), []))
+    if args.dispatch_triples:
         cases = [("before", args.binary[0], ["EGCL-HASH::%GETHASH", "EGCL-HASH::%HASH",
                                            "EGCL-HASH::%GETHASH-UNLOCKED"]),
                  ("after", args.binary[1], ["EGCL-HASH::%GETHASH", "EGCL-HASH::%GETHASH-SIMPLE"]),

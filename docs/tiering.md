@@ -2491,3 +2491,35 @@ under nearest-even rounding. Addition cannot divide by zero or signal
 invalid for these inputs. Inexact status can accumulate inside Lisp.
 The trap service starts with fresh flags for each checked operation.
 There is no call or poll while RAX is saved.
+
+### Guarded calls through a structure field on x86-64
+
+The resident T2 compiler recognizes a linked function with this Core shape.
+
+```lisp
+(defun forward (key object &optional default)
+  (funcall (reader object) key object default))
+```
+
+Match the exact NIL default, copies, argument order, ordinary tagged
+reader and forwarding of every result. Decline if either call is marked
+NOTINLINE. The caller must pass two or three arguments. Its normal call
+site retains the original return PC, stack map and condition transfer.
+
+At a promoted call site compare the wrapper and reader bindings against
+their original pinned definitions. Check the second argument's tag and
+layout before fetching the current field. A non-callable field, including
+a symbol function designator, goes through the original wrapper. Only
+after all checks succeed may code supply NIL in RDX for an omitted
+default, set the count to three and use the projected callable in RAX.
+The guard sequence contains no safepoint and keeps the original arguments
+available for the fallback. This is a local fallback without deoptimization.
+
+For helper code, the worker receives image definition numbers. The owner
+indexes fixed imports by pinned callable identity and checks them again
+at publication. The high bit of a padded x86-64 helper binding guard's
+slot operand selects the primary image slot of a nested reader. The
+remaining bits identify its zero-based slot. The publisher verifies that
+the expected definition matches the original body before patching the
+load and compare. Ordinary named call relocations keep their original
+helper-local numbering.

@@ -4,6 +4,26 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; A wrapper must supply exactly the NIL default and the original
+;; arguments. Even a single changed operand invalidates this shortcut.
+(let* ((ops '((1 :constant 4 3) (2 :branch-eq 4 3 supplied) (3 :nil 5)
+              (4 :copy 2 5) (5 :label supplied) (6 :call 6 21 1)
+              (7 :copy 7 6) (8 :copy 8 0) (9 :copy 9 1)
+              (10 :save-invoke nil 7 8 9 2) (11 :return-saved)))
+       (reader (test-core 1 2 '((1 :structure 1 (:read 1 ((9 nil))) 0) (2 :return 1)))))
+  (flet ((match (body &optional excluded)
+           (let ((core (test-core 4 10 body)))
+             (setf (core-function-minimum core) 2 (core-function-notinline core) excluded)
+             (x64-reader-forwarder core
+               (lambda (id revision kind)
+                 (assert (and (= id 22) (= revision 1) (eq kind :structure)))
+                 reader)))))
+    (assert (equal '(21 9 1) (match ops)))
+    (assert (null (match ops '(6))))
+    (dolist (change '((3 :constant 5 1) (6 :call 6 21 0) (8 :copy 8 1)
+                      (10 :save-invoke nil 7 9 8 2) (11 :return 2)))
+      (assert (null (match (substitute change (first change) ops :key #'first)))))))
+
 ;; A nonmatching reader must emit nothing before the ordinary call.
 (dolist (ops '(((1 :structure 1 (:read 0 ((7 :double))) 0) (2 :return 1))
                ((1 :structure 1 (:read 0 ((7 nil) (8 nil))) 0) (2 :return 1))
