@@ -885,6 +885,15 @@
   (egcl.abi::save-test "KEY-HASH-T1" 970 1 1 2 ops)
   (save-assigned "KEY-HASH-T2" (build-assigned-machine (test-core 1 2 ops) 971 1)))
 
+(let* ((ops '((1 :key-call 2 0 0) (2 :logand 3 2 1) (3 :constant 4 10)
+              (4 :ash-right 5 3 4) (5 :return 5)))
+       (m (build-assigned-machine (test-core 2 6 ops) 1130 1 :target :x64 :bank '(8))))
+  ;; Only the mask needs a tag check. Even an arbitrary integer mask
+  ;; cannot extend the hash, so the shift needs no bignum stub.
+  (assert (= 1 (machine-op-fixnum-mask (live-site m 2))))
+  (assert (eq :leaf (machine-op-opcode (live-site m 4))))
+  (save-assigned "KEY-HASH-INDEX" m))
+
 (save-assigned "ROOT-MIXED-READ"
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))

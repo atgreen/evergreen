@@ -646,3 +646,35 @@ The placement control is inconclusive. Bounded removed two TEST/JNE
 pairs while retaining both unsigned bounds checks, shrinking the probe
 to 2092 bytes. Misses recovered on this machine. The measured result
 includes the new layout as well as the removed instructions.
+
+### Positive hash results and immediate shifts
+
+The unary KEY-CALL plan 0 returns 1 through 2³² for both inline
+fixnums and heap keys. In the promoted %GETHASH-SIMPLE this fact
+removes a redundant hash tag test and the integer helper paths for
+shifting and masking the bucket index. The latter cannot be a bignum
+even when the capacity mask is not known. A known right shift can
+also use its assigned output register, removing moves through RAX.
+The installed probe shrinks from 2092 to 1894 to 1888 bytes. The
+caller stays at 757 bytes.
+
+[Samples](hash-range.csv) repeat the dense EQL experiment above on CPU 4.
+Main is 73bc0151f. In the range run (17 rounds, seed 690), adding the
+hash interval alone gave paired ratios of 0.982 [0.960, 0.996] for hits
+and 0.997 [0.974, 1.034] for misses relative to main. The reg run
+(19 rounds, seed 2037) compares direct register use with both builds.
+
+| Build | Hits ms | Misses ms |
+|---|---:|---:|
+| Main | 12.392 | 13.927 |
+| Hash interval | 12.338 | 14.413 |
+| Hash interval and direct shift | 12.180 | 14.018 |
+| SBCL 2.6.10 speed 3 safety 1 | 5.582 | 6.092 |
+
+Direct/main paired ratios were 0.979 [0.958, 0.991] on hits and
+1.004 [0.976, 1.031] on misses. Direct/range ratios of 0.969
+[0.960, 1.010] and 0.995 [0.940, 1.017] leave the separate timing
+effect of the register change unresolved. Layout changed with code size.
+SBCL's installed GETHASH/EQL-HASH was 1037 bytes and read the bucket
+head with a 32-bit indexed load. EGCL still selects a page before
+reading the head from a tagged vector.

@@ -2301,6 +2301,11 @@ fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
     let a = w.install(verify(&files["KEY-HASH-T1"]).unwrap()).unwrap();
     let b = w.install(verify(&files["KEY-HASH-T2"]).unwrap()).unwrap();
+    let index = w
+        .install(verify(&files["KEY-HASH-INDEX"]).unwrap())
+        .unwrap();
+    let sar_r8 = [0x49, 0xc1, 0xf8, 10];
+    assert!(w.text(index).unwrap().windows(4).any(|op| op == sar_r8));
     for body in [a, b] {
         let code = w.text(body).unwrap();
         let multiplies = code
@@ -2309,18 +2314,44 @@ fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
             .count();
         assert_eq!(multiplies, 2);
     }
-    let edges = [0, 2, 42, usize::MAX - 1, 1 << 63, (1 << 63) - 2, 1 << 48];
+    // Invert the two mix steps on 0xffff_ffff_0000_0001 to reach
+    // the top of the compiler's hash interval. Results are tagged.
+    let high = 0xf6a4_285e_946e_471e;
+    assert_eq!(egcl_runtime::data::fixnum_hash(high), 1 << 33);
+    assert_eq!(egcl_runtime::data::fixnum_hash(0), 2);
+    let edges = [
+        0,
+        2,
+        42,
+        usize::MAX - 1,
+        1 << 63,
+        (1 << 63) - 2,
+        1 << 48,
+        high,
+    ];
     for key in edges.into_iter().chain((1..64).map(|bit| 1usize << bit)) {
         let expected = egcl_runtime::data::fixnum_hash(key);
-        assert!(expected > 0 && expected & 1 == 0);
+        assert!((2..=1 << 33).contains(&expected) && expected & 1 == 0);
         for body in [a, b] {
             assert_eq!(unsafe { w.invoke(body, &[key]) }.unwrap()[1], expected);
         }
+        let result = unsafe { w.invoke(index, &[key, usize::MAX - 1]) }.unwrap();
+        assert_eq!(result[1], (expected >> 10) & !1);
     }
+    // A bignum mask with bit 32 set takes the returning integer helper.
+    let product = w.install(verify(&files["PRODUCT-T1"]).unwrap()).unwrap();
+    let big = unsafe { w.invoke(product, &[1 << 33, (1 << 32) + 2]) }.unwrap()[1];
+    assert_eq!(integer_value(big), Some((1 << 63) + (1 << 32)));
+    assert_eq!(
+        unsafe { w.invoke(index, &[high, big]) }.unwrap()[1],
+        1 << 23
+    );
     let pair = w.conses.cons(42, w.conses.nil()).unwrap();
     let hash = unsafe { w.invoke(a, &[pair]) }.unwrap()[1];
-    assert_ne!(hash, 0);
+    assert!((2..=1 << 33).contains(&hash) && hash & 1 == 0);
     assert_eq!(unsafe { w.invoke(b, &[pair]) }.unwrap()[1], hash);
+    let result = unsafe { w.invoke(index, &[pair, usize::MAX - 1]) }.unwrap();
+    assert_eq!(result[1], (hash >> 10) & !1);
 
     let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
     w.bind(0, poll).unwrap();

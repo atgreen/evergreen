@@ -4,7 +4,7 @@
 ;;; Bridge the assigned graph to the shared x86-64 object and map writer.
 (in-package #:egcl.xc)
 
-(defun x64-shift-right-immediate (c amount &optional (reg 0))
+(defun x64-shift-right-immediate (c amount reg)
   ;; Arithmetic shift of a tagged fixnum. Clear the bit shifted into
   ;; the low tag position, including for negative dividends.
   (assert (<= 0 amount 62))
@@ -749,6 +749,12 @@
                (x64-vector-read c 0 (or index 11) r))
              (finish r)))
           (otherwise
+           ;; A proven immediate shift has no failure edge and only
+           ;; one input. Write its assigned register directly.
+           (when (and (eq op :ash-right) (eq (first (second inputs)) :immediate))
+             (input r src)
+             (x64-shift-right-immediate c (second (second inputs)) r)
+             (return-from encode-x64-leaf (finish r)))
            (when src (input 0 src))
            (ecase op
              (:structure
@@ -794,9 +800,6 @@
              (:array-size
               (egcl.abi::emit-vector-access c op (lambda ()) bad-list))
              ((:logand :ash-right)
-              (when (and (eq op :ash-right) (eq (first (second inputs)) :immediate))
-                (x64-shift-right-immediate c (second (second inputs)))
-                (return-from encode-x64-leaf (finish 0)))
               (emit #xa8 1) (branch #x85 bad-number)
               (when (eq (first (second inputs)) :immediate)
                 (assert (eq op :logand))
