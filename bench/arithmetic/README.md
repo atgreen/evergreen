@@ -3184,3 +3184,55 @@ three pairs of 1M trips on CPU 4 the eight-name median went from 1899.89
 to 125.20 ns, paired ratios 0.065–0.066. Eight function objects went
 from 82.96 to 81.26 ns. The three-object control on CPU 5 (five pairs,
 7M trips) measured 27.22 to 26.53 ns. Track larger rotations in eg2-9k7b.
+
+### Paired symbol lookup on Linux x86-64 (eg2-umkt, eg2-ewxx)
+
+Baseline b6ed0dac3, Alexandria f283e25. Build both versions with
+`compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp`.
+Use separate paths for BASE and NEW. Each trial creates a new process.
+The harness alternates build order and checks the result, driver tier
+and closure tier. Times below are process CPU ns per complete conjunction.
+
+A rejected experiment shared a single local leaf across the six resolver
+sites in CONJOIN/LOCAL-0. Jitdump and objdump showed six CALLs to offset
+0x110c. The body shrank from 6,664 to 5,259 bytes. All twelve paired
+symbol trials at widths 2, 3, 8 and 12 slowed down. At width eight the
+paired ratios were 1.042–1.074. Keep the hot lookup inline. SBCL 2.6.10
+generated a 357-byte closure including calls to SB-VM::CALL-SYMBOL.
+
+The revised loop leaves the last ordinary name and the first two vector
+slots on their existing paths. It checks the remaining ten keys in pairs.
+Only an odd hit increments ECX by one before the helper load. A full miss
+executes five loop branches instead of ten. Each site grows by ten bytes,
+bringing the installed closure to 6,724 bytes. T1 and T2 use the same probe.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" "$BASE" "$NEW" \
+  --widths 8 12 3 --iterations 5000000 --pairs 3
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" sbcl \
+  --widths 8 12 3 --sbcl-iterations 7000000 --pairs 3
+taskset -c 8 python3 bench/arithmetic/designators.py "$REGISTRY" "$BASE" "$NEW" \
+  --counts --widths 8 12 --iterations 500000 --pairs 3
+```
+
+Medians over three pairs at each placement. For the second placement,
+change the final Helper install offset in runtime/src/code/helpers.rs
+from 0 to 16 for both builds. Jitdump confirmed both entry offsets for
+the driver and closure. The ranges are paired NEW/BASE extrema. SBCL
+used speed 3, safety 1 and debug 0 in the earlier leaf comparison.
+
+| Inputs | T2 BASE | T2 NEW | Ratio at 0 | T2 BASE +16 | T2 NEW +16 | Ratio at 16 | SBCL |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 3 symbols | 14.99 | 14.83 | 0.974–1.039 | 15.39 | 15.37 | 0.472–1.046 | 7.94 |
+| 8 symbols | 50.87 | 48.90 | 0.954–0.965 | 50.14 | 49.37 | 0.971–0.999 | 21.56 |
+| 12 symbols | 83.04 | 82.12 | 0.974–0.993 | 82.66 | 81.39 | 0.961–0.985 | 32.49 |
+| 8 functions | 33.35 | 32.87 | 0.981–0.990 | 33.25 | 33.11 | 0.996–2.024 | 18.58 |
+| 12 functions | 52.42 | 52.83 | 0.976–1.751 | 52.74 | 55.44 | 0.992–1.157 | 29.17 |
+
+The eight- and twelve-symbol samples favor pairing at both offsets.
+With promotion disabled on CPU 8, T1 medians went from 110.63 to 104.47
+and 170.80 to 164.68 ns respectively. The resolver recorded eight and
+twelve slow lookups per process. Three symbols do not exercise the loop.
+Function-object controls bypass it and show substantial placement and
+host noise, including a slower twelve-object median at +16. Retain the
+outliers. The sample is too small to infer an overall application speedup.
