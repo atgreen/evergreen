@@ -65,10 +65,11 @@
         (args (if other (list receiver other) (list receiver))))
     ;; A same-session COMPILE-FILE plan can already hold functions.
     ;; Keep that live literal outside AND's portable expansion check.
-    (let ((key (gensym)) (offset (gensym)) (live (gensym)))
+    (let ((key (gensym)) (offset (gensym)) (live (gensym)) (value (gensym)))
       `(let* ((,p ',profile) (,live ',state) (,fn (svref ,p 11))
               (,key (and ,fn (eq (car ,live) (svref ,p 0))
-                         (let ((,class (,(mop-symbol s "%RECEIVER-CLASS") ,receiver)))
+                         (let ((,class (when (,*instance-field* nil ,receiver)
+                                         (,*instance-field* 0 ,receiver))))
                            (cond ((eq ,class (svref ,p 3)) (incf (svref ,p 7)) 0)
                                  ((and ,class (eq ,class (svref ,p 12)))
                                   (incf (svref ,p 8)) 1))))))
@@ -79,7 +80,9 @@
                     `(funcall ,fn nil ,@args)
                     `(let ((,offset (if (eql ,key 0) (svref ,p 13) (svref ,p 14))))
                        (if ,offset
-                           (,(mop-symbol s "%READ-AT") ,receiver ,offset ,fn)
+                           (let ((,value (svref (,*instance-field* 1 ,receiver) ,offset)))
+                             (if (eq ,value ',(condition-symbol s "%UNBOUND"))
+                                 (funcall ,fn nil ,receiver) ,value))
                            (funcall ,fn nil ,receiver)))))
              (,slow ',name ,live ,@args ,p))))))
 
@@ -377,6 +380,18 @@
                   (t `(list ,@args))) nil)) nil t)))
 
 (defun emit-initialization-state (s)
+  ;; Layouts are numbered in declaration order, including source structures
+  ;; that preceded the MOP. The live compiler needs this image's exact ID.
+  (let* ((name (mop-symbol s "%INSTANCE"))
+         (index (position name (session-layout-order s)))
+         (slots (getf (gethash name (session-layouts s)) :slots)))
+    (unless (and index (equal (mapcar (lambda (slot) (symbol-name (getf slot :name))) slots)
+                              '("CLASS" "FIELDS"))
+                 (every (lambda (slot) (eq (getf slot :type) t)) slots))
+      (error "Incompatible private instance layout"))
+    (install-definition s
+      `(,(standard-name s "DEFUN") ,(mop-symbol s "%INSTANCE-LAYOUT") ()
+        ,(+ egcl.abi::+first-instance-layout+ index)) nil t))
   (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%CONDITION-HIERARCHY") ()
       ',(loop for (name . plan) in (reverse (world-condition-plans (session-world s)))

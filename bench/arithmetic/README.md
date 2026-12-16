@@ -2078,3 +2078,27 @@ a callable jumps from +0xd6 to +0x10c, skipping the resolver call at
 +0xee. The ordinary invocation still tests the callable tag and executes
 CALL *0x5(%rax) at +0x130. The backedge at +0x167 returns to the poll.
 Symbols still need the resolver. See eg2-mk71 for their remaining cost.
+
+### Loading the class and fields directly (eg2-pinv)
+
+Use dispatch.py BASELINE CANDIDATE --iterations 10500000 with the
+profile bundles on Linux x86-64 CPU 3. Baseline is f31ff70e0. Use
+--alternate for two receivers and sbcl as BASELINE for 80M calls at
+speed 3, safety 1 and debug 0. Each row reports median warm CPU ns
+per iteration and 15 paired ratios with a 95% bootstrap interval.
+The driver and both generic entries reached T2 automatically.
+
+| Case | Baseline ns | Candidate ns | CPU ratio |
+|---|---:|---:|---|
+| One class | 46.21 | 31.81 | 0.7133 [0.6595, 0.8254] |
+| One class repeat | 38.76 | 31.79 | 0.8239 [0.8135, 0.8282] |
+| Alternating classes | 38.28 | 31.61 | 0.8262 [0.7982, 0.8385] |
+| One class vs SBCL | 5.29 | 31.93 | 5.9935 [5.1130, 6.0154] |
+
+Validation overlapped some measurements. The baseline varied in the
+first row, so use the repeat for the size of the improvement. A separate
+20M iteration perf cpu-clock run attributed 39.9% to BENCH-DELTA and
+28.1% to BENCH-ADD. The generated code still checks layout on reads.
+Both T1 and T2 load the class and field vector at byte displacements
+3 and 11 from the tagged pointer. The image builder verifies the private
+instance slot order and supplies the layout number at link time.

@@ -66,7 +66,8 @@
 (defun link-resident-structures (s core)
   ;; Reserve the upper range for dynamic layouts, disjoint from the
   ;; dense image layouts. FASLs also retain the symbolic descriptors.
-  (link-structures s (vector core) nil #x40000000))
+  (link-structures s (vector core) nil #x40000000
+                   (egcl-prim::library-helper "%INSTANCE-LAYOUT")))
 
 #+egcl
 (defun structure-error-handler (expected)
@@ -77,7 +78,9 @@
   ;; Link only the cold condition path. An inherited writer can have
   ;; different effective constraints for different descendants.
   (lambda (id index)
-    (let* ((name (when id (aref (session-layout-order s) (- id #x40000000))))
+    (let* ((name (when id
+                   (if (< id #x40000000) (standard-name s "STANDARD-OBJECT")
+                       (aref (session-layout-order s) (- id #x40000000)))))
            (expected (if index
                          (getf (nth index (getf (gethash name (session-layouts s)) :slots)) :type)
                          name)))

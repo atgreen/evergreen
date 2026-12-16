@@ -312,6 +312,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_linkage(call)
             check_generic_entry(call)
             check_primary_cache(call)
+            check_reader_loads(call)
             check_designators(call)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -324,6 +325,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     # Every part of the initial empty rest packet is bypassed. An
     # unrelated outer packet must never be popped by a generic entry.
     for tier in ("T1", "T2"):
+        [reader] = installed(dump, "COMMON-LISP-USER::READ-FIELD", tier)
+        # The private instance has two tagged fields after its header.
+        # The instance tag is 5, so their displacements are 8-5 and 16-5.
+        for offset in (3, 11):
+            assert bytes([0x48, 0x8b, 0x80, offset, 0, 0, 0]) in reader, (tier, offset)
         [body] = installed(dump, "COMMON-LISP-USER::FLEXIBLE", tier)
         rows = decode(body, work)
         for offset, jump in (("0xf8", "jbe"), ("0xe0", "ja"), ("0x90", "jbe")):
@@ -488,6 +494,30 @@ def check_generic_entry(call):
         assert call("(multiple-value-list (multiple-value-prog1 (values 7 8 9 10 11) "
                     "(flexible 1 2)))") == "(7 8 9 10 11)"
 
+
+
+def check_reader_loads(call):
+    call("(defclass field-base () ((x :initarg :x :accessor read-field)))")
+    call("(defclass field-child (field-base) ((extra :initform 99)))")
+    call("(defparameter *base* (make-instance 'field-base :x 3))")
+    call("(defparameter *derived* (make-instance 'field-child :x 4))")
+    call("(defmethod slot-unbound (class (obj field-base) name) "
+         "(declare (ignore class obj)) (list :missing name))")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'read-field)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 5000) (read-field *base*) (read-field *derived*))") == "NIL"
+        time.sleep(.02)
+    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(list (read-field *base*) (read-field *derived*))") == "(3 4)"
+    assert call("(progn (change-class *base* 'field-child) (read-field *base*))") == "3"
+    assert call("(setf (read-field *base*) 42)") == "42"
+    assert call("(list (read-field *base*) (slot-value *base* 'extra))") == "(42 99)"
+    assert call("(progn (change-class *base* 'field-base) (read-field *base*))") == "42"
+    assert call("(progn (slot-makunbound *base* 'x) (read-field *base*))") == "(:MISSING X)"
+    assert call("(handler-case (read-field #(4)) (error () :miss))") == ":MISS"
+    call("(defmethod read-field ((obj field-base)) (values 7 :new))")
+    assert call("(multiple-value-list (read-field *base*))") == "(7 :NEW)"
 
 
 def check_primary_cache(call):
