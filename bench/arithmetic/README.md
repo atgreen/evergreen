@@ -3683,3 +3683,65 @@ are ns/trip. Ratios are medians of paired compact/main times, with
 The inherited-method difference is small. The sibling interval includes
 parity. Layout changed with code size, and neither result explains the
 remaining dispatch gap.
+
+### Test and extract the receiver class once (eg2-fzyus, eg2-e42o)
+
+The generated generic used to test whether the receiver was an instance
+and then read its class with a second checked operation. In BENCH-ADD,
+objdump showed two comparisons against the same private layout at 0x39d
+and 0x3d7. T2 now compares once at 0x390 and loads the class at 0x3a7.
+A different layout still returns NIL even if its first slot contains
+the cached class. This operation is private to x86-64 dispatch entries.
+
+| Automatic T2 | Main bytes | Fused bytes | Static instructions before / after |
+|---|---:|---:|---:|
+| BENCH-ADD | 3729 | 3638 | 790 / 773 |
+| BENCH-DELTA | 4323 | 4247 | 934 / 917 |
+| BENCH-METHOD | 373 | 373 | 88 / 88 |
+
+The common case uses the assigned source and destination directly.
+Here 0x52 is the linked instance layout for this image.
+
+```asm
+lea  -0x5(%r13),%r11d
+test $0xf,%r11b
+jne  miss
+cmpl $0x52,-0x5(%r13)
+je   hit
+miss:
+mov  0x20(%r15),%rdi
+jmp  done
+hit:
+mov  0x3(%r13),%rdi
+done:
+```
+
+For comparison, after one million alternating parent and child calls
+in SBCL 2.6.10, disassembling the first element of
+SB-PCL::SAFE-GF-DFUN-STATE showed CACHING for BENCH-ADD (530 bytes)
+and TWO-CLASS for BENCH-DELTA (125 bytes). The reader checks the two
+layouts and shares one indexed slot load. These sizes cover the SBCL
+dispatch functions alone. EGCL includes the rest argument setup,
+profiling and miss paths in each measured entry.
+
+Repeat the ranged entry protocol above on 6791589ad and the fused
+build, seed 278. The [samples](instance-class.csv) use 17 fresh
+rounds with 24 warm batches and checked results. Time is median CPU
+ns/trip and brackets are paired 95% bootstrap intervals.
+For the one-class control omit the receiver switches, use 36M EGCL
+trips and draw only the binary order for 13 fresh rounds (seed 279).
+Median elapsed warmup including warm batches for main, fused and SBCL
+was 377, 395 and 8 ms for one class, and 433, 406 and 9 ms across
+the two alternating workloads. The warmup includes EGCL promotion.
+
+| Receiver mix | Main | Fused | SBCL | Fused/main |
+|---|---:|---:|---:|---:|
+| One class | 12.666 | 12.255 | 5.299 | 0.9673 [0.9668, 0.9688] |
+| Parent and child | 13.036 | 12.827 | 5.954 | 0.9835 [0.9793, 0.9852] |
+| Siblings | 13.334 | 13.376 | 6.372 | 1.0028 [1.0013, 1.0038] |
+
+The sibling case regressed slightly. An intermediate version using
+RAX as a temporary also showed that effect (1.0033 [1.0005, 1.0046]
+over 13 rounds). Keep the direct register version for its smaller
+bodies and gains with a single primary method. The benchmark does
+not isolate code placement or imply a general application speedup.

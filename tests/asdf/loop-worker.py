@@ -411,8 +411,19 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert frame <= 320, (tier, frame)
         # The private instance has two tagged fields after its header.
         # The instance tag is 5, so their displacements are 8-5 and 16-5.
+        reads = [op for _, op in decode(reader, work)]
         for offset in (3, 11):
-            assert bytes([0x48, 0x8b, 0x80, offset, 0, 0, 0]) in reader, (tier, offset)
+            assert any(re.fullmatch(rf"mov +0x{offset:x}\(%r\w+\),%r\w+", op)
+                       for op in reads), (tier, offset)
+        if tier == "T2":
+            [binary_entry] = installed(dump, "COMMON-LISP-USER::CACHE-ADD", tier)
+            # This binary generic only needs the receiver's class.
+            # There must be exactly one layout comparison before the load.
+            ops = [op.split() for _, op in decode(binary_entry, work)]
+            field = next(i for i, op in enumerate(ops)
+                         if op[0] == "mov" and op[-1].startswith("0x3(%r"))
+            assert sum(op[0] == "cmpl" and ",-0x5(%r" in op[-1]
+                       for op in ops[:field]) == 1, ops[:field]
         # One required argument plus one forwarded argument bypass
         # save_rest. A larger tail still needs the helper.
         for forwarder in ("FORWARD-FIRST", "FORWARD-ALL"):
@@ -1150,6 +1161,12 @@ def check_primary_cache(call, work):
     assert call("(dotimes (i 40) (cache-add *child* i))") == "NIL"
     assert cached("cache-add", secondary=True) == ":HOT"
     assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == "((CACHE-BASE 32) (CACHE-CHILD 41))"
+    # An unrelated structure can present the cached class in the same
+    # physical slot. Only the private wrapper layout authorizes a hit.
+    call("(defstruct mimic class)")
+    call("(defparameter *mimic* (make-mimic :class (class-of *obj*)))")
+    for value in ("*mimic*", "42"):
+        assert call(f"(handler-case (cache-add {value} 5) (error () :miss))") == ":MISS"
     assert call("(handler-case (cache-add nil 5) (error () :miss))") == ":MISS"
     call("(defmethod cache-add ((x cache-child) y) (+ y 10))")
     assert call("(funcall *add* *child* 3)") == "13"

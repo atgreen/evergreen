@@ -172,7 +172,7 @@
                        (declare (ignore index reader-error))
                        ;; A single ordinary tagged field needs no boxing
                        ;; and the unary failure exits the frame.
-                       (or (eq kind :test)
+                       (or (member kind '(:test :class-or-nil))
                            (and (eq kind :read) variants (not (cdr variants))
                                 (null (second (first variants))))))))
             ;; A bignum operand needs the resumable template helper.

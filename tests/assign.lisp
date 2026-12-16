@@ -90,11 +90,12 @@
   (assert (null (proofs '((1 :call 3 6 0) (2 :copy 0 1) (3 :call 4 6 0) (4 :return 3 4)))))
   (assert (null (proofs '((1 :call 3 6 0) (2 :call 4 6 0) (3 :call 5 7 0) (4 :return 3 4 5))))))
 
-(dolist (case '((7 #x44 #x8d #x5f #xff) (12 #x45 #x8d #x5c #x24 #xff)))
+(dolist (case '((7 1 #x44 #x8d #x5f #xff) (12 1 #x45 #x8d #x5c #x24 #xff)
+                (13 5 #x45 #x8d #x5d #xfb) (12 5 #x45 #x8d #x5c #x24 #xfb)))
   (let ((c (egcl.abi::make-body-code)))
-    (x64-test-list c (first case))
+    (x64-test-pointer-tag c (first case) (second case))
     (assert (equalp (subseq (egcl.abi::body-code-bytes c) 0 (egcl.abi::pc c))
-                    (concatenate 'vector (rest case) '(#x41 #xf6 #xc3 #x0f))))))
+                    (concatenate 'vector (cddr case) '(#x41 #xf6 #xc3 #x0f))))))
 
 ;; Compact copies reach RBP-128 inclusive. Wider offsets and poll
 ;; moves still go through the full-width load/store callbacks.
