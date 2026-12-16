@@ -678,3 +678,46 @@ effect of the register change unresolved. Layout changed with code size.
 SBCL's installed GETHASH/EQL-HASH was 1037 bytes and read the bucket
 head with a 32-bit indexed load. EGCL still selects a page before
 reading the head from a tagged vector.
+
+### Keep a value live through a guarded structure read
+
+The automatic T2 reader test in tests/asdf/loop-worker.py retains the
+result of SVREF across a second, redefinable operation. On x86-64 a
+successful guard now skips both the store of RBX to [RBP-56] and the
+reload. A replacement reader can collect, so the call still needs both
+instructions. The verified primary result move occurs on both paths,
+adding three bytes to RETAINED-ARG (281 to 284). Three such sites in
+%GETHASH-SIMPLE grow the body from 1888 to 1903 bytes.
+
+The focused timing loop used the preloaded READER-RECORD (PAD, ITEM)
+in EGCL and the same DEFSTRUCT in SBCL, with speed 3 and safety 1.
+
+```lisp
+(defun retained-arg (x v)
+  (let* ((before (svref v 0)) (item (reader-record-item x)))
+    (values before item)))
+
+(defun run-readers (x v n)
+  (declare (notinline retained-arg))
+  (let ((s 0))
+    (dotimes (i n s)
+      (multiple-value-bind (a b) (retained-arg x v)
+        (incf s (+ a b))))))
+```
+
+[Samples](reader-live.csv) use CPU 4, 15 randomized rounds per workload
+(seed 690), main 42832ac68 and SBCL 2.6.10. For the reader each process
+ran at least 12 warmups, waiting for both EGCL functions to promote,
+then took the median of nine batches of 1048576 calls with ITEM 9 and
+#(1), checking 10485760. The hash rows repeat the dense EQL protocol
+above. Final eligibility checks preserved the measured reader and hash
+probe instructions after normalizing relocations.
+
+| Median ms | Main | Transfer | SBCL | Paired transfer/main (95% bootstrap) |
+|---|---:|---:|---:|---:|
+| Reader | 2.895 | 2.876 | 2.663 | 0.986 [0.968, 0.992] |
+| EQL hit | 11.785 | 11.621 | 5.553 | 0.986 [0.969, 1.024] |
+| EQL miss | 13.889 | 13.600 | 6.066 | 0.987 [0.967, 1.014] |
+
+The reader effect is small and code placement changed. Both hash
+intervals include parity. These runs establish no application speedup.

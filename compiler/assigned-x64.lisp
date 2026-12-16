@@ -1086,6 +1086,47 @@
      (assignment-fixed plan))
     registers))
 
+(defun x64-reader-transfers (machine ops schedule readers roots results prefixes)
+  ;; A copy into a call home, immediately followed by a guarded
+  ;; reader, can go straight to its post-call register on a hit.
+  ;; The miss still needs the original store and a GC-updated reload.
+  (let ((plan (machine-function-assignment machine))
+        (positions (live-plan-positions (machine-function-liveness machine)))
+        (after (move-schedule-after schedule))
+        (transfers (make-hash-table)))
+    (loop for (copy call) on ops
+          for site = (first copy) for id = (first call)
+          when (and (eq (second copy) :copy) (eq (second call) :call)
+                    (= (length call) 5) (eql (fourth call) (first (gethash id readers)))
+                    (gethash id results) (not (nth-value 1 (gethash id prefixes)))
+                    (equal (fixed-transfer-prefix (gethash id (assignment-fixed plan)))
+                           (list (list '(:reg 7) (list :slot (fifth call)))))
+                    (null (gethash site after))
+                    (null (gethash id (move-schedule-before schedule)))) do
+      (let* ((op (gethash site (machine-function-sites machine)))
+             (home (third copy)) (slot (list :slot home))
+             (loads (gethash id after))
+             (reload (find slot loads :key #'second :test #'equal))
+             (reg (second (first reload))))
+        ;; The fixed prefix reads only the receiver. The guard uses
+        ;; RDI, RAX and R11. The result and remaining edge moves must
+        ;; not overwrite the forwarded register.
+        (when (and op (eq (machine-op-opcode op) :copy)
+                   (not (member home (list (third call) (fifth call))))
+                   (logbitp home (gethash id roots 0))
+                   reload (eq (caar reload) :reg) (not (member reg '(0 7 11)))
+                   (/= reg (gethash id results))
+                   (= 1 (count (first reload) loads :key #'first :test #'equal))
+                   (= 1 (count slot loads :key #'second :test #'equal)))
+          (let* ((at (gethash op positions))
+                 (src (assigned-location plan (first (machine-op-inputs op)) at))
+                 (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2))))
+            (when (and (eq (first src) :reg) (equal dst slot))
+              (setf (gethash site transfers) (list (first reload) src)
+                    (gethash id transfers) reload
+                    (gethash id after) (remove reload loads)))))))
+    transfers))
+
 (defvar *sparse-return-roots* t)
 
 (defun x64-return-roots (machine ops total forwards)
@@ -1613,13 +1654,14 @@
   (egcl.abi::reference c 0 overflow))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts)
+                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts reader-sites)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine)) (register-call nil)
+         (pending-reader nil)
          (access-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
                           (x64-access-proofs machine schedule)))
          (zero-branches (unless (or force-exit (cfg-origins cfg))
@@ -1654,7 +1696,11 @@
                          (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          (result-registers (when (and *register-call-results* normal-calls)
-                             (x64-result-registers plan schedule))))
+                             (x64-result-registers plan schedule)))
+         (reader-transfers
+           (and reader-guard reader-sites return-roots result-registers prefixes
+                (x64-reader-transfers machine ops schedule reader-sites return-roots
+                                      result-registers prefixes))))
     (when (or checks (cfg-origins cfg))
       (assert (not (or osr-entries force-exit))))
     ;; Inline misses reconstruct logical frames directly for each copy.
@@ -1689,6 +1735,9 @@
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
              (let ((id (instruction-id (machine-op-source op))))
+               (let ((move (and reader-transfers (gethash id reader-transfers))))
+                 (when move
+                   (return-from encode (encode-assigned-move c homes load store (first move) (second move)))))
                (when (or (and prefixes (eq :omit (gethash id prefixes)))
                          (and access-proofs (eq :omit (gethash id access-proofs)))
                          (and zero-branches (eq :omit (gethash id zero-branches))))
@@ -1831,6 +1880,11 @@
                  (:double-reduce (emit-double-reduction c detail load store))
                  (:double-run (x64-double-run c detail load store))
                  (:inline-guard (funcall inline-encoder :guard id c load store) t)
+                 (:reader-save
+                  (let ((move (and reader-transfers (gethash id reader-transfers))))
+                    (when move
+                      (moves (list (reverse move)))
+                      (setf pending-reader detail))))
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))
                     (when fixed
@@ -1931,6 +1985,15 @@
                            (after (gethash key (assignment-recipes plan))))
                       (when after (emit-return-barrier c core after id :after-call load store
                                                        (eql id register-call)))))
+                  (let ((transfer (and reader-transfers (gethash id reader-transfers))))
+                    (when (and transfer (gethash id result-registers))
+                      ;; The verifier requires the primary move immediately
+                      ;; after CALL/JC. Reload relocated roots after its PC.
+                      (assert pending-reader)
+                      (moves (list transfer))
+                      (egcl.abi::mark-label c pending-reader)
+                      (setf pending-reader nil)
+                      (x64-rr c #x89 (gethash id result-registers) 0)))
                   (moves (gethash id (move-schedule-after schedule)))
                   (let ((pair (and pairs (gethash id pairs))))
                     (when (consp pair)
@@ -2788,7 +2851,7 @@
                      (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
                                         (fourth site))
                      (x64-forwarded-call c slot (second site) count (fourth site)))))))
-      (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts
+      (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts :reader-sites readers
                          :helper-backoff (not (null imports))))))
 
 #+egcl
