@@ -24,7 +24,7 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
 # Exercise the real reader entry through character tokens.
 {
     cat "$out/abi.lisp"
-    echo '(defpackage #:egcl.xc (:use #:cl))'
+    sed '/^(defun registered-package /,$d' compiler/bootstrap/world.lisp
     sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
     sed '/^(defun token /,$d' compiler/bootstrap/reader.lisp
     cat tests/selfhost/input.lisp
