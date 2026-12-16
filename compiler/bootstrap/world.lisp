@@ -143,7 +143,7 @@
 (defparameter *file-defaults*
   '(("*COMPILE-FILE-PATHNAME*" nil) ("*COMPILE-FILE-TRUENAME*" nil)
     ("*LOAD-PATHNAME*" nil) ("*LOAD-TRUENAME*" nil)
-    ("*COMPILE-PRINT*" nil) ("*COMPILE-VERBOSE*" nil)
+    ("*COMPILE-PRINT*" nil) ("*COMPILE-VERBOSE*" t)
     ("*LOAD-PRINT*" nil) ("*LOAD-VERBOSE*" nil) ("*MODULES*" nil)))
 
 ;; Defaults from Evergreen lib/boot.lisp WITH-STANDARD-IO-SYNTAX.

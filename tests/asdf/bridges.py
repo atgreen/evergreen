@@ -10,7 +10,8 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 binary = root / "target/release/egcl"
-program = """(egcl-ext:events-reset)
+program = """(progn (setf *compile-verbose* nil) (values))
+(egcl-ext:events-reset)
 (egcl-ext:events-start)
 (asdf:load-system :egcl-python)
 (py:call "math.sqrt" 9)

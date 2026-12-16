@@ -302,7 +302,8 @@
 (defun compile-source (input &key (output-file nil supplied) (verbose *compile-verbose*)
                              (print *compile-print*) (external-format :default))
   (unless (member external-format '(:default :utf-8)) (error "Unsupported source encoding"))
-  (let* ((parent (resident-session)) (s (copy-session parent))
+  (let* ((start (when verbose (get-internal-real-time)))
+         (parent (resident-session)) (s (copy-session parent))
          (*compile-file-pathname* (pathname input)) (*compile-file-truename* (truename input))
          (*package* *package*) (*readtable* *readtable*) (*active-compile-session* s)
          (*compile-print* print) (*compile-verbose* verbose)
@@ -314,6 +315,9 @@
     (when (and (probe-file path)
                (equal (namestring *compile-file-truename*) (namestring (truename path))))
       (error "Output would replace the input"))
+    (when verbose
+      (format t "~&; compiling file ~S~%" (namestring *compile-file-truename*))
+      (finish-output))
     (setf (session-root s) root (environment-session root) s
           (session-function-publisher s) nil
           (session-native-file-p s) t
@@ -346,7 +350,16 @@
            (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
            (with-input-from-string (in (source-text file)) (process-source s in)))))
     (write-native-file path data)
-    (values (truename path) nil nil)))
+    (let ((output (truename path)))
+      (when verbose
+        (let* ((ms (floor (* 1000 (- (get-internal-real-time) start))
+                          internal-time-units-per-second))
+               (seconds (floor ms 1000)))
+          (format t "~&; wrote ~A~%; compilation finished in ~D:~2,'0D:~2,'0D.~3,'0D~%"
+                  (namestring output) (floor seconds 3600) (mod (floor seconds 60) 60)
+                  (mod seconds 60) (mod ms 1000))
+          (finish-output)))
+      (values output nil nil))))
 
 (defun fasl-link (s link installed)
   (case link

@@ -10,7 +10,7 @@ egcl = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
 
 def check(forms, expected, error=""):
-    proc = subprocess.run([egcl], input=forms, text=True, cwd=work,
+    proc = subprocess.run([egcl], input='(progn (setf *compile-verbose* nil) (values))\n' + forms, text=True, cwd=work,
                           env=dict(PATH="/nonexistent", HOME=str(work)),
                           capture_output=True, check=True, timeout=60)
     assert proc.stderr == error and proc.stdout.splitlines() == expected, proc
