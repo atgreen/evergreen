@@ -37,7 +37,7 @@
       sites)))
 
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
-  no-overflow interval-proven in-bounds)
+  no-overflow interval-proof in-bounds)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
   osr-headers fixnum-entries)
 
@@ -196,11 +196,13 @@
               (mask (and rhs (= (car rhs) (cdr rhs)) (typep (car rhs) '(signed-byte 31))
                          (car rhs))))
          (make-machine-op :source inst :opcode :leaf :outputs outputs
-                          :interval-proven
+                          :interval-proof
                           (when (and analysis (eq op :fixnum-test))
                             (let ((known (first (gethash inst (range-analysis-inputs analysis))))
                                   (args (instruction-args inst)))
-                              (and known (<= (fourth args) (car known) (cdr known) (fifth args)))))
+                              (when known
+                                (if (<= (fourth args) (car known) (cdr known) (fifth args))
+                                    :range :tag))))
                           :inputs (if mask (list (first inputs)) inputs) :immediate mask
                           :clobbers (ecase target
                                       (:s390x '(:r2 :r8 :flags))

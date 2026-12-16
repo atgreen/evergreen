@@ -519,8 +519,12 @@
                      (null (gethash to (move-schedule-before schedule))))
             (unless pairs (setf pairs (make-hash-table)))
             (setf (gethash from pairs) :omit
-                  (gethash to pairs) (cons (first (assigned-leaf-inputs leaf)) (cdddr args)))
-            (when (and (= (second args) (third args)) (assigned-leaf-interval-proven leaf))
+                  (gethash to pairs)
+                  (cons (first (assigned-leaf-inputs leaf))
+                        (if (eq :tag (assigned-leaf-interval-proof leaf))
+                            (list (fourth args) (fifth args) :tag)
+                            (cdddr args))))
+            (when (and (= (second args) (third args)) (eq :range (assigned-leaf-interval-proof leaf)))
               (setf (gethash to pairs) :omit))
             ;; The truth symbol is now unused. Only drop its load if it
             ;; feeds this test alone and no intervening move reads it.
@@ -534,7 +538,7 @@
               (setf (gethash (instruction-id prior) pairs) :omit)
               ;; This branch consumes only the compiler's truth symbol.
               ;; A contained interval makes the miss edge impossible.
-              (if (assigned-leaf-interval-proven leaf)
+              (if (eq :range (assigned-leaf-interval-proof leaf))
                   (setf (gethash to pairs) :omit)
                   (let ((site (x64-overflow-producer test block leaves)))
                     (when site
@@ -550,7 +554,7 @@
     (egcl.abi::little c delta (if short 1 4))))
 
 (defun encode-interval-branch (c homes load store guard miss)
-  (destructuring-bind (source low high) guard
+  (destructuring-bind (source low high &optional proof) guard
     (let* ((full (and (= low -4611686018427387904) (= high 4611686018427387903)))
            (small (and (zerop low) (typep high '(unsigned-byte 30))))
            (mask (egcl.abi::x64-interval-mask low high))
@@ -561,9 +565,12 @@
              (x64-biased-address c 0 reg (* -2 low))
              (egcl.abi::emit-interval-mask c mask miss))
             ((or full small)
-             (x64-test-fixnum c reg)
-             (egcl.abi::octets c #x0f #x85)
-             (egcl.abi::reference c 0 miss)
+             ;; A proven fixnum may still fall outside a narrower
+             ;; declaration. Keep the unsigned range comparison below.
+             (unless (eq proof :tag)
+               (x64-test-fixnum c reg)
+               (egcl.abi::octets c #x0f #x85)
+               (egcl.abi::reference c 0 miss))
              (when small
                ;; Unsigned JA also rejects negative tagged values.
                (egcl.abi::octets c (if (> reg 7) #x49 #x48)

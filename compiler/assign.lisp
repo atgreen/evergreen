@@ -853,7 +853,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct assigned-comparison left right fixnum-mask)
 
-(defstruct assigned-leaf inputs output (fixnum-mask 0) interval-proven in-bounds mixed-add)
+(defstruct assigned-leaf inputs output (fixnum-mask 0) interval-proof in-bounds mixed-add)
 
 (defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
@@ -894,7 +894,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                          (equal (instruction-tag-hint inst)
                                                 (list (list 0 egcl.abi::+single-tag+)
                                                       (list egcl.abi::+single-tag+ 0))))
-                         :interval-proven (machine-op-interval-proven op)
+                         :interval-proof (machine-op-interval-proof op)
                          :in-bounds (machine-op-in-bounds op)
                          :fixnum-mask (machine-op-fixnum-mask op)
                          :inputs (append (loop for name in (machine-op-inputs op)

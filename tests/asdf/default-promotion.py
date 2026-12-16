@@ -97,6 +97,12 @@ def check(work, disabled):
                 assert call("(list (bounded -1) (bounded 0) (bounded 100) "
                             "(bounded 101) (bounded 1.5) (bounded nil))") == "(0 1 101 0 0 0)"
                 assert call("(egcl-ext:function-tier 'bounded)") == "2"
+                assert call("(defun narrow (x) (if (typep x '(integer 0 100)) "
+                            "(if (typep x '(integer 0 99)) 1 2) 3))") == "NARROW"
+                assert call("(dotimes (i 3000) (narrow 49))") == "NIL"
+                promoted("narrow")
+                assert call("(list (narrow 99) (narrow 100) (narrow 101) "
+                            "(narrow -1) (narrow 0.5))") == "(1 2 3 3 3)"
                 # Each arm reads a different vector before the join.
                 # Either read covers index zero, only one covers index two.
                 for name, index in (("pick-low", 0), ("pick-high", 2)):
