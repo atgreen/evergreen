@@ -132,6 +132,9 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copyfile(here / "port-extensions.lisp", work / "port-extensions.lisp")
     assert run('(load "port-extensions.lisp")\n') == ["T"]
 
+    shutil.copyfile(here / "crypto.lisp", work / "crypto.lisp")
+    assert run('(load "crypto.lisp")\n') == ["T"]
+
     # Compare the native chipz adapter with independently compressed data.
     def vector(data):
         return "#(" + " ".join(map(str, data)) + ")"
