@@ -1586,6 +1586,13 @@ slots. Assign each ID before following any edge, including backedges."
                 (destructuring-bind (name home) (inputs (cdr x) vars)
                   (emit :poll)
                   (new :structure '(:allocate :symbol nil) name home)))
+               ((eq (car x) *instance-field*)
+                (destructuring-bind (op index object) x
+                  (declare (ignore op))
+                  (let ((home (expr object vars)))
+                    (if index
+                        (new :structure (list :read *instance-field* index) home)
+                        (new :structure (list :test *instance-field* nil) home (constant t))))))
                ((eq (car x) *structure-test*)
                 (expanded-expr (cons '%structure-p (cdr x)) vars))
                ((member (car x) '(%allocate-structure %structure-p %copy-structure
@@ -1992,7 +1999,7 @@ slots. Assign each ID before following any edge, including backedges."
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
-                          (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test*))))
+                          (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test* *instance-field*))))
                  (or (if (functionp slots) (funcall slots name)
                          (assoc name slots :test #'equal))
                      (and primitive-slot (eq (car x) (standard-name s "FUNCALL"))
@@ -2500,7 +2507,8 @@ slots. Assign each ID before following any edge, including backedges."
           do (setf (second call) :forward-call (cdr tail) (cddr tail)))
   core)
 
-(defun link-structures (session cores &optional lookup (first-id egcl.abi::+first-instance-layout+))
+(defun link-structures (session cores &optional lookup
+                        (first-id egcl.abi::+first-instance-layout+) instance-id)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
                      (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
@@ -2549,6 +2557,11 @@ slots. Assign each ID before following any edge, including backedges."
                                   ((plusp raw) (list :field physical type))
                                   ((eq kind :write) type))))))))
              (resolve (kind name index)
+               (when (and instance-id (eq name *instance-field*))
+                 (unless (or (and (eq kind :test) (null index))
+                             (and (eq kind :read) (member index '(0 1))))
+                   (error "Invalid instance field"))
+                 (return-from resolve (list kind index (list (list instance-id nil)))))
                (when (and (eq name :symbol) (eq kind :allocate))
                  (return-from resolve (list kind egcl.abi::+symbol-layout+ '(nil nil))))
                (unless (gethash name ids) (error "Unknown layout ~S" name))

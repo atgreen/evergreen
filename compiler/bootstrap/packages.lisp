@@ -251,7 +251,7 @@
   (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-PLIST" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
-        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%RECEIVER-CLASS" "%READ-AT" "%DISPATCH-ONE" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT"))
+        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
@@ -280,6 +280,8 @@
             (declare (ignore env))
             (let ((arg (second form)))
               (cond
+                ((equal arg "%INSTANCE-LAYOUT")
+                 (list (intern arg (world-mop-package w))))
                 ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)

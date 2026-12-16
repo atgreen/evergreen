@@ -512,6 +512,7 @@
       (when (and entry (eq name (standard-name s (funcall column entry))))
         (third entry)))))
 
+(defvar *instance-field* (make-symbol "INSTANCE-FIELD"))
 (defvar *structure-test* (make-symbol "STRUCTURE-TEST"))
 
 (defun octet-vector-type-p (s spec)

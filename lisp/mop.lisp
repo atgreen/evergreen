@@ -554,12 +554,6 @@
 (defun %receiver-class (object)
   (when (%instance-p object) (%instance-class object)))
 
-(defun %read-at (receiver offset method)
-  ;; The generic entry checked the class and method list. Read the live
-  ;; value on every call and preserve SLOT-UNBOUND via the original reader.
-  (let ((value (svref (%instance-fields receiver) offset)))
-    (if (eq value '%unbound) (funcall method nil receiver) value)))
-
 (defun %cache-primary (profile methods receiver index)
   ;; Called only after a successful singleton match. A profile key alone
   ;; is insufficient because failed calls also contribute to the counts.
