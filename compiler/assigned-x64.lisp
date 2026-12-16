@@ -1341,6 +1341,17 @@
            (push (cons dst (cdr value)) values)))
         (otherwise (return-from x64-exact-rest-stores nil))))))
 
+(defun x64-forwarding-mode (core ops)
+  ;; A transfer must never find a dynamic record owned by a retired
+  ;; frame. Conservatively exclude the whole function in that case.
+  (if (or (> (or (core-function-minimum core) (core-function-arity core)) 6)
+          (loop for op in ops
+                thereis (member (second op)
+                                '(:bind-special :bind-progv :push-block :push-tags
+                                  :push-catch :push-cleanup))))
+      t
+      :tail))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff)
   (assert (eq :x64 (machine-function-target machine)))
@@ -1679,8 +1690,10 @@
            (x64-early-return ops (core-function-arity core) cfg schedule))
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
          ordinary inverted
-         (not (or force-exit return-barriers inline-encoder osr-entries recovery
-                  (cfg-origins cfg))))))))
+         (unless (or force-exit return-barriers inline-encoder osr-entries recovery
+                     (cfg-origins cfg))
+           (if (or return-roots stack-rest-site borrow-aggregate)
+               t (x64-forwarding-mode core placed))))))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair

@@ -887,12 +887,15 @@ lets the overflow edge invert an in-place operation modulo word size."
                            :left (assigned-location allocation left at)
                            :right (assigned-location allocation right at)
                            :fixnum-mask (machine-op-fixnum-mask op))))))
-              (when (or (member :slow-poll (machine-op-clobbers op))
+              ;; A resolved tail jump can close a cycle. Its request check
+              ;; precedes argument moves and uses the same snapshot as POLL.
+              (when (or (eq :save-invoke (instruction-op inst))
+                        (member :slow-poll (machine-op-clobbers op))
                         (member :slow-arithmetic (machine-op-clobbers op)))
                 (let* ((key (resume-state-key (instruction-before inst)))
                        (recipe (gethash key (assignment-recipes allocation))))
                   (setf (gethash (instruction-id inst)
-                                 (if (eq :poll (instruction-op inst))
+                                 (if (member (instruction-op inst) '(:poll :save-invoke))
                                      (move-schedule-poll-saves schedule)
                                      (move-schedule-numeric-saves schedule)))
                         (loop for (home src) in (frame-recipe-sources recipe)

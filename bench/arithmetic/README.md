@@ -3031,3 +3031,47 @@ These measurements include the changed code layout.
 
 The unchanged named --relay control on CPU 4 (12M calls, seven
 pairs) measured 4.65 and 4.62 ns, ratio 1.020 [0.987, 1.042].
+
+### Indirect tail jumps (eg2-bd98)
+
+On x86-64 Linux, compare 7f511055e with the tail-jump build using
+profiled loop-worker bundles. Run on CPU 4 with fresh processes,
+alternating order, seven pairs. Use designators.py with the same
+Alexandria registry for both builds. The fixed relay is
+`(defun relay (fn x) (funcall fn x))`. The ranged relay uses &rest and
+APPLY. No type declarations. EGCL uses automatic promotion, with tier
+checks for the driver and either the relay or the lifted closure.
+Use SBCL 2.6.10, speed 3, safety 1, debug 0.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" "$BASE" "$NEW" sbcl --fixed-relay --iterations 30000000 --sbcl-iterations 50000000 --pairs 7
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" "$BASE" "$NEW" --relay --iterations 12000000 --pairs 7
+taskset -c 4 python3 bench/arithmetic/designators.py "$REGISTRY" "$BASE" "$NEW" --widths 3 --iterations 7000000 --pairs 7
+```
+
+| Workload | Before ns | After ns | Paired median ratio [95% bootstrap CI] | Faster pairs |
+|---|---:|---:|---:|---:|
+| Fixed relay | 3.43 | 3.14 | 0.915 [0.896, 0.950] | 7/7 |
+| Ranged relay | 4.73 | 4.85 | 1.011 [1.002, 1.036] | 1/7 |
+| CONJOIN objects | 10.95 | 10.75 | 0.978 [0.972, 0.992] | 6/7 |
+| CONJOIN user symbols | 128.94 | 131.82 | 1.023 [1.011, 1.038] | 1/7 |
+| CONJOIN built-in symbols | 112.13 | 112.65 | 1.013 [0.992, 1.022] | 3/7 |
+
+SBCL measured 2.55 ns on the fixed relay. Median warmup CPU for that
+test was 295 ms before, 302 ms after and 0.56 ms for SBCL. Ranged
+relay warmup was 301 and 302 ms. Across the CONJOIN trials it was
+365 and 369 ms.
+
+The fixed T2 path replaces CALL, JC and the normal return with
+LEA, POP and JMP through [RAX+5]. There is a poll check before argument
+setup. Ranged calls also compare the incoming count at [RSP] against
+six and retain a mapped fallback. A 250,000-step indirect recursion
+test returns five values. The bounded stack matters independently of
+the small timing differences. Track ranged and symbol costs in eg2-8b0c.
+
+In a separate placement control shift the candidate's live Helper
+installation by 16 bytes, leaving the baseline unchanged. Jitdump
+confirmed offset 16 instead of zero in a unary FUNCALL probe. Across
+seven more fixed-relay pairs the medians were 3.34 and 3.14 ns, paired
+ratio 0.929 [0.921, 0.972], faster in all seven. The other rows use
+default placement only.

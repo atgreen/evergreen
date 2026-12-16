@@ -90,6 +90,7 @@ fn native_pipeline() {
     check_values_list(&files);
     check_apply(&files);
     check_rest(&files);
+    check_tail_invokes(&files);
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
@@ -3171,6 +3172,51 @@ fn check_argument_vectors(files: &HashMap<String, Vec<u8>>) {
                 }
             }
         }
+    }
+}
+
+fn check_tail_invokes(files: &HashMap<String, Vec<u8>>) {
+    let jump = [0x48, 0x8d, 0x65, 0, 0x5d, 0xff, 0x60, 5];
+    for name in ["TAIL-FIXED", "TAIL-RANGED", "TAIL-STACK", "TAIL-WIDE"] {
+        let object = &files[name];
+        verify(object).unwrap();
+        let site = object.windows(jump.len()).position(|w| w == jump);
+        if matches!(name, "TAIL-STACK" | "TAIL-WIDE") {
+            assert!(site.is_none(), "{name}");
+            continue;
+        }
+        // Only the forwarding frame can keep this argument alive.
+        // Resolve the symbol after the forced collection, then pass
+        // the updated pointer to a callee that never polls.
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let symbol = w.symbol(0).unwrap();
+        w.link_symbol(0, 0).unwrap();
+        let identity = w.install(verify(&files["TAIL-ID"]).unwrap()).unwrap();
+        w.bind(0, identity).unwrap();
+        let relay = w.install(verify(object).unwrap()).unwrap();
+        let old = w.conses.cons(2, 4).unwrap();
+        let [count, moved, _, _] =
+            unsafe { w.invoke_with_gc(relay, &[symbol, old], Some(&mut [])) }.unwrap();
+        assert_eq!(count, 1);
+        assert_ne!(old, moved);
+        assert_eq!(w.conses.fields(moved), Some((2, 4)));
+        let pc = site.unwrap();
+        let reject = |at: usize, byte| {
+            let mut bad = object.clone();
+            bad[at] = byte;
+            assert!(matches!(verify(&bad), Err(LoadError::Fixup)), "{name}");
+        };
+        reject(pc + 7, 6); // wrong entry offset
+        let guard = if name == "TAIL-RANGED" {
+            reject(pc - 1, 7); // fallback branch into jump
+            reject(pc - 3, 7); // allow a stack argument
+            reject(pc + 8, 0x90); // missing fallback call
+            pc - 7
+        } else {
+            pc
+        };
+        assert_eq!(object[guard - 29], 0xb9);
+        reject(guard - 28, 7); // outgoing count exceeds register bank
     }
 }
 

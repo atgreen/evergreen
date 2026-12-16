@@ -788,6 +788,24 @@
     (funcall store item 0)
     (funcall store present 2)))
 
+(defun emit-tail-invoke (c ranged)
+  ;; A ranged caller can have extra incoming stack words. The walker
+  ;; derives the parent's position from the callee count. Keep the
+  ;; normal CALL when replacing this frame would hide any words.
+  (when ranged
+    (octets c #x48 #x83 #x3c #x24 6 #x77 8)) ; JA past teardown and JMP
+  (octets c #x48 #x8d #x65 0 #x5d #xff #x60 (- +entry-offset+ +callable-tag+)))
+
+(defun record-site-p (tail minimum id cold-polls)
+  ;; Fixed tail jumps have no return PC. Ranged ones retain the
+  ;; fallback CALL even when their request poll is emitted out of line.
+  (if tail minimum (not (eql id (caar cold-polls)))))
+
+(defun tail-invoke-p (op mode bind forward remaining inputs)
+  (and (eq mode :tail) (eq op :save-invoke) (eq bind :registers)
+       (or forward (eq (second (car remaining)) :return-saved))
+       (<= (length inputs) 6)))
+
 (defun saved-return-labels (operations)
   ;; A normal call can return its registers directly if the continuation
   ;; does nothing but join another path returning its top packet. Work
@@ -1795,14 +1813,16 @@
                ;; immutable even after the argument homes are reused.
                (octets c #x48 #x83 #x3c #x24 (1- arity))
                (branch condition target))
-             (invoke (target cleanup)
+             (invoke (target cleanup &optional tail)
                ;; R11 is scratch even with all six argument registers live.
                (load-home 0 target)
                (let ((miss (fresh-label)) (entry (fresh-label)))
                  (check-rax-tag c +callable-tag+ miss +invoke-guard+)
                  (push (cons miss entry) symbol-calls)
                  (mark-label c entry)
-                 (emit-callable-dispatch c transfer cleanup)))
+                 (when tail (emit-tail-invoke c minimum))
+                 (unless (and tail (not minimum))
+                   (emit-callable-dispatch c transfer cleanup))))
              (decision (cc target id)
                (if (eq t *profile-t1*)
                    (progn
@@ -1830,6 +1850,17 @@
                    (octets-5 c #x49 #x83 #x7f +exec-poll+ 0))
                (branch #x84 disabled)
                (service-poll id restored))
+             (request-poll (id)
+               (let ((resume (fresh-label)))
+                 ;; Keep the Before PC on the request test. A site with
+                 ;; pre-poll shuffles keeps its original inline sequence.
+                 (if (and outline-polls (= (pc c) (third (first (body-code-resumes c)))))
+                     (let ((slow (fresh-label)))
+                       (request-test)
+                       (branch #x85 slow)
+                       (push (list id slow resume) cold-polls))
+                     (poll resume id nil t))
+                 (mark-label c resume)))
              (service-poll (id restored)
                (let ((return (fresh-label)))
                  (octets-4 c #x49 #x8b #x47 +exec-poll+)
@@ -1924,7 +1955,7 @@
               for contract = (core-contract op)
               for replacement = (and selected (gethash id selected))
               for prior-maps = (body-code-calls c)
-              for forward = nil do
+              for forward = nil for tail-invoke = nil do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -1974,17 +2005,7 @@
                (store-home dst 0)))
             ((:checkpoint :osr-header)
              (emit-x64-checkpoint c op id operands transfer #'branch #'resume))
-            (:poll
-             (let ((resume (fresh-label)))
-               ;; Keep the Before PC on the request test. A site with
-               ;; pre-poll shuffles keeps its original inline sequence.
-               (if (and outline-polls (= (pc c) (third (first (body-code-resumes c)))))
-                   (let ((slow (fresh-label)))
-                     (request-test)
-                     (branch #x85 slow)
-                     (push (list id slow resume) cold-polls))
-                   (poll resume id nil t))
-               (mark-label c resume)))
+            (:poll (request-poll id))
             (:copy
              (destructuring-bind (dst src) operands
                (load-home 0 src)
@@ -2266,6 +2287,12 @@
                            (if shuffle :registers :recover)
                            (result-binding-mode remaining shuffle selected id c
                                                 #'load-home #'store-home)))
+                 (setf tail-invoke (tail-invoke-p op forward-joins register-bind forward remaining inputs))
+                 (when tail-invoke
+                   ;; Even mutually recursive indirect jumps must let a
+                   ;; collector stop us before tearing down this frame.
+                   (request-poll id)
+                   (setf prior-maps (body-code-calls c)))
                  (unless register-bind (prepare 0)))
                (check-type slot (unsigned-byte 32))
                (emit-overflow c inputs #'load-home)
@@ -2279,7 +2306,7 @@
                         (assert (eq op :forward-call))
                         (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
                         (invoke (car borrow-aggregate) frame))
-                       ((member op '(:invoke :save-invoke)) (invoke slot cleanup))
+                       ((member op '(:invoke :save-invoke)) (invoke slot cleanup tail-invoke))
                        ((and self-dispatch (eq op :call) (not cleanup)
                              (= arity (length inputs))
                              (funcall self-dispatch c id slot transfer prefix)))
@@ -2405,7 +2432,7 @@
                  (emit-saved-results c))
              (setf register-bind nil)
              (epilogue #xf8)))
-          (when (and (not (eql id (caar cold-polls)))
+          (when (and (record-site-p tail-invoke minimum id cold-polls)
                      (record-core-map c contract operands prior-maps op id return-roots))
             (let ((reg (and result-registers (gethash id result-registers))))
               (resume id (cond (reg (+ 16 reg))
@@ -2415,7 +2442,7 @@
             ;; As for an adjacent RETURN-SAVED, the T1 after-call entry
             ;; consumes a recovered packet. Normal returns skip the load.
             (emit-register-bind c nil #'store-home (not shuffle))
-            (epilogue #xf8)
+            (unless (and tail-invoke (not minimum)) (epilogue #xf8))
             (setf register-bind nil))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))

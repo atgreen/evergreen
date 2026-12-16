@@ -839,15 +839,41 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                         CALLABLE_TAG as u8, // cmp r11d,tag
                         0x0f,
                         0x85, // jne bad-call
-                    ])
-                    && text[end as usize..].starts_with(&[
-                        0xff,
-                        0x50,
-                        (ENTRY_OFFSET - CALLABLE_TAG) as u8,
-                    ])
-                    && result_start(end as usize + 3).is_some() =>
+                    ]) =>
             {
-                sites.push((end + 3, Site::Return));
+                let offset = (ENTRY_OFFSET - CALLABLE_TAG) as u8;
+                let call = [0xff, 0x50, offset];
+                let jump = [0x48, 0x8d, 0x65, 0, 0x5d, 0xff, 0x60, offset];
+                let guard = [0x48, 0x83, 0x3c, 0x24, 6, 0x77, jump.len() as u8];
+                let code = &text[end as usize..];
+                let tail = !code.starts_with(&call);
+                if tail {
+                    // A tail jump leaves no return map. Neither side may
+                    // leave stack arguments between the surviving frames.
+                    if sparse
+                        || incoming_words != 0
+                        || !matches!(&before[..before.len() - 20], [.., 0xb9, 0..=6, 0, 0, 0])
+                    {
+                        return Err(LoadError::Fixup);
+                    }
+                    if ranged {
+                        if !code
+                            .strip_prefix(&guard)
+                            .is_some_and(|s| s.starts_with(&jump))
+                        {
+                            return Err(LoadError::Fixup);
+                        }
+                    } else if !code.starts_with(&jump) {
+                        return Err(LoadError::Fixup);
+                    }
+                }
+                if ranged || !tail {
+                    let pc = end as usize + if tail { guard.len() + jump.len() } else { 0 };
+                    if !text[pc..].starts_with(&call) || result_start(pc + call.len()).is_none() {
+                        return Err(LoadError::Fixup);
+                    }
+                    sites.push(((pc + call.len()) as u32, Site::Return));
+                }
                 symbol_calls.push((value, end));
                 Destination::Local(value)
             }

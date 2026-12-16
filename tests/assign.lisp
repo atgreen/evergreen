@@ -875,6 +875,18 @@
   (save-assigned "JOIN-EXIT" (build-assigned-machine (test-core 1 2 ops) 12 1)
                  '(12 1 2 :after-call)))
 
+(let ((ops '((1 :save-invoke nil 0 1) (2 :return-saved))))
+  (egcl.abi::save-test "TAIL-ID" 990 1 1 1 '((1 :return 0)))
+  (save-assigned "TAIL-FIXED" (build-assigned-machine (test-core 2 2 ops) 989 1))
+  (save-assigned "TAIL-RANGED"
+                 (build-assigned-machine
+                  (make-core-function :arity 4 :minimum 2 :homes 4 :operations ops) 989 1))
+  (save-assigned "TAIL-STACK" (build-assigned-machine (test-core 7 7 ops) 989 1))
+  (save-assigned "TAIL-WIDE"
+                 (build-assigned-machine
+                  (test-core 2 2 '((1 :save-invoke nil 0 1 1 1 1 1 1 1)
+                                   (2 :return-saved))) 989 1)))
+
 ;; Select a chain through the same definition and use a high register.
 ;; The second subtraction needs the old right operand until it commits.
 (let* ((ops '((1 :constant 2 127) (2 :logand 0 0 2) (3 :logand 1 1 2)
