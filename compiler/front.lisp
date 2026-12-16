@@ -1621,6 +1621,28 @@ slots. Assign each ID before following any edge, including backedges."
                ((and (consp x) (world-mop-package (session-world s))
                      (eq (car x) (standard-name s "DEFMETHOD")))
                 (expr (nested-method-form s x) vars))
+               ;; DEFVAR below top level: evaluate the value here, with its
+               ;; lexical environment, only when the variable is unbound.
+               ((and (consp x) (world-resident (session-world s))
+                     (eq (car x) (standard-name s "DEFVAR")))
+                (destructuring-bind (op name &optional (init nil initp) doc) x
+                  (declare (ignore op))
+                  (unless (and name (symbolp name) (symbol-package name) (or (null doc) (stringp doc)))
+                    (error 'program-error))
+                  (let ((xc (lookup-package (session-world s) "EGCL.XC")))
+                    (expr (if initp
+                              `(if (boundp ',name)
+                                   (,(intern "ADD-NESTED-VARIABLE" xc) ',name)
+                                   (,(intern "ADD-NESTED-PARAMETER" xc) ',name ,init))
+                              `(,(intern "ADD-NESTED-VARIABLE" xc) ',name))
+                          vars))))
+               ;; Other defining forms below top level run through EVAL,
+               ;; which processes them as top-level forms. Their bodies
+               ;; see the global environment, not enclosing lexicals.
+               ((and (consp x) (world-resident (session-world s))
+                     (member (car x) (definition-operators s))
+                     (not (eq (car x) (standard-name s "DEFMETHOD"))))
+                (expr `(,(standard-name s "EVAL") ',x) vars))
                ;; Arrays of rank other than one live in the vector library.
                ((and (consp x) (eq (car x) (standard-name s "AREF"))
                      (not (eql (length (cdr x)) 2)) (md-array-library))
