@@ -3884,3 +3884,41 @@ bytes. The main loop now handles two elements per backedge. It tests
 each element and checks overflow while carrying the guarded fixnum sum.
 SBCL calls generic + in this undeclared loop. These results do not
 predict performance with declarations or other vector layouts.
+
+## Automatic octet reductions
+
+Use a plain Linux x86-64 bundle. The driver allocates a 100-byte vector
+outside its repetition loop. Each call sums the bytes with AREF. The
+expected result is 4,900 per call. These commands compare warmed bodies
+and check the installed EGCL tier before and after each timed sample.
+
+```sh
+python3 bench/arithmetic/local.py OLD NEW --default-promotion --cpu --sum-octets --iterations 4000000
+python3 bench/arithmetic/local.py sbcl NEW --default-promotion --cpu --sum-octets --typed --iterations 4000000
+python3 bench/arithmetic/local.py sbcl NEW --default-promotion --cpu --sum-octets --typed --fixnum-sum --iterations 10000000
+```
+
+Replace OLD and NEW with executable paths. Increase the iteration count
+if a sample falls below 200 ms. The typed form declares the array as
+`(simple-array (unsigned-byte 8) (*))`. The last command also declares
+the accumulator as a fixnum. SBCL 2.6.10 at speed 3, safety 1, debug 0
+used generic addition in the first typed case and ADD in the second.
+Keeping these two controls separate matters.
+
+In 11 shuffled fresh-process rounds against d74beaae3 on CPU 4, median
+process CPU time in ns per sum was as follows. The first batch started
+in T1 with sampling enabled. The warmed batch ran after both functions
+promoted. The commands above reproduce the warmed kernel with persistent
+processes. Disabling promotion also disables live sampling, so the
+`--t1` control measures a different cost from the first batch.
+
+| Declarations | Old T1 | New T1 | Old T2 | New T2 | SBCL |
+|---|---:|---:|---:|---:|---:|
+| None | 161.58 | 180.19 | 115.81 | 61.80 | 162.22 |
+| Array | 161.47 | 180.20 | 115.26 | 61.90 | 75.93 |
+
+With both declarations, seven additional fresh-process rounds on CPU 5
+gave 62.92 ns in T2 and 35.57 ns in SBCL. The EGCL array-only T2 body
+shrank from 923 to 521 bytes. Its hot loop uses one layout comparison,
+an unsigned bounds check, MOVZBL and ADD with overflow recovery.
+T1 grew from 1,139 to 1,556 bytes with the two bounded sampling sites.

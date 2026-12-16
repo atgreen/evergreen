@@ -401,7 +401,7 @@ impl Background {
         } else {
             Vec::new()
         };
-        let samples = w.helper_arithmetic_samples(site);
+        let samples = w.helper_operand_samples(site);
         let trigger = if w.helper_generic_retry(site.definition) {
             "generic-retry"
         } else {

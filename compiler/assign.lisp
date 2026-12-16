@@ -685,7 +685,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                       (:ash-right (typep (machine-op-immediate op) '(integer 0 62)))
                                       (:logand (typep (machine-op-immediate op) '(signed-byte 31))))))
                            (or (member code '(:guard-add :guard-sub :generic-arithmetic))
-                               (and (= mask 2) (or (indexed-leaf-p op) (eq code :vector-read)))
+                               (and (= mask 2) (or (checked-index-p op) (eq code :vector-read)))
                                (and (eq code :template)
                                     (member (instruction-op (machine-op-source op))
                                             '(:exit-lt :exit-ge))))))
@@ -696,6 +696,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                (loop for arg in args for bit from 0
                      unless (logbitp bit mask) do (pushnew arg known))
                (pushnew dst known))
+              (:guard-aref
+               (when (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
+                 (pushnew dst known)))
               ((:literal :add :sub :logand) (pushnew dst known))
               (:generic-arithmetic (when (bounded-integer-result-p op known) (pushnew dst known)))
               ((:leaf :template) (when (and dst (fixnum-primitive-p op)) (pushnew dst known)))
@@ -837,10 +840,10 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defun build-helper-machine (core observations)
   (if (and observations (eq egcl.abi::*machine-target* :x64))
-      (multiple-value-bind (cfg regions analysis)
-          (build-analyzed-ssa core 1 1 :guard-counters t)
-        (apply-arithmetic-observations cfg observations t)
-        (let ((machine (select-machine-function cfg regions analysis :x64 :profile)))
+      (multiple-value-bind (cfg regions) (build-loop-ssa core 1 1)
+        (apply-operand-observations cfg observations t)
+        (let* ((analysis (analyze-ranges cfg :regions regions :guard-counters t))
+               (machine (select-machine-function cfg regions analysis :x64 :profile)))
           (attach-assignment (attach-liveness machine t) (register-bank :x64))))
       (build-assigned-machine core 1 1 :guard-fixnums :helper)))
 

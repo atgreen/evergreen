@@ -796,7 +796,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 }
                 // Bounded helper operand sampling skips exactly one CALL
                 // after 16384 visits. Require its own local relocation.
-                if kind == PROFILE_TAGS
+                if matches!(kind, PROFILE_TAGS | PROFILE_LAYOUT)
                     && tail.starts_with(&[0x41, 0x81, 0x3b, 0, 0x40, 0, 0, 0x73, 5, 0xe8])
                 {
                     required_patch = Some((end + 10, PROFILE_SAMPLE));

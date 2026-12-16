@@ -106,7 +106,7 @@ impl Window {
             if hot_threshold(site.kind).is_some() {
                 // SAFETY: initialized, pinned RW counter under exclusive ownership.
                 unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).retire_heat() };
-            } else if site.kind == PROFILE_TAGS {
+            } else if matches!(site.kind, PROFILE_TAGS | PROFILE_LAYOUT) {
                 // Start a fresh operand window after the input phase change.
                 // SAFETY: same exclusive access as the heat counters above.
                 unsafe {
@@ -200,8 +200,19 @@ impl Window {
         definition: u32,
         revision: u32,
     ) -> impl Iterator<Item = (Site, &Counts)> {
+        self.operand_profile(definition, revision, false)
+    }
+
+    fn operand_profile(
+        &self,
+        definition: u32,
+        revision: u32,
+        layouts: bool,
+    ) -> impl Iterator<Item = (Site, &Counts)> {
         self.revision_sites(definition, revision)
-            .filter(|(site, _)| site.kind == PROFILE_TAGS)
+            .filter(move |(site, _)| {
+                site.kind == PROFILE_TAGS || (layouts && site.kind == PROFILE_LAYOUT)
+            })
             .filter_map(|(&site, &offset)| {
                 // SAFETY: the owner is between invocations. The loader
                 // aligned and initialized each record before publishing it.
@@ -228,27 +239,32 @@ impl Window {
     /// Freeze operation, fixnum-pair hits and total samples as triples
     /// for the Lisp selector. Token one is the normalized (0, 0) pair.
     pub fn arithmetic_samples(&self, definition: u32, revision: u32) -> Vec<usize> {
-        self.arithmetic_rows(definition, revision, None)
+        self.operand_rows(definition, revision, None)
     }
 
     // Helper requests include a fourth field for mixed fixnum/single
-    // pairs. A retry may use fresh samples but cannot repeat the failed
-    // fixnum-only speculation, even when nearly all values are integers.
-    pub(super) fn arithmetic_rows(
+    // pairs. Generic retries suppress both octet and fixnum guards.
+    pub(super) fn operand_rows(
         &self,
         definition: u32,
         revision: u32,
         helper_retry: Option<bool>,
     ) -> Vec<usize> {
         let mut rows = Vec::new();
-        for (site, counts) in self.arithmetic_profile(definition, revision) {
+        for (site, counts) in self.operand_profile(definition, revision, helper_retry.is_some()) {
             let mut total = counts.other as usize;
-            let mut fixnums = 0;
+            let mut eligible = 0;
             let mut mixed = 0;
             for (&key, hits) in counts.keys.iter().zip(counts.hits) {
                 let hits = hits as usize;
-                if key == 1 && helper_retry != Some(true) {
-                    fixnums += hits;
+                // Each operation has one opcode. The same row carries
+                // plain octet hits for AREF and fixnum pairs for +/-.
+                if site.kind == PROFILE_LAYOUT {
+                    if key == 1 + u64::from(OCTET_VECTOR_LAYOUT) && helper_retry != Some(true) {
+                        eligible += hits;
+                    }
+                } else if key == 1 && helper_retry != Some(true) {
+                    eligible += hits;
                 } else if key == 1 + u64::from(SINGLE_TAG)
                     || key == 1 + (u64::from(SINGLE_TAG) << 4)
                 {
@@ -256,7 +272,7 @@ impl Window {
                 }
                 total += hits;
             }
-            rows.extend([site.operation as usize, fixnums, total]);
+            rows.extend([site.operation as usize, eligible, total]);
             if helper_retry.is_some() {
                 rows.push(mixed);
             }

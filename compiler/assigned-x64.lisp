@@ -255,7 +255,8 @@
                 (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
                 (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+)) layout)
                 (branch #x85 fail)
-                (egcl.abi::check-array-index c (lambda () (move '(:reg 11) rhs)) fail)
+                (egcl.abi::check-array-index c (lambda () (move '(:reg 11) rhs)) fail
+                                             (logbitp 1 (machine-op-fixnum-mask op)))
                 (egcl.abi::emit-array-payload c layout)
                 (egcl.abi::emit-array-tag c layout))
               (multiple-value-bind (out undo) (guard-result-register :x64 kind dst lhs rhs recipe)
@@ -2937,7 +2938,7 @@
         (let ((special (guarded-aggregate-reader core definition #'linked-core)))
           (when special (return-from compile-linked-t2 (coerce special 'simple-vector)))))
       (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
-        (let ((sites (apply-arithmetic-observations cfg observations)))
+        (let ((sites (apply-operand-observations cfg observations)))
           (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
             ;; Check loop-invariant argument tags once before the first
             ;; effect. Liveness accounts for the new recovery edges.

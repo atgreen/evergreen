@@ -12,9 +12,9 @@
 (defun dominant-profile-p (hits samples)
   (and (>= samples +minimum-profile-samples+) (>= (* 100 hits) (* 95 samples))))
 
-(defun apply-arithmetic-observations (cfg observations &optional helper)
-  ;; Operation IDs belong to this one body. A dominant pair may select
-  ;; a guarded operation, never authorize skipping either operand test.
+(defun apply-operand-observations (cfg observations &optional helper)
+  ;; IDs refer to one unchanged Core body. The opcode determines
+  ;; whether the eligible count means octet layouts or fixnum pairs.
   (when observations
     (let ((sites (make-hash-table)))
       (loop for i from 0 below (length observations) by (if helper 4 3)
@@ -27,6 +27,10 @@
                       (setf (gethash site sites) :mixed-add))))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
+          (when (and helper (eq (instruction-op inst) :aref)
+                     (eq t (gethash (instruction-id inst) sites)))
+            ;; This selects an exiting guard, never an unchecked load.
+            (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
           (when (member (instruction-op inst) '(:add :sub))
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-tag-hint inst) '((0 0))))
