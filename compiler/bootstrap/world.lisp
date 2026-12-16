@@ -19,12 +19,46 @@
   (plists (make-hash-table :test #'eq))
   (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator literal-validator feature-reader current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
+  %evaluator %literal-validator feature-reader %current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
   pathname-reader
   (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
   mop-package class-plans generics (method-count 0) (replacement-count 0)
   macro-lookup terminator-lookup symbol-error)
+
+;;; LOAD, COMPILE-FILE and EVAL read with the caller's current package,
+;;; #. evaluator and literal validator. Several threads may read source
+;;; in one world at once, so a source reader binds these per thread here
+;;; instead of setting the shared slots: #(world current evaluator validator).
+(defvar *source-reader* nil)
+
+;;; The resident compiler's session tables, code buffers and installation
+;;; are shared by every thread. Like SBCL's world lock, this serializes
+;;; compiling and installing native code, but not running it: a compiled
+;;; form that waits for other threads to compile does not hold it. The
+;;; SBCL-hosted bootstrap runs in one thread.
+#+egcl
+(defvar *world-lock* (egcl-thread:make-mutex :name "world lock" :recursive t))
+
+;; Expanded in the cold seed world, which has CONS but not yet APPEND or
+;; LIST*, so build the form with CONS alone.
+(defmacro with-world-lock (&body body)
+  #+egcl (cons 'egcl-thread:with-mutex (cons (cons '*world-lock* nil) body))
+  #-egcl (cons 'progn body))
+
+(macrolet ((per-thread (name slot index)
+             `(progn
+                (defun ,name (w)
+                  (let ((r *source-reader*))
+                    (if (and r (eq (svref r 0) w)) (svref r ,index) (,slot w))))
+                (defun (setf ,name) (value w)
+                  (let ((r *source-reader*))
+                    (if (and r (eq (svref r 0) w))
+                        (setf (svref r ,index) value)
+                        (setf (,slot w) value)))))))
+  (per-thread world-current world-%current 1)
+  (per-thread world-evaluator world-%evaluator 2)
+  (per-thread world-literal-validator world-%literal-validator 3))
 
 ;;; The literal cell of a pathname: as read with #P, or any other
 ;;; pathname, such as one #. computed, by its namestring.
@@ -276,8 +310,8 @@
                        collect (library-entry-name entry))))
 
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
-  (let* ((w (%world :features (copy-list features) :evaluator evaluator
-                    :literal-validator (lambda (world value) (literal-graph world value))))
+  (let* ((w (%world :features (copy-list features) :%evaluator evaluator
+                    :%literal-validator (lambda (world value) (literal-graph world value))))
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
     (setf (world-cl-package w) cl
           (world-keyword-package w) (find-package :keyword)

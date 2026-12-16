@@ -526,14 +526,24 @@
                         ((not calls) :entry-counter-disabled)
                         (t :baseline-installed)))))
 
+;;; Threads may define the same function at once, for example by loading
+;;; one file together. Installing and confirming a body is atomic, so a
+;;; definition is never mistaken for a failure because another thread's
+;;; won. The last definition wins, as it would in one thread.
+(defvar *publish-lock* (%make-mutex :name "function publication" :recursive t))
+
 (defun %publish-function (name body)
   (let ((symbol (%function-base name)) (writer (consp name)))
     (%native-body body (concatenate 'string (if writer "SETF-" "")
                                    (if (symbol-package symbol) (package-name (symbol-package symbol)) "#")
                                    "::" (symbol-name symbol)))
-    (%restore-function symbol writer body)
-    (unless (eq body (%read-function symbol writer))
-      (error "Cannot publish function ~S" name)))
+    (%grab-mutex *publish-lock*)
+    (unwind-protect
+         (progn
+           (%restore-function symbol writer body)
+           (unless (eq body (%read-function symbol writer))
+             (error "Cannot publish function ~S" name)))
+      (%release-mutex *publish-lock*)))
   name)
 
 (defun %fdefinition (name)
