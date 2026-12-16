@@ -134,7 +134,7 @@
         :heat)))
 
 #+egcl
-(defun install-cold-helper (s form env &optional collect-body closed-layouts published-name)
+(defun install-cold-helper (s form env &optional collect-body closed-layouts published-name kind)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
   ;; Each body receives a session copy. Build these read-only lists on
@@ -174,6 +174,8 @@
                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
                    pool))
                (install (core &optional name)
+                 ;; Pack before T1 emission so retained Core and T2 agree on homes.
+                 (when (and name (eq kind :generic)) (pack-local-homes core))
                  (let* ((descriptors (loop for op in (core-function-operations core)
                                            when (eq (second op) :structure)
                                              collect (fourth op)))

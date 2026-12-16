@@ -331,6 +331,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         # need neither PREPARE nor CAPTURE on the way to the epilogue.
         assert not any("0x80(%r15)" in op or "0x88(%r15)" in op for op in calls), calls
         [reader] = installed(dump, "COMMON-LISP-USER::READ-FIELD", tier)
+        # The generated dispatchers used to reserve about 1 KiB each.
+        # Check both installed frames, allowing room for alignment and spills.
+        for body in (dispatch, reader):
+            frame = next(int(m[1], 16) for _, op in decode(body, work)
+                         if (m := re.fullmatch(r"sub +\$0x([0-9a-f]+),%rsp", op)))
+            assert frame <= 320, (tier, frame)
         # The private instance has two tagged fields after its header.
         # The instance tag is 5, so their displacements are 8-5 and 16-5.
         for offset in (3, 11):
