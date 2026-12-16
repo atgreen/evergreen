@@ -930,6 +930,14 @@ impl Objects {
         (words[0].0[0] as u32 == CALLABLE_LAYOUT).then_some(words.get(2)?.0[0])
     }
 
+    pub(crate) fn closure_environment(&self, value: usize) -> Option<usize> {
+        self.closure_body(value)?;
+        let View::Slots(words) = self.view(value)? else {
+            return None;
+        };
+        Some(words[1].0[0])
+    }
+
     pub(crate) fn symbol_fields(&self, value: usize) -> Option<[usize; 2]> {
         let Object::Slots(words) = self.get(value)? else {
             return None;

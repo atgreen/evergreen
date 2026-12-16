@@ -121,6 +121,9 @@
 (defun %classes-table ()
   (or (%read-cell '*class-table* nil)
       (let ((table (%make-class-table (lambda (x) x))))
+        (%install-class table 'standard-class 'egcl-ext:funcallable-standard-class
+                        '(standard-class)
+                        '(egcl-ext:funcallable-standard-class standard-class class standard-object t) nil)
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(t))
                           (third row) nil))
@@ -139,12 +142,41 @@
       (remhash name (%classes-table)))
   class)
 
-(defun %define-class (name bases order slots &optional defaults)
-  (%install-class (%classes-table) 'standard-class name bases order slots defaults))
+(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class))
+  (%install-class (%classes-table) metaclass name bases order slots defaults))
+
+;; The single captured pair owns both the storage and the current function.
+;; Neither the instance nor an obsolete target needs a global table entry.
+(defun %callable-wrapper (state)
+  (lambda (&rest args)
+    (let ((fn (cdr state)))
+      (unless fn (error 'type-error :datum nil :expected-type 'function))
+      (apply fn args))))
+
+(declaim (special *callable-example*))
+
+(defun %callable-state (object)
+  (when (functionp object)
+    (egcl-prim:closure-capture object (or (%read-cell (quote *callable-example*) nil)
+                                         (setf *callable-example* (%callable-wrapper nil))))))
+
+(defun %instance-storage (object)
+  (or (car (%callable-state object)) object))
+
+(defun %require-callable (object)
+  (or (%callable-state object)
+      (error 'type-error :datum object :expected-type 'function)))
+
+(defun %funcallable-instance-function (object)
+  (cdr (%require-callable object)))
+
+(defun %set-funcallable-instance-function (object fn)
+  (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
+  (setf (cdr (%require-callable object)) fn))
 
 (defun %standard-initialize (next object &rest args)
   (declare (ignore next))
-  (dolist (slot (%meta-slots (%instance-class object)))
+  (dolist (slot (%meta-slots (%instance-class (%instance-storage object))))
     (let* ((name (first slot))
            (supplied (loop for tail on args by #'cddr
                            when (member (car tail) (second slot)) return (cdr tail))))
@@ -159,14 +191,15 @@
 
 (defun %standard-reinitialize (next object &rest args)
   (declare (ignore next))
-  (%reinitialize-fields object args))
+  (%reinitialize-fields (%instance-storage object) args)
+  object)
 
 (defun %reinitialize-instance (object &rest args)
-  (unless (%instance-p object) (error "Expected a standard instance"))
+  (unless (%instance-p (%instance-storage object)) (error "Expected a standard instance"))
   (let* ((state (%reinitialization-state))
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
-    (%check-initargs (%meta-slots (%instance-class object)) args sorted)
+    (%check-initargs (%meta-slots (%instance-class (%instance-storage object))) args sorted)
     (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)))
 
@@ -175,7 +208,10 @@
   ;; same applicable methods for validation and standard combination.
   (let* ((meta (if (%meta-p class) class (find-class class)))
          (args (%defaulted-initargs (%classes-table) meta args))
-         (object (%new-instance meta (%initialize-fields meta nil nil t)))
+         (storage (%new-instance meta (%initialize-fields meta nil nil t)))
+         (object (if (eq (%meta-name (%meta-metaclass meta)) 'egcl-ext:funcallable-standard-class)
+                     (%callable-wrapper (cons storage nil))
+                     storage))
          (state (%initialization-state))
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
@@ -304,6 +340,7 @@
    t))
 
 (defun %class-of (object)
+  (when (functionp object) (setq object (%instance-storage object)))
   (cond ((%instance-p object) (%instance-class object))
         ((%meta-p object) (%meta-metaclass object))
         ((bit-vector-p object) (find-class 'bit-vector))
@@ -324,6 +361,7 @@
   (car items))
 
 (defun %classes (object)
+  (when (functionp object) (setq object (%instance-storage object)))
   (when (%instance-p object)
     (return-from %classes
       (or (%meta-precedence (%instance-class object))
