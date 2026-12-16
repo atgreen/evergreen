@@ -684,8 +684,13 @@
     (mark-label c label)
     (unless (= reg +x64-args-0+)
       (octets-3 c (if (> reg 7) #x4c #x48) #x89 (+ #xc7 (* 8 (mod reg 8)))))
-    (octets-5 c #xb9 1 0 0 0)
-    (emit-named-dispatch c slot transfer)
+    ;; Linked readers carry (handler-slot . expected-symbol-index).
+    ;; Only the failure path needs the second argument in RSI.
+    (when (consp slot)
+      (octets c #x48 #x8b #x35)
+      (reference c 2 (cdr slot)))
+    (octets-5 c #xb9 (if (consp slot) 2 1) 0 0 0)
+    (emit-named-dispatch c (if (consp slot) (car slot) slot) transfer)
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
 (defun emit-control-call (c action index load-key)
@@ -1371,14 +1376,14 @@
 (defun emit-structure (c descriptor inputs homes failure transfer)
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
-  (destructuring-bind (kind operand variants) descriptor
+  (destructuring-bind (kind operand variants &optional reader-error) descriptor
     (let ((done (fresh-label)) (errors nil))
       (labels ((guard-error (home id index)
                  ;; A range check may have subtracted its lower bound.
                  ;; Recover the original value on the cold edge only.
-                 (if *structure-error-link*
+                 (if (or reader-error *structure-error-link*)
                      (let ((label (fresh-label)))
-                       (push (list label home (funcall *structure-error-link* id index)) errors)
+                       (push (list label home (or reader-error (funcall *structure-error-link* id index))) errors)
                        label)
                      failure))
                (load-argument (home)

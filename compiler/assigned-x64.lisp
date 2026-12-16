@@ -724,7 +724,7 @@
            (when src (input 0 src))
            (ecase op
              (:structure
-              (destructuring-bind (kind index variants) (second args)
+              (destructuring-bind (kind index variants &optional reader-error) (second args)
                 (flet ((compare-layout (id)
                          (emit #x81 #x78 (ldb (byte 8 0) (- egcl.abi::+instance-tag+)))
                          (egcl.abi::little c id 4)))
@@ -744,8 +744,9 @@
                     (:read
                      ;; Both failures need the original object in RAX.
                      (let* ((id (caar variants))
-                            (slot (and egcl.abi::*structure-error-link*
-                                       (funcall egcl.abi::*structure-error-link* id nil)))
+                            (slot (or reader-error
+                                      (and egcl.abi::*structure-error-link*
+                                           (funcall egcl.abi::*structure-error-link* id nil))))
                             (miss (egcl.abi::unary-failure-label c 0 slot bad-list)))
                        (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
                        (compare-layout id)

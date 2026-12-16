@@ -155,8 +155,8 @@
       ((and *select-leaves* (or analysis guard-fixnums)
             (or (leaf-operation-p op target)
                 (and (eq target :x64) (eq op :structure)
-                     (destructuring-bind (kind index variants) (instruction-immediate inst)
-                       (declare (ignore index))
+                     (destructuring-bind (kind index variants &optional reader-error) (instruction-immediate inst)
+                       (declare (ignore index reader-error))
                        ;; A single ordinary tagged field needs no boxing
                        ;; and the unary failure exits the frame.
                        (or (eq kind :test)
