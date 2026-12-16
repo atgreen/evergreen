@@ -2621,3 +2621,30 @@ the space for selection and cache updates. A miss pays an extra call.
 Separate seven-pair CPU 5 runs (11M EGCL, 65M SBCL iterations) gave
 23.32, 31.26 and 44.99 ns vs 7.11, 7.58 and 8.22 in SBCL 2.6.10
 (speed 3, safety 1, debug 0) at two, four and sixteen classes.
+
+### Reuse a checked vector read for a later store (eg2-hwoj)
+
+Repeat the eg2-g99v fresh-pair protocol against eb88b8a69 on Linux
+x86-64 with automatic T2. The two-class control uses the same counter
+updates as the wider dispatchers, without their class history search.
+
+| Classes | Iterations | Faster pairs | Before | After | Paired ratio |
+|---|---:|---:|---:|---:|---:|
+| 2 | 11M | 12/12 | 23.22 | 21.27 | 0.9156 [0.9147, 0.9215] |
+| 4 | 7.8M | 12/12 | 31.33 | 30.10 | 0.957 [0.955, 0.962] |
+| 16 | 5.72M | 17/24 | 44.70 | 44.21 | 0.991 [0.982, 0.999] |
+
+For (incf (svref profile 7)), the read proves that profile is a
+simple vector with at least eight slots. T2 can now use a fixed
+displacement for the write. Where three private copies die at the
+store, the original locations supply its operands. The SATB log
+still sees the old word and the card barrier sees the new value.
+
+In the installed code BENCH-ADD shrank from 3511 to 3137 bytes and
+BENCH-DELTA from 3803 to 3426. CPU 5 perf stat (10M trips) measured
+822 to 759, 1056 to 994 and 1272 to 1223 instructions per iteration.
+The sixteen-class timing change is small relative to placement noise.
+
+Separate seven-pair CPU 5 runs (11M EGCL, 65M SBCL iterations) gave
+21.24, 29.99 and 44.42 ns vs 8.57, 7.59 and 8.24 in SBCL 2.6.10
+(speed 3, safety 1, debug 0) at two, four and sixteen classes.

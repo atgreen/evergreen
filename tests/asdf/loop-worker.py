@@ -386,6 +386,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     # Index 2 proves 0, but neither 3 nor a dynamic index.
     assert sum("cmpl" in op and "$0x3,-0x7(%rax)" in op for op in ops) == 1
     assert sum(op.startswith("cmp ") and "0x1(%rax),%r11" in op for op in ops) == 3
+    [update] = installed(dump, "COMMON-LISP-USER::READ-UPDATE")
+    ops = [op for _, op in decode(update, work)]
+    # One guard covers the read, replacement and reread. Both GC barriers
+    # address the same physical slot as the final store.
+    assert sum("0x1(%rax),%r11" in op and op.startswith("cmp ") for op in ops) == 1
+    for pattern in (r"mov +0x11\(%rax\),%rcx", r"lea +0x11\(%rax\),%rcx",
+                    r"mov +%rdx,0x11\(%rax\)"):
+        assert any(re.fullmatch(pattern, op) for op in ops), pattern
     [edges] = installed(dump, "COMMON-LISP-USER::READ-EDGES")
     # The first read checks slot 15. Both dominated reads use a direct
     # load, one on each side of the signed disp8 boundary.
@@ -527,9 +535,14 @@ def check_repeated_reads(call):
     call("(defun read-edges (v) (values (svref v 15) (svref v 14) (svref v 15)))")
     call("(defun read-update (v x) (let ((old (svref v 1))) "
          "(setf (svref v 1) x) (values old (svref v 1))))")
+    call("(defun bump-slot (v) (incf (svref v 0)))")
+    call("(defun write-choice (v w x) (let ((old (svref v 1))) "
+         "(values old (setf (svref w 1) x) x)))")
     call("(defun read-new (v b) (let ((a (svref v 2))) (setq v b) (values a (svref v 1))))")
     for name, args in (("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
                        ("read-join", "#(2 4 6 8) t"), ("read-update", "(vector 1 2) i"),
+                       ("bump-slot", "(vector i)"),
+                       ("write-choice", "#(1 2) (vector 3 4) i"),
                        ("read-edges", "#(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)"),
                        ("read-new", "#(2 4 6 8) #(0 1)")):
         deadline = time.monotonic() + 30
@@ -542,7 +555,14 @@ def check_repeated_reads(call):
     assert call("(multiple-value-list (read-join #(2 4) nil))") == "(0 4)"
     assert call("(multiple-value-list (read-update (vector 1 2) (list 9)))") == "(2 (9))"
     assert call("(multiple-value-list (read-edges #(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)))") == "(15 14 15)"
-    for form, datum in (("(read-again :bad 0)", ":BAD"), ("(read-again #(1 2) 0)", "2"),
+    # A promoted counter can overflow. The arithmetic helper returns a
+    # heap object which must be stored and returned exactly once.
+    limit = 1 << 62
+    assert call(f"(let ((v (vector {limit - 1}))) "
+                "(list (bump-slot v) (svref v 0)))") == f"({limit} {limit})"
+    assert call("(multiple-value-list (write-choice #(1 2) (vector 3 4) 9))") == "(2 9 9)"
+    for form, datum in (("(write-choice #(1 2) #() 9)", "1"),
+                        ("(read-again :bad 0)", ":BAD"), ("(read-again #(1 2) 0)", "2"),
                         ("(read-again #(1 2 3) 0)", "3"), ("(read-again #(1 2 3 4) -1)", "-1"),
                         ("(read-again #(1 2 3 4) :bad)", ":BAD"), ("(read-choice #() nil)", "1"),
                         ("(read-join :wrong nil)", ":WRONG"), ("(read-join #(1) nil)", "1"),
