@@ -528,6 +528,12 @@
   ;; defaults before it must not call, poll or touch another packet.
   ;; In particular &KEY and optimized destructuring use different drains.
   (let ((tail operations) init head)
+    ;; A lifted closure only unpacks its private capture list here.
+    (when (eq (second (car tail)) :environment)
+      (let ((env (third (pop tail))))
+        (loop while (and (member (second (car tail)) '(:car :cdr))
+                         (eql (fourth (car tail)) env))
+              do (pop tail))))
     (loop while (member (second (car tail)) '(:constant :copy :label :nil :symbol :exit-ge :jump))
           do (setf init head head (pop tail)))
     (when (and (eq (second init) :nil) (eq (second head) :label)

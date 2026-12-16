@@ -2896,3 +2896,29 @@ context and count, indirect calls and a final jump to TAIL-CALL-CALL.
 After 100,000 warm-up calls, TIME reported zero bytes consed across
 50M calls of the closure, including the driver. This excludes creation
 of the closure. The earlier SBCL timing remains the comparison control.
+
+### Keeping the first rest argument in a positional slot (eg2-azuv)
+
+Same width-3 protocol and CPU as above, comparing d9b4c7c48 and a
+build that keeps one argument in a GC-tracked home when all uses of
+the rest list are private copies for APPLY. The benchmark driver
+reached T2. The anonymous closure's tier was not measured separately.
+
+| Designator | Before ns | After ns | Paired after/before, median [95% bootstrap CI] | Faster pairs |
+|---|---:|---:|---:|---:|
+| Function objects | 31.98 | 19.52 | 0.610 [0.598, 0.619] | 7/7 |
+| User symbols | 185.06 | 153.41 | 0.829 [0.781, 0.858] | 7/7 |
+| Built-in symbols | 140.77 | 127.11 | 0.909 [0.810, 0.959] | 6/7 |
+
+The function-object case still takes about 3.1 times the earlier
+optimized SBCL control. Separate 40M object runs on CPU 5 with
+EGCL_GC_TRACE and perf sampling over the timed interval recorded
+152 pauses before and zero after. A pause count cannot establish
+bytes allocated. The new profile has 576 of 1417 samples in packet
+prepare, capture, reserve_packet and restore. Neither save_rest nor
+pop_value appeared in the samples.
+
+This covers required parameters followed by &rest with room for
+one more register argument. Zero and multiple arguments still use
+ordinary APPLY dispatch. Larger tails are materialized. Observed,
+reassigned or captured rest lists keep their original representation.

@@ -132,6 +132,20 @@ with tempfile.TemporaryDirectory() as directory:
     assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))
 """) == ["(0 0 10)"]
 
+    # Preserve the private positional slot in both a lifted closure and
+    # a rest entry at the boundary between register and stack arguments.
+    (work / "forward.lisp").write_text("""
+(defun make-relay (fn) (lambda (&rest xs) (apply fn xs)))
+(defun relay-sixth (fn a b c d &rest xs) (list a b c d (apply fn xs)))
+""")
+    run('(compile-file "forward.lisp")')
+    assert run("""(load "forward.fasl")
+(funcall (make-relay #'list) nil)
+(relay-sixth #'list 1 2 3 4)
+(relay-sixth #'list 1 2 3 4 5)
+(relay-sixth #'list 1 2 3 4 5 6 7)
+""") == ["T", "(NIL)", "(1 2 3 4 NIL)", "(1 2 3 4 (5))", "(1 2 3 4 (5 6 7))"]
+
     # The FASL resolver must see the loading session's current helpers.
     (work / "designator.lisp").write_text("(defun resolve-late (fn arg) (funcall fn arg))")
     run('(compile-file "designator.lisp")')
