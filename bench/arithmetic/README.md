@@ -2579,3 +2579,20 @@ Process variation persists. In separate CPU 5 comparisons with
 --pairs 7 --iterations 11000000 --sbcl-iterations 65000000, medians
 for two, four and sixteen classes were 23.10, 33.49 and 63.74 vs
 7.11, 7.58 and 8.24 in SBCL 2.6.10 (speed 3, safety 1, debug 0).
+
+### Direct constant vector loads beyond slot 14 (eg2-y04r)
+
+For a previously checked simple vector, T2 can encode slot 15 as
+[base + 129] with a signed 32-bit displacement. It still uses the
+short form for slot 14 and keeps indexed addressing if the displacement
+would overflow. The first read still guards layout and length.
+
+Against #1212 on Linux x86-64, objdump of %LOOKUP-CLASS-ENTRY showed
+887 to 815 bytes and 256 to 232 instructions across the entire body.
+A CPU 5 perf stat sample at 16 classes fell from 1312 to 1294 retired
+instructions per trip. Repeating the eg2-g99v protocol gave inconclusive
+timing at both widths. Four classes (12 pairs) went from 33.57 to
+33.71 ns, ratio 1.005 [0.999, 1.014]. Sixteen (24 pairs) went from
+47.23 to 46.38 ns, ratio 0.979 [0.927, 1.128]. Separate CPU 5
+comparisons with optimized SBCL gave 33.79 vs 8.77 ns at four and
+46.48 vs 8.23 ns at sixteen.

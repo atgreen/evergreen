@@ -512,6 +512,9 @@
            (not (gethash (instruction-id literal) (move-schedule-after schedule)))
            (not (gethash (instruction-id inst) (move-schedule-before schedule)))))))
 
+(defun x64-vector-displacement (index)
+  (+ (- 16 egcl.abi::+heap-tag+) (* 8 index)))
+
 (defun x64-repeated-vector-reads (machine schedule)
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
@@ -532,9 +535,8 @@
                   (unless proofs (setf proofs (make-hash-table)))
                   (setf (gethash (instruction-id (machine-op-source op)) proofs)
                         (cond ((not (and index (<= 0 index high))) :layout)
-                              ((> index 14) :bounds)
+                              ((not (typep (x64-vector-displacement index) '(signed-byte 32))) :bounds)
                               (t
-                               ;; The tagged data displacement fits a signed byte.
                                (when (private-index-literal-p prior op schedule)
                                  (setf (gethash (instruction-id (machine-op-source prior)) proofs) :omit))
                                index))))
@@ -556,11 +558,12 @@
                (branch (cc target)
                  (emit #x0f cc) (egcl.abi::reference c 0 target))
                (load-field (base displacement)
-                 (assert (typep displacement '(signed-byte 8)))
-                 (emit (+ #x48 (if (> r 7) 4 0) (if (> base 7) 1 0))
-                       #x8b (+ #x40 (* 8 (mod r 8)) (mod base 8)))
-                 (when (= (mod base 8) 4) (emit #x24))
-                 (emit (ldb (byte 8 0) displacement)))
+                 (let ((short (typep displacement '(signed-byte 8))))
+                   (assert (typep displacement '(signed-byte 32)))
+                   (emit (+ #x48 (if (> r 7) 4 0) (if (> base 7) 1 0))
+                         #x8b (+ (if short #x40 #x80) (* 8 (mod r 8)) (mod base 8)))
+                   (when (= (mod base 8) 4) (emit #x24))
+                   (egcl.abi::little c displacement (if short 1 4))))
                (compare-nil (reg)
                  (emit (if (> reg 7) #x4d #x49) #x3b (+ #x47 (* 8 (mod reg 8)))
                        egcl.abi::+exec-nil+)))
@@ -595,7 +598,7 @@
            (when (integerp vector-proof)
              (let ((base (or (x64-assigned-register src) 0)))
                (input base src)
-               (load-field base (+ (- 16 egcl.abi::+heap-tag+) (* 8 vector-proof)))
+               (load-field base (x64-vector-displacement vector-proof))
                (return-from encode-x64-leaf (finish r))))
            ;; Failure paths take RAX and R11. Once both checks succeed,
            ;; load directly into the assigned destination, even on a tie.
