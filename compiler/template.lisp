@@ -1803,7 +1803,7 @@
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
-                        (forward-joins (not (or shuffle selected))) wide-named-loads)
+                        (forward-joins (not (or shuffle selected))) wide-named-loads reader-guard)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -2336,10 +2336,12 @@
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
-               (unless borrow-aggregate
-                 (emit #xb9)
-                 (little c (length inputs) 4))
-               (let ((cleanup (and (> (length inputs) 6) frame)))
+               (let ((cleanup (and (> (length inputs) 6) frame))
+                     (hit (and reader-guard (eq op :call) (= 1 (length inputs))
+                               (funcall reader-guard c id slot))))
+                 (unless borrow-aggregate
+                   (emit #xb9)
+                   (little c (length inputs) 4))
                  (cond (borrow-aggregate
                         (assert (eq op :forward-call))
                         (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
@@ -2354,7 +2356,8 @@
                         ;; without moving the CALL or its return map at link time.
                         (when (and wide-named-loads (not *profile-t1*))
                           (emit #x0f #x1f #x00))
-                        (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)))))
+                        (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id))))
+                 (when hit (mark-label c hit)))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  ((:save-call :save-invoke)

@@ -82,3 +82,25 @@ taking percentiles of the medians. The miss result is inconclusive.
 In a [separate comparison](hash-adaptive-sbcl.csv) SBCL 2.6.10-1.fc44
 took 5.70 ms for hits and 6.28 ms for misses against 36.43 and 38.01 ms
 for EGCL. These results cover dense fixnums on Linux x86-64 only.
+
+## Inlining linked structure readers (eg2-hv72)
+
+Use the same commands as above with 11 EGCL pairs and three SBCL
+pairs. Both EGCL builds included the same loop-worker fixtures. The
+baseline compiler is b9c880a95. The test checks the caller and probe
+tiers before timing. It includes all samples, including a slow first
+run after the change.
+
+| Request | Before (ms) | After (ms) | Median paired ratio | 95% bootstrap interval |
+| --- | ---: | ---: | ---: | ---: |
+| Hits | 36.22 | 33.38 | 0.931 | 0.920–0.953 |
+| Misses | 38.12 | 35.05 | 0.924 | 0.907–0.941 |
+
+The [EGCL pairs](hash-readers.csv) measure the same 1,048,576 lookups
+per batch. In a [separate comparison](hash-readers-sbcl.csv) optimized
+SBCL 2.6.10-1.fc44 took 5.74 and 6.22 ms versus EGCL at 33.75 and
+35.89 ms. The [generated reader guard](../../docs/tiering.md#guarded-structure-reads-in-linked-x86-64-t2-eg2-hv72)
+still uses the call site's normal register assignment and argument
+moves. A small four-pair Babel check gave mixed results, with paired
+median ratios of 0.962 cold and 1.036 cached. Both builds passed the
+UTF-8 and unchanged-cache checks.
