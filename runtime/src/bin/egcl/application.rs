@@ -510,6 +510,7 @@ pub(super) struct ResidentTiering {
     compiler: usize,
     adaptive: Option<Policy>,
     entries: Option<entry_cost::Entries>,
+    internal: entry_cost::Internal,
     background: Option<Background>,
     attempted: std::collections::BTreeSet<u32>,
     helper_input: Option<usize>,
@@ -548,6 +549,7 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let mut owner = ResidentTiering {
         compiler: 0,
         entries: None,
+        internal: Default::default(),
         adaptive: Some(Policy::new(std::time::Instant::now())),
         background: Some(Background {
             wake: Some(wake),
@@ -573,7 +575,11 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     };
     let name = "EGCL-HASH::%EQL";
     assert!(owner.prepare_session());
-    assert!(owner.check(request, name).is_none());
+    assert!(
+        owner
+            .check_sized_entry(request, name, 32768, 4096)
+            .is_none()
+    );
     assert!(start.try_recv().is_ok());
     assert!(!owner.prepare_session());
     assert!(matches!(
@@ -585,7 +591,17 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
     restored.store(true, Ordering::Release);
-    assert!(owner.check(request, name).is_none());
+    // The next caller frees the slot, but the larger job observed
+    // during restore wins. Only its own checkpoint may take the reply.
+    let tiny = LiveRequest {
+        definition: 43,
+        ..request
+    };
+    assert!(
+        owner
+            .check_sized_entry(tiny, "EGCL-HASH::%TINY", 65536, 128)
+            .is_none()
+    );
     assert!(matches!(requests.try_recv(), Ok(Request::Linked(40, 1, _))));
     let (replies, receiver) = std::sync::mpsc::channel();
     owner.background.as_mut().unwrap().results = receiver;
@@ -607,13 +623,16 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
 
     // Returning to the first function can claim its result even while
     // the worker is compiling an unrelated loop.
-    assert_eq!(owner.check(request, name), Some(vec![40]));
+    assert_eq!(
+        owner.check_sized_entry(request, name, 49152, 4096),
+        Some(vec![40])
+    );
     replies.send(Ok(vec![41])).unwrap();
     let later = LiveRequest {
         definition: 42,
         ..request
     };
-    assert!(owner.check(later, name).is_none());
+    assert!(owner.check_sized_entry(later, name, 65536, 2048).is_none());
     assert!(matches!(requests.try_recv(), Ok(Request::Linked(42, 1, _))));
     let rebound = LiveRequest {
         epoch: next.epoch + 1,
@@ -647,11 +666,11 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
         ..request
     };
     restored.store(false, Ordering::Release);
-    assert_eq!(owner.check_entry(a, "P::A", 32768), None);
-    assert_eq!(owner.check_entry(b, "P::B", 32768), None);
+    assert_eq!(owner.check_sized_entry(a, "P::A", 32768, 512), None);
+    assert_eq!(owner.check_sized_entry(b, "P::B", 32768, 512), None);
     assert!(requests.try_recv().is_err());
     restored.store(true, Ordering::Release);
-    assert_eq!(owner.check_entry(c, "P::C", 32768), None);
+    assert_eq!(owner.check_sized_entry(c, "P::C", 32768, 512), None);
     assert!(matches!(requests.try_recv(), Ok(Request::Linked(51, 1, _))));
     replies.send(Ok(vec![51])).unwrap();
     let osr = LiveRequest {
@@ -661,8 +680,11 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     assert_eq!(owner.check(osr, loop_name), None);
     assert!(matches!(requests.try_recv(), Ok(Request::Osr(r)) if r == osr));
     let changed = LiveRequest { epoch: 2, ..b };
-    assert_eq!(owner.check_entry(changed, "P::B", 49152), None);
-    assert_eq!(owner.check_entry(b, "P::B", 49152), Some(vec![51]));
+    assert_eq!(owner.check_sized_entry(changed, "P::B", 49152, 512), None);
+    assert_eq!(
+        owner.check_sized_entry(b, "P::B", 49152, 512),
+        Some(vec![51])
+    );
 }
 
 fn helper_attempt(w: &Window, definition: u32) -> (u32, Origin) {
@@ -675,7 +697,13 @@ fn helper_attempt(w: &Window, definition: u32) -> (u32, Origin) {
 }
 
 impl ResidentTiering {
-    fn checkpoint(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
+    fn checkpoint(
+        &mut self,
+        request: LiveRequest,
+        name: &str,
+        heat: u32,
+        bytes: usize,
+    ) -> Option<Vec<u8>> {
         let bg = self.background.as_mut()?;
         // Startup lookups can outlive the first input's entire heat
         // window. Keep the single queue slot free for a boundary job
@@ -700,6 +728,9 @@ impl ResidentTiering {
                 && bg.live != Some(request)
             {
                 entries.observe(request, name, heat, Instant::now());
+            }
+            if self.entries.is_none() && name.starts_with("EGCL-") && bg.live != Some(request) {
+                self.internal.observe(request, heat, bytes, Instant::now());
             }
             if !bg.restored.load(Ordering::Acquire) {
                 return None;
@@ -732,6 +763,7 @@ impl ResidentTiering {
                 Instant::now(),
                 Duration::from_micros(bg.service.load(Ordering::Relaxed)),
             )?,
+            (None, None) if name.starts_with("EGCL-") => self.internal.choose(Instant::now())?,
             _ => request,
         };
         let job = if request.operation.is_some() {
@@ -747,11 +779,17 @@ impl ResidentTiering {
 
 impl LiveWorker for ResidentTiering {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
-        self.checkpoint(request, name, 0)
+        self.checkpoint(request, name, 0, 0)
     }
 
-    fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
-        self.checkpoint(request, name, heat)
+    fn check_sized_entry(
+        &mut self,
+        request: LiveRequest,
+        name: &str,
+        heat: u32,
+        bytes: usize,
+    ) -> Option<Vec<u8>> {
+        self.checkpoint(request, name, heat, bytes)
     }
 
     fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64) {
@@ -811,6 +849,7 @@ impl ResidentTiering {
         }
         Ok(Self {
             compiler: compiler_slot(names)?,
+            internal: Default::default(),
             entries: if adaptive && let Some(path) = std::env::var_os("EGCL_ENTRY_PROFILE") {
                 let text =
                     fs::read_to_string(path).map_err(|e| format!("EGCL_ENTRY_PROFILE: {e}"))?;
@@ -827,6 +866,7 @@ impl ResidentTiering {
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        self.internal.clear();
         if let Some(entries) = &mut self.entries {
             entries.clear();
         }

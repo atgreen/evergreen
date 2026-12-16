@@ -19,6 +19,15 @@ pub trait LiveWorker {
     fn check_entry(&mut self, request: LiveRequest, name: &str, _heat: u32) -> Option<Vec<u8>> {
         self.check(request, name)
     }
+    fn check_sized_entry(
+        &mut self,
+        request: LiveRequest,
+        name: &str,
+        heat: u32,
+        _bytes: usize,
+    ) -> Option<Vec<u8>> {
+        self.check_entry(request, name, heat)
+    }
     fn admitted(&mut self, request: LiveRequest, name: &str);
     fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64);
 }
@@ -242,7 +251,9 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize
     // SAFETY: the pinned T1 counter was matched above. The owner is
     // stopped in its own checkpoint and no reference escapes.
     let heat = unsafe { (*body.counter?.as_ptr()).heat };
-    let bytes = live.worker.check_entry(request, name, heat)?;
+    let bytes = live
+        .worker
+        .check_sized_entry(request, name, heat, body.len)?;
     let entry = base + live.start;
     let result = crate::object::verify(&bytes).and_then(|obj| {
         let m = &obj.metadata;
