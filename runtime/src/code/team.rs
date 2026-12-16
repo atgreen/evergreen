@@ -1205,6 +1205,7 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     let local = unsafe { (*exec).local_objects.cast::<LocalObjects>() };
     if !local.is_null() {
         if matches!(layout, crate::abi::DOUBLE_LAYOUT | crate::abi::CALLABLE_LAYOUT) {
+            unsafe { refill_if_low(exec, &mut *local) };
             return unsafe { super::instance(exec, layout, args, len) };
         }
         // Ordinary instances bump this thread's buffer, as HotSpot's TLABs do.
@@ -1223,6 +1224,16 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
         local.learn(objects, layout);
     }
     value
+}
+
+/// Paths that allocate without the heap lock box privately once the
+/// buffer is dry. Refill it first, briefly under the lock, when it is low.
+unsafe fn refill_if_low(exec: *mut Execution, local: &mut LocalObjects) {
+    if local.needs_refill() {
+        let team = unsafe { &*(*exec).team.cast::<Team>() };
+        let _heap = team.lock_heap();
+        unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects }.refill(local);
+    }
 }
 
 /// Simple vectors and strings bump this thread's buffer without the heap
@@ -1255,8 +1266,9 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
         && (double(l) || double(r))
         && float_or_fixnum(l)
         && float_or_fixnum(r)
-        && !unsafe { (*exec).local_objects }.is_null()
+        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
     {
+        unsafe { refill_if_low(exec, local) };
         return unsafe { super::arithmetic(exec, l, r, operation) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
