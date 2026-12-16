@@ -4,6 +4,12 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+(dolist (case '((7 #x44 #x8d #x5f #xff) (12 #x45 #x8d #x5c #x24 #xff)))
+  (let ((c (egcl.abi::make-body-code)))
+    (x64-test-list c (first case))
+    (assert (equalp (subseq (egcl.abi::body-code-bytes c) 0 (egcl.abi::pc c))
+                    (concatenate 'vector (rest case) '(#x41 #xf6 #xc3 #x0f))))))
+
 ;; Compact copies reach RBP-128 inclusive. Wider offsets and poll
 ;; moves still go through the full-width load/store callbacks.
 (flet ((encode (dst src limit)
@@ -283,17 +289,29 @@
         (setf (machine-op-in-bounds op) t)
         (allocation-must-fail machine (machine-function-assignment machine))))))
 
+(flet ((last-check (ops)
+         (let* ((machine (build-assigned-machine (test-core 2 6 ops) 929 1 :target :x64))
+                (proofs (x64-access-proofs machine (schedule-assignment machine))))
+           (and proofs (gethash 4 proofs)))))
+  (assert (eq :list (last-check '((1 :car 2 0) (2 :copy 3 0) (3 :label next)
+                                  (4 :cdr 4 3) (5 :return 2 4)))))
+  (assert (eq :list (last-check '((1 :require-cons 0) (4 :car 4 0) (5 :return 4)))))
+  (assert (eq :list (last-check '((1 :cdr 2 0) (4 :require-cons 0) (5 :return 2)))))
+  (assert (not (last-check '((1 :car 2 0) (2 :copy 0 1) (4 :cdr 4 0) (5 :return 2 4)))))
+  (assert (not (last-check '((1 :branch-nil 1 join) (2 :car 2 0) (3 :label join)
+                             (4 :cdr 4 0) (5 :return 4))))))
+
 (dolist (index '(14 15 268435454 268435455))
   ;; A dominated index can be in bounds yet too large for signed disp32.
   (let* ((ops `((1 :constant 1 ,index) (2 :svref 2 0 1)
                 (3 :constant 3 ,index) (4 :svref 4 0 3) (5 :return 2 4)))
          (machine (build-assigned-machine (test-core 1 5 ops) 928 1 :target :x64))
-         (proofs (x64-vector-access-proofs machine (schedule-assignment machine))))
+         (proofs (x64-access-proofs machine (schedule-assignment machine))))
     (assert (eql (gethash 4 proofs) (if (< index 268435455) index :bounds)))))
 
 (flet ((store-proof (ops)
          (let* ((machine (build-assigned-machine (test-core 2 7 ops) 928 1 :target :x64))
-                (proofs (x64-vector-access-proofs machine (schedule-assignment machine))))
+                (proofs (x64-access-proofs machine (schedule-assignment machine))))
            (and proofs (gethash 6 proofs)))))
   ;; A dominating read covers lower slots of the same SSA vector only.
   (dolist (case '((0 0 t) (0 2 t) (0 3 nil) (0 -1 nil) (1 1 nil)))
@@ -314,7 +332,7 @@
                 (3 :copy 4 1) (4 :copy 5 0) (5 :copy 6 2)
                 (6 :svstore 7 5 6 4) (7 :return 7 ,(if live 4 3))))
          (machine (build-assigned-machine (test-core 2 8 ops) 928 1 :target :x64))
-         (proofs (x64-vector-access-proofs machine (schedule-assignment machine))))
+         (proofs (x64-access-proofs machine (schedule-assignment machine))))
     (assert (= 1 (first (gethash 6 proofs))))
     (dolist (id '(3 4 5))
       (assert (eq (gethash id proofs) (unless live :omit))))))

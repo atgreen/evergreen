@@ -441,6 +441,13 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert branches and site - branches[-1][0] < 64, (tier, offset)
             destination = branches[-1][1]
             assert (destination > site if jump == "jbe" else site - 7 <= destination <= site), (tier, offset)
+    # A copied list retains its tag across field loads. A replacement
+    # value and a join whose first access can be skipped need fresh tests.
+    for suffix, count in (("PAIR", 1), ("REPLACED", 2), ("JOIN", 2)):
+        [body] = installed(dump, "COMMON-LISP-USER::LIST-" + suffix)
+        rows = decode(body, work)
+        assert sum(op.startswith("test ") and op.endswith("$0xf,%r11b")
+                   for _, op in rows) == count, (suffix, rows)
     [reads] = installed(dump, "COMMON-LISP-USER::READ-AGAIN")
     ops = [op for _, op in decode(reads, work)]
     # Index 2 proves 0, but neither 3 nor a dynamic index.
@@ -694,6 +701,10 @@ def check_designators(call):
 
 
 def check_repeated_reads(call):
+    call("(defun list-pair (x) (let ((y x)) (values (car x) (cdr y))))")
+    call("(defun list-replaced (x y) (let ((a (car x))) (setq x y) (values a (cdr x))))")
+    call("(defun list-join (x flag) (values (if flag (car x) 0) (cdr x)))")
+    call("(defun list-update (x v) (let ((a (car x))) (rplaca x v) (values a (car x))))")
     call("(defun read-again (v i) (values (svref v 2) (svref v 0) (svref v 3) (svref v i)))")
     call("(defun read-choice (v flag) (if flag (svref v 3) (svref v 1)))")
     call("(defun read-join (v flag) (values (if flag (svref v 3) 0) (svref v 1)))")
@@ -704,7 +715,9 @@ def check_repeated_reads(call):
     call("(defun write-choice (v w x) (let ((old (svref v 1))) "
          "(values old (setf (svref w 1) x) x)))")
     call("(defun read-new (v b) (let ((a (svref v 2))) (setq v b) (values a (svref v 1))))")
-    for name, args in (("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
+    for name, args in (("list-pair", "'(1 . 2)"), ("list-replaced", "'(1) '(2 . 3)"),
+                       ("list-join", "'(1 . 2) t"), ("list-update", "(cons 3 4) i"),
+                       ("read-again", "#(2 4 6 8) 1"), ("read-choice", "#(2 4 6 8) t"),
                        ("read-join", "#(2 4 6 8) t"), ("read-update", "(vector 1 2) i"),
                        ("bump-slot", "(vector i)"),
                        ("write-choice", "#(1 2) (vector 3 4) i"),
@@ -715,6 +728,11 @@ def check_repeated_reads(call):
             assert time.monotonic() < deadline, name
             assert call(f"(dotimes (i 5000) ({name} {args}))") == "NIL"
             time.sleep(.01)
+    assert call("(multiple-value-list (list-pair nil))") == "(NIL NIL)"
+    assert call("(multiple-value-list (list-pair '(1 . 2)))") == "(1 2)"
+    assert call("(multiple-value-list (list-update (cons 1 2) 9))") == "(1 9)"
+    for form in ("(list-pair :bad)", "(list-replaced '(1) :bad)", "(list-join :bad nil)"):
+        assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == ":BAD", form
     assert call("(multiple-value-list (read-again #(2 4 6 8) 1))") == "(6 2 8 4)"
     assert call("(read-choice #(2 4) nil)") == "4"
     assert call("(multiple-value-list (read-join #(2 4) nil))") == "(0 4)"

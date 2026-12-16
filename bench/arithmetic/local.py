@@ -180,6 +180,7 @@ def main():
                       help="switch a promoted fixnum reduction to mixed operands")
     parser.add_argument("--fallback-baseline", action="store_true",
                         help="expect the old EGCL baseline to stay in T1 after the switch")
+    mode.add_argument("--sum-list", action="store_true", help="sum a list with CAR and CDR")
     mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
     mode.add_argument("--generic-length", choices=("vector", "list"), help="DOTIMES over an undeclared sequence")
     mode.add_argument("--sum-index", action="store_true", help="sum DOTIMES indices")
@@ -195,7 +196,23 @@ def main():
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.sum_vector or args.mixed_vector:
+    if args.sum_list:
+        if args.typed:
+            parser.error("list reductions measure undeclared operands")
+        names, expected = ["walk-list"], sum(range(-40, 60))
+        sources = [
+            """(defun walk-list (xs)
+                 (let ((total 0))
+                   (tagbody next
+                     (unless xs (return-from walk-list total))
+                     (incf total (car xs))
+                     (setq xs (cdr xs))
+                     (go next))))""",
+            """(defun many-walk-list (n)
+                 (let ((xs (loop for i from -40 below 60 collect i)) (sum 0))
+                   (dotimes (i n sum) (incf sum (walk-list xs)))))""",
+        ]
+    elif args.sum_vector or args.mixed_vector:
         if args.typed:
             parser.error("vector reductions measure undeclared operands")
         names, expected = ["walk-array"], sum(range(-40, 60))

@@ -3271,3 +3271,61 @@ and 0.9999 [0.9992, 1.3755] at +16. An earlier five-pair run was
 1.0029 [1.0020, 1.7305]. Treat the loop as inconclusive. With SBCL
 as BASE the three-pair ratio was 0.1490 [0.1489, 0.1494] on this
 undeclared arithmetic loop. That advantage predates the encoding change.
+
+### Repeated list reads on Linux x86-64 (eg2-mhin, eg2-28xh)
+
+Against 92e1f76d5, compile the same profile images and use the placement
+control described above. The driver builds a list of integers from −40
+through 59 once per sample. Each walk adds the CAR and follows the CDR
+of every node. The input and accumulator have no type declarations.
+Check the sum and the tier of both the driver and the walker before
+and after each timed call.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py "$BASE" "$NEW" --sum-list --cpu --iterations 4000000 --pairs 7
+taskset -c 4 python3 bench/arithmetic/local.py sbcl "$NEW" --sum-list --cpu --iterations 4000000 --pairs 7
+taskset -c 8 python3 bench/arithmetic/local.py "$BASE" "$NEW" --sum-list --cpu --iterations 2000000 --pairs 3 --t1
+```
+
+Jitdump and objdump show the loop body in automatically promoted
+WALK-LIST. The original code tested RDI twice with MOV, AND, CMP and
+JNE. The second test disappears because the normal path to CDR has
+already passed CAR's check on the same SSA value. The first uses LEA
+and TEST, preserving RDI for the error handler.
+
+```asm
+lea    -0x1(%rdi),%r11d
+test   $0xf,%r11b
+jne    type_error
+mov    -0x1(%rdi),%rbx
+# checked fixnum addition with a generic fallback
+mov    0x7(%rdi),%rdi
+```
+
+The walker shrinks from 591 to 571 bytes. T1 stays at 720. SBCL 2.6.10
+with speed 3, safety 1 and debug 0 reports 70 bytes, including one
+LEA/TEST and a call to GENERIC-+. That size excludes the shared callee.
+
+Median process CPU ns per 100-element walk and bootstrap intervals for
+the median of paired time ratios follow. Offsets are within the page.
+
+| CPU | Comparison | Base | New | New/base and 95% interval |
+|---|---|---:|---:|---|
+| 4 | T2 at 0 | 93.68 | 93.25 | 0.9968 [0.9937, 0.9983] |
+| 4 | T2 at 16 | 94.00 | 93.71 | 0.9967 [0.9957, 0.9990] |
+| 4 | SBCL vs new T2 | 93.95 | 93.15 | 0.9915 [0.9799, 0.9960] |
+| 8 | SBCL vs new T2 | 162.64 | 109.43 | 0.6913 [0.6074, 0.6922] |
+| 8 | T1 control | 181.62 | 176.85 | 0.9626 [0.9490, 0.9737] |
+
+CPU 8 was particularly noisy. Even the unchanged T1 path moved by
+several percent. Treat the CPU 4 timings as near parity. The clearest
+effect is fewer instructions in the installed loop.
+
+Alexandria f283e25 CONJOIN/LOCAL-0 loses three checks (10 to 7) and
+shrinks from 6,514 to 6,442 bytes. Reuse alone slowed eight-symbol
+calls in six of six trials. With the shorter remaining guards,
+`designators.py` on CPU 4 with widths 3 and 8, 5M iterations and
+three pairs per offset gave eight-symbol paired ratios 0.987–1.004
+and eight-object ratios 0.985–1.010. Three built-in symbols at +16
+went from 15.40 to 15.93 ns, paired ratios 0.954–1.058. There is no
+clear overall throughput change in this workload.
