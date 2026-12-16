@@ -203,6 +203,33 @@ impl Window {
         }
     }
 
+    // Only primary binding cells live at stable addresses for the entire
+    // image. A pinned symbol can also have a later arena binding. Validate
+    // the address against the primary window before using it in code.
+    fn primary_import(&self, pools: usize, index: u32) -> Option<usize> {
+        let heap = &self.conses;
+        let import = heap.element(heap.element(pools, 0)?, index as usize)?;
+        if import & TAG_MASK as usize == CALLABLE_TAG as usize {
+            return None;
+        }
+        let symbol = heap.element(import, 0)?;
+        let writer = heap.element(import, 1)? != heap.nil();
+        let i = control::pinned_index(&self.symbols, symbol)?;
+        let address = if writer {
+            *self.writers.get(i)?
+        } else {
+            self.symbols.get(i)?.linkage.load(Ordering::Acquire)
+        };
+        let delta = address.checked_sub(self.base.as_ptr().addr())?;
+        if !delta.is_multiple_of(size_of::<AtomicUsize>()) {
+            return None;
+        }
+        let cell = self
+            .slot(u32::try_from(delta / size_of::<AtomicUsize>()).ok()?)
+            .ok()?;
+        (cell.load(Ordering::Acquire) != 0).then_some(address)
+    }
+
     /// # Safety
     /// As for helper_input. The candidate must come from the trusted
     /// compiler for this ticket. Re-read the binding after the worker
@@ -211,9 +238,39 @@ impl Window {
         &mut self,
         input: usize,
         ticket: Compilation,
-        obj: Verified<'_>,
+        mut obj: Verified<'_>,
     ) -> Result<(), LoadError> {
         let pools = unsafe { self.helper_input(input, &ticket, false) }?;
+        // Patch only verified, padded x64 calls on the owner. The worker
+        // never sees addresses. MOV RAX,moffs64 reads the current binding,
+        // including replacements and the unbound-function trampoline.
+        let mut linked = None;
+        if obj.target == Target::LinuxX64 {
+            obj.patches.retain(|&(pos, ref dest)| {
+                let p = pos as usize;
+                if let Destination::Slot(index) = dest
+                    && p >= 11
+                    && obj.text[p - 11] == 0xb9
+                    && obj.text[..p].ends_with(&[0x0f, 0x1f, 0x00, 0x48, 0x8b, 0x05])
+                    && obj.text[p + 4..].starts_with(&[
+                        0xff,
+                        0x50,
+                        (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                    ])
+                    && let Some(cell) = self.primary_import(pools, *index)
+                {
+                    let text = linked.get_or_insert_with(|| obj.text.to_vec());
+                    text[p - 6..p - 4].copy_from_slice(&[0x48, 0xa1]);
+                    text[p - 4..p + 4].copy_from_slice(&cell.to_le_bytes());
+                    return false;
+                }
+                true
+            });
+        }
+        let obj = Verified {
+            text: linked.as_deref().unwrap_or(obj.text),
+            ..obj
+        };
         let arena = self.helpers.as_mut().ok_or(LoadError::Format)?;
         let owner = &arena.code.bodies[ticket.owner].metadata;
         if obj.metadata.definition != owner.definition
@@ -643,6 +700,33 @@ pub(super) unsafe extern "C" fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn primary_import_separates_reader_writer_and_arena_bindings() {
+        let mut w = Window::with_symbols(2, 2).unwrap();
+        let symbol = w.symbol(0).unwrap();
+        let other = w.symbol(1).unwrap();
+        let nil = w.conses.nil();
+        let heap = &mut w.conses.objects;
+        let read = heap.vector([symbol, nil, nil].into_iter()).unwrap();
+        let write = heap.vector([symbol, 2, nil].into_iter()).unwrap();
+        let dynamic = heap.vector([other, nil, nil].into_iter()).unwrap();
+        let imports = heap.vector([read, write, dynamic].into_iter()).unwrap();
+        let pools = heap.vector([imports].into_iter()).unwrap();
+        w.link_function(0, 0, false).unwrap();
+        w.link_function(0, 1, true).unwrap();
+        assert_eq!(w.primary_import(pools, 0), None);
+        for i in 0..2 {
+            let slot = w.slot(i).unwrap();
+            slot.store(42, Ordering::Release);
+            assert_eq!(w.primary_import(pools, i), Some(slot.as_ptr().addr()));
+        }
+        let arena = AtomicUsize::new(42);
+        w.symbols[1]
+            .linkage
+            .store(arena.as_ptr().addr(), Ordering::Release);
+        assert_eq!(w.primary_import(pools, 2), None);
+    }
 
     fn object(definition: u32, padding: usize) -> Vec<u8> {
         // Fixed arity, empty frame and one before-operation resume.

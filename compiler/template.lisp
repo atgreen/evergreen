@@ -1803,7 +1803,7 @@
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
-                        (forward-joins (not (or shuffle selected))))
+                        (forward-joins (not (or shuffle selected))) wide-named-loads)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -2348,7 +2348,13 @@
                        ((and self-dispatch (eq op :call) (not cleanup)
                              (= arity (length inputs))
                              (funcall self-dispatch c id slot transfer prefix)))
-                       (t (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)))))
+                       (t
+                        ;; A promoted resident caller can be more than 2 GiB
+                        ;; from the primary binding. Reserve a ten-byte load
+                        ;; without moving the CALL or its return map at link time.
+                        (when (and wide-named-loads (not *profile-t1*))
+                          (emit #x0f #x1f #x00))
+                        (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)))))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  ((:save-call :save-invoke)

@@ -74,10 +74,13 @@ def process_clock(pid):
 
 def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False):
     sbcl = binary == "sbcl"
+    image_call = names == ["image-call"]
     work = stack.enter_context(tempfile.TemporaryDirectory())
     args = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
              "--eval", "(declaim (optimize (speed 3) (safety 1) (debug 0)))", "--script", "/dev/stdin"]
             if sbcl else [str(Path(binary).resolve())])
+    if sbcl and image_call:
+        args[-2:-2] = ["--eval", "(require :asdf)"]
     env = dict(os.environ) if sbcl else dict(PATH="/nonexistent", HOME=work)
     if not sbcl and not t1:
         env["EGCL_AUTO_T2"] = "background"
@@ -96,10 +99,12 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
     argument = " #(1 2 4)" if mixed else ""
     required = "1" if t1 else "2"
 
+    callees = ["uiop/launch-program::%signal-to-exit-code"] if image_call else names
+
     def ready():
         return sbcl or all(call(f"(egcl-ext:function-tier '{fn})") ==
                            (required if fn in names else ("1" if t1 else "2"))
-                           for fn in names + ["many-" + name for name in names])
+                           for fn in callees + ["many-" + name for name in names])
 
     clock = process_clock(proc.pid) if cpu else None
 
@@ -181,6 +186,7 @@ def main():
     parser.add_argument("--fallback-baseline", action="store_true",
                         help="expect the old EGCL baseline to stay in T1 after the switch")
     mode.add_argument("--sum-list", action="store_true", help="sum a list with CAR and CDR")
+    mode.add_argument("--image-call", action="store_true", help="call a preloaded UIOP function by name")
     mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
     mode.add_argument("--generic-length", choices=("vector", "list"), help="DOTIMES over an undeclared sequence")
     mode.add_argument("--sum-index", action="store_true", help="sum DOTIMES indices")
@@ -199,7 +205,15 @@ def main():
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.sum_list:
+    if args.image_call:
+        if args.typed:
+            parser.error("--image-call measures an undeclared call")
+        names, expected = ["image-call"], 128
+        sources = ["""(defun many-image-call (n)
+                        (let ((x 0))
+                          (dotimes (i n x)
+                            (setq x (uiop/launch-program::%signal-to-exit-code x)))))"""]
+    elif args.sum_list:
         names, expected = ["walk-list"], sum(range(-40, 60))
         sources = [
             """(defun walk-list (xs)

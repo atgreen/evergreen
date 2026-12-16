@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_designators(call)
             check_order(call)
             check_closure_code(call, work)
+            check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -506,6 +507,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
 
     assert slot("READ-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
+    # The resident caller reads the same mutable cell as the preloaded
+    # SIGNAL-LOOP, even when the two code windows are over 2 GiB apart.
+    [(pc, saved)] = installed(dump, "LOOP-WORKER::SIGNAL-LOOP", addresses=True)
+    [load] = [i for i, _ in decode(saved, work)
+              if saved[i:i+3] == b"\x48\x8b\x05" and saved[i+7:i+10] == b"\xff\x50\x05"]
+    cell = pc + load + 7 + struct.unpack_from("<i", saved, load + 3)[0]
+    [live] = installed(dump, "COMMON-LISP-USER::IMAGE-LINK")
+    assert b"\x48\xa1" + struct.pack("<Q", cell) + b"\xff\x50\x05" in live
     [subtract] = installed(dump, "COMMON-LISP-USER::PAIR-SUBTRACT")
     assert sum("0x9(%" in op and ",4)" in op for _, op in decode(subtract, work)) == 2
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
@@ -1255,6 +1264,27 @@ def check_primary_cache(call, work):
         assert call(f"(dotimes (i 40) ({name} {good}))") == "NIL"
         assert cached(name) == ":COLD"
         assert call(f"(handler-case ({name} {bad}) (error () :miss))") == ":MISS"
+
+
+def check_image_link(call, target):
+    assert call(f"(defun image-link (x) ({target} (progn (incf loop-worker::*calls*) x)))") == "IMAGE-LINK"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'image-link)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 20000) (image-link 4))") == "NIL"
+        time.sleep(.01)
+    assert call("(image-link 4)") == "132"
+    assert call(f"(defparameter *saved-image-function* #'{target})") == "*SAVED-IMAGE-FUNCTION*"
+    assert call(f"(let ((tail (list :new))) (setf (fdefinition '{target}) "
+                "(lambda (x) (values nil x tail))) :ok)") == ":OK"
+    assert call("(progn (egcl-ext:gc) :ok)") == ":OK"
+    assert call("(multiple-value-list (image-link 5))") == "(NIL 5 (:NEW))"
+    assert call(f"(progn (fmakunbound '{target}) :ok)") == ":OK"
+    assert call("(let ((loop-worker::*calls* 0)) (handler-case (image-link 6) "
+                "(undefined-function () loop-worker::*calls*)))") == "1"
+    assert call(f"(progn (setf (fdefinition '{target}) *saved-image-function*) :ok)") == ":OK"
+    assert call("(image-link 7)") == "135"
+    assert call("(egcl-ext:function-tier 'image-link)") == "2"
 
 
 def check_linkage(call):
