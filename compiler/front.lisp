@@ -441,7 +441,8 @@ slots. Assign each ID before following any edge, including backedges."
                                    collect (intern name packages))
                              (list pinned-index (intern "%READ-FUNCTION" packages)
                                    (intern "%CLEAR-FUNCTION" packages) (intern "%RESTORE-FUNCTION" packages)
-                                   (intern "%RESERVE-FUNCTION" packages)))))
+                                   (intern "%RESERVE-FUNCTION" packages))
+                             (when hashes (list (intern "%CALLABLE-BINDING" hashes))))))
          ;; Positions are runtime key-operation modes. Integer kernels
          ;; for bignums share the same noncollecting buffer helper.
          (key-ops (when hashes

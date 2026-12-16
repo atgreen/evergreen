@@ -2699,3 +2699,21 @@ The symbol loop repeatedly uses one user-defined name. A single cached
 miss belongs to the session's helper table. Alternating names can evict
 each other and positive helper matches still pay for lookup. Native
 dispatch continues to read the current function cell on every miss.
+
+### Catchable unbound designators (eg2-epv9)
+
+Compare main 78782fcd7 with the resolver that reads the current binding
+and keeps missing-function signaling in a separate Lisp function.
+Use the profiled worker builds and dispatch.py as above, CPU 4, 24
+warmup batches, 12 fresh process pairs in alternating order, one sample
+per process. Both builds use 45M symbol or 160M function iterations.
+Ratios are medians of paired CPU times with a 95% percentile bootstrap
+interval (10,000 resamples, seed 1).
+
+| Designator | Main ns | Candidate ns | Faster pairs | Ratio and interval |
+|---|---:|---:|---:|---:|
+| Symbol | 5.989 | 5.572 | 12/12 | 0.930 [0.925, 0.934] |
+| Function | 1.525 | 1.527 | 6/12 | 1.000 [0.997, 1.008] |
+
+The symbol case repeats one name with no helper override. The binding
+itself is never cached. Tests exercise removal and redefinition separately.

@@ -69,6 +69,15 @@ The same rule applies to imports resolved while loading a FASL.
 Static image bindings and recorded image builds retain their existing
 resolution paths. Dynamic arena linkage cannot be dumped into a saved image.
 
+Primitive version 57 adds SYMBOL-CELL mode 13, %CALLABLE-BINDING.
+Given one symbol, return its current ordinary callable or NIL for a
+missing binding. This is for invocation only. A removed prelinked
+function may return its error thunk, so FBOUNDP must still use mode 9.
+The x86-64 template reads the link and cell without a safepoint.
+Other emitters can use the noncollecting mode 9 lookup with writer NIL.
+The session resolver checks helper overrides first and retains the
+symbol for signaling UNDEFINED-FUNCTION when no binding exists.
+
 
 ### Large calls
 
