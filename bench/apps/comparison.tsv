@@ -1,21 +1,21 @@
 implementation	benchmark	status	version	runs	seconds	peak_kib	idle_kib	timeout_seconds	egcl_commit	platform
-egcl	idle	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.17628911102656275	131848	120404	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	fib	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.013889031950384378	240872	240872	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	tak	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.0451682879938744	241056	241056	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	sort	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.29624222801066935	240456	240456	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	hash	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.26605875202221796	284088	284088	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	babel	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.0887764710350893	292060	292060	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	compile-alexandria	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.5093727819621563	252712	252712	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	compile-ironclad	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	13.444527597981505	453564	453564	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	2.7540792350191623	259320	259320	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	18.973334518028423	359120	359120	300	5dd9f9bef6b79491967bffa41f6f061e6f182796	Linux x86-64
-sbcl	idle	ok	SBCL 2.6.10-1.fc44	3	0.008403621963225305	19676	19676	300		Linux x86-64
-sbcl	fib	ok	SBCL 2.6.10-1.fc44	3	0.0313455379800871	76544	33100	300		Linux x86-64
-sbcl	tak	ok	SBCL 2.6.10-1.fc44	3	0.03649546601809561	76876	33176	300		Linux x86-64
-sbcl	sort	ok	SBCL 2.6.10-1.fc44	3	0.17955765599617735	85056	33212	300		Linux x86-64
-sbcl	hash	ok	SBCL 2.6.10-1.fc44	3	0.07989486900623888	100500	33720	300		Linux x86-64
-sbcl	babel	ok	SBCL 2.6.10-1.fc44	3	0.048374715028330684	103052	40244	300		Linux x86-64
-sbcl	compile-alexandria	ok	SBCL 2.6.10-1.fc44	3	0.37826715799747035	99744	36664	300		Linux x86-64
-sbcl	compile-ironclad	ok	SBCL 2.6.10-1.fc44	3	29.50570873200195	470948	46776	300		Linux x86-64
-sbcl	ppcre	ok	SBCL 2.6.10-1.fc44	3	0.14398276299471036	95808	36240	300		Linux x86-64
-sbcl	json	ok	SBCL 2.6.10-1.fc44	3	0.8679465349996462	136108	35952	300		Linux x86-64
+egcl	idle	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.17656384501606226	132116	120076	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	fib	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.01383489096770063	240800	240800	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	tak	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.04534387995954603	240820	240820	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	sort	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.2961104730493389	286560	286560	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	hash	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.26939793198835105	284968	284968	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	babel	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.07248506200267	286600	286600	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	compile-alexandria	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.5954780439496972	254152	254152	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	compile-ironclad	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	14.67072117200587	453504	453504	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	2.6417907960130833	257216	257216	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	11.906636169005651	358636	358636	300	c3d0df2195ff2d4d9571c3bbcc1859ec0268557e	Linux x86-64
+sbcl	idle	ok	SBCL 2.6.10-1.fc44	3	0.009938292962033302	19704	19704	300		Linux x86-64
+sbcl	fib	ok	SBCL 2.6.10-1.fc44	3	0.031557369977235794	76612	33172	300		Linux x86-64
+sbcl	tak	ok	SBCL 2.6.10-1.fc44	3	0.03332492400659248	76740	33172	300		Linux x86-64
+sbcl	sort	ok	SBCL 2.6.10-1.fc44	3	0.1950949329766445	85056	33276	300		Linux x86-64
+sbcl	hash	ok	SBCL 2.6.10-1.fc44	3	0.07971285696839914	100444	33664	300		Linux x86-64
+sbcl	babel	ok	SBCL 2.6.10-1.fc44	3	0.03714499395573512	103056	40248	300		Linux x86-64
+sbcl	compile-alexandria	ok	SBCL 2.6.10-1.fc44	3	0.3779279430164024	99744	36664	300		Linux x86-64
+sbcl	compile-ironclad	ok	SBCL 2.6.10-1.fc44	3	29.832442066981457	470724	46784	300		Linux x86-64
+sbcl	ppcre	ok	SBCL 2.6.10-1.fc44	3	0.14226015302119777	95800	36232	300		Linux x86-64
+sbcl	json	ok	SBCL 2.6.10-1.fc44	3	1.0578594710095786	136220	35956	300		Linux x86-64
