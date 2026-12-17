@@ -2691,6 +2691,10 @@
          (capture (and (consp shape) (eq (first shape) :capture)))
          (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
          (inputs (if (eq :cons (second allocation)) (cdddr allocation) (cddddr allocation)))
+         (mixed (and helper (third shape)))
+         ;; Keep the ordinary argument shuffle. Pair positions are filled
+         ;; with a tagged placeholder until the final LEA at dispatch.
+         (actuals (if mixed (substitute (first inputs) :pair mixed) inputs))
          (body (copy-core-function core))
          (miss (gensym)))
     ;; No original call arguments or effects occur between allocation
@@ -2702,8 +2706,8 @@
     (setf (core-function-operations body)
           (append (ldiff (core-function-operations core)
                          (member allocation (core-function-operations core)))
-                  (list (list* site :inline-guard slot inputs)
-                        (if borrow (list* (first call) :forward-call nil slot inputs)
+                  (list (list* site :inline-guard slot (if mixed (append inputs actuals) inputs))
+                        (if borrow (list* (first call) :forward-call nil slot actuals)
                             (list (first call) :return (nth (first fields) inputs))))))
     (let* ((machine (build-assigned-machine body definition 1 :target :x64))
            (recipes (assignment-recipes (machine-function-assignment machine)))
@@ -2739,15 +2743,22 @@
                     (emit-frame-exit c (core-function-homes core) (core-function-minimum core) site :before)
                     (egcl.abi::mark-label c hit))
                   ;; Use the checked callable even if the slot changes.
-                  (when borrow (funcall store (core-function-homes core) 11)))
+                  (when borrow (funcall store (core-function-homes core) 11))
+                  ;; Save both fields before the argument shuffle can
+                  ;; overwrite them. No safepoint precedes the call.
+                  (when mixed
+                    (loop for h in inputs for offset from 0 by 8 do
+                      (encode-assigned-move c (core-function-homes body) load store
+                                            '(:reg 0) (second (assoc h (frame-recipe-sources recipe))))
+                      (egcl.abi::octets c #x48 #x89 #x44 #x24 offset))))
                  (:stubs nil))))
         (emit-assigned-x64 machine :inline-encoder #'guard
                            :borrow-aggregate (when borrow
                                                (cons (core-function-homes core)
                                                      (or shape (if collecting '(:rooted-cons 1) (second allocation))))))))))
 
-(defun shared-pair-reader-p (reader count)
-  ;; Every formal names the same borrowed object. Follow copies across
+(defun shared-pair-reader-p (reader count &optional actuals)
+  ;; Only pair positions can hold the borrowed object. Follow copies across
   ;; joins and backedges, never killing a possible alias on reassignment.
   ;; Projecting an original field is safe because the pair is fresh and
   ;; nothing in this whitelist can store a reference into it.
@@ -2757,7 +2768,8 @@
            (aliases (make-array homes :initial-element nil))
            (copies (make-array homes :initial-element nil))
            (pending nil) (results nil))
-      (dotimes (i count) (push i pending))
+      (dotimes (i count)
+        (when (or (null actuals) (eq (nth i actuals) :pair)) (push i pending)))
       (loop for (op . more) on (core-function-operations reader) do
         (case (second op)
           ((:label :branch-eq :jump :poll))
@@ -2766,7 +2778,7 @@
            (case (second op)
              (:copy (push (third op) (aref copies (fourth op))))
              ((:car :cdr)
-              (unless (< (fourth op) count) (return-from shared-pair-reader-p nil)))))
+              (unless (member (fourth op) pending) (return-from shared-pair-reader-p nil)))))
           (:return
            (when more (return-from shared-pair-reader-p nil))
            (setf results (cddr op)))
@@ -3234,7 +3246,7 @@
   ;; Helper import slots are local to the caller. A helper has no
   ;; corresponding global definition number in this name space.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
-    (let (allocation aliases shape)
+    (let (allocation aliases shape copies)
       (loop for (op . more) on (core-function-operations core) do
         (case (second op)
           ((:cons :vector-call)
@@ -3250,8 +3262,16 @@
            (setf allocation op aliases (list (third op))))
           (:copy
            (when allocation
-             (unless (member (fourth op) aliases) (return nil))
-             (push (third op) aliases)))
+             (let ((dst (third op)) (src (fourth op)))
+               (cond ((member src aliases) (push dst aliases))
+                     ((and (null definition) (eq (second allocation) :cons)
+                           (>= dst (core-function-arity core)) (not (member dst aliases)))
+                      ;; Only chase copies of existing parameters. A
+                      ;; guard miss must resume before any of these moves.
+                      (let ((home (or (cdr (assoc src copies)) src)))
+                        (unless (< home (core-function-arity core)) (return nil))
+                        (push (cons dst home) copies)))
+                     (t (return nil))))))
           ((:poll :nil :constant :character) (when allocation (return nil)))
           ((:call :save-call :forward-call)
            (cond
@@ -3265,14 +3285,23 @@
              (t
                (return
                  (when (and (<= 1 (length (cddddr op)) (if (eq (second allocation) :cons) 6 1))
-                            (every (lambda (h) (member h aliases)) (cddddr op))
+                            (some (lambda (h) (member h aliases)) (cddddr op))
                             (not (eql definition (1+ (fourth op))))
                             (case (second op)
                               (:forward-call (null more))
                               (:call (and (= 1 (length more))
                                           (equal (cdar more) (list :return (third op)))))
                               (:save-call (and (= 1 (length more)) (eq :return-saved (second (car more)))))))
-                   (values allocation op shape))))))
+                   (let ((actuals (mapcar (lambda (h)
+                                            (if (member h aliases) :pair
+                                                (or (cdr (assoc h copies))
+                                                    (and (< h (core-function-arity core)) h))))
+                                          (cddddr op))))
+                     (cond ((every (lambda (x) (eq x :pair)) actuals)
+                            (values allocation op shape))
+                           ((and (null definition) (eq (second allocation) :cons)
+                                 (not (member nil actuals)))
+                            (values allocation op shape actuals)))))))))
           (otherwise (return nil)))))))
 
 (defun guarded-aggregate-reader (core definition resolve)
@@ -3293,11 +3322,12 @@
         (specialize-aggregate-call core definition allocation op shape resolve)))))
 
 (defun emit-helper-pair (core slot)
-  (multiple-value-bind (allocation op) (aggregate-call-site core nil)
+  (multiple-value-bind (allocation op shape actuals) (aggregate-call-site core nil)
+    (declare (ignore shape))
     (when (and (eq (second allocation) :cons) (eq (second op) :forward-call)
                (eql (fourth op) slot))
       (emit-aggregate-reader core 1 allocation op nil t
-                             (list :rooted-cons (length (cddddr op))) t))))
+                             (list :rooted-cons (length (cddddr op)) actuals) t))))
 
 (defun x64-reader-layout (desc)
   (let ((variants (third desc)))

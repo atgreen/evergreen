@@ -327,7 +327,7 @@ directly from unchanged parameters. Any home reachable by copies from a
 formal is a possible alias, including through joins and backedges. No
 return value may be such an alias. A field cannot contain the new pair
 because both fields predate it and the reader cannot store into it.
-Mixed arguments, unknown readers, calls within the reader, mutation,
+Unknown readers, calls within the reader, mutation,
 hashing and foreign operations retain ordinary allocation. A declaration
 alone never authorizes exposing a frame address to arbitrary code.
 
@@ -371,6 +371,33 @@ bytes. A separate 1,000-call probe allocated 16,000 bytes before and
 zero after. An independent SBCL 2.6.10 control with speed 3, safety 1,
 debug 0 used two pushes and measured 3.40 ns with zero bytes consed
 over the timed loop (median of 21 processes).
+
+The background worker can also pass unchanged caller parameters
+alongside the pair. For example, replace the two definitions with
+
+```lisp
+(defun observe (p v q) (values (eq p q) v (car p)))
+(defun opaque (x)
+  (let ((p (cons x nil)))
+    (declare (dynamic-extent p))
+    (observe p x p)))
+```
+
+The owner tracks which arguments name the pair. Only these positions
+may be projected with CAR or CDR. A reader can return V because it
+predates the fresh pair. Returning P, Q or a copy of either requires
+heap allocation. On a guard hit the caller saves both fields in the
+traced frame before arranging the arguments. LEA then writes the same
+tagged address to RDI and RDX, leaving V in RSI. A miss still resumes
+at the original constructor.
+
+With the same driver and protocol, baseline 12145e1c6 took 9.32 CPU ns
+per step in T2 and allocated 16,000 bytes per 1,000 calls. The mixed
+call took 3.76 ns and allocated zero (median paired ratio 0.419,
+95% bootstrap interval 0.392 to 0.433). Moving the two LEAs from
+offsets 26 and 31 to 42 and 47 modulo 64 gave 3.93 ns. The wrapper
+grew from 367 to 433 bytes. T1 medians were 15.63 and 14.65 ns.
+The separate SBCL control took 4.25 ns and allocated zero.
 
 To inspect the generated code, run the following after building.
 

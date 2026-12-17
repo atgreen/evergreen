@@ -650,6 +650,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         pair = next(i for i, op in enumerate(ops) if op.endswith("0x1(%rsp),%rdi"))
         assert ops[pair + 1].endswith("%rdi,%rsi")
         assert ops[pair + 2].endswith("$0x2,%ecx")
+    [body] = installed(dump, "COMMON-LISP-USER::MIXED-LEND")
+    pair_regs = [op.split(",")[-1] for _, op in decode(body, work)
+                 if op.startswith("lea ") and "0x1(%rsp)" in op]
+    assert pair_regs == ["%rdi", "%rdx"], pair_regs
     for fn, opcode in (("REPEATED-SQUARE", "mulsd"), ("REPEATED-DOUBLE", "addsd"),
                        ("SELF-DIVIDE", "divsd"), ("SELF-SUBTRACT", "subsd")):
         [body] = installed(dump, "COMMON-LISP-USER::" + fn)
@@ -2165,17 +2169,51 @@ def check_shared_pair(call, work):
             call(f"(defun {reader} (p q) (values (car p) (cdr q)))")
             assert call(f"(multiple-value-list ({fn} 7))") == "(7 NIL)"
 
+    call("(defun mixed-reader (p v q) (values (eq p q) v (car q)))")
+    call("(defun mixed-lend (x y) (let ((p (cons x nil))) (mixed-reader p y p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'mixed-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (mixed-lend i 8))")
+        time.sleep(.02)
+    assert call("(multiple-value-list (mixed-lend 7 8))") == "(T 8 7)"
+    assert call("(let ((n (egcl-prim:clock 5))) (mixed-lend 7 8) (- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((x (list 7)) (y (list 8))) "
+                "(multiple-value-bind (same v a) (mixed-lend x y) (egcl-ext:gc) "
+                "(and same (eq v y) (eq a x))))") == "T"
+    call("(defun mixed-reader (p v q) (values p v q))")
+    assert call("(multiple-value-bind (a x b) (mixed-lend 7 8) (egcl-ext:gc) "
+                "(list (eq a b) a x b))") == "(T (7) 8 (7))"
+
+    # A single borrowed position in the last argument register, with
+    # the other parameters in reverse order, exercises the full shuffle.
+    (work / "wide-lend.lisp").write_text(
+        "(defun wide-reader (a b c d e p) (values a e (cdr p)))\n"
+        "(defun wide-lend (a b c d e x) (let ((p (cons a x))) (wide-reader e d c b a p)))")
+    assert call('(load (compile-file "wide-lend.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'wide-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (wide-lend 1 2 3 4 5 i))")
+        time.sleep(.02)
+    assert call("(multiple-value-list (wide-lend 1 2 3 4 5 6))") == "(5 1 6)"
+    assert call("(let ((n (egcl-prim:clock 5))) (wide-lend 1 2 3 4 5 6) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+
     # The selected arm reads a field, but the other arm can return the
     # borrowed address. A hot reader with that path must keep heap storage.
-    call("(defun may-leak (p q) (if (eq (car p) :out) q (cdr p)))")
-    call("(defun keep-pair (x y) (let ((p (cons x y))) (may-leak p p)))")
-    deadline = time.monotonic() + 30
-    while call("(egcl-ext:function-tier 'keep-pair)") != "2":
-        assert time.monotonic() < deadline
-        call("(dotimes (i 10000) (keep-pair i 8))")
-        time.sleep(.02)
-    assert call("(let ((n (egcl-prim:clock 5))) (keep-pair 1 8) (- (egcl-prim:clock 5) n))") == "16"
-    assert call("(let ((p (keep-pair :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
+    for reader, params, result, args in (("may-leak", "p q", "(cdr p)", "p p"),
+                                         ("mixed-leak", "v p q", "v", "y p p")):
+        fn = "keep-" + reader
+        call(f"(defun {reader} ({params}) (if (eq (car p) :out) q {result}))")
+        call(f"(defun {fn} (x y) (let ((p (cons x y))) ({reader} {args})))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(dotimes (i 10000) ({fn} i 8))")
+            time.sleep(.02)
+        assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 8) (- (egcl-prim:clock 5) n))") == "16"
+        assert call(f"(let ((p ({fn} :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
 
 
 def check_self_reductions(call):

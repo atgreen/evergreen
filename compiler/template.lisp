@@ -2147,6 +2147,13 @@
     (:rooted-cons
      ;; RSP is the aligned bottom of the fixed frame. The walker updates
      ;; the fields in place even while the callee holds the tagged address.
+     (when (third kind)
+       ;; The guard staged the fields. Only replace borrowed positions.
+       (assert (= width (second kind) (length (third kind))))
+       (loop for input in (third kind) for reg across args when (eq input :pair) do
+         (octets c (if (< reg 8) #x48 #x4c) #x8d (+ #x44 (* 8 (mod reg 8))) #x24 +list-tag+))
+       (octets c #xb9 width 0 0 0)
+       (return-from emit-borrowed-argument nil))
      (assert (= 2 width))
      (octets c #x48 #x89 #x3c #x24 #x48 #x89 #x74 #x24 8)
      (octets c #x48 #x8d #x7c #x24 +list-tag+)

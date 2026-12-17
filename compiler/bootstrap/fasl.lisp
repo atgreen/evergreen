@@ -254,7 +254,8 @@
   (when (find :cons (core-function-operations core) :key #'second)
     (setf core (without-block-landing core))
     (unless core (return-from helper-pair-candidate nil))
-    (multiple-value-bind (allocation call) (funcall 'aggregate-call-site core nil)
+    (multiple-value-bind (allocation call shape actuals) (funcall 'aggregate-call-site core nil)
+      (declare (ignore shape))
       (when (and (eq (second allocation) :cons)
                  (eq (second call) :forward-call))
         (let* ((slot (fourth call)) (link (aref (aref pools 0) slot))
@@ -263,7 +264,7 @@
                (record (and fn (gethash fn *loaded-core*)))
                (reader (and record (without-block-landing
                                     (unpack-fasl-body (car record) (cdr record))))))
-          (when (and reader (funcall 'shared-pair-reader-p reader (length (cddddr call))))
+          (when (and reader (funcall 'shared-pair-reader-p reader (length (cddddr call)) actuals))
             (values (list (first call) slot nil :pair) (cons slot fn))))))))
 
 #+egcl
