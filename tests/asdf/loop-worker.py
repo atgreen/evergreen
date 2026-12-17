@@ -339,6 +339,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_wrappers(call, work)
             check_forward_values(call, work)
             check_declared_leaf(call, work)
+            check_argument_guards(call, work)
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
             check_discarded_results(call, work)
@@ -1182,6 +1183,60 @@ def check_declared_leaf(call, work):
         call("(defparameter *checked-effects* 0)")
         call(f"(defun {leaf} (i) (incf *checked-effects*) (values i i))")
         assert call(f"(list ({walk} 3 -1) *checked-effects*)") == "(0 3)"
+
+
+def check_argument_guards(call, work):
+    def has_call(name, warm, answer):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(warm) == answer
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + name.upper()))[-1]
+        return any(code[i:i+3] == b"\xff\x50\x05" for i, _ in decode(code, work))
+
+    # The two declarations have different ranges and error objects.
+    # The wrapper swaps its inputs, so each guard must use its own home.
+    call("(defun checked-add (x y) (declare (type fixnum x) (type (integer -5 50000) y)) "
+         "(values (+ x y) x))")
+    call("(defun checked-swap (a b) (checked-add b a))")
+    call("(defun guarded-argument-sum (n k) (let ((s 0)) (dotimes (i n s) "
+         "(multiple-value-bind (a b) (checked-swap i k) (incf s (+ a b))))))")
+    assert not has_call("checked-swap", "(dotimes (i 20000) (checked-swap i 1))", "NIL")
+    assert not has_call("guarded-argument-sum", "(guarded-argument-sum 20000 1)", "200030000")
+    call("(egcl-ext:gc :full t)")
+    assert call("(multiple-value-list (checked-swap 1 most-positive-fixnum))") == (
+        f"({2**62} {2**62-1})")
+    for form, error in (("(checked-swap :second :first)", "(:FIRST FIXNUM)"),
+                        ("(checked-swap -6 1)", "(-6 (INTEGER -5 50000))"),
+                        ("(guarded-argument-sum 50002 1)", "(50001 (INTEGER -5 50000))"),
+                        ("(guarded-argument-sum 1 1/2)", "(1/2 FIXNUM)")):
+        assert call(f"(handler-case {form} (type-error (c) "
+                    "(list (type-error-datum c) (type-error-expected-type c))))") == error
+    call("(defparameter *guard-effects* 0)")
+    call("(defun checked-add (x y) (incf *guard-effects*) (values x y))")
+    assert call("(list (guarded-argument-sum 4 2) *guard-effects*)") == "(14 4)"
+
+    # All six arguments need guards, including unused parameters.
+    call("(defun checked-six (a b c d e f) (declare (type fixnum a b c d e f)) (values a c f))")
+    call("(defun reverse-six (a b c d e f) (checked-six f e d c b a))")
+    assert not has_call("reverse-six", "(dotimes (i 20000) (reverse-six i 2 3 4 5 6))", "NIL")
+    assert call("(multiple-value-list (reverse-six 1 2 3 4 5 6))") == "(6 4 1)"
+    for index in range(6):
+        args = list("123456")
+        args[index] = f":BAD{index}"
+        assert call(f"(handler-case (reverse-six {' '.join(args)}) "
+                    "(type-error (c) (type-error-datum c)))") == args[index]
+
+    # Two general intervals plus ADD and RETURN fill the 16-unit budget.
+    # The enclosing loop must also charge the forwarding wrapper.
+    call("(defun budget-add (x y) (declare (type (integer -5 50000) x y)) (+ x y))")
+    call("(defun budget-wrap (x y) (budget-add x y))")
+    call("(defun budget-loop (n) (let ((s 0)) (dotimes (i n s) (incf s (budget-wrap i 1)))))")
+    assert not has_call("budget-wrap", "(dotimes (i 20000) (budget-wrap i 1))", "NIL")
+    assert has_call("budget-loop", "(budget-loop 20000)", "200010000")
+    assert call("(budget-loop 4)") == "10"
 
 
 def check_inline_wrappers(call, work):

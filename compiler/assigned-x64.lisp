@@ -989,6 +989,19 @@
           (setf ops rest))))
     (values ops (nreverse checks))))
 
+(defun x64-inline-leaf-cost (core)
+  ;; Error arms stay in the original callee. Estimate the instructions
+  ;; in ENCODE-INTERVAL-BRANCH before exploiting caller range proofs.
+  (multiple-value-bind (body checks) (integer-entry-checks core)
+    (assert (and body checks))
+    (+ (length body)
+       (loop for (nil low high) in checks
+             sum (cond ((and (= low +fix-low+) (= high +fix-high+)) 2)
+                       ((or (egcl.abi::x64-interval-mask low high)
+                            (and (zerop low) (typep high '(unsigned-byte 30)))) 4)
+                       ;; Tag test, bias, unsigned comparison and branches.
+                       (t 7))))))
+
 ;; A terminal nonnegative mask observes only low bits. Track the
 ;; current value of each reused Core home and accept a single arithmetic
 ;; chain over arguments and literals. No raw intermediate ever reaches a

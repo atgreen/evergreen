@@ -200,7 +200,8 @@
              (body (named-inline-core raw (null nested)))
              (ops (and body (core-function-operations body)))
              (words (and body (+ (inline-frame-words core) (inline-frame-words body))))
-             (cost (length ops))
+             (budget (max 16 (floor (length (core-function-operations core)) 4)))
+             (size (length ops)) (leaf-body body)
              (extra nil) (pin nil))
         (when (and outer (null nested) (eq (second call) :call)
                    (eq egcl.abi::*machine-target* :x64)
@@ -220,9 +221,9 @@
             (setf extra (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
                                                 (aref nested 4) leaf nil nil))
             (unless extra (return-from named-inline-candidate nil))
-            (let ((child (unpack-core-fields 'leaf (third extra))))
-              (incf cost (length (core-function-operations child)))
-              (incf words (inline-frame-words child)))
+            (setf leaf-body (unpack-core-fields 'leaf (third extra)))
+            (incf size (length (core-function-operations leaf-body)))
+            (incf words (inline-frame-words leaf-body))
             ;; Reserve one private guard index. Never overwrite the wrapper's
             ;; original T1 slot or use its local index in the outer pools.
             (setf pin (cons #x80000000 (cons (aref (aref (aref imports 0) (fourth edge)) 0) leaf))
@@ -230,8 +231,14 @@
                   (substitute (list* site (second edge) (third edge) #x80000000 (cddddr edge))
                               edge ops))))
         (when (and body (= (length (cddddr call)) (core-function-arity body))
-                   (<= cost
-                       (min 64 (max 16 (floor (length (core-function-operations core)) 4))))
+                   ;; Bound the original path as well as the inlined code.
+                   (<= size 64)
+                   (or (<= size budget)
+                       (and (eq egcl.abi::*machine-target* :x64)
+                            (eq :symbol (second (car (core-function-operations leaf-body))))
+                            (<= (+ (if nested (length ops) 0)
+                                   (funcall 'x64-inline-leaf-cost leaf-body))
+                                budget)))
                    (<= words egcl.abi::+home-limit+))
           (values (list (first call) definition (packed-core-fields body) :named extra) pin))))))
 
