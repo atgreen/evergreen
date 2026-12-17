@@ -4,6 +4,16 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; A choice flag is a home number, even when it looks like step zero.
+;; A result needed for boxing or a later RHS must retain its register.
+(let* ((a '(:add (:home 1) (:home 2)))
+       (chain (list (list :choice 0 a a) '(:sub 0 (:home 2)) '(:add 1 1))))
+  (assert (equalp #(0 0 0) (x64-double-registers chain '(2))))
+  (assert (equalp #(0 1 1) (x64-double-registers chain '(0 2))))
+  (assert (equalp #(0 0 2) (x64-double-registers chain '(1 2))))
+  (assert (equalp #(0 1 1) (x64-double-registers
+                            (list a '(:add 0 (:home 1)) '(:sub 1 0)) '(2)))))
+
 ;; A modular chain must have no observable intermediate. Test the
 ;; selector separately from register assignment and the entry fast path.
 (flet ((sites (&key poll escape unknown (mask 255) (op :add))

@@ -604,10 +604,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
+    assert "movapd" not in ops
     [inline] = installed(dump, "COMMON-LISP-USER::USE-HELPER")
     ops = [op.split()[0] for _, op in decode(inline, work)]
     assert ops.count("stmxcsr") == 1 and ops.count("movsd") == 2
     first, last = [i for i, op in enumerate(ops) if op == "addsd"]
+    assert last == first + 1
     assert not any(op.startswith("call") for op in ops[first:last])
     for body in installed(dump, "COMMON-LISP-USER::OPAQUE-HELPER"):
         assert not any("addsd" in op for _, op in decode(body, work))
