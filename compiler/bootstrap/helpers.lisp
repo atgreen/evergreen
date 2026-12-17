@@ -152,7 +152,7 @@
              (loop with choice = (double-choice-site ops)
                    with named = (and (or (find :call ops :key #'second)
                                          (find :save-call ops :key #'second))
-                                     (named-inline-core core nil))
+                                     (named-inline-core core nil t))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (eq (second read) :aref)

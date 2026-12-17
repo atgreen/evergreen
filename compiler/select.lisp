@@ -127,9 +127,10 @@
                 (proved (and (= (length inputs) (length bounds))
                              (>= (length facts) (length bounds))
                              (loop for fact in facts for pair across bounds always
-                               (and (integer-fact-p fact)
-                                    (or (null pair)
-                                        (<= (first pair) (car fact) (cdr fact) (second pair))))))))
+                               (or (eq pair :any)
+                                   (and (integer-fact-p fact)
+                                        (or (null pair)
+                                            (<= (first pair) (car fact) (cdr fact) (second pair)))))))))
            (make-machine-op :source inst :opcode :guard-word :inputs inputs :outputs outputs
                             :immediate (list slot expr (unless proved bounds)
                                              (mapcar #'singleton-integer facts))
