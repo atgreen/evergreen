@@ -329,6 +329,9 @@
           (error "~S cannot be a superclass of ~S: define a VALIDATE-SUPERCLASS method"
                  (%meta-name parent) (%meta-name class)))))
     (when (%user-metaclass-p metaclass)
+      ;; Its instances' slots go through SLOT-VALUE-USING-CLASS and kin.
+      (unless (%protocol-class-p (%meta-shared class))
+        (push (list '%mop-protocol nil nil nil) (%meta-shared class)))
       (let ((fields (make-array (%meta-field-count metaclass))) (i 0))
         (dolist (slot (%meta-slots metaclass))
           (unless (fourth slot)

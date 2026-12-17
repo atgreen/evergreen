@@ -29,3 +29,22 @@
         (eq a b)
         (and (member (class-name a) '(standard-class egcl-ext:funcallable-standard-class))
              (member (class-name b) '(standard-class egcl-ext:funcallable-standard-class))))))
+
+;;; Slot access for instances of a class whose metaclass is a user class
+;;; (AMOP 5.5): SLOT-VALUE, (SETF SLOT-VALUE), SLOT-BOUNDP and
+;;; SLOT-MAKUNBOUND call these with the effective slot definition.
+(defgeneric egcl-mop:slot-value-using-class (class object slot))
+(defmethod egcl-mop:slot-value-using-class ((class standard-class) object slot)
+  (egcl-mop::standard-slot-value object slot))
+
+(defgeneric (setf egcl-mop:slot-value-using-class) (value class object slot))
+(defmethod (setf egcl-mop:slot-value-using-class) (value (class standard-class) object slot)
+  (egcl-mop::standard-write-slot value object slot))
+
+(defgeneric egcl-mop:slot-boundp-using-class (class object slot))
+(defmethod egcl-mop:slot-boundp-using-class ((class standard-class) object slot)
+  (egcl-mop::standard-slot-boundp object slot))
+
+(defgeneric egcl-mop:slot-makunbound-using-class (class object slot))
+(defmethod egcl-mop:slot-makunbound-using-class ((class standard-class) object slot)
+  (egcl-mop::standard-slot-makunbound object slot))

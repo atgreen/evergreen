@@ -167,16 +167,15 @@
 
 (defun %slot-fields (object name)
   #+egcl (when (functionp object) (setq object (%instance-storage object)))
-  ;; A class holds the slots its metaclass defines.
-  (when (and (%meta-p object) (%meta-fields object))
-    (let ((shared (%meta-shared (%meta-metaclass object))))
-      (return-from %slot-fields
-        (or (and shared (fourth (assoc name shared))) (%meta-fields object)))))
-  (if (%instance-p object)
-      (let ((shared (%meta-shared (%instance-class object))))
-        (or (and shared (fourth (assoc name shared))) (%instance-fields object)))
-      #+egcl (%condition-fields object)
-      #-egcl (error "Expected a target instance")))
+  (cond ((%instance-p object)
+         (let ((shared (%meta-shared (%instance-class object))))
+           (or (and shared (fourth (assoc name shared))) (%instance-fields object))))
+        ;; A class holds the slots its metaclass defines.
+        ((and (%meta-p object) (%meta-fields object))
+         (let ((shared (%meta-shared (%meta-metaclass object))))
+           (or (and shared (fourth (assoc name shared))) (%meta-fields object))))
+        (t #+egcl (%condition-fields object)
+           #-egcl (error "Expected a target instance"))))
 
 (defun %slot-offset (fields name)
   (loop for i from 0 below (length fields) by 2
@@ -198,18 +197,67 @@
 (defun %required-offset (fields name)
   (or (%slot-offset fields name) (error "Missing slot ~S" name)))
 
+;;; An instance of a class whose metaclass is a user class: its slots are
+;;; reached through SLOT-VALUE-USING-CLASS and kin (AMOP 5.5), so the
+;;; metaclass can specialize them. Returns the class and the effective
+;;; slot definition, or NIL for every other object.
+(defun %mop-slot-access (object name)
+  #+egcl
+  (let ((class (and (%instance-p object) (%instance-class object))))
+    (when (and class (fboundp 'egcl-mop:slot-value-using-class))
+      (let ((slotd (%mop-effective-slot class name)))
+        (when slotd (values class slotd)))))
+  #-egcl (declare (ignore object name)))
+
+;;; The slot functions' fast path: an instance whose class has no class
+;;; slots and no user metaclass has an empty %META-SHARED, so its fields
+;;; are read directly. Otherwise %META-SHARED holds class slot cells and,
+;;; first, the %MOP-PROTOCOL row of a user metaclass, whose instances
+;;; are reached through SLOT-VALUE-USING-CLASS and kin (AMOP 5.5).
+(defun %protocol-class-p (shared)
+  (eq (car (car shared)) '%mop-protocol))
+
 (defun %slot-boundp (object name)
   #+egcl
+  (when (%instance-p object)
+    (let ((shared (%meta-shared (%instance-class object))))
+      (when (and shared (%protocol-class-p shared))
+        (multiple-value-bind (class slotd) (%mop-slot-access object name)
+          (when class
+            (return-from %slot-boundp
+              (funcall 'egcl-mop:slot-boundp-using-class class object slotd)))))))
+  (%raw-slot-boundp object name))
+
+(defun %raw-slot-boundp (object name)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
-    (when (%structure-slot object name t) (return-from %slot-boundp t)))
+    (when (%structure-slot object name t) (return-from %raw-slot-boundp t)))
   (let ((fields (%slot-fields object name)))
     (not (eq (svref fields (%required-offset fields name)) '%unbound))))
 
 (defun %slot-value (object name)
   #+egcl
+  (when (%instance-p object)
+    (let ((shared (%meta-shared (%instance-class object))))
+      (unless shared
+        (let* ((fields (%instance-fields object))
+               (value (svref fields (%required-offset fields name))))
+          (return-from %slot-value
+            (if (eq value '%unbound)
+                (values (slot-unbound (class-of object) object name))
+                value))))
+      (when (%protocol-class-p shared)
+        (multiple-value-bind (class slotd) (%mop-slot-access object name)
+          (when class
+            (return-from %slot-value
+              (funcall 'egcl-mop:slot-value-using-class class object slotd)))))))
+  (%raw-slot-value object name))
+
+(defun %raw-slot-value (object name)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (let ((slot (%structure-slot object name t)))
-      (when slot (return-from %slot-value (funcall (second slot) object)))))
+      (when slot (return-from %raw-slot-value (funcall (second slot) object)))))
   (let* ((fields (%slot-fields object name))
          (value (svref fields (%required-offset fields name))))
     (if (eq value '%unbound)
@@ -218,19 +266,44 @@
 
 (defun %write-slot (object name value)
   #+egcl
+  (when (%instance-p object)
+    (let ((shared (%meta-shared (%instance-class object))))
+      (unless shared
+        (let ((fields (%instance-fields object)))
+          (return-from %write-slot (setf (svref fields (%required-offset fields name)) value))))
+      (when (%protocol-class-p shared)
+        (multiple-value-bind (class slotd) (%mop-slot-access object name)
+          (when class
+            (return-from %write-slot
+              (funcall (fdefinition '(setf egcl-mop:slot-value-using-class))
+                       value class object slotd)))))))
+  (%raw-write-slot object name value))
+
+(defun %raw-write-slot (object name value)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (let ((slot (%structure-slot object name t)))
       (when slot
         (unless (third slot) (error "Read-only structure slot ~S" name))
-        (return-from %write-slot (funcall (fdefinition (third slot)) value object)))))
+        (return-from %raw-write-slot (funcall (fdefinition (third slot)) value object)))))
   (let ((fields (%slot-fields object name)))
     (setf (svref fields (%required-offset fields name)) value)))
 
 (defun %slot-makunbound (object name)
   #+egcl
+  (when (and (%instance-p object) (%meta-shared (%instance-class object))
+             (%protocol-class-p (%meta-shared (%instance-class object))))
+    (multiple-value-bind (class slotd) (%mop-slot-access object name)
+      (when class
+        (funcall 'egcl-mop:slot-makunbound-using-class class object slotd)
+        (return-from %slot-makunbound object))))
+  (%raw-slot-makunbound object name))
+
+(defun %raw-slot-makunbound (object name)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (when (%structure-slot object name t) (error "Cannot unbind structure slot ~S" name)))
-  (%write-slot object name '%unbound)
+  (%raw-write-slot object name '%unbound)
   object)
 
 (defun %check-initargs (slots args &optional methods)
