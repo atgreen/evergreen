@@ -4595,3 +4595,47 @@ The padded build cost 1.52 ns against 1.31 ns unpadded, ratio 1.1578
 [1.1552, 1.1638], including the padding. Against SBCL it measured
 0.9046 [0.9009, 0.9062]. This control preceded the named-type extension.
 The unpadded MIX-WORD T2 bytes were identical after that extension.
+
+### Keeping the product in a loop (eg2-ewx3q.7)
+
+```lisp
+(defun mix-loop (n x y z)
+  (declare (type (unsigned-byte 32) x y z) (type fixnum n)
+           (optimize (speed 3) (safety 1)))
+  (dotimes (i n x) (setq x (logand #xffffffff (+ (* x y) z)))))
+```
+
+This puts the recurrence directly in the loop. The resident x86-64
+selector follows checked arithmetic along single-predecessor edges
+from a proven fixnum product. Every intermediate dies at its next
+use. The final mask is a proven nonnegative fixnum. A poll, a join,
+an unknown operand or another live use breaks the proof.
+
+On the default Linux bundle the first thousand iterations starting
+at #xffffffff with Y = #xfffffffd and Z = #xfffffffb went from 47808
+allocated bytes to zero after promotion. Installed T2 shrank from
+1331 to 822 bytes. The loop carries X in RSI across SAR, IMUL, ADD
+and AND, then advances the index and polls. SBCL emits the same four
+arithmetic instructions with a memory mask. EGCL loads the mask
+into RDX on each trip.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py sbcl AFTER --masked-loop \
+  --default-promotion --cpu --pairs 15 --iterations 320000000
+```
+
+Core Ultra 7 255H, CPU ns per iteration. For the previous code use
+the 82048ae91 executable as baseline and pass `--pairs 11` and
+`--baseline-iterations 4000000`. The driver checks the final word
+by affine composition and verifies T2 before and after samples.
+
+| Baseline | Baseline ns | New ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|
+| Previous EGCL | 172.49 | 1.26 | 0.0073 [0.0055, 0.0075] |
+| SBCL | 1.25 | 1.26 | 1.0006 [0.9999, 1.0017] |
+| Prototype with accumulator copy | 1.26 | 1.26 | 0.9997 [0.9016, 1.0005] |
+
+Tying AND to its dying operand removed a move and seven padding bytes
+without a resolved speed difference. Inserting 16 NOPs before SAR
+shifted IMUL from 0xe8 to 0xf8. The padded to regular CPU ratio was
+0.9998 [0.9992, 1.0006] including padding execution.

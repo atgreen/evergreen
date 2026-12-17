@@ -577,6 +577,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     mul = hot.index("imul")
     assert hot[mul - 1:mul + 3] == ["sar", "imul", "add", "and"]
     assert not any(op.startswith("call") for op in hot)
+    [loop] = installed(dump, "COMMON-LISP-USER::MIX-LOOP")
+    ops = [op.split()[0] for _, op in decode(loop, work)]
+    mul = ops.index("imul")
+    assert ops[mul - 1:mul + 4] == ["sar", "imul", "add", "and", "add"]
     [signed] = installed(dump, "COMMON-LISP-USER::SIGNED-WORD")
     signed_ops = [op.split()[0] for _, op in decode(signed, work)]
     assert "imul" in signed_ops[:signed_ops.index("ret")]
@@ -1844,6 +1848,22 @@ def check_integer_assertions(call):
 
 
 def check_masked_arithmetic(call):
+    call("(defun mix-loop (n x y z) (declare (type (unsigned-byte 32) x y z) (type fixnum n)) "
+         "(dotimes (i n x) (setf x (logand #xffffffff (+ (* x y) z)))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'mix-loop)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(mix-loop 30000 #xffffffff #xfffffffd #xfffffffb)") == "3972836975"
+        time.sleep(.02)
+    for n in (-1, 0, 1, 2, 257, 30001):
+        x = 0xffffffff
+        for _ in range(n):
+            x = (x * 0xfffffffd + 0xfffffffb) & 0xffffffff
+        assert int(call(f"(mix-loop {n} #xffffffff #xfffffffd #xfffffffb)")) == x
+    assert call("(let ((n (egcl-prim:clock 5))) (mix-loop 1000 #xffffffff #xfffffffd #xfffffffb) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(handler-case (mix-loop 1 23 -1 0) (type-error (c) (type-error-datum c)))") == "-1"
+
     def promote(name, decl, body):
         assert call(f"(defun {name} (x y z) (declare {decl}) {body})") == name.upper()
         deadline = time.monotonic() + 30
