@@ -2842,15 +2842,19 @@
     (let* ((homes (core-function-homes reader))
            (aliases (make-array homes :initial-element nil))
            (copies (make-array homes :initial-element nil))
-           (pending nil) (results nil))
+           (pending nil) (results nil) (arguments nil))
       (dotimes (i count)
         (when (or (null actuals) (eq (nth i actuals) :pair)) (push i pending)))
       (dolist (op (core-function-operations reader))
         (case (second op)
           ((:label :branch-eq :branch-nil :jump :poll))
-          ((:car :cdr :copy :nil :symbol :constant)
+          ((:car :cdr :copy :nil :symbol :constant :call)
            (when (< (third op) count) (return-from shared-pair-reader-p nil))
            (case (second op)
+             ;; A nested call may collect or unwind. The suspended caller
+             ;; roots both fields. Check all arguments after closing the
+             ;; copy graph, including aliases arriving on backedges.
+             (:call (dolist (h (cddddr op)) (push h arguments)))
              (:copy (push (third op) (aref copies (fourth op))))
              ((:car :cdr)
               (unless (member (fourth op) pending) (return-from shared-pair-reader-p nil)))))
@@ -2865,6 +2869,7 @@
           (setf (aref aliases h) t)
           (dolist (dst (aref copies h)) (push dst pending))))
       (and results
+           (notany (lambda (h) (aref aliases h)) arguments)
            (every (lambda (h) (not (aref aliases h))) results)))))
 
 (defun specialize-aggregate-call (core definition allocation op shape resolve)

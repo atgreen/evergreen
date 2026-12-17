@@ -325,11 +325,15 @@ proves every actual is a copy of the constructor result. The callee may
 compare identities, branch, copy, load constants, poll and project fields
 directly from unchanged parameters. Any home reachable by copies from a
 formal is a possible alias, including through joins and backedges. No
-return value may be such an alias. A field cannot contain the new pair
-because both fields predate it and the reader cannot store into it.
-Unknown readers, calls within the reader, mutation, hashing and foreign
-operations preclude borrowing the stack address. A declaration
-alone never authorizes exposing a frame address to arbitrary code.
+return value or argument to a nested named call may be such an alias.
+A field cannot contain the new pair because both fields predate it and
+the reader cannot store into it. The reader may pass a field or an
+independent value to another function. The suspended caller keeps both
+fields rooted while that function runs, including during collection.
+The reader still executes its calls and may unwind normally. Unknown
+readers, mutation, hashing the pair and passing it to foreign code
+preclude borrowing. A declaration alone never authorizes exposing a
+frame address to arbitrary code.
 
 The native fixtures measure 16 bytes per T1 construction and zero in
 the guarded T2 path. They force moving collections and then replace the

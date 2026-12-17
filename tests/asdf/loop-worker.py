@@ -2452,6 +2452,46 @@ def check_shared_pair(call, work):
     assert call("(multiple-value-bind (a x b) (mixed-lend 7 8) (egcl-ext:gc) "
                 "(list (eq a b) a x b))") == "(T (7) 8 (7))"
 
+    # A nested call may collect or leave the reader without returning.
+    # Its arguments must be independent of the borrowed pair.
+    call("(defun visit-field (v) (case v (:gc (egcl-ext:gc :full t)) "
+         "(:exit (throw 'done :left))) v)")
+    call("(defun nested-reader (p v q) (visit-field v) (values (car p) (cdr q) (eq p q)))")
+    call("(defun nested-lend (x y v) (declare (notinline nested-reader)) "
+         "(let ((p (cons x y))) (nested-reader p v p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'nested-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (nested-lend i i nil))")
+        time.sleep(.02)
+    assert call("(let ((n (egcl-prim:clock 5))) (nested-lend 1 2 nil) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((x (list 7)) (y (list 8))) "
+                "(multiple-value-bind (a b same) (nested-lend x y :gc) "
+                "(and same (eq a x) (eq b y) (= (car a) 7) (= (car b) 8))))") == "T"
+    assert call("(catch 'done (nested-lend 1 2 :exit))") == ":LEFT"
+    assert call("(multiple-value-list (nested-lend 3 4 nil))") == "(3 4 T)"
+    call("(defun nested-reader (p v q) (values p q))")
+    assert call("(multiple-value-bind (a b) (nested-lend 5 6 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (5 . 6))"
+
+    # A nested callee can retain a copied alias even when the reader
+    # itself returns only a field. Keep the constructor on the heap.
+    (work / "publish.lisp").write_text(
+        "(defvar *published* nil)\n"
+        "(defun publish (x) (setq *published* x))\n"
+        "(defun publish-reader (p q) (let ((a q)) (publish a) (car p)))\n"
+        "(defun publish-lend (x) (let ((p (cons x nil))) (publish-reader p p)))")
+    assert call('(load (compile-file "publish.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'publish-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (publish-lend i))")
+        time.sleep(.02)
+    assert call("(let ((n (egcl-prim:clock 5))) (publish-lend 17) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    assert call("(progn (egcl-ext:gc :full t) *published*)") == "(17)"
+
     # A single borrowed position in the last argument register, with
     # the other parameters in reverse order, exercises the full shuffle.
     (work / "wide-lend.lisp").write_text(
