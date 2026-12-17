@@ -3,11 +3,14 @@
 high-performance, self-hosting implementation of ANSI Common Lisp,
 following the architecture and implementation plan in this repository.
 
-The current priority is automatic T2 promotion and the quality of
-the native code T2 generates on x86-64 Linux. Start with the default
-build, then improve the general optimizer in the order below. Compare
-ordinary Lisp with optimized SBCL on the same workloads.
-Continue working autonomously toward a validated release.
+Make ordinary Common Lisp applications faster on x86-64 Linux.
+Start with the CL-JSON round trip in bench/apps. Find where the
+default build spends time and allocates memory. Fix the largest
+avoidable cost wherever it lives in EGCL's Lisp library, runtime,
+T1 or T2. Compare with optimized SBCL and demonstrate that the
+improvement transfers to other programs.
+
+Continue autonomously toward the release criteria below.
 
 PROJECT IDENTITY
 
@@ -162,17 +165,89 @@ Preserve the following fundamental design decisions.
    GDB JIT integration, platform unwind information and the facilities
    needed by SLIME and SLY.
 
-IMPLEMENTATION ORDER
+APPLICATION PERFORMANCE
 
-Use Beads as the authoritative implementation dependency graph.
+Use Beads for dependencies, current status and evidence. Keep the
+default build and automatic promotion enabled for the primary run.
+Use these steps to choose the next change.
 
-Work through the following priorities in numerical order. Start with
-the earliest unfinished item. If blocked, record the dependency in
-Beads, take the next ready item and return when unblocked. Keep compile
-and load time tuning paused. Defer other backends unless a shared
-correctness issue requires attention.
+1. Reproduce the gap. Run make and then
+   python3 bench/apps/run.py --runs 3 json
+   as a first check. Record the revision, machine, versions, inputs
+   and results. Keep the original workload and its checksum intact.
+   It builds 20,000 records, encodes and decodes them, then sums
+   their IDs, five times. Measure these phases separately in a
+   diagnostic run so record creation and validation are visible.
 
-P1 — Make the general optimizer work for ordinary Lisp
+2. Capture CPU flamegraphs of the timed work with Linux perf and
+   EGCL_PERF_MAP=1 (docs/runtime-tools.md). On x86-64 Linux try
+   perf record -e cpu-clock:u -g --user-callchains -p PID
+   after the workload signals BENCH-READY. Exclude
+   dependency loading. Retain T1 and T2 labels and distinguish
+   application threads from compiler and GC workers. Check stack
+   depth, unresolved samples and lost events before interpreting
+   callers. If unwinding fails, report leaf samples and use phase
+   timings or counters to test the hypothesis. Collect allocation
+   and GC data separately. CPU samples alone cannot measure bytes.
+
+3. Inspect the hottest paths from the application down. For a Lisp
+   library routine, check the algorithm and representation first.
+   Count traversals, temporary lists, string copies, buffer growth,
+   conversions and generic calls. Vary input size to expose repeated
+   scans. For example, if a stream copies its entire output on each
+   append, fix buffer growth before tuning the copy loop. Check
+   sequence, string, stream, FORMAT, numeric and hash operations
+   where profiles implicate them. Keep third-party sources pinned.
+
+4. For runtime costs, trace allocation, collection, dispatch and
+   transitions to their callers. For compiler costs, verify which
+   bodies ran, why hot functions stayed in T1, and what checks,
+   calls, boxing or spills survived in T2. Compare the same program
+   with EGCL_AUTO_T2=0 to isolate the effect of automatic tiering.
+   Inspect installed instructions alongside optimized SBCL. Separate
+   common paths from cold recovery code.
+
+5. Change one cause at a time. Prefer a reusable library algorithm,
+   runtime primitive or compiler rule. Never recognize a benchmark
+   name, literal expression or fixture. Preserve public semantics,
+   including argument checks, evaluation order, mutation, identity,
+   dynamic bindings, conditions and user callbacks. Test the generic
+   path and boundary cases as well as the fast path.
+
+6. Repeat the profile and time independent runs without profiling.
+   Alternate old and new builds under matched conditions. Report
+   raw samples, medians and uncertainty per docs/validation.md.
+   Separate first call, warmup and steady state where measurable.
+   Check an independent caller and run the full bench/apps suite
+   at milestones. Retain slow rows, failures and regressions.
+   Re-rank costs after each change and move to the next largest
+   reproducible gap across the suite.
+
+WHAT COUNTS AS PROGRESS
+
+Distinguish three claims in Beads and performance reports.
+
+- Implemented means the change runs through the default system
+  and regression tests cover correctness and fallback behavior.
+- Effective means a second input or caller exhibits the intended
+  mechanism. Show fewer traversals, bytes allocated, calls, checks
+  or instructions and quantify the effect on the affected routine.
+- Application improvement means a validated end-to-end workload
+  improves beyond measurement noise. Report the remaining SBCL gap,
+  memory impact and any tradeoffs on other workloads. A smaller
+  function or a faster microbenchmark alone supports no such claim.
+
+When results are inconclusive, record that outcome and investigate
+the next measured cost. Keep startup, compilation and loading as
+regression checks. Preserve the platform and release goals below.
+
+T2 OPTIMIZATION COVERAGE
+
+Use this catalog to assess coverage when profiles point to generated
+code. A closed issue establishes the scope demonstrated by its tests.
+Check generality on new callers. Give particular attention to guarded
+inlining and escape analysis where call and allocation costs warrant
+them. Track correctness blockers independently of performance rank.
 
 1. Enable automatic T2 promotion by default (eg2-tree9). Run plain
    make and start target/release/egcl with no tiering flags or special
@@ -203,8 +278,6 @@ P1 — Make the general optimizer work for ordinary Lisp
    multiple values, GC roots and barriers, unwind-visible values and
    values needed only to reconstruct a frame.
 
-P2 — Reduce allocation and improve steady-state execution
-
 6. Extend escape analysis and scalar replacement (eg2-d5a3). Eliminate
    temporary objects when their fields suffice. Use stack storage where
    lifetime permits. Measure allocations and verify identity, captured
@@ -224,8 +297,6 @@ P2 — Reduce allocation and improve steady-state execution
    spills, strict FP behavior, overflow, boxing at ABI boundaries and
    recovery of tagged Lisp values on exits.
 
-P3 — Vectorize suitable loops
-
 10. Add automatic SIMD vectorization (eg2-cyihc). Prove independence
     or guard against aliasing. Inspect the installed vector loop and
     test scalar fallback, CPU feature selection, overlapping arrays,
@@ -238,28 +309,18 @@ Use forced tiers and hand-built Core to isolate failures. Keep the
 register-move regression (+ (- 7 x) 7) as a check for needless trips
 through RAX and verify that overflow recovery retains the operands.
 
-For each optimization, follow this cycle.
-
-1. Find a hot function in a running Lisp workload. Confirm its tier
-   and inspect the installed instructions alongside optimized SBCL.
-   Identify which instructions execute on the common path and which
-   belong to cold recovery paths.
-2. Pick the largest measured cost. Look for spills and reloads,
-   repeated guards, boxing, allocation, missed inlining and calls
-   inside loops. Consider live-range splitting, register coalescing
-   and instruction selection where the assembly warrants them.
-3. Add a focused regression test for the generated code and test the
-   fallback paths. Preserve GC maps, OSR and deoptimization state.
-4. Measure the same workload before and after automatic promotion
-   on both builds. Verify the result, report uncertainty and check
-   sensitivity to code placement. Record the assembly change and
-   timing evidence in Beads. Use the remaining measured costs to
-   choose the next change within the current priority item.
+Vary constants, operand order, control flow and live ranges. Verify
+that the compiler uses data flow and liveness to make its decision.
+Test counterexamples where a value remains live, a guard fails or an
+effect prevents the transformation. Check register coalescing, live
+range splitting and instruction selection where warranted. Verify
+GC maps, OSR entries and deoptimization state. Check sensitivity
+to code placement before attributing small timing changes to T2.
 
 RELEASE MILESTONES
 
 Preserve these requirements and their regression tests throughout
-T2 work. Follow their dependency order for broader release work.
+performance work. Follow their dependency order for broader release work.
 
 1. Self-host EGCL on x86-64 Linux (eg2-amd).
 
@@ -607,7 +668,7 @@ Use the existing design as a strong starting point while remaining
 willing to revise decisions when implementation evidence warrants it.
 
 When blocked on one task, pursue independent ready work in the
-priority order above. Ask for guidance when a consequential product
+application performance cycle above. Ask for guidance when a product
 decision, unavailable resource or irreversible action requires user
 involvement.
 
