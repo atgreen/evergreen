@@ -404,6 +404,11 @@
                         (,(if (eq (car x) 'incf) '+ '-) ,(second x)
                          ,(if (cddr x) (walk (third x)) 1))))
                      ((eq (car x) 'endp) `(not ,(second x)))
+                     ;; FOR bounds may be any reals (CLHS 6.1.2.1.1). Compare them
+                     ;; directly; only a world without the number library falls
+                     ;; back to the fixnum-difference test.
+                     ((and (member (car x) '(< > <= >=)) (world-number-package (session-world s)))
+                      `(,(op (car x)) ,(walk (second x)) ,(walk (third x))))
                      ((member (car x) '(< > <= >=))
                       (let ((a (second x)) (b (third x)))
                         (when (member (car x) '(< <=)) (rotatef a b))
