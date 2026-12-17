@@ -1,13 +1,13 @@
 # Application comparison with SBCL
 
-EGCL ran **recursive Fibonacci 2.3× faster** (13.9 vs 32.1 ms) and
-**compiled and loaded Ironclad 2.2× faster** (13.37 vs 28.90 s) than
-SBCL. Ironclad also had lower peak RSS on EGCL (436 vs 460 MiB),
-though SBCL retained less memory after collection (46 vs 436 MiB).
+EGCL ran **recursive Fibonacci 2.3× faster** (13.9 vs 31.3 ms) and
+**compiled and loaded Ironclad 2.2× faster** (13.44 vs 29.51 s) than
+SBCL. Ironclad also had lower peak RSS on EGCL (443 vs 460 MiB),
+though SBCL retained less memory after collection (46 vs 443 MiB).
 SBCL had lower median times on the other eight workloads.
 
 These are medians of three fresh processes per workload on an Intel
-Core Ultra 7 255H running x86-64 Linux, with EGCL `c0fce2375` and
+Core Ultra 7 255H running x86-64 Linux, with EGCL `5dd9f9bef` and
 SBCL 2.6.10. Rows are sorted by EGCL time divided by SBCL time,
 with incomplete comparisons last.
 
