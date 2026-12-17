@@ -72,6 +72,18 @@ def process_clock(pid):
     return clock.value
 
 
+def masked_recurrence(n):
+    # Compose the affine map by squaring, independently of the Lisp loop.
+    mask = (1 << 32) - 1
+    x, a, b = mask, mask - 2, mask - 4
+    while n:
+        if n & 1:
+            x = (a * x + b) & mask
+        a, b = (a * a) & mask, ((a + 1) * b) & mask
+        n >>= 1
+    return x
+
+
 def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False,
             default_promotion=False, sbcl_inline=False, observe_helper=False):
     sbcl = binary == "sbcl"
@@ -123,7 +135,9 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         start = time.monotonic_ns()
         value = call(f"(many-{key} {n}{argument})")
         elapsed = time.monotonic_ns() - start
-        if mixed or isinstance(expected, float):
+        if key == "mix-word":
+            assert int(value) == masked_recurrence(n), value
+        elif mixed or isinstance(expected, float):
             assert float(value.lower().replace("d", "e")) == expected, value
         else:
             assert int(value) == n * expected, value
@@ -132,7 +146,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         return value, elapsed
 
     if sbcl and sbcl_inline:
-        call("(declaim (inline helper-sum))")
+        target = "mix-word" if names == ["mix-word"] else "helper-sum"
+        call(f"(declaim (inline {target}))")
     for form in sources:
         assert call(" ".join(form.split())).upper() == form.split()[1].upper()
     if mixed:
@@ -202,6 +217,8 @@ def main():
     mode.add_argument("--double-reduction", choices=("sum", "dot", "scalar"))
     mode.add_argument("--double-choice", choices=("then", "else", "integers"))
     mode.add_argument("--double-helper", choices=("double", "integers"))
+    mode.add_argument("--masked-word", action="store_true",
+                      help="iterate a declared unsigned 32-bit affine recurrence")
     parser.add_argument("--sbcl-inline", action="store_true")
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
@@ -243,11 +260,19 @@ def main():
         parser.error("--forward needs --sum-vector or --mixed-vector")
     if args.fallback_baseline and (not args.mixed_vector or args.baseline == "sbcl"):
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
-    if args.sbcl_inline and not (args.double_helper and args.baseline == "sbcl"):
-        parser.error("--sbcl-inline needs --double-helper and an SBCL baseline")
+    if args.sbcl_inline and not ((args.double_helper or args.masked_word) and args.baseline == "sbcl"):
+        parser.error("--sbcl-inline needs --double-helper or --masked-word and an SBCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.double_helper:
+    if args.masked_word:
+        names, expected = ["mix-word"], None
+        sources = ["""(defun mix-word (x y z)
+                        (declare (type (unsigned-byte 32) x y z) (optimize (speed 3) (safety 1)))
+                        (logand #xffffffff (+ (* x y) z)))""",
+                   """(defun many-mix-word (n)
+                        (let ((x #xffffffff) (y #xfffffffd) (z #xfffffffb))
+                          (dotimes (i n x) (setq x (mix-word x y z)))))"""]
+    elif args.double_helper:
         names = ["use-helper"]
         integer = args.double_helper == "integers"
         expected = 5.0 if integer else 5.5

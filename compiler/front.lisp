@@ -2101,15 +2101,18 @@ slots. Assign each ID before following any edge, including backedges."
                              (emit :copy (cdr dst) src)
                              (when lift (push (list nil :update-cell (cdr dst)) ops))
                              (lexical-value (cdr dst))))))))
-               ;; Expose the standard two-argument numeric primitive when
-               ;; both inputs are declared double array reads. Keep generic
-               ;; error handling and respect explicit call boundaries.
-               ((and double-arrays (eq (car x) (standard-name s "*"))
+               ;; Expose the checked primitive for declared integer operands
+               ;; and double array reads. Keep generic overflow handling.
+               ((and (or types double-arrays) (eq (car x) (standard-name s "*"))
                      (= (length x) 3) (not (member (car x) (environment-notinline env)))
-                     (every (lambda (form)
-                              (and (consp form) (eq (car form) (standard-name s "AREF"))
-                                   (member (cdr (assoc (second form) vars)) double-arrays)))
-                            (cdr x)))
+                     (not (member (car x) (environment-shadowed env)))
+                     (or (and types (simple-fixnum-p (second x) vars)
+                              (simple-fixnum-p (third x) vars))
+                         (and double-arrays
+                              (every (lambda (form)
+                                       (and (consp form) (eq (car form) (standard-name s "AREF"))
+                                            (member (cdr (assoc (second form) vars)) double-arrays)))
+                                     (cdr x)))))
                 (apply #'checked-access :rational-product (inputs (cdr x) vars)))
                ((assoc (car x) numeric-primitives)
                 (let ((op (cdr (assoc (car x) numeric-primitives))))

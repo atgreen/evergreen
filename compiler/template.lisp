@@ -2208,7 +2208,8 @@
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+))
-            (prefix (and early-return *frameless-returns* (not minimum) (<= 1 arity 6)))
+            ;; A NIL prefix size requests the ordinary framed entry.
+            (prefix (and (car early-return) *frameless-returns* (not minimum) (<= 1 arity 6)))
             (entry-test nil) (deferred-literal nil))
         (when prefix
           ;; All three short branches land on the unchanged prologue.

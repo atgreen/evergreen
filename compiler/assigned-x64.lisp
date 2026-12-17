@@ -932,6 +932,120 @@
          (null (gethash (first literal) (move-schedule-after schedule)))
          (null (gethash (first test) (move-schedule-before schedule))))))
 
+;; A terminal nonnegative mask observes only low bits. Track the
+;; current value of each reused Core home and accept a single arithmetic
+;; chain over arguments and literals. No raw intermediate ever reaches a
+;; Lisp home, poll, call, exit or second result.
+(defun masked-integer-return (core)
+  (let* ((ops (core-function-operations core)) (arity (core-function-arity core)))
+    (unless (and (<= 1 arity 6) (find :logand ops :key #'second)
+                 (<= (length ops) 80))
+      (return-from masked-integer-return nil))
+    (let ((values (make-array (core-function-homes core) :initial-element nil))
+          (bounds (make-array arity :initial-element nil)) result)
+      (labels ((reject () (return-from masked-integer-return nil))
+               (read-value (h) (or (aref values h) (reject)))
+               (take (kind)
+                 (unless (eq (second (car ops)) kind) (reject))
+                 (pop ops)))
+        (dotimes (i arity) (setf (aref values i) (list :arg i)))
+        ;; ASSERT-INTERVAL's success edge only. Check the same bounds
+        ;; at entry and let the original body report the first failure.
+        (loop while (eq (second (car ops)) :symbol) do
+          (let* ((truth (pop ops)) (test (take :fixnum-test))
+                 (branch (take :branch-nil)) (jump (take :jump))
+                 (arg (fourth test)))
+            (unless (and (< arg arity) (>= (third truth) arity) (>= (third test) arity)
+                         (eql (third truth) (fifth test)) (eql (third test) (third branch))
+                         (eq (fourth branch) (third (take :label)))
+                         (not (aref bounds arg)))
+              (reject))
+            ;; A named type like FIXNUM uses a symbol on the error edge.
+            (if (eq (second (car ops)) :symbol) (pop ops) (take :literal))
+            (take :call) (take :numeric-failure)
+            (unless (eq (third jump) (third (take :label))) (reject))
+            (setf (aref bounds arg) (list (sixth test) (seventh test)))))
+        (loop until (eq (second (car ops)) :return) do
+          (let ((op (pop ops)))
+            (unless (and op (member (second op) '(:constant :copy :add :sub :rational-product :logand))
+                         (>= (third op) arity))
+              (reject))
+            (setf (aref values (third op))
+                  (case (second op)
+                    (:constant (fourth op))
+                    (:copy (read-value (fourth op)))
+                    (t (let ((a (read-value (fourth op))) (b (read-value (fifth op))))
+                         (when (and (or (integerp a)
+                                        (and (consp b) (not (eq (first b) :arg))))
+                                    (member (second op) '(:logand :add :rational-product)))
+                           (rotatef a b))
+                         (unless (or (integerp b) (eq (first b) :arg)) (reject))
+                         (list (second op) a b)))))))
+        (let ((ret (take :return)))
+          (unless (= (length ret) 3) (reject))
+          (setf result (read-value (third ret))))
+        (unless (and (consp result) (eq (first result) :logand)
+                     (typep (third result) '(unsigned-byte 62))
+                     (consp (second result))
+                     (member (first (second result)) '(:add :sub :rational-product)))
+          (reject))
+        (values result bounds)))))
+
+(defun x64-masked-return (core)
+  (multiple-value-bind (expression bounds) (masked-integer-return core)
+    (when expression
+      (cons nil
+            (lambda (c args branch epilogue)
+              (let ((miss (gensym)) (arity (length bounds)) cached)
+                (labels ((load-term (term dst)
+                           (if (integerp term)
+                               (unless (and (= dst 11) (eql cached term))
+                                 (x64-load-fixnum c dst term)
+                                 (when (= dst 11) (setf cached term)))
+                               (x64-rr c #x89 dst (aref args (second term)))))
+                         (compute (term)
+                           (if (or (integerp term) (eq (first term) :arg))
+                               (load-term term 0)
+                               (let* ((rhs (third term))
+                                      (r (if (integerp rhs) 11 (aref args (second rhs)))))
+                                 (compute (second term))
+                                 (when (integerp rhs) (load-term rhs 11))
+                                 (case (first term)
+                                   (:rational-product
+                                    ;; Remove one tag factor before multiplying.
+                                    ;; SAR preserves the low bits of negative inputs.
+                                    (egcl.abi::octets c #x48 #xd1 #xf8
+                                                      (if (> r 7) #x49 #x48) #x0f #xaf
+                                                      (+ #xc0 (mod r 8))))
+                                   (t (x64-rr c (ecase (first term)
+                                                  (:add #x01) (:sub #x29) (:logand #x21))
+                                              0 r)))))))
+                  ;; OR combines tag and unsigned range violations for
+                  ;; equal (unsigned-byte N) domains. Other intervals
+                  ;; need independent comparisons.
+                  (let ((limit (second (aref bounds 0))))
+                    (if (and limit (eql 0 (first (aref bounds 0)))
+                             (zerop (logand limit (1+ limit)))
+                             (loop for pair across bounds always (equal pair (aref bounds 0))))
+                        (progn
+                          (x64-rr c #x89 0 (aref args 0))
+                          (loop for i from 1 below arity do (x64-rr c #x09 0 (aref args i)))
+                          (x64-test-fixnum c 0)
+                          (funcall branch #x85 miss)
+                          (load-term limit 11)
+                          (x64-rr c #x39 11 0)
+                          (funcall branch #x82 miss))
+                        (dotimes (i arity)
+                          (let ((pair (aref bounds i)))
+                            (x64-rr c #x89 0 (aref args i))
+                            (egcl.abi::emit-fixnum-guard c (or (first pair) +fix-low+)
+                                                        (or (second pair) +fix-high+) miss)))))
+                  (compute expression)
+                  (unless (= arity 1) (egcl.abi::octets c #xb9 1 0 0 0))
+                  (funcall epilogue #xf8)
+                  (egcl.abi::mark-label c miss)
+                  nil)))))))
+
 (defun x64-early-return (ops arity cfg schedule)
   ;; Split a side-effect-free return arm before spilling incoming arguments.
   ;; On a tag miss use the original checked branch with its full frame.
@@ -2287,7 +2401,9 @@
          (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
          (unless (or checks force-exit return-barriers inline-encoder osr-entries
                      (core-function-minimum core) egcl.abi::*profile-t1*)
-           (x64-early-return ops (core-function-arity core) cfg schedule))
+           (or (x64-early-return ops (core-function-arity core) cfg schedule)
+               (unless (or recovery (cfg-origins cfg) (core-function-rest-p core))
+                 (x64-masked-return core))))
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
          ordinary inverted
          (unless (or force-exit return-barriers inline-encoder osr-entries recovery
