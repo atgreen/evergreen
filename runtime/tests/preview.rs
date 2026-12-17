@@ -2088,7 +2088,10 @@ fn profile_source_loop_completions() {
     );
     let log = run(
         &["--profile", "--script", script],
-        Ok("4\n16\n4\n6\n8\n10\n7\n3\n8192\n"),
+        Ok(concat!(
+            "4\n16\n4\n6\n8\n10\n7\n3\n8192\n7\n4611686018427387867\n51200\n",
+            "4611686018427387906\n4611686018427387900\n163\n"
+        )),
     );
     let batch = log
         .lines()
@@ -2100,24 +2103,33 @@ fn profile_source_loop_completions() {
         "(1 1 8 25 1 0 (3 1))",
         "(2 1 9 25 1 0 (4 1))",
         "(3 1 6 25 1 0 (3 1))",
+        "(4 1 8 25 1 0 (2 1))",  // three trips from seed 3
+        "(5 1 8 25 1 0 (3 1))",  // four trips at stride 2
+        "(9 1 8 25 0 0)",        // early return bypasses exhaustion
+        "(10 1 6 25 1 0 (1 1))", // reversed equality, zero trips
+        "(11 1 8 25 1 0 (3 1))", // 64-bit thresholds, four trips
+        "(13 1 8 25 1 0 (4 1))", // bignum exit
+        "(15 1 8 25 1 0 (2 1))", // two threshold sets in one body
+        "(15 1 38 25 1 0 (4 1))",
+        "(16 1 37 25 1 0 (4 1))",
+        "(16 1 63 25 1 0 (4 1))",
     ] {
         assert!(batch.contains(row), "{batch}");
     }
-    let nested = batch.split_once("(8 1 8 25 1024 0 ").unwrap().1;
-    let bins = nested.split_once("))").unwrap().0;
-    assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
-    assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
-    // Early return bypassed the exhaustion test. The only other site
-    // belongs to MAIN's DOTIMES. Nonzero seed, stride two, mutation and
-    // alternate entry must not introduce sites even with zero heat.
-    assert!(batch.contains("(9 1 8 25 0 0)"), "{batch}");
-    assert!(batch.contains("(10 1 37 25 1 0 (4 1))"), "{batch}");
+    for site in ["(8 1 8 25 1024 0 ", "(12 1 8 25 1024 0 "] {
+        let nested = batch.split_once(site).unwrap().1;
+        let bins = nested.split_once("))").unwrap().0;
+        assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
+        assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
+    }
+    // Mutation, alternate entry and an unrepresentable threshold
+    // must not introduce sites even with zero heat.
     assert_eq!(
         batch
             .split(" (")
             .filter(|row| row.split_whitespace().nth(3) == Some("25"))
             .count(),
-        6,
+        15,
         "{batch}"
     );
 }

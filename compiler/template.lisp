@@ -39,7 +39,7 @@
   "When set, the specialized T2 compiler for another target. It takes SPECIALIZE's arguments.")
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
-(defvar *profile-trip-tests* nil "Trip sites map to a counter home or T for the counter already in RAX.")
+(defvar *profile-trip-tests* nil "Trip sites map to (home . thresholds) or T for a count already in RAX.")
 (defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, :ARITHMETIC adds operand tags, a list selects helper arithmetic site IDs, T samples all sites.")
 
 (defun pc (code) (body-code-cursor code))
@@ -156,7 +156,7 @@
 (defun invoke-sample-site (id)
   (and (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*))) id))
 
-(defun emit-profile (c kind site)
+(defun emit-profile (c kind site &optional thresholds)
   ;; R11 points into a non-executable page. Aligned load/add/store
   ;; deliberately permits lost increments, never wrap a saturated counter.
   (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+)
@@ -169,8 +169,9 @@
         (octets c #x41 #x8b #x1b #x83 #xfb #xff #x74 (if sample 17 6)
                 #x83 #xc3 1 #x41 #x89 #x1b))
     (when sample
-      (let ((stub (or (assoc kind (body-code-profile-stubs c))
-                      (first (push (cons kind (fresh-label)) (body-code-profile-stubs c))))))
+      (let* ((key (if (= kind +profile-trips+) (or thresholds (trip-thresholds)) kind))
+             (stub (or (assoc key (body-code-profile-stubs c) :test #'equal)
+                       (first (push (cons key (fresh-label)) (body-code-profile-stubs c))))))
         (unless (bounded-operand-profile-p kind)
           (octets c #x41 #x3b #x5b 4 #x72 5))
         (octets c #xe8)
@@ -192,7 +193,8 @@
                          #x42 #x8d #x5c #x2b minimum #x41 #x89 #x5b 4)))
              (bump (offset)
                (octets c #x41 #x83 #x43 offset 1)))
-        (loop for (kind . label) in (body-code-profile-stubs c) do
+        (loop for (key . label) in (body-code-profile-stubs c)
+              for kind = (if (consp key) +profile-trips+ key) do
           (mark-label c label)
           (when (bounded-operand-profile-p kind)
             ;; Bump visits and return early until the next random sample.
@@ -211,12 +213,19 @@
              (octets c #x44 #x8b #x60 (ldb (byte 8 0) (- +heap-tag+))
                      #x49 #xff #xc4))
             ((= kind +profile-trips+)
-             ;; RAX is the tagged completed count at the taken exit.
-             ;; Subtract one for each threshold not reached. Keys are
-             ;; 1 (zero), 2 (1..3), 3 (4..15), 4 (16 or more).
-             (octets c #x41 #xbc 4 0 0 0)
-             (dolist (threshold (trip-thresholds))
-               (octets c #x48 #x83 #xf8 (* 2 threshold) #x41 #x83 #xdc 0)))
+             ;; All thresholds fit fixnums. A positive counter that
+             ;; overflowed to a bignum has crossed the last one.
+             (octets c #x41 #xbc 4 0 0 0 #xa8 1)
+             (jump #x85 record)
+             (dolist (threshold key)
+               (let ((tagged (* 2 threshold)))
+                 (cond ((< tagged 128) (octets c #x48 #x83 #xf8 tagged))
+                       ((< tagged #x80000000)
+                        (octets c #x48 #x3d) (little c tagged 4))
+                       (t
+                        (octets c #x49 #xbd) (little c tagged 8)
+                        (octets c #x4c #x39 #xe8)))) ; cmp rax,r13
+               (octets c #x41 #x83 #xdc 0))) ; sbb r12d,0
             ((= kind +profile-tags+)
              ;; Normalize every even low nibble to fixnum tag zero.
              (octets c #x41 #x89 #xc4 #x41 #x83 #xe4 +tag-mask+
@@ -2319,18 +2328,18 @@
                  (if step (emit-loop-backedge c #x85 step) (decision #x84 target id))))
              (decision (cc target id)
                (if (eq t *profile-t1*)
-                   (let ((home (and *profile-trip-tests* (gethash id *profile-trip-tests*))))
+                   (let ((counter (and *profile-trip-tests* (gethash id *profile-trip-tests*))))
                      ;; Encode false/true as nonzero histogram keys 1/2 in R12.
                      (emit #x41 #x0f (+ cc 16) #xc4 #x45 #x0f #xb6 #xe4 #x41 #xff #xc4)
                      (emit-profile c +profile-branch+ id)
                      (emit #x41 #x83 #xfc 2)
-                     (if home
+                     (if counter
                          (let ((body (fresh-label)))
                            (branch #x85 body)
                            ;; A generic real comparison may leave a tagged
                            ;; ordering in RAX. Read the actual tested value.
-                           (unless (eq home t) (load-home 0 home))
-                           (emit-profile c +profile-trips+ id)
+                           (when (consp counter) (load-home 0 (car counter)))
+                           (emit-profile c +profile-trips+ id (and (consp counter) (cdr counter)))
                            (branch nil target)
                            (mark-label c body))
                          (branch #x84 target)))

@@ -45,7 +45,35 @@
   (do ((i 0 (1+ i))) ((>= i n) i)
     (when (eq i 3) (return-from early i))))
 
+(defun reverse-eq (n)
+  (let ((i 7))
+    (tagbody
+     again
+       (if (eq n i) (return-from reverse-eq i))
+       (incf i 3)
+       (go again))))
+
+(defun wide (n)
+  (do ((i 4611686018427387855 (+ i 3))) ((>= i n) i)))
+
+(defun stride-sampled (n again)
+  (do ((i 20 (+ i 5))) ((>= i n) i)
+    (when (and (eq i 20) again) (stride-sampled 25 nil))))
+
+(defun beyond-fixnum (n)
+  (do ((i 4611686018427387855 (+ i 3))) ((>= i n) i)))
+
+(defun too-high (n)
+  (do ((i 4611686018427387900 (+ i 3))) ((>= i n) i)))
+
+(defun two-runs ()
+  (let ((short (do ((i 100 (+ i 10))) ((>= i 130) i))))
+    (do ((j 1 (+ j 2))) ((>= j 33) (+ short j)))))
+
 (defun main ()
   (values (do-count 3.5d0) (loop-count 16) (tag-count 4)
           (starts-high 6) (skips 8) (changes 10) (alternate-entry 7 t) (early 16)
-          (let ((x 0)) (dotimes (k 512 x) (incf x (sampled 16 t))))))
+          (let ((x 0)) (dotimes (k 512 x) (incf x (sampled 16 t))))
+          (reverse-eq 7) (wide 4611686018427387867)
+          (let ((x 0)) (dotimes (k 512 x) (incf x (stride-sampled 100 t))))
+          (beyond-fixnum (+ 4611686018427387903 1)) (too-high 0) (two-runs)))

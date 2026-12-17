@@ -229,8 +229,8 @@ An unobserved edge remains possible even when its sample count is zero."
     (sort decisions #'< :key #'first)))
 
 (defun completed-trip-home (region edge)
-  ;; A taken header test ends one activation of this loop. Follow copies
-  ;; back to a phi with a zero seed and exactly one unit-stride latch.
+  ;; A taken header test ends one activation of this loop. Express
+  ;; each trip threshold in terms of the counter visible at that exit.
   (let* ((head (natural-loop-header region))
          (backs (natural-loop-backedges region))
          (block (arc-from edge))
@@ -247,13 +247,20 @@ An unobserved edge remains possible even when its sample count is zero."
                      always (member (instruction-op inst) '(:copy :constant)))
                (null (rest backs))
                (dominates-block-p block (arc-from (first backs))))
-      (let* ((counter (copy-source (first (instruction-inputs test))))
-             (slot (position counter (bb-parameters head)))
-             (entry (first (bb-outgoing (natural-loop-preheader region)))))
-        (when (and slot (eq :phi (ssa-name-origin counter))
-                   (eql 0 (literal-step (nth slot (arc-arguments entry))))
-                   (eql 1 (latch-stride counter (nth slot (arc-arguments (first backs))))))
-          (values (first (instruction-reads test)) (instruction-id test)))))))
+      (let ((entry (first (bb-outgoing (natural-loop-preheader region)))))
+        ;; Equality can test the induction variable on either side.
+        (loop for input in (instruction-inputs test)
+              for home in (instruction-reads test)
+              for counter = (copy-source input)
+              for slot = (position counter (bb-parameters head))
+              when (and slot (eq :phi (ssa-name-origin counter))) do
+                (let ((seed (literal-step (nth slot (arc-arguments entry))))
+                      (step (latch-stride counter (nth slot (arc-arguments (first backs))))))
+                  (when (and (typep seed '(integer 0 *)) (typep step '(integer 1 *)))
+                    (let ((limits (loop for n in (egcl.abi::trip-thresholds)
+                                        collect (+ seed (* step n)))))
+                      (when (<= (car (last limits)) +fix-high+)
+                        (return (values (cons home limits) (instruction-id test))))))))))))
 
 (defun add-completed-trip-sites (core sites)
   ;; Only the full profiling driver loads the graph builder. Ordinary
@@ -266,8 +273,8 @@ An unobserved edge remains possible even when its sample count is zero."
           (declare (ignore cfg))
           (dolist (region loops)
             (dolist (edge (natural-loop-exits region))
-              (multiple-value-bind (home site) (completed-trip-home region edge)
-                (when home (setf (gethash site sites) home))))))
+              (multiple-value-bind (counter site) (completed-trip-home region edge)
+                (when counter (setf (gethash site sites) counter))))))
       (t2-decline () nil))))
 
 (defun mostly-long-loops-p (snapshot cfg test)
