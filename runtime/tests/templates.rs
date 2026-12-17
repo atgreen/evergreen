@@ -189,6 +189,24 @@ fn native_pipeline() {
         .install_specialized(verify(&files["GROUP-PROFILE"]).unwrap(), base, &[])
         .unwrap();
     rotation::grouped(&mut loops, [base, profiled], true);
+    {
+        use iced_x86::{Decoder, DecoderOptions, Mnemonic::*};
+        let low = isize::MIN as usize;
+        let high = isize::MAX as usize - 1;
+        for (id, branch) in [(hot, Ja), (profiled, Jbe)] {
+            let ops = Decoder::new(64, loops.text(id).unwrap(), DecoderOptions::NONE)
+                .into_iter()
+                .map(|i| i.mnemonic())
+                .collect::<Vec<_>>();
+            assert!(ops.windows(4).any(|s| s == [Sub, Jge, Cmp, branch]));
+            // Either direction overflows signed subtraction. Only the
+            // ascending interval should enter the body and fault on AREF.
+            let v = loops.conses.vector(1, 2).unwrap();
+            let got = unsafe { loops.invoke(id, &[high, low, 0, v, 6]) }.unwrap();
+            assert_eq!(got, [3, 6, high, v]);
+            assert_eq!(unsafe { loops.invoke(id, &[low, high, 0, v, 6]) }, Err(2));
+        }
+    }
     let base = loops
         .install(verify(&files["SV-ENTRY-BASE"]).unwrap())
         .unwrap();

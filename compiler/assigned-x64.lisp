@@ -2361,6 +2361,23 @@
   (egcl.abi::octets c #x0f #x80)
   (egcl.abi::reference c 0 overflow))
 
+(defun x64-group-distances (ops schedule)
+  ;; The distance check has no other entry. Keep I-N in scratch RAX
+  ;; across the signed exit branch only when no edge moves intervene.
+  (let ((shared (make-hash-table))
+        (tests (move-schedule-comparisons schedule)))
+    (loop for (exit group) on ops
+          when (and (eq (second exit) :exit-ge)
+                    (member (second group) '(:short-group :full-group))
+                    (eql (third exit) (third group))
+                    (eql (fourth exit) (fourth group))
+                    (gethash (first exit) tests) (gethash (first group) tests)
+                    (not (gethash (first exit) (move-schedule-after schedule)))
+                    (not (gethash (first group) (move-schedule-before schedule))))
+            do (setf (gethash (first exit) shared) :subtract
+                     (gethash (first group) shared) :reuse))
+    shared))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts reader-sites)
   (assert (eq :x64 (machine-function-target machine)))
@@ -2387,6 +2404,9 @@
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (retarget-branch form target) form)))
+         (distances (and (cfg-origins cfg)
+                         (not (or force-exit return-barriers osr-entries egcl.abi::*profile-t1*))
+                         (x64-group-distances ops schedule)))
          ;; Forced exits still materialize every original recovery home.
          (bases (and checks *direct-operands* (not (or force-exit osr-entries (cfg-origins cfg)))
                      (x64-vector-forwards machine schedule ops)))
@@ -2653,10 +2673,15 @@
                       (return-from shuffle t)))
                   (let ((test (gethash id (move-schedule-comparisons schedule))))
                     (when test
-                      (let* ((left (assigned-comparison-left test))
+                      (let* ((distance (and distances (gethash id distances)))
+                             (left (assigned-comparison-left test))
                              (right (assigned-comparison-right test))
-                             (a (or (x64-assigned-register left) 11))
-                             (b (or (and (eq phase :compare) (x64-assigned-register right)) 0)))
+                             (a (if distance 0 (or (x64-assigned-register left) 11)))
+                             (b (if distance (or (x64-assigned-register right) 11)
+                                    (or (and (eq phase :compare) (x64-assigned-register right)) 0))))
+                        (when (eq distance :reuse)
+                          (egcl.abi::octets c #x48 #x83 #xf8 #xf8)
+                          (return-from shuffle :negative))
                         (moves (list (list (list :reg a) left) (list (list :reg b) right)))
                         (when detail
                           (loop for r in (list a b) for bit from 0
@@ -2670,6 +2695,9 @@
                           (x64-biased-address c 0 a 2)
                           (x64-rr c #x39 0 b)
                           (egcl.abi::emit-loop-backedge c #x8c (gethash id pairs)))
+                        (when (eq distance :subtract)
+                          (x64-rr c #x29 a b)
+                          (return-from shuffle t))
                         (if (eq phase :distance)
                             (progn (x64-rr c #x29 b a)
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
