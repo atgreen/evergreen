@@ -289,16 +289,27 @@ profile build adds saved arithmetic observations
 and live OSR checkpoints.
 Use `EGCL_AUTO_T2=0` for a T1 control.
 
-The first eligible job starts a single worker. Named REPL and FASL
-functions publish quietly at a later input boundary. Saved library
-helpers can also request compilation and take the matching reply
-at sampled function entries during a long input. Only subsequent
-calls use the new entry. The current call finishes in T1. The worker
-receives the saved definition number and revision and uses its own
-copy of Core. If a REPL job finishes while an input is running, the
-owner can keep its reply with the original compilation ticket until
-a boundary and use the free worker for a saved entry. Only one
-compilation runs at a time. A failed compilation leaves T1 active.
+The first eligible job starts a single worker. During a long input,
+sampled entries can submit work and collect replies for saved library
+helpers and named REPL and FASL functions. Only subsequent calls use
+the new entry. The current call finishes in T1. For saved functions
+the worker looks up Core by definition number and revision.
+
+For application functions without a rest argument, the installer copies
+a snapshot of up to 1,024 Core words and 64 KiB of encoded metadata.
+It keeps the relocation indices of the original T1 slots. Once the
+entry count reaches 65,536, the owner can send the snapshot and operand
+counts to the worker at a non-collecting checkpoint. The counter address
+identifies the callable even when separate FASLs reuse object numbers.
+Replies must match the arena body, revision and generation. The owner
+verifies the code and reuses the traced T1 slots, including named
+bindings. New imports and inline frames require the ordinary input
+boundary path. Unsupported bodies remain eligible there.
+
+If a boundary job finishes while an input is running, the owner can
+keep its reply with the original compilation ticket until a boundary
+and use the free worker for a live entry. Only one compilation runs
+at a time. A failed compilation leaves T1 active.
 An environment write joins the worker before changing libc state.
 An unpublished job can be retried at a subsequent boundary. The
 worker has its own heap and floating-point trap settings. The

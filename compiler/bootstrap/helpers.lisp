@@ -144,6 +144,24 @@
          (member (third call) (cdddr use)) (first use))))
 
 #+egcl
+(defun live-helper-pools (pools fields)
+  ;; An entry checkpoint cannot allocate in the managed heap. Hand the
+  ;; installer a temporary fifth field containing only relocatable Core.
+  ;; Keep the ordinary four pools unchanged for boundary compilation.
+  (when (and *sample-helper-operands* (eq egcl.abi::*machine-target* :x64)
+             fields (not (aref fields 2)))
+    (handler-case
+        (let ((words (aref fields 4)))
+          ;; Leave compact FASL words packed until the worker needs them.
+          (when (if (consp words) (<= (length (car words)) 2048) (<= (length words) 1024))
+            (let ((data (encode-metadata (session-world (resident-session)) (list fields nil))))
+              (return-from live-helper-pools
+                (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3)
+                        (fasl-octets data))))))
+      (error () nil)))
+  pools)
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
@@ -245,10 +263,12 @@
                    (when (and name (eq kind :generic))
                      (return-from install (list bytes pools (packed-core-fields core))))
                    (if collect-body (funcall collect-body bytes pools core descriptors)
-                       (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
+                       (let* ((fields (and name (packed-core-fields core)))
+                              (input (live-helper-pools pools fields))
+                              (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
-                         (cond (name (retain-loaded-core fn name (vector pools (packed-core-fields core))))
+                         (cond (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
                                 (retain-local-core fn published-name local-index
                                                    (vector pools (packed-core-fields core)))

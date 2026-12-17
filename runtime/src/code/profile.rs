@@ -267,8 +267,9 @@ impl Window {
                 site.kind == PROFILE_TAGS || (layouts && site.kind == PROFILE_LAYOUT)
             })
             .filter_map(|(&site, &offset)| {
-                // SAFETY: the owner is between invocations. The loader
-                // aligned and initialized each record before publishing it.
+                // SAFETY: the sole owner is stopped at a sampled entry or
+                // between invocations. The loader aligned and initialized
+                // each record before publishing it.
                 let counts = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
                 (counts.heat != 0).then_some((site, counts))
             })

@@ -247,6 +247,40 @@ def check_character_reads(call, promoted):
             assert call(f"({name} *view* 1)") == "128512"
 
 
+def check_live_application(work, call, disabled):
+    # Each definition uses the same local object number. Its entry counter
+    # and snapshot must follow the pinned callable across redefinition.
+    call("(defun live-step (x) (+ x 1))")
+    for delta in (1, -1):
+        if delta < 0:
+            call("(defparameter *original-step* #'live-step)")
+            (work / "replacement.lisp").write_text("(defun live-step (x) (- x 1))")
+            assert call('(load (compile-file "replacement.lisp" :verbose nil))') == "T"
+        # Read both tiers inside one input. Bound the wait on slow hosts.
+        limit = 4 if disabled else 1000
+        result = call(f"""(let ((before (egcl-ext:function-tier 'live-step)))
+          (dotimes (k {limit})
+            (unless (= (loop repeat 1000000 sum (live-step 41)) {(41 + delta) * 1000000})
+              (error "wrong result during promotion"))
+            (when (= 2 (egcl-ext:function-tier 'live-step)) (return)))
+          (egcl-ext:gc :full t)
+          (list before (egcl-ext:function-tier 'live-step) (live-step 41)))""")
+        assert result == f"(1 {1 if disabled else 2} {41 + delta})", result
+    assert call("(list (funcall *original-step* 41) (live-step 41))") == "(42 40)"
+    # Keep the original binding slot live through GC and replacement.
+    call("(defun live-wrapper (x) (live-step x))")
+    result = call(f"""(progn
+      (dotimes (k {limit})
+        (unless (= (loop repeat 100000 sum (live-wrapper 41)) 4000000)
+          (error "wrong target during promotion"))
+        (when (= 2 (egcl-ext:function-tier 'live-wrapper)) (return)))
+      (egcl-ext:function-tier 'live-wrapper))""")
+    assert result == ("1" if disabled else "2"), result
+    call("(defun live-step (x) (values x :new))")
+    call("(egcl-ext:gc :full t)")
+    assert call("(multiple-value-list (live-wrapper 41))") == "(41 :NEW)"
+
+
 def check(work, disabled, dump=None):
     env = dict(HOME=str(work), PATH="/nonexistent")
     if dump:
@@ -283,6 +317,7 @@ def check(work, disabled, dump=None):
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
                 check_saved_cells(call, dump, disabled)
+                check_live_application(work, call, disabled)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

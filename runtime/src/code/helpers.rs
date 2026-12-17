@@ -81,7 +81,14 @@ impl Preflight {
 
 type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 
+struct LiveInput {
+    bytes: Vec<u8>,
+    slots: std::collections::BTreeMap<(usize, u32), u32>,
+}
+
 pub(super) struct Arena {
+    // Keyed by the pinned entry counter, independent of FASL-local IDs.
+    live_inputs: std::collections::BTreeMap<usize, (usize, LiveInput)>,
     preflight: Preflight,
     // Pinned image functions can be imported directly, without a symbol
     // vector. Index their identities lazily on the first such promotion.
@@ -129,7 +136,10 @@ impl Window {
             arena.code.tiering_counts().filter_map(|(site, heat)| {
                 let id = (site.definition as usize).checked_sub(1)?;
                 let body = arena.code.bodies.get(id)?;
-                if body.specialized {
+                if body.specialized
+                    || body.callable.entry.load(Ordering::Acquire)
+                        != arena.code.base.as_ptr().addr() + body.start
+                {
                     return None;
                 }
                 Some((site, heat, body.name.as_deref()?))
@@ -509,7 +519,12 @@ impl Window {
             Some(ticket.owner),
             &children,
         )?;
-        arena.code.promote(ticket, id)
+        let counter = arena.code.bodies[ticket.owner].counter;
+        arena.code.promote(ticket, id)?;
+        if let Some(counter) = counter {
+            arena.live_inputs.remove(&counter.as_ptr().addr());
+        }
+        Ok(())
     }
 
     /// Grant a trusted cold compiler the ability to install native code.
@@ -522,6 +537,7 @@ impl Window {
             code.next = POOL_BYTES;
             self.helpers = Some(Box::new(Arena {
                 preflight: Preflight::default(),
+                live_inputs: Default::default(),
                 originals: Default::default(),
                 code,
                 functions: Default::default(),
@@ -562,6 +578,82 @@ impl MissLog {
 }
 
 impl Arena {
+    // At a non-collecting entry the owner can reuse the exact T1 slots,
+    // including live named bindings. Decline any new import, inline frame
+    // or other relocation requiring Lisp, staging space or fresh roots.
+    pub(super) fn live_entry(
+        &mut self,
+        worker: &mut dyn LiveWorker,
+        counter: usize,
+        definition: usize,
+    ) -> Option<()> {
+        let (id, input) = self.live_inputs.get(&counter)?;
+        let id = *id;
+        let body = self.code.bodies.get(id)?;
+        let meta = &body.metadata;
+        if meta.definition as usize != definition
+            || body.counter?.as_ptr().addr() != counter
+            || body.callable.entry.load(Ordering::Acquire)
+                != self.code.base.as_ptr().addr() + body.start
+            || body.version.retry != HelperRetry::Initial
+            || meta.rest_start.is_some()
+        {
+            return None;
+        }
+        // SAFETY: the sole owner stopped at this pinned entry counter.
+        let heat = unsafe { (*body.counter?.as_ptr()).heat };
+        if heat < 65536 {
+            return None;
+        }
+        let ticket = self.code.body_ticket(id).ok()?;
+        let local = u32::try_from(id + 1).ok()?;
+        let request = LiveRequest {
+            definition: HELPER_DEFINITION_BIT | local,
+            revision: meta.revision,
+            epoch: ticket.generation,
+            operation: None,
+        };
+        let bytes = worker.check_helper(request, &input.bytes, &|| {
+            self.code
+                .operand_rows(local, meta.revision, Some(&body.version))
+        })?;
+        let mut obj = crate::object::verify(&bytes).ok()?;
+        let m = &obj.metadata;
+        if obj.target != Target::LinuxX64
+            || m.definition != meta.definition
+            || m.revision != meta.revision
+            || m.arity != meta.arity
+            || m.rest_start != meta.rest_start
+            || !m.osr_entries.is_empty()
+        {
+            return None;
+        }
+        for (_, patch) in &mut obj.patches {
+            let key = match *patch {
+                Destination::Local(_) => continue,
+                Destination::Resume(_, Phase::Before, Some(bytes))
+                    if bytes == meta.frame.tagged_end =>
+                {
+                    continue;
+                }
+                Destination::Slot(i) => (0, i),
+                Destination::Symbol(i) => (1, i),
+                Destination::String(i) => (2, i),
+                Destination::Literal(i) => (3, i),
+                _ => return None,
+            };
+            *patch = Destination::Slot(*input.slots.get(&key)?);
+        }
+        self.code.validate_compilation(&ticket).ok()?;
+        let candidate = self
+            .code
+            .install_body(obj, Some(id), &[], super::LinkMode::Helper, 0)
+            .ok()?;
+        self.code.promote(ticket, candidate).ok()?;
+        self.live_inputs.remove(&counter);
+        Some(())
+    }
+
     // Code in the helper arena is append-only. The site PC identifies
     // this exact installed candidate, independent of shared Core IDs.
     fn record_miss(&mut self, pc: usize, operation: u32) {
@@ -860,6 +952,7 @@ impl Arena {
                         if let Some(slot) =
                             self.named_slot(heap, value, resolver, &mut pending, &mut next)?
                         {
+                            indices.insert(key, slot);
                             *patch = Destination::Slot(slot);
                             continue;
                         }
@@ -883,6 +976,25 @@ impl Arena {
         let id = self
             .code
             .install_body(obj, baseline, children, super::LinkMode::Helper, 0)?;
+        if baseline.is_none()
+            && self.recording.is_none()
+            && let Some(counter) = self.code.bodies[id].counter
+            && let Some((heap, pools)) = source
+            && let Some(data) = heap.element(pools, 4)
+            && let Some(bytes) = heap.objects.octet_slice(data)
+            && bytes.len() <= 64 * 1024
+        {
+            self.live_inputs.insert(
+                counter.as_ptr().addr(),
+                (
+                    id,
+                    LiveInput {
+                        bytes: bytes.to_vec(),
+                        slots: indices,
+                    },
+                ),
+            );
+        }
         self.named_slots.extend(pending);
         self.used = next;
         Ok(id)

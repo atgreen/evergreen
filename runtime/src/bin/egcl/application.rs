@@ -588,10 +588,38 @@ impl LiveWorker for AutomaticHelpers {
 
     fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
         let key = (request.definition, Origin::Saved);
-        if request.operation.is_some()
-            || !eligible_library(name, heat)
-            || self.attempted.contains(&key)
-        {
+        if request.operation.is_some() || !eligible_library(name, heat) {
+            return None;
+        }
+        self.exchange(request, key, || {
+            Request::Linked(request.definition, request.revision, Vec::new())
+        })
+    }
+
+    fn check_helper(
+        &mut self,
+        request: LiveRequest,
+        core: &[u8],
+        samples: &dyn Fn() -> Vec<usize>,
+    ) -> Option<Vec<u8>> {
+        self.exchange(request, (request.definition, Origin::Helper), || {
+            Request::Helper(core.to_vec(), samples(), Vec::new())
+        })
+    }
+
+    fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
+    fn admitted(&mut self, _: LiveRequest, _: &str) {}
+    fn published(&mut self, _: usize, _: u32, _: u32, _: u64) {}
+}
+
+impl AutomaticHelpers {
+    fn exchange(
+        &mut self,
+        request: LiveRequest,
+        key: (u32, Origin),
+        job: impl FnOnce() -> Request,
+    ) -> Option<Vec<u8>> {
+        if self.attempted.contains(&key) {
             return None;
         }
         // The owner is stopped at a non-collecting entry. Never pass
@@ -620,25 +648,12 @@ impl LiveWorker for AutomaticHelpers {
             return result.ok();
         }
         if bg.live.is_none() {
-            bg.sender
-                .as_ref()?
-                .send(Request::Linked(
-                    request.definition,
-                    request.revision,
-                    Vec::new(),
-                ))
-                .ok()?;
+            bg.sender.as_ref()?.send(job()).ok()?;
             bg.live = Some(request);
         }
         None
     }
 
-    fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
-    fn admitted(&mut self, _: LiveRequest, _: &str) {}
-    fn published(&mut self, _: usize, _: u32, _: u32, _: u64) {}
-}
-
-impl AutomaticHelpers {
     pub(super) fn new(w: &mut Window, names: &[String]) -> Option<Self> {
         let input = names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT")?;
         let worker = Arc::new(std::sync::Mutex::new(None::<Background>));

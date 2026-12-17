@@ -16,6 +16,14 @@ pub struct LiveRequest {
 
 pub trait LiveWorker {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>>;
+    fn check_helper(
+        &mut self,
+        _request: LiveRequest,
+        _core: &[u8],
+        _samples: &dyn Fn() -> Vec<usize>,
+    ) -> Option<Vec<u8>> {
+        None
+    }
     fn check_entry(&mut self, request: LiveRequest, name: &str, _heat: u32) -> Option<Vec<u8>> {
         self.check(request, name)
     }
@@ -233,6 +241,12 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize
     let live = ctx.live.as_mut()?;
     if live.has_osr() {
         return None;
+    }
+    if counter.wrapping_sub(live.base.as_ptr().addr()) >= WINDOW {
+        return ctx
+            .helpers
+            .as_deref_mut()?
+            .live_entry(live.worker, counter, definition);
     }
     let id = definition.checked_sub(1)?;
     let body = ctx.bodies.get(id)?;
