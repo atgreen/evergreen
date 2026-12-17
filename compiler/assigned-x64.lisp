@@ -272,6 +272,17 @@
            (branch (cc target)
              (egcl.abi::octets c #x0f cc)
              (egcl.abi::reference c 0 target)))
+      (when (eq (machine-op-opcode op) :guard-word)
+        (destructuring-bind (slot expr bounds) (machine-op-immediate op)
+          (let* ((locations (map 'vector (lambda (name) (assigned-location plan name at))
+                                 (machine-op-inputs op)))
+                 (args (map 'vector #'x64-assigned-register locations)))
+            (assert (or (null bounds) (= (length args) (length bounds))))
+            (x64-guard-binding c slot fail 0)
+            (x64-masked-expression c expr bounds args #'branch fail
+                                   (lambda (i) (move '(:reg 11) (aref locations i))))
+            (move dst result)
+            (return-from encode-guarded-operation (list fail nil (third key) recipe)))))
       (destructuring-bind (left right) (machine-op-inputs op)
         (let* ((lhs (assigned-location plan left at)) (rhs (assigned-location plan right at))
                (kind (machine-op-opcode op)))
@@ -1003,60 +1014,74 @@
           (reject))
         (values result bounds)))))
 
+(defun x64-masked-expression (c expression bounds args branch miss &optional spill)
+  ;; Inputs stay intact for the original call. RAX accumulates the value
+  ;; and R11 holds either a spilled input or the last literal.
+  (let ((arity (length bounds)) cached)
+    (labels ((argument (i)
+               (or (aref args i)
+                   (progn
+                     (setf cached nil)
+                     (funcall spill i)
+                     11)))
+             (load-term (term dst)
+               (if (integerp term)
+                   (unless (and (= dst 11) (eql cached term))
+                     (x64-load-fixnum c dst term)
+                     (when (= dst 11) (setf cached term)))
+                   (let ((r (argument (second term))))
+                     (unless (= r dst) (x64-rr c #x89 dst r)))))
+             (compute (term)
+               (if (or (integerp term) (eq (first term) :arg))
+                   (load-term term 0)
+                   (let* ((rhs (third term))
+                          (r (if (integerp rhs) 11 (or (aref args (second rhs)) 11))))
+                     (compute (second term))
+                     (when (= r 11) (load-term rhs 11))
+                     (case (first term)
+                       (:rational-product
+                        ;; Remove one tag factor before multiplying.
+                        ;; SAR preserves the low bits of negative inputs.
+                        (egcl.abi::octets c #x48 #xd1 #xf8
+                                          (if (> r 7) #x49 #x48) #x0f #xaf
+                                          (+ #xc0 (mod r 8))))
+                       (t (x64-rr c (ecase (first term)
+                                      (:add #x01) (:sub #x29) (:logand #x21))
+                                  0 r)))))))
+      ;; OR combines tag and unsigned range violations for
+      ;; equal (unsigned-byte N) domains. Other intervals
+      ;; need independent comparisons.
+      ;; NIL bounds mean all arguments were proven at the call site.
+      (let ((limit (and bounds (second (aref bounds 0)))))
+        (if (and limit (eql 0 (first (aref bounds 0)))
+                 (zerop (logand limit (1+ limit)))
+                 (loop for pair across bounds always (equal pair (aref bounds 0))))
+            (progn
+              (x64-rr c #x89 0 (argument 0))
+              (loop for i from 1 below arity do (x64-rr c #x09 0 (argument i)))
+              (x64-test-fixnum c 0)
+              (funcall branch #x85 miss)
+              (load-term limit 11)
+              (x64-rr c #x39 11 0)
+              (funcall branch #x82 miss))
+            (dotimes (i arity)
+              (let ((pair (aref bounds i)))
+                (x64-rr c #x89 0 (argument i))
+                (egcl.abi::emit-fixnum-guard c (or (first pair) +fix-low+)
+                                            (or (second pair) +fix-high+) miss)))))
+      (compute expression))))
+
 (defun x64-masked-return (core)
   (multiple-value-bind (expression bounds) (masked-integer-return core)
     (when expression
       (cons nil
             (lambda (c args branch epilogue)
-              (let ((miss (gensym)) (arity (length bounds)) cached)
-                (labels ((load-term (term dst)
-                           (if (integerp term)
-                               (unless (and (= dst 11) (eql cached term))
-                                 (x64-load-fixnum c dst term)
-                                 (when (= dst 11) (setf cached term)))
-                               (x64-rr c #x89 dst (aref args (second term)))))
-                         (compute (term)
-                           (if (or (integerp term) (eq (first term) :arg))
-                               (load-term term 0)
-                               (let* ((rhs (third term))
-                                      (r (if (integerp rhs) 11 (aref args (second rhs)))))
-                                 (compute (second term))
-                                 (when (integerp rhs) (load-term rhs 11))
-                                 (case (first term)
-                                   (:rational-product
-                                    ;; Remove one tag factor before multiplying.
-                                    ;; SAR preserves the low bits of negative inputs.
-                                    (egcl.abi::octets c #x48 #xd1 #xf8
-                                                      (if (> r 7) #x49 #x48) #x0f #xaf
-                                                      (+ #xc0 (mod r 8))))
-                                   (t (x64-rr c (ecase (first term)
-                                                  (:add #x01) (:sub #x29) (:logand #x21))
-                                              0 r)))))))
-                  ;; OR combines tag and unsigned range violations for
-                  ;; equal (unsigned-byte N) domains. Other intervals
-                  ;; need independent comparisons.
-                  (let ((limit (second (aref bounds 0))))
-                    (if (and limit (eql 0 (first (aref bounds 0)))
-                             (zerop (logand limit (1+ limit)))
-                             (loop for pair across bounds always (equal pair (aref bounds 0))))
-                        (progn
-                          (x64-rr c #x89 0 (aref args 0))
-                          (loop for i from 1 below arity do (x64-rr c #x09 0 (aref args i)))
-                          (x64-test-fixnum c 0)
-                          (funcall branch #x85 miss)
-                          (load-term limit 11)
-                          (x64-rr c #x39 11 0)
-                          (funcall branch #x82 miss))
-                        (dotimes (i arity)
-                          (let ((pair (aref bounds i)))
-                            (x64-rr c #x89 0 (aref args i))
-                            (egcl.abi::emit-fixnum-guard c (or (first pair) +fix-low+)
-                                                        (or (second pair) +fix-high+) miss)))))
-                  (compute expression)
-                  (unless (= arity 1) (egcl.abi::octets c #xb9 1 0 0 0))
-                  (funcall epilogue #xf8)
-                  (egcl.abi::mark-label c miss)
-                  nil)))))))
+              (let ((miss (gensym)))
+                (x64-masked-expression c expression bounds args branch miss)
+                (unless (= (length bounds) 1) (egcl.abi::octets c #xb9 1 0 0 0))
+                (funcall epilogue #xf8)
+                (egcl.abi::mark-label c miss)
+                nil))))))
 
 (defun x64-early-return (ops arity cfg schedule)
   ;; Split a side-effect-free return arm before spilling incoming arguments.

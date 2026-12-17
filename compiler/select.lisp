@@ -73,7 +73,7 @@
         (ash value 1)))))
 
 (defun guarded-operation-p (op)
-  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref)))
+  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-word)))
 
 (defun array-layouts ()
   (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+ egcl.abi::+bit-vector-layout+
@@ -107,6 +107,19 @@
                        (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
                             (<= 0 (car rhs) 62) (car rhs))))))
     (cond
+      ((and (eq target :x64) (eq op :masked-inline))
+       (assert (instruction-before inst))
+       (destructuring-bind (slot expr bounds) (instruction-immediate inst)
+         (let* ((facts (and analysis (gethash inst (range-analysis-inputs analysis))))
+                ;; Range inputs also include the trailing effect token.
+                (proved (and (= (length inputs) (length bounds))
+                             (>= (length facts) (length bounds))
+                             (loop for fact in facts for pair across bounds always
+                               (and (integer-fact-p fact)
+                                    (or (null pair)
+                                        (<= (first pair) (car fact) (cdr fact) (second pair))))))))
+           (make-machine-op :source inst :opcode :guard-word :inputs inputs :outputs outputs
+                            :immediate (list slot expr (unless proved bounds)) :clobbers '(:flags)))))
       ;; A terminal register-only return has no scratch growth helper
       ;; and no continuation. The fixed shuffle consumes allocated inputs.
       ((and (eq op :return) (<= (length inputs) 3))

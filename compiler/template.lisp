@@ -2343,7 +2343,8 @@
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
              (assert (and (not *profile-t1*)
-                          (member op '(:add :sub :rational-product :logand :aref :svref :copy :constant))))
+                          (member op '(:add :sub :rational-product :logand :aref :svref :copy :constant
+                                       :masked-inline))))
              (funcall encoder replacement c #'load-home #'store-home))
             (:label
              (destructuring-bind (name) operands

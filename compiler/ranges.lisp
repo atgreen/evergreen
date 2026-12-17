@@ -79,6 +79,9 @@
     (case op
       (:constant (check-type imm (signed-byte 63)) (cons imm imm))
       (:copy (first inputs))
+      ;; The guard exits to T1 before the original call on any miss.
+      ;; Only a successful final LOGAND can feed the next iteration.
+      (:masked-inline (cons 0 (third (second imm))))
       (:commit (fix-range))
       ;; Successful physical and logical size reads return tagged counts.
       ;; A fill pointer can change later, so only bound this SSA value.

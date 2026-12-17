@@ -839,7 +839,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             PROFILE_SAMPLE if value < len => Destination::Local(value),
             // RIP-relative addresses for the landing and start of a
             // floating-point region, stored into the TLS descriptor.
-            0 if value < len && before.ends_with(&[0x4c, 0x8d, 0x1d])
+            0 if value < len
+                && before.ends_with(&[0x4c, 0x8d, 0x1d])
                 && (text[end as usize..].starts_with(&[0x4d, 0x89, 0x5a, 8])
                     || text[end as usize..].starts_with(&[0x4d, 0x89, 0x1a])) =>
             {
@@ -1352,12 +1353,25 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         // Repair and home moves contain no relocations.
         if let Destination::Local(target) = dest
             && resumes.last().is_some_and(|last| *target > last.pc)
-            && let Some(width) = match &text[..*pos as usize] {
-                [.., 0x0f, 0x80] => Some(2),
-                [.., 0xa8, 1, 0x0f, 0x85] => Some(4),
-                [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some(6),
+            && let Some((width, entry_only)) = match &text[..*pos as usize] {
+                [.., 0x0f, 0x80] => Some((2, false)),
+                [.., 0xa8, 1, 0x0f, 0x85] => Some((4, false)),
+                [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some((6, false)),
+                // A proven argument domain can leave only the binding
+                // guard at an inlined call. Expected already verifies
+                // the paired slot load and compare. Include the owner's
+                // nine bytes of relaxation space in the Before interval.
+                [.., 0x0f, 0x85]
+                    if index > 0
+                        && matches!(patches[index - 1], (at, Destination::Expected(0, _)) if at + 6 == *pos)
+                        && *pos >= 25
+                        && text[*pos as usize - 25..*pos as usize - 16]
+                            == [0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0] =>
+                {
+                    Some((25, false))
+                }
                 [.., 0x0f, 0x85] if index > 0 && rest_start.is_none() => {
-                    reader_guard_width(text, &patches[index - 1], *pos, *target)
+                    reader_guard_width(text, &patches[index - 1], *pos, *target).map(|w| (w, true))
                 }
                 _ => None,
             }
@@ -1366,7 +1380,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             if let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) {
                 let i = resumes.partition_point(|r| r.pc <= pos - width);
                 if i == 0
-                    || (width > 6 && i != 1)
+                    || (entry_only && i != 1)
                     || resumes[i - 1].phase != Phase::Before
                     || resumes[i - 1].operation != *op
                     || *phase != Phase::Before

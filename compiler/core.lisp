@@ -55,6 +55,7 @@
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)
+      (define '(:masked-inline) '(:dst :imm :inputs) :checked :one :support :canonical)
       (define '(:environment) '(:dst) :dynamic :one :support :general)
       (define '(:cell-store) '(:src :src) :runtime :none :support :general)
       (define '(:closure) '(:dst :src :src) :runtime :one :support :general)
