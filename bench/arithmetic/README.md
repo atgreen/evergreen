@@ -4639,3 +4639,31 @@ Tying AND to its dying operand removed a move and seven padding bytes
 without a resolved speed difference. Inserting 16 NOPs before SAR
 shifted IMUL from 0xe8 to 0xf8. The padded to regular CPU ratio was
 0.9998 [0.9992, 1.0006] including padding execution.
+
+### Guarded inlining of masked helpers (eg2-ewx3q.7)
+
+Re-run the named MIX-WORD workload above on Linux x86-64 with ordinary
+automatic promotion. Use 30f5e55c4 for BEFORE. Substitute sbcl for BEFORE
+for the typed comparison and add --sbcl-inline for the explicit INLINE run.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py BEFORE AFTER --masked-word \
+  --default-promotion --cpu --pairs 11 --iterations 280000000
+```
+
+Core Ultra 7 255H, CPU ns per iteration. Each row is a separate paired run.
+
+| Baseline | Baseline ns | New ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|
+| Previous EGCL | 1.34 | 1.26 | 0.9437 [0.9391, 0.9503] |
+| Typed SBCL | 1.72 | 1.26 | 0.7292 [0.7064, 0.7330] |
+| Typed SBCL with explicit INLINE | 1.07 | 1.26 | 1.1748 [1.1659, 1.1914] |
+| Previous EGCL vs padded candidate | 1.31 | 1.26 | 0.9570 [0.9554, 0.9578] |
+
+The caller compares the current binding with the pinned callable on each
+iteration. The initial word and both constants fit the declared domain.
+The final mask proves the same for the next iteration. The hot path
+therefore needs no argument tests and executes SAR, IMUL, ADD, MOVABS
+and AND after the guard. Redefinition exits before the original call.
+The placement control inserts 16 executed NOPs before the binding guard,
+moving IMUL from 0x92 to 0xa2. These numbers cover one recurrence.

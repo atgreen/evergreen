@@ -578,6 +578,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert hot[mul - 1:mul + 3] == ["sar", "imul", "add", "and"]
     assert not any(op.startswith("call") for op in hot)
     [loop] = installed(dump, "COMMON-LISP-USER::MIX-LOOP")
+    for mix_name in ("MANY-MIX-WORD", "CHECKED-MIX-WORD", "NO-MIX-WORD"):
+        [code] = installed(dump, "COMMON-LISP-USER::" + mix_name)
+        hot = [op.split()[0] for _, op in decode(code, work)]
+        hot = hot[:hot.index("ret")]
+        if mix_name == "NO-MIX-WORD":
+            assert "imul" not in hot
+        else:
+            assert "imul" in hot and "call" not in hot
     ops = [op.split()[0] for _, op in decode(loop, work)]
     mul = ops.index("imul")
     assert ops[mul - 1:mul + 4] == ["sar", "imul", "add", "and", "add"]
@@ -1891,6 +1899,29 @@ def check_masked_arithmetic(call):
     assert call("(let ((n (egcl-prim:clock 5))) "
                 "(dotimes (i 100) (mix-word #xffffffff #xfffffffd #xfffffffb)) "
                 "(- (egcl-prim:clock 5) n))") == "0"
+
+
+    for name, decl, z in (("many-mix-word", "", "#xfffffffb"),
+                          ("checked-mix-word", "", "arg"),
+                          ("no-mix-word", "(declare (notinline mix-word))", "#xfffffffb")):
+        variable = z == "arg"
+        args = "n arg" if variable else "n"
+        call(f"(defun {name} ({args}) {decl} (let ((x #xffffffff) (y #xfffffffd) (z {z})) "
+             "(dotimes (i n x) (setq x (mix-word x y z)))))")
+        deadline = time.monotonic() + 30
+        extra = " #xfffffffb" if variable else ""
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} 30000{extra})") == "3972836975"
+            time.sleep(.02)
+        assert call(f"({name} 0{extra})") == "4294967295"
+        assert call(f"({name} 30000{extra})") == "3972836975"
+    assert call("(handler-case (checked-mix-word 2 :bad) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    call("(defvar *mix-count* 0)")
+    call("(defun mix-word (x y z) (incf *mix-count*) (values (+ x (- y z)) 42))")
+    assert call("(many-mix-word 4)") == "4294967303"
+    assert call("*mix-count*") == "4"
 
 
 def check_double_inline(call):
