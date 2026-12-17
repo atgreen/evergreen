@@ -632,6 +632,14 @@
                        (machine-op-inputs op) nil (machine-op-outputs op) nil
                        (machine-op-immediate op) nil (machine-op-tie op) nil
                        (machine-op-clobbers op) nil))
+                (:template
+                 ;; SETF still performs the checked mutation and barrier.
+                 ;; Only its redundant return to a frame home disappears.
+                 (when (member (instruction-op inst) '(:store :svstore :char-store :schar-store))
+                   (unless (machine-function-unused-store-results machine)
+                     (setf (machine-function-unused-store-results machine) (make-hash-table)))
+                   (setf (gethash (instruction-id inst) (machine-function-unused-store-results machine)) t
+                         (machine-op-outputs op) nil)))
                 (:leaf
                  ;; Keep the checking operation, including its error
                  ;; edge. Only the field load and result store disappear.

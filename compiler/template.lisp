@@ -1440,7 +1440,7 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
-(defun emit-vector-call (c mode inputs homes failure transfer)
+(defun emit-vector-call (c mode inputs homes failure transfer &optional discard-result)
   (flet ((load-input (reg h)
            (assert (<= 0 h (1- homes)))
            (octets c (if (< reg 8) #x48 #x4c) #x8b (logior #x85 (ash (logand reg 7) 3)))
@@ -1490,7 +1490,13 @@
                              (lambda ()
                                (load-input 2 value)
                                (emit-tagged-store c (- 16 +heap-tag+) t)))
-         (load-input 0 value))))))
+         (unless discard-result (load-input 0 value)))))))
+
+(defun emit-indexed-store (c op operands homes bad-list transfer store-home discard)
+  (destructuring-bind (dst owner index value &optional slot) operands
+    (emit-vector-call c op (list owner index value) homes
+                      (indexed-miss c bad-list slot owner index value) transfer discard)
+    (unless discard (funcall store-home dst 0))))
 
 (defvar *structure-error-link* nil)
 
@@ -1989,7 +1995,8 @@
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
-                        (forward-joins (not (or shuffle selected))) wide-named-loads reader-guard)
+                        (forward-joins (not (or shuffle selected))) wide-named-loads reader-guard
+                        unused-store-results)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -2430,10 +2437,8 @@
             ((:store :svstore :char-store :schar-store)
              (unless (and shuffle (eq op :svstore)
                           (funcall shuffle :svstore id c #'load-home #'store-home operands))
-               (destructuring-bind (dst owner index value &optional slot) operands
-                 (emit-vector-call c op (list owner index value) homes
-                                   (indexed-miss c bad-list slot owner index value) transfer)
-                 (store-home dst 0))))
+               (emit-indexed-store c op operands homes bad-list transfer #'store-home
+                                   (and unused-store-results (gethash id unused-store-results)))))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
                (emit-vector-call c mode inputs homes bad-list transfer)

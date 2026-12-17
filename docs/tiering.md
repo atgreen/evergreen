@@ -2461,6 +2461,20 @@ bounds, no per-iteration load remains. The pass keeps generic arithmetic,
 overflow guards, calls, multiple-value effects and heap writes. It
 skips grouped and OSR graphs, and does not prune edge parameters.
 
+An indexed SETF has two observable roles. It changes the array and
+returns the assigned value. When nothing consumes that return, T2
+still checks the owner, index and element, performs the mutation and
+runs the required GC barrier. It skips reloading the value and writing
+it to the expression's destination slot. The same rule applies when
+a previous SVREF already proved a constant subscript was valid.
+An outgoing argument or recovery use keeps the destination live.
+
+In `(dotimes (i n v) (setf (svref v i) value))` the x86-64 worker
+body shrank from 583 to 569 bytes. The indexed heap write remained.
+Two seven-byte MOV instructions between the write and the next loop
+iteration disappeared. In `(incf sum (setf (svref v i) i))` the sum
+still consumes the returned value.
+
 For example, in a plain worker-enabled session run the following
 function until its tier reaches 2.
 

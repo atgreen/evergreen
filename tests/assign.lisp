@@ -628,6 +628,16 @@
          (proofs (x64-access-proofs machine (schedule-assignment machine))))
     (assert (eql (gethash 4 proofs) (if (< index 268435455) index :bounds)))))
 
+(dolist (kind '(:store :svstore :char-store :schar-store))
+  (dolist (returns '((0) (3) (0 3)))
+    (let* ((ops `((1 ,kind 3 0 1 2) (2 :return ,@returns)))
+           (m (build-assigned-machine (test-core 3 4 ops) 928 1 :target :x64))
+           (op (live-site m 1)))
+      (assert (eq :template (machine-op-opcode op)))
+      (assert (= 3 (length (machine-op-inputs op))))
+      (assert (= (if (member 3 returns) 1 0) (length (machine-op-outputs op))))
+      (emit-assigned-x64 m))))
+
 (flet ((store-proof (ops)
          (let* ((machine (build-assigned-machine (test-core 2 7 ops) 928 1 :target :x64))
                 (proofs (x64-access-proofs machine (schedule-assignment machine))))
@@ -655,6 +665,16 @@
     (assert (= 1 (first (gethash 6 proofs))))
     (dolist (id '(3 4 5))
       (assert (eq (gethash id proofs) (unless live :omit))))))
+
+;; A preceding read proves slot one is in bounds. Only the private
+;; result store is dead, even on the fast constant-displacement path.
+(let* ((ops '((1 :constant 2 1) (2 :svref 3 0 2)
+              (3 :svstore 4 0 2 1) (4 :return 3)))
+       (m (build-assigned-machine (test-core 2 5 ops) 928 1 :target :x64))
+       (proofs (x64-access-proofs m (schedule-assignment m))))
+  (assert (= 1 (first (gethash 3 proofs))))
+  (assert (gethash 3 (machine-function-unused-store-results m)))
+  (emit-assigned-x64 m))
 
 ;; A non-NIL predicate proves its original input, not the truth
 ;; operand or another definition of the same slot. The miss proves

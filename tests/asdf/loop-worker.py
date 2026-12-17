@@ -329,6 +329,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
             check_discarded_results(call, work)
+            check_store_results(call)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -1058,6 +1059,31 @@ def check_discarded_results(call, work):
         assert call(f"({name} 0 {bad})") == "37"
         assert call(f"({name} 4 {good})") == "37"
         assert call(f"(handler-case ({name} 1 {bad}) (type-error () :caught))") == ":CAUGHT"
+
+
+def check_store_results(call):
+    call("(defparameter *store-out* (make-array 20000))")
+    call("(defun store-walk (v n value) (dotimes (i n v) (setf (svref v i) value)))")
+    call("(defun store-sum (v n) (let ((x 0)) (dotimes (i n x) (incf x (setf (svref v i) i)))))")
+    for name, probe, expected in (("store-walk", "(svref (store-walk *store-out* 20000 42) 19999)", "42"),
+                                  ("store-sum", "(store-sum *store-out* 20000)", "199990000")):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(probe) == expected
+            time.sleep(.02)
+        assert call(probe) == expected
+    # The result home is dead, but the old vector must still retain its
+    # new contents. The following collection must trace the young list.
+    call("(egcl-ext:gc :full t)")
+    assert call("(eq *store-out* (store-walk *store-out* 3 (list 8 9)))") == "T"
+    call("(egcl-ext:gc)")
+    assert call("(list (svref *store-out* 0) (svref *store-out* 2) (svref *store-out* 3))") == "((8 9) (8 9) 3)"
+    assert call("(handler-case (store-walk (vector 1 2) 3 9) (type-error () :bounds))") == ":BOUNDS"
+    # A nonlocal exit must leave the successful prefix visible to cleanup.
+    assert call("(let ((v (vector 1 2)) (seen nil)) "
+                "(handler-case (unwind-protect (store-walk v 3 9) "
+                "(setf seen (list (svref v 0) (svref v 1)))) (type-error () seen)))") == "(9 9)"
 
 
 def check_inline_closures(call, work):
