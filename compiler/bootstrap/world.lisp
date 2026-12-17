@@ -216,7 +216,7 @@
 ;;; EGCL-MOP's other names, such as its generic functions, are ordinary
 ;;; definitions made when the image is built.
 (defparameter *mop-library-functions*
-  '("SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
+  '("STRUCTURE-PARTS" "READ-STRUCTURE" "SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
     "STANDARD-COMPUTE-DEFAULT-INITARGS" "STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"
     "STANDARD-SLOT-MAKUNBOUND" "CLASS-DIRECT-SUPERCLASSES" "CLASS-DIRECT-SUBCLASSES" "CLASS-PRECEDENCE-LIST"
     "CLASS-DIRECT-SLOTS" "CLASS-SLOTS" "CLASS-DIRECT-DEFAULT-INITARGS" "CLASS-DEFAULT-INITARGS"
@@ -510,7 +510,9 @@
                     :interns '("STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"
                                "STANDARD-SLOT-MAKUNBOUND"
                                "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
-                               "STANDARD-COMPUTE-DEFAULT-INITARGS"))
+                               "STANDARD-COMPUTE-DEFAULT-INITARGS"
+                               ;; The reader's #S.
+                               "READ-STRUCTURE" "STRUCTURE-PARTS"))
     (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
     (select-package w "CL-USER")
     w))

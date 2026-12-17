@@ -190,8 +190,26 @@
 
 ;; Strings and vectors of characters can be EQUALP. Sample both the
 ;; same way, bounding traversal even for nested or circular vectors.
+;;; Numbers that are = hash alike, as EQUALP compares them: a float as its
+;;; exact rational (CLHS 12.1.4.1), a ratio by its parts, a complex with a
+;;; zero imaginary part as its real part. The number library is reached
+;;; through symbols, so units without it still link.
+(defun %number-equalp-hash (x)
+  (cond ((typep x 'fixnum) (%key-hash x))
+        ((not (fboundp 'rational)) (%key-hash x))
+        ((complexp x)
+         (let ((re (funcall 'realpart x)) (im (funcall 'imagpart x)))
+           (if (funcall 'zerop im)
+               (%number-equalp-hash re)
+               (%mix (%number-equalp-hash re) (%number-equalp-hash im)))))
+        ((floatp x) (%number-equalp-hash (funcall 'rational x)))
+        ((integerp x) (%key-hash (funcall 'logand x most-positive-fixnum)))
+        (t (%mix (%number-equalp-hash (funcall 'numerator x))
+                 (%number-equalp-hash (funcall 'denominator x))))))
+
 (defun %equalp-hash (key depth)
   (cond ((zerop depth) 17)
+        ((numberp key) (%number-equalp-hash key))
         ((characterp key) (char-code (char-upcase key)))
         ;; Table equality ignores insertion order and storage identity.
         ((%table-p key) (%table-count key))
