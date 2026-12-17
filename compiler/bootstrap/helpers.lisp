@@ -1059,7 +1059,8 @@
         (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-stream-package w))
         ;; The printer's fallback for standard objects and structures.
         (import (list (intern "%RUN-USER-PRINT" (world-mop-package w))
-                      (intern "%OBJECT-PRINT-PARTS" (world-mop-package w)))
+                      (intern "%OBJECT-PRINT-PARTS" (world-mop-package w))
+                      (intern "%STRUCTURE-PRINT-PARTS" (world-mop-package w)))
                 (world-stream-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-mop-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-stream-package w))

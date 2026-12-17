@@ -54,6 +54,19 @@
 
 ;;; Printing standard objects and structures. A PRINT-OBJECT method the
 ;;; user defined runs first: %RUN-USER-PRINT returns T when one applied.
+;;; A user PRINT-OBJECT method applies to OBJECT (without running it).
+(defun %user-print-method-p (object)
+  (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
+    (and state (%applicable-methods (car state) (list object *standard-output*) (cdr state)) t)))
+
+;;; The name and slots of a structure the printer writes as #S(...), or
+;;; NIL: not a structure, or a user PRINT-OBJECT method applies.
+(defun %structure-print-parts (object)
+  (and (not (%instance-p object)) (not (%meta-p object)) (%structure-row object)
+       (not (%user-print-method-p object))
+       (let ((parts (%object-print-parts object)))
+         (and (eq (car parts) :structure) (cons (second parts) (third parts))))))
+
 (defun %run-user-print (object stream)
   (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
     (when (and state (%applicable-methods (car state) (list object stream) (cdr state)))
