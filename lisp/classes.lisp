@@ -4,7 +4,10 @@
 ;;; Bootstrap class identities. The host supplies the translation from
 ;;; syntax names to target symbols. Native calls use identity translation.
 (defstruct (%meta (:constructor %new-meta (name)) (:copier nil))
-  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults pending waiters)
+  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults pending waiters
+  ;; The class's own slots, as an instance of a user metaclass, and the
+  ;; DEFCLASS options that metaclass was given.
+  fields options)
 
 (defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
   class fields)
@@ -164,6 +167,11 @@
 
 (defun %slot-fields (object name)
   #+egcl (when (functionp object) (setq object (%instance-storage object)))
+  ;; A class holds the slots its metaclass defines.
+  (when (and (%meta-p object) (%meta-fields object))
+    (let ((shared (%meta-shared (%meta-metaclass object))))
+      (return-from %slot-fields
+        (or (and shared (fourth (assoc name shared))) (%meta-fields object)))))
   (if (%instance-p object)
       (let ((shared (%meta-shared (%instance-class object))))
         (or (and shared (fourth (assoc name shared))) (%instance-fields object)))

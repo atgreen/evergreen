@@ -2632,6 +2632,9 @@
           (:copy (setf (aref origins (third op)) (aref origins (fourth op))))
           (:poll)
           (:structure
+           ;; Only an allocation counts; reads and writes carry other descriptors.
+           (unless (and (eq (first (fourth op)) :allocate) (= (length (fourth op)) 3))
+             (return nil))
            (destructuring-bind (kind layout checks) (fourth op)
              (return
                (and (eq kind :allocate) (integerp layout)

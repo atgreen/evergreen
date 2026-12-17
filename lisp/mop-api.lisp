@@ -105,8 +105,11 @@
         (unless (assoc (car row) out)
           (push (list (car row) nil (cdr row)) out))))))
 
-;;; A slot definition: an instance of KIND made with AMOP's initargs.
-(defun %slot-definition (kind name initargs initfunction info location)
+;;; A slot definition: an instance of KIND made with AMOP's initargs. For
+;;; a class whose metaclass is a user class, the metaclass's
+;;; DIRECT-/EFFECTIVE-SLOT-DEFINITION-CLASS method picks the class, and the
+;;; slot's extra DEFCLASS options are initargs too (AMOP 5.4.2).
+(defun %slot-definition (kind name initargs initfunction info location &optional class)
   (let ((args (list :name name :initargs initargs :initform (getf info :initform)
                     :initfunction initfunction :type (getf info :type t)
                     :allocation (getf info :allocation :instance)
@@ -114,7 +117,15 @@
     (if (eq kind 'egcl-mop:standard-direct-slot-definition)
         (setf args (list* :readers (getf info :readers) :writers (getf info :writers) args))
         (setf args (list* :location location args)))
-    (%instantiate (%classes-table) (find-class kind) args)))
+    (setf args (append args (getf info :extra)))
+    (if (and class (%user-metaclass-p (%meta-metaclass class)))
+        (let ((chooser (if (eq kind 'egcl-mop:standard-direct-slot-definition)
+                           'egcl-mop:direct-slot-definition-class
+                           'egcl-mop:effective-slot-definition-class)))
+          (apply #'make-instance
+                 (if (fboundp chooser) (apply chooser class args) (find-class kind))
+                 args))
+        (%instantiate (%classes-table) (find-class kind) args))))
 
 (defun %slot-definition-field (slot name)
   (unless (%class-instance-p slot 'egcl-mop:slot-definition)
@@ -153,7 +164,7 @@
                                                   (first slot) (second slot) (third slot)
                                                   (or (fifth slot)
                                                       (list :allocation (if (fourth slot) :class :instance)))
-                                                  nil))
+                                                  nil class))
                               slots))))))
 
 (defun %class-slots (class)
@@ -176,7 +187,8 @@
                                            :documentation (getf info :documentation))
                                      (if (fourth row)
                                          (fourth row)
-                                         (prog1 index (setf index (+ index 1)))))))
+                                         (prog1 index (setf index (+ index 1))))
+                                     class)))
                                 slots)))))))
 
 ;;; The initform and documentation of the most specific direct slot that

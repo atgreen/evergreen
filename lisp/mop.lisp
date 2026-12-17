@@ -281,7 +281,8 @@
               (%meta-pending class) t
               (gethash name table) class))))
 
-(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class) resolve)
+(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class) resolve
+                      options)
   (let ((table (%classes-table)))
     ;; Retain the actual class identity and defer slot layout. Wait on
     ;; just one parent at a time, so a diamond finalizes only once.
@@ -296,15 +297,49 @@
             (setf (%meta-parents class) parents
                   (%meta-metaclass class) (%lookup-class table metaclass t)
                   (%meta-waiters missing)
-                  (acons name (lambda () (%define-class name bases nil slots defaults metaclass resolve))
+                  (acons name (lambda () (%define-class name bases nil slots defaults metaclass resolve
+                                                       options))
                          (loop for row in (%meta-waiters missing) unless (eq name (car row)) collect row)))
             (return-from %define-class class)))
         (unless order (setf order (funcall resolve name bases #'%class-direct-names)))))
     (let* ((class (%install-class table metaclass name bases order slots defaults))
            (waiting (%meta-waiters class)))
+      (%initialize-class-fields class options)
       (setf (%meta-waiters class) nil)
       (dolist (row waiting) (funcall (cdr row)))
       class)))
+
+;;; A class whose metaclass is a user class holds that metaclass's slots.
+;;; OPTIONS are the DEFCLASS options as initargs (AMOP 5.4.2); a slot not
+;;; given by one takes its initform, or stays unbound.
+(defun %user-metaclass-p (metaclass)
+  (not (member (%meta-name metaclass) '(standard-class egcl-ext:funcallable-standard-class
+                                        structure-class built-in-class))))
+
+(defun %initialize-class-fields (class options)
+  (let ((metaclass (%meta-metaclass class)))
+    (setf (%meta-options class) options)
+    ;; With a user metaclass on either side, the metaclass decides which
+    ;; superclasses are valid (AMOP VALIDATE-SUPERCLASS).
+    (when (and (fboundp 'egcl-mop:validate-superclass)
+               (or (%user-metaclass-p metaclass)
+                   (some (lambda (p) (%user-metaclass-p (%meta-metaclass p))) (%meta-parents class))))
+      (dolist (parent (%meta-parents class))
+        (unless (funcall 'egcl-mop:validate-superclass class parent)
+          (error "~S cannot be a superclass of ~S: define a VALIDATE-SUPERCLASS method"
+                 (%meta-name parent) (%meta-name class)))))
+    (when (%user-metaclass-p metaclass)
+      (let ((fields (make-array (%meta-field-count metaclass))) (i 0))
+        (dolist (slot (%meta-slots metaclass))
+          (unless (fourth slot)
+            (let ((supplied (loop for tail on options by #'cddr
+                                  when (member (car tail) (second slot)) return tail)))
+              (setf (svref fields i) (car slot)
+                    (svref fields (+ i 1)) (cond (supplied (cadr supplied))
+                                                 ((third slot) (funcall (third slot)))
+                                                 (t '%unbound)))
+              (setf i (+ i 2)))))
+        (setf (%meta-fields class) fields)))))
 
 ;; The single captured pair owns both the storage and the current function.
 ;; Neither the instance nor an obsolete target needs a global table entry.
