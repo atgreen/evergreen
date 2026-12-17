@@ -1756,6 +1756,14 @@ slots. Assign each ID before following any edge, including backedges."
                 (lift-lambda (second x) vars))
                ((eq (car x) 'function)
                 (destructuring-bind (name) (cdr x)
+                  ;; As function objects these must take arrays of any rank,
+                  ;; as their calls do (eg2-7cbo).
+                  (when (and (md-array-library)
+                             (member name (list (standard-name s "ARRAY-TOTAL-SIZE")
+                                                (standard-name s "ROW-MAJOR-AREF"))))
+                    (setf name (intern (if (eq name (standard-name s "ROW-MAJOR-AREF"))
+                                           "%MD-ROW-MAJOR-AREF" "%MD-TOTAL-SIZE")
+                                       (md-array-library))))
                   ;; Capture the current function, not a call-site forwarder.
                   (when (and helper-slot (world-resident (session-world s))
                              (or (source-function-name-p s name)
