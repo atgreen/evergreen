@@ -808,7 +808,10 @@
          (setf (gethash name (session-declarations s)) (compile-helper s args body))
          (when loadp (record-action s form))))
       ((and (world-mop-package w) (eq op (standard-name s "DEFCLASS")))
-       (register-class s form mode loadp env))
+       (register-class s form mode loadp env)
+       ;; DEFCLASS returns the class (CLHS).
+       (when (and mode (session-function-publisher s))
+         (funcall 'find-class (second form) nil)))
       ((and (world-mop-package w) (eq op (standard-name s "DEFGENERIC")))
        (when (and mode (session-helper-installer s)) (register-generic s form t))
        (when loadp (register-generic s form nil))

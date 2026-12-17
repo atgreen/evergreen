@@ -384,7 +384,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert any("0x11(%r11,%rcx,8),%rax" in op for op in probe), probe
     assert any("0x69(%r11,%rcx,8),%r11" in op for op in probe), probe
     for helper in ("%LOOKUP-CLASS-ENTRY", "%DISPATCH-ONE"):
-        [body] = installed(dump, "EGCL-MOP::" + helper)
+        [body] = installed(dump, "EGCL-CLOS::" + helper)
         assert body
         if helper == "%LOOKUP-CLASS-ENTRY":
             # The first key dominates all remaining key and payload reads.
@@ -394,7 +394,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert not any(op.startswith("movups") for op in ops)
     # Wide hits should not initialize the roots for method selection.
     for helper, limit in (("%DISPATCH-ONE", 40), ("%SECONDARY-MISS", 10)):
-        [body] = installed(dump, "EGCL-MOP::" + helper)
+        [body] = installed(dump, "EGCL-CLOS::" + helper)
         clears = sum(op.startswith("movups") for _, op in decode(body, work))
         assert clears <= limit, (helper, clears)
     [baseline] = installed(dump, "COMMON-LISP-USER::CHECKED-READ-SUM", "T1")
@@ -1495,7 +1495,7 @@ def warm_helpers(call, work, form, *helpers):
     # The saved helpers have no user-visible package. Wait for their
     # actual installed entries before checking the cache miss paths.
     deadline = time.monotonic() + 30
-    pending = {f"T2:EGCL-MOP::{name}\0".encode() for name in helpers}
+    pending = {f"T2:EGCL-CLOS::{name}\0".encode() for name in helpers}
     overlap = max(map(len, pending)) - 1
     with (work / "profile.dump").open("rb") as stream:
         tail = b""
