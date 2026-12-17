@@ -196,6 +196,8 @@ def main():
     mode.add_argument("--stride", choices=("vector", "octets"), help="sum the 256 odd-indexed elements")
     parser.add_argument("--lexical-vector", action="store_true",
                         help="read *xs* once outside the --stride driver loop")
+    parser.add_argument("--repeat-length", action="store_true",
+                        help="evaluate LENGTH in the --stride loop test")
     parser.add_argument("--equality-limit", choices=("fixed", "length"),
                         help="sum octets with recursive LABELS until the index equals 100 or LENGTH")
     parser.add_argument("--fixnum-sum", action="store_true", help="also declare the octet accumulator")
@@ -210,6 +212,8 @@ def main():
     args = parser.parse_args()
     if args.lexical_vector and not args.stride:
         parser.error("--lexical-vector needs --stride")
+    if args.repeat_length and not args.stride:
+        parser.error("--repeat-length needs --stride")
     if args.equality_limit and not args.sum_octets:
         parser.error("--equality-limit needs --sum-octets")
     if args.fixnum_sum and not (args.sum_octets and args.typed):
@@ -240,12 +244,13 @@ def main():
         item = "(svref v i)" if vector else "(aref v i)"
         if args.typed and vector:
             item = f"(the fixnum {item})"
+        binding, bound = ("", "(length v)") if args.repeat_length else ("(n (length v))", "n")
         sources = [
             f"(defparameter *xs* (make-array 513 :element-type {kind} :initial-element 2))",
             f"""(defun stride (v) {decl}
-                  (let ((n (length v)) (i 1) (sum 0)) {counters}
+                  (let ({binding} (i 1) (sum 0)) {counters}
                     (tagbody again
-                      (if (< i n) (progn (incf sum {item}) (incf i 2) (go again)) nil))
+                      (if (< i {bound}) (progn (incf sum {item}) (incf i 2) (go again)) nil))
                     sum))""",
             ("""(defun many-stride (n)
                   (let ((s 0) (v *xs*)) (dotimes (i n s) (incf s (stride v)))))"""

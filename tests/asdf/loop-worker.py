@@ -1047,12 +1047,16 @@ def check_repeated_vector(call, work):
 
 def check_strided_reads(call, work):
     for name, op, kind in (("stride-typed", "svref", "t"),
+                           ("repeat-typed", "svref", "t"),
+                           ("repeat-vector", "svref", "t"),
+                           ("repeat-octets", "aref", "'(unsigned-byte 8)"),
                            ("stride-vector", "svref", "t"),
                            ("stride-octets", "aref", "'(unsigned-byte 8)")):
         call(f"(defparameter *steps* (make-array 20001 :element-type {kind} :initial-element 2))")
-        decl = "(declare (fixnum i))" if name == "stride-typed" else ""
-        call(f"(defun {name} (v) (let ((n (length v)) (i 1) (sum 0)) {decl} "
-             f"(tagbody again (if (< i n) (progn (incf sum ({op} v i)) "
+        decl = "(declare (fixnum i))" if name.endswith("-typed") else ""
+        binding, bound = ("", "(length v)") if name.startswith("repeat-") else ("(n (length v))", "n")
+        call(f"(defun {name} (v) (let ({binding} (i 1) (sum 0)) {decl} "
+             f"(tagbody again (if (< i {bound}) (progn (incf sum ({op} v i)) "
              "(incf i 2) (go again)) nil)) sum))")
         deadline = time.monotonic() + 30
         while call(f"(egcl-ext:function-tier '{name})") != "2":
@@ -1085,8 +1089,28 @@ def check_strided_reads(call, work):
         assert call(f"({name} nil)") == "0"
         if op == "aref":
             assert call(f"({name} #(0 10 0 20))") == "30"
+            assert call(f"({name} (make-array 8 :element-type '(unsigned-byte 8) "
+                        ":initial-element 2 :adjustable t :fill-pointer 3))") == "2"
         else:
             assert call(f"({name} #(0 4611686018427387903 0 1))") == "4611686018427387904"
+
+    # An adjustable vector must miss at entry before the first effect.
+    # The new fill pointer stops the loop immediately after that trip.
+    call("(defparameter *shrink-input* (make-array 20001 :element-type '(unsigned-byte 8) "
+         ":initial-element 2))")
+    call("(defun repeat-shrink (v shrink) (let ((i 1) (sum 0)) "
+         "(tagbody again (if (< i (length v)) "
+         "(progn (incf sum (aref v i)) (when shrink (setf (fill-pointer v) 2)) "
+         "(incf i 2) (go again)) nil)) sum))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'repeat-shrink)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(repeat-shrink *shrink-input* nil)") == "20000"
+        time.sleep(.02)
+    body = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::REPEAT-SHRINK"))[-1]
+    assert any("movzbl" in op and "0x9(%" in op for _, op in decode(body, work))
+    assert call("(let ((v (make-array 8 :element-type '(unsigned-byte 8) :initial-element 2 "
+                ":adjustable t :fill-pointer 8))) (list (repeat-shrink v t) (length v)))") == "(2 2)"
 
 
 def check_discarded_results(call, work):
