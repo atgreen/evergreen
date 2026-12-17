@@ -1,0 +1,21 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; SUBTYPEP over numeric intervals, MEMBER, arrays, conses and AND/OR/NOT.
+(defun st (a b) (multiple-value-list (subtypep a b)))
+(list (st '(integer 0 10) '(integer 0 11)) (st '(integer 0 11) '(integer 0 10))
+      (st '(integer 1 5) '(real 0 10)) (st 'integer 'rational) (st 'rational 'integer)
+      (st '(integer (0) (5)) '(integer 1 4)) (st 'fixnum 'integer) (st 'bit '(mod 2)))
+(list (st '(single-float 0.0 10.0) '(single-float 0.0 11.0)) (st '(double-float 0.0d0 10.0d0) '(double-float 0.0d0 11.0d0))
+      (st 'single-float 'float) (st 'float 'single-float) (st '(float 0.0) '(real 0)) (st 'short-float 'single-float)
+      (st '(single-float (0.0)) '(single-float 0.0)) (st '(real 1 2) '(real 0 3)) (st 'real 'number))
+(list (st '(rational 1/2 3/2) '(real 0 2)) (st 'ratio 'rational) (st 'integer 'ratio)
+      (st '(eql 5) '(integer 0 10)) (st '(member 1 2 3) '(integer 0 3)) (st '(member 1 a) 'integer)
+      (st 'null 'list) (st 'null 'symbol) (st 'boolean 'symbol) (st '(member) 'integer))
+(list (st 'string 'vector) (st 'simple-string 'string) (st 'string 'simple-string) (st 'bit-vector 'vector)
+      (st '(vector t) 'simple-vector) (st 'simple-vector '(vector t)) (st '(array t (2 3)) '(array t (* *)))
+      (st '(array t (2 3)) 'vector) (st 'vector 'sequence) (st 'list 'sequence))
+(list (st '(cons integer integer) '(cons number number)) (st '(cons number) '(cons integer)) (st 'cons 'list)
+      (st '(and integer (not fixnum)) 'integer) (st '(or integer single-float) 'real)
+      (st '(not integer) '(not (integer 0 5))) (st 'complex 'number) (st 'character 'atom) (st 'cons 'atom))
+(list (st 'standard-char 'character) (st 'character 'base-char) (st 'symbol 'atom) (st 'hash-table 'atom)
+      (st 'integer 'character) (st 'nil 'integer) (st 'integer t))

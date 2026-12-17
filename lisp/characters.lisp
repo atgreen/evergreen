@@ -70,6 +70,10 @@
   (%require (null environment))
   #+egcl (setf left (%expand-type left) right (%expand-type right))
   (when (equal left right) (return-from %subtypep (values t t)))
+  ;; The type algebra in types.lisp, when this image has it.
+  (when (fboundp '%ctype-subtypep)
+    (multiple-value-bind (hit known) (funcall '%ctype-subtypep left right)
+      (when known (return-from %subtypep (values hit t)))))
   (multiple-value-bind (hit known) (%interval-subtypep left right)
     (when known (return-from %subtypep (values hit t))))
   (let ((a (%character-type-mask left)) (b (%character-type-mask right)))

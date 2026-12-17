@@ -253,6 +253,8 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
                 "\n",
                 include_str!("../../../../lisp/characters.lisp"),
                 "\n",
+                include_str!("../../../../lisp/types.lisp"),
+                "\n",
                 include_str!("../../../../lisp/mop.lisp")
             ),
         ),
