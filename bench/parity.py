@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import median
 import sys
 
-from adaptive import CONTROLS, INLINE_CONTROLS, KERNELS, OFFSETS, loop_pc
+from adaptive import CONTROLS, INLINE_CONTROLS, KERNELS, OFFSETS, disassemble, loop_pc
 from pairs import EVENTS
 from report import BATCH, confidence, read_rows
 
@@ -153,17 +153,19 @@ def archive(path, data, output):
             name, offset = tier
             for r in rows:
                 source = artifacts / f"{r['block']}-{r['order']}"
-                binary = (source / f"BENCH-{kernel}-{name}.bin").read_bytes()
+                path_to_body = source / f"BENCH-{kernel}-{name}.bin"
+                binary = path_to_body.read_bytes()
                 listing = (source / "disassembly").read_text()
                 if (len(binary) != r["text"] or
+                        listing != disassemble(path_to_body, r["entry_pc"]) or
                         loop_pc(listing, r["entry_pc"]) != r["loop_pc"]):
                     raise ValueError(f"Mismatched installed body at {source}")
                 key = kernel, name, offset
                 digest = sha256(binary).hexdigest()
                 if code.setdefault(key, digest) != digest:
                     raise ValueError(f"Different bodies at {key}, preserve individual evidence")
-                if offset == 0 and r["block"] == 0:
-                    listings[kernel, name] = listing.strip()
+                if r["block"] == 0:
+                    listings[key] = listing.strip()
                 if name == "AUTO":
                     batch = (source / "profile.batch").read_text().strip()
                     if (not batch.startswith("(:egcl-profile 1 ") or
@@ -176,8 +178,8 @@ def archive(path, data, output):
         print("\nT1 batches shared by all AUTO placements and blocks", file=out)
         for kernel, batch in profiles.items():
             print(f"({kernel} {batch})", file=out)
-        print("\nBlock 0 at entry offset 0", file=out)
-        for listing in listings.values():
+        for (kernel, name, offset), listing in sorted(listings.items()):
+            print(f"\nBlock 0 {kernel} {name} at entry offset {offset}", file=out)
             print(listing, file=out)
 
 

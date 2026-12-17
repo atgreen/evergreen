@@ -609,10 +609,10 @@ a block. SPEED uses speed 3 and safety 1. TYPED adds type declarations
 and NOTINLINE with the same mutable simple vector.
 
 Run `python3 bench/parity.py build/parity.csv --archive build/parity.txt`.
-The analyzer checks each recorded loop address against its disassembly
-and compares installed text hashes across blocks before saving the
-compact archive. It keeps one disassembly per kernel and tier at entry
-offset zero and one verified common profile per kernel. Keep the full
+The analyzer runs objdump again at each recorded entry address, checks
+the saved disassembly and loop address, and compares installed text
+hashes across blocks. It keeps one disassembly per kernel, tier and
+placement and one verified common profile per kernel. Keep the full
 artifacts if the profiles or code vary. Omit `--archive` to recompute
 the timing decision from a saved CSV alone.
 
