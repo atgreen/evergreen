@@ -20,3 +20,5 @@
 (let ((s (make-instance 'octets-in :bytes (list 9 8)))) (list (read-byte s) (read-byte s) (read-byte s nil :eof)))
 (let* ((sink (make-string-output-stream)) (s (make-instance 'upcase-out :target sink)) (b (make-broadcast-stream s))) (format b "x~a" 1) (finish-output s) (force-output s) (clear-output s) (get-output-stream-string sink))
 (let* ((sink (make-string-output-stream)) (*standard-output* (make-instance 'upcase-out :target sink))) (princ "via standard output") (terpri) (get-output-stream-string sink))
+;; A built-in stream must bypass the user-installed Gray dispatcher.
+(let* ((s (make-string-input-stream "xy")) (calls 0) #+egcl (egcl-ext:*gray-stream-dispatch* (lambda (op stream) (declare (ignore op)) (when (eq stream s) (incf calls)) nil))) #+egcl (declare (special egcl-ext:*gray-stream-dispatch*)) (let ((*standard-input* s)) (list (peek-char nil s) (read-char s) (read-line) calls)))
