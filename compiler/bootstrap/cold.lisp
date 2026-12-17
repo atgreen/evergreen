@@ -44,6 +44,8 @@
     (install-definition s
       `(,(standard-name s "DEFUN") ,run (&rest ,args)
          (declare (special ,registry))
+         ;; Each entry is a new invocation of the image.
+         (,(intern "%INSTALL-ARITY-SIGNALLER" pkg))
          (if (,(intern "%READ-CELL" pkg) ',registry nil) nil
              (progn
                (,store ,registry (,(intern "%LOAD" pkg) ',descriptors ',startup))

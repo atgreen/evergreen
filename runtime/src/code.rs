@@ -521,6 +521,12 @@ unsafe extern "C" fn key_operation(
             }
             (hash.finish() as u32 as usize + 1) << 1
         }
+        // A body was entered with the wrong argument count. FP and PC are
+        // the caller's frame and the return address of its call.
+        (4, &[fp, pc]) => {
+            unsafe { signal_arity(exec, fp, pc) };
+            0
+        }
         (1, &[a, b]) => {
             if unsafe { control::eql(a, b) } {
                 2
@@ -856,6 +862,8 @@ struct PollContext<'a> {
     handoff: Option<threads::Handoff>,
     // A callable this thread runs at its next poll (INTERRUPT-THREAD).
     handshake: Option<usize>,
+    // The Lisp function that signals a wrong argument count.
+    arity_signaller: Option<usize>,
     live: Option<live::Live<'a>>,
     closure_bindings: &'a mut std::collections::BTreeMap<u32, ClosureBinding>,
     bodies: &'a [Body],
@@ -886,12 +894,19 @@ struct PollContext<'a> {
 /// nonzero with the transfer pending, and the interrupted frame continues
 /// it, as if it had begun there.
 #[inline(never)]
-unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: usize) -> bool {
+unsafe fn run_handshake(
+    exec: &mut Execution,
+    fp: usize,
+    pc: usize,
+    callable: usize,
+    at_call: bool,
+) -> bool {
     let boundary = crate::walk::Boundary {
         prev: exec.boundary,
         fp,
         pc,
         host_fp: exec.host_fp,
+        at_call,
     };
     let saved = (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault);
     let floor = unsafe { &mut *exec.chain.cast::<control::Chain>() }.enter_nested(true);
@@ -921,6 +936,25 @@ unsafe fn run_handshake(exec: &mut Execution, fp: usize, pc: usize, callable: us
     escaping
 }
 
+/// Signal a wrong argument count in the caller's context, nested at its
+/// call site, as INTERRUPT-THREAD runs a callable at a poll. A handler's
+/// non-local exit leaves its transfer pending; anything else leaves the
+/// arity code, as before. Workers running, other targets and invocations
+/// that never registered the signaller (thread operation 35) keep the
+/// arity code.
+unsafe fn signal_arity(exec: &mut Execution, fp: usize, pc: usize) {
+    exec.pending = exec.arity_error;
+    let busy = unsafe { exec.team.cast::<team::Team>().as_ref() }.is_some_and(|t| t.busy());
+    let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
+    let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64") && !busy) else {
+        return;
+    };
+    exec.pending = 0;
+    if !unsafe { run_handshake(exec, fp, pc, callable, true) } {
+        exec.pending = exec.arity_error;
+    }
+}
+
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Keep the walker and scheduler stack frames off the idle path.
     // The compiler arms this callback even when only a future inline
@@ -929,7 +963,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if exec.boundary.is_null() {
         if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             .and_then(|c| c.handshake.take())
-            && unsafe { run_handshake(exec, fp, pc, callable) }
+            && unsafe { run_handshake(exec, fp, pc, callable, false) }
         {
             return 1;
         }
@@ -937,7 +971,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         if unsafe { std::ptr::read_volatile(&raw const exec.interrupted) } {
             exec.interrupted = false;
             while let Some(callable) = team::next_interrupt(exec) {
-                if unsafe { run_handshake(exec, fp, pc, callable) } {
+                if unsafe { run_handshake(exec, fp, pc, callable, false) } {
                     // Leave the rest for a poll after the transfer.
                     exec.interrupted = true;
                     exec.poll = Some(poll);
@@ -1045,6 +1079,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     .iter_mut()
                     .map(threads::Handoff::root)
                     .chain(context.handshake.iter_mut())
+                    .chain(context.arity_signaller.iter_mut())
                     .map(|v| *v),
             );
             let team_start = roots.len();
@@ -1100,6 +1135,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     .map(threads::Handoff::root)
                     .into_iter()
                     .chain(context.handshake.as_mut())
+                    .chain(context.arity_signaller.as_mut())
                 {
                     *value = *moved.next().unwrap();
                 }
@@ -2414,6 +2450,7 @@ impl Window {
             before_env_write: self.before_env_write.as_deref(),
             handoff: None,
             handshake: None,
+            arity_signaller: None,
             live: worker.map(|worker| live::Live {
                 worker,
                 base: self.base,

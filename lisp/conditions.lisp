@@ -147,6 +147,13 @@
           (apply #'%make-condition datum args)
           (%make-condition default :format-control datum :format-arguments args))))
 
+;;; The runtime calls this when a body is entered with the wrong number
+;;; of arguments, nested at the caller's call site (CLHS 3.5.1.2, 3.5.1.3).
+(defun %signal-arity-error ()
+  (let ((condition (make-condition 'program-error)))
+    (setf (%condition-report condition) "Invalid number of arguments")
+    (error condition)))
+
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
