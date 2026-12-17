@@ -45,7 +45,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
                (when (and *rotate-loops* (eq :label (op i))
                           (eq :poll (op (+ i 1))) (eq :exit-ge (op (+ i 2))))
                  (loop for j from (+ i 3) below (length steps)
-                       when (member (op j) '(:label :return :return-saved :forward-call :jump :branch-nil :branch-eq :exit-ge))
+                       when (member (op j) '(:label :return :return-saved :forward-call :numeric-failure :jump :branch-nil :branch-eq :exit-ge))
                          return (and (eq (op j) :jump)
                                      (eql (target j) (target i))
                                      (eq (op (1+ j)) :label)
@@ -295,6 +295,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
             (:nil
              (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
              (move-one dst '(:reg 0)))
+            (:numeric-failure
+             (emit #x49 #x8b #x47 egcl.abi::+exec-number-error+
+                   #x49 #x89 #x47 egcl.abi::+exec-pending+)
+             (branch nil transfer))
             (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch nil imm)))
             (:exit-ge
              (if (eq mode :shuffle)

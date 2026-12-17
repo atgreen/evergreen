@@ -91,7 +91,7 @@
       (define '(:single-add :single-mul) '(:dst :src :src) :checked :one :support :canonical)
       (define '(:fixnum-add) '(:dst :src :src :imm) :checked :one
               :control :miss :support :canonical)
-      (define '(:numeric-failure) nil :checked :none :control :transfer :support :canonical)
+      (define '(:numeric-failure) nil :checked :none :control :transfer)
 
       (define '(:osr-header) '(:parameters) :poll :none :safepoint :poll :support :t1)
       (define '(:checkpoint) '(:imm) :poll :none :safepoint :poll :support :t1)

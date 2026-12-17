@@ -224,6 +224,10 @@
             (:nil
              (egcl.abi::a64-load-nil c 0)
              (move-one dst '(:reg 0)))
+            (:numeric-failure
+             (egcl.abi::a64-ldr c 0 egcl.abi::+a64-exec+ egcl.abi::+exec-number-error+)
+             (egcl.abi::a64-str c 0 egcl.abi::+a64-exec+ egcl.abi::+exec-pending+)
+             (branch :al transfer))
             (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch :al imm)))
             (:exit-ge
              (if (eq mode :shuffle)

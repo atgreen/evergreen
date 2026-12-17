@@ -394,6 +394,11 @@ fn native_pipeline() {
     assert!(after.0 < before.0 && after.1 < before.1);
     // Run unspecialized arithmetic directly, without a guard exit to T1.
     let mut numbers = Window::reserve(1).unwrap();
+    // A returning declaration-error helper must still fail closed.
+    for name in ["NUMERIC-FAILURE", "NUMERIC-FAILURE-T2"] {
+        let body = numbers.install(verify(&files[name]).unwrap()).unwrap();
+        assert_eq!(unsafe { numbers.invoke(body, &[]) }, Err(4));
+    }
     let nil = numbers.conses.nil();
     let min = 1usize << 63;
     let max = min - 2;

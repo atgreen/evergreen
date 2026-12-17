@@ -238,6 +238,10 @@
             (:nil
              (egcl.abi::s390-lg c 2 egcl.abi::+exec-nil+ 13)
              (move-one dst '(:reg 2)))
+            (:numeric-failure
+             (egcl.abi::s390-lg c 2 egcl.abi::+exec-number-error+ 13)
+             (egcl.abi::s390-stg c 2 egcl.abi::+exec-pending+ 13)
+             (branch 15 transfer))
             (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch 15 imm)))
             (:exit-ge
              (if (eq mode :shuffle)

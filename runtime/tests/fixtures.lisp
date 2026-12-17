@@ -278,6 +278,13 @@
            '((1 :constant 1 0) (2 :char 2 0 1) (3 :return 2)))
 
 (in-package #:egcl.xc)
+(let* ((ops '((1 :numeric-failure)))
+       (core (test-core 0 1 ops)))
+  (check-t2-support core)
+  (egcl.abi::save-test "NUMERIC-FAILURE" 309 1 0 1 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "NUMERIC-FAILURE-T2"
+             (specialize core 309 1 nil)))
+
 (let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ (0 5)))) 0 1) (2 :return 2)))
        (core (test-core 2 3 ops)))
   (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)
