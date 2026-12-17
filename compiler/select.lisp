@@ -110,7 +110,7 @@
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
-                        :array-size :svref)))))
+                        :array-size :svref :char :schar)))))
 
 (defun singleton-integer (fact)
   (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))

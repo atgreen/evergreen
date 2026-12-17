@@ -466,7 +466,7 @@
   (cond ((or (= layout +octet-vector-layout+) (= layout +bit-vector-layout+)) (octets c #x48 #xd1 #xe0))
         ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
-(defun emit-string-ref (c load-index failure &optional unwrapped)
+(defun emit-string-ref (c load-index failure &optional unwrapped known-fixnum)
   (unless unwrapped (resolve-array-index c load-index failure))
   (let ((narrow (fresh-label)) (medium (fresh-label)) (tag (fresh-label)))
     (flet ((branch (cc label)
@@ -475,7 +475,7 @@
            (compare-layout (layout)
              (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout)))
       (check-string-layout c failure)
-      (check-array-index c (lambda ()) failure)
+      (check-array-index c (lambda ()) failure known-fixnum)
       (compare-layout +latin1-string-layout+)
       (branch #x84 narrow)
       (compare-layout +bmp-string-layout+)

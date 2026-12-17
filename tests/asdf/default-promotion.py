@@ -138,6 +138,30 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
+def check_character_reads(call, promoted):
+    assert call("(defvar *view* (make-array 2 :element-type 'character :displaced-to "
+                "(make-array 3 :element-type 'character :displaced-to \"abλ😀\" "
+                ":displaced-index-offset 1) :displaced-index-offset 1))") == "*VIEW*"
+    for op in ("char", "schar"):
+        name = f"read-{op}-code"
+        assert call(f"(defun {name} (s i) (char-code ({op} s i)))") == name.upper()
+        assert call(f'(dotimes (i 12000) ({name} "abc" 1))') == "NIL"
+        promoted(name)
+        assert call(f'(list ({name} "a" 0) ({name} "λ" 0) ({name} "😀" 0))') == "(97 955 128512)"
+        assert call(f"(let* ((s (copy-seq \"a\")) (old ({name} s 0))) "
+                    "(setf (schar s 0) (code-char 128512)) (egcl-ext:gc :full t) "
+                    f"(list old ({name} s 0)))") == "(97 128512)"
+        # The handler must see the logical index, even after displacement.
+        for owner, index, datum in [('"a"', '-1', '-1'), ('42', '1', '42'),
+                                    ('*view*', '2', '2'), ('*view*', '1/2', '1/2')]:
+            if op == "schar" and owner == "*view*":
+                datum = owner
+            assert call(f"(handler-case ({name} {owner} {index}) "
+                        f"(type-error (e) (eql (type-error-datum e) {datum})))") == "T"
+        if op == "char":
+            assert call(f"({name} *view* 1)") == "128512"
+
+
 def check(work, disabled, dump=None):
     env = dict(HOME=str(work), PATH="/nonexistent")
     if dump:
@@ -352,6 +376,7 @@ def check(work, disabled, dump=None):
                             "(when more (dotimes (i 4) (incf s (aref v i)))) s))") == "TWO-READS"
                 assert call("(dotimes (i 12000) (two-reads *bytes* t))") == "NIL"
                 promoted("two-reads")
+                check_character_reads(call, promoted)
                 assert call("(two-reads *bytes* t)") == "677"
                 assert call("(let ((v (make-array 2 :element-type '(unsigned-byte 8) "
                             ":initial-element 7))) (list (two-reads v nil) "

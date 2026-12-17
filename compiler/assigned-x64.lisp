@@ -2393,7 +2393,7 @@
                           (x64-zero-branches machine schedule)))
          (predicate-branches (unless (or force-exit (cfg-origins cfg))
                                (x64-predicate-branches cfg schedule)))
-         (numeric-stubs nil) (guard-stubs nil) (pairs nil) (retries nil)
+         (numeric-stubs nil) (guard-stubs nil) (string-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (fused-entry nil)
          (reader-exit (and reader-layouts (gensym)))
@@ -2549,6 +2549,27 @@
                            (egcl.abi::check-rax-tag c egcl.abi::+callable-tag+ (second (second detail))))
                           (source
                            (encode-interval-branch c homes load store source (second (second detail))))
+                          ((member (first detail) '(:char :schar))
+                           (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                                  (inputs (assigned-leaf-inputs leaf))
+                                  (dst (assigned-leaf-output leaf))
+                                  (simple (eq (first detail) :schar))
+                                  (slot (fourth (second detail)))
+                                  (miss (if slot (gensym) (third detail))))
+                             (when slot
+                               (push (list miss (third (egcl.abi::svref-failure-labels c slot))
+                                           inputs)
+                                     string-stubs))
+                             (encode-assigned-move c homes load store '(:reg 0) (first inputs))
+                             (flet ((index ()
+                                      (encode-assigned-move c homes load store '(:reg 11)
+                                                            (second inputs))))
+                               (when simple
+                                 (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ miss)
+                                 (index))
+                               (egcl.abi::emit-string-ref
+                                c #'index miss simple (logbitp 1 (assigned-leaf-fixnum-mask leaf))))
+                             (when dst (encode-assigned-move c homes load store dst '(:reg 0)))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                               detail c homes load store
                                               (and access-proofs (gethash id access-proofs)))))))
@@ -2759,6 +2780,14 @@
                             (otherwise (x64-checked-arithmetic c kind a b undo))))
                         (egcl.abi::mark-label c scalar)))))
                  (:stubs
+                  ;; Displacement can change both scratch registers. Dispatch
+                  ;; errors with the original string and logical index.
+                  (loop for (miss target (owner index)) in string-stubs do
+                    (egcl.abi::mark-label c miss)
+                    (encode-assigned-move c homes load store '(:reg 0) owner)
+                    (encode-assigned-move c homes load store '(:reg 11) index)
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 target))
                   (when reader-exit
                     (egcl.abi::mark-label c reader-exit)
                     ;; Reconstruct delayed T1 argument and local homes before resuming.

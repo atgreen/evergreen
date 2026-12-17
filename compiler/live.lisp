@@ -232,6 +232,8 @@
 (defun indexed-leaf-p (op)
   (or (svref-leaf-p op)
       (and (eq (machine-op-opcode op) :leaf)
+           (member (instruction-op (machine-op-source op)) '(:char :schar)))
+      (and (eq (machine-op-opcode op) :leaf)
            (eq (instruction-op (machine-op-source op)) :vector-call)
            (eq (instruction-immediate (machine-op-source op)) :try-octet))))
 

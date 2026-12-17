@@ -93,6 +93,8 @@
                                 (3 :copy 4 0) (4 :jump end) (5 :label left)
                                 (6 :copy 4 1) (7 :label end) (8 :copy 5 0)
                                 (9 :add 6 1 5) (10 :return 3 4 6)) 9)))
+  (dolist (op '(:char :schar))
+    (assert (eq :leaf (selected `((1 ,op 3 0 1 0) (2 :return 0 1 2 3)) 1))))
   (assert (eq :guard-sub (selected '((1 :sub 3 0 1) (2 :sub 4 1 0) (3 :return 3 4)) 2)))
   (assert (eq :copy (selected '((1 :sub 3 0 1) (2 :call 4 0 2)
                                 (3 :sub 5 0 1) (4 :return 3 4 5)) 3)))
