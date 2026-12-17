@@ -21,7 +21,7 @@ from local import process_clock
 def prepare(stack, binary, expected, iterations, alternate, designator,
             vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
             warm_batches=0, first_present=False, default_promotion=False, primary=False, named=False,
-            sbcl_inline=False, two_values=False, wrapper=False):
+            sbcl_inline=False, two_values=False, wrapper=False, repeated=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -80,6 +80,8 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             expected_value = n * n if two_values else n * (n - 1) // 2
             if wrapper:
                 expected_value += n
+            if repeated:
+                expected_value = n * (3 * n - 1)
         assert int(value) == expected_value, value
         return elapsed
 
@@ -94,6 +96,16 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             bounds = "(declare (fixnum n x))" if typed else ""
             call(f"(defun bench-method (n x) {bounds} (dotimes (i n x) "
                  "(multiple-value-bind (a b) (bench-add x i) (setf x (+ a b)))))")
+        elif repeated:
+            typed = sbcl and sbcl_inline
+            if typed:
+                call("(declaim (inline bench-add))")
+            params = "(declare (fixnum n i))" if typed else ""
+            bounds = "(declare (fixnum n x))" if typed else ""
+            result = "(the fixnum (+ a (the fixnum (+ i n))))" if typed else "(+ a (+ i n))"
+            first = "(the fixnum (+ n i))" if typed else "(+ n i)"
+            call(f"(defun bench-add (n i) {params} (let ((a {first})) {result}))")
+            call(f"(defun bench-method (n x) {bounds} (dotimes (i n x) (setf x (+ x (bench-add n i)))))")
         elif wrapper:
             typed = sbcl and sbcl_inline
             if typed:
@@ -266,14 +278,15 @@ def main():
     shape = parser.add_mutually_exclusive_group()
     shape.add_argument("--two-values", action="store_true", help="bind both results of --named")
     shape.add_argument("--wrapper", action="store_true", help="follow two --named calls")
+    shape.add_argument("--repeated", action="store_true", help="reuse a reversed sum inside --named")
     parser.add_argument("--sbcl-inline", action="store_true",
                         help="give SBCL fixnum declarations and explicit INLINE for --named")
     parser.add_argument("--warm-batches", type=int, default=0,
                         help="run additional 50000-iteration batches to warm saved helpers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
-    if (args.two_values or args.wrapper) and not args.named:
-        parser.error("--two-values and --wrapper require --named")
+    if (args.two_values or args.wrapper or args.repeated) and not args.named:
+        parser.error("--two-values, --wrapper and --repeated require --named")
     if args.sbcl_inline and not (args.named and "sbcl" in (args.baseline, args.candidate)):
         parser.error("--sbcl-inline requires --named with SBCL")
     if args.warm_batches < 0:
@@ -305,7 +318,7 @@ def main():
                                     args.vector, args.declared, args.siblings, args.class_pairs,
                                     args.second_classes, args.fixed_reader, args.warm_batches,
                                     args.first_present, args.default_promotion, args.primary, args.named,
-                                    args.sbcl_inline, args.two_values, args.wrapper)
+                                    args.sbcl_inline, args.two_values, args.wrapper, args.repeated)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

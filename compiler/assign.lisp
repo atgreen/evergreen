@@ -362,6 +362,23 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let ((allowed (register-bank (machine-function-target machine))))
     (every (lambda (r) (member r allowed)) bank)))
 
+(defun retain-recovery-registers (machine allocation blocks available place)
+  ;; A reused operation may now need its former inputs only in its
+  ;; snapshot. Carry an existing register along a single edge if it is
+  ;; still free after all real demand. Never displace a spill or root.
+  (dolist (b (machine-function-reused-blocks machine))
+    (let ((edge (first (bb-incoming b))))
+      (when (and edge (null (rest (bb-incoming b))))
+        (let ((start (live-block-start (aref blocks (bb-index b))))
+              (exit (live-block-exit (aref blocks (bb-index (arc-from edge))))))
+          (loop for name in (bb-parameters b) for arg in (arc-arguments edge)
+                when (eq :tagged (ssa-name-kind name)) do
+                  (let ((piece (fragment-at allocation name start)))
+                    (when (and (zerop (fragment-weight piece)) (null (fragment-location piece)))
+                      (let ((loc (assigned-location allocation arg exit)))
+                        (when (and (eq (first loc) :reg) (funcall available loc (list piece)))
+                          (funcall place loc piece)))))))))))
+
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
   ;; phis. Split at existing cuts when no one register covers them.
@@ -477,6 +494,8 @@ lets the overflow edge invert an in-place operation modulo word size."
       (dolist (args returns)
         (loop for name in (rest args) for r in (rest results) do (try-result name r)))
       (dolist (args returns) (mapc #'try-result args))
+      (when (machine-function-reused-blocks machine)
+        (retain-recovery-registers machine allocation blocks #'available #'place))
       (maphash (lambda (name parts)
                  (dolist (part parts)
                    (when (and (zerop (fragment-weight part)) (not (fragment-location part)))

@@ -2412,6 +2412,30 @@ two allocatable registers, a suspended caller whose sole live list moves
 during the call, and a guard miss after allocation. The helper must allocate
 exactly once. The unspecialized template path remains available.
 
+### Value numbering for assigned x86-64 integer arithmetic
+
+Before assigning registers, T2 gives each tagged SSA input a value
+number. Copies inherit the number of their source. A proven fixnum
+operation or an exiting ADD or SUB guard establishes a result number
+on success. ADD and LOGAND use unordered operand numbers. SUB keeps
+the original order. Generic arithmetic can return a float or bignum
+from a helper and supplies no such proof.
+
+An equal expression in a sibling branch can have the same number.
+Reuse requires a name already available in this block, either a
+reaching block parameter or an earlier result. SSA dominance and
+the original edge arguments provide that evidence. A phi starts
+with its own number. Replacing the operation with a machine copy
+keeps its result home and original recovery snapshot. If the inputs
+are now needed only for recovery, the allocator can retain their
+incoming registers on a single edge when those registers are free.
+
+This pass skips OSR and grouped graphs. It does not reuse memory
+reads, assume two calls return the same object, or extend a dead
+result through intervening blocks. An intervening call can preserve
+a proven fixnum expression if its inputs and result still reach
+the use. See the repeated sum in [the benchmarks](../bench/arithmetic/README.md).
+
 ### Reusing successful arithmetic guards in assigned T2
 
 After instruction selection and entry guard placement, [live.lisp](../compiler/live.lisp)

@@ -326,6 +326,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_globals(call, work)
             check_inline_values(call, work)
             check_inline_wrappers(call, work)
+            check_repeated_sum(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -1003,6 +1004,22 @@ def check_inline_wrappers(call, work):
     assert call("(pair-walk 4 most-positive-fixnum)") == str(2**62 + 11)
     call("(defun pair-leaf (x i) (values 1 (- x i)))")
     assert call("(pair-walk 4 0)") == "-2"
+
+
+def check_repeated_sum(call, work):
+    call("(defun combine-sums (n i) (let ((a (+ n i))) (+ a (+ i n))))")
+    call("(defun sum-walk (n x) (dotimes (i n x) (setf x (+ x (combine-sums n i)))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'sum-walk)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(sum-walk 20000 0)") == "1199980000"
+        time.sleep(.02)
+    code = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-WALK"))[-1]
+    assert bytes.fromhex("4d899f18010000") in code and bytes.fromhex("ff5005") not in code
+    assert call("(sum-walk 4 0.5d0)") == "44.5d0"
+    assert call("(sum-walk 4 most-positive-fixnum)") == str(2**62 + 43)
+    call("(defun combine-sums (n i) (- n i))")
+    assert call("(sum-walk 4 0)") == "10"
 
 
 def check_inline_closures(call, work):
