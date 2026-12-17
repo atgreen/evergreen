@@ -546,20 +546,21 @@ lets the overflow edge invert an in-place operation modulo word size."
   ;; Packet values remain on the execution's traced packet stack.
   (let ((positions (live-plan-positions (machine-function-liveness machine)))
         (recipes (assignment-recipes allocation)))
-    (flet ((record-state (snapshot point)
+    (flet ((record-state (snapshot point &optional op)
              (when snapshot
-               (let ((key (resume-state-key snapshot)))
+               (let ((key (resume-state-key snapshot)) (names (recovery-names snapshot)))
                  (assert (not (gethash key recipes)))
                  (setf (gethash (copy-list key) recipes)
                        (make-frame-recipe
                         :point point :depth (resume-state-depth snapshot)
-                        :sources (loop for name in (recovery-names snapshot)
+                        :sources (loop for name in names
+                                       for input in (recovery-inputs names op)
                                        collect (list (ssa-name-variable name)
-                                                     (copy-list (assigned-location allocation name point))))))))))
+                                                     (copy-list (assigned-location allocation input point))))))))))
       (loop for block across (machine-function-blocks machine) do
         (loop for op in block for inst = (machine-op-source op)
               for at = (gethash op positions) do
-                (record-state (instruction-before inst) at)
+                (record-state (instruction-before inst) at op)
                 (record-state (instruction-after inst) (+ at 2))))))
   allocation)
 
@@ -685,8 +686,10 @@ lets the overflow edge invert an in-place operation modulo word size."
             (when (or (eq proof :compare)
                       (and (eq :branch-real-ge (instruction-op (machine-op-source op)))
                            (equal '(:flags) (machine-op-clobbers op))))
-              (assert (and (eq proof :compare) (eq code :template) (= mask 3)
-                           (equal args (tagged-operands (instruction-inputs (machine-op-source op)))))))
+              (let ((original (tagged-operands (instruction-inputs (machine-op-source op)))))
+                (assert (and (eq proof :compare) (eq code :template) (= mask 3)
+                             (equal args (list (copy-source (first original) block)
+                                               (second original)))))))
             (case (machine-op-no-overflow op)
               (:induction
                (assert (and (consp proof) (eq code :add)
@@ -795,19 +798,20 @@ lets the overflow edge invert an in-place operation modulo word size."
                    (dolist (name names)
                      (unless (eq name (gethash (location name point) state))
                        (error "Lost home ~D at ~D" (ssa-name-variable name) point))))
-                 (check-frame (snapshot point)
+                 (check-frame (snapshot point &optional op)
                    (when snapshot
                      (let* ((recipe (gethash (resume-state-key snapshot) recipes))
-                            (names (recovery-names snapshot)))
+                            (names (recovery-names snapshot))
+                            (inputs (recovery-inputs names op)))
                        (incf checked)
                        (assert (= point (frame-recipe-point recipe)))
                        (assert (= (resume-state-depth snapshot) (frame-recipe-depth recipe)))
-                       (assert (equal (mapcar (lambda (name) (list (ssa-name-variable name) name))
-                                              names)
+                       (assert (equal (loop for name in names for input in inputs
+                                            collect (list (ssa-name-variable name) input))
                                       (stage-tagged-frame recipe state)))
                        ;; Even a stale copy of the right name can be invalid
                        ;; after relocation. Only read its live location.
-                       (loop for name in names for (home src) in (frame-recipe-sources recipe)
+                       (loop for name in inputs for (home src) in (frame-recipe-sources recipe)
                              do (assert (equal src (location name point)))))))
                  (shuffle (point)
                    (replay-shuffle state (gethash point (assignment-splits allocation)))))
@@ -826,7 +830,7 @@ lets the overflow edge invert an in-place operation modulo word size."
               (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
                 (remhash (list :reg r) state))
               (require-names (machine-op-inputs op) at)
-              (check-frame (instruction-before inst) at)
+              (check-frame (instruction-before inst) at op)
               (verify-fixed-transfer (machine-function-target machine) inst state allocation at)
               (when (or (member :slow-poll (machine-op-clobbers op))
                         (member :slow-arithmetic (machine-op-clobbers op)))

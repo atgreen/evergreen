@@ -2741,6 +2741,13 @@ Select the bounded increment before propagating fixnum facts. A
 result type of the selected ADD. A narrower declaration still needs
 its range check because the last increment may overshoot the bound.
 
+If the ordered test reads a same-block copy of the index, compare
+the source directly. The pre-branch snapshot can still name both
+T1 slots. Keep both destinations and read the current physical
+location of the same SSA value for each. Only prune the temporary
+when no other instruction, edge or snapshot needs it. The allocator
+verifier checks the copy chain and both reconstructed homes.
+
 The continuing arm of the loop test must dominate the read and the
 latch. T2 accepts an exit on greater-than-or-equal or equality, with
 either operand order for equality. The compiler accepts two limits.

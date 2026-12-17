@@ -1069,6 +1069,7 @@ def check_strided_reads(call, work):
         poll = max(i for i in range(test) if "0x157(%r15)" in ops[i])
         back = next(i for i in range(read, len(ops)) if ops[i].startswith("jmp"))
         loop = ops[poll:back]
+        assert not any("mov" in text for text in ops[poll:test]), ops[poll:test]
         assert not any(text.startswith("call") or "(%rbp)" in text for text in loop), loop
         assert sum(text.startswith("jo ") for text in loop) == 1, loop
         step = next(i for i, text in enumerate(loop) if text.startswith("add") and "$0x4," in text)

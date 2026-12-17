@@ -73,3 +73,45 @@ sees the selected ADD. The element test and overflow branch remain.
 |---|---|---:|---:|---:|
 | Typed SVREF | EGCL before | 0.980 | 0.847 | 0.866 (0.803–0.904) |
 | Typed SVREF | SBCL | 0.256 | 0.847 | 3.305 (3.288–3.308) |
+
+## Sharing the index across recovery homes
+
+With OLD built at c78edb5b2 and NEW forwarding the index through
+the comparison, the typed loop changes from
+
+```asm
+mov %rsi,%rdx
+cmp %r8,%rdx
+jge exit
+mov 0x9(%r9,%rsi,4),%rdi
+```
+
+to
+
+```asm
+cmp %r8,%rsi
+jge exit
+mov 0x9(%r9,%rsi,4),%rdi
+```
+
+Use the same 11 pairs on CPU 4 with OLD as the baseline for all
+rows. Use 2600000 outer iterations for both T2 variants. For the T1
+control replace --default-promotion with --t1 and use 650000. The
+placement probe adds `(when (null v) (return-from stride 0))` after
+the function declaration on both builds. That moves the typed
+comparison from offset 0x1d6 to 0x24e in NEW and changes the entry
+path too. The machine was also running validation during sampling.
+
+| Read | Old ns | New ns | Ratio (95% interval) |
+|---|---:|---:|---:|
+| T1 SVREF | 2.098 | 2.129 | 1.016 (0.978–1.380) |
+| SVREF | 0.853 | 0.837 | 0.982 (0.977–0.992) |
+| Typed SVREF | 0.852 | 0.844 | 0.990 (0.989–0.994) |
+| SVREF with entry test | 0.861 | 0.858 | 0.995 (0.991–1.002) |
+| Typed SVREF with entry test | 0.860 | 0.855 | 0.994 (0.991–0.996) |
+| Byte AREF | 0.861 | 0.842 | 0.977 (0.976–1.219) |
+| Typed byte AREF | 0.866 | 0.841 | 0.972 (0.970–1.065) |
+
+One instruction disappears on each trip. The typed SVREF advantage
+is small in both placements. The measurements leave the effect on
+byte reads and the second untyped SVREF placement unresolved.
