@@ -321,6 +321,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_self_reductions(call)
             check_shared_pair(call, work)
             check_pair_stores(call, work)
+            check_pair_identity(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -2377,6 +2378,57 @@ def check_shared_pair(call, work):
             time.sleep(.02)
         assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 8) (- (egcl-prim:clock 5) n))") == "16"
         assert call(f"(let ((p ({fn} :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
+
+
+def check_pair_identity(call, work):
+    def promote(name, params, body, args, file=False):
+        reader, wrapper = "inspect-" + name, "construct-" + name
+        forms = [f"(defun {reader} ({params}) {body})",
+                 f"(defun {wrapper} (x y v) (let ((p (cons x y))) ({reader} {args})))"]
+        if file:
+            (work / "identity.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "identity.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{wrapper})") != "2":
+            assert time.monotonic() < deadline, wrapper
+            call(f"(dotimes (i 10000) ({wrapper} i 2 3))")
+            time.sleep(.02)
+        return wrapper
+
+    def allocated(fn):
+        return call(f"(let ((start (egcl-prim:clock 5))) ({fn} 1 2 3) "
+                    "(- (egcl-prim:clock 5) start))")
+
+    for name, body, expected in (
+            ("aliases", "(if (eq p q) (progn (setf (cdr p) v) (values (car q) (cdr q))) "
+                        "(values p q))", "(1 3)"),
+            ("disjoint", "(let ((a (if (eq v q) p (cdr p)))) (values v a))", "(3 2)"),
+            ("copied", "(let ((same (eq p v))) (if same p (car q)))", "(1)"),
+            ("nonnull", "(if p (values (car q) v) p)", "(1 3)")):
+        fn = promote(name, "p v q", body, "p v p", file=name == "disjoint")
+        assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
+        assert allocated(fn) == "0", name
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+    # When the proven arm itself escapes, the reader needs a heap pair.
+    fn = promote("escape", "p v q", "(if (eq p q) q v)", "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"({fn} 1 2 3)") == "(1 . 2)"
+    call("(defparameter *alias-effects* 0)")
+    call("(defun inspect-aliases (p v q) (incf *alias-effects*) (values p q))")
+    assert call("(multiple-value-bind (a b) (construct-aliases 5 6 7) (egcl-ext:gc :full t) "
+                "(list (eq a b) a *alias-effects*))") == "(T (5 . 6) 1)"
+
+    # Distinct caller homes can still hold the same object. The hot
+    # branch must not hide the escaping path when the inputs change.
+    fn = promote("unknown", "p a b", "(if (eq a b) p (car p))", "p y v")
+    assert allocated(fn) == "16"
+    assert call(f"(let ((x (list 8))) (let ((p ({fn} 1 x x))) (egcl-ext:gc) "
+                "(list (car p) (eq (cdr p) x))))") == "(1 T)"
 
 
 def check_pair_stores(call, work):

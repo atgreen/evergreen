@@ -276,8 +276,8 @@
           ((:car :cdr)
            (unless (eq (aref homes src) :pair) (return nil))
            (setf (aref homes dst) (if (eq (second op) :car) head tail)))
+          (:nil (setf (aref homes dst) :false))
           ;; SETF checks CONSP and branches to a type error on failure.
-          ;; Follow only a known true test and forward jumps.
           (:symbol
            (unless (eq (aref symbols src) t) (return nil))
            (setf (aref homes dst) :true))
@@ -285,10 +285,27 @@
            (unless (and (eq (sixth op) :cons) (eq (aref homes src) :pair)
                         (eq (aref homes (fifth op)) :true)) (return nil))
            (setf (aref homes dst) :true))
-          (:branch-nil (unless (eq (aref homes dst) :true) (return nil)))
-          (:jump
-           (loop while ops until (and (eq (second (car ops)) :label)
-                                      (eq (third (car ops)) dst)) do (pop ops)))
+          ((:branch-nil :branch-eq :jump)
+           ;; A fresh pair cannot equal any pre-allocation value. Two
+           ;; different caller homes, however, can hold the same object.
+           (let ((target
+                   (case (second op)
+                     (:jump dst)
+                     (:branch-nil
+                      (case (aref homes dst)
+                        (:false src)
+                        ((:true :pair) nil)
+                        (otherwise (return nil))))
+                     (:branch-eq
+                      (let ((a (aref homes dst)) (b (aref homes src)))
+                        (cond ((or (null a) (null b)) (return nil))
+                              ((eql a b) (fifth op))
+                              ((or (eq a :pair) (eq b :pair)) nil)
+                              (t (return nil))))))))
+             ;; Searching only the remaining suffix rejects backedges.
+             (when target
+               (loop while ops until (and (eq (second (car ops)) :label)
+                                          (eq (third (car ops)) target)) do (pop ops)))))
           (:label)
           (:symbol-cell
            ;; %WRITE-CAR and %WRITE-CDR return the stored value. A
