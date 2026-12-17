@@ -143,7 +143,7 @@ use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 enum Request {
     Osr(LiveRequest),
     Linked(u32, u32, Vec<usize>),
-    Helper(Vec<u8>, Vec<usize>, Vec<usize>, Option<LiveCallee>),
+    Helper(Vec<u8>, Vec<usize>, Vec<usize>, Vec<LiveCallee>),
 }
 
 fn core_vector(w: &mut Window, bytes: Vec<u8>) -> Result<usize, String> {
@@ -159,34 +159,44 @@ fn core_vector(w: &mut Window, bytes: Vec<u8>) -> Result<usize, String> {
     Ok(data)
 }
 
+// The path has at most two edges. Element zero holds caller Core,
+// element one holds either callee Core or another call profile.
+fn live_core_vector(
+    w: &mut Window,
+    bytes: Vec<u8>,
+    path: &mut std::vec::IntoIter<LiveCallee>,
+) -> Result<usize, String> {
+    let data = core_vector(w, bytes)?;
+    let Some(target) = path.next() else {
+        return Ok(data);
+    };
+    let child = live_core_vector(w, target.core, path)?;
+    let envelope = profile_vector(
+        w,
+        &[
+            0,
+            0,
+            target.site,
+            target.definition,
+            target.hits,
+            target.total,
+        ],
+    )?;
+    if !w.conses.store_element(envelope, 0, data) || !w.conses.store_element(envelope, 1, child) {
+        return Err("call profile write failed".into());
+    }
+    Ok(envelope)
+}
+
 fn emit_helper(
     w: &mut Window,
     compiler: usize,
     bytes: Vec<u8>,
     samples: &[usize],
     imports: &[usize],
-    callee: Option<LiveCallee>,
+    path: Vec<LiveCallee>,
 ) -> Response {
-    let mut data = core_vector(w, bytes)?;
-    if let Some(target) = callee {
-        let child = core_vector(w, target.core)?;
-        let envelope = profile_vector(
-            w,
-            &[
-                0,
-                0,
-                target.site,
-                target.definition,
-                target.hits,
-                target.total,
-            ],
-        )?;
-        if !w.conses.store_element(envelope, 0, data) || !w.conses.store_element(envelope, 1, child)
-        {
-            return Err("call profile write failed".into());
-        }
-        data = envelope;
-    }
+    let data = live_core_vector(w, bytes, &mut path.into_iter())?;
     let observations = profile_vector(w, samples)?;
     let imports = profile_vector(w, imports)?;
     // SAFETY: all vectors belong to the worker. No collection runs
@@ -438,7 +448,7 @@ impl Background {
         self.sender
             .as_ref()
             .unwrap()
-            .send(Request::Helper(bytes, samples, imports, None))
+            .send(Request::Helper(bytes, samples, imports, Vec::new()))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
             reply: None,
@@ -626,11 +636,11 @@ impl LiveWorker for AutomaticHelpers {
         &mut self,
         request: LiveRequest,
         core: &[u8],
-        samples: &dyn Fn() -> (Vec<usize>, Option<LiveCallee>),
+        samples: &dyn Fn() -> (Vec<usize>, Vec<LiveCallee>),
     ) -> Option<Vec<u8>> {
         self.exchange(request, (request.definition, Origin::Helper), || {
-            let (operands, target) = samples();
-            Request::Helper(core.to_vec(), operands, Vec::new(), target)
+            let (operands, path) = samples();
+            Request::Helper(core.to_vec(), operands, Vec::new(), path)
         })
     }
 

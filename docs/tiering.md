@@ -309,17 +309,20 @@ counts to the worker at a non-collecting checkpoint. The counter address
 identifies the callable even when separate FASLs reuse object numbers.
 Replies must match the arena body, revision and generation. The owner
 verifies the code and reuses the traced T1 slots, including named
-bindings. For a profiled named call it can also send one callee of
-up to 4 KiB of encoded Core, even after that callee reaches T2. The
-worker requires at least 256 samples and 95% agreement, respects
-NOTINLINE and applies the ordinary inline size and frame budgets.
-The owner checks the child generation and the exact T1 import again
-before publication. A guard reads that binding on every execution.
+bindings. For a profiled named call it can also send a wrapper and
+its callee, each with up to 4 KiB of encoded Core, even after either
+reaches T2. Each call needs at least 256 samples and 95% agreement.
+The worker respects NOTINLINE at both sites and applies the ordinary
+inline size and frame budgets to the whole path. The owner checks
+both generations and bindings before publication. The high bit on a
+nested guard selects the wrapper's import table, so identical local
+slot numbers in separate files still refer to independent bindings.
+Each guard reads its binding on every execution.
 
 The application reserves recovery space before entering managed code.
 Straight-line arithmetic leaves without calls or polls initialize dead
 T1 homes on recovery, after restoring the live operands. Other paths
-retain the ordinary frame initialization. New imports, nested targets,
+retain the ordinary frame initialization. New imports, deeper paths,
 closure and method selection still use the input boundary path.
 
 If a boundary job finishes while an input is running, the owner can

@@ -29,7 +29,7 @@ pub trait LiveWorker {
         &mut self,
         _request: LiveRequest,
         _core: &[u8],
-        _samples: &dyn Fn() -> (Vec<usize>, Option<LiveCallee>),
+        _samples: &dyn Fn() -> (Vec<usize>, Vec<LiveCallee>),
     ) -> Option<Vec<u8>> {
         None
     }

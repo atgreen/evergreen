@@ -216,24 +216,30 @@
         (list (first call) definition (packed-core-fields raw) :masked)))
     (when (and body nested)
       (let* ((site (aref nested 3)) (edge (assoc site ops))
-             (leaf (aref nested 5)) (imports (aref (cdr target) 0)))
+             (leaf (aref nested 5)) (imports (and target (aref (cdr target) 0))))
         (unless (and (dominant-profile-p (aref nested 2) (aref nested 1))
                      (named-inline-call-p edge)
                      (not (member site (core-function-notinline body)))
                      (= 1 (count-if #'named-inline-call-p ops)))
           (return-from named-inline-path nil))
-        (setf extra (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
-                                            (aref nested 4) leaf nil nil))
+        (setf extra
+              (if imports
+                  (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
+                                          (aref nested 4) leaf nil nil)
+                  ;; Live jobs carry decoded Core in place of a callable.
+                  (named-inline-path body edge (aref nested 4) leaf nil)))
         (unless extra (return-from named-inline-path nil))
         (setf leaf-body (unpack-core-fields 'leaf (third extra)))
         (incf size (length (core-function-operations leaf-body)))
         (incf words (inline-frame-words leaf-body))
-        ;; Reserve one private guard index. Never overwrite the wrapper's
-        ;; original T1 slot or use its local index in the outer pools.
-        (setf pin (cons #x80000000 (cons (aref (aref (aref imports 0) (fourth edge)) 0) leaf))
-              (core-function-operations body)
-              (substitute (list* site (second edge) (third edge) #x80000000 (cddddr edge))
-                          edge ops))))
+        ;; Boundary jobs pin the symbol. Live jobs keep the wrapper's
+        ;; local slot under the high bit for the owner's second lookup.
+        (let ((index (if imports #x80000000 (logior #x80000000 (fourth edge)))))
+          (when imports
+            (setf pin (cons index (cons (aref (aref (aref imports 0) (fourth edge)) 0) leaf))))
+          (setf (core-function-operations body)
+                (substitute (list* site (second edge) (third edge) index (cddddr edge))
+                            edge ops)))))
     (when (and body (= (length (cddddr call)) (core-function-arity body))
                ;; Bound the original path as well as the inlined code.
                (<= size 64)
@@ -256,9 +262,14 @@
                (not (member site (core-function-notinline core)))
                (dominant-profile-p (aref envelope 4) (aref envelope 5))
                (named-inline-core core nil t))
-      (let ((raw (unpack-fasl-body 'callee
-                    (vector nil (car (decode-metadata world (aref envelope 1)))))))
-        (named-inline-path core call (aref envelope 3) raw t)))))
+      (flet ((body (bytes)
+               (unpack-fasl-body 'callee (vector nil (car (decode-metadata world bytes))))))
+        (let* ((child (aref envelope 1))
+               (nested (and (vectorp (aref child 0))
+                            (vector nil (aref child 5) (aref child 4) (aref child 2)
+                                    (aref child 3) (body (aref child 1)))))
+               (raw (body (if nested (aref child 0) child))))
+          (named-inline-path core call (aref envelope 3) raw t nil nested))))))
 
 #+egcl
 (defun linked-double-candidate (core pools)

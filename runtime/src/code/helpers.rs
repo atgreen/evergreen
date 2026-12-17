@@ -84,9 +84,8 @@ type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 const MAX_LIVE_CALLEE_BYTES: usize = 4096;
 
 struct LiveInput {
-    // The worker sees only an arena definition. Retain its generation
-    // here until the matching caller's reply comes back.
-    child: std::cell::Cell<Option<(usize, u64)>>,
+    // Keep both generations on the owner until the caller's reply.
+    path: std::cell::Cell<[Option<(usize, u64)>; 2]>,
     bytes: Vec<u8>,
     slots: std::collections::BTreeMap<(usize, u32), u32>,
 }
@@ -592,49 +591,78 @@ impl Arena {
         };
         let key = counter.as_ptr().addr();
         if let Some((_, input)) = self.live_inputs.get_mut(&key) {
-            // Keep compact callees available even when promoted before
-            // their caller. Drop the now unused relocation map.
+            // A promoted wrapper may still be inlined into its caller.
+            // Keep only import indices for validating its own call.
             if input.bytes.len() <= MAX_LIVE_CALLEE_BYTES {
-                input.slots.clear();
-                input.child.set(None);
+                input.slots.retain(|&(pool, _), _| pool == 0);
+                input.path.set([None; 2]);
             } else {
                 self.live_inputs.remove(&key);
             }
         }
     }
 
-    fn live_callee(&self, owner: usize, input: &LiveInput) -> Option<LiveCallee> {
-        let sample = self.code.helper_invoke(owner)?;
-        let id = sample
-            .definition
-            .checked_sub(HELPER_DEFINITION_BIT as usize + 1)?;
+    fn live_source(&self, id: usize) -> Option<&LiveInput> {
         let key = self.code.bodies.get(id)?.counter?.as_ptr().addr();
         let (child, source) = self.live_inputs.get(&key)?;
-        if *child != id || source.bytes.len() > MAX_LIVE_CALLEE_BYTES {
-            return None;
+        (*child == id && source.bytes.len() <= MAX_LIVE_CALLEE_BYTES).then_some(source)
+    }
+
+    fn live_path(&self, owner: usize, input: &LiveInput) -> Vec<LiveCallee> {
+        let mut current = owner;
+        let mut path = [None; 2];
+        let mut targets = Vec::new();
+        for edge in &mut path {
+            let Some(sample) = self.code.helper_invoke(current) else {
+                break;
+            };
+            // helper_invoke verifies a distinct helper in this arena.
+            let id = sample.definition - HELPER_DEFINITION_BIT as usize - 1;
+            if id == owner {
+                break;
+            }
+            let Some(source) = self.live_source(id) else {
+                break;
+            };
+            let Ok(ticket) = self.code.body_ticket(id) else {
+                break;
+            };
+            *edge = Some((id, ticket.generation));
+            targets.push(LiveCallee {
+                core: source.bytes.clone(),
+                site: sample.site,
+                definition: sample.definition,
+                hits: sample.hits,
+                total: sample.total,
+            });
+            current = id;
         }
-        input
-            .child
-            .set(Some((id, self.code.body_ticket(id).ok()?.generation)));
-        Some(LiveCallee {
-            core: source.bytes.clone(),
-            site: sample.site,
-            definition: sample.definition,
-            hits: sample.hits,
-            total: sample.total,
-        })
+        input.path.set(path);
+        targets
     }
 
     fn live_import(&self, input: &LiveInput, index: u32) -> Option<(usize, usize, usize)> {
-        let (child, generation) = input.child.get()?;
+        let [outer, nested] = input.path.get();
+        let (source, slot, (child, generation)) = if index & NESTED_HELPER_IMPORT != 0 {
+            (
+                self.live_source(outer?.0)?,
+                index & !NESTED_HELPER_IMPORT,
+                nested?,
+            )
+        } else {
+            (input, index, outer?)
+        };
         let dep = self.code.body_ticket(child).ok()?;
         if dep.generation != generation || self.code.validate_compilation(&dep).is_err() {
             return None;
         }
         let callable = self.code.callable(child).ok()?;
-        let cell = self.code.slot(*input.slots.get(&(0, index))?).ok()?;
-        (cell.load(Ordering::Acquire) == callable)
-            .then_some((child, cell.as_ptr().addr(), callable))
+        let cell = self.code.slot(*source.slots.get(&(0, slot))?).ok()?;
+        (cell.load(Ordering::Acquire) == callable).then_some((
+            child,
+            cell.as_ptr().addr(),
+            callable,
+        ))
     }
 
     // At a non-collecting entry the owner can reuse the exact T1 slots,
@@ -673,11 +701,10 @@ impl Arena {
             operation: None,
         };
         let bytes = worker.check_helper(request, &input.bytes, &|| {
-            input.child.set(None);
             (
                 self.code
                     .operand_rows(local, meta.revision, Some(&body.version)),
-                self.live_callee(id, input),
+                self.live_path(id, input),
             )
         })?;
         let mut obj = crate::object::verify(&bytes).ok()?;
@@ -718,12 +745,14 @@ impl Arena {
                     callable,
                 )
                 .ok()?;
-                if children.is_empty() {
+                if !children.contains(&child) {
                     children.push(child);
                 }
                 guards.extend([*load, *cmp]);
             }
-            if guards.is_empty() {
+            // Never admit a guard on a private import without also
+            // checking the outer binding that owns that import.
+            if !children.contains(&input.path.get()[0]?.0) {
                 return None;
             }
             obj.patches.retain(|(pos, _)| !guards.contains(pos));
@@ -1096,7 +1125,7 @@ impl Arena {
                 (
                     id,
                     LiveInput {
-                        child: Default::default(),
+                        path: Default::default(),
                         bytes: bytes.to_vec(),
                         slots: indices,
                     },
@@ -1357,7 +1386,10 @@ mod tests {
         let input = LiveInput {
             bytes: Vec::new(),
             slots: [((0, 7), 0)].into(),
-            child: std::cell::Cell::new(Some((0, arena.code.body_ticket(0).unwrap().generation))),
+            path: std::cell::Cell::new([
+                Some((0, arena.code.body_ticket(0).unwrap().generation)),
+                None,
+            ]),
         };
         cell.store(original, Ordering::Release);
         assert_eq!(arena.live_import(&input, 7), Some((0, cell.as_ptr().addr(), original)));
@@ -1367,6 +1399,58 @@ mod tests {
         cell.store(original, Ordering::Release);
         arena.code.bodies[0].version.advance();
         assert_eq!(arena.live_import(&input, 7), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn live_nested_import_uses_wrapper_slots_and_leaf_generation() {
+        let mut counter = profile::Counts::default();
+        let mut w = Window::reserve(1).unwrap();
+        w.enable_compiler().unwrap();
+        let arena = w.helpers.as_mut().unwrap();
+        let bytes = object(1, 0);
+        let wrapper = arena.link(&bytes, None).unwrap();
+        let leaf = arena.link(&bytes, None).unwrap();
+        let key = NonNull::from(&mut counter);
+        arena.code.bodies[0].counter = Some(key);
+        arena.live_inputs.insert(
+            key.as_ptr().addr(),
+            (
+                0,
+                LiveInput {
+                    bytes: Vec::new(),
+                    slots: [((0, 7), 1)].into(),
+                    path: Default::default(),
+                },
+            ),
+        );
+        arena.retire_input(0);
+        let input = LiveInput {
+            bytes: Vec::new(),
+            slots: [((0, 7), 0)].into(),
+            path: std::cell::Cell::new(
+                [0, 1].map(|id| Some((id, arena.code.body_ticket(id).unwrap().generation))),
+            ),
+        };
+        arena
+            .code
+            .slot(0)
+            .unwrap()
+            .store(wrapper, Ordering::Release);
+        let cell = arena.code.slot(1).unwrap();
+        cell.store(leaf, Ordering::Release);
+        let index = NESTED_HELPER_IMPORT | 7;
+        assert_eq!(
+            arena.live_import(&input, index),
+            Some((1, cell.as_ptr().addr(), leaf))
+        );
+        assert_eq!(arena.live_import(&input, NESTED_HELPER_IMPORT), None);
+        cell.store(wrapper, Ordering::Release);
+        assert_eq!(arena.live_import(&input, index), None);
+        cell.store(leaf, Ordering::Release);
+        arena.code.bodies[1].version.advance();
+        assert_eq!(arena.live_import(&input, index), None);
+        assert_eq!(arena.live_import(&input, 7).unwrap().2, wrapper);
     }
 
     #[cfg(target_arch = "x86_64")]
