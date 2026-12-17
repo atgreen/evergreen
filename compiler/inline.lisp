@@ -41,7 +41,7 @@
       ;; truth symbol, expected type and function binding.
       (and keep-pools (member op '(:symbol :literal :fixnum-test :tag-test :numeric-failure)))))
 
-(defun flatten-inline-path (path &optional x64)
+(defun flatten-inline-path (path &optional x64 checked-leaf)
   "Each entry supplies (definition Core call-site), ending with a NIL site."
   (let ((sites (make-hash-table)) (guards (make-hash-table))
         (next 0) (words 0) ops)
@@ -63,6 +63,15 @@
                      (dolist (inst (bb-instructions block))
                        (unless (eq (instruction-op inst) :commit)
                          (setf (gethash (instruction-id inst) originals) inst))))
+                   (when (and checked-leaf (not site))
+                     ;; The success path cannot read scratch homes written
+                     ;; by the declaration checks that the guard replaces.
+                     (let* ((body (car checked-leaf))
+                            (live (instruction-live-before (gethash (caar body) originals))))
+                       (loop for h from (core-function-arity core) below (core-function-homes core)
+                             do (assert (not (mask-member-p h live))))
+                       (setf core (copy-core-function core)
+                             (core-function-operations core) body)))
                    (incf words (inline-frame-words core))
                    (assert (<= words egcl.abi::+home-limit+))
                    (flet ((home (n) (+ base n))
@@ -92,7 +101,9 @@
                               (let ((child (second (second tail))))
                                 (assert (= (length inputs) (core-function-arity child)))
                                 (apply #'emit stack :inline-guard immediate inputs)
-                                (setf (gethash next guards) (list immediate (first (second tail))))
+                                (setf (gethash next guards)
+                                      (list* immediate (first (second tail))
+                                             (when (null (third (second tail))) (cdr checked-leaf))))
                                 ;; Rebuilt parents re-enter at the original CALL.
                                 ;; A direct binder has no reserved packet there.
                                 (when (eq op :save-call)
@@ -205,13 +216,20 @@
 
 (defun prepare-inline-job (path target bank &optional builder)
   (assert (= (length path) (length (remove-duplicates path :key #'first))))
-  (multiple-value-bind (core sites guards) (flatten-inline-path path (eq target :x64))
-    (let ((machine (if builder
-                       (funcall builder core sites)
-                       (build-assigned-machine core (caar path) 1 :target target
-                                               :bank bank :guard-fixnums t))))
-      (assert (eq target (machine-function-target machine)))
-      (make-inline-job :path path :sites sites :guards guards :machine machine))))
+  ;; Only a job retaining the guard table can elide entry checks.
+  ;; Consumers of flattened Core alone must still see the declaration.
+  (let* ((leaf (second (car (last path))))
+         (checked (when (and (eq target :x64)
+                             (eq :symbol (second (car (core-function-operations leaf)))))
+                    (multiple-value-bind (body checks) (integer-entry-checks leaf)
+                      (and checks (cons body checks))))))
+    (multiple-value-bind (core sites guards) (flatten-inline-path path (eq target :x64) checked)
+      (let ((machine (if builder
+                         (funcall builder core sites)
+                         (build-assigned-machine core (caar path) 1 :target target
+                                                 :bank bank :guard-fixnums t))))
+        (assert (eq target (machine-function-target machine)))
+        (make-inline-job :path path :sites sites :guards guards :machine machine)))))
 
 (defun redundant-binding-guards (machine)
   ;; A clone checks the same slot and expected definition as its origin.
@@ -236,6 +254,24 @@
                                              :guard-add :guard-sub :guard-aref))))
                       (setf checked nil)))))
     redundant))
+
+(defun emit-inline-argument-checks (machine id checks c load store fail)
+  ;; Clones can share the binding proof but each iteration has its own
+  ;; argument ranges and recovery locations before the original CALL.
+  (let* ((cfg (machine-function-cfg machine))
+         (homes (core-function-homes (cfg-core cfg)))
+         (op (loop for block across (machine-function-blocks machine)
+                   thereis (find id block :key (lambda (op) (instruction-id (machine-op-source op))))))
+         (args (cdr (instruction-args (machine-op-source op))))
+         (recipes (assignment-recipes (machine-function-assignment machine)))
+         (recipe (gethash (list (cfg-definition cfg) 1 id :before) recipes)))
+    (loop for (arg low high) in checks
+          for fact = (nth arg (machine-op-interval-proof op))
+          for known = (integer-fact-p fact)
+          for src = (second (assoc (nth arg args) (frame-recipe-sources recipe)))
+          unless (and known (<= low (car fact) (cdr fact) high)) do
+            (assert src)
+            (encode-interval-branch c homes load store (list src low high (and known :tag)) fail))))
 
 (defun emit-inline-job (job &optional helper)
   (let* ((machine (inline-job-machine job))
@@ -276,14 +312,17 @@
                         (funcall 'emit-inline-exit-s390x c (core-function-homes core) (list root))
                         (emit-inline-exit c (core-function-homes core) (list root)))))
                  (:guard
-                  (when (member id redundant) (return-from encode nil))
-                  (destructuring-bind (slot expected) (gethash (original id) guards)
+                  (destructuring-bind (slot expected &rest checks) (gethash (original id) guards)
+                    (assert (or helper (null checks)))
+                    (when (and (null checks) (member id redundant)) (return-from encode nil))
                     (let ((fail (gensym)))
                       (cond
                         (helper
                          ;; The owner pins this local import and expands
                          ;; the padded guard after checking the ticket.
-                         (x64-guard-binding c slot fail 0))
+                         (unless (member id redundant) (x64-guard-binding c slot fail 0))
+                         (when checks
+                           (emit-inline-argument-checks machine id checks c load store fail)))
                         (s390x
                             ;; LGRL R8,slot; CGRL R8,expected; BRCL 7,fail.
                             (egcl.abi::octets c #xc4 #x88) (egcl.abi::reference c 5 slot)

@@ -175,7 +175,9 @@
 #+egcl
 (defun named-inline-core (original child &optional keep-pools)
   (let* ((core (without-block-landing original))
-         (ops (and core (core-function-operations core))))
+         (ops (and core (if (and child (eq egcl.abi::*machine-target* :x64))
+                            (funcall 'integer-entry-checks core)
+                            (core-function-operations core)))))
     (when (and (member (second (car (last ops))) '(:return :forward-call))
                (not (core-function-minimum core)) (not (core-function-rest-p core))
                (<= (core-function-arity core) 6)
@@ -448,17 +450,20 @@
           (when (and (eq core original) (member (fourth indirect) '(:named :early-double)))
             (let* ((nested (fifth indirect))
                    (caller (named-inline-core core nil t))
+                   (callee (unpack-core-fields 'callee (third indirect)))
                    (path (list* (list 1 caller (first indirect))
-                                (list (second indirect) (unpack-core-fields 'callee (third indirect))
-                                      (first nested))
+                                (list (second indirect) callee (first nested))
                                 (when nested
                                   (list (list (second nested)
                                               (unpack-core-fields 'leaf (third nested)) nil)))))
                    (double (and (null nested) observations
+                                ;; Double lowering consumes Core without the
+                                ;; inline job's argument guard descriptors.
+                                (not (eq :symbol (second (car (core-function-operations callee)))))
                                 (profiled-heap-pair-p (inline-double-site (core-function-operations core))
                                                       observations)
                                 (or (funcall 'lower-double-accumulator caller (first indirect)
-                                             (inline-double-operation (second (second path))))
+                                             (inline-double-operation callee))
                                     (funcall 'lower-double-run (flatten-inline-path path t) nil caller))))
                    (result (handler-case
                                (cond (double

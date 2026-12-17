@@ -966,6 +966,29 @@
          (null (gethash (first literal) (move-schedule-after schedule)))
          (null (gethash (first test) (move-schedule-before schedule))))))
 
+(defun integer-entry-checks (core)
+  ;; Recognize the complete ASSERT-INTERVAL prefix. On a failed guard
+  ;; the original callee must run all checks in source order, including
+  ;; constructing the expected type from its private pool.
+  (let ((ops (core-function-operations core)) (arity (core-function-arity core)) checks)
+    (loop while (eq (second (car ops)) :symbol) do
+      (unless (nth 8 ops) (return-from integer-entry-checks nil))
+      (destructuring-bind (truth test branch jump miss type call failure done &rest rest) ops
+        (let ((arg (fourth test)))
+          (unless (and (eq (second test) :fixnum-test) (eq (second branch) :branch-nil)
+                       (eq (second jump) :jump) (eq (second miss) :label)
+                       (member (second type) '(:symbol :literal)) (eq (second call) :call)
+                       (eq (second failure) :numeric-failure) (eq (second done) :label)
+                       (< arg arity) (>= (third truth) arity) (>= (third test) arity)
+                       (eql (third truth) (fifth test)) (eql (third test) (third branch))
+                       (eq (fourth branch) (third miss)) (eq (third jump) (third done))
+                       (not (eq (third miss) (third done)))
+                       (equal (cddddr call) (list arg (third type))))
+            (return-from integer-entry-checks nil))
+          (push (list arg (sixth test) (seventh test)) checks)
+          (setf ops rest))))
+    (values ops (nreverse checks))))
+
 ;; A terminal nonnegative mask observes only low bits. Track the
 ;; current value of each reused Core home and accept a single arithmetic
 ;; chain over arguments and literals. No raw intermediate ever reaches a
@@ -1007,22 +1030,12 @@
                                 (eq :rational-product (first (aref local dst)))) (reject))
                    (list dst (aref local dst)))))
         (dotimes (i arity) (setf (aref values i) (list :arg i)))
-        ;; ASSERT-INTERVAL's success edge only. Check the same bounds
-        ;; at entry and let the original body report the first failure.
-        (loop while (eq (second (car ops)) :symbol) do
-          (let* ((truth (pop ops)) (test (take :fixnum-test))
-                 (branch (take :branch-nil)) (jump (take :jump))
-                 (arg (fourth test)))
-            (unless (and (< arg arity) (>= (third truth) arity) (>= (third test) arity)
-                         (eql (third truth) (fifth test)) (eql (third test) (third branch))
-                         (eq (fourth branch) (third (take :label)))
-                         (not (aref bounds arg)))
-              (reject))
-            ;; A named type like FIXNUM uses a symbol on the error edge.
-            (if (eq (second (car ops)) :symbol) (pop ops) (take :literal))
-            (take :call) (take :numeric-failure)
-            (unless (eq (third jump) (third (take :label))) (reject))
-            (setf (aref bounds arg) (list (sixth test) (seventh test)))))
+        (multiple-value-bind (body checks) (integer-entry-checks core)
+          (unless body (reject))
+          (setf ops body)
+          (dolist (check checks)
+            (when (aref bounds (car check)) (reject))
+            (setf (aref bounds (car check)) (cdr check))))
         (when (and allow-choice
                    (find :branch-nil ops :key #'second))
           (loop while (eq :constant (second (first ops))) do

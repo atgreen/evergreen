@@ -143,6 +143,8 @@
       ;; consumes the frame recipe, so live values can span the hit.
       ((and (member target '(:x64 :s390x :aarch64)) (eq op :inline-guard))
        (make-machine-op :source inst :opcode :template :inputs inputs
+                        :interval-proof (and analysis (eq target :x64)
+                                             (gethash inst (range-analysis-inputs analysis)))
                         :clobbers (ecase target
                                     (:s390x '(:flags :r8))
                                     (:aarch64 '(:flags :x9))

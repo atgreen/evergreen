@@ -338,6 +338,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_values(call, work)
             check_inline_wrappers(call, work)
             check_forward_values(call, work)
+            check_declared_leaf(call, work)
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
             check_discarded_results(call, work)
@@ -1144,6 +1145,43 @@ def check_forward_values(call, work):
         if spec:
             reject(":BAD")
         assert call(f"(list ({walk} 4 0) *forward-effects*)") == "(6 5)"
+
+
+def check_declared_leaf(call, work):
+    for source, spec in (("live", "fixnum"), ("file", "(integer 0 50000)")):
+        leaf, wrap, walk = (source + "-checked-" + name for name in ("leaf", "wrap", "walk"))
+        forms = [f"(defun {leaf} (i) (declare (type {spec} i)) (values (+ i 1) i))",
+                 f"(defun {wrap} (i) ({leaf} i))",
+                 f"(defun {walk} (n start) (let ((s 0)) (dotimes (i n s) "
+                 f"(multiple-value-bind (a b) ({wrap} (+ start i)) (incf s (+ a b))))))"]
+        if source == "file":
+            (work / "leaf.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "leaf.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        for name, warm, answer in ((wrap, f"(dotimes (i 20000) ({wrap} i))", "NIL"),
+                                   (walk, f"({walk} 20000 0)", "400000000")):
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{name})") != "2":
+                assert time.monotonic() < deadline, name
+                assert call(warm) == answer
+                time.sleep(.02)
+            code = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + name.upper()))[-1]
+            assert not any(code[i:i+3] == b"\xff\x50\x05" for i, _ in decode(code, work)), name
+        call("(egcl-ext:gc :full t)")
+        # Cross the upper bound after two iterations. Only the callee
+        # owns the expected type and error handler.
+        limit = 2**62 - 1 if source == "live" else 50000
+        assert call(f"({walk} 2 {limit-1})") == str(4 * limit)
+        for form, bad in ((f"({wrap} :BAD)", ":BAD"), (f"({walk} 3 {limit-1})", limit+1)):
+            assert call(f"(handler-case {form} (type-error (c) "
+                        "(list (type-error-datum c) (type-error-expected-type c))))") == (
+                            f"({bad} {spec.upper()})")
+        call("(defparameter *checked-effects* 0)")
+        call(f"(defun {leaf} (i) (incf *checked-effects*) (values i i))")
+        assert call(f"(list ({walk} 3 -1) *checked-effects*)") == "(0 3)"
 
 
 def check_inline_wrappers(call, work):
