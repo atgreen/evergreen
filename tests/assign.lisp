@@ -25,6 +25,27 @@
   (assert (null (sites :unknown t)))
   (assert (null (sites :mask -1))))
 
+;; All incoming products must be proven integers. A poll or another
+;; consumer of a full product must prevent wrapping on either edge.
+(flet ((join (&key poll escape unknown (mask 255) (right :rational-product))
+         (let* ((ops (append '((1 :constant 1 4294967295) (2 :constant 2 4294967293))
+                             (unless unknown '((3 :constant 3 4294967291)))
+                             `((4 :constant 4 ,mask) (5 :branch-nil 0 no)
+                               (6 :rational-product 5 1 2 1) (7 :copy 6 5))
+                             (when poll '((8 :poll)))
+                             `((9 :jump done) (10 :label no) (11 ,right 5 1 3 1)
+                               (12 :copy 6 5) (13 :label done) (14 :add 7 6 2)
+                               (15 :logand 8 4 7) (16 :return 8 ,@(when escape (list escape))))))
+                (cfg (build-loop-ssa (test-core 4 9 ops) 1 1)))
+           (masked-arithmetic-sites cfg (analyze-ranges cfg) t))))
+  (assert (= 4 (hash-table-count (join))))
+  (assert (null (join :poll t)))
+  (assert (null (join :escape 5)))
+  (assert (null (join :escape 6)))
+  (assert (null (join :unknown t)))
+  (assert (null (join :mask -1)))
+  (assert (null (join :right :add))))
+
 ;; The value passed down the copy chain is overwritten before use.
 ;; A discarded checked sum, on the other hand, can still overflow.
 (flet ((compile-ops (ops)

@@ -4668,6 +4668,40 @@ and AND after the guard. Redefinition exits before the original call.
 The placement control inserts 16 executed NOPs before the binding guard,
 moving IMUL from 0x92 to 0xa2. These numbers cover one recurrence.
 
+### Products meeting at an integer join (eg2-ewx3q.9)
+
+PICK-WORD computes `(logand #xffffffff (+ (if flag (* x y) (* x z)) z))`.
+The driver alternates arms and feeds each result into the next iteration.
+An independent Python check composes pairs of affine steps by squaring,
+including the last unpaired step. Both EGCL functions must reach T2.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py BEFORE AFTER --masked-join \
+  --default-promotion --cpu --pairs 11 --baseline-iterations 3000001 \
+  --iterations 280000001
+```
+
+BEFORE is b0e19572c. The first measurement isolates this patch.
+The remaining rows include the binary64 register change from PR #1394
+on the EGCL builds. The installed PICK-WORD bytes were identical. For SBCL use sbcl in place of BEFORE
+and omit --baseline-iterations. Add --sbcl-inline for explicit INLINE.
+Linux x86-64, Core Ultra 7 255H, CPU ns per iteration.
+
+| Baseline | Baseline ns | New ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|
+| Previous EGCL | 172.71 | 2.33 | 0.0135 [0.0134, 0.0138] |
+| Previous EGCL with FP change | 171.83 | 2.33 | 0.0138 [0.0134, 0.0151] |
+| Previous EGCL vs padded candidate | 172.80 | 2.74 | 0.0159 [0.0157, 0.0160] |
+| Typed SBCL | 2.11 | 2.34 | 1.1026 [1.1007, 1.3337] |
+| Typed SBCL with explicit INLINE | 1.49 | 2.33 | 1.5708 [1.4859, 1.5765] |
+
+Each arm now executes SAR and IMUL and reaches one shared ADD and AND.
+The promoted helper shrank from 1,130 to 549 bytes. For the large word
+inputs in the worker test, both arms went from 64 bytes allocated per
+call to zero. Adding 16 executed NOPs before each product raised the
+time to 2.74 ns. This control includes both padding cost and placement.
+The comparison measures a complete recurrence with a named call.
+
 ### Constant multipliers in masked chains (eg2-ewx3q.8)
 
 Repeat the preceding MIX-WORD commands with 62c61d701 as BEFORE.

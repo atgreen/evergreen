@@ -905,7 +905,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun assign-helper-cfg (cfg regions observations)
   (when observations (apply-operand-observations cfg observations t))
   (let* ((analysis (analyze-ranges cfg :regions regions :guard-counters t))
-         (low (and regions (not (cfg-origins cfg)) (masked-arithmetic-sites cfg analysis)))
+         (low (and (not (cfg-origins cfg)) (masked-arithmetic-sites cfg analysis (null regions))))
          (machine (select-machine-function cfg regions analysis :x64 (and observations :profile) low)))
     (attach-assignment (attach-liveness machine t) (register-bank :x64))))
 
