@@ -387,10 +387,12 @@ impl ConsSpace {
         if token == self.nil()
             || value == self.nil()
             || self.fields(token).is_none()
-            || self.identity_hash(value).is_none()
+            // A live Lisp argument may still be a thread-private closure.
+            || (self.objects.view(value).is_none() && self.fields(value).is_none())
         {
             return false;
         }
+        self.ensure_hash(value);
         self.ensure_hash(token);
         self.weak.insert(token, value);
         true
@@ -401,7 +403,7 @@ impl ConsSpace {
     }
 
     pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
-        if self.objects.view(v).is_none() {
+        if !self.objects.owns(v) {
             self.fields(v)?;
         }
         Some(self.ensure_hash(v))

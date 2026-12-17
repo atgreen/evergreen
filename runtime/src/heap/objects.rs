@@ -691,7 +691,6 @@ impl Eden {
         self.space.as_ptr().addr()
     }
 
-    /// Whether a tagged value is an object in eden's allocated prefix.
     /// Whether a tagged value points into eden. Every such pointer is an
     /// object start. This reads only the space's bounds, which are set
     /// before threads start and fixed after, so it needs no lock.
@@ -1323,6 +1322,15 @@ impl Objects {
 
     pub(super) fn is_young(&self, value: usize) -> bool {
         (Self::object_tag(value) && self.eden.contains(value)) || self.young(value).is_some()
+    }
+
+    // A handle from a previous collection may already be stale. Never
+    // fall back to reading a private or stack closure through that address.
+    pub(super) fn owns(&self, value: usize) -> bool {
+        let address = value & !(TAG_MASK as usize);
+        Self::object_tag(value)
+            && (address.wrapping_sub(self.eden.base()) < self.eden.next * size_of::<Block>()
+                || self.get(value).is_some())
     }
 
     pub(super) fn view(&self, value: usize) -> Option<View<'_>> {
@@ -2209,6 +2217,18 @@ mod tests {
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.get(roots[0]).is_none());
         assert!(heap.fields(pair).is_none());
+    }
+
+    #[test]
+    fn identity_hash_requires_a_closure_owned_by_this_heap() {
+        let mut heap = ConsSpace::new(16);
+        let mut other = ConsSpace::new(16);
+        let foreign = other.objects.closure(1, 2, 3, 4).unwrap();
+        assert_eq!(heap.identity_hash(foreign), None);
+        let local = heap.objects.closure(1, 2, 3, 4).unwrap();
+        assert!(heap.identity_hash(local).is_some());
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.identity_hash(local), None);
     }
 
     #[test]
