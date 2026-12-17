@@ -165,3 +165,12 @@
     (2 :cons-ref 3 0 1)
     (3 :cons 4 2 0)
     (4 :return 2 3 4)))
+
+;; The branch label and the optional condition link are separate operands.
+(dolist (link '(nil (37)))
+  (let* ((ops `((1 :branch-real-ge 0 1 done ,@link) (2 :return 0)
+                (3 :label done) (4 :return 1)))
+         (g (build-ssa (test-core 2 2 ops) 77 1)))
+    (assert (equal ops (allocated-core g)))
+    (dolist (target '(:x64 :arm64))
+      (verify-register-plan g (allocate-registers g target)))))

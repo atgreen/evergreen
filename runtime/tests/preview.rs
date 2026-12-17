@@ -3624,3 +3624,29 @@ fn target_packages_and_conditionals() {
         }
     }
 }
+
+#[test]
+fn real_branch_recovery() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/real-branch.lisp"
+    );
+    for (x, answer, count) in [
+        ("2", "11\n1\n", 0),
+        ("0", "12\n1\n", 0),
+        ("3/2", "11\n1\n", 1),
+    ] {
+        let trace = run(
+            &["--tier", "T2", "--trace", "--script", script, x],
+            Ok(answer),
+        );
+        assert!(
+            trace.contains(&format!("deoptimizations={count} ")),
+            "{trace}"
+        );
+    }
+    run(
+        &["--tier", "T2", "--eval", "(if (< 0 :bad) 11 12)"],
+        Err("type error"),
+    );
+}

@@ -45,7 +45,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
                (when (and *rotate-loops* (eq :label (op i))
                           (eq :poll (op (+ i 1))) (eq :exit-ge (op (+ i 2))))
                  (loop for j from (+ i 3) below (length steps)
-                       when (member (op j) '(:label :return :return-saved :forward-call :numeric-failure :jump :branch-nil :branch-eq :exit-ge))
+                       when (member (op j) '(:label :return :return-saved :forward-call :numeric-failure :jump :branch-nil :branch-eq :exit-ge :branch-real-ge))
                          return (and (eq (op j) :jump)
                                      (eql (target j) (target i))
                                      (eq (op (1+ j)) :label)
@@ -300,7 +300,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
                    #x49 #x89 #x47 egcl.abi::+exec-pending+)
              (branch nil transfer))
             (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch nil imm)))
-            (:exit-ge
+            ;; On a tag miss T1 compares the original real operands
+            ;; or signals through the linked condition handler.
+            ((:exit-ge :branch-real-ge)
              (if (eq mode :shuffle)
                  (when body (label body))
                  (progn
