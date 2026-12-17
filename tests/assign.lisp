@@ -24,6 +24,17 @@
                                      (3 :return 3 4)) 2 nil))))
   (assert (not (eq :copy (selected '((1 :svref 3 0 1) (2 :call 4 0 0)
                                      (3 :svref 5 0 1) (4 :return 3 4 5)) 3))))
+  (assert (eq :copy (selected '((1 :svref 3 0 1) (2 :branch-nil 2 left)
+                                (3 :copy 4 0) (4 :jump end) (5 :label left)
+                                (6 :copy 4 1) (7 :label end)
+                                (8 :svref 5 0 1) (9 :return 3 4 5)) 8)))
+  ;; Even a store through a different parameter on just one incoming
+  ;; path may alias the earlier access. A poll can run arbitrary code.
+  (assert (not (eq :copy (selected '((1 :svref 3 0 1) (2 :branch-nil 2 end)
+                                     (3 :svstore 4 2 1 3) (4 :label end)
+                                     (5 :svref 5 0 1) (6 :return 3 5)) 5))))
+  (assert (not (eq :copy (selected '((1 :svref 3 0 1) (2 :poll)
+                                     (3 :svref 5 0 1) (4 :return 3 5)) 3))))
   (assert (eq :guard-add (selected '((1 :branch-nil 2 left) (2 :add 3 0 1)
                                      (3 :jump end) (4 :label left) (5 :copy 3 0)
                                      (6 :label end) (7 :add 4 0 1) (8 :return 3 4)) 7)))

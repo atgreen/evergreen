@@ -540,12 +540,31 @@
       (unless (machine-function-entry-checks machine)
         (guard-helper-octets machine)))))
 
-(defun number-fixnum-expressions (machine)
-  ;; Equal value numbers describe the same tagged integer on successful
+(defun vector-read-epochs (blocks)
+  ;; Don't allocate memory state for a function without two reads.
+  (let ((reads 0))
+    (loop for ops across blocks do
+      (dolist (op ops)
+        (when (and (svref-leaf-p op) (= 2 (incf reads)))
+          (return-from vector-read-epochs (make-array (length blocks) :initial-element nil)))))))
+
+(defun incoming-read-epoch (block epochs)
+  ;; A backedge without a known outgoing state also breaks the proof.
+  (let ((incoming (bb-incoming block)))
+    (when incoming
+      (let ((value (aref epochs (bb-index (arc-from (first incoming))))))
+        (and value
+             (loop for edge in (rest incoming)
+                   always (eql value (aref epochs (bb-index (arc-from edge)))))
+             value)))))
+
+(defun number-machine-expressions (machine)
+  ;; Equal value numbers describe the same tagged value on successful
   ;; paths. Only a reaching name can supply it. Never extend a live range
   ;; across an edge that did not already carry the result (including GC).
-  (let ((numbers (make-hash-table)) (expressions (make-hash-table :test #'equal))
-        (next 0) (blocks (machine-function-blocks machine)))
+  (let* ((numbers (make-hash-table)) (expressions (make-hash-table :test #'equal))
+         (next 0) (blocks (machine-function-blocks machine))
+         (epochs (vector-read-epochs blocks)) (epoch nil))
     (labels ((value-id (name)
                (or (gethash name numbers) (setf (gethash name numbers) (incf next))))
              (key (inst)
@@ -553,39 +572,50 @@
                       (args (tagged-operands (instruction-inputs inst)))
                       (a (value-id (first args))) (b (value-id (second args))))
                  (assert (= 2 (length args)))
-                 (if (and (member op '(:add :logand)) (> a b))
-                     (list op b a) (list op a b)))))
+                 (cond ((eq op :svref) (list op a b epoch))
+                       ((and (member op '(:add :logand)) (> a b)) (list op b a))
+                       (t (list op a b))))))
       (dolist (block (cfg-blocks (machine-function-cfg machine)))
+        (when epochs (setf epoch (or (incoming-read-epoch block epochs) (incf next))))
         (let ((available (bb-parameters block)))
           (dolist (op (aref blocks (bb-index block)))
             (let* ((inst (machine-op-source op))
                    (dst (first (machine-op-outputs op))))
-              (case (machine-op-opcode op)
-                (:copy (setf (gethash dst numbers) (value-id (first (machine-op-inputs op))))
-                       (push dst available))
-                ((:guard-add :guard-sub :add :sub :logand)
+              (cond
+                ((eq (machine-op-opcode op) :copy)
+                 (setf (gethash dst numbers) (value-id (first (machine-op-inputs op))))
+                 (push dst available))
+                ((or (member (machine-op-opcode op) '(:guard-add :guard-sub :add :sub :logand))
+                     (and epochs (svref-leaf-p op)))
                  (let* ((key (key inst)) (old (gethash key expressions))
                         (source (and old (find old available :key (lambda (n) (gethash n numbers))))))
                    (when source
                      (assert (dominates-block-p (ssa-name-block source) block))
                      (pushnew block (machine-function-reused-blocks machine))
                      ;; Retain the original resume state and result name.
-                     ;; The first successful computation proved both the
-                     ;; tags and the absence of overflow for these values.
-                     (setf (machine-op-opcode op) :copy
+                     ;; An SVREF leaf normally bypasses the site table.
+                     ;; Its replacement uses the assigned copy emitter.
+                     (setf (gethash (instruction-id inst) (machine-function-sites machine)) op
+                           (machine-op-opcode op) :copy
                            (machine-op-inputs op) (list source)
                            (machine-op-immediate op) nil
                            (machine-op-clobbers op) nil
                            (machine-op-tie op) nil))
                    (setf (gethash dst numbers)
                          (or old (setf (gethash key expressions) (incf next))))
-                   (push dst available)))))))))))
+                   (push dst available)))
+                ;; Treat every store as an alias. Even a returning
+                ;; numeric helper or poll may invalidate a read.
+                ((and epochs (not (member (instruction-op inst)
+                                          '(:label :jump :branch-nil :branch-eq :constant :nil))))
+                 (setf epoch (incf next)))))))
+        (when epochs (setf (aref epochs (bb-index block)) epoch))))))
 
 (defun attach-liveness (machine &optional helper)
   (when (and (eq (machine-function-target machine) :x64)
              (null (machine-function-osr-headers machine))
              (null (cfg-origins (machine-function-cfg machine))))
-    (number-fixnum-expressions machine))
+    (number-machine-expressions machine))
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
