@@ -47,17 +47,28 @@
 (defun %make-md-array (dimensions &key (element-type t) (initial-element nil initial-p)
                                        (initial-contents nil contents-p) adjustable
                                        fill-pointer displaced-to displaced-index-offset)
-  (declare (ignore adjustable displaced-index-offset))
+  (declare (ignore adjustable))
   (%require (listp dimensions))
   (when fill-pointer (error "An array of rank ~D cannot have a fill pointer" (length dimensions)))
-  (when displaced-to (error "Displaced arrays of rank ~D are not supported" (length dimensions)))
   (%require (not (and initial-p contents-p)))
+  (when (and displaced-to (or initial-p contents-p))
+    (error "A displaced array takes no initial element or contents"))
   (let ((total 1))
     (dolist (n dimensions)
       (%require (typep n '(integer 0 4294967293)))
       (setf total (* total n)))
     (%require (typep total '(integer 0 4294967293)))
-    (let ((storage (%typed-storage total element-type initial-element initial-p)) (i 0))
+    ;; A displaced array's storage is a vector displaced to the target,
+    ;; or to the target's own storage when it too has rank other than one.
+    ;; That vector checks the bounds and element type and shares cells.
+    (let ((storage (if displaced-to
+                       (make-array total :element-type element-type
+                                         :displaced-to (if (%array-p displaced-to)
+                                                           (%md-storage displaced-to)
+                                                           displaced-to)
+                                         :displaced-index-offset (or displaced-index-offset 0))
+                       (%typed-storage total element-type initial-element initial-p)))
+          (i 0))
       (when contents-p
         (labels ((walk (x dims)
                    (if (null dims)

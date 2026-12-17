@@ -1906,6 +1906,19 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :symbol-cell (position (car x) cell-ops) (inputs (cdr x) vars)))
                ((member (car x) key-ops)
                 (apply #'new :key-call (position (car x) key-ops) (inputs (cdr x) vars)))
+               ;; A failed library precondition signals a TYPE-ERROR that
+               ;; handlers can catch, as a failed check in user code does,
+               ;; not a runtime failure that ends the thread.
+               ((and (member (car x) require-ops) (world-condition-package (session-world s)))
+                (let ((value (gensym "REQUIRED")))
+                  ;; Like the primitive, return the checked value.
+                  (expr `(let ((,value ,(second x)))
+                           (if ,value ,value
+                               (,(standard-name s "ERROR") ',(standard-name s "SIMPLE-TYPE-ERROR")
+                                :datum nil :expected-type nil
+                                :format-control "Requirement ~S failed"
+                                :format-arguments (list ',(second x)))))
+                        vars)))
                ((member (car x) require-ops)
                 (new :vector-call :require (expr (second x) vars)))
                ((member (call-name s x) vector-functions)
