@@ -151,3 +151,29 @@ medians were 0.338 and 0.337 ns per element, ratio 0.992
 and 2.572 ns, ratio 0.823 (0.816–0.828). These controls locate
 the large improvement in repeated symbol access in the driver.
 They give no evidence of a faster inner vector loop.
+
+## Rotating a proven comparison
+
+With the faster symbol access on both sides, use the original driver
+and 4100000 iterations for 11 pairs on CPU 4. The old build is
+836a96c1. Both releases use default promotion. The second placement
+adds the same early NIL return as the index-copy experiment.
+Intervals summarize within-run variation on a shared workstation.
+
+| Read | Old ns | New ns | Ratio (95% interval) | Second placement ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| SVREF | 0.412 | 0.394 | 0.957 (0.936–0.963) | 0.955 (0.952–0.961) |
+| Typed SVREF | 0.410 | 0.392 | 0.955 (0.951–0.960) | 0.945 (0.944–0.947) |
+| Byte AREF | 0.424 | 0.417 | 0.984 (0.982–0.987) | 0.970 (0.968–0.977) |
+| Typed byte AREF | 0.431 | 0.412 | 0.957 (0.955–0.961) | 0.961 (0.957–0.973) |
+
+With --t1 and 720000 iterations, typed SVREF measured 2.573 versus
+2.572 ns, ratio 0.999 (0.995–1.001). At 4800000 iterations with
+automatic promotion, typed SVREF measured 0.387 ns versus SBCL's
+0.256 ns, ratio 1.514 (1.512–1.515). Both use a backward JL.
+EGCL also tests a GC poll byte on every trip.
+
+The earlier experiment before the symbol access change was mixed.
+The four original placement ratios in table order were 1.021,
+0.956, 1.046 and 1.014. Timing the driver alongside the kernel
+makes small gains sensitive to both code layout and other work.

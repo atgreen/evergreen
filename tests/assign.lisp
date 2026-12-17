@@ -550,6 +550,30 @@
   (allocation-must-fail m (machine-function-assignment m)))
 
 ;; The comparison must dominate the read and every path to the latch.
+;; A general real comparison can rotate only after selection has
+;; proved both operands. Keep the copy, poll and exit stub in order.
+(let* ((ops '((1 :vector-call 1 :length 0) (2 :constant 2 1)
+              (3 :label head) (4 :poll) (5 :copy 3 2)
+              (6 :branch-real-ge 3 1 done 1)
+              (7 :svref 4 0 2 2) (8 :constant 5 2)
+              (9 :add 2 2 5) (10 :jump head) (11 :bind-values 6)
+              (12 :label done) (13 :return 2)))
+       (m (build-assigned-machine (test-core 1 7 ops) 1 1 :target :x64 :guard-fixnums :helper))
+       (regions (machine-function-regions m))
+       (schedule (schedule-assignment m))
+       (test (gethash 6 (move-schedule-comparisons schedule)))
+       (layout (copy-list ops)))
+  (setf (sixth layout) '(6 :branch-real-ge 3 1 stub 1))
+  (let ((inverted (x64-rotate-exits layout schedule regions)))
+    (assert (gethash 6 inverted))
+    (assert (eq (gethash 6 inverted) (gethash 10 inverted)))
+    (assert (equal (mapcar #'first layout) '(1 2 10 7 8 9 3 4 5 6 11 12 13)))
+    (assert (eq (fifth (tenth layout)) 'stub)))
+  (setf (assigned-comparison-fixnum-mask test) 1)
+  (assert (null (x64-rotate-exits (copy-list ops) schedule regions)))
+  (remhash 6 (move-schedule-comparisons schedule))
+  (assert (null (x64-rotate-exits (copy-list ops) schedule regions))))
+
 ;; The branch snapshot still needs two T1 homes after the comparison
 ;; bypasses its temporary. Reject an unrelated physical source for it.
 (let* ((core (test-core 1 7

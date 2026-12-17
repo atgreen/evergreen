@@ -1551,33 +1551,45 @@
         (loop for tail on ops for id = (caar tail)
               for back = (gethash id headers)
               for start = (gethash id pending)
-              for kind = (second (third start)) do
+              for copied = (eq :copy (second (third start)))
+              for kind = (second (if copied (fourth start) (third start))) do
           (when (and back (eq (second (second tail)) :poll)
                      (or (eq (second (third tail)) :exit-ge)
+                         (let* ((test (if (eq :copy (second (third tail))) (fourth tail) (third tail)))
+                                (cmp (and (eq :branch-real-ge (second test))
+                                          (gethash (first test) (move-schedule-comparisons schedule)))))
+                           (and cmp (= 3 (assigned-comparison-fixnum-mask cmp))))
                          (and (member (second (third tail)) '(:branch-eq :branch-nil))
                               (eq (second (fourth tail)) :inline-keep)
                               (eq (second (fifth tail)) :label))))
             (setf (gethash back pending) tail))
-          (when (eq kind :exit-ge)
+          (when (member kind '(:exit-ge :branch-real-ge))
             ;; Keep the original exit target, including any edge stub.
             ;; The new body label goes just after the moved jump, before
             ;; any scheduled moves for the first body operation.
-            (let ((test (third start)))
+            (let ((test (if copied (fourth start) (third start))))
               (when (and (eq (second (first tail)) :jump)
                          (eq (third (first tail)) (third (first start)))
                          (not (stationary id))
                          (null (gethash (first test) (move-schedule-after schedule)))
                          (null (gethash (caar start) (move-schedule-before schedule)))
-                         (eq (second (second tail)) :label))
+                         (or (eq (second (second tail)) :label)
+                             ;; A TAGBODY can leave an unreachable value
+                             ;; binding between the latch and exit label.
+                             ;; Both layouts jump over it on every path.
+                             (and (eq kind :branch-real-ge)
+                                  (eq (second (second tail)) :bind-values)
+                                  (eq (second (third tail)) :label))))
                 (unless inverted (setf inverted (make-hash-table)))
                 (let ((step (egcl.abi::fresh-label)))
                   (setf (gethash (first test) inverted) step
                         (gethash id inverted) step))
-                (let ((head (first start)) (poll (second start)))
+                (let ((head (first start)) (poll (second start)) (copy (third start)))
                   (setf (car start) (car tail)
-                        (cdr start) (nthcdr 3 start)
+                        (cdr start) (nthcdr (if copied 4 3) start)
                         (car tail) head
-                        (cdr tail) (list* poll test (cdr tail)))))))
+                        (cdr tail) (if copied (list* poll copy test (cdr tail))
+                                       (list* poll test (cdr tail))))))))
           (when (member kind '(:branch-eq :branch-nil))
             (let* ((head (first start)) (poll (second start)) (test (third start))
                    (skip (fourth start)) (body (fifth start)) (jump (first tail))
@@ -2183,7 +2195,12 @@
              (inverted (and ordinary
                             (or (not checks)
                                 (and (not (eq (second (first placed)) :label))
-                                     (every (lambda (check) (eql (cdr check) 0)) checks)))
+                                     (every (lambda (check)
+                                              (or (eql (cdr check) 0)
+                                                  (and (consp (cdr check))
+                                                       (eq (second check) :octets)
+                                                       (zerop (third check)))))
+                                            checks)))
                             (x64-rotate-exits placed schedule regions))))
         (when (and inverted checks (not offsets))
           (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))
