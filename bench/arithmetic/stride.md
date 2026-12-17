@@ -61,3 +61,15 @@ The automatically promoted loops compare registers directly and add
 backedge, the fast path has no helper calls or frame accesses. The
 untyped SVREF loop still checks the element tag and accumulator
 overflow. Typed SVREF remains the largest gap in these measurements.
+
+## Propagating the increment result to a declared index
+
+Repeat the typed vector command with OLD (a91389ac) in place of
+sbcl, then with sbcl. The counter declaration used to emit a TEST
+and JNE after the immediate ADD. Both disappear when the fixnum pass
+sees the selected ADD. The element test and overflow branch remain.
+
+| Read | Baseline | Baseline ns | New EGCL ns | Ratio (95% interval) |
+|---|---|---:|---:|---:|
+| Typed SVREF | EGCL before | 0.980 | 0.847 | 0.866 (0.803–0.904) |
+| Typed SVREF | SBCL | 0.256 | 0.847 | 3.305 (3.288–3.308) |

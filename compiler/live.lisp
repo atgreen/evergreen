@@ -252,7 +252,7 @@
     (when (member code '(:guard-add :guard-sub))
       (dolist (arg args) (pushnew arg facts)))
     (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
-                       (and (eq code :guard-aref)
+                       (and (member code '(:guard-aref :octet-read))
                             (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
                        (fixnum-primitive-p op)
                        (bounded-integer-result-p op facts)
@@ -588,15 +588,18 @@
                (not (or (core-function-minimum core) (core-function-rest-p core)
                         (machine-function-entry-checks machine)
                         (machine-function-osr-headers machine))))
-      (loop for ops across (machine-function-blocks machine) do
+      (loop for block in (cfg-blocks (machine-function-cfg machine))
+            for ops = (aref (machine-function-blocks machine) (bb-index block)) do
         (dolist (op ops)
-          (when (and (svref-leaf-p op) (machine-op-in-bounds op))
+          (when (and (svref-leaf-p op) (svref-bounds-proved-p machine block op))
             (let* ((owner (copy-source (first (machine-op-inputs op))))
                    (home (ssa-name-variable owner))
                    (id (instruction-id (machine-op-source op))))
               (when (< home arity)
                 (pushnew (cons home 0) (machine-function-entry-checks machine) :key #'car)
                 (setf (machine-op-opcode op) :vector-read
+                      (machine-op-in-bounds op) t
+                      (machine-op-fixnum-mask op) 2
                       (machine-op-clobbers op) nil
                       (gethash id (machine-function-sites machine)) op))))))
       (unless (machine-function-entry-checks machine)
@@ -716,6 +719,11 @@
              (null (cfg-origins (machine-function-cfg machine))))
     (number-machine-expressions machine)
     (prune-unused-results machine))
+  ;; Select proven increments before the fixnum dataflow pass so that
+  ;; declarations see the exact result of ADD, including across blocks.
+  (when helper
+    (guard-helper-vectors machine)
+    (select-vector-inductions machine))
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
@@ -723,9 +731,6 @@
                                         (signed-loop-comparison-p op)
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))
-  (when helper
-    (guard-helper-vectors machine)
-    (select-vector-inductions machine))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)

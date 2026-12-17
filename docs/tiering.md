@@ -2735,6 +2735,12 @@ because the next comparison runs before another access. For an equality
 exit require a zero start and unit step. The same induction proof applies
 to SVREF under its simple-vector guard, even when generic LENGTH loses
 the index tag fact at a join. It never proves the accumulator's type.
+
+Select the bounded increment before propagating fixnum facts. A
+`(declare (fixnum i))` assertion on the new index can then reuse the
+result type of the selected ADD. A narrower declaration still needs
+its range check because the last increment may overshoot the bound.
+
 The continuing arm of the loop test must dominate the read and the
 latch. T2 accepts an exit on greater-than-or-equal or equality, with
 either operand order for equality. The compiler accepts two limits.
