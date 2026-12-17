@@ -4188,3 +4188,55 @@ from a runtime packet to direct binding removed three helper calls and
 reduced the inspected loop body from 941 to 774 bytes. Only the third
 row supplies extra declarations to SBCL. This stable-target microbenchmark
 does not measure startup, instrumentation during warmup or application speed.
+
+### Two named calls through a wrapper
+
+Use the comparison function above with `--wrapper` in place of
+`--two-values`. The loop calls `(bench-add x i)`, which returns
+`(+ 1 (bench-inner x i))`. BENCH-INNER computes `(+ x i)`. Each run
+checks the triangular number. Use 53b29a24 as the earlier executable.
+
+```sh
+compare_values "$old" 950000000
+compare_values sbcl 950000000 --sbcl-iterations 200000000
+compare_values sbcl 950000000 --sbcl-iterations 1500000000 --sbcl-inline
+compare_values "$old" 240000000 --t1
+```
+
+Same host, 11 pairs per comparison, CPU ns per iteration.
+
+| Control | Control ns | New ns | New / control |
+|---|---:|---:|---:|
+| Earlier automatic worker | 1.635 | 0.562 | 0.3439 [0.3429, 0.3907] |
+| SBCL same source | 2.733 | 0.562 | 0.2055 [0.2050, 0.2068] |
+| SBCL with explicit INLINE and FIXNUM | 0.418 | 0.561 | 1.3424 [1.3388, 1.3486] |
+| Earlier T1 vs new T1, worker disabled | 3.843 | 4.229 | 1.1013 [1.0956, 1.1095] |
+
+The worker-disabled regression persisted with 180 million iterations
+on both sides (1.1045), reversed executable order (0.9069) and three
+fresh process pairs. An earlier-build self-comparison measured 0.9969.
+All three T1 bodies were byte-identical in separate jitdump captures
+with EGCL_AUTO_T2=0. These measurements used the initial wrapper
+implementation (04eb41cb), before the ticket change below.
+
+#### Compact compilation ticket (eg2-msg56)
+
+Rebuilding the earlier Lisp sources with the exact new Rust bootstrap
+reproduced the T1 slowdown (1.1056 [1.1004, 1.1238] vs 53b29a24).
+Moving the wrapper slot into its existing reader entry reduced the
+fixed size of Compilation from 80 to 72 bytes on this host. Each
+populated reader entry now carries an optional slot. The worker is
+off in T1-only runs, so ticket processing cannot explain the time
+difference. The evidence points to a build layout effect. The exact
+hardware cause remains unknown.
+
+For each row use `--named --wrapper --default-promotion --warm-batches 3
+--pairs 13` on CPU 2 with the same iteration count on both sides.
+Use `--t1 --iterations 180000000` for the first two rows and
+`--iterations 950000000` for the last.
+
+| Control | Control ns | Compact ns | Compact / control |
+|---|---:|---:|---:|
+| T1 before wrapper support (53b29a24) | 3.847 | 3.841 | 0.9988 [0.9928, 1.0029] |
+| T1 with separate slot (04eb41cb) | 4.262 | 3.862 | 0.9039 [0.8921, 0.9449] |
+| Automatic with separate slot (04eb41cb) | 0.561 | 0.561 | 0.9984 [0.9957, 1.0020] |

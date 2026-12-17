@@ -1000,12 +1000,14 @@ direct primary methods.
 
 For live REPL and FASL definitions with a jump, T1 can also sample
 CALL and SAVE-CALL sites with the same bounded counter and NOTINLINE
-exclusion. A sample records the version of the callable loaded from
+exclusion. Small wrappers with one named call and at most 16 Core
+operations can supply samples even without a loop. A sample records
+the version of the callable loaded from
 the binding slot. Recovery skips the sampler and uses the original
 mapped call instruction. The verifier checks the entire sequence for
 both the full and bounded encodings.
 
-The owner selects a single named or indirect target per job. A named
+The owner selects one named path or indirect target per job. Each named
 candidate needs at least 256 samples and 95% dominance, including
 overflow. The owner checks that the current named binding still points
 to that pinned version. Only the caller's local slot, the numeric
@@ -1015,11 +1017,19 @@ its compiled arithmetic to a different definition.
 
 The worker uses the shared SSA inliner. It renames homes and labels,
 joins returns and assigns registers across the combined graph. The
-initial scope is a fixed-arity caller and one fixed-arity leaf, up to
-six arguments each. The child budget is one quarter of the caller's
-operation count, clamped to 16 through 64 operations. Both complete
-recovery frames must fit. Child calls, heap reads needing imported
+path supports a caller, an optional wrapper with one named call and
+a leaf, each with fixed arity up to six. The combined child budget is
+one quarter of the caller's operation count, clamped to 16 through 64
+operations. The leaf also has to fit the wrapper's own budget. All
+recovery frames must fit. Other child calls, heap reads needing imported
 pools, dynamic bindings and unsupported control effects are excluded.
+
+The two call sites can both use local import zero for different
+symbols. The owner resolves the wrapper's import in its own pools and
+keeps its arena slot and pinned identity on the compilation ticket.
+Only the worker copy uses private guard index #x80000000 with definition
+zero. The owner checks both bindings before installation. A replacement
+after installation misses the guard at the corresponding depth.
 
 When SAVE-CALL immediately precedes BIND-VALUES, each inlined return
 copies its results directly into the caller's binding homes before
@@ -1032,8 +1042,8 @@ sequence with its normal multiple-value convention.
 
 The hot path checks the live binding before entering the child. A
 binding miss resumes T1 before the original call. A failed arithmetic
-guard inside the child reconstructs both T1 frames, including the real
-parent return PC, and resumes at the failing child operation. Recovery
+guard inside the child reconstructs all active T1 frames, including the
+parent return PCs, and resumes at the failing child operation. Recovery
 uses the pinned arena version for child lookups because two independent
 objects can share definition 1. The executing window owns the staging
 buffer. Eight misses retire the speculative entry. These exits have

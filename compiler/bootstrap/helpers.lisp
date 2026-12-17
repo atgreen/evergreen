@@ -123,7 +123,11 @@
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
     (or (and name (eq egcl.abi::*machine-target* :x64)
-             (find :jump ops :key #'second)
+             (or (find :jump ops :key #'second)
+                 ;; Small wrappers supply the second edge of an inline path.
+                 (and (<= (length ops) 16)
+                      (= 1 (count-if (lambda (op) (member (second op) '(:call :save-call))) ops))
+                      (named-inline-core core nil)))
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop with named = (and (or (find :call ops :key #'second)

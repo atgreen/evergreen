@@ -177,26 +177,51 @@
       core)))
 
 #+egcl
-(defun named-inline-candidate (core pools call target definition callee)
+(defun named-inline-candidate (core pools call target definition callee &optional nested)
   (let* ((slot (fourth call)) (link (aref (aref pools 0) slot)))
     (when (and target (symbolp (car target)) (vectorp link)
                (null (aref link 1))
                (eq callee (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
                (named-inline-core core nil))
-      (let ((body (named-inline-core (unpack-fasl-body (car target) (cdr target)) t)))
+      (let* ((body (named-inline-core (unpack-fasl-body (car target) (cdr target)) (null nested)))
+             (ops (and body (core-function-operations body)))
+             (words (and body (+ (inline-frame-words core) (inline-frame-words body))))
+             (cost (length ops))
+             (extra nil) (pin nil))
+        (when (and body nested)
+          (let* ((site (aref nested 3)) (edge (assoc site ops))
+                 (leaf (aref nested 5)) (imports (aref (cdr target) 0)))
+            (unless (and (dominant-profile-p (aref nested 2) (aref nested 1))
+                         (member (second edge) '(:call :save-call))
+                         (not (member site (core-function-notinline body)))
+                         (= 1 (count-if (lambda (op) (member (second op) '(:call :save-call))) ops)))
+              (return-from named-inline-candidate nil))
+            (setf extra (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
+                                                (aref nested 4) leaf))
+            (unless extra (return-from named-inline-candidate nil))
+            (let ((child (unpack-core-fields 'leaf (third extra))))
+              (incf cost (length (core-function-operations child)))
+              (incf words (inline-frame-words child)))
+            ;; Reserve one private guard index. Never overwrite the wrapper's
+            ;; original T1 slot or use its local index in the outer pools.
+            (setf pin (cons #x80000000 (cons (aref (aref (aref imports 0) (fourth edge)) 0) leaf))
+                  (core-function-operations body)
+                  (substitute (list* site (second edge) (third edge) #x80000000 (cddddr edge))
+                              edge ops))))
         (when (and body (= (length (cddddr call)) (core-function-arity body))
-                   (<= (length (core-function-operations body))
+                   (<= cost
                        (min 64 (max 16 (floor (length (core-function-operations core)) 4))))
-                   (<= (+ (inline-frame-words core) (inline-frame-words body))
-                       egcl.abi::+home-limit+))
-          (list (first call) definition (packed-core-fields body) :named))))))
+                   (<= words egcl.abi::+home-limit+))
+          (values (list (first call) definition (packed-core-fields body) :named extra) pin))))))
 
 #+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
   (let* ((record (and *loaded-core* (gethash fn *loaded-core*)))
-         (name (car record)) (writer (consp name)))
+         (name (car record)) (writer (consp name))
+         (nested (and (vectorp callee) callee))
+         (callee (if nested (aref nested 0) callee)))
     ;; Lifted bodies have no global binding to re-read. Redefining the
     ;; enclosing DEFUN installs new descriptors. Old closures retain
     ;; their own code and pools, still checked by the worker ticket.
@@ -218,8 +243,10 @@
                          (candidate
                            (cond ((and (member (second call) '(:call :save-call))
                                        (dominant-profile-p hits samples))
-                                  (let ((choice (named-inline-candidate core (aref (cdr record) 0)
-                                                                        call target definition callee)))
+                                  (multiple-value-bind (choice pin)
+                                      (named-inline-candidate core (aref (cdr record) 0)
+                                                              call target definition callee nested)
+                                    (when pin (push pin pins))
                                     (when choice (push (cons (fourth call) callee) pins))
                                     choice))
                                  ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
@@ -259,11 +286,16 @@
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
           (when (and (eq core original) (eq :named (fourth indirect)))
-            (let ((result (handler-case
+            (let* ((nested (fifth indirect))
+                   (result (handler-case
                               (emit-inline-job
                                (prepare-inline-job
-                                (list (list 1 (named-inline-core core nil) (first indirect))
-                                      (list (second indirect) (unpack-core-fields 'callee (third indirect)) nil))
+                                (list* (list 1 (named-inline-core core nil) (first indirect))
+                                       (list (second indirect) (unpack-core-fields 'callee (third indirect))
+                                             (first nested))
+                                       (when nested
+                                         (list (list (second nested)
+                                                     (unpack-core-fields 'leaf (third nested)) nil))))
                                 :x64 (register-bank :x64)) t)
                             (error () nil))))
               (when result (return-from compile-helper-t2 (coerce result 'simple-vector)))
