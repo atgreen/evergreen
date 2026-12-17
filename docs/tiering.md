@@ -2780,11 +2780,14 @@ product before adding the offset.
   (dotimes (i n x) (setq x (+ (* x scale) offset))))
 ```
 
-T2 requires the offset to be an invariant double argument. Each chunk
-loads it into XMM2. Separate MULSD and ADDSD instructions compute the
-next value in XMM3. Only then does the loop replace XMM0. If ADDSD
-traps, the original iteration starts from the old accumulator and
-recomputes the product so the condition reports the correct operands.
+For an invariant double offset, each chunk loads the argument into
+XMM2. In `(setq x (+ (* x scale) x))`, the offset changes on every
+iteration. ADDSD reads it directly from XMM0, which holds the previous
+accumulator even on the first trip after a poll. Separate MULSD and
+ADDSD instructions compute the next value in XMM3. Only then does
+the loop replace XMM0. If ADDSD traps, the original iteration starts
+from the old accumulator and recomputes the product so the condition
+reports the correct operands.
 
 ### Operand profiles for named x86-64 vector loops
 

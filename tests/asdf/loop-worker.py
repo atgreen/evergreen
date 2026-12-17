@@ -2401,14 +2401,37 @@ def check_affine_loop(call, work):
                 "(= (first (arithmetic-error-operands c)) 1d308))))") == "(+ T)"
     assert call("(affine 3 2 3 1)") == "67"
     assert call("(affine 3 2d0 3d0 1)") == "67.0d0"
-    # A use of the old accumulator after the product varies on every trip.
-    call("(defun changing-offset (n x a) (dotimes (i n x) (setq x (+ (* x a) x))))")
-    deadline = time.monotonic() + 30
-    while call("(egcl-ext:function-tier 'changing-offset)") != "2":
-        assert time.monotonic() < deadline
-        call("(dotimes (i 1000) (changing-offset 32 1d0 1d0))")
-        time.sleep(.02)
+    # The second operation must read the previous accumulator even on
+    # the first iteration following a poll.
+    for fn, expr, opcode, factor in (
+            ("changing-offset", "(+ (* x a) x)", "addsd", "-2d0"),
+            ("changing-sub", "(- (* a x) x)", "subsd", "0d0")):
+        call(f"(defun {fn} (n x a) (dotimes (i n x) (setq x {expr})))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 1.5d0 {factor}))")
+            time.sleep(.02)
+        for n in (0, 1, 255, 256, 257, 513):
+            result = call(f"(let ((x 1.5d0) (a {factor}) (start (egcl-prim:clock 5))) "
+                          f"(let ((v ({fn} {n} x a))) (list v (- (egcl-prim:clock 5) start))))")
+            assert result == f"({'-' if n % 2 else ''}1.5d0 {16 if n else 0})", (fn, n, result)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        ops = [op for _, op in decode(body, work)]
+        i = next(i for i, op in enumerate(ops) if op.startswith("mulsd"))
+        assert ops[i+1].split() == [opcode, "%xmm0,%xmm3"], ops[i:i+3]
     assert call("(changing-offset 3 2d0 3d0)") == "128.0d0"
+    assert call("(changing-sub 3 2d0 3d0)") == "16.0d0"
+    assert call("(let ((e (expt 2d0 -27))) (= e (changing-offset 1 (+ 1d0 e) (+ -1d0 e))))") == "T"
+    assert call("(handler-case (changing-offset 1024 1d0 1d0) "
+                "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (= (first args) (second args) (ash 1 1023))))))") == "(+ T)"
+    assert call("(handler-case (changing-offset 2 8d307 1.5d0) "
+                "(floating-point-overflow (c) (list (arithmetic-error-operation c) "
+                "(= (second (arithmetic-error-operands c)) 8d307))))") == "(+ T)"
+    assert call("(changing-offset 3 2 3)") == "128"
+    assert call("(changing-offset 3 2d0 3)") == "128.0d0"
 
 
 def check_product_reductions(call, work):

@@ -1750,10 +1750,13 @@
               ;; Commit only after both operations succeed. On a trap the
               ;; original loop replays this iteration from XMM0 and RDX.
               ;; Separate instructions preserve rounding of the intermediate.
-              (cond (bias
+              ;; An adjustment without a separate input reads the old
+              ;; accumulator in XMM0, including on the first trip after a poll.
+              (cond ((sixth kind)
                      (emit #x66 #x0f #x28 (if (eq (third kind) :right) #xd9 #xd8)
                            #xf2 #x0f opcode (if (eq (third kind) :left) #xd9 #xd8)
-                           #xf2 #x0f (ecase (sixth kind) (:add #x58) (:sub #x5c)) #xda
+                           #xf2 #x0f (ecase (sixth kind) (:add #x58) (:sub #x5c))
+                           (if bias #xda #xd8)
                            #x66 #x0f #x28 #xc3))
                     ((eq (third kind) :right)
                      (emit #x66 #x0f #x28 #xd1     ; MOVAPD XMM2, XMM1
@@ -3189,8 +3192,8 @@
                     (<= arity tmp) (not (member tmp (list limit i)))
                     (eql (fourth write) (third (or adjust update)))))
         (when adjust
-          ;; The second operand must remain invariant across chunks.
-          (check (and (eql (fourth adjust) tmp) (< bias arity) (/= bias acc)
+          ;; Only the accumulator changes among the original arguments.
+          (check (and (eql (fourth adjust) tmp) (< bias arity)
                       (<= arity (third adjust)) (not (member (third adjust) (list limit i))))))
         (let* ((one (take :constant)) (advance (take :add)) (back (take :jump))
                (done (take :label)) (ret (take :return)) (step (third one))
@@ -3215,7 +3218,7 @@
                                                  (t :left))
                                            (fourth call) definition (second adjust))
                                      (list flag i lo hi) acc i limit lo hi term
-                                     (when adjust (list bias)))
+                                     (when (and adjust (/= bias acc)) (list bias)))
                               (new :branch-nil flag miss) (new :branch-eq i limit finish)
                               (new :jump chunk) (new :label finish)
                               (new :words-double acc lo hi) (new :return acc)
