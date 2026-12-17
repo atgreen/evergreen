@@ -264,7 +264,7 @@ and 6,152 ms with stack lists. This is an allocation saving only.
 ```
 
 T2 checks fixed-arity wrappers that pass a fresh pair to a single
-named reader. The reader must take one argument, read its fields
+named reader. A single-argument reader must read its fields
 directly and return one to three field values. Copies of a field are
 allowed. Pair readers may poll. Calls, stores, address returns and other operations
 fail the proof. A single-result reader can be replaced by its field
@@ -296,6 +296,45 @@ the original constructor, so a redefined callee can retain the pair.
 The owner checks the linked definition, revision, slot and epoch before
 publication. The worker only reads retained Core. Prebuilt release
 bodies without T1 fallback do not use this specialization.
+
+T2 also handles wrappers passing the **same** fresh pair to every
+argument of a fixed two- to six-argument reader. For example,
+`tests/preview/extent.lisp` contains
+
+```lisp
+(defun observe (p q) (values (eq p q) (car q)))
+(defun opaque (x)
+  (let ((p (cons x nil)))
+    (declare (dynamic-extent p))
+    (observe p p)))
+```
+
+After checking the binding, the assigned x86-64 code in OPAQUE builds
+one pair in the traced frame and passes its tagged address twice.
+
+```asm
+mov [rsp],rdi
+mov [rsp+8],rsi
+lea rdi,[rsp+1]
+mov rsi,rdi
+mov ecx,2
+```
+
+This path preserves the real call and forwards its values. The caller
+proves every actual is a copy of the constructor result. The callee may
+compare identities, branch, copy, load constants, poll and project fields
+directly from unchanged parameters. Any home reachable by copies from a
+formal is a possible alias, including through joins and backedges. No
+return value may be such an alias. A field cannot contain the new pair
+because both fields predate it and the reader cannot store into it.
+Mixed arguments, unknown readers, calls within the reader, mutation,
+hashing and foreign operations retain ordinary allocation. A declaration
+alone never authorizes exposing a frame address to arbitrary code.
+
+The native fixtures measure 16 bytes per T1 construction and zero in
+the guarded T2 path. They force moving collections and then replace the
+reader with a function returning two aliases. A guard miss rebuilds the
+pair once on the heap and preserves EQ identity.
 
 To inspect the generated code, run the following after building.
 

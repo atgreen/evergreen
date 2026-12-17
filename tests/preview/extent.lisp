@@ -27,6 +27,12 @@
     (declare (dynamic-extent p))
     (observe p p)))
 
+(defun heat-opaque (n)
+  (let ((sum 0))
+    (dotimes (i n sum)
+      (multiple-value-bind (same value) (opaque i)
+        (incf sum (if same value -1))))))
+
 (defun replace-rest (&rest xs)
   (declare (dynamic-extent xs))
   (setq xs (cons 17 nil))
