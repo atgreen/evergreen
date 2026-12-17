@@ -2250,6 +2250,23 @@
          (save-assigned (format nil "MV-T2-~A" name)
                         (build-assigned-machine (test-core 1 4 ops) id 1)))
 
+;; A generic operation can overwrite a dying input. Returning the
+;; original operand as a second value must prevent that reuse.
+(dolist (keep '(nil t))
+  (let* ((*prefer-ties* t)
+         (core (test-core 3 5 `((1 :sub 3 0 1 0) (2 :add 4 3 2 0)
+                                (3 :return 4 ,@(when keep '(0))))))
+         (machine (build-assigned-machine core 955 1 :target :x64))
+         (plan (machine-function-assignment machine))
+         (input (first (allocated-inputs machine plan 1)))
+         (difference (first (allocated-inputs machine plan 2)))
+         (sum (first (allocated-inputs machine plan 3))))
+    (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine 1))))
+    (assert (eq keep (not (equal input difference))))
+    (assert (equal difference sum))
+    (loop for n from 0 to 3 do
+      (assign-machine machine :bank (subseq (register-bank :x64) 0 n)))))
+
 ;; The helper can rejoin with a non-fixnum. Only the literal is known
 ;; on either side of (- 7 x) followed by (+ result 7).
 (let* ((core (test-core 1 3 '((1 :constant 1 7) (2 :sub 2 1 0 0)

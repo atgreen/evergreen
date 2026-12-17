@@ -477,6 +477,28 @@ def binding_guard_count(dump, name):
     return guards
 
 
+def check_live_arithmetic(call, dump):
+    call("(defun live-seven (x) (+ (- 7 x) 7))")
+    assert call("""(let ((before (egcl-ext:function-tier 'live-seven)))
+      (dotimes (k 500)
+        (unless (= (loop repeat 100000 sum (live-seven 3)) 1100000)
+          (error "wrong arithmetic result"))
+        (when (= 2 (egcl-ext:function-tier 'live-seven)) (return)))
+      (list before (egcl-ext:function-tier 'live-seven)))""") == "(1 2)"
+    # The first input overflows SUB, the second only ADD. A tag miss
+    # must also preserve the original arguments for the numeric helper.
+    assert call("""(list (live-seven most-negative-fixnum)
+                         (live-seven (+ most-negative-fixnum 8))
+                         (= (live-seven 0.5) 13.5) (live-seven 4))""") == (
+        f"({2**62 + 14} {2**62 + 6} T 10)")
+    hot = installed_body(dump, "LIVE-SEVEN").split(bytes.fromhex("5dc3"), 1)[0]
+    # Both destructive operations should stay out of the RAX scratch.
+    for opcode in (0x29, 0x01):
+        assert any(hot[i] in (0x48, 0x49, 0x4c, 0x4d) and hot[i + 1] == opcode
+                   and hot[i + 2] >= 0xc0 and (hot[i] & 1 or hot[i + 2] & 7)
+                   and hot[i + 3:i + 5] == b"\x0f\x80" for i in range(len(hot) - 4)), hot.hex()
+
+
 def check_live_pairs(work, call, dump):
     for source in ("repl", "file"):
         reader, caller = source + "-fields", source + "-pair"
@@ -686,6 +708,7 @@ def check(work, disabled, dump=None):
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
+                    check_live_arithmetic(call, dump)
                     check_live_pairs(work, call, dump)
                     check_live_closures(work, call, dump)
                     check_capture_arithmetic(work, call, dump, promoted)
