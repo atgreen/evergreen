@@ -1,0 +1,26 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; TYPE-OF, TYPEP and CLASS-OF for conditions, the standard stream
+;;; classes and specialized or non-simple vectors.
+(mapcar #'type-of (list (make-condition 'simple-error) (make-condition 'type-error :datum 1 :expected-type 'string)))
+(let ((s (make-string-output-stream)) (i (make-string-input-stream "x")))
+  (list (typep s 'string-stream) (typep i 'string-stream) (typep s 'file-stream)
+        (subtypep (type-of s) 'string-stream) (subtypep (type-of i) 'string-stream)
+        (subtypep (class-of s) 'string-stream) (subtypep (class-of i) 'string-stream)))
+(with-open-file (f "/etc/hostname")
+  (list (typep f 'file-stream) (typep f 'string-stream) (subtypep (class-of f) 'file-stream)
+        (subtypep (type-of f) 'file-stream)))
+(let* ((a (make-string-output-stream)) (b (make-broadcast-stream a)) (c (make-concatenated-stream))
+       (e (make-echo-stream (make-string-input-stream "") a)) (y (make-synonym-stream '*standard-output*))
+       (w (make-two-way-stream (make-string-input-stream "") a)))
+  (list (mapcar #'type-of (list b c e y w))
+        (mapcar (lambda (x) (class-name (class-of x))) (list b c e y w))
+        (typep e 'echo-stream) (typep b 'echo-stream)))
+(mapcar (lambda (c) (class-name c)) (list (find-class 'file-stream) (find-class 'string-stream) (find-class 'echo-stream)))
+(subtypep 'string-stream 'stream)
+(list (type-of (make-array 3 :adjustable t))
+      (type-of (make-array 3 :element-type 'double-float))
+      (type-of (make-array 4 :element-type '(unsigned-byte 8)))
+      (type-of (make-array 2 :fill-pointer 1)))
+(let ((v (make-array 3 :element-type 'double-float :initial-element 0d0)))
+  (typep v (type-of v)))

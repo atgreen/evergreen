@@ -6,6 +6,14 @@
 (defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))
   source start cursor end closed standard (direction :input) binary mid-line)
 
+;;; A string source makes a string stream, a file handle a file stream.
+(defun %input-stream-type (stream)
+  (let ((source (%input-source stream)))
+    (cond ((%input-standard stream) 'stream)
+          ((stringp source) 'string-stream)
+          ((integerp source) 'file-stream)
+          (t 'stream))))
+
 (defun %standard-input ()
   (let ((in (%input "" 0 0 0)))
     (setf (%input-standard in) t)

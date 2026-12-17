@@ -48,6 +48,13 @@
                  (logical-pathname built-in-class pathname)
                  (random-state built-in-class t)
                  (stream built-in-class t)
+                 (file-stream built-in-class stream)
+                 (string-stream built-in-class stream)
+                 (synonym-stream built-in-class stream)
+                 (two-way-stream built-in-class stream)
+                 (echo-stream built-in-class stream)
+                 (broadcast-stream built-in-class stream)
+                 (concatenated-stream built-in-class stream)
                  (function built-in-class t))))
     ;; STANDARD-CLASS is its own metaclass. Allocate every identity
     ;; before resolving that cycle or any forward superclass reference.

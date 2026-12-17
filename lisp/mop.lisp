@@ -307,6 +307,9 @@
      (hash-table (hash-table-p x)) (package (packagep x)) (pathname (pathnamep x))
      (logical-pathname (and (pathnamep x) (stringp (pathname-host x))))
      (stream (streamp x)) (readtable (readtablep x)) (random-state (random-state-p x))
+     ((file-stream string-stream synonym-stream two-way-stream echo-stream
+       broadcast-stream concatenated-stream)
+      (and (streamp x) (eq (%stream-kind x) type)))
      ;; Instances of DEFSTRUCT types without :TYPE.
      (structure-object (if (%structure-lineage x) t nil))
      (otherwise (return-from %atomic-typep (values nil nil))))
@@ -411,6 +414,10 @@
   (dotimes (i index) (setf items (cdr items)))
   (car items))
 
+;;; Units without the package library see every stream as a STREAM.
+(defun %stream-kind (stream)
+  (or (and (fboundp '%stream-type) (funcall '%stream-type stream)) 'stream))
+
 (defun %classes (object)
   (when (functionp object) (setq object (%instance-storage object)))
   (when (%instance-p object)
@@ -426,7 +433,9 @@
             ((bit-vector-p object) '(bit-vector vector array sequence))
             ((simple-vector-p object) '(simple-vector vector array sequence))
             (t '(vector array sequence)))))
-  (when (streamp object) (return-from %classes '(stream)))
+  (when (streamp object)
+    (let ((kind (%stream-kind object)))
+      (return-from %classes (if (eq kind 'stream) '(stream) (list kind 'stream)))))
   (when (packagep object) (return-from %classes '(package)))
   ;; Arrays of rank other than one.
   (when (arrayp object) (return-from %classes '(array)))
