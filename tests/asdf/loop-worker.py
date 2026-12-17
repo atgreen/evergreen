@@ -319,6 +319,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_helper_reduction(call)
             check_affine_loop(call, work)
             check_octet_sum(call, work)
+            check_double_map(call, work)
             check_product_reductions(call, work)
             check_self_reductions(call)
             check_shared_pair(call, work)
@@ -2368,6 +2369,69 @@ def check_helper_reduction(call):
     call("(defun sum-step (x y) (incf *step-count*) (- x y))")
     assert call("(sum-loop 513 1.5d0 2d0)") == "-1024.5d0"
     assert call("*step-count*") == "513"
+
+
+def check_double_map(call, work):
+    def array(x, n=514):
+        return f"(make-array {n} :element-type 'double-float :initial-element {x})"
+
+    for name, x in (("a", "1.5d0"), ("b", "2d0"), ("out", "0d0")):
+        call(f"(defparameter *map-{name}* {array(x)})")
+    for fn, form, args, opcode in (
+            ("map-add", "(out a b n) (dotimes (i n out) (setf (aref out i) (+ (aref a i) (aref b i))))",
+             "*map-out* *map-a* *map-b*", "addpd"),
+            ("map-sub", "(a b n) (dotimes (i n a) (decf (aref a i) (aref b i)))",
+             "*map-out* *map-b*", "subpd")):
+        assert call(f"(defun {fn} {form})") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (k 60) ({fn} {args} 512))") == "NIL"
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        rows = decode(body, work)
+        i = next(i for i, (_, op) in enumerate(rows) if op.startswith(opcode))
+        assert [op.split()[0] for _, op in rows[i-2:i+5]] == [
+            "movupd", "movupd", opcode, "movupd", "add", "cmp", "jb"]
+        assert int(rows[i+4][1].split()[1], 16) == rows[i-2][0]
+        assert call(f"(let ((start (egcl-prim:clock 5))) ({fn} {args} 512) "
+                    "(- (egcl-prim:clock 5) start))") == "0"
+    for n in (0, 1, 2, 3, 255, 256, 257, 512, 513):
+        result = call(f"(let ((v {array('1d0')})) (and (eq v (map-add v v *map-b* {n})) "
+                      f"(loop for i below 514 always (= (aref v i) (if (< i {n}) 3d0 1d0))) "
+                      f"(eq v (map-sub v *map-b* {n})) (every (lambda (x) (= x 1d0)) v)))")
+        assert result == "T", (n, result)
+    assert call("(map-add :keep nil nil -1)") == ":KEEP"
+    assert call("(map-add (vector nil nil nil) #(1 2 3) #(2 4 6) 3)") == "#(3 6 9)"
+    # A displaced write feeds the next read and must execute in order.
+    assert call(f"(let* ((a {array('1d0')}) (v (make-array 513 :element-type 'double-float "
+                ":displaced-to a :displaced-index-offset 1))) (map-add v a *map-b* 513) "
+                "(aref a 513))") == "1027.0d0"
+    assert call(f"(let ((v {array('0d0')})) (handler-case (map-add v *map-a* {array('2d0', 257)} 512) "
+                "(type-error (c) (list (type-error-datum c) (aref v 256) (aref v 257)))))") == "(257 3.5d0 0.0d0)"
+    # With an aliased destination, replaying any committed pair would
+    # add twice. The faulting lane and all following lanes stay unchanged.
+    for k in (256, 257):
+        result = call(f"(let ((a {array('1d0')}) (b {array('2d0')})) "
+                      f"(setf (aref a {k}) 1d308 (aref b {k}) 1d308) "
+                      "(handler-case (map-add a a b 514) (floating-point-overflow (c) "
+                      "(and (eq (arithmetic-error-operation c) '+) "
+                      "(equal (arithmetic-error-operands c) '(1d308 1d308)) "
+                      f"(loop for i below {k} always (= (aref a i) 3d0)) "
+                      f"(= (aref a {k}) 1d308) (= (aref a {k+1}) 1d0)))))")
+        assert result == "T", (k, result)
+    assert call(f"(let ((v {array('-0d0', 2)})) (map-add v v v 2) "
+                "(egcl-prim:double-high (aref v 0)))") == str(0x80000000)
+    assert call(f"(let ((a {array('1d0', 2)}) (b {array('2d0', 2)})) "
+                "(setf (aref b 1) (egcl-prim:words-double 1 #x7ff00000)) "
+                "(handler-case (map-add b a b 2) (floating-point-invalid-operation (c) "
+                "(list (arithmetic-error-operation c) (aref b 0) "
+                "(egcl-prim:double-low (aref b 1))))))") == "(+ 3.0d0 1)"
+    assert call("(egcl-ext:function-tier 'map-add)") == "2"
+    assert call(f"(let ((old (egcl-ext:float-traps)) (x {array('1d308', 2)})) "
+                "(unwind-protect (progn (egcl-ext:set-float-traps nil) (map-add x x x 2) "
+                "(egcl-prim:double-high (aref x 1))) (egcl-ext:set-float-traps old)))") == str(0x7ff00000)
 
 
 def check_octet_sum(call, work):

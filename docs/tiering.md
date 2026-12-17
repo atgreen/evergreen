@@ -2789,6 +2789,34 @@ the loop replace XMM0. If ADDSD traps, the original iteration starts
 from the old accumulator and recomputes the product so the condition
 reports the correct operands.
 
+### Adding and subtracting double vectors with SSE2
+
+The x86-64 worker can process two consecutive indices together when
+a counted loop reads two elements at the current index, adds or
+subtracts them and stores the result at that same index.
+
+```lisp
+(defun add-array (out a b n)
+  (dotimes (i n out)
+    (setf (aref out i) (+ (aref a i) (aref b i)))))
+```
+
+Operand samples select the candidate. Each chunk checks that all
+three arrays are simple double vectors with at least N elements.
+Two such vectors either have separate storage or are the same object.
+Both MOVUPD loads precede the store, so OUT may be either input.
+Displaced arrays use the original scalar loop, where a write can
+affect the next read.
+
+The worker uses SSE2, part of the x86-64 baseline. Each chunk runs
+at most 128 pairs under the caller's floating-point trap policy.
+ADDPD or SUBPD completes before the store and index advance. On a
+trap the scalar loop resumes at the first element of that pair.
+If only the second lane faults, Lisp stores the first result before
+signaling the condition. Earlier pairs are never repeated. Scalar
+execution also handles an odd final element, short vectors, and
+hosts where the runtime cannot establish hardware trap recovery.
+
 ### Summing octets with SSE2
 
 The resident x86-64 worker recognizes a counted loop that returns
