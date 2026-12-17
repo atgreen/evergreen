@@ -2828,7 +2828,7 @@
                                      (every (lambda (check)
                                               (or (eql (cdr check) 0)
                                                   (and (consp (cdr check))
-                                                       (eq (second check) :octets)
+                                                       (member (second check) '(:octets :vector))
                                                        (zerop (third check)))))
                                             checks)))
                             (x64-rotate-exits placed schedule regions))))

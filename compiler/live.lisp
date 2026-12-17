@@ -454,18 +454,13 @@
               (cons (if (eq index (copy-source (first args))) (first args) (second args))
                     (ash step 1)))))))
 
-(defun vector-loop-minimum (machine block op &optional proofs)
-  ;; Restrict identity to an entry argument. Independent OSR imports
-  ;; could bypass both the original length and the induction seed.
-  (let ((owner (copy-source (first (machine-op-inputs op))))
-        (index (copy-source (second (machine-op-inputs op)))))
-    (and (eq (machine-function-target machine) :x64)
-         (not (machine-function-osr-headers machine))
-         (not (cfg-origins (machine-function-cfg machine)))
-         (eq (ssa-name-origin owner) :entry)
+(defun vector-index-minimum (regions block args &optional proofs)
+  (let ((owner (copy-source (first args)))
+        (index (copy-source (second args))))
+    (and (eq (ssa-name-origin owner) :entry)
          (eq (ssa-name-origin index) :phi)
          (let* ((head (ssa-name-block index))
-                (region (find head (machine-function-regions machine) :key #'natural-loop-header))
+                (region (find head regions :key #'natural-loop-header))
                 (backs (and region (natural-loop-backedges region)))
                 (slot (position index (bb-parameters head))))
            (when (and slot backs (null (rest backs)))
@@ -487,6 +482,14 @@
                            (when proofs (record-vector-induction proofs edge index update step))
                            (return size))))))))))
 
+(defun vector-loop-minimum (machine block op &optional proofs)
+  ;; Independent OSR imports could bypass the length and induction seed.
+  (and (eq (machine-function-target machine) :x64)
+       (not (machine-function-osr-headers machine))
+       (not (cfg-origins (machine-function-cfg machine)))
+       (vector-index-minimum (machine-function-regions machine) block
+                             (machine-op-inputs op) proofs)))
+
 (defun vector-induction-proofs (machine)
   ;; A local layout check at a read cannot protect the earlier loop
   ;; comparison. Only use reads covered by a function entry guard.
@@ -496,7 +499,8 @@
         (dolist (op (aref (machine-function-blocks machine) (bb-index block)))
           (when (or (eq :octet-read (machine-op-opcode op))
                     (and (eq :vector-read (machine-op-opcode op))
-                         (eq :svref (instruction-op (machine-op-source op)))))
+                         (or (eq :svref (instruction-op (machine-op-source op)))
+                             (and (consp (cdar checks)) (eq :vector (second (first checks)))))))
             (unless proofs (setf proofs (make-hash-table)))
             (vector-loop-minimum machine block op proofs)))))
     proofs))

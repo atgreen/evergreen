@@ -33,30 +33,30 @@
             for mask = (literal-step arg)
             when (typep mask '(integer 0 #x3ffffffe)) return (1+ mask)))))
 
-(defun apply-operand-observations (cfg observations &optional helper)
+(defun apply-operand-observations (cfg observations &optional helper-read-p)
   ;; IDs refer to one unchanged Core body. The opcode determines
   ;; whether the first two hit counts represent octet and simple-vector
   ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
   (when observations
     (let ((sites (make-hash-table)))
-      (loop for i from 0 below (length observations) by (if helper +helper-sample-width+ 3)
+      (loop for i from 0 below (length observations) by (if helper-read-p +helper-sample-width+ 3)
             for samples = (aref observations (+ i 2))
             for site = (aref observations i)
             do (cond ((dominant-profile-p (aref observations (1+ i)) samples)
                       (setf (gethash site sites) t))
-                     ((and helper (dominant-profile-p (aref observations (+ i 3)) samples))
+                     ((and helper-read-p (dominant-profile-p (aref observations (+ i 3)) samples))
                       (setf (gethash site sites) :secondary))
-                     ((and helper (>= samples 32)
+                     ((and helper-read-p (>= samples 32)
                            (>= (* 4 (aref observations (+ i 3))) samples))
                       (setf (gethash site sites) :mixed-add))))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
-          (when (and helper (eq (instruction-op inst) :aref))
+          (when (and helper-read-p (eq (instruction-op inst) :aref))
             ;; This selects an exiting guard, never an unchecked load.
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
               (:secondary
-               (when (masked-index-minimum (second (instruction-inputs inst)))
+               (when (funcall helper-read-p block (instruction-inputs inst))
                  (setf (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+)))))
           (when (member (instruction-op inst) '(:add :sub))
             (case (gethash (instruction-id inst) sites)

@@ -1365,7 +1365,9 @@ def check_repeated_vector(call, work):
 
 
 def check_strided_reads(call, work):
-    for name, op, kind in (("stride-typed", "svref", "t"),
+    for name, op, kind in (("stride-simple", "aref", "t"),
+                           ("repeat-simple", "aref", "t"),
+                           ("stride-typed", "svref", "t"),
                            ("repeat-typed", "svref", "t"),
                            ("repeat-vector", "svref", "t"),
                            ("repeat-octets", "aref", "'(unsigned-byte 8)"),
@@ -1387,7 +1389,7 @@ def check_strided_reads(call, work):
         rows = decode(body, work)
         ops = [text for _, text in rows]
         read = next(i for i, text in enumerate(ops) if "0x9(%" in text and ",%" in text
-                    and (",4)" in text if op == "svref" else "movzbl" in text))
+                    and (",4)" in text if kind == "t" else "movzbl" in text))
         poll = next(i for i in range(read, len(ops)) if "0x157(%r15)" in ops[i])
         back = poll + 3
         assert ops[poll + 1].startswith("jne ") and ops[poll + 2].startswith("cmp "), ops[poll:back]
@@ -1407,11 +1409,29 @@ def check_strided_reads(call, work):
         # An entry miss must preserve zero trips and the original access semantics.
         assert call(f"({name} nil)") == "0"
         if op == "aref":
+            assert call(f"({name} #*0101)") == "2"
             assert call(f"({name} #(0 10 0 20))") == "30"
             assert call(f"({name} (make-array 8 :element-type '(unsigned-byte 8) "
                         ":initial-element 2 :adjustable t :fill-pointer 3))") == "2"
-        else:
+        if kind == "t":
             assert call(f"({name} #(0 4611686018427387903 0 1))") == "4611686018427387904"
+
+    # A reloaded DOTIMES must use the same proof and resume a mixed
+    # addition after the prefix without replaying its side effect.
+    (work / "sum-simple.lisp").write_text(
+        "(defvar *sum-calls* 0)\n"
+        "(defun sum-simple (v) (incf *sum-calls*) "
+        "(let ((s 0)) (dotimes (i (length v) s) (incf s (aref v i)))))")
+    assert call('(load (compile-file "sum-simple.lisp" :verbose nil))') == "T"
+    call("(defparameter *steps* (make-array 20001 :initial-element 2))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'sum-simple)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(sum-simple *steps*)") == "40002"
+        time.sleep(.02)
+    body = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-SIMPLE"))[-1]
+    assert any("0x9(%" in op and ",4)" in op for _, op in decode(body, work))
+    assert call("(let ((*sum-calls* 0)) (list (sum-simple #(2 3 0.5 4)) *sum-calls*))") == "(9.5 1)"
 
     # An adjustable vector must miss at entry before the first effect.
     # The new fill pointer stops the loop immediately after that trip.

@@ -905,7 +905,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                      bank))
 
 (defun assign-helper-cfg (cfg regions observations)
-  (when observations (apply-operand-observations cfg observations t))
+  (when observations
+    (apply-operand-observations
+     cfg observations
+     (lambda (block args)
+       (or (masked-index-minimum (second args))
+           (and regions (not (cfg-origins cfg)) (vector-index-minimum regions block args))))))
   (let* ((analysis (analyze-ranges cfg :regions regions :guard-counters t))
          (low (and (not (cfg-origins cfg)) (masked-arithmetic-sites cfg analysis (null regions))))
          (machine (select-machine-function cfg regions analysis :x64 (and observations :profile) low)))
@@ -923,7 +928,7 @@ lets the overflow edge invert an in-place operation modulo word size."
             (let* ((candidate (assign-helper-cfg moved loops observations))
                    (guard (assoc owner (machine-function-entry-checks candidate))))
               (when (and guard (or (eql (cdr guard) 0)
-                                   (and (consp (cdr guard)) (eq (second guard) :octets))))
+                                   (and (consp (cdr guard)) (member (second guard) '(:octets :vector)))))
                 (return-from build-helper-machine candidate)))))))
     (assign-helper-cfg cfg regions observations)))
 
