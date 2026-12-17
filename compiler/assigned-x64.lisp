@@ -1699,10 +1699,16 @@
         (branch #x83 done)
         (egcl.abi::mark-label c step)
         (if scalar
-            (emit #xf2 #x0f (ecase (second kind)
-                              (:add #x58) (:sub #x5c)
-                              (:rational-product #x59) (:rational-divide #x5e))
-                  #xc1)
+            (let ((opcode (ecase (second kind)
+                            (:add #x58) (:sub #x5c)
+                            (:rational-product #x59) (:rational-divide #x5e))))
+              (if (eq (third kind) :right)
+                  ;; Keep XMM0 intact until TERM op ACC succeeds. A trap
+                  ;; resumes the original operation with both operands.
+                  (emit #x66 #x0f #x28 #xd1     ; MOVAPD XMM2, XMM1
+                        #xf2 #x0f opcode #xd0   ; XMM2 op XMM0
+                        #x66 #x0f #x28 #xc2)    ; MOVAPD XMM0, XMM2
+                  (emit #xf2 #x0f opcode #xc1)))
             (let ((opcode (ecase kind (:add #x58) (:sub #x5c)))
                   (offset (- 16 egcl.abi::+heap-tag+)))
               (if b
@@ -3024,19 +3030,23 @@
              (loop-tail tail) (head (take :label)) (poll (take :poll)) (test (take :exit-ge))
              (update (pop tail)) (write (take :copy))
              (limit (third bound)) (i (third init)) (tmp (third update))
-             (acc (fourth update)) (term (fifth update)))
+             (left (fourth update)) (right (fifth update))
+             ;; INCF may preserve the value of SETQ in a temporary.
+             (copy (third write))
+             (acc (if (< copy arity) copy
+                      (let ((store (take :copy)))
+                        (check (and (not (member copy (list limit i)))
+                                    (eql (fourth store) copy)))
+                        (third store))))
+             (term (if (eql left acc) right left)))
         (declare (ignore poll))
         (check (and (member (second update) '(:add :sub :rational-product :rational-divide))
                     (eql (fourth init) 0) (eql (third test) i) (eql (fourth test) limit)
-                    (< (fourth bound) arity) (< acc arity) (< term arity) (/= acc term)
+                    (< (fourth bound) arity) (member acc (list left right))
+                    (< acc arity) (< term arity) (/= acc term)
                     (<= arity limit) (<= arity i) (/= limit i)
                     (<= arity tmp) (not (member tmp (list limit i)))
                     (eql (fourth write) tmp)))
-        ;; INCF may preserve the value of SETQ in a temporary.
-        (unless (eql (third write) acc)
-          (let ((copy (third write)))
-            (check (and (<= arity copy) (not (member copy (list limit i)))
-                        (equal (cdr (take :copy)) (list :copy acc copy))))))
         (let* ((one (take :constant)) (advance (take :add)) (back (take :jump))
                (done (take :label)) (ret (take :return)) (step (third one))
                (body (copy-core-function core)))
@@ -3053,7 +3063,8 @@
                 (append (ldiff ops loop-tail)
                         (list (new :constant zero 0) (new :copy lo zero) (new :copy hi zero)
                               (new :label chunk) (new :poll)
-                              (new :double-reduce (list :scalar (second update))
+                              (new :double-reduce (list :scalar (second update)
+                                                        (if (eql acc right) :right :left))
                                    (list flag i lo hi) acc i limit lo hi term)
                               (new :branch-nil flag miss) (new :branch-eq i limit finish)
                               (new :jump chunk) (new :label finish)

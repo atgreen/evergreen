@@ -571,6 +571,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
         assert [op.split()[0] for op in ops[start:start + 4]] == [opcode, "add", "cmp", "jb"]
         assert "%xmm1,%xmm0" in ops[start]
+        [body] = installed(dump, "COMMON-LISP-USER::RIGHT-" + suffix)
+        ops = [op for _, op in decode(body, work)]
+        start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
+        assert [op.split()[0] for op in ops[start - 1:start + 5]] == [
+            "movapd", opcode, "movapd", "add", "cmp", "jb"]
+        assert "%xmm0,%xmm2" in ops[start]
     [masked] = installed(dump, "COMMON-LISP-USER::MIX-WORD")
     ops = [op.split()[0] for _, op in decode(masked, work)]
     hot = ops[:ops.index("ret")]
@@ -2070,7 +2076,9 @@ def check_double_join(call):
 def check_scalar_chunks(call):
     for fn, decl, update in (
             ("repeat-add", "(declare (type fixnum n) (type double-float x y))", "(incf x y)"),
-            ("repeat-sub", "", "(setq x (- x y))")):
+            ("repeat-sub", "", "(setq x (- x y))"),
+            ("right-add", "", "(setq x (+ y x))"),
+            ("right-sub", "", "(setq x (- y x))")):
         assert call(f"(defun {fn} (n x y) {decl} (dotimes (i n x) {update}))") == fn.upper()
         deadline = time.monotonic() + 30
         while call(f"(egcl-ext:function-tier '{fn})") != "2":
@@ -2080,11 +2088,20 @@ def check_scalar_chunks(call):
         for n in (-1, 0):
             assert call(f"(let ((x -0d0)) (eq x ({fn} {n} x 2d0)))") == "T"
         for n in (1, 255, 256, 257, 513):
-            result = 1.5 + n * (2 if fn == "repeat-add" else -2)
+            if fn == "right-sub":
+                result = 0.5 if n % 2 else 1.5
+            else:
+                result = 1.5 + n * (-2 if fn == "repeat-sub" else 2)
             assert call(f"(= ({fn} {n} 1.5d0 2d0) {result}d0)") == "T"
         assert call(f"(let ((x 1.5d0) (y 2d0) (n (egcl-prim:clock 5))) "
                     f"(dotimes (i 10) ({fn} 513 x y)) (- (egcl-prim:clock 5) n))") == "160"
 
+    assert call("(right-sub 3 15 2)") == "-13"
+    assert call("(handler-case (right-sub 1 -1d308 1d308) "
+                "(floating-point-overflow (c) "
+                "(let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (plusp (first args)) "
+                "(minusp (second args))))))") == "(- T T)"
     assert call("(repeat-sub 3 15 2)") == "9"
     assert call("(repeat-sub 3 15d0 2)") == "9.0d0"
     assert call("(repeat-sub 0 :keep :unused)") == ":KEEP"
