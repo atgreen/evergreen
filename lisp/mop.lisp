@@ -600,19 +600,28 @@
         (when (and unknown (not (car override)))
           (error "Unknown method keyword ~S" (car unknown)))))))
 
-(defun %applicable-methods (methods args descriptor)
+(defun %applicable-methods (methods args descriptor &optional profile)
   ;; With one required argument, every class test and ordering comparison
-  ;; uses the same precedence list. Compute it lazily so EQL and T alone
-  ;; never need a lookup. Do not retain it across calls or replacements.
+  ;; uses the same precedence list. A published history proves that no
+  ;; competing method has an EQL specializer. Keep argument checks live.
   (let* ((sorted nil) (order (cdr descriptor))
          (unary (and args order (null (cdr order))))
-         (known nil) (classes nil))
+         (owner (and unary profile (cdr methods) methods))
+         (history (and owner (svref profile 14)))
+         (entries (and history (eq (car history) owner) (cdr history)))
+         (classes (and entries (%classes (car args))))
+         (known entries))
+    (when entries
+      (let ((hit (assoc classes entries :test #'equal)))
+        (when hit
+          (%check-arguments (car descriptor) (cdr hit) (cdr args))
+          (return-from %applicable-methods (cdr hit)))))
     (loop while methods do
       (progn
         (when (if unary
                   (let ((spec (car (third (car methods)))))
                     (cond ((eq spec t) t)
-                          ((consp spec) (eql (car args) (second spec)))
+                          ((consp spec) (setf owner nil) (eql (car args) (second spec)))
                           (t (unless known
                                (setf classes (%classes (car args)) known t))
                              (%class-member-p spec classes))))
@@ -623,7 +632,12 @@
                            (%insert (car methods) sorted args order classes)
                            methods)))
         (setf methods (cdr methods))))
-    (when sorted (%check-arguments (car descriptor) sorted (nthcdr (length order) args)))
+    (when sorted
+      (%check-arguments (car descriptor) sorted (nthcdr (length order) args))
+      ;; Publish one immutable snapshot. A concurrent replacement can
+      ;; lose a sample, but cannot use rows from a different method list.
+      (when (and owner classes (< (length entries) 8))
+        (setf (svref profile 14) (cons owner (cons (cons classes sorted) entries)))))
     sorted))
 
 (defun %select (methods qualifier)
@@ -910,7 +924,7 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
-    (let ((sorted (%applicable-methods methods args descriptor)))
+    (let ((sorted (%applicable-methods methods args descriptor profile)))
       (if (not sorted) (error "No applicable method for ~A" name))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.

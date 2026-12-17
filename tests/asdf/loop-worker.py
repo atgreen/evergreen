@@ -2166,11 +2166,25 @@ def check_primary_chain(call):
     call("(defmethod chain-cost ((x number) &optional y) (values x y))")
     call("(defmethod chain-cost ((x integer) &optional y) (call-next-method))")
     assert call("(multiple-value-list (chain-cost 1 2))") == "(1 2)"
-    # The three sorted rows already form a chain. Rebuilding a list of
-    # functions in both directions previously cost 1056 bytes per call.
+    # Reusing the order drops the three conses from sorting (720 to
+    # 624 bytes per call). The next-method closure is still per call.
     size = call("(let ((start (egcl-prim:clock 5))) (dotimes (i 100) (chain-cost 1 2)) "
                 "(- (egcl-prim:clock 5) start))")
-    assert int(size) < 100 * 960, size
+    assert int(size) < 100 * 700, size
+    history = ("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'chain-cost)) 3) "
+               "when (and (simple-vector-p v) (= (length v) 16)) "
+               "return (length (cdr (svref v 14))))")
+    assert call(history) == "1"
+    call("(dolist (x '(nil a (1) 1.5 2d0 #() #*10 \"abc\" #\\a)) (chain-cost x 3))")
+    assert call(history) == "8"
+    call("(egcl-ext:gc :full t)")
+    assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
+    # Even a method that misses on the first call can match another
+    # object of exactly the same class.
+    call("(defmethod chain-cost ((x (eql 5)) &optional y) :five)")
+    assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
+    assert call("(chain-cost 5 4)") == ":FIVE"
+    assert call(history) == "0"
 
 
 def check_float_format(call):

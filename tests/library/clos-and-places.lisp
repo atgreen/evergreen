@@ -68,3 +68,21 @@
 (progn (defmethod lib-unary ((x integer) &optional y) (cons :integer (call-next-method))) t)
 (progn (defmethod lib-unary ((x (eql 7)) &optional y) (cons :seven (call-next-method x :new))) t)
 (list (lib-unary 7 :old) (lib-unary 8 :other) (lib-unary 1.5) (lib-unary nil :nil))
+
+;; Reuse the order only while the complete method list is unchanged.
+(progn (defgeneric lib-order (x &key label)) t)
+(progn (defmethod lib-order (x &key label) (list :any label)) t)
+(progn (defmethod lib-order ((x integer) &key label) (cons :int (call-next-method))) t)
+(list (lib-order 2 :label :old) (lib-order 3 :label :new) (lib-order 2.5 :label :float))
+(handler-case (lib-order 4 :unknown 1) (error () :invalid))
+(progn (defmethod lib-order ((x integer) &key label) (list :new x label)) t)
+(list (lib-order 2 :label :a) (lib-order 3 :label :b))
+(progn (defmethod lib-order ((x (eql 3)) &key label) (cons :three (call-next-method))) t)
+(list (lib-order 2 :label :a) (lib-order 3 :label :b) (lib-order 4 :label :c))
+
+;; A hit shares the order, while each continuation keeps its own arguments.
+(let ((a (lib-retain 1 :one)) (b (lib-retain 2 :two))) (list (multiple-value-list (funcall b nil)) (multiple-value-list (funcall a 9))))
+(progn (defvar *lib-events* nil) t)
+(progn (defmethod lib-retain :before ((x integer) &optional y) (push (list :before x y) *lib-events*)) t)
+(progn (defmethod lib-retain :after ((x integer) &optional y) (push (list :after x y) *lib-events*)) t)
+(let ((*lib-events* nil)) (lib-retain 1 :one) (lib-retain 2 :two) (reverse *lib-events*))
