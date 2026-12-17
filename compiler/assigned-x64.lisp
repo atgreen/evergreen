@@ -2686,7 +2686,7 @@
   (egcl.abi::octets c #x0f #x85)
   (egcl.abi::reference c 0 miss))
 
-(defun emit-aggregate-reader (core definition allocation call fields collecting shape)
+(defun emit-aggregate-reader (core definition allocation call fields collecting shape &optional helper)
   (let* ((site (first allocation)) (slot (fourth call))
          (capture (and (consp shape) (eq (first shape) :capture)))
          (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
@@ -2725,7 +2725,7 @@
                   (dolist (linked (cond (capture (list (second shape) slot))
                                         ((eq :call (second allocation)) (list (fourth allocation) slot))
                                         (t (list slot))))
-                    (x64-guard-binding c linked miss)
+                    (x64-guard-binding c linked miss (and helper 0))
                     (when (and capture (/= linked slot))
                       (funcall store (third shape) 11)))
                   ;; Keep the exit inside the constructor's verified
@@ -2734,7 +2734,9 @@
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 hit)
                     (egcl.abi::mark-label c miss)
-                    (emit-recipe-exit c core recipe site :before load store)
+                    (restore-tagged-homes c core recipe load store)
+                    (when helper (x64-helper-miss c))
+                    (emit-frame-exit c (core-function-homes core) (core-function-minimum core) site :before)
                     (egcl.abi::mark-label c hit))
                   ;; Use the checked callable even if the slot changes.
                   (when borrow (funcall store (core-function-homes core) 11)))
@@ -3228,19 +3230,10 @@
                       (nreverse fast) (list (list (incf id) :label slow)) ops)))
       body)))
 
-(defun guarded-aggregate-reader (core definition resolve)
-  ;; Only fixed-arity wrappers ending in a global reader call. Prove
-  ;; that all intervening copies transfer the same fresh object.
+(defun aggregate-call-site (core definition)
+  ;; Helper import slots are local to the caller. A helper has no
+  ;; corresponding global definition number in this name space.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
-    (let ((double (or (lower-double-run core) (lower-double-accumulator core)
-                      (lower-double-reduction core))))
-      (when double
-        (return-from guarded-aggregate-reader
-          (emit-assigned-x64 (build-assigned-machine double definition 1 :target :x64)))))
-    (let ((graph (guarded-graph-reader core definition resolve)))
-      (when graph (return-from guarded-aggregate-reader graph)))
-    (let ((capture (guarded-downward-capture core definition resolve)))
-      (when capture (return-from guarded-aggregate-reader capture)))
     (let (allocation aliases shape)
       (loop for (op . more) on (core-function-operations core) do
         (case (second op)
@@ -3265,7 +3258,7 @@
              ((null allocation)
               (unless (and (eq :call (second op)) (third op)
                            (<= 1 (length (cddddr op)) 6)
-                           (/= definition (1+ (fourth op)))
+                           (not (eql definition (1+ (fourth op))))
                            (not (member (first op) (core-function-notinline core))))
                 (return nil))
               (setf allocation op aliases (list (third op))))
@@ -3273,14 +3266,38 @@
                (return
                  (when (and (<= 1 (length (cddddr op)) (if (eq (second allocation) :cons) 6 1))
                             (every (lambda (h) (member h aliases)) (cddddr op))
-                            (/= definition (1+ (fourth op)))
+                            (not (eql definition (1+ (fourth op))))
                             (case (second op)
                               (:forward-call (null more))
                               (:call (and (= 1 (length more))
                                           (equal (cdar more) (list :return (third op)))))
                               (:save-call (and (= 1 (length more)) (eq :return-saved (second (car more)))))))
-                   (specialize-aggregate-call core definition allocation op shape resolve))))))
+                   (values allocation op shape))))))
           (otherwise (return nil)))))))
+
+(defun guarded-aggregate-reader (core definition resolve)
+  ;; Only fixed-arity wrappers ending in a global reader call. Prove
+  ;; that all intervening copies transfer the same fresh object.
+  (unless (or (core-function-minimum core) (core-function-rest-p core))
+    (let ((double (or (lower-double-run core) (lower-double-accumulator core)
+                      (lower-double-reduction core))))
+      (when double
+        (return-from guarded-aggregate-reader
+          (emit-assigned-x64 (build-assigned-machine double definition 1 :target :x64)))))
+    (let ((graph (guarded-graph-reader core definition resolve)))
+      (when graph (return-from guarded-aggregate-reader graph)))
+    (let ((capture (guarded-downward-capture core definition resolve)))
+      (when capture (return-from guarded-aggregate-reader capture)))
+    (multiple-value-bind (allocation op shape) (aggregate-call-site core definition)
+      (when allocation
+        (specialize-aggregate-call core definition allocation op shape resolve)))))
+
+(defun emit-helper-pair (core slot)
+  (multiple-value-bind (allocation op) (aggregate-call-site core nil)
+    (when (and (eq (second allocation) :cons) (eq (second op) :forward-call)
+               (eql (fourth op) slot))
+      (emit-aggregate-reader core 1 allocation op nil t
+                             (list :rooted-cons (length (cddddr op))) t))))
 
 (defun x64-reader-layout (desc)
   (let ((variants (third desc)))

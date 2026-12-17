@@ -153,7 +153,7 @@
                             (packed-core-fields core)))))))))))
 
 #+egcl
-(defun named-inline-core (original child &optional keep-pools)
+(defun without-block-landing (original)
   ;; A resident DEFUN ends with an implicit BLOCK landing. Only strip
   ;; an unreachable suffix. The retained T1 operation numbers stay fixed.
   (let* ((core (copy-core-function original))
@@ -164,8 +164,14 @@
       (loop while (eq :label (second (car tail))) do
         (let ((label (third (pop tail))))
           (when (some (lambda (op) (member label (cddr op))) tail)
-            (return-from named-inline-core nil))))
-      (setf ops (nreverse tail) (core-function-operations core) ops))
+            (return-from without-block-landing nil))))
+      (setf (core-function-operations core) (nreverse tail)))
+    core))
+
+#+egcl
+(defun named-inline-core (original child &optional keep-pools)
+  (let* ((core (without-block-landing original))
+         (ops (and core (core-function-operations core))))
     (when (and (eq (second (car (last ops))) :return)
                (not (core-function-minimum core)) (not (core-function-rest-p core))
                (<= (core-function-arity core) 6)
@@ -242,6 +248,25 @@
         (when op (list site slot op :linked-double))))))
 
 #+egcl
+(defun helper-pair-candidate (core pools)
+  ;; Check the reader on the owner. Only its slot crosses to the
+  ;; worker. The ticket pins the exact callable until publication.
+  (when (find :cons (core-function-operations core) :key #'second)
+    (setf core (without-block-landing core))
+    (unless core (return-from helper-pair-candidate nil))
+    (multiple-value-bind (allocation call) (funcall 'aggregate-call-site core nil)
+      (when (and (eq (second allocation) :cons)
+                 (eq (second call) :forward-call))
+        (let* ((slot (fourth call)) (link (aref (aref pools 0) slot))
+               (fn (and (vectorp link) (null (aref link 1))
+                        (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil)))
+               (record (and fn (gethash fn *loaded-core*)))
+               (reader (and record (without-block-landing
+                                    (unpack-fasl-body (car record) (cdr record))))))
+          (when (and reader (funcall 'shared-pair-reader-p reader (length (cddddr call))))
+            (values (list (first call) slot nil :pair) (cons slot fn))))))))
+
+#+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
@@ -296,7 +321,11 @@
                                   (let ((fields (primary-inline-fields fn name callee)))
                                     (when fields (list site definition fields :primary))))
                                  ((eq egcl.abi::*machine-target* :x64)
-                                  (linked-double-candidate core (aref (cdr record) 0))))))
+                                  (or (linked-double-candidate core (aref (cdr record) 0))
+                                      (multiple-value-bind (pair pin)
+                                          (helper-pair-candidate core (aref (cdr record) 0))
+                                        (when pin (push pin pins))
+                                        pair))))))
                     (values (coerce (encode-metadata (session-world (resident-session))
                                                      (list* (packed-core-fields core) candidate readers))
                                     'simple-vector)
@@ -336,6 +365,10 @@
                        original)))
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
+          (when (eq (fourth indirect) :pair)
+            (let ((body (funcall 'emit-helper-pair (without-block-landing original) (second indirect))))
+              (when body (return-from compile-helper-t2 (coerce body 'simple-vector))))
+            (setf indirect nil))
           (when (eq (fourth indirect) :linked-double)
             ;; The publisher verifies the definition against the original
             ;; callable and patches the guard to read its live binding.

@@ -319,6 +319,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_helper_reduction(call)
             check_product_reductions(call, work)
             check_self_reductions(call)
+            check_shared_pair(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -643,6 +644,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         hot = [op.split()[0] for pc, op in rows[:step] if pc >= start]
         assert hot == ["movabs", "movabs", "cmp", "jne"] + (
             ["movapd"] if fn.endswith("RIGHT") else []), (fn, hot)
+    for fn in ("LEND-LIVE", "LEND-FILE"):
+        [body] = installed(dump, "COMMON-LISP-USER::" + fn)
+        ops = [op for _, op in decode(body, work)]
+        pair = next(i for i, op in enumerate(ops) if op.endswith("0x1(%rsp),%rdi"))
+        assert ops[pair + 1].endswith("%rdi,%rsi")
+        assert ops[pair + 2].endswith("$0x2,%ecx")
     for fn, opcode in (("REPEATED-SQUARE", "mulsd"), ("REPEATED-DOUBLE", "addsd"),
                        ("SELF-DIVIDE", "divsd"), ("SELF-SUBTRACT", "subsd")):
         [body] = installed(dump, "COMMON-LISP-USER::" + fn)
@@ -2124,6 +2131,51 @@ def check_product_reductions(call, work):
                 "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
                 "(list (arithmetic-error-operation c) (= (first args) 8d0) "
                 "(> (second args) 1d307)))))") == "(* T T)"
+
+
+def check_shared_pair(call, work):
+    for source in ("live", "file"):
+        reader = f"observe-{source}"
+        fn = f"lend-{source}"
+        decl = "(declare (dynamic-extent p))" if source == "file" else ""
+        forms = [f"(defun {reader} (p q) (values (eq p q) (car q)))",
+                 f"(defun {fn} (x) (let ((p (cons x nil))) "
+                 f"{decl} ({reader} p p)))"]
+        if source == "file":
+            (work / "lend.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "lend.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 10000) ({fn} i))")
+            time.sleep(.02)
+        assert call(f"(multiple-value-list ({fn} 42))") == "(T 42)"
+        allocated = call(f"(let ((n (egcl-prim:clock 5))) ({fn} 42) (- (egcl-prim:clock 5) n))")
+        assert allocated == "0", (fn, allocated)
+        assert call(f"(let ((x (list 5))) (egcl-ext:gc) (eq x (nth-value 1 ({fn} x))))") == "T"
+        if source == "live":
+            # Only the undeclared caller may legally return the fresh pair.
+            call(f"(defun {reader} (p q) (values p q))")
+            assert call(f"(multiple-value-bind (a b) ({fn} 7) (egcl-ext:gc) "
+                        "(list (eq a b) a b))") == "(T (7) (7))"
+        else:
+            call(f"(defun {reader} (p q) (values (car p) (cdr q)))")
+            assert call(f"(multiple-value-list ({fn} 7))") == "(7 NIL)"
+
+    # The selected arm reads a field, but the other arm can return the
+    # borrowed address. A hot reader with that path must keep heap storage.
+    call("(defun may-leak (p q) (if (eq (car p) :out) q (cdr p)))")
+    call("(defun keep-pair (x y) (let ((p (cons x y))) (may-leak p p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'keep-pair)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (keep-pair i 8))")
+        time.sleep(.02)
+    assert call("(let ((n (egcl-prim:clock 5))) (keep-pair 1 8) (- (egcl-prim:clock 5) n))") == "16"
+    assert call("(let ((p (keep-pair :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
 
 
 def check_self_reductions(call):

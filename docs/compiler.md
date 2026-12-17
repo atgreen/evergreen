@@ -336,6 +336,42 @@ the guarded T2 path. They force moving collections and then replace the
 reader with a function returning two aliases. A guard miss rebuilds the
 pair once on the heap and preserves EQ identity.
 
+The ordinary x86-64 background compiler also checks terminal calls
+to named readers with one to six copies of a fresh pair. The owner
+checks retained Core for the current binding and pins that callable
+on the compilation ticket. The worker gets a local import slot and
+rechecks the caller shape. Both analyses can skip an unreachable
+implicit DEFUN landing. A branch targeting the landing prevents
+that simplification. Publication validates the pinned reader and
+patches the guard to read the live cell. On a miss the caller restores
+the constructor inputs and resumes T1 before CONS.
+
+To measure the default build, define OBSERVE and OPAQUE above and
+run this driver in the REPL.
+
+```lisp
+(defun drive (n)
+  (let ((s 0))
+    (dotimes (i n s)
+      (multiple-value-bind (same x) (opaque i)
+        (incf s (if same x -1))))))
+```
+
+On Linux x86-64, Core Ultra 7 255H, CPU 4, compare c321be8c4 with the
+new compiler in 21 randomized blocks of fresh processes. Time 1,024
+iterations in T1, then run batches of 30,000 with 10 ms sleeps until
+all three functions report tier 2. Warm up with a million iterations.
+Time ten million with GET-INTERNAL-RUN-TIME, check 49,999,995,000,000
+and verify the tiers again. T1 medians were 14.65 CPU ns per call
+on both builds. T2 fell from 6.21 to 3.21 with a median paired ratio
+of 0.541 (95% bootstrap interval 0.512 to 0.551, 10,000 resamples,
+seed 4321). Moving LEA from offset 1 to 17 modulo 64 by inserting
+16 NOPs before the guard gave 3.19 ns. OPAQUE grew from 341 to 406
+bytes. A separate 1,000-call probe allocated 16,000 bytes before and
+zero after. An independent SBCL 2.6.10 control with speed 3, safety 1,
+debug 0 used two pushes and measured 3.40 ns with zero bytes consed
+over the timed loop (median of 21 processes).
+
 To inspect the generated code, run the following after building.
 
 ```sh
@@ -426,8 +462,8 @@ pairs. The byte counts measure entry code size.
 
 With the declarations, SBCL 2.6.10 at speed 3, safety 1, debug 0
 reported zero bytes consed over a million warmed calls to each entry
-with fixnums. Its OPAQUE uses two pushes for a stack pair. EGCL still
-allocates 16 bytes there because the callee can observe the pair.
+with fixnums. Its OPAQUE uses two pushes for a stack pair. The earlier
+EGCL measurement predates the guarded reader optimization above.
 
 ## Baseline algorithm
 
