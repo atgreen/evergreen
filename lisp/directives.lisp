@@ -25,7 +25,24 @@
 (defun %fargs-of (list) (%make-fargs (coerce list 'simple-vector)))
 
 ;;; Parse CONTROL into a list of strings and %FD directives.
+;;; Justification ~<...~> cannot share a control string with the pretty
+;;; printer's directives: ~W, ~_, ~I, ~:T and ~<...~:> (CLHS 22.3.5.2).
 (defun %fmt-parse (control)
+  (let ((items (%fmt-parse-items control)) (justify nil) (pretty nil))
+    (labels ((walk (list)
+               (dolist (item list)
+                 (when (%fd-p item)
+                   (case (%fd-char item)
+                     (#\< (if (%fd-end-colon item) (setf pretty t) (setf justify t)))
+                     ((#\W #\_ #\I) (setf pretty t))
+                     (#\T (when (%fd-colon item) (setf pretty t))))
+                   (walk (%fd-body item))
+                   (dolist (clause (%fd-clauses item)) (walk clause))))))
+      (walk items))
+    (when (and justify pretty) (%invalid-format control))
+    items))
+
+(defun %fmt-parse-items (control)
   ;; The runtime counts parses here, as it did for the bootstrap parser.
   (%text-op 2 control)
   (unless (stringp control) (%invalid-format control))
@@ -310,10 +327,17 @@
   (multiple-value-bind (digits point) (%fmt-float-digits x)
     (setf point (+ point (or k 0)))
     (let* ((sign (cond ((minusp (float-sign x)) "-") (at "+") (t "")))
-           (shortest (max 1 (- (length digits) (max point 0)))))
-      (when (and (null d) w)
-        (setf d (max 0 (min shortest (- w (length sign) 1 (max point 1))))))
+           (shortest (max 1 (- (length digits) (max point 0))))
+           (fit (and (null d) w)))
+      (when fit
+        ;; A fraction's leading zero is optional, so it takes no column.
+        (setf d (max 0 (min shortest (- w (length sign) 1 (max point 0))))))
       (multiple-value-bind (int frac) (%fmt-fixed digits point d)
+        ;; Fitted to the width, rounding can leave trailing zeros: the
+        ;; shortest digits are wanted, so drop them (#533).
+        (when (and fit (plusp d))
+          (setf frac (string-right-trim "0" frac))
+          (when (zerop (length frac)) (setf frac "0")))
         (when (and (null d) (zerop (length frac))) (setf frac "0"))
         (let ((text (concatenate 'string sign (if (zerop (length int)) "0" int) "." frac)))
           ;; Drop the leading zero when the width requires it.
@@ -532,6 +556,8 @@
                             (if (%fd-at fd) :line-relative :line))
                         (%fmt-param fd 0 (if (%fd-at fd) 1 1) args control)
                         (%fmt-param fd 1 1 args control) out)
+       ;; ~:T is PPRINT-TAB, which does nothing outside a pretty stream (#787).
+       (unless (%fd-colon fd)
        (let ((col (%fmt-column out)))
          (if (%fd-at fd)
              (let ((colrel (%fmt-param fd 0 1 args control)) (colinc (%fmt-param fd 1 1 args control)))
@@ -542,7 +568,7 @@
              (let ((colnum (%fmt-param fd 0 1 args control)) (colinc (%fmt-param fd 1 1 args control)))
                (cond ((< col colnum) (%fmt-repeat out #\Space (- colnum col)))
                      ((plusp colinc)
-                      (%fmt-repeat out #\Space (- colinc (mod (- col colnum) colinc))))))))))
+                      (%fmt-repeat out #\Space (- colinc (mod (- col colnum) colinc)))))))))))
       (#\*
        (let* ((items (%fargs-items args)) (pos (%fargs-pos args))
               (target (cond ((%fd-at fd) (%fmt-param fd 0 0 args control))
@@ -720,24 +746,28 @@
               (%fmt-run clause args inner control fresh)
               (push (coerce inner 'simple-string) segments))))
         (setf segments (nreverse segments))
-        (let* ((total (loop for s in segments sum (length s)))
-               (gaps (+ (max 0 (- (length segments) 1)) (if (%fd-colon fd) 1 0) (if (%fd-at fd) 1 0)))
-               (gaps (if (and (eql gaps 0) segments) 1 gaps))
-               (width mincol))
-          (when (> (+ total (* gaps minpad)) width)
-            (loop while (> (+ total (* gaps minpad)) width)
-                  do (setf width (+ width (if (plusp colinc) colinc 1)))))
-          (let* ((padding (- width total))
-                 (each (floor padding gaps)) (extra (- padding (* each gaps)))
-                 (lead (or (%fd-colon fd) (and (null (cdr segments)) (not (%fd-at fd))))))
-            (flet ((gap ()
-                     (%fmt-repeat out padchar (+ each (if (plusp extra) 1 0)))
-                     (when (plusp extra) (setf extra (- extra 1)))))
-              (when lead (gap))
-              (loop for (s . more) on segments do
-                (%fmt-write out s)
-                (when more (gap)))
-              (when (%fd-at fd) (gap))))))))
+        ;; MINPAD applies at each gap: between segments, and before or
+        ;; after them with : or @. A single segment alone has no gap and is
+        ;; right-justified (CLHS 22.3.6.2). Each gap takes its share of
+        ;; what is left, so the remainder goes to the later gaps.
+        (let* ((pad-left (%fd-colon fd)) (pad-right (%fd-at fd))
+               (gaps (+ (max 0 (- (length segments) 1)) (if pad-left 1 0) (if pad-right 1 0)))
+               (chars (+ (* gaps minpad) (loop for s in segments sum (length s))))
+               (width (if (> chars mincol)
+                          (+ mincol (* (ceiling (- chars mincol) (max colinc 1)) (max colinc 1)))
+                          mincol))
+               (padding (+ (- width chars) (* gaps minpad))))
+          (flet ((gap ()
+                   (let ((n (if (zerop gaps) padding (truncate padding gaps))))
+                     (setf padding (- padding n) gaps (- gaps 1))
+                     (%fmt-repeat out padchar n))))
+            (when (or pad-left (and (not pad-right) (null (cdr segments)))) (gap))
+            (when segments
+              (%fmt-write out (car segments))
+              (dolist (segment (cdr segments))
+                (gap)
+                (%fmt-write out segment)))
+            (when pad-right (gap)))))))
 
 ;;; FORMAT with a control string.
 (defun %format-control (destination control args &optional remaining)
