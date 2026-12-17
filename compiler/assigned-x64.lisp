@@ -1373,7 +1373,7 @@
 (defun emit-double-reduction (c operands load store)
   ;; Bounded chunk between polls. RDI/RSI are guarded vector bases,
   ;; RDX the tagged index, RCX the tagged limit, XMM0 the running sum.
-  (destructuring-bind (kind (flag out-i out-lo out-hi) a b i limit lo hi) operands
+  (destructuring-bind (kind (flag out-i out-lo out-hi) a i limit lo hi &optional b) operands
     (let ((slow (gensym)) (step (gensym)) (done (gensym)) (save (gensym)))
       (flet ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
              (branch (cc label)
@@ -1387,7 +1387,7 @@
         (emit #x41 #x83 #x7a 28 0)
         (branch #x84 slow)
         (funcall load 1 limit)
-        (dolist (source (list a b))
+        (dolist (source (if b (list a b) (list a)))
           (funcall load 0 source)
           (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
           (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-vector-layout+)
@@ -1395,16 +1395,20 @@
           (emit #x48 #x39 #x48 (- 8 egcl.abi::+heap-tag+))
           (branch #x82 slow))
         (funcall load 7 a)
-        (funcall load 6 b)
+        (when b (funcall load 6 b))
         ;; A fault preserves both the old sum and the failing index.
         ;; RCX = min(limit, tagged index + 256 elements).
         (emit #x48 #x8d #x82 0 2 0 0 #x48 #x39 #xc1 #x48 #x0f #x47 #xc8)
         (emit #x48 #x39 #xca)
         (branch #x83 done)
         (egcl.abi::mark-label c step)
-        (emit #xf2 #x0f #x10 #x4c #x97 (- 16 egcl.abi::+heap-tag+)
-              #xf2 #x0f #x59 #x4c #x96 (- 16 egcl.abi::+heap-tag+)
-              #xf2 #x0f (ecase kind (:add #x58) (:sub #x5c)) #xc1)
+        (let ((opcode (ecase kind (:add #x58) (:sub #x5c)))
+              (offset (- 16 egcl.abi::+heap-tag+)))
+          (if b
+              (emit #xf2 #x0f #x10 #x4c #x97 offset
+                    #xf2 #x0f #x59 #x4c #x96 offset
+                    #xf2 #x0f opcode #xc1)
+              (emit #xf2 #x0f opcode #x44 #x97 offset)))
         (emit #x48 #x83 #xc2 2 #x48 #x39 #xca)
         (branch #x82 step)
         (egcl.abi::mark-label c done)
@@ -1467,14 +1471,25 @@
              (bind dst (list op (value a) (value b))))
             (otherwise (check nil)))
           (pop tail))
-        (check (and (= arithmetic 2) (= (length sources) 2) (member (first update) '(:add :sub))
-                    (equal (cdr update) (list :acc (list :rational-product
-                                                         (list :element (second sources))
-                                                         (list :element (first sources)))))))
+        (check (and (= arithmetic (length sources)) (member arithmetic '(1 2))
+                    (consp update) (member (first update) '(:add :sub))
+                    (equal (cdr update)
+                           (list :acc (if (= arithmetic 1)
+                                          (list :element (first sources))
+                                          (list :rational-product
+                                                (list :element (second sources))
+                                                (list :element (first sources))))))))
         (let* ((one (take :constant)) (advance (take :add)) (back (take :jump))
                (exit (take :label)) (ret (take :return)) (body (copy-core-function core)))
           (bind (third one) :step)
-          (check (and (null tail) (eql (fourth one) 1)
+          ;; A resident DEFUN can retain its implicit BLOCK landing after
+          ;; RETURN. Keep it on the slow path only when unreferenced.
+          (when tail
+            (check (and (= (length tail) 2) (eq (second (car tail)) :label)
+                        (equal (cdadr tail) '(:return-saved))
+                        (not (loop for row in ops until (eq row (car tail))
+                                   thereis (member (third (car tail)) (cddr row)))))))
+          (check (and (eql (fourth one) 1)
                       (eql (third advance) i) (eql (fourth advance) i)
                       (eql (fifth advance) (third one)) (eq (third back) (third head))
                       (eq (third exit) (fifth test)) (equal (cddr ret) (list acc))))
@@ -1483,8 +1498,9 @@
                 (core-function-operations body)
                 (append
                  (list low high poll size bound init (new :label chunk) (new :poll)
-                       (new :double-reduce (first update) (list h i lo hi)
-                            (second sources) (first sources) i limit lo hi)
+                       (apply #'new :double-reduce (first update) (list h i lo hi)
+                              (car (last sources)) i limit lo hi
+                              (when (second sources) (list (first sources))))
                        (new :branch-nil h miss) (new :branch-eq i limit finish)
                        (new :jump chunk) (new :label finish)
                        (new :words-double acc lo hi) (new :return acc)

@@ -117,8 +117,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         start = time.monotonic_ns()
         value = call(f"(many-{key} {n}{argument})")
         elapsed = time.monotonic_ns() - start
-        if mixed:
-            assert float(value) == expected, value
+        if mixed or isinstance(expected, float):
+            assert float(value.lower().replace("d", "e")) == expected, value
         else:
             assert int(value) == n * expected, value
         if cpu:
@@ -184,11 +184,14 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("--pairs", type=int, default=15)
     parser.add_argument("--iterations", type=int, default=1_600_000)
+    parser.add_argument("--baseline-iterations", type=int,
+                        help="use a different batch size for a slower baseline")
     parser.add_argument("--t1", action="store_true")
     parser.add_argument("--default-promotion", action="store_true",
                         help="use automatic promotion in the ordinary bundle")
     parser.add_argument("--cpu", action="store_true", help="also measure Linux child process CPU time")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--double-reduction", choices=("sum", "dot"))
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
     parser.add_argument("--fallback-baseline", action="store_true",
@@ -213,7 +216,7 @@ def main():
     parser.add_argument("--typed", action="store_true", help="declare reduction types, sum bounds or a FIXNUM array index")
     parser.add_argument("--forward", action="store_true",
                         help="compile the vector driver before defining its callee")
-    parser.add_argument("--length", type=int, help="number of elements for --sum-vector (default 100)")
+    parser.add_argument("--length", type=int, help="elements for --sum-vector (default 100) or --double-reduction (default 513)")
     args = parser.parse_args()
     if args.lexical_vector and not args.stride:
         parser.error("--lexical-vector needs --stride")
@@ -223,15 +226,33 @@ def main():
         parser.error("--equality-limit needs --sum-octets")
     if args.fixnum_sum and not (args.sum_octets and args.typed):
         parser.error("--fixnum-sum needs --sum-octets --typed")
-    if args.length is not None and (not args.sum_vector or args.length < 1):
-        parser.error("--length requires --sum-vector and a positive size")
+    if args.length is not None and (not (args.sum_vector or args.double_reduction) or args.length < 1):
+        parser.error("--length requires --sum-vector or --double-reduction and a positive size")
     if args.forward and not (args.mixed_vector or args.sum_vector):
         parser.error("--forward needs --sum-vector or --mixed-vector")
     if args.fallback_baseline and (not args.mixed_vector or args.baseline == "sbcl"):
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.image_call:
+    if args.double_reduction:
+        dot = args.double_reduction == "dot"
+        length = args.length or 513
+        names = ["reduce-doubles"]
+        expected = length * (2.25 if dot else 1.5)
+        inputs = "a b" if dot else "a"
+        term = "(* (aref a i) (aref b i))" if dot else "(aref a i)"
+        sources = [
+            f"""(defun reduce-doubles ({inputs})
+                  (declare (type (simple-array double-float (*)) {inputs})
+                           (optimize (speed 3) (safety 1)))
+                  (let ((s 0d0))
+                    (declare (type double-float s))
+                    (dotimes (i (length a) s) (incf s {term}))))""",
+            f"""(defun many-reduce-doubles (n)
+                  (let ((v (make-array {length} :element-type 'double-float
+                                       :initial-element 1.5d0)) (r 0d0))
+                    (dotimes (i n r) (setq r (reduce-doubles {"v v" if dot else "v"})))))"""]
+    elif args.image_call:
         if args.typed:
             parser.error("--image-call measures an undeclared call")
         names, expected = ["image-call"], 128
@@ -390,11 +411,12 @@ def main():
             for key, fn in jobs:
                 _, ready, sample = runs[key]
                 assert ready()
-                value, *ns = sample(fn, args.iterations)
+                n = (args.baseline_iterations if key == "baseline" else None) or args.iterations
+                value, *ns = sample(fn, n)
                 assert ready() and min(ns) >= 200_000_000, (fn, ns)
-                out.writerow([i, key, fn, args.iterations, value, *ns])
+                out.writerow([i, key, fn, n, value, *ns])
                 sys.stdout.flush()
-                times[key, fn] = ns
+                times[key, fn] = [t / n for t in ns]
             for j, metric in enumerate(metrics):
                 ratios[metric].append(times["candidate", names[0]][j] / times["baseline", names[0]][j])
         for proc, _, _ in runs.values():
