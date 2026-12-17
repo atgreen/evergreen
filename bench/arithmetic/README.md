@@ -4699,3 +4699,27 @@ Treat the sub-percent difference against explicit INLINE as practical
 parity for this recurrence. A 33-bit mask distinguishes the multiplier
 from -3. In that case the regression test requires a register multiply
 and checks the low bits against Python integers.
+
+### Reuse dead binary64 inputs (eg2-ewx3q.6)
+
+Use the immediate multiplier build (#1393) as BEFORE. The promoted
+two-add caller shrank from 739 to 735 bytes. Both ADDSD instructions
+now update XMM0, with no intervening MOVAPD. The worker also checks
+a branch join and tests both paths with FP traps enabled.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py BEFORE AFTER --double-helper double \
+  --typed --default-promotion --cpu --pairs 15 --iterations 40000000
+```
+
+Linux x86-64, Core Ultra 7 255H, CPU ns per call.
+
+| Build | Pairs | Before | After | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| First prototype | 15 | 8.66 | 8.67 | 0.9991 [0.9897, 1.0071] |
+| Separate register assignment function | 15 | 8.81 | 8.55 | 0.9713 [0.9675, 0.9814] |
+| Repeat | 21 | 8.84 | 8.62 | 0.9753 [0.9729, 0.9788] |
+
+The first prototype generated the same two adjacent additions. The
+two final runs favored the change, but the size of the timing effect
+varied between builds. The reliable result is one fewer instruction.

@@ -1485,16 +1485,32 @@
 (defun x64-leave-fp-region (c)
   (egcl.abi::octets c #x41 #x0f #xae #x52 20 #x49 #xc7 #x02 0 0 0 0))
 
+(defun x64-double-registers (steps results)
+  ;; Only the initial step may be a choice. Both arms write the same
+  ;; register. A later step can consume it in place if neither the
+  ;; suffix nor final materialization needs it. At most seven steps.
+  (let ((registers (make-array (length steps))))
+    (loop for tail on steps for step = (first tail) for id from 0
+          for lhs = (second step) do
+      (setf (aref registers id)
+            (if (and (integerp lhs) (not (eq (first step) :choice))
+                     (not (member lhs results))
+                     (not (loop for use in (cdr tail) thereis (member lhs (cdr use)))))
+                (aref registers lhs) id)))
+    registers))
+
 (defun x64-double-run (c operands load store)
-  ;; XMM0..6 hold immutable intermediate results. XMM7 is the RHS
+  ;; XMM0..6 hold live intermediate results. XMM7 is the RHS
   ;; scratch register. No raw value is live across a call or a poll.
   (destructuring-bind ((steps results &optional slot) (flag &rest words) &rest inputs) operands
-    (let ((slow (gensym)) (done (gensym)) (changed (gensym)) (publish (gensym)) checked)
+    (let ((slow (gensym)) (done (gensym)) (changed (gensym)) (publish (gensym))
+          (registers (x64-double-registers steps results)) checked)
       (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
                (miss () (emit #x0f #x85) (egcl.abi::reference c 0 slow))
                (input (value reg)
                  (cond ((integerp value)
-                        (emit #x66 #x0f #x28 (+ #xc0 (* 8 reg) value)))
+                        (unless (= (aref registers value) reg)
+                          (emit #x66 #x0f #x28 (+ #xc0 (* 8 reg) (aref registers value)))))
                        (t
                         (let ((h (second value)))
                           (assert (member h inputs))
@@ -1523,8 +1539,8 @@
                        (emit #xf2 #x0f (ecase (first step)
                                          (:add #x58) (:sub #x5c)
                                          (:rational-product #x59) (:rational-divide #x5e))
-                             (+ #xc0 (* 8 reg) (if (integerp rhs) rhs 7))))))
-            (loop for step in steps for reg from 0 do
+                             (+ #xc0 (* 8 reg) (if (integerp rhs) (aref registers rhs) 7))))))
+            (loop for step in steps for reg across registers do
               (if (eq (first step) :choice)
                   (destructuring-bind (tag flag yes no) step
                     (declare (ignore tag))
@@ -1550,8 +1566,8 @@
                       (arithmetic no reg)
                       (egcl.abi::mark-label c join)))
                   (progn (prepare step reg) (arithmetic step reg))))))
-        (dolist (reg results)
-          (bits reg)
+        (dolist (id results)
+          (bits (aref registers id))
           (emit #x89 #xc2 #x48 #xd1 #xe2 #x48 #xc1 #xe8 32 #x48 #xd1 #xe0)
           (funcall store (pop words) 2)
           (funcall store (pop words) 0))
