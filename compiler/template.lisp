@@ -141,7 +141,8 @@
 (defun bounded-operand-profile-p (kind)
   ;; Helper promotion consumes one initial sample window per operation.
   (and (consp *profile-t1*)
-       (or (= kind +profile-tags+) (= kind +profile-layout+) (= kind +profile-invoke+))))
+       (or (= kind +profile-tags+) (= kind +profile-layout+)
+           (= kind +profile-call+) (= kind +profile-invoke+))))
 
 (defun invoke-sample-site (id)
   (and (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*))) id))
@@ -2543,7 +2544,7 @@
                           (emit #x0f #x1f #x00))
                         ;; A projected callable joins just before CALL, so
                         ;; both paths use one return PC and one root map.
-                        (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)
+                        (emit-named-dispatch c slot transfer cleanup (invoke-sample-site id)
                                              (and (/= 1 (length inputs)) guard))))
                  (when (and guard (or (member op '(:invoke :save-invoke)) (= 1 (length inputs))) (not delayed))
                    (mark-label c guard)))

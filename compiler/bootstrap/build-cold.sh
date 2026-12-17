@@ -46,7 +46,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
     compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
     compiler/front.lisp >"$out/base.lisp"
-optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr}.lisp)
+optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr,inline}.lisp)
 cat "$out/base.lisp" "${optimizer[@]}" \
     compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \

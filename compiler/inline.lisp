@@ -216,7 +216,7 @@
                       (setf checked nil)))))
     redundant))
 
-(defun emit-inline-job (job)
+(defun emit-inline-job (job &optional helper)
   (let* ((machine (inline-job-machine job))
          (cfg (machine-function-cfg machine))
          (core (cfg-core cfg))
@@ -239,6 +239,9 @@
                      (progn (funcall 'restore-tagged-homes-s390x c core recipe load store)
                             (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames))
                      (progn (restore-tagged-homes c core recipe load store)
+                            ;; A persistent miss retires this exact helper.
+                            ;; Child operation numbers are not caller sites.
+                            (when helper (x64-helper-miss c))
                             (emit-inline-exit c (core-function-homes core) frames)))))
              (encode (kind id c load store)
                (ecase kind
@@ -255,13 +258,17 @@
                   (when (member id redundant) (return-from encode nil))
                   (destructuring-bind (slot expected) (gethash (original id) guards)
                     (let ((fail (gensym)))
-                      (if s390x
-                          (progn
+                      (cond
+                        (helper
+                         ;; The owner pins this local import and expands
+                         ;; the padded guard after checking the ticket.
+                         (x64-guard-binding c slot fail 0))
+                        (s390x
                             ;; LGRL R8,slot; CGRL R8,expected; BRCL 7,fail.
                             (egcl.abi::octets c #xc4 #x88) (egcl.abi::reference c 5 slot)
                             (egcl.abi::octets c #xc6 #x88) (egcl.abi::reference c 6 expected)
                             (egcl.abi::octets c #xc0 #x74) (egcl.abi::reference c 0 fail))
-                          (progn
+                        (t
                             (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
                             (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
                             (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)))

@@ -20,7 +20,8 @@ from local import process_clock
 
 def prepare(stack, binary, expected, iterations, alternate, designator,
             vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
-            warm_batches=0, first_present=False, default_promotion=False, primary=False):
+            warm_batches=0, first_present=False, default_promotion=False, primary=False, named=False,
+            sbcl_inline=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -51,7 +52,7 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         names.append("bench-other")
     if first_present:
         names.append("bench-first")
-    elif not (designator or vector or primary):
+    elif not (designator or vector or primary or named):
         names.append("bench-delta")
     query = "(list " + " ".join(f"(egcl-ext:function-tier '{name})" for name in names) + ")"
 
@@ -75,10 +76,22 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         else:
             bonus = n // 2 if alternate else 0
         expected_value = 7 * n if designator == "two-symbols" else 3 * n + bonus
+        if named:
+            expected_value = n * (n - 1) // 2
         assert int(value) == expected_value, value
         return elapsed
 
-    if primary:
+    if named:
+        if sbcl and sbcl_inline:
+            call("(declaim (inline bench-add))")
+            call("(defun bench-add (x i) (declare (fixnum x i)) (the fixnum (+ x i)))")
+            call("(defun bench-method (n x) (declare (fixnum n x)) "
+                 "(dotimes (i n x) (setf x (bench-add x i))))")
+        else:
+            call("(defun bench-add (x i) (+ x i))")
+            call("(defun bench-method (n x) (dotimes (i n x) (setf x (bench-add x i))))")
+        call("(defparameter *op* 0)")
+    elif primary:
         call("(defclass bench-adder () ())")
         call("(defmethod bench-add ((op bench-adder) x) (+ x 3))")
         call("(defun bench-method (n op) (let ((x 0)) "
@@ -164,7 +177,7 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             call(f"(defparameter *other* (make-instance 'bench-child :delta {3 if siblings else 4}))")
     start = time.monotonic()
     while True:
-        sample(5000)
+        sample(20000 if named else 5000)
         if ready():
             break
         assert time.monotonic() - start < 30, (binary, expected)
@@ -226,10 +239,15 @@ def main():
     mode.add_argument("--siblings", action="store_true", help="alternate disjoint primary methods")
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
     mode.add_argument("--primary", action="store_true", help="a single arithmetic primary without slot reads")
+    mode.add_argument("--named", action="store_true", help="call an undeclared redefinable function")
+    parser.add_argument("--sbcl-inline", action="store_true",
+                        help="give SBCL fixnum declarations and explicit INLINE for --named")
     parser.add_argument("--warm-batches", type=int, default=0,
                         help="run additional 50000-iteration batches to warm saved helpers")
     parser.add_argument("--pairs", type=int, default=15)
     args = parser.parse_args()
+    if args.sbcl_inline and not (args.named and "sbcl" in (args.baseline, args.candidate)):
+        parser.error("--sbcl-inline requires --named with SBCL")
     if args.warm_batches < 0:
         parser.error("--warm-batches must be nonnegative")
     if args.fixed_reader and not args.second_classes:
@@ -238,7 +256,7 @@ def main():
         parser.error("--declared requires --vector")
     if args.t1 and "sbcl" in (args.baseline, args.candidate):
         parser.error("--t1 requires two EGCL workloads")
-    if (args.funcall or args.vector or args.first_present or args.primary) and args.baseline_t1_generics:
+    if (args.funcall or args.vector or args.first_present or args.primary or args.named) and args.baseline_t1_generics:
         parser.error("--baseline-t1-generics requires CLOS")
     rng = random.Random(771)
     ratios = []
@@ -248,7 +266,7 @@ def main():
         runs = []
         for i, binary in enumerate((args.baseline, args.candidate)):
             tiers = "(2 1 1)" if i == 0 and args.baseline_t1_generics else "(2 2 2)"
-            if (args.funcall and args.funcall != "two-symbols") or args.vector or args.primary:
+            if (args.funcall and args.funcall != "two-symbols") or args.vector or args.primary or args.named:
                 tiers = "(1 1)" if args.t1 else "(2 2)"
             elif args.t1:
                 tiers = "(1 1 1)"
@@ -258,7 +276,8 @@ def main():
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
                                     args.vector, args.declared, args.siblings, args.class_pairs,
                                     args.second_classes, args.fixed_reader, args.warm_batches,
-                                    args.first_present, args.default_promotion, args.primary)
+                                    args.first_present, args.default_promotion, args.primary, args.named,
+                                    args.sbcl_inline)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

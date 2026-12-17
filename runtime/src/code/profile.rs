@@ -184,12 +184,12 @@ impl Window {
         }
     }
 
-    // Select at most one indirect target per job. Keep overflow and
+    // Select at most one named or indirect target per job. Keep overflow and
     // stale keys in the denominator, just as for other type guards.
     pub(super) fn helper_invoke(&self, owner: usize) -> Option<InvokeSample> {
         let revision = self.bodies.get(owner)?.metadata.revision;
         self.revision_sites(u32::try_from(owner + 1).ok()?, revision)
-            .filter(|(site, _)| site.kind == PROFILE_INVOKE)
+            .filter(|(site, _)| matches!(site.kind, PROFILE_INVOKE | PROFILE_CALL))
             .filter_map(|(site, &offset)| {
                 // SAFETY: the owner is between managed invocations. Only
                 // pinned code and copied integers survive the snapshot.
