@@ -63,21 +63,8 @@
       (nreverse ops))))
 
 (defun %integer-text (value base)
-  ;; The runtime converts bignums directly, using uppercase digits.
-  (when (typep value 'bignum)
-    (return-from %integer-text (%bignum-text value base)))
-  ;; CEILING of a nonpositive numerator never needs the positive magnitude
-  ;; of MOST-NEGATIVE-FIXNUM. Its remainder supplies the next digit.
-  (let* ((negative (minusp value)) (x (if negative value (- 0 value)))
-         (digits "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-         (buffer (make-string 64)) (pos 64))
-    (loop while x do
-      (multiple-value-bind (q r) (ceiling x base)
-        (decf pos)
-        (setf (char buffer pos) (char digits (- 0 r)))
-        (setf x (unless (zerop q) q))))
-    (when negative (decf pos) (setf (char buffer pos) #\-))
-    (subseq buffer pos)))
+  ;; The runtime accepts both integer representations and returns fresh digits.
+  (%bignum-text value base))
 
 (defun %quoted-text (text)
   (let ((out (%open)))
@@ -426,6 +413,9 @@
 ;;; START DIMENSIONS) step per row over its row-major storage; the array and
 ;;; its first row share a level, as in SBCL, and each further row adds one.
 (defun %object-text (value escape base control &optional radix)
+  ;; Integer conversion produces fresh digits and cannot encounter a cycle.
+  (when (integerp value)
+    (return-from %object-text (%atom-text value escape base control radix)))
   (let* ((counts (and *print-circle* (%reference-counts value)))
          (level (and (not *print-readably*) *print-level*))
          (length (and (not *print-readably*) *print-length*))

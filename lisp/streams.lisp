@@ -166,11 +166,16 @@
   (%format (%print-destination stream) "~%~S" object)
   (values))
 
-(defun %prin1-to-string (object) (%format nil "~S" object))
-(defun %princ-to-string (object) (%format nil "~A" object))
-
 (declaim (special *print-circle* *print-readably* *print-base* *print-radix*
                   *print-length* *print-level* *print-array* *print-case* *print-gensym*))
+
+;;; The object printer already returns a fresh string. Keep the control
+;;; string for diagnostics without parsing it or copying through FORMAT.
+(defun %prin1-to-string (object)
+  (%object-text object t *print-base* "~S" *print-radix*))
+
+(defun %princ-to-string (object)
+  (%object-text object nil *print-base* "~A" *print-radix*))
 
 ;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
 ;;; The pretty-printer keywords are accepted and ignored.
@@ -193,7 +198,7 @@
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
         (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
-    (%format nil (if (or escape readably) "~S" "~A") object)))
+    (if (or escape readably) (%prin1-to-string object) (%princ-to-string object))))
 
 ;;; Output is unbuffered, so there is nothing to discard.
 (defun %clear-output (&optional stream)
