@@ -283,6 +283,7 @@ struct Execution {
     // at a poll-shaped site. Before every target-dependent field, so its
     // offset is the same on all targets.
     runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
+    peek_primary: unsafe extern "C" fn(*const Execution) -> usize,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
@@ -309,6 +310,7 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
+    assert!(offset_of!(Execution, peek_primary) == EXEC_PEEK_PRIMARY as usize);
     assert!(offset_of!(Execution, satb) == EXEC_SATB as usize);
     assert!(offset_of!(Execution, runtime_error) == EXEC_RUNTIME_ERROR as usize);
     assert!(offset_of!(Execution, slot_cards) == EXEC_SLOT_CARDS as usize);
@@ -2618,6 +2620,7 @@ impl Window {
             capture: packets::capture,
             restore: packets::restore,
             combine: packets::combine,
+            peek_primary: packets::peek_primary,
             pop_value: packets::pop_value,
             extend_values: packets::extend_values,
             pack: packets::pack,

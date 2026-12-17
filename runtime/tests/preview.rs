@@ -3650,3 +3650,25 @@ fn real_branch_recovery() {
         Err("type error"),
     );
 }
+
+#[test]
+fn checked_result_packets() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/checked-packet.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        for (entry, input, result) in [
+            ("main", "7", Ok("7\n:B\n7\n:D\n7\n")),
+            ("saved", "8", Ok("8\n:D\n8\n:B\n8\n")),
+            ("main", "0", Err("type error")),
+            ("saved", "1", Err("type error")),
+        ] {
+            checked_with_gc(
+                &["--tier", tier, "--entry", entry, "--script", file, input],
+                result,
+                true,
+            );
+        }
+    }
+}

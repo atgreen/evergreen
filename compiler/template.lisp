@@ -1007,6 +1007,20 @@
   (octets c #x48 #x85 #xc0 #x0f #x84)
   (reference c 0 transfer))
 
+(defun emit-packet-result (c op operands bad-list transfer load store)
+  ;; These packet operations all return one tagged result in RAX.
+  (ecase op
+    (:nth-value
+     (emit-nth-value c (lambda () (funcall load 1 (second operands))) bad-list))
+    (:extend-values
+     (funcall load 6 (second operands))
+     (emit-extend-values c transfer))
+    (:peek-primary (emit-helper c +exec-peek-primary+))
+    (:take-primary
+     (emit-helper c +exec-restore+)
+     (octets c #x48 #x8b #x40 8)))
+  (funcall store (first operands) 0))
+
 (defun emit-pop-value (c destinations store)
   (destructuring-bind (item present) destinations
     (emit-helper c +exec-pop-value+)
@@ -2850,15 +2864,8 @@
             (:combine-values
              (destructuring-bind (groups slot) operands
                (emit-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
-            (:nth-value
-             (destructuring-bind (dst index) operands
-               (emit-nth-value c (lambda () (load-home 1 index)) bad-list)
-               (store-home dst 0)))
-            (:extend-values
-             (destructuring-bind (dst cursor) operands
-               (load-home 6 cursor)
-               (emit-extend-values c transfer)
-               (store-home dst 0)))
+            ((:nth-value :extend-values :peek-primary :take-primary)
+             (emit-packet-result c op operands bad-list transfer #'load-home #'store-home))
             (:pop-value
              (if (eql id (car drain))
                  (let ((nonempty (fresh-label)) (ready (fresh-label)))
@@ -2883,11 +2890,6 @@
                       (mark-label c done)
                       (when exact-rest (mark-label c (car exact-rest)))))
                    (t (emit-bind-values c operands #'store-home))))
-            (:take-primary
-             (destructuring-bind (dst) operands
-               (helper +exec-restore+)
-               (emit #x48 #x8b #x40 8)
-               (store-home dst 0)))
             ((:return :save-values :inline-publish)
              (when (eq op :inline-publish) (assert shuffle))
              (assert (< (length operands) +count-limit+))

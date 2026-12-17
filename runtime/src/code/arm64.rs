@@ -517,6 +517,7 @@ impl Unit {
                 EXEC_INSTALL_CODE,
                 EXEC_PROCESS_ENV,
                 EXEC_STORE_SLOT,
+                EXEC_PEEK_PRIMARY,
                 EXEC_POP_VALUE,
                 EXEC_PACK,
                 EXEC_EXTEND_VALUES,

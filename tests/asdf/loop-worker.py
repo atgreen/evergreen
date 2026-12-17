@@ -339,6 +339,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_values(call, work)
             check_inline_wrappers(call, work)
             check_forward_values(call, work)
+            check_packet_type_assertion(call, work)
             check_declared_leaf(call, work)
             check_argument_guards(call, work)
             check_repeated_sum(call, work)
@@ -1090,6 +1091,31 @@ def check_inline_values(call, work):
     code = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::FOLD-PAIR"))[-1]
     assert bytes.fromhex("4d899f18010000") in code and bytes.fromhex("ff5005") not in code
     assert call("(list (fold-pair 3 0) (fold-pair 4 0) (fold-pair 5 0))") == "(6 5 13)"
+
+
+def check_packet_type_assertion(call, work):
+    # A dynamic result count forces THE to inspect the saved packet.
+    # Keep both the register prefix and the overflow tail intact.
+    call("(defun packet-source (x) (values x :b x :d x))")
+    call("(defun checked-packet (x) (declare (notinline packet-source)) "
+         "(the fixnum (packet-source x)))")
+    measure = ("(let ((n (egcl-prim:clock 5))) (dotimes (i 1024) (checked-packet i)) "
+               "(- (egcl-prim:clock 5) n))")
+    assert call(measure) == "0"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'checked-packet)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 20000) (checked-packet i))") == "NIL"
+        time.sleep(.02)
+    assert call(measure) == "0"
+    assert call("(multiple-value-list (checked-packet 7))") == "(7 :B 7 :D 7)"
+    assert call("(handler-case (checked-packet :bad) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CHECKED-PACKET"))[-1]
+    calls = [op for _, op in decode(code, work) if op.startswith("call")]
+    assert any("0x1b8(%r15)" in op for op in calls), calls  # PEEK-PRIMARY
+    assert not any("0xe0(%r15)" in op for op in calls), calls  # POP-VALUE
 
 
 def check_forward_values(call, work):

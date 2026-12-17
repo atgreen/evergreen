@@ -432,6 +432,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (destructuring-bind (groups slot) imm
                (egcl.abi::emit-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
+            (:peek-primary
+             (egcl.abi::emit-helper c egcl.abi::+exec-peek-primary+)
+             (move-one dst '(:reg 0)))
             (:nth-value
              (assert (eq (car a) :slot))
              (egcl.abi::emit-nth-value c (lambda () (into 1 a)) (guard-target p))

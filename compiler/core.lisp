@@ -76,6 +76,7 @@
       (define '(:pack-arguments) '(:dst :u32) :packet :one :packet :peek-groups)
       (define '(:combine-values) '(:parameter :parameter) :packet :packet
               :packet :combine :safepoint :conditional-call)
+      (define '(:peek-primary) '(:dst) :packet :one :packet :peek)
       (define '(:pop-value) '(:out :out) :packet :homes :packet :peek)
       (define '(:extend-values) '(:dst :src) :packet :one :packet :peek)
       (define '(:bind-values) '(:outputs) :packet :homes :packet :pop)

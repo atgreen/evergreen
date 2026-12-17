@@ -2458,10 +2458,10 @@ slots. Assign each ID before following any edge, including backedges."
                                  (assert-interval (or (car homes) (constant nil)) check)
                                  (apply #'emit (if (eq context :return) :return :save-values) homes)))
                               (t
-                               (let ((results (packet-list 1)))
-                                 (assert-interval (new :car results) check)
-                                 (spread-homes nil results)
-                                 (when (eq context :return) (emit :return-saved))))))))))
+                               ;; Keep unknown counts and secondary values in the
+                               ;; published packet across the primary type check.
+                               (assert-interval (new :peek-primary) check)
+                               (when (eq context :return) (emit :return-saved)))))))))
            (save-expanded (x vars)
              ;; Every normal successor has exactly one published packet.
              ;; A transfer bypasses the normal pop through the cold dispatcher.

@@ -272,6 +272,10 @@
   (ppc-mr c 3 +ppc-exec+)
   (ppc-call-helper c +exec-capture+))
 
+(defun ppc-peek-primary (c)
+  (ppc-mr c 3 +ppc-exec+)
+  (ppc-call-helper c +exec-peek-primary+))
+
 (defun ppc-restore (c)
   ;; restore(exec) returns the saved prefix: count, then three results.
   (ppc-mr c 3 +ppc-exec+)
@@ -1537,6 +1541,9 @@
            (assert (null operands))
            (ppc-saved-results c)
            (ppc-epilogue c +status-normal+))
+          (:peek-primary
+           (ppc-peek-primary c)
+           (store-home (first operands) 3))
           (:take-primary
            (destructuring-bind (dst) operands
              (ppc-restore c)

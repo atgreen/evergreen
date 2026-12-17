@@ -376,6 +376,9 @@
              (destructuring-bind (groups slot) imm
                (egcl.abi::a64-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
+            (:peek-primary
+             (egcl.abi::a64-peek-primary c)
+             (move-one dst '(:reg 0)))
             (:nth-value
              (assert (eq (car a) :slot))
              (egcl.abi::a64-nth-value c (lambda (r) (into r a)) (guard-target p))

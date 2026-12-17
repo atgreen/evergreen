@@ -216,6 +216,10 @@
   (s390-lgr c 2 13)
   (s390-call-helper c +exec-capture+))
 
+(defun s390-peek-primary (c)
+  (s390-lgr c 2 13)
+  (s390-call-helper c +exec-peek-primary+))
+
 (defun s390-restore (c)
   ;; restore(exec) returns the saved prefix: count, then three results.
   (s390-lgr c 2 13)
@@ -1598,6 +1602,9 @@
            (assert (null operands))
            (s390-saved-results c)
            (s390-epilogue c +status-normal+))
+          (:peek-primary
+           (s390-peek-primary c)
+           (store-home (first operands) 2))
           (:take-primary
            (destructuring-bind (dst) operands
              (s390-restore c)

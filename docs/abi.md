@@ -246,6 +246,16 @@ An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
 It does not decode machine code or provide an untrusted module sandbox.
 
+## Checking the primary value of a saved packet
+
+Primitive version 67 adds PEEK-PRIMARY at execution offset 440 and
+moves the Linux x86-64 floating-point region helper to offset 448.
+Rebuild older objects and FASLs. The new noncollecting helper takes
+the execution pointer and returns one tagged value. It requires a
+saved packet and returns NIL for an empty packet. It leaves the count,
+prefix, tail and root set intact. This lets THE check a dynamic
+primary value while retaining every value for the eventual consumer.
+
 ## Adjacent result binding on Linux x86-64
 
 For T1 SAVE-CALL or SAVE-INVOKE immediately followed by BIND-VALUES,

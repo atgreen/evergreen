@@ -390,6 +390,9 @@
              (destructuring-bind (groups slot) imm
                (egcl.abi::s390-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
+            (:peek-primary
+             (egcl.abi::s390-peek-primary c)
+             (move-one dst '(:reg 2)))
             (:nth-value
              (assert (eq (car a) :slot))
              (egcl.abi::s390-nth-value c (lambda (r) (into r a)) (guard-target p))
