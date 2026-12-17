@@ -181,7 +181,7 @@
   ;; Private, non-collecting leaf entries. Preserve RAX, the argument
   ;; registers and count. No pointer escapes into the profile page.
   (when (body-code-profile-stubs c)
-    (let ((record (fresh-label)) (histogram (fresh-label)) (done (fresh-label)) (hits nil))
+    (let ((record (fresh-label)) (histogram (fresh-label)))
       (flet ((jump (cc label)
                (if cc (octets c #x0f cc) (octets c #xe9))
                (reference c 0 label))
@@ -190,10 +190,8 @@
                  (octets c #x45 #x69 #x6b +profile-seed+) (little c +sample-multiplier+ 4)
                  (octets c #x41 #x81 #xc5) (little c +sample-increment+ 4)
                  (octets c #x45 #x89 #x6b +profile-seed+ #x41 #xc1 #xed shift
-                         #x42 #x8d #x5c #x2b minimum #x41 #x89 #x5b 4)))
-             (bump (offset)
-               (octets c #x41 #x83 #x43 offset 1)))
-        (loop for (key . label) in (body-code-profile-stubs c)
+                         #x42 #x8d #x5c #x2b minimum #x41 #x89 #x5b 4))))
+        (loop for ((key . label) . more) on (body-code-profile-stubs c)
               for kind = (if (consp key) +profile-trips+ key) do
           (mark-label c label)
           (when (bounded-operand-profile-p kind)
@@ -244,32 +242,33 @@
              (jump #x83 record)
              (advance t)
              (jump nil histogram)))
-          (unless (= kind +profile-branch+) (jump nil record)))
+          (when (and more (/= kind +profile-branch+)) (jump nil record)))
         (mark-label c record)
         (advance nil)
         (mark-label c histogram)
-        (octets c #x49 #x89 #xc6) ; save RAX in R14
-        (dotimes (i 4)
-          (let ((hit (fresh-label)) (next (fresh-label)) (key (+ +profile-keys+ (* i 8))))
-            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
-            (octets c #x49 #x8b #x43 key #x4c #x39 #xe0)
-            (jump #x84 hit)
-            (octets c #x48 #x85 #xc0)
-            (jump #x85 next)
-            ;; Only a first observation competes to claim a zero key.
-            (octets c #xf0 #x4d #x0f #xb1 #x63 key)
-            (jump #x84 hit)
-            (octets c #x4c #x39 #xe0)
-            (jump #x84 hit)
-            (mark-label c next)))
-        (bump +profile-other+)
-        (jump nil done)
-        (loop for (label . count) in hits do
-          (mark-label c label)
-          (bump count)
-          (jump nil done))
-        (mark-label c done)
-        (octets c #x4c #x89 #xf0 #xc3)))))
+        ;; R13 is free after advancing the sampling cursor. Use it to
+        ;; index the four 64-bit keys and their 32-bit hit counters.
+        ;; Index four lands on OTHER after all four comparisons miss.
+        (assert (= +profile-other+ (+ +profile-counts+ 16)))
+        (let ((probe (fresh-label)) (next (fresh-label)) (hit (fresh-label)))
+          (octets c #x49 #x89 #xc6 #x45 #x31 #xed) ; save RAX in R14, zero R13D
+          (mark-label c probe)
+          (octets c #x4b #x8b #x44 #xeb +profile-keys+ #x4c #x39 #xe0)
+          (jump #x84 hit)
+          (octets c #x48 #x85 #xc0)
+          (jump #x85 next)
+          ;; Claim an empty key. If another writer won, CMPXCHG left
+          ;; its key in RAX. Count a matching claim in this same bin.
+          (octets c #xf0 #x4f #x0f #xb1 #x64 #xeb +profile-keys+)
+          (jump #x84 hit)
+          (octets c #x4c #x39 #xe0)
+          (jump #x84 hit)
+          (mark-label c next)
+          (octets c #x41 #xff #xc5 #x41 #x83 #xfd 4) ; INC R13D, CMP R13D,4
+          (emit-loop-backedge c #x82 probe)
+          (mark-label c hit)
+          (octets c #x43 #xff #x44 #xab +profile-counts+ ; INC [R11+R13*4+counts]
+                  #x4c #x89 #xf0 #xc3))))))
 
 (defun emit-character (c code)
   (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))

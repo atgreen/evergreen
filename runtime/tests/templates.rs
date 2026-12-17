@@ -4932,6 +4932,11 @@ fn check_profile(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(2).unwrap();
     let bounded = &files["BOUNDED-TAGS"];
     let target = w.install(verify(bounded).unwrap()).unwrap();
+    // Budget one tag probe and its private histogram stub against
+    // the same loop with only entry and backedge counters.
+    let heat = w.install(verify(&files["HEAT-ONLY"]).unwrap()).unwrap();
+    let extra = w.text(target).unwrap().len() - w.text(heat).unwrap().len();
+    assert!(extra <= 192, "single tag profile added {extra} bytes");
     // A hot helper must retain enough real observations for promotion,
     // then stop writing this counter while the loop continues running.
     for visits in [20000, 30000] {
