@@ -127,7 +127,10 @@
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop for (read next) on ops
-                   when (eq (second read) :aref) collect (first read)
+                   when (or (eq (second read) :aref)
+                            (and (eq (second read) :invoke) (null (nthcdr 5 read))
+                                 (not (member (first read) (core-function-notinline core)))))
+                     collect (first read)
                    when (and (member (second read) '(:svref :aref))
                              (member (second next) '(:add :sub))
                              (member (third read) (cdddr next)))

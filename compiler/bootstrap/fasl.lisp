@@ -134,7 +134,7 @@
     (values readers pins)))
 
 #+egcl
-(defun helper-t2-input (fn exportp)
+(defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
   (let* ((record (and *loaded-core* (gethash fn *loaded-core*)))
@@ -146,16 +146,27 @@
                (or (and writer (eq (car name) :local))
                    (eq fn (egcl-prim::library-helper "%READ-FUNCTION"
                                                      (if writer (second name) name) writer))))
-      (if exportp
+      (if samples
           (handler-case
               (let ((core (unpack-fasl-body name (cdr record))))
                 (multiple-value-bind (readers pins)
                     (when (eq egcl.abi::*machine-target* :x64)
                       (helper-reader-imports core (aref (cdr record) 0)))
-                  (values (coerce (encode-metadata (session-world (resident-session))
-                                                   (cons (packed-core-fields core) readers))
-                                  'simple-vector)
-                          pins)))
+                  (let* ((target (and callee (dominant-profile-p hits samples)
+                                      (gethash callee *loaded-core*)))
+                         (call (and target (assoc site (core-function-operations core))))
+                         (candidate
+                           (when (and (eq (second call) :invoke)
+                                      (consp (car target)) (eq :local (caar target))
+                                      (> definition egcl.abi::+helper-definition-bit+)
+                                      (not (member site (core-function-notinline core))))
+                             (let ((body (unpack-fasl-body (car target) (cdr target))))
+                               (when (<= (length (core-function-operations body)) 5)
+                                 (list site definition (packed-core-fields body)))))))
+                    (values (coerce (encode-metadata (session-world (resident-session))
+                                                     (list* (packed-core-fields core) candidate readers))
+                                    'simple-vector)
+                            pins))))
             (error () nil))
           (aref (cdr record) 0)))))
 
@@ -169,7 +180,7 @@
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
              (input (decode-metadata world bytes))
-             (fields (car input)) (readers (cdr input))
+             (fields (car input)) (indirect (second input)) (readers (cddr input))
              (original (unpack-core-fields 'helper fields))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (funcall 'lower-double-reduction original))
@@ -179,8 +190,9 @@
           (declare (special *prefer-ties*))
           (coerce (if (eq egcl.abi::*target-architecture* :s390x)
                       (funcall 'emit-assigned-s390x machine)
-                      (if (or imports readers)
-                          (funcall 'emit-reader-t2 machine (or imports #()) readers)
+                      (if (or imports readers indirect)
+                          (funcall 'emit-reader-t2 machine (or imports #()) readers
+                                   (and (eq core original) indirect))
                           (funcall 'emit-assigned-x64 machine :helper-backoff t)))
                   'simple-vector)))
     (error () nil)))

@@ -3984,3 +3984,52 @@ in the dumps) gave T2 ratios of 0.672 [0.657, 0.678], 0.672
 [0.650, 0.678] and 0.675 [0.656, 0.677] in table order over another
 11 rounds. These measurements cover a small recursive loop on one
 machine. They do not establish whole-application speedups.
+
+### Indirect calls to small closures
+
+The `--closure read` and `--closure add` modes of `local.py` compare
+100 calls per walk. Use `--default-promotion --cpu --iterations 2400000`.
+The driver creates a fresh closure per batch and passes it to WALK.
+The addition case is
+
+```lisp
+(defun factory (x) (lambda (i) (+ x i)))
+(defun walk (fn)
+  (let ((s 0))
+    (dotimes (i 100 s) (incf s (funcall fn i)))))
+(defun many-walk (n)
+  (let ((fn (factory 7)) (s 0))
+    (dotimes (i n s) (incf s (walk fn)))))
+```
+
+With a zero-argument reader the closure returns X directly. Each batch
+returned 1,680,000,000 for reads or 13,560,000,000 for additions.
+On Linux x86-64 CPU 4, 11 shuffled fresh processes per variant and
+workload compared 11bb99033 with the guarded build. The first batch
+started in T1. The warm batch required WALK and MANY-WALK to reach
+T2 automatically. SBCL 2.6.10 used speed 3, safety 1, debug 0 with
+the same undeclared code. Times are median process CPU ns per walk.
+Ratios are paired medians with 95% bootstrap intervals.
+
+| Work | Old T1 | New T1 | Old T2 | New T2 | SBCL | T2 ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| Read | 288.00 | 309.58 | 205.03 | 122.23 | 141.90 | 0.596 [0.574, 0.601] |
+| Add | 320.44 | 325.71 | 206.22 | 141.64 | 183.45 | 0.686 [0.682, 0.690] |
+
+At +16 bytes in both EGCL builds, verified by JIT dumps, T2 ratios
+were 0.598 [0.584, 0.601] and 0.687 [0.671, 0.691]. The corresponding
+first-batch T1 ratios were 1.071 [1.070, 1.076] and 1.014 [1.012, 1.017].
+Default-placement T1 ratios were 1.074 [1.073, 1.076] and 1.016
+[0.982, 1.018]. The sampling cost is tracked in eg2-8vyxf.
+
+WALK grew from 1,089 to 1,178 bytes for reads and from 1,096 to
+1,212 for addition. The hit checks the callable shape and definition,
+loads the environment, lexical cell and current value, then skips
+the indirect CALL. Addition uses TEST on each operand and ADD with
+JO to the original dispatch. The extra code is useful for these stable
+targets. This comparison does not measure arbitrary callback bodies.
+
+The paired runs preceded moving the dominance threshold into Lisp and
+adding the NOTINLINE exclusion. The final plain build passed both
+benchmark modes. JIT dumps of equivalent REPL walks with a runtime
+trip count matched the measured build byte for byte in T1 and T2.

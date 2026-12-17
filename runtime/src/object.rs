@@ -802,7 +802,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 }
                 // Bounded helper operand sampling skips exactly one CALL
                 // after 16384 visits. Require its own local relocation.
-                if matches!(kind, PROFILE_TAGS | PROFILE_LAYOUT)
+                if matches!(kind, PROFILE_TAGS | PROFILE_LAYOUT | PROFILE_INVOKE)
                     && tail.starts_with(&[0x41, 0x81, 0x3b, 0, 0x40, 0, 0, 0x73, 5, 0xe8])
                 {
                     required_patch = Some((end + 10, PROFILE_SAMPLE));
@@ -922,12 +922,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 let jump = [0x48, 0x8d, 0x65, 0, 0x5d, 0xff, 0x60, offset];
                 let guard = [0x48, 0x83, 0x3c, 0x24, 6, 0x77, jump.len() as u8];
                 // Symbol resolution rejoins before sampling. Require both
-                // relocations in the 32-byte sampler before accepting the
+                // relocations in either sampler before accepting the
                 // original call or tail jump and its return map.
                 let mut dispatch = end as usize;
                 if text[dispatch..].starts_with(&[0x4c, 0x8d, 0x1d]) {
                     required_patch = Some((end + 3, PROFILE_INVOKE));
-                    dispatch += 32;
+                    dispatch += if text[dispatch..].get(7..9) == Some(&[0x41, 0x81]) {
+                        21
+                    } else {
+                        32
+                    };
                 }
                 let code = text.get(dispatch..).ok_or(LoadError::Fixup)?;
                 let tail = !code.starts_with(&call);

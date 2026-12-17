@@ -1919,9 +1919,23 @@ impl Window {
             .map(|&id| self.callable(id))
             .collect::<Result<Vec<_>, _>>()?;
         // Independent helper compilations may reuse an object definition
-        // number. Keep the verified identity intact and isolate only heat.
+        // number. Keep the object metadata intact. Give the immutable
+        // callable the same arena index as its heat, in a disjoint space
+        // from primary definitions. Closure copies inherit this token.
         let profile_definition = if matches!(mode, LinkMode::Helper) {
             u32::try_from(self.bodies.len() + 1).map_err(|_| LoadError::Bounds)?
+        } else {
+            obj.metadata.definition
+        };
+        let callable_definition = if cfg!(target_arch = "x86_64") {
+            if profile_definition & HELPER_DEFINITION_BIT != 0 {
+                return Err(LoadError::Bounds);
+            }
+            if matches!(mode, LinkMode::Helper) {
+                profile_definition | HELPER_DEFINITION_BIT
+            } else {
+                profile_definition
+            }
         } else {
             obj.metadata.definition
         };
@@ -2137,7 +2151,7 @@ impl Window {
             header: header(CALLABLE_LAYOUT, 4).unwrap(),
             entry: AtomicUsize::new(entry.addr()),
             environment: 0,
-            version: (u64::from(obj.metadata.definition) << 32) | u64::from(obj.metadata.revision),
+            version: (u64::from(callable_definition) << 32) | u64::from(obj.metadata.revision),
         });
         self.next = data_start + data_size;
         self.profiles.extend(new_sites);

@@ -140,7 +140,11 @@
 
 (defun bounded-operand-profile-p (kind)
   ;; Helper promotion consumes one initial sample window per operation.
-  (and (or (= kind +profile-tags+) (= kind +profile-layout+)) (consp *profile-t1*)))
+  (and (consp *profile-t1*)
+       (or (= kind +profile-tags+) (= kind +profile-layout+) (= kind +profile-invoke+))))
+
+(defun invoke-sample-site (id)
+  (and (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*))) id))
 
 (defun emit-profile (c kind site)
   ;; R11 points into a non-executable page. Aligned load/add/store
@@ -2513,7 +2517,7 @@
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
                (let* ((cleanup (and (> (length inputs) 6) frame))
-                      (guard (and reader-guard (member op '(:call :save-call :forward-call))
+                      (guard (and reader-guard (member op '(:call :save-call :forward-call :invoke))
                                   (funcall reader-guard c id slot (length inputs))))
                       ;; A delayed hit joins after the verified result
                       ;; publication and the miss-only reload.
@@ -2527,7 +2531,7 @@
                         (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
                         (invoke (car borrow-aggregate) frame))
                        ((member op '(:invoke :save-invoke))
-                        (invoke slot cleanup tail-invoke (and (eq t *profile-t1*) id)))
+                        (invoke slot cleanup tail-invoke (invoke-sample-site id)))
                        ((and self-dispatch (not guard) (eq op :call) (not cleanup)
                              (= arity (length inputs))
                              (funcall self-dispatch c id slot transfer prefix)))
@@ -2541,7 +2545,7 @@
                         ;; both paths use one return PC and one root map.
                         (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)
                                              (and (/= 1 (length inputs)) guard))))
-                 (when (and guard (= 1 (length inputs)) (not delayed))
+                 (when (and guard (or (eq op :invoke) (= 1 (length inputs))) (not delayed))
                    (mark-label c guard)))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))

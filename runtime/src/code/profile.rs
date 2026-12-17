@@ -59,6 +59,14 @@ fn hot_threshold(kind: u32) -> Option<u32> {
     }
 }
 
+pub(super) struct InvokeSample {
+    pub hits: usize,
+    pub total: usize,
+    pub site: usize,
+    pub definition: usize,
+    pub callee: usize,
+}
+
 impl Counts {
     // Only for unsampled entry and backedge sites.
     pub(super) fn cumulative_heat(&self) -> u32 {
@@ -174,6 +182,42 @@ impl Window {
                     .write(site.initial())
             };
         }
+    }
+
+    // Select at most one indirect target per job. Keep overflow and
+    // stale keys in the denominator, just as for other type guards.
+    pub(super) fn helper_invoke(&self, owner: usize) -> Option<InvokeSample> {
+        let revision = self.bodies.get(owner)?.metadata.revision;
+        self.revision_sites(u32::try_from(owner + 1).ok()?, revision)
+            .filter(|(site, _)| site.kind == PROFILE_INVOKE)
+            .filter_map(|(site, &offset)| {
+                // SAFETY: the owner is between managed invocations. Only
+                // pinned code and copied integers survive the snapshot.
+                let row = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
+                let total =
+                    row.hits.iter().map(|&x| u64::from(x)).sum::<u64>() + u64::from(row.other);
+                let (&token, hits) = row
+                    .keys
+                    .iter()
+                    .zip(row.hits)
+                    .max_by_key(|(_, hits)| *hits)?;
+                let definition = (token >> 32) as u32;
+                let index = definition
+                    .checked_sub(HELPER_DEFINITION_BIT)?
+                    .checked_sub(1)? as usize;
+                let body = self.bodies.get(index)?;
+                if index == owner || body.specialized || body.callable.version != token {
+                    return None;
+                }
+                Some(InvokeSample {
+                    hits: hits as usize,
+                    total: total as usize,
+                    site: site.operation as usize,
+                    definition: definition as usize,
+                    callee: self.callable(index).ok()?,
+                })
+            })
+            .max_by_key(|row| row.hits)
     }
 
     fn revision_sites(
