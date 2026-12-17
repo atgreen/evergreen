@@ -1463,36 +1463,59 @@
         miss)
       transfer))
 
+(defun emit-real-comparison (c a b slot transfer load-home branch done &optional tested deferred-literal)
+  ;; Branches consume signed flags. Value contexts need tagged -1, 0 or 1.
+  (let ((fast (fresh-label)) (decide (fresh-label)))
+    (funcall load-home 6 a)
+    ;; The prefix returned every fixnum below the literal.
+    ;; Arity errors have already branched away. Only non-fixnums
+    ;; still need the helper, which returns tagged order in RAX.
+    (when tested
+      (octets c #x40 #xf6 #xc6 +fixnum-mask+)
+      (funcall branch #x84 done))
+    (if (and tested deferred-literal)
+        (progn
+          ;; MOV RDX, sign-extended imm32 only on a tag miss.
+          (octets c #x48 #xc7 #xc2)
+          (little c (* 2 deferred-literal) 4))
+        (funcall load-home 2 b))
+    (unless tested
+      (octets c #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
+      (funcall branch #x84 fast))
+    (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
+          #x49 #x83 #x7f +exec-pending+ 0)
+    (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
+    (when done (octets c #x48 #x85 #xc0))
+    (unless tested
+      (funcall branch nil decide)
+      (mark-label c fast)
+      (octets c #x48 #x39 #xd6) ; CMP RSI,RDX
+      (unless done
+        ;; Subtract the condition bits, never the possibly extreme inputs.
+        (octets c #x0f #x9f #xc0 #x0f #x9c #xc1 ; SETG AL / SETL CL
+                  #x28 #xc8 #x00 #xc0             ; SUB AL,CL / ADD AL,AL
+                  #x48 #x0f #xbe #xc0))          ; MOVSX RAX,AL
+      (mark-label c decide))))
+
 (defun emit-real-branch (c id operands entry-test deferred-literal transfer load-home branch decision)
   (destructuring-bind (a b done &optional slot) operands
-    (let ((fast (fresh-label)) (decide (fresh-label))
-          (tested (eql id entry-test)))
-      (funcall load-home 6 a)
-      ;; The prefix returned every fixnum below the literal.
-      ;; Arity errors have already branched away. Only non-fixnums
-      ;; still need the helper, which returns tagged order in RAX.
-      (when tested
-        (octets c #x40 #xf6 #xc6 +fixnum-mask+)
-        (funcall branch #x84 done))
-      (if (and tested deferred-literal)
-          (progn
-            ;; MOV RDX, sign-extended imm32 only on a tag miss.
-            (octets c #x48 #xc7 #xc2)
-            (little c (* 2 deferred-literal) 4))
-          (funcall load-home 2 b))
-      (unless tested
-        (octets c #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
-        (funcall branch #x84 fast))
-      (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
-            #x49 #x83 #x7f +exec-pending+ 0)
-      (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
-      (octets c #x48 #x85 #xc0)
-      (unless tested
-        (funcall branch nil decide)
-        (mark-label c fast)
-        (octets c #x48 #x39 #xd6)
-        (mark-label c decide))
-      (funcall decision #x8d done id))))
+    (emit-real-comparison c a b slot transfer load-home branch done (eql id entry-test) deferred-literal)
+    (funcall decision #x8d done id)))
+
+(defun emit-real-result (c op operands transfer load-home store-home branch)
+  (destructuring-bind (dst lhs &optional third fourth) operands
+    (if (eq op :real-compare)
+        (emit-real-comparison c lhs third fourth transfer load-home branch nil)
+        (let* ((binary (eq op :rational-divide))
+               (rhs (and binary third))
+               (slot (if binary fourth third)))
+          (funcall load-home 6 lhs)
+          (if rhs (funcall load-home 2 rhs) (octets c #x31 #xd2))
+          (octets c #x4c #x89 #xff #xb9)
+          (little c (ecase op (:rational-divide 2) (:rational-numerator 3) (:rational-denominator 4)) 4)
+          (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
+          (funcall branch #x85 (numeric-miss c transfer slot lhs rhs +exec-number-error+))))
+    (funcall store-home dst 0)))
 
 (defun emit-integer-helper (c operation lhs rhs load-home branch transfer)
   ;; Noncollecting Rust helper with the System V host ABI. It returns
@@ -2527,20 +2550,7 @@
                  (emit-heap-cons c id operands exhausted #'branch #'poll #'load-home #'store-home)))
             (:numeric-failure (branch nil bad-number))
             ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-             (let* ((dst (first operands)) (lhs (second operands))
-                    (binary (member op '(:real-compare :rational-divide)))
-                    (rhs (and binary (third operands)))
-                    (slot (if binary (fourth operands) (third operands))))
-               (load-home 6 lhs)
-               (if rhs (load-home 2 rhs) (emit #x31 #xd2))
-               (emit #x4c #x89 #xff #xb9)
-               (little c (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
-                                   (:rational-denominator 4)) 4)
-               (emit #x41 #xff #x57 +exec-arithmetic+
-                     #x49 #x83 #x7f +exec-pending+ 0)
-               (branch #x85 (numeric-miss c transfer slot lhs rhs
-                                          (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
-               (store-home dst 0)))
+             (emit-real-result c op operands transfer #'load-home #'store-home #'branch))
             ((:add :sub :rational-product)
              (setf cold-arithmetic
                    (emit-arithmetic c id op operands #'load-home #'store-home #'branch

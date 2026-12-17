@@ -322,7 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_shared_pair(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
-            check_indirect_order(call)
+            check_indirect_order(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -2113,7 +2113,7 @@ def check_integer_assertions(call):
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
 
 
-def check_indirect_order(call):
+def check_indirect_order(call, work):
     # Take a callable as SORT does, bypassing direct comparison lowering.
     call("(defun count-order (predicate n) (let ((count 0)) (dotimes (i n count) "
          "(when (funcall predicate i n) (incf count)))))")
@@ -2121,6 +2121,15 @@ def check_indirect_order(call):
         expected = 1024 if op.startswith("<") else 0
         assert call(f"(let* ((start (egcl-prim:clock 5)) (count (count-order #'{op} 1024))) "
                     f"(list count (- (egcl-prim:clock 5) start)))") == f"({expected} 0)"
+
+    code = list(installed((work / "profile.dump").read_bytes(), "EGCL-NUMBERS::%<", "T1"))[-1]
+    ops = decode(code, work)
+    # The combined tag test must jump past the arithmetic helper to a
+    # signed comparison, even when subtracting the two values would overflow.
+    compare = next(pc for pc, op in ops if re.fullmatch(r"cmp\s+%rdx,%rsi", op))
+    guard = next(pc for pc, op in ops if re.fullmatch(rf"je\s+{compare:#x}", op))
+    assert any(guard < pc < compare and "call" in op and "*0x60(%r15)" in op
+               for pc, op in ops)
 
 
 def check_masked_arithmetic(call):

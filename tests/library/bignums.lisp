@@ -55,3 +55,5 @@
 (mapcar #'test-order (list #'< #'> #'<= #'>=))
 (defun bad-order (f args) (handler-case (apply f args) (type-error () :bad)))
 (loop for f in (list #'< #'> #'<= #'>=) collect (list (bad-order f '(nil)) (bad-order f '(1 nil)) (bad-order f '(nil 2))))
+(defun extreme-order (f) (let ((lo most-negative-fixnum) (hi most-positive-fixnum)) (list (funcall f lo hi) (funcall f hi lo) (funcall f lo lo) (funcall f hi hi) (funcall f lo 0 hi) (funcall f hi 0 lo))))
+(mapcar #'extreme-order (list #'< #'> #'<= #'>=))
