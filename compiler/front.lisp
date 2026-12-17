@@ -2199,11 +2199,13 @@ slots. Assign each ID before following any edge, including backedges."
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
            (result-slot (form)
-             ;; Direct arithmetic, array and list operations produce one
+             ;; Direct comparisons, arithmetic, array and list operations produce one
              ;; value when a function reference installs a callable body.
              ;; Keep their specialized lowering in result position too.
              (unless (and (consp form)
                           (or (binary-order-p form)
+                              (and (eq (car form) 'eq) (= (length form) 3)
+                                   (not (member 'eq (environment-shadowed env))))
                               (member (car form) '(+ - car cdr))
                               (member (car form) array-operators)
                               (and (eq (car form) (standard-name s "LOGAND"))

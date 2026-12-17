@@ -190,7 +190,7 @@
 ;; Taking a function value still needs its slot. Direct arithmetic in
 ;; saved and returned value contexts must use the ordinary Core ops.
 (let* ((s (new-session))
-       (slots (list (cons '+ 0) (cons '- 1))))
+       (slots (list (cons '+ 0) (cons '- 1) (cons 'eq 2))))
   (flet ((operations (source)
            (with-input-from-string (in source)
              (mapcar #'second (core-function-operations
@@ -203,6 +203,15 @@
       (assert (= 2 (count :sub ops)))
       (assert (= 3 (count :add ops)))
       (assert (not (intersection ops '(:call :save-call :forward-call)))))
+    ;; A callable EQ slot must not turn a direct comparison into a tail
+    ;; call. NOTINLINE and explicit function designators retain the slot.
+    (dolist (source '("(defun same (x y) (eq x y))"
+                      "(defun saved (x y) (multiple-value-prog1 (eq x y) x))"))
+      (let ((ops (operations source)))
+        (assert (= 1 (count :branch-eq ops)))
+        (assert (not (intersection ops '(:call :save-call :forward-call))))))
+    (assert (member :save-call (operations "(defun named-eq (x) (declare (notinline eq)) (eq x x))")))
+    (assert (member :save-call (operations "(defun indirect-eq (x) (funcall #'eq x x))")))
     (assert (member :save-call (operations "(defun indirect (x) (funcall #'+ x 1))")))
     (assert (member :save-call (operations "(defun named (x) (declare (notinline +)) (+ x 1))")))))
 

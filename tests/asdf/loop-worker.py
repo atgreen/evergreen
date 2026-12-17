@@ -2542,8 +2542,18 @@ def check_pair_identity(call, work):
                     f"(egcl-ext:gc :full t) (and (eq p q) (eq ({field} p) q) "
                     f"(eq ({other} p) x))))") == "T"
 
+    # A direct tail EQ still compares the live fields when their
+    # identities cannot be decided until the call.
+    fn = promote("tail-eq", "p v q", "(eq (car p) (cdr q))", "p v p", file=True)
+    assert allocated(fn) == "0"
+    assert call(f"(let ((x (list 1))) (list (multiple-value-list ({fn} x x nil)) "
+                f"(multiple-value-list ({fn} x (list 1) nil))))") == "((T) (NIL))"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CONSTRUCT-TAIL-EQ"))[-1]
+    assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+
     fn = promote("both-links", "p v q",
-                 "(setf (car p) q (cdr q) p) (if v (if (eq (car p) (cdr q)) t nil) (values p q))",
+                 "(setf (car p) q (cdr q) p) (if v (eq (car p) (cdr q)) (values p q))",
                  "p v p")
     assert allocated(fn) == "0"
     assert call(f"({fn} 1 2 t)") == "T"
