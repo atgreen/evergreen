@@ -367,6 +367,11 @@
                ((1 :car 2 0) (2 :return 2 1))))
   (assert (not (shared-pair-reader-p (test-core 2 4 ops) 2))))
 
+(assert (pair-results-valid-p '(:cons 0 1 :pair 0 :pair) '(0 1) '(2 :pair) 2))
+(dolist (invalid '((:cons 0 1 0) (:cons :pair 1 :pair) (:cons 0 99 :pair)
+                   (:cons 0 1 :pair 0 1 0) (:cons 0 1 :pair 99)))
+  (assert (not (pair-results-valid-p invalid '(0 1) '(2 :pair) 2))))
+
 ;; Request a yield immediately before entering the borrowing caller.
 ;; Its reader is the first poll, so the parked frame owns a live pair.
 (egcl.abi::save-test "ROOTED-CHILD" 611 1 0 4

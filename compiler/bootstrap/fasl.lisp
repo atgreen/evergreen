@@ -325,7 +325,12 @@
          (setf (aref homes dst) value)))
       (:return
        (let ((results (mapcar (lambda (h) (aref homes h)) (cddr op))))
-         (return (and (<= 1 (length results) 3) (every #'pair-result-p results) results))))
+         ;; A visible pair needs one shared cell with the final fields on
+         ;; this path. No operation above can publish an intermediate state.
+         (return (and (<= 1 (length results) 3) (not (member nil results))
+                      (if (member :pair results)
+                          (list* :cons head tail results)
+                          results)))))
       (otherwise (return nil)))))
 
 #+egcl

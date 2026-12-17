@@ -2511,12 +2511,14 @@ def check_pair_identity(call, work):
     call("(defun inspect-choose (p v q) (values p q))")
     assert call(f"(multiple-value-bind (a b) ({fn} 4 5 nil) (egcl-ext:gc :full t) "
                 "(list (eq a b) a))") == "(T (4 . 5))"
-    # A copied alias on either exit disqualifies the whole reader.
+    # Only the exit that returns a copied alias needs a heap cell.
     for name, flag, body in (
             ("early", "t", "(let ((a q)) (if v (values v a) (values nil (cdr p))))"),
             ("late", "nil", "(let ((a p)) (if v (values v (car q)) (values nil a)))")):
         fn = promote(name, "p v q", body, "p v p")
-        assert allocated(fn) == "16"
+        for v in ("t", "nil"):
+            assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 4 5 {v}) "
+                        "(- (egcl-prim:clock 5) n))") == ("16" if v == flag else "0")
         assert call(f"(let ((p (nth-value 1 ({fn} 4 5 {flag})))) "
                     "(egcl-ext:gc :full t) p)") == "(4 . 5)"
     # When the proven arm itself escapes, the reader needs a heap pair.
@@ -2531,9 +2533,30 @@ def check_pair_identity(call, work):
     # Distinct caller homes can still hold the same object. The hot
     # branch must not hide the escaping path when the inputs change.
     fn = promote("unknown", "p a b", "(if (eq a b) p (car p))", "p y v")
-    assert allocated(fn) == "16"
+    assert allocated(fn) == "0"
     assert call(f"(let ((x (list 8))) (let ((p ({fn} 1 x x))) (egcl-ext:gc) "
                 "(list (car p) (eq (cdr p) x))))") == "(1 T)"
+
+    # Private writes on the escaping arm must reach one shared object.
+    fn = promote("partial", "p v q", "(if v (values (car p) (cdr q)) "
+                 "(progn (setf (cdr p) 99) (values p (car q) q)))", "p v p", file=True)
+    assert allocated(fn) == "0"
+    assert call(f"(multiple-value-list ({fn} 1 2 t))") == "(1 2)"
+    assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 nil) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CONSTRUCT-PARTIAL"))[-1]
+    ops = [op for _, op in decode(code, work)]
+    assert not any("*0x5(%rax)" in op for op in ops)
+    assert ops.index("ret") < next(i for i, op in enumerate(ops) if "0x28(%r15)" in op)
+    assert call(f"(let ((x (list 7))) (dotimes (i 100000 :pass) "
+                f"(multiple-value-bind (p v q) ({fn} x i nil) "
+                "(unless (and (eq p q) (eq v x) (eq x (car q)) (= (cdr p) 99)) "
+                '(error "bad materialization")))))') == ":PASS"
+    assert call(f"(egcl-ext:function-tier '{fn})") == "2"
+    call("(defun inspect-partial (p v q) (incf *alias-effects*) (values p v q))")
+    assert call(f"(multiple-value-bind (a v b) ({fn} 1 2 t) (egcl-ext:gc :full t) "
+                "(list (eq a b) a v *alias-effects*))") == "(T (1 . 2) T 2)"
 
 
 def check_pair_stores(call, work):

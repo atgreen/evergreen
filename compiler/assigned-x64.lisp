@@ -2734,14 +2734,23 @@
                      (emit (list* (car value) h (cdr value)))
                      h)))
              (lower (node)
-               (if (eq (first node) :if)
+               (case (first node)
+                 (:if
                    (let* ((target (gensym)) (test (second node))
                           (args (mapcar #'materialize (cdr test))))
                      (emit (cons (car test) (append args (list target))))
                      (lower (third node))
                      (emit (list :label target))
-                     (lower (fourth node)))
-                   (emit (cons :return (mapcar #'materialize node))))))
+                     (lower (fourth node))))
+                 (:cons
+                  ;; Ordinary CONS provides a mapped refill poll. Emit it
+                  ;; once even when several results alias the same pair.
+                  (let ((pair (materialize
+                               (list :cons (materialize (second node))
+                                     (materialize (third node))))))
+                    (emit (cons :return (mapcar #'materialize
+                                                (substitute pair :pair (cdddr node)))))))
+                 (otherwise (emit (cons :return (mapcar #'materialize node)))))))
       (lower results)
       (nreverse ops))))
 
@@ -3395,7 +3404,8 @@
                               (not (<= #xd800 (second value) #xdfff))))))))
 
 (defun pair-results-valid-p (node fields actuals depth)
-  (if (eq (first node) :if)
+  (cond
+    ((eq (first node) :if)
       (let ((test (second node)))
         (and (plusp depth) (= (length node) 4)
              (case (first test)
@@ -3404,9 +3414,16 @@
              (every (lambda (h) (pair-result-operand-p h fields actuals))
                     (cdr test))
              (pair-results-valid-p (third node) fields actuals (1- depth))
-             (pair-results-valid-p (fourth node) fields actuals (1- depth))))
-      (and (<= 1 (length node) 3)
-           (every (lambda (h) (pair-result-operand-p h fields actuals)) node))))
+             (pair-results-valid-p (fourth node) fields actuals (1- depth)))))
+    ((eq (first node) :cons)
+     (and (<= 4 (length node) 6)
+          (pair-result-operand-p (second node) fields actuals)
+          (pair-result-operand-p (third node) fields actuals)
+          (member :pair (cdddr node))
+          (every (lambda (h) (or (eq h :pair) (pair-result-operand-p h fields actuals)))
+                 (cdddr node))))
+    (t (and (<= 1 (length node) 3)
+            (every (lambda (h) (pair-result-operand-p h fields actuals)) node)))))
 
 (defun emit-helper-pair (core slot results)
   (multiple-value-bind (allocation op shape actuals) (aggregate-call-site core nil)
