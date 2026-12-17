@@ -50,6 +50,10 @@ Only NAMED at offset 16 passes both preview thresholds. Keep SPEC runnable.
 The [Core Ultra 7 255H run](../bench/arithmetic/README.md#automatic-promotion-on-the-core-ultra-7-255h)
 passes seven of eight comparisons. ARITHMETIC at offset 16 remains
 inconclusive for both wall and CPU time.
+The [binding guard reuse run](../bench/arithmetic/README.md#automatic-promotion-after-binding-guard-reuse)
+passes NAMED at all four offsets and ARITHMETIC at offset 16. The other
+three arithmetic placements remain inconclusive. Keep each run intact
+when evaluating the gate.
 Automatic promotion in the shipping runtime retains its additional
 worker, migration, invalidation, loaded-code and OSR requirements.
 
