@@ -41,7 +41,7 @@
  (ctrl-bind 11) (ctrl-unbind 12) (ctrl-read 13) (ctrl-write 14)
  (ctrl-progv 15) (ctrl-end-progv 16)
  (exec-slot-cards 416) (slot-card-shift 10) (slot-card-mask #xfffff)
- (exec-satb 424) (satb-limit 65536) (exec-fp-region 432) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
+ (exec-runtime-error 480) (exec-satb 424) (satb-limit 65536) (exec-fp-region 432) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
  (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7) (octet-vector-layout 8)

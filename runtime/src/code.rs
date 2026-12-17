@@ -296,7 +296,11 @@ struct Execution {
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
     interrupted: bool,
+    // Signals a type error compiled code found: (exec, fp, pc, kind, datum)
+    // at a poll-shaped site. Appended so no other offset moves.
+    runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
 }
+
 
 type EnvironmentGuard = dyn Fn() -> bool + Send + Sync;
 
@@ -305,6 +309,7 @@ const _: () = {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
     assert!(offset_of!(Execution, satb) == EXEC_SATB as usize);
+    assert!(offset_of!(Execution, runtime_error) == EXEC_RUNTIME_ERROR as usize);
     assert!(offset_of!(Execution, slot_cards) == EXEC_SLOT_CARDS as usize);
     assert!(offset_of!(Execution, process_env) == EXEC_PROCESS_ENV as usize);
     assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
@@ -546,7 +551,8 @@ unsafe extern "C" fn key_operation(
         // A body was entered with the wrong argument count. FP and PC are
         // the caller's frame and the return address of its call.
         (4, &[fp, pc]) => {
-            unsafe { signal_arity(exec, fp, pc) };
+            let code = exec.arity_error;
+            unsafe { signal_runtime_error(exec, fp, pc, &[0], code, true) };
             0
         }
         (1, &[a, b]) => {
@@ -922,6 +928,7 @@ unsafe fn run_handshake(
     pc: usize,
     callable: usize,
     at_call: bool,
+    arguments: &[usize],
 ) -> bool {
     let boundary = crate::walk::Boundary {
         prev: exec.boundary,
@@ -935,9 +942,11 @@ unsafe fn run_handshake(
     let depth = unsafe { &*exec.packets.cast::<Packets>() }.depth();
     exec.boundary = &raw const boundary;
     let mut prefix = [0usize; 4];
-    let args = [0usize; 6];
+    let mut args = [0usize; 6];
+    args[..arguments.len()].copy_from_slice(arguments);
+    let count = arguments.len();
     let entry = std::panic::AssertUnwindSafe(|| unsafe {
-        egcl_enter(exec, callable, 0, args.as_ptr(), prefix.as_mut_ptr())
+        egcl_enter(exec, callable, count, args.as_ptr(), prefix.as_mut_ptr())
     });
     // A panic cannot unwind through the suspended Lisp frames.
     let status = std::panic::catch_unwind(entry).unwrap_or_else(|_| std::process::abort());
@@ -958,22 +967,45 @@ unsafe fn run_handshake(
     escaping
 }
 
-/// Signal a wrong argument count in the caller's context, nested at its
-/// call site, as INTERRUPT-THREAD runs a callable at a poll. A handler's
-/// non-local exit leaves its transfer pending; anything else leaves the
-/// arity code, as before. Workers running, other targets and invocations
-/// that never registered the signaller (thread operation 35) keep the
-/// arity code.
-unsafe fn signal_arity(exec: &mut Execution, fp: usize, pc: usize) {
-    exec.pending = exec.arity_error;
+/// The poll-shaped site of a T1 type-error stub: FP and PC are the frame
+/// and this site, KIND tells %SIGNAL-RUNTIME-ERROR which error, DATUM the
+/// object. Always reports a transfer: the handler's, or the type error.
+unsafe extern "C" fn runtime_error(
+    exec: *mut Execution,
+    fp: usize,
+    pc: usize,
+    kind: usize,
+    datum: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let code = exec.type_error;
+    unsafe { signal_runtime_error(exec, fp, pc, &[kind, datum], code, false) };
+    1
+}
+
+/// Signal an error found by compiled code as a Lisp condition, nested at
+/// a call site (FP, PC), as INTERRUPT-THREAD runs a callable at a poll.
+/// ARGS go to %SIGNAL-RUNTIME-ERROR. A handler's non-local exit leaves its
+/// transfer pending; anything else leaves CODE, as before. Workers
+/// running, other targets and invocations that never registered the
+/// signaller (thread operation 35) keep CODE.
+unsafe fn signal_runtime_error(
+    exec: &mut Execution,
+    fp: usize,
+    pc: usize,
+    args: &[usize],
+    code: usize,
+    at_call: bool,
+) {
+    exec.pending = code;
     let busy = unsafe { exec.team.cast::<team::Team>().as_ref() }.is_some_and(|t| t.busy());
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
     let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64") && !busy) else {
         return;
     };
     exec.pending = 0;
-    if !unsafe { run_handshake(exec, fp, pc, callable, true) } {
-        exec.pending = exec.arity_error;
+    if !unsafe { run_handshake(exec, fp, pc, callable, at_call, args) } {
+        exec.pending = code;
     }
 }
 
@@ -985,7 +1017,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if exec.boundary.is_null() {
         if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             .and_then(|c| c.handshake.take())
-            && unsafe { run_handshake(exec, fp, pc, callable, false) }
+            && unsafe { run_handshake(exec, fp, pc, callable, false, &[]) }
         {
             return 1;
         }
@@ -993,7 +1025,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         if unsafe { std::ptr::read_volatile(&raw const exec.interrupted) } {
             exec.interrupted = false;
             while let Some(callable) = team::next_interrupt(exec) {
-                if unsafe { run_handshake(exec, fp, pc, callable, false) } {
+                if unsafe { run_handshake(exec, fp, pc, callable, false, &[]) } {
                     // Leave the rest for a poll after the transfer.
                     exec.interrupted = true;
                     exec.poll = Some(poll);
@@ -2560,6 +2592,7 @@ impl Window {
             local_objects: std::ptr::null_mut(),
             boundary: std::ptr::null(),
             interrupted: false,
+            runtime_error,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),

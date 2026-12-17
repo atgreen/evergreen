@@ -55,8 +55,17 @@
   (%require (not (and supplied negate)))
   (if negate test-not test))
 
-(defun %rplaca (cell value) (setf (car cell) value) cell)
-(defun %rplacd (cell value) (%write-cdr cell value) cell)
+;;; The inline stores leave a non-cons to a fatal runtime code. Signal
+;;; the TYPE-ERROR here, where handlers can see it.
+(defun %rplaca (cell value)
+  (unless (consp cell) (error 'type-error :datum cell :expected-type 'cons))
+  (setf (car cell) value)
+  cell)
+
+(defun %rplacd (cell value)
+  (unless (consp cell) (error 'type-error :datum cell :expected-type 'cons))
+  (%write-cdr cell value)
+  cell)
 
 (defun %revappend (list tail)
   (loop while (consp list) do

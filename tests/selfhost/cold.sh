@@ -398,7 +398,7 @@ check '(9)' '(lambda (n) (cons n nil))' 9
 check '(1 :OK 3)' "(lambda () '(1 :ok 3))"
 check '"λ"' '(lambda (n) (if (eq n 0) "λ" "bad"))' 0
 reject 'Target read-time evaluation disabled' '(lambda () #.42)'
-reject 'Destructuring mismatch' '(lambda () (macrolet ((m (x) x)) (m)))'
+reject 'PROGRAM-ERROR' '(lambda () (macrolet ((m (x) x)) (m)))'
 reject 'Unknown seed callee' '(lambda (x) (missing x))' 2
 grep -Eq 'Unknown seed callee ([^ ]*::?)?MISSING' error || { cat error >&2; exit 1; }
 reject 'wrong entry argument count' '(lambda (x) x)'

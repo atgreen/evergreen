@@ -1984,7 +1984,19 @@ slots. Assign each ID before following any edge, including backedges."
                                               (if (member op *ordinal-accessors*)
                                                   (accessor-cell op arg) arg)))))
                              (return-from expanded-expr
-                               (expr (list (intern writer packages) cell rhs) vars))))
+                               (expr (if diagnostic
+                                         ;; The primitive store leaves a non-cons to a
+                                         ;; fatal runtime code. Test it inline and signal.
+                                         (let ((c (gensym "CELL")) (v (gensym "VALUE")))
+                                           (list (standard-name s "LET*") (list (list c cell) (list v rhs))
+                                                 (list (standard-name s "IF") (list (standard-name s "CONSP") c)
+                                                       (list (intern writer packages) c v)
+                                                       (list (standard-name s "ERROR")
+                                                             (list (standard-name s "QUOTE") (standard-name s "TYPE-ERROR"))
+                                                             :datum c :expected-type
+                                                             (list (standard-name s "QUOTE") (standard-name s "CONS"))))))
+                                         (list (intern writer packages) cell rhs))
+                                     vars))))
                           ((eq (car place) (standard-name s "GET"))
                            (destructuring-bind (symbol key &optional default) (cdr place)
                              (return-from expanded-expr
