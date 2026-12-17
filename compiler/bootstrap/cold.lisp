@@ -78,7 +78,7 @@
     (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core))))
 
 (defun profile-library-helper-p (world name core)
-  ;; Keep Core only for bounded dispatch and table operations. Heat
+  ;; Keep Core only for bounded dispatch, table and stream operations. Heat
   ;; decides which of these helpers justify compilation at run time.
   (when (symbolp name)
     (let ((package (symbol-package name)) (ops (core-function-operations core)))
@@ -87,6 +87,9 @@
                   (or (and (<= (length ops) 4) (find :structure ops :key #'second))
                       (find :svref ops :key #'second)
                       (find :save-invoke ops :key #'second))))
+            ((eq package (world-stream-package world))
+             (and (<= (length ops) 192)
+                  (find :char-store ops :key #'second)))
             ((eq package (world-hash-package world))
              (and (<= (length ops) 192)
                   (or (find :logand ops :key #'second)

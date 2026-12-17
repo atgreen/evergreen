@@ -757,11 +757,21 @@ fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
     eligible(name) || (background && heat >= 65_536 && name.starts_with("EGCL-MOP::"))
 }
 
-// Hash probes also run while loading FASLs and resolving symbols. Give
-// these sites a larger warmup budget than ordinary dispatch helpers.
+// FASL loading and symbol resolution use hash probes. Short output
+// bursts can also finish before the worker has restored its image.
 fn eligible_library(name: &str, heat: u32) -> bool {
     (heat >= 65_536 && name.starts_with("EGCL-MOP::"))
-        || (heat >= 1_048_576 && name.starts_with("EGCL-HASH::"))
+        || (heat >= 1_048_576
+            && (name.starts_with("EGCL-HASH::") || name.starts_with("EGCL-STREAMS::")))
+}
+
+#[test]
+fn saved_stream_writes_need_sustained_heat() {
+    let stream = "EGCL-STREAMS::%WRITE-CHAR";
+    assert!(!eligible_library(stream, 1_048_575));
+    assert!(eligible_library(stream, 1_048_576));
+    assert!(!eligible_library("EGCL-STREAMS-TEST::F", u32::MAX));
+    assert!(!eligible_saved(stream, u32::MAX, true));
 }
 
 #[test]

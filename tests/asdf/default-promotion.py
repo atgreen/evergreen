@@ -75,6 +75,36 @@ def installed(dump, marker):
         return data.find(marker) >= 0
 
 
+def check_saved_streams(call, dump, disabled):
+    markers = [b"T2:EGCL-STREAMS::%WRITE-CHAR\0",
+               b"T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING\0"]
+
+    def output(n):
+        assert call(f"(let ((s (make-string-output-stream))) (loop repeat {n} sum "
+                    r"(progn (dotimes (i 256) (write-char #\x s)) "
+                    "(length (get-output-stream-string s)))))") == str(256 * n)
+
+    output(256)
+    assert not any(installed(dump, m) for m in markers)
+    # WRITE-CHAR reaches the entry threshold during a single input.
+    # The extraction loop accumulates backedges well before its entry
+    # gets hot, so allow the worker to publish it at the next boundary.
+    output(32768)
+    assert installed(dump, markers[0]) != disabled
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not installed(dump, markers[1]):
+            assert time.monotonic() < deadline, markers[1]
+            output(64)
+            time.sleep(.02)
+    assert installed(dump, markers[1]) != disabled
+    assert call(r'(let ((s (make-string-output-stream))) (write-char #\λ s) '
+                r'(write-string "ab" s) (egcl-ext:gc :full t) (write-char #\😀 s) '
+                r'(list (get-output-stream-string s) (get-output-stream-string s) '
+                r'(progn (close s) (handler-case (write-char #\a s) '
+                r'(stream-error () :closed)))))') == '("λab😀" "" :CLOSED)'
+
+
 def check_saved_hash(call, dump, disabled):
     markers = [b"T2:EGCL-HASH::%EQUAL-HASH\0", b"T2:EGCL-HASH::%GETHASH-UNLOCKED\0"]
     call("(defparameter *table* (make-hash-table :test 'equal))")
@@ -196,6 +226,7 @@ def check(work, disabled, dump=None):
                 if not disabled:
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
+                check_saved_streams(call, dump, disabled)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
