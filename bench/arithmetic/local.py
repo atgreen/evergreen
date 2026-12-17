@@ -72,16 +72,21 @@ def process_clock(pid):
     return clock.value
 
 
-def masked_recurrence(n):
+def masked_recurrence(n, alternating=False):
     # Compose the affine map by squaring, independently of the Lisp loop.
     mask = (1 << 32) - 1
     x, a, b = mask, mask - 2, mask - 4
+    if alternating:
+        # Compose one pair of steps, with the first step applied again
+        # at the end for an odd trip count.
+        n, odd = divmod(n, 2)
+        a, b = (a * b) & mask, (b * b + b) & mask
     while n:
         if n & 1:
             x = (a * x + b) & mask
         a, b = (a * a) & mask, ((a + 1) * b) & mask
         n >>= 1
-    return x
+    return ((mask - 2) * x + mask - 4) & mask if alternating and odd else x
 
 
 def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False,
@@ -138,8 +143,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         value = (call(f"(mix-loop {n} #xffffffff #xfffffffd #xfffffffb)") if key == "mix-loop"
                  else call(f"(many-{key} {n}{argument})"))
         elapsed = time.monotonic_ns() - start
-        if key in ("mix-word", "mix-loop"):
-            assert int(value) == masked_recurrence(n), value
+        if key in ("mix-word", "mix-loop", "pick-word"):
+            assert int(value) == masked_recurrence(n, key == "pick-word"), value
         elif mixed or isinstance(expected, float):
             assert float(value.lower().replace("d", "e")) == expected, value
         else:
@@ -149,7 +154,7 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         return value, elapsed
 
     if sbcl and sbcl_inline:
-        target = "mix-word" if names == ["mix-word"] else "helper-sum"
+        target = names[0] if names[0] in ("mix-word", "pick-word") else "helper-sum"
         call(f"(declaim (inline {target}))")
     for form in sources:
         assert call(" ".join(form.split())).upper() == form.split()[1].upper()
@@ -224,6 +229,8 @@ def main():
                       help="iterate a declared unsigned 32-bit affine recurrence")
     mode.add_argument("--masked-loop", action="store_true",
                       help="run the masked recurrence inside a single function")
+    mode.add_argument("--masked-join", action="store_true",
+                      help="alternate multipliers before a shared sum and mask")
     parser.add_argument("--sbcl-inline", action="store_true")
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
@@ -265,8 +272,9 @@ def main():
         parser.error("--forward needs --sum-vector or --mixed-vector")
     if args.fallback_baseline and (not args.mixed_vector or args.baseline == "sbcl"):
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
-    if args.sbcl_inline and not ((args.double_helper or args.masked_word) and args.baseline == "sbcl"):
-        parser.error("--sbcl-inline needs --double-helper or --masked-word and an SBCL baseline")
+    if args.sbcl_inline and not ((args.double_helper or args.masked_word or args.masked_join)
+                                 and args.baseline == "sbcl"):
+        parser.error("--sbcl-inline needs a named arithmetic helper and an SBCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
     if args.masked_loop:
@@ -275,6 +283,16 @@ def main():
                         (declare (type (unsigned-byte 32) x y z) (type fixnum n)
                                  (optimize (speed 3) (safety 1)))
                         (dotimes (i n x) (setq x (logand #xffffffff (+ (* x y) z)))))"""]
+    elif args.masked_join:
+        names, expected = ["pick-word"], None
+        sources = ["""(defun pick-word (flag x y z)
+                        (declare (type (unsigned-byte 32) x y z) (optimize (speed 3) (safety 1)))
+                        (logand #xffffffff (+ (if flag (* x y) (* x z)) z)))""",
+                   """(defun many-pick-word (n)
+                        (let ((x #xffffffff) (flag t))
+                          (dotimes (i n x)
+                            (setq x (pick-word flag x #xfffffffd #xfffffffb)
+                                  flag (not flag)))))"""]
     elif args.masked_word:
         names, expected = ["mix-word"], None
         sources = ["""(defun mix-word (x y z)

@@ -578,6 +578,9 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert hot[mul - 1:mul + 3] == ["sar", "imul", "add", "and"]
     assert not any(op.startswith("call") for op in hot)
     [loop] = installed(dump, "COMMON-LISP-USER::MIX-LOOP")
+    [pick] = installed(dump, "COMMON-LISP-USER::PICK-WORD")
+    ops = [op.split()[0] for _, op in decode(pick, work)]
+    assert ops.count("imul") == 2 and "call" not in ops[:ops.index("ret")]
     for word, immediate in (("MIX-CONSTANT", True), ("MIX-HOLES", True),
                             ("MIX-WIDE", False), ("MIX-LEFT", True)):
         [body] = installed(dump, "COMMON-LISP-USER::" + word)
@@ -1865,6 +1868,21 @@ def check_integer_assertions(call):
 
 
 def check_masked_arithmetic(call):
+    call("(defun pick-word (flag x y z) (declare (type (unsigned-byte 32) x y z)) "
+         "(logand #xffffffff (+ (if flag (* x y) (* x z)) z)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'pick-word)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 3000) (pick-word t #xffffffff #xfffffffd #xfffffffb))")
+        time.sleep(.02)
+    for flag, answer in (("t", "4294967294"), ("nil", "0")):
+        expr = f"(pick-word {flag} #xffffffff #xfffffffd #xfffffffb)"
+        assert call(expr) == answer
+        assert call(f"(let ((n (egcl-prim:clock 5))) (dotimes (i 1000) {expr}) "
+                    "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(handler-case (pick-word nil 1 :bad 2) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+
     # A 33rd output bit distinguishes 2^32 - 3 from -3. A sparse
     # mask still observes carries across all the intervening bits.
     for word, mask, k in (("mix-constant", 0xffffffff, 4294967293),
