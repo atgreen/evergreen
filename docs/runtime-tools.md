@@ -222,6 +222,23 @@ definitions with the same name share the diagnostic vector. Switching
 between their method lists resets the counters and clears old receiver
 classes. These observations alone do not authorize speculative inlining.
 
+`(egcl-ext:generic-method-profile 'g)` reports up to two validated
+direct primary targets. For example, `((POINT 2 0 1 37))` says the
+POINT receiver in bin 0 has 37 observations and selects method 1 in
+generation 2. Bins and method positions are zero-based. The numeric
+triple (generation, bin, position) is local to the named profile in
+this image. Switching method lists advances the generation. A query
+also compares the live definition and class binding, so replacing a
+method hides stale rows even before the next dispatch.
+
+Counts measure receiver observations, including failed calls. A row
+requires a validated direct cache line. Secondary dispatch, method
+chains and auxiliary methods are excluded. No additional method or
+instance references are stored. A compiler can copy the numeric triple
+as a hint. It must revalidate it on the mutator and guard the binding,
+method list, receiver layout and call shape before using a target.
+The background compiler does not yet inline these methods.
+
 The compiler retains Core for live generic entries, so the background
 worker can promote a dispatcher without freezing its method list. For
 one primary with exactly one or two required arguments supplied, the

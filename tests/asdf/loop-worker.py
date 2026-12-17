@@ -1205,7 +1205,10 @@ def check_primary_cache(call, work):
     call("(defparameter *add* #'cache-add)")
     assert call("(dotimes (i 31) (cache-add *obj* i))") == "NIL"
     assert cached("cache-add") == ":COLD"
+    profile = "(egcl-ext:generic-method-profile 'cache-add)"
+    assert call(profile) == "NIL"
     assert call("(values (cache-add *obj* 31))") == "32"
+    assert call(profile) == "((CACHE-BASE 1 0 0 32))"
     assert cached("cache-add") == ":HOT"
     count = 32
     deadline = time.monotonic() + 30
@@ -1229,6 +1232,8 @@ def check_primary_cache(call, work):
             assert call("(egcl-ext:generic-receiver-profile-count 'cache-add)") == str(total + step)
             assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == f"((CACHE-BASE {first + step}))"
     call("(defmethod cache-add ((x cache-base) y) (values (+ 2 y) :new))")
+    # The old line still exists until the next call. Reject it immediately.
+    assert call(profile) == "NIL"
     assert call("(multiple-value-list (funcall *add* *obj* 41))") == "(43 :NEW)"
     assert cached("cache-add") == ":COLD"
     assert call("(dotimes (i 31) (cache-add *obj* i))") == "NIL"
@@ -1239,6 +1244,7 @@ def check_primary_cache(call, work):
     assert call("(dotimes (i 40) (cache-add *child* i))") == "NIL"
     assert cached("cache-add", secondary=True) == ":HOT"
     assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == "((CACHE-BASE 32) (CACHE-CHILD 41))"
+    assert call(profile) == "((CACHE-BASE 2 0 0 32) (CACHE-CHILD 2 1 0 41))"
     # An unrelated structure can present the cached class in the same
     # physical slot. Only the private wrapper layout authorizes a hit.
     call("(defstruct mimic class)")
@@ -1270,6 +1276,9 @@ def check_primary_cache(call, work):
         assert call("(dotimes (i 5000) (split-add *obj* i) (split-add *peer* i))") == "NIL"
         time.sleep(.01)
     assert cached("split-add") == cached("split-add", secondary=True) == ":HOT"
+    assert call("(let ((rows (egcl-ext:generic-method-profile 'split-add))) "
+                "(and (= 2 (length rows)) (/= (fourth (first rows)) "
+                "(fourth (second rows)))))") == "T"
     assert call("(dotimes (i 300000) (cons i i))") == "NIL"
     assert call("(multiple-value-list (split-add *obj* 10))") == "(11 :BASE)"
     assert call("(multiple-value-list (split-add *peer* 10))") == "(12 :PEER)"
@@ -1281,6 +1290,7 @@ def check_primary_cache(call, work):
     call("(defmethod split-add :before ((x cache-peer) y) (incf *seen-peer*))")
     assert call("(dotimes (i 40) (split-add *peer* i))") == "NIL"
     assert call("*seen-peer*") == "40"
+    assert call("(egcl-ext:generic-method-profile 'split-add)") == "NIL"
     assert cached("split-add") == ":COLD"
     call("(defparameter *same-base* (make-instance 'cache-base))")
 
@@ -1312,6 +1322,21 @@ def check_primary_cache(call, work):
     call("(defparameter *pick* #'pair-pick)")
     assert call("(dotimes (i 32) (pair-pick *obj* *obj*))") == "NIL"
     assert cached("pair-pick") == ":HOT"
+    assert call("(egcl-ext:generic-method-profile 'pair-pick)") == "NIL"
+
+    call("(defmethod chain-target ((x cache-base)) 6)")
+    call("(defmethod chain-target ((x cache-child)) (1+ (call-next-method)))")
+    assert call("(dotimes (i 40) (chain-target *child*))") == "NIL"
+    assert call("(chain-target *child*)") == "7"
+    assert call("(egcl-ext:generic-method-profile 'chain-target)") == "NIL"
+
+    call("(defclass old-layout () ())")
+    call("(defmethod layout-target ((x old-layout)) 42)")
+    call("(let ((x (make-instance 'old-layout))) (dotimes (i 32) (layout-target x)))")
+    layout = "(egcl-ext:generic-method-profile 'layout-target)"
+    assert call(layout) == "((OLD-LAYOUT 1 0 0 32))"
+    call("(setf (find-class 'old-layout) (find-class 'cache-peer))")
+    assert call(layout) == "NIL"
     assert call("(multiple-value-list (pair-pick *obj* *peer*))") == "(:PEER 2)"
     assert call("(egcl-ext:generic-receiver-profile 'pair-pick)") == "((CACHE-BASE 33))"
     for tier in ("1", "2"):
