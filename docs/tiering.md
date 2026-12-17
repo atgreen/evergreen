@@ -2532,14 +2532,23 @@ with fill pointers, still use the original physical AREF semantics.
 
 For an ordinary fixed-arity x86-64 helper, T2 can move the byte guard
 to function entry. The owner must trace through copies to an argument.
-The index must be a proven fixnum that starts at zero and increments
-by one on the only backedge. The successful arm of the loop test must
-dominate the read and the latch. The compiler accepts two limits.
+The index starts at zero and increments by one on the only backedge.
+The continuing arm of the loop test must dominate the read and the
+latch. T2 accepts an exit on greater-than-or-equal or equality, with
+either operand order for equality. The compiler accepts two limits.
 
 * For the length of the same vector, the exact plain layout makes the
   length immutable. No minimum length is needed.
 * For a positive constant limit, entry checks that the tagged length
   covers the whole loop. The tagged minimum must fit a signed imm32.
+
+For example, a recursive LABELS walk can stop at `(eq i limit)` where
+`limit` was bound to `(length v)` before the walk. Generic LENGTH may
+merge list and vector paths and lose its inferred range. On the guarded
+vector path the limit is a nonnegative fixnum. Starting at zero, a
+unit step reaches that limit before overflow, including an immediate
+exit for an empty vector. This proves the index range independently
+of the generic arithmetic facts. A step of two could skip the limit.
 
 One entry guard covers reads of one owner, using the largest required
 minimum and its sampled operation ID for backoff. A miss resumes the

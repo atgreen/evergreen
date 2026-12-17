@@ -672,7 +672,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                      (check (first checks)))
                 (assert (and (eq (instruction-op (machine-op-source op)) :aref)
                              (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
-                             (= mask 2) size
+                             ;; On the guarded path the invariant length
+                             ;; is a nonnegative fixnum. The unit step
+                             ;; from zero can reach it without overflow.
+                             ;; This proves the subscript even if generic
+                             ;; LENGTH lost its range at a list/vector join.
+                             (member mask '(0 2)) size
                              (not (or (core-function-minimum (cfg-core cfg))
                                       (core-function-rest-p (cfg-core cfg))))
                              (< home (core-function-arity (cfg-core cfg)))

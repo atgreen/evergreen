@@ -410,11 +410,11 @@
   (allocation-must-fail hot (machine-function-assignment hot)))
 
 (let ((egcl.abi::*machine-target* :x64))
-  (flet ((walk (bound &optional (owner 0) (seed 0) (step 1))
+  (flet ((walk (bound &optional (owner 0) (seed 0) (step 1) (test '(:exit-ge 3 2)))
            (build-helper-machine
             (test-core 2 6
                        `(,bound (2 :constant 3 ,seed)
-                         (3 :label head) (4 :poll) (5 :exit-ge 3 2 done)
+                         (3 :label head) (4 :poll) (5 ,@test done)
                          (6 :aref 4 ,owner 3) (7 :constant 5 ,step)
                          (8 :add 3 3 5) (9 :jump head) (10 :label done) (11 :return 3)))
             #(6 400 400 0))))
@@ -431,6 +431,23 @@
       (allocation-must-fail fixed (machine-function-assignment fixed)))
     (assert (equal '((0 :octets 0 6))
                    (machine-function-entry-checks (walk '(1 :vector-call 2 :length 0)))))
+    (dolist (test '((:branch-eq 3 2) (:branch-eq 2 3)))
+      (let* ((size '(1 :vector-call 2 :length 0))
+             (m (walk size 0 0 1 test)))
+        (assert (equal '((0 :octets 0 6)) (machine-function-entry-checks m)))
+        (assert (equal '((0 :octets 100 6))
+                       (machine-function-entry-checks (walk '(1 :constant 2 100) 0 0 1 test))))
+        (setf (machine-function-osr-headers m)
+              (list (natural-loop-header (first (machine-function-regions m)))))
+        (allocation-must-fail m (machine-function-assignment m))
+        (dolist (unsafe (list (walk size 1 0 1 test)
+                              (walk size 0 -1 1 test)
+                              (walk size 0 0 -1 test)
+                              (walk size 0 0 2 test)
+                              (walk '(1 :constant 2 -1) 0 0 1 test)
+                              (walk '(1 :copy 2 1) 0 0 1 test)))
+          (assert (null (machine-function-entry-checks unsafe)))
+          (assert (eq :guard-aref (machine-op-opcode (live-site unsafe 6)))))))
     (dolist (m (list (walk '(1 :vector-call 2 :length 0) 1)
                      (walk '(1 :constant 2 100) 0 -1)
                      (walk '(1 :constant 2 100) 0 0 2)
@@ -438,6 +455,24 @@
                      (walk '(1 :constant 2 #x40000000))))
       (assert (null (machine-function-entry-checks m)))
       (assert (eq :guard-aref (machine-op-opcode (live-site m 6)))))))
+
+;; The comparison must dominate the read and every path to the latch.
+;; Rebinding the limit destroys invariance even with a unit stride.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (variant '(:bypass :rebind :skip-test))
+    (let* ((core (test-core 2 6
+                   `((1 :vector-call 2 :length 0) (2 :constant 3 0)
+                     (3 :label head) (4 :poll)
+                     ,@(case variant
+                         (:bypass '((5 :branch-nil 1 read)))
+                         (:skip-test '((5 :branch-nil 1 advance))))
+                     (6 :branch-eq 2 3 done) (7 :label read) (8 :aref 4 0 3)
+                     (9 :label advance) (10 :constant 5 1) (11 :add 3 3 5)
+                     ,@(when (eq variant :rebind) '((12 :copy 2 1)))
+                     (13 :jump head) (14 :label done) (15 :return 3))))
+           (m (build-helper-machine core #(8 400 400 0))))
+      (assert (eq :guard-aref (machine-op-opcode (live-site m 8))))
+      (assert (null (machine-function-entry-checks m))))))
 
 (flet ((probe (index &optional osr)
          (let ((core (test-core 2 6

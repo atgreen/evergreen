@@ -3941,3 +3941,46 @@ All three T1 intervals included 1. The array-only T2 body shrank from
 521 to 498 bytes. The layout and minimum length checks precede the loop.
 The loop still polls and checks overflow. With both declarations the
 installed code also retested the accumulator tag after the guarded ADD.
+
+### Recursive byte sums with an equality exit
+
+Use `--sum-octets --equality-limit length` with `local.py`,
+`--default-promotion --cpu --iterations 6000000`. Replace `length` with
+`fixed` for a limit of 100. Add `--typed --fixnum-sum` to declare the
+octet array and both recursive parameters as appropriate.
+
+```lisp
+(defun read-octet (v)
+  (let ((limit (length v)))
+    (labels ((walk (i s)
+               (if (eq i limit) s (walk (1+ i) (+ s (aref v i))))))
+      (walk 0 0))))
+```
+
+Compared with dee216df7 on Linux x86-64, CPU 4, 11 shuffled rounds
+with fresh processes per case. Each batch summed 100 bytes of value
+49 six million times and returned 29,400,000,000. The first EGCL batch
+began in T1. JIT dumps confirmed the installed T2 bodies. SBCL
+2.6.10 used speed 3, safety 1 and debug 0 with the same declarations.
+Values are median process CPU ns per sum and median paired T2 ratios
+with 95% bootstrap intervals at the default placement.
+
+| Limit and declarations | Old T2 | New T2 | SBCL | T2 ratio |
+|---|---:|---:|---:|---:|
+| 100, none | 67.61 | 44.97 | 201.35 | 0.666 [0.663, 0.667] |
+| LENGTH, none | 87.86 | 61.68 | 203.19 | 0.703 [0.700, 0.708] |
+| LENGTH, array and fixnums | 75.17 | 51.52 | 50.18 | 0.684 [0.669, 0.706] |
+
+The undeclared LENGTH body shrank from 1,507 to 1,453 bytes. The byte
+load now needs a shift and MOVZBL with no per-read bounds or layout
+branch. The index increment still checks its tag and overflow. SBCL
+calls GENERIC-+ in the undeclared body and uses MOVZX and ADD in its
+96-byte declared body. EGCL's declared body is still 1,462 bytes
+including fallback paths. First-batch T1 ratios ranged from 0.996 to
+1.001 at default placement.
+
+Shifting both EGCL entries from offset 0 to 16 modulo 64 (verified
+in the dumps) gave T2 ratios of 0.672 [0.657, 0.678], 0.672
+[0.650, 0.678] and 0.675 [0.656, 0.677] in table order over another
+11 rounds. These measurements cover a small recursive loop on one
+machine. They do not establish whole-application speedups.
