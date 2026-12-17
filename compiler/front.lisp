@@ -1459,6 +1459,10 @@ slots. Assign each ID before following any edge, including backedges."
                (when yes
                  (emit :jump else)
                  (emit :label yes))))
+           (inline-eq-p (name)
+             (and (eq name 'eq)
+                  (not (member name (environment-shadowed env)))
+                  (not (member name (environment-notinline env)))))
            (branch-if-false (test vars else)
              ;; EXIT-GE checks both tags but cannot handle general reals.
              ;; Only lexical reads and literals can bypass argument copies.
@@ -1500,9 +1504,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (emit :label yes)))
                  ;; Branch on the words directly. Materializing T or NIL
                  ;; for every CASE key consumes two extra frame homes.
-                 ((and (consp x) (eq (car x) 'eq)
-                       (not (member 'eq (environment-shadowed env)))
-                       (not (member 'eq (environment-notinline env))))
+                 ((and (consp x) (inline-eq-p (car x)))
                   (destructuring-bind (left right) (cdr x)
                     ;; A lexical read cannot change the left operand. For
                     ;; effectful right operands, snapshot it before evaluation.
@@ -1751,7 +1753,7 @@ slots. Assign each ID before following any edge, including backedges."
                                   (and primitive-slot (funcall primitive-slot name)))))
                     (unless slot (error "Unknown function object ~S" name))
                     (new :function (cdr slot)))))
-               ((eq (call-name s x) 'eq)
+               ((inline-eq-p (call-name s x))
                 (destructuring-bind (left right)
                     (inputs (if (eq (car x) 'eq) (cdr x) (cddr x)) vars)
                   (let ((yes (gensym)) (done (gensym)) (result (constant nil)))
@@ -2220,8 +2222,7 @@ slots. Assign each ID before following any edge, including backedges."
              ;; Keep their specialized lowering in result position too.
              (unless (and (consp form)
                           (or (binary-order-p form)
-                              (and (eq (car form) 'eq) (= (length form) 3)
-                                   (not (member 'eq (environment-shadowed env))))
+                              (and (inline-eq-p (car form)) (= (length form) 3))
                               (member (car form) '(+ - car cdr))
                               (member (car form) array-operators)
                               (and (eq (car form) (standard-name s "LOGAND"))

@@ -281,13 +281,20 @@ def check_character_reads(call, promoted):
 def check_branch_tests(work, call, promoted):
     # No boolean join should survive in the input to either native tier.
     for name in ("live-decision", "file-decision"):
-        form = (f"(defun {name} (a b c) "
-                "(if (or (and (eq a b) (eq b c)) (eq a c)) 11 22))")
+        # Falling back from a predicate to a primary value must still
+        # respect NOTINLINE, including the named FUNCALL path.
+        opaque = name + "-opaque"
+        forms = [
+            f"(defun {name} (a b c) (if (or (and (eq a b) (eq b c)) (eq a c)) 11 22))",
+            f"(defun {opaque} (a b) (declare (notinline eq)) "
+            "(list (if (and a (eq a b)) 11 22) (funcall #'eq a b)))",
+        ]
         if name.startswith("file"):
-            (work / "decision.lisp").write_text(form)
+            (work / "decision.lisp").write_text("\n".join(forms))
             assert call('(load (compile-file "decision.lisp" :verbose nil))') == "T"
         else:
-            call(form)
+            for form in forms:
+                call(form)
         ops = f"(egcl.xc::core-function-operations (egcl.xc::loaded-core #'{name}))"
         assert call(f"(let ((ops {ops})) (list (count :branch-eq ops :key #'second) "
                     "(count :branch-nil ops :key #'second) "
@@ -299,6 +306,20 @@ def check_branch_tests(work, call, promoted):
             assert call(f"(egcl-ext:function-tier '{name})") == str(tier)
             assert call(f"(list ({name} nil nil nil) ({name} t nil t) "
                         f"({name} nil nil t) ({name} nil t t))") == "(11 11 22 22)"
+
+        assert call(f"(let* ((core (egcl.xc::loaded-core #'{opaque})) "
+                    "(ops (egcl.xc::core-function-operations core)) "
+                    "(sites (egcl.xc::core-function-notinline core))) "
+                    "(list (count :branch-eq ops :key #'second) (length sites) "
+                    "(loop for op in ops count (and (eq (second op) :call) "
+                    "(member (first op) sites)))))") == "(0 2 2)"
+        for tier in (1, 2):
+            if tier == 2:
+                call(f"(dotimes (i 3000) ({opaque} :a :a))")
+                promoted(opaque)
+            assert call(f"(egcl-ext:function-tier '{opaque})") == str(tier)
+            assert call(f"(list ({opaque} :a :a) ({opaque} :a :b) ({opaque} nil nil))") == (
+                "((11 T) (22 NIL) (22 T))")
 
     # Side effects occur in source order. The right EQ operand changes
     # the binding, so the left operand must already have been saved.
