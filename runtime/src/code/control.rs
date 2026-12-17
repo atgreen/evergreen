@@ -14,6 +14,7 @@ const CONTROL_ERROR: usize = 5;
 pub(super) const DELIVER: usize = 6;
 const UNBOUND_VARIABLE: usize = 7;
 const GO_BASE: usize = 1 << 31;
+const FRESH_BUCKETS: usize = 8;
 
 // Opaque even immediates fit a tagged home. Never recycle a token, even
 // across independent executions that reuse the same native frame address.
@@ -108,6 +109,9 @@ pub(super) struct Chain<'a> {
     writers: &'a [usize],
     records: Vec<Record>,
     target: usize,
+    // Movable symbol => one-based binding record, or zero for global.
+    // These address keys are discarded before root traversal or a switch.
+    fresh_cache: [(usize, usize); FRESH_BUCKETS],
     /// Records below this index belong to Lisp frames suspended under a
     /// nested entry. Unless the entry propagates transfers, none may be
     /// selected: the native frames in between cannot be unwound.
@@ -150,6 +154,7 @@ impl<'a> Chain<'a> {
     // Only one native stack owns the shared chain at a time. Leave the
     // globals and property lists in place when switching execution.
     pub(super) fn swap_local(&mut self, local: &mut Local) {
+        self.fresh_cache.fill((0, 0));
         std::mem::swap(&mut self.tokens, &mut local.tokens);
         std::mem::swap(&mut self.bindings, &mut local.bindings);
         std::mem::swap(&mut self.records, &mut local.records);
@@ -184,6 +189,31 @@ impl<'a> Chain<'a> {
         if self.propagate { 0 } else { self.floor }
     }
 
+    fn fresh_bucket(symbol: usize) -> usize {
+        (symbol / ALIGNMENT as usize) % FRESH_BUCKETS
+    }
+
+    // Record indices survive Vec growth. Never cache the value: SET,
+    // MAKUNBOUND and writes by other threads must be visible immediately.
+    fn fresh_cell(&mut self, symbol: usize) -> Option<&mut usize> {
+        let entry = &mut self.fresh_cache[Self::fresh_bucket(symbol)];
+        if entry.0 != symbol {
+            let index = self.records.iter().rposition(|r| {
+                matches!(r.kind, Kind::Fresh([name, _]) if name == symbol)
+            });
+            *entry = (symbol, index.map_or(0, |i| i + 1));
+        }
+        let Kind::Fresh([name, value]) = &mut self.records[entry.1.checked_sub(1)?].kind else {
+            unreachable!()
+        };
+        debug_assert_eq!(*name, symbol);
+        Some(value)
+    }
+
+    fn forget_fresh(&mut self, symbol: usize) {
+        self.fresh_cache[Self::fresh_bucket(symbol)] = (0, 0);
+    }
+
     /// SYMBOL must be a valid tagged value in this execution. No poll or
     /// collection can move it during this read. Pinned symbols have a
     /// separate globals array and must never use the heap slot offset.
@@ -194,12 +224,8 @@ impl<'a> Chain<'a> {
         if symbol & TAG_MASK as usize != HEAP_TAG as usize {
             return None;
         }
-        for record in self.records.iter().rev() {
-            if let Kind::Fresh([name, value]) = record.kind
-                && name == symbol
-            {
-                return Some(value);
-            }
+        if let Some(value) = self.fresh_cell(symbol) {
+            return Some(*value);
         }
         let base = symbol - HEAP_TAG as usize;
         let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
@@ -243,6 +269,7 @@ impl<'a> Chain<'a> {
     }
 
     pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.fresh_cache.fill((0, 0));
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
     }
 
@@ -262,6 +289,7 @@ impl<'a> Chain<'a> {
     }
 
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.fresh_cache.fill((0, 0));
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
             .chain(self.plists.iter_mut())
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
@@ -283,7 +311,8 @@ impl<'a> Chain<'a> {
             packets.unwind_to(r.depth, *pending == DELIVER);
             match r.kind {
                 Kind::Binding(undo) => self.bindings.restore(undo),
-                Kind::Progv | Kind::Fresh(_) => {}
+                Kind::Progv => {}
+                Kind::Fresh([name, _]) => self.forget_fresh(name),
                 Kind::Lexical { tags, .. }
                     if *pending >= GO_BASE && self.target == self.records.len() =>
                 {
@@ -323,6 +352,40 @@ impl<'a> Chain<'a> {
         }
         0
     }
+}
+
+#[test]
+fn movable_binding_cache_tracks_roots_and_execution() {
+    let mut chain = Chain::default();
+    // Synthetic identities used only for comparisons, never dereferenced.
+    let name = HEAP_TAG as usize + ALIGNMENT as usize;
+    let collision = name + FRESH_BUCKETS * ALIGNMENT as usize;
+    let moved = name + ALIGNMENT as usize;
+    chain.records.push(Record {
+        owner: 1,
+        depth: 0,
+        landing: 0,
+        kind: Kind::Fresh([name, 42]),
+    });
+    assert_eq!(chain.fresh_cell(name).copied(), Some(42));
+    assert_eq!(chain.fresh_cell(collision), None);
+    assert_eq!(chain.fresh_cell(name).copied(), Some(42));
+    assert_eq!(chain.fresh_cell(moved), None);
+    // Simulate relocation into a previously negative cache entry.
+    *chain.roots().next().unwrap() = moved;
+    assert_eq!(chain.fresh_cell(name), None);
+    assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
+    let mut parked = Local::default();
+    chain.swap_local(&mut parked);
+    assert_eq!(chain.fresh_cell(moved), None);
+    chain.swap_local(&mut parked);
+    assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
+    *chain.local_roots().next().unwrap() = name;
+    assert_eq!(chain.fresh_cell(moved), None);
+    assert_eq!(chain.fresh_cell(name).copied(), Some(42));
+    let mut pending = CONTROL_ERROR;
+    chain.unwind(1, &mut pending, &mut Packets::default());
+    assert_eq!(chain.fresh_cell(name), None);
 }
 
 // Called only with valid tagged values owned by the active execution.
@@ -624,15 +687,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
     };
     let result = if let Some(index) = chain.index(symbol) {
         chain.special(index, Some(value))
-    } else if let Some(cell) = chain
-        .records
-        .iter_mut()
-        .rev()
-        .find_map(|r| match &mut r.kind {
-            Kind::Fresh([name, cell]) if *name == symbol => Some(cell),
-            _ => None,
-        })
-    {
+    } else if let Some(cell) = chain.fresh_cell(symbol) {
         *cell = value;
         Some(value)
     } else {
@@ -698,6 +753,9 @@ pub(super) unsafe extern "C" fn control(
                         };
                         Kind::Binding(undo)
                     } else if heap.objects.symbol_value(symbol).is_some() {
+                        // try_reserve above guarantees the push below succeeds.
+                        let bucket = Chain::fresh_bucket(symbol);
+                        chain.fresh_cache[bucket] = (symbol, chain.records.len() + 1);
                         Kind::Fresh([symbol, value])
                     } else {
                         exec.pending = exec.type_error;
@@ -718,7 +776,7 @@ pub(super) unsafe extern "C" fn control(
             assert_eq!(record.owner, owner);
             match record.kind {
                 Kind::Progv => break,
-                Kind::Fresh(_) => {}
+                Kind::Fresh([name, _]) => chain.forget_fresh(name),
                 Kind::Binding(undo) => chain.bindings.restore(undo),
                 _ => unreachable!(),
             }

@@ -5,6 +5,7 @@ objects (243600 243600 243600)
 specials ((0 1 2) :GLOBAL)
 setq-global :CHANGED
 heap-cell (:LOCAL (42))
+fiber-cell ((8 8) (9 9) 7)
 mutex 20000
 condvar 4950
 error :JOINED-ERROR

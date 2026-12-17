@@ -36,6 +36,21 @@
                  (symbol-value s))
                (symbol-value s))))
 
+;; Fibers sharing a carrier must each see their own dynamic binding.
+(check "fiber-cell"
+       (let ((s (make-symbol "SHARED")))
+         (set s 7)
+         (flet ((reader (n)
+                  (egcl-fiber:make-fiber
+                   (lambda ()
+                     (progv (list s) (list n)
+                       (let ((before (symbol-value s)))
+                         (egcl-fiber:fiber-yield)
+                         (list before (symbol-value s))))))))
+           (let ((a (reader 8)) (b (reader 9)))
+             (egcl-fiber:run-fibers (list a b) :carrier-count 1)
+             (list (egcl-fiber:fiber-join a) (egcl-fiber:fiber-join b) (symbol-value s))))))
+
 ;; A mutex protects a shared counter.
 (defvar *count* 0)
 (defvar *lock* (egcl-thread:make-mutex :name "count"))

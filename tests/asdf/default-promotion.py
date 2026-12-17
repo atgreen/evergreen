@@ -210,6 +210,16 @@ def check_saved_cells(call, dump, disabled):
                 '(egcl-ext:gc :full t) (list (symbol-value s) '
                 '(progv (list s) (list nil) (list (boundp s) (symbol-value s))) '
                 '(symbol-value s) (progn (makunbound s) (boundp s))))') == "((42) (T NIL) (42) NIL)"
+    # Repeated reads must follow rebinding, writes and non-local exits
+    # even with intervening control records and a moving collection.
+    assert call('(let* ((s (make-symbol "DEEP")) '
+                '(names (loop repeat 256 collect (make-symbol "OTHER")))) '
+                '(set s 7) (list (symbol-value s) (progv (list s) (list 8) '
+                '(progv names nil (list (symbol-value s) '
+                '(progn (egcl-ext:gc :full t) (symbol-value s)) '
+                "(catch 'out (progv (list s) '(9) (set s 10) (throw 'out (symbol-value s)))) "
+                '(symbol-value s) (set s 11) (symbol-value s)))) '
+                '(symbol-value s)))') == "(7 (8 8 10 8 11 11) 7)"
     assert call("(list (symbol-value nil) (symbol-value t) (symbol-value :key))") == "(NIL T :KEY)"
 
 

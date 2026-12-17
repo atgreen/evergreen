@@ -816,8 +816,13 @@ count followed by symbol/value pairs. Control action 15 pushes a scope
 marker followed by bindings in list order. A trailing name gets the
 unbound marker, distinct from a supplied NIL. Indexed symbols use the
 same radix table as lexical SPECIAL bindings. Fresh symbol records hold
-two traced words. Only computed access to an unindexed symbol searches
-these records, newest first.
+two traced words. An unindexed symbol lookup searches these records
+newest first on a cache miss. Each active control chain caches eight
+symbol addresses and their binding positions. A zero position denotes
+the global cell. Reads and writes always use the current cell contents.
+A new binding replaces the cache entry, and removing it on return or
+unwind invalidates the entry. Root traversal and execution switches
+clear the cache, so the address keys never need tracing.
 
 Control action 16 restores records through the marker while leaving
 the saved result packet intact. The transfer dispatcher unwinds the
