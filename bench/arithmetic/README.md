@@ -4490,3 +4490,50 @@ An earlier 11-pair run had a noisy integer interval [0.9493, 1.2567],
 so all three comparisons were repeated above. Inserting the same 16 NOPs
 before the FP region in both builds gave 0.9059 [0.8907, 0.9101] for
 addition in 11 pairs. These timings cover the entire short call.
+
+### Returning a double to a named caller (eg2-ewx3q.4)
+
+```lisp
+(defun helper-sum (x y) (+ x y))
+(defun use-helper (x y) (+ (helper-sum x y) y))
+```
+
+With automatic promotion the caller can now check the pinned definition,
+load X and Y once, and execute both additions in one floating-point
+region. The intermediate travels from XMM0 to XMM1 without a box. The
+only allocation in ten successful calls was 160 bytes for the ten
+return values. On a binding miss execution skips FP setup. A layout
+miss or trap restores MXCSR. Both resume the original caller with
+untouched arguments. The old T2 caller contained no ADDSD.
+
+Compare the default Linux x86-64 bundle at 71ff97f28 with this change.
+The old worker could compile before or after collecting 256 target
+samples. The driver reports the old caller tier on stderr and checks
+the new caller and both drivers stay in T2 during measurement.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py BEFORE AFTER --double-helper double \
+  --typed --default-promotion --cpu --pairs 11 --baseline-iterations 15000000 \
+  --iterations 40000000
+```
+
+CPU ns per call on a Core Ultra 7 255H. Each row is a separate run.
+Both sides use DOUBLE-FLOAT declarations, speed 3 and safety 1 except
+for the undeclared integer control.
+
+| Baseline | Baseline ns | New ns | Paired CPU ratio (95% interval) |
+|---|---:|---:|---:|
+| Previous T2 | 45.92 | 8.67 | 0.1887 [0.1561, 0.1976] |
+| Previous caller back in T1 | 50.07 | 8.64 | 0.1716 [0.1690, 0.1734] |
+| SBCL | 7.56 | 8.61 | 1.1376 [1.0711, 1.1776] |
+| SBCL with extra INLINE | 4.02 | 8.54 | 2.1214 [2.0762, 2.1893] |
+| Previous T2, integers | 0.84 | 0.84 | 1.0001 [0.9999, 1.0003] |
+
+For SBCL use `sbcl` as BEFORE and 50000000 baseline iterations. With
+`--sbcl-inline` use 110000000. SBCL normally calls HELPER-SUM and
+GENERIC-+. INLINE gives two adjacent ADDSD instructions. For integers
+use `--double-helper integers`, omit `--typed` and run 360000000
+iterations on both sides. In a separate placement check, 16 NOPs
+before FP setup shifted the first ADDSD from 0xed to 0xfd in the new
+caller. Comparing padded to normal at 40000000 iterations each gave
+1.0222 [1.0183, 1.0299] including padding cost.

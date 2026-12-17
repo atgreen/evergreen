@@ -242,12 +242,19 @@
                          (target (and call (gethash callee *loaded-core*)))
                          (candidate
                            (cond ((and (member (second call) '(:call :save-call))
-                                       (dominant-profile-p hits samples))
+                                       (or (dominant-profile-p hits samples)
+                                           ;; Early evidence only buys a local double fast path.
+                                           ;; Keep the general inline threshold unchanged.
+                                           (and (null nested) (dominant-profile-p hits samples 32)
+                                                (inline-double-site (core-function-operations core)))))
                                   (multiple-value-bind (choice pin)
                                       (named-inline-candidate core (aref (cdr record) 0)
                                                               call target definition callee nested)
                                     (when pin (push pin pins))
-                                    (when choice (push (cons (fourth call) callee) pins))
+                                    (when choice
+                                      (unless (dominant-profile-p hits samples)
+                                        (setf (fourth choice) :early-double))
+                                      (push (cons (fourth call) callee) pins))
                                     choice))
                                  ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
                                        (consp (car target)) (eq :local (caar target)))
@@ -284,24 +291,32 @@
                             (or (funcall 'lower-double-reduction original)
                                 (funcall 'lower-double-accumulator original)
                                 (and observations
-                                     (profiled-double-choice-p original observations)
+                                     (profiled-heap-pair-p (double-choice-site (core-function-operations original))
+                                                           observations)
                                      (funcall 'lower-double-run original t))))
                        original)))
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
-          (when (and (eq core original) (eq :named (fourth indirect)))
+          (when (and (eq core original) (member (fourth indirect) '(:named :early-double)))
             (let* ((nested (fifth indirect))
+                   (caller (named-inline-core core nil))
+                   (path (list* (list 1 caller (first indirect))
+                                (list (second indirect) (unpack-core-fields 'callee (third indirect))
+                                      (first nested))
+                                (when nested
+                                  (list (list (second nested)
+                                              (unpack-core-fields 'leaf (third nested)) nil)))))
+                   (double (and (null nested) observations
+                                (profiled-heap-pair-p (inline-double-site (core-function-operations core))
+                                                      observations)
+                                (funcall 'lower-double-run (flatten-inline-path path t) nil caller)))
                    (result (handler-case
-                              (emit-inline-job
-                               (prepare-inline-job
-                                (list* (list 1 (named-inline-core core nil) (first indirect))
-                                       (list (second indirect) (unpack-core-fields 'callee (third indirect))
-                                             (first nested))
-                                       (when nested
-                                         (list (list (second nested)
-                                                     (unpack-core-fields 'leaf (third nested)) nil))))
-                                :x64 (register-bank :x64)) t)
-                            (error () nil))))
+                               (cond (double
+                                      (funcall 'emit-assigned-x64 (build-helper-machine double nil)
+                                               :helper-backoff t))
+                                     ((eq (fourth indirect) :named)
+                                      (emit-inline-job (prepare-inline-job path :x64 (register-bank :x64)) t)))
+                             (error () nil))))
               (when result (return-from compile-helper-t2 (coerce result 'simple-vector)))
               (setf indirect nil)))
           (let ((machine (build-helper-machine core (and (eq core original) observations))))

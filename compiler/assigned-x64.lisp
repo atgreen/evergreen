@@ -1313,8 +1313,8 @@
 (defun x64-double-run (c operands load store)
   ;; XMM0..6 hold immutable intermediate results. XMM7 is the RHS
   ;; scratch register. No raw value is live across a call or a poll.
-  (destructuring-bind ((steps results) (flag &rest words) &rest inputs) operands
-    (let ((slow (gensym)) (done (gensym)) checked)
+  (destructuring-bind ((steps results &optional slot) (flag &rest words) &rest inputs) operands
+    (let ((slow (gensym)) (done (gensym)) (changed (gensym)) (publish (gensym)) checked)
       (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
                (miss () (emit #x0f #x85) (egcl.abi::reference c 0 slow))
                (input (value reg)
@@ -1332,6 +1332,7 @@
                           (emit #xf2 #x0f #x10 (+ #x40 (* 8 reg)) (- 8 egcl.abi::+heap-tag+))))))
                (bits (reg) (emit #x66 #x48 #x0f #x7e (+ #xc0 (* reg 8)))))
         (assert (and (<= 1 (length steps) 7) (= (length words) (* 2 (length results)))))
+        (when slot (x64-guard-binding c slot changed 0))
         (x64-enter-fp-region c slow)
         (emit #x41 #x83 #x7a 28 0 #x0f #x84)
         (egcl.abi::reference c 0 slow)
@@ -1382,11 +1383,16 @@
         (emit #x31 #xc0 #xe9)
         (egcl.abi::reference c 0 done)
         (egcl.abi::mark-label c slow)
+        (when slot
+          (x64-leave-fp-region c)
+          (egcl.abi::mark-label c changed))
         (emit #x31 #xc0)
         (dolist (home (cdr (second operands))) (funcall store home 0))
         (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
+        (when slot (emit #xe9) (egcl.abi::reference c 0 publish))
         (egcl.abi::mark-label c done)
         (x64-leave-fp-region c)
+        (when slot (egcl.abi::mark-label c publish))
         (funcall store flag 0)))))
 
 (defun emit-double-reduction (c operands load store)
@@ -2808,9 +2814,9 @@
 
 ;; Values in a run are either (:input home) or the zero-based index
 ;; of an earlier SSE result. Only speculate before the first effect.
-(defun lower-double-run (core &optional choice)
+(defun lower-double-run (core &optional choice original)
   ;; Skip unrelated definitions before allocating the value table.
-  (unless (or choice
+  (unless (or choice original
               (loop for op in (core-function-operations core)
                     unless (eq (second op) :copy)
                       return (member (second op) '(:add :sub :rational-product :rational-divide))))
@@ -2818,7 +2824,7 @@
   (let* ((ops (core-function-operations core)) (tail ops)
          (arity (core-function-arity core)) (homes (core-function-homes core))
          (values (make-array homes :initial-element nil))
-         (body (copy-core-function core)) (id 0) (next (1+ homes))
+         (body (copy-core-function core)) (id 0) (next (1+ homes)) slot
          (slow (gensym)) (n 0) inputs steps pairs boxes fast projected)
     (labels ((decline () (return-from lower-double-run nil))
              (emit (kind &rest args) (push (list* (incf id) kind args) fast))
@@ -2846,6 +2852,13 @@
                             (push (cons v h) boxes))))
                  ;; A materialized home stays live until its last alias.
                  (when v (setf (aref values h) :boxed)))))
+      (when original
+        ;; Only a leading guarded call followed by pure arithmetic.
+        ;; A miss runs the unflattened caller with untouched arguments.
+        (loop for op = (car tail) while (eq (second op) :copy)
+              do (bind (third op) (source (fourth op))) (pop tail))
+        (unless (eq (second (car tail)) :inline-guard) (decline))
+        (setf slot (third (pop tail))))
       (when choice
         ;; One pure operation on each edge writes the same join home.
         ;; Only the taken arm executes, including its operand checks.
@@ -2880,6 +2893,11 @@
            (incf n))
           (otherwise (return)))
         (pop tail))
+      (when original
+        (unless (and (null (cdr tail)) (eq (second (car tail)) :return)
+                     (= 3 (length (car tail))) (integerp (aref values (third (car tail)))))
+          (decline))
+        (setf ops (core-function-operations original)))
       (when choice
         ;; Keep the implicit DEFUN landing only in the original body.
         (unless (and (eq (second (car tail)) :return)
@@ -2919,7 +2937,8 @@
         (setf (core-function-homes body) next
               (core-function-operations body)
               (append (list (list* (incf id) :double-run
-                                  (list (nreverse steps) (mapcar #'first pairs)) outputs inputs)
+                                  (list* (nreverse steps) (mapcar #'first pairs) (when slot (list slot)))
+                                  outputs inputs)
                             (list (incf id) :branch-nil homes slow))
                       (nreverse fast) (list (list (incf id) :label slow)) ops)))
       body)))

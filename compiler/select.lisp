@@ -9,21 +9,20 @@
 ;; evidence before choosing a single dominant operand pair.
 (defconstant +minimum-profile-samples+ 256)
 
-(defun dominant-profile-p (hits samples)
-  (and (>= samples +minimum-profile-samples+) (>= (* 100 hits) (* 95 samples))))
+(defun dominant-profile-p (hits samples &optional (minimum +minimum-profile-samples+))
+  (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
 (defconstant +helper-sample-width+ 5)
 
 #+egcl
-(defun profiled-double-choice-p (core observations)
-  (let ((site (double-choice-site (core-function-operations core))))
-    (and site
-         (loop for i from 0 below (length observations) by +helper-sample-width+
-               for samples = (aref observations (+ i 2))
-               ;; Like mixed arithmetic this has a local fallback. A
-               ;; typical first promotion precedes the 256th sample.
-               thereis (and (eql (aref observations i) site) (>= samples 32)
-                            (>= (* 100 (aref observations (+ i 4))) (* 95 samples)))))))
+(defun profiled-heap-pair-p (site observations)
+  (and site
+       (loop for i from 0 below (length observations) by +helper-sample-width+
+             for samples = (aref observations (+ i 2))
+             ;; Like mixed arithmetic this has a local fallback. A
+             ;; typical first promotion precedes the 256th sample.
+             thereis (and (eql (aref observations i) site)
+                          (dominant-profile-p (aref observations (+ i 4)) samples 32)))))
 
 (defun apply-operand-observations (cfg observations &optional helper)
   ;; IDs refer to one unchanged Core body. The opcode determines
