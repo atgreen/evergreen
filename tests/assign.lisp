@@ -4,6 +4,32 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; Keep the original result live at the join. The second expression
+;; reverses ADD operands and consumes a copy of the original argument.
+(flet ((selected (ops id &optional (guards t))
+         (let ((machine (build-assigned-machine (test-core 3 7 ops) 1 1
+                                                :target :x64 :guard-fixnums guards)))
+           (emit-assigned-x64 machine)
+           (machine-op-opcode (live-site machine id)))))
+  (assert (eq :copy (selected '((1 :add 3 0 1) (2 :branch-nil 2 left)
+                                (3 :copy 4 0) (4 :jump end) (5 :label left)
+                                (6 :copy 4 1) (7 :label end) (8 :copy 5 0)
+                                (9 :add 6 1 5) (10 :return 3 4 6)) 9)))
+  (assert (eq :guard-sub (selected '((1 :sub 3 0 1) (2 :sub 4 1 0) (3 :return 3 4)) 2)))
+  (assert (eq :copy (selected '((1 :sub 3 0 1) (2 :call 4 0 2)
+                                (3 :sub 5 0 1) (4 :return 3 4 5)) 3)))
+  ;; A generic arithmetic slow path can return a boxed number, so its
+  ;; result cannot prove a later guard or suppress a floating trap.
+  (assert (not (eq :copy (selected '((1 :add 3 0 1) (2 :add 4 0 1)
+                                     (3 :return 3 4)) 2 nil))))
+  (assert (not (eq :copy (selected '((1 :svref 3 0 1) (2 :call 4 0 0)
+                                     (3 :svref 5 0 1) (4 :return 3 4 5)) 3))))
+  (assert (eq :guard-add (selected '((1 :branch-nil 2 left) (2 :add 3 0 1)
+                                     (3 :jump end) (4 :label left) (5 :copy 3 0)
+                                     (6 :label end) (7 :add 4 0 1) (8 :return 3 4)) 7)))
+  (assert (eq :guard-add (selected '((1 :add 3 0 1) (2 :copy 0 2)
+                                     (3 :add 4 0 1) (4 :return 3 4)) 3))))
+
 ;; Reloading argument 0 from RSI and argument 1 from RDI is a swap.
 ;; Argument 2 repeats the original RSI, while argument 3 needs its home.
 (let* ((prefix '(((:reg 7) (:slot 0)) ((:reg 6) (:slot 1))

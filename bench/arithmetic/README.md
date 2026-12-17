@@ -4240,3 +4240,43 @@ Use `--t1 --iterations 180000000` for the first two rows and
 | T1 before wrapper support (53b29a24) | 3.847 | 3.841 | 0.9988 [0.9928, 1.0029] |
 | T1 with separate slot (04eb41cb) | 4.262 | 3.862 | 0.9039 [0.8921, 0.9449] |
 | Automatic with separate slot (04eb41cb) | 0.561 | 0.561 | 0.9984 [0.9957, 1.0020] |
+
+### Reusing a sum inside an inlined call
+
+```lisp
+(defun bench-add (n i)
+  (let ((a (+ n i))) (+ a (+ i n))))
+(defun bench-method (n x)
+  (dotimes (i n x) (setf x (+ x (bench-add n i)))))
+```
+
+Run with `$old` built from ba662b58 and `$new` from the value-numbering
+branch. Each call starting at zero checks the result against n(3n − 1).
+
+```sh
+compare_sum() {
+  control="$1"
+  shift
+  taskset -c 2 python3 bench/arithmetic/dispatch.py "$control" "$new" \
+    --named --repeated --default-promotion --warm-batches 3 \
+    --iterations 850000000 --pairs 11 "$@"
+}
+compare_sum "$old"
+compare_sum sbcl --sbcl-iterations 150000000
+compare_sum sbcl --sbcl-iterations 1200000000 --sbcl-inline
+```
+
+Median CPU ns per iteration on the Core Ultra 7 255H, SBCL 2.6.10,
+paired ratios with 95% intervals.
+
+| Control | Control ns | New ns | New / control |
+|---|---:|---:|---:|
+| Earlier automatic worker | 0.698 | 0.628 | 0.8997 [0.8988, 0.9002] |
+| SBCL same source | 3.447 | 0.628 | 0.1821 [0.1820, 0.1824] |
+| SBCL with explicit INLINE and FIXNUM | 0.349 | 0.632 | 1.8140 [1.8016, 1.8168] |
+
+In the installed T2 loop, the reversed sum cost one ADD and JO before
+this change. The second use now reads the existing result through a
+register move. The loop body including recovery code shrank from 1,290
+to 1,056 bytes. The last row supplies extra declarations only to SBCL.
+This measures one hot expression and does not predict application speed.

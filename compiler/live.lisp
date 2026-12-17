@@ -540,7 +540,52 @@
       (unless (machine-function-entry-checks machine)
         (guard-helper-octets machine)))))
 
+(defun number-fixnum-expressions (machine)
+  ;; Equal value numbers describe the same tagged integer on successful
+  ;; paths. Only a reaching name can supply it. Never extend a live range
+  ;; across an edge that did not already carry the result (including GC).
+  (let ((numbers (make-hash-table)) (expressions (make-hash-table :test #'equal))
+        (next 0) (blocks (machine-function-blocks machine)))
+    (labels ((value-id (name)
+               (or (gethash name numbers) (setf (gethash name numbers) (incf next))))
+             (key (inst)
+               (let* ((op (instruction-op inst))
+                      (args (tagged-operands (instruction-inputs inst)))
+                      (a (value-id (first args))) (b (value-id (second args))))
+                 (assert (= 2 (length args)))
+                 (if (and (member op '(:add :logand)) (> a b))
+                     (list op b a) (list op a b)))))
+      (dolist (block (cfg-blocks (machine-function-cfg machine)))
+        (let ((available (bb-parameters block)))
+          (dolist (op (aref blocks (bb-index block)))
+            (let* ((inst (machine-op-source op))
+                   (dst (first (machine-op-outputs op))))
+              (case (machine-op-opcode op)
+                (:copy (setf (gethash dst numbers) (value-id (first (machine-op-inputs op))))
+                       (push dst available))
+                ((:guard-add :guard-sub :add :sub :logand)
+                 (let* ((key (key inst)) (old (gethash key expressions))
+                        (source (and old (find old available :key (lambda (n) (gethash n numbers))))))
+                   (when source
+                     (assert (dominates-block-p (ssa-name-block source) block))
+                     (pushnew block (machine-function-reused-blocks machine))
+                     ;; Retain the original resume state and result name.
+                     ;; The first successful computation proved both the
+                     ;; tags and the absence of overflow for these values.
+                     (setf (machine-op-opcode op) :copy
+                           (machine-op-inputs op) (list source)
+                           (machine-op-immediate op) nil
+                           (machine-op-clobbers op) nil
+                           (machine-op-tie op) nil))
+                   (setf (gethash dst numbers)
+                         (or old (setf (gethash key expressions) (incf next))))
+                   (push dst available)))))))))))
+
 (defun attach-liveness (machine &optional helper)
+  (when (and (eq (machine-function-target machine) :x64)
+             (null (machine-function-osr-headers machine))
+             (null (cfg-origins (machine-function-cfg machine))))
+    (number-fixnum-expressions machine))
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
