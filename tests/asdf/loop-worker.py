@@ -578,6 +578,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert hot[mul - 1:mul + 3] == ["sar", "imul", "add", "and"]
     assert not any(op.startswith("call") for op in hot)
     [loop] = installed(dump, "COMMON-LISP-USER::MIX-LOOP")
+    for word, immediate in (("MIX-CONSTANT", True), ("MIX-HOLES", True),
+                            ("MIX-WIDE", False), ("MIX-LEFT", True)):
+        [body] = installed(dump, "COMMON-LISP-USER::" + word)
+        [product] = [op for _, op in decode(body, work) if op.startswith("imul")]
+        assert ("$" in product) == immediate, (word, product)
     for mix_name in ("MANY-MIX-WORD", "CHECKED-MIX-WORD", "NO-MIX-WORD"):
         [code] = installed(dump, "COMMON-LISP-USER::" + mix_name)
         hot = [op.split()[0] for _, op in decode(code, work)]
@@ -586,6 +591,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert "imul" not in hot
         else:
             assert "imul" in hot and "call" not in hot
+            assert "sar" not in hot
+            assert any(op.startswith("imul") and "$" in op for _, op in decode(code, work))
     ops = [op.split()[0] for _, op in decode(loop, work)]
     mul = ops.index("imul")
     assert ops[mul - 1:mul + 4] == ["sar", "imul", "add", "and", "add"]
@@ -1856,6 +1863,26 @@ def check_integer_assertions(call):
 
 
 def check_masked_arithmetic(call):
+    # A 33rd output bit distinguishes 2^32 - 3 from -3. A sparse
+    # mask still observes carries across all the intervening bits.
+    for word, mask, k in (("mix-constant", 0xffffffff, 4294967293),
+                          ("mix-wide", 0x1ffffffff, 4294967293),
+                          ("mix-holes", 0x80001001, -1234567),
+                          ("mix-left", 0xffffffff, -128)):
+        product = f"(* {k} x)" if word == "mix-left" else f"(* x {k})"
+        call(f"(defun {word} (n x y) (declare (type fixnum x y n)) "
+             f"(dotimes (i n x) (setf x (logand {mask} (+ {product} y)))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{word})") != "2":
+            assert time.monotonic() < deadline, word
+            call(f"({word} 30000 1 2)")
+            time.sleep(.02)
+        for x in (-(1 << 62), 1, 0, (1 << 62) - 1):
+            expected = x
+            for _ in range(7):
+                expected = (expected * k - 3) & mask
+            assert int(call(f"({word} 7 {x} -3)")) == expected
+
     call("(defun mix-loop (n x y z) (declare (type (unsigned-byte 32) x y z) (type fixnum n)) "
          "(dotimes (i n x) (setf x (logand #xffffffff (+ (* x y) z)))))")
     deadline = time.monotonic() + 30

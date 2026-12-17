@@ -97,6 +97,18 @@
            (member op '(:require-cons :character :string :literal :fixnum-test
                         :array-size :svref)))))
 
+(defun singleton-integer (fact)
+  (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))
+
+(defun masked-multiplier (value mask)
+  ;; All operations through the final AND preserve congruence modulo
+  ;; 2^width. Include holes in the mask because carries can cross them.
+  (when value
+    (let* ((width (max 1 (integer-length mask)))
+           (sign (ash 1 (1- width)))
+           (signed (- (logand value (1- sign)) (logand value sign))))
+      (when (typep signed '(signed-byte 32)) signed))))
+
 (defun select-operation (inst target analysis &optional guard-fixnums)
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
@@ -119,7 +131,9 @@
                                     (or (null pair)
                                         (<= (first pair) (car fact) (cdr fact) (second pair))))))))
            (make-machine-op :source inst :opcode :guard-word :inputs inputs :outputs outputs
-                            :immediate (list slot expr (unless proved bounds)) :clobbers '(:flags)))))
+                            :immediate (list slot expr (unless proved bounds)
+                                             (mapcar #'singleton-integer facts))
+                            :clobbers '(:flags)))))
       ;; A terminal register-only return has no scratch growth helper
       ;; and no continuation. The fixed shuffle consumes allocated inputs.
       ((and (eq op :return) (<= (length inputs) 3))
@@ -310,26 +324,37 @@
                          (return nil))
                        (push inst path)
                        (when (eq op :logand)
-                         (return (and (>= (car other) 0) path))))
+                         (when (>= (car other) 0)
+                           (return-from chain (values path (cdr other))))
+                         (return nil)))
                      (setf producer inst block next))))))
       (dolist (block (cfg-blocks cfg))
         (let ((last (car (last (bb-instructions block)))))
           (when (and last (eq (instruction-op last) :rational-product))
-            (dolist (inst (chain block last))
-              (unless sites (setf sites (make-hash-table)))
-              (let* ((inputs (tagged-operands (instruction-inputs inst)))
-                     (op (instruction-op inst))
-                     (code (ecase op
-                             (:rational-product :low-product) (:add :low-add)
-                             (:sub :low-sub) (:logand :low-and))))
-                ;; Tie a commutative consumer to the dying intermediate
-                ;; rather than overwriting a loop-invariant mask or addend.
-                (when (and (member op '(:add :logand))
-                           (integer-fact-p (first (gethash inst facts))))
-                  (setf inputs (reverse inputs)))
-                (setf (gethash inst sites)
-                      (make-machine-op :source inst :opcode code :tie 0 :clobbers '(:flags)
-                                       :inputs inputs :outputs (tagged-operands (instruction-results inst))))))))))
+            (multiple-value-bind (path max-mask) (chain block last)
+              (dolist (inst path)
+                (unless sites (setf sites (make-hash-table)))
+                (let* ((inputs (tagged-operands (instruction-inputs inst)))
+                       (ranges (gethash inst facts))
+                       (op (instruction-op inst))
+                       (code (ecase op
+                               (:rational-product :low-product) (:add :low-add)
+                               (:sub :low-sub) (:logand :low-and)))
+                       (factor nil))
+                  ;; Tie a commutative consumer to the dying intermediate
+                  ;; rather than overwriting a loop-invariant mask or addend.
+                  (when (and (member op '(:add :logand)) (integer-fact-p (first ranges)))
+                    (setf inputs (reverse inputs)))
+                  (when (eq code :low-product)
+                    (setf factor (masked-multiplier (singleton-integer (second ranges)) max-mask))
+                    (when (and (null factor)
+                               (setf factor (masked-multiplier (singleton-integer (first ranges)) max-mask)))
+                      (setf inputs (reverse inputs)))
+                    (when factor (setf inputs (list (first inputs)))))
+                  (setf (gethash inst sites)
+                        (make-machine-op :source inst :opcode code :tie 0 :clobbers '(:flags)
+                                         :inputs inputs :immediate factor
+                                         :outputs (tagged-operands (instruction-results inst)))))))))))
     sites))
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
