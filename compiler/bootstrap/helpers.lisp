@@ -144,25 +144,31 @@
          (member (third call) (cdddr use)) (first use))))
 
 #+egcl
-(defun live-helper-pools (pools fields &optional localp)
+(defun live-helper-pools (pools fields &optional localp profile-index state-index)
   ;; An entry checkpoint cannot allocate in the managed heap. Hand the
   ;; installer only relocatable Core. A lifted leaf can be inlined at
   ;; its call site but cannot be entered without its environment.
   ;; Keep the ordinary four pools unchanged for boundary compilation.
   (when (and *sample-helper-operands* (eq egcl.abi::*machine-target* :x64)
-             fields (not (aref fields 2)))
+             fields (or profile-index (not (aref fields 2))))
     (handler-case
         (let ((words (aref fields 4)))
           ;; Leave compact FASL words packed until the worker needs them.
           (when (<= (if (consp words) (ash (length (car words)) -1) (length words))
                     (if localp 32 1024))
             (let* ((data (encode-metadata (session-world (resident-session))
-                                          (list fields (and localp :local))))
+                                          (list fields (cond (profile-index :generic)
+                                                             (localp :local)))))
                    (bytes (fasl-octets data)))
               (return-from live-helper-pools
-                (if localp
-                    (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) nil bytes)
-                    (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) bytes))))))
+                (cond (profile-index
+                       ;; Only literal indices survive installation. Both
+                       ;; live objects remain in the owner's traced slots.
+                       (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3)
+                               bytes nil profile-index state-index))
+                      (localp
+                       (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) nil bytes))
+                      (t (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) bytes)))))))
       (error () nil)))
   pools)
 
@@ -273,7 +279,9 @@
                    (when (and name (eq kind :generic))
                      (return-from install (list bytes pools (packed-core-fields core))))
                    (if collect-body (funcall collect-body bytes pools core descriptors)
-                       (let* ((fields (and (or name published-name) (packed-core-fields core)))
+                       (let* ((method (and (eq kind :method)
+                                           (<= (length (core-function-operations core)) 5)))
+                              (fields (and (or name published-name method) (packed-core-fields core)))
                               (input (live-helper-pools pools fields (null name)))
                               (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
@@ -282,10 +290,7 @@
                                (published-name
                                 (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))
-                         (if (and (eq kind :method)
-                                  (<= (length (core-function-operations core)) 5))
-                             (values fn (packed-core-fields core))
-                             fn)))))
+                         (if method (values fn fields) fn)))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
                  ;; resulting callable goes into the parent's link table.
@@ -359,7 +364,10 @@
                   (aref roots profile-index) profile)
             ;; Install separately for independent heat counters, publication,
             ;; debugging and T2 replacement. Packed Core refers to pool indices.
-            (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
+            (let* ((input (if (member arity '(1 2))
+                              (live-helper-pools pools core nil profile-index state-index)
+                              pools))
+                   (fn (egcl-prim:install-code bytes input 0 (length bytes))))
               (retain-loaded-core fn name (vector pools core))
               fn)))))))
 

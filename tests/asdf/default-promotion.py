@@ -12,7 +12,7 @@ import time
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
 
-def check_primary_inlining(work, call, promoted):
+def check_primary_inlining(work, call, promoted, during_input=False):
     count = "(egcl-ext:function-invoke-count *method*)"
 
     def select_method(target):
@@ -37,8 +37,17 @@ def check_primary_inlining(work, call, promoted):
             for form in forms:
                 call(form)
         for target, args in ((name, "*a* 41"), (unary, "*a*")):
-            assert call(f"(dotimes (i 1500) ({target} {args}))") == "NIL"
-            promoted(target)
+            if during_input:
+                result = call(f"""(let ((before (egcl-ext:function-tier '{target})))
+                  (dotimes (k 500)
+                    (unless (= 4200000 (loop repeat 100000 sum ({target} {args})))
+                      (error "bad primary dispatch"))
+                    (when (= 2 (egcl-ext:function-tier '{target})) (return)))
+                  (list before (egcl-ext:function-tier '{target})))""")
+                assert result == "(1 2)", (target, result)
+            else:
+                assert call(f"(dotimes (i 1500) ({target} {args}))") == "NIL"
+                promoted(target)
             # A fast cache hit alone still enters the primary. Inlining
             # leaves the selected method's entry counter unchanged.
             select_method(target)
@@ -54,6 +63,17 @@ def check_primary_inlining(work, call, promoted):
         call(f"(defmethod {name} ((x sample) y) (values (+ y 2) :changed))")
         assert call(f"(dotimes (i 40) ({name} *a* i))") == "NIL"
         assert call(f"(let ((n 0)) (list (multiple-value-list ({name} *a* (incf n))) n))") == "((3 :CHANGED) 1)"
+
+    if during_input:
+        # Two equally hot receiver classes must not authorize a single
+        # primary, even when both calls return the same value.
+        call("(defmethod mixed-primary ((x sample)) 42)")
+        call("(defmethod mixed-primary ((x alternate)) 42)")
+        assert call("""(progn
+          (unless (= (loop repeat 1000000 sum (+ (mixed-primary *a*) (mixed-primary *b*)))
+                     84000000) (error "mixed dispatch"))
+          (egcl-ext:function-tier 'mixed-primary))""") == "1"
+        return
 
     # A large tagged immediate needs a scratch register. A NOTINLINE
     # arithmetic call must remain an ordinary invocation.
@@ -540,6 +560,7 @@ def check(work, disabled, dump=None):
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
                     check_live_closures(work, call, dump)
+                    check_primary_inlining(work, call, promoted, during_input=True)
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)

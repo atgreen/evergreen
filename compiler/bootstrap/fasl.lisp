@@ -253,20 +253,28 @@
       (values (list (first call) definition (packed-core-fields body) :named extra) pin))))
 
 #+egcl
-(defun live-inline-candidate (world core envelope)
+(defun live-inline-candidate (world core envelope generic)
   ;; Only the owner can match the original import to this profiled
   ;; definition. The worker emits a padded guard for that exact slot.
   (let* ((site (aref envelope 2))
          (call (assoc site (core-function-operations core))))
-    (when (and (member (second call) '(:call :save-call :forward-call :invoke))
-               (not (member site (core-function-notinline core)))
-               (dominant-profile-p (aref envelope 4) (aref envelope 5)))
+    (when (and (not (member site (core-function-notinline core)))
+               (if generic
+                   ;; The owner verifies dominance over all receivers.
+                   ;; Corroborate it at the sampled invocation as well.
+                   (and (eq (second call) :save-invoke) (>= (aref envelope 4) 16)
+                        (>= (* 100 (aref envelope 4)) (* 95 (aref envelope 5))))
+                   (and (member (second call) '(:call :save-call :forward-call :invoke))
+                        (dominant-profile-p (aref envelope 4) (aref envelope 5)))))
       (let* ((child (aref envelope 1))
              (nested (vectorp (aref child 0)))
              (data (decode-metadata world (if nested (aref child 0) child)))
              (raw (unpack-fasl-body 'callee (vector nil (car data))))
              (definition (aref envelope 3)))
-        (cond ((eq (second call) :invoke)
+        (cond (generic
+               (when (funcall 'x64-primary-operation raw (length (cddddr call)))
+                 (list site definition (packed-core-fields raw) :primary)))
+              ((eq (second call) :invoke)
                ;; The capture template checks the callable version and
                ;; reads the actual environment on each hit.
                (when (and (eq (second data) :local)
@@ -532,7 +540,11 @@
              (input (decode-metadata world (if live (aref bytes 0) bytes)))
              (fields (car input)) (readers (cddr input))
              (original (unpack-fasl-body 'helper (vector nil fields)))
-             (indirect (if live (live-inline-candidate world original bytes) (second input)))
+             (generic (eq (second input) :generic))
+             (indirect (cond (generic (or (and live (live-inline-candidate world original bytes t))
+                                          (return-from compile-helper-t2 nil)))
+                             (live (live-inline-candidate world original bytes nil))
+                             (t (second input))))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (or (and observations (funcall 'lower-double-map original observations))
                                 (and observations (funcall 'lower-octet-sum original observations))

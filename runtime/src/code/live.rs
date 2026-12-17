@@ -246,7 +246,7 @@ impl Live<'_> {
 // A sampled entry is a non-collecting callback. It may originate in a
 // helper with an overlapping definition number, so match the pinned
 // counter address as well as the definition and binding.
-pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize) -> Option<()> {
+pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize, definition: usize) -> Option<()> {
     let live = ctx.live.as_mut()?;
     if live.has_osr() {
         return None;
@@ -255,7 +255,7 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize
         return ctx
             .helpers
             .as_deref_mut()?
-            .live_entry(live.worker, counter, definition);
+            .live_entry(live.worker, heap, counter, definition);
     }
     let id = definition.checked_sub(1)?;
     let body = ctx.bodies.get(id)?;

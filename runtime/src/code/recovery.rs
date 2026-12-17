@@ -170,6 +170,9 @@ pub(super) unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: 
         {
             super::live::entry(
                 unsafe { &mut *state.context.cast::<PollContext>() },
+                // The owner is stopped at a non-collecting entry. Only
+                // read published dispatch literals during this callback.
+                unsafe { &*state.heap.cast::<super::ConsSpace>() },
                 fp - 1,
                 pc,
             );

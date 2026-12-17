@@ -83,7 +83,46 @@ type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 
 const MAX_LIVE_CALLEE_BYTES: usize = 4096;
 
+struct LiveDispatch {
+    profile: u32,
+    state: u32,
+    observed: std::cell::Cell<Option<(usize, usize)>>,
+}
+
+impl LiveDispatch {
+    // Mirror %OBSERVE-RECEIVER in lisp/mop.lisp. Reload both roots
+    // after any collection. Only a bin and generation survive the poll.
+    fn primary(&self, code: &Window, heap: &ConsSpace, callable: usize) -> Option<(usize, usize)> {
+        let profile = code.slot(self.profile).ok()?.load(Ordering::Acquire);
+        let state = code.slot(self.state).ok()?.load(Ordering::Acquire);
+        let methods = heap.fields(state)?.0;
+        let get = |i| heap.element(profile, i);
+        let count = |i| {
+            let word = get(i)?;
+            (word & 1 == 0 && word as isize >= 0).then_some(word >> 1)
+        };
+        let total = count(1)?;
+        if total < 256 || get(0)? != methods {
+            return None;
+        }
+        for bin in 0..2 {
+            if (count(7 + bin)? as u128) * 100 < (total as u128) * 95 {
+                continue;
+            }
+            let line = get(11 + bin)?;
+            if heap.element(line, 0)? == get(3 + bin)?
+                && heap.element(line, 1)? == callable
+                && heap.element(line, 3)? == methods
+            {
+                return Some((bin, count(13)?));
+            }
+        }
+        None
+    }
+}
+
 struct LiveInput {
+    dispatch: Option<LiveDispatch>,
     // Keep both generations on the owner until the caller's reply.
     path: std::cell::Cell<[Option<(usize, u64)>; 2]>,
     bytes: Vec<u8>,
@@ -679,6 +718,7 @@ impl Arena {
     pub(super) fn live_entry(
         &mut self,
         worker: &mut dyn LiveWorker,
+        heap: &ConsSpace,
         counter: usize,
         definition: usize,
     ) -> Option<()> {
@@ -691,7 +731,7 @@ impl Arena {
             || body.callable.entry.load(Ordering::Acquire)
                 != self.code.base.as_ptr().addr() + body.start
             || body.version.retry != HelperRetry::Initial
-            || meta.rest_start.is_some()
+            || (meta.rest_start.is_some() && input.dispatch.is_none())
         {
             return None;
         }
@@ -709,12 +749,31 @@ impl Arena {
             operation: None,
         };
         let bytes = worker.check_helper(request, &input.bytes, &|| {
+            let mut path = self.live_path(id, input);
+            if let Some(dispatch) = &input.dispatch {
+                let observed = input.path.get()[0].and_then(|(child, _)| {
+                    dispatch.primary(&self.code, heap, self.code.callable(child).ok()?)
+                });
+                dispatch.observed.set(observed);
+                if observed.is_none() {
+                    path.clear();
+                }
+            }
             (
                 self.code
                     .operand_rows(local, meta.revision, Some(&body.version)),
-                self.live_path(id, input),
+                path,
             )
         })?;
+        if let Some(dispatch) = &input.dispatch {
+            let (child, generation) = input.path.get()[0]?;
+            let dep = self.code.body_ticket(child).ok()?;
+            let current = dispatch.primary(&self.code, heap, self.code.callable(child).ok()?)?;
+            if generation != dep.generation || dispatch.observed.get()? != current {
+                return None;
+            }
+            self.code.validate_compilation(&dep).ok()?;
+        }
         let mut obj = crate::object::verify(&bytes).ok()?;
         let m = &obj.metadata;
         if obj.target != Target::LinuxX64
@@ -1136,11 +1195,22 @@ impl Arena {
             && let Some(bytes) = heap.objects.octet_slice(data)
             && bytes.len() <= 64 * 1024
         {
+            let literal = |i| {
+                let word = heap.element(pools, i)?;
+                let index = u32::try_from(word >> 1).ok()?;
+                indices.get(&(3, index)).copied()
+            };
+            let dispatch = literal(6).zip(literal(7)).map(|(profile, state)| LiveDispatch {
+                profile,
+                state,
+                observed: Default::default(),
+            });
             self.live_inputs.insert(
                 counter.as_ptr().addr(),
                 (
                     id,
                     LiveInput {
+                        dispatch,
                         path: Default::default(),
                         bytes: bytes.to_vec(),
                         slots: indices,
@@ -1391,6 +1461,39 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     #[test]
+    fn live_primary_requires_a_current_dominant_cache_line() {
+        let mut w = Window::reserve(2).unwrap();
+        let dispatch = LiveDispatch {
+            profile: 0,
+            state: 1,
+            observed: Default::default(),
+        };
+        let methods = w.conses.cons(2, 0).unwrap();
+        let state = w.conses.cons(methods, 0).unwrap();
+        let line = w.conses.objects.vector([4, 6, 0, methods].into_iter()).unwrap();
+        let profile = w.conses.vector(16, 0).unwrap();
+        for (i, value) in [(0, methods), (1, 800), (4, 4), (8, 760), (12, line), (13, 2)] {
+            assert!(w.conses.store_element(profile, i, value));
+        }
+        w.slot(0).unwrap().store(profile, Ordering::Release);
+        w.slot(1).unwrap().store(state, Ordering::Release);
+        let primary = |w: &Window| dispatch.primary(w, &w.conses, 6);
+        assert_eq!(primary(&w), Some((1, 1)));
+        assert_eq!(dispatch.primary(&w, &w.conses, 8), None);
+        for (i, value) in [(8, 758), (4, 8), (0, 0), (1, 400)] {
+            let saved = w.conses.element(profile, i).unwrap();
+            assert!(w.conses.store_element(profile, i, value));
+            assert_eq!(primary(&w), None);
+            assert!(w.conses.store_element(profile, i, saved));
+        }
+        assert!(w.conses.store_element(profile, 13, 4));
+        assert_eq!(primary(&w), Some((1, 2)));
+        assert!(w.conses.store_element(line, 3, 0));
+        assert_eq!(primary(&w), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
     fn live_import_checks_both_binding_and_generation() {
         let mut w = Window::reserve(1).unwrap();
         w.enable_compiler().unwrap();
@@ -1400,6 +1503,7 @@ mod tests {
         let replacement = arena.link(&bytes, None).unwrap();
         let cell = arena.code.slot(0).unwrap();
         let input = LiveInput {
+            dispatch: None,
             bytes: Vec::new(),
             slots: [((0, 7), 0)].into(),
             path: std::cell::Cell::new([
@@ -1434,6 +1538,7 @@ mod tests {
             (
                 0,
                 LiveInput {
+                    dispatch: None,
                     bytes: Vec::new(),
                     slots: [((0, 7), 1)].into(),
                     path: Default::default(),
@@ -1442,6 +1547,7 @@ mod tests {
         );
         arena.retire_input(0);
         let input = LiveInput {
+            dispatch: None,
             bytes: Vec::new(),
             slots: [((0, 7), 0)].into(),
             path: std::cell::Cell::new(
