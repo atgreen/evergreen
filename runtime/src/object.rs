@@ -748,7 +748,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         // the slot. Require the whole relocation chain and its return map.
         let expected = required_patch.take();
         if expected.is_some_and(|pair| pair != (pos, kind))
-            || (matches!(kind, PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
+            || (matches!(kind, PROFILE_CALL | PROFILE_INVOKE | PROFILE_SAMPLE)
+                && expected.is_none())
         {
             return Err(LoadError::Fixup);
         }
@@ -782,12 +783,17 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 Destination::Slot(value)
             }
             PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
-            | PROFILE_LAYOUT | PROFILE_TRIPS
+            | PROFILE_LAYOUT | PROFILE_TRIPS | PROFILE_INVOKE
                 if before.ends_with(&[0x4c, 0x8d, 0x1d]) =>
             {
                 let sampled = matches!(
                     kind,
-                    PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS | PROFILE_LAYOUT | PROFILE_TRIPS
+                    PROFILE_CALL
+                        | PROFILE_BRANCH
+                        | PROFILE_TAGS
+                        | PROFILE_LAYOUT
+                        | PROFILE_TRIPS
+                        | PROFILE_INVOKE
                 );
                 let tail = &text[end as usize..];
                 let skip = if sampled { 17 } else { 6 };
@@ -915,7 +921,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 let call = [0xff, 0x50, offset];
                 let jump = [0x48, 0x8d, 0x65, 0, 0x5d, 0xff, 0x60, offset];
                 let guard = [0x48, 0x83, 0x3c, 0x24, 6, 0x77, jump.len() as u8];
-                let code = &text[end as usize..];
+                // Symbol resolution rejoins before sampling. Require both
+                // relocations in the 32-byte sampler before accepting the
+                // original call or tail jump and its return map.
+                let mut dispatch = end as usize;
+                if text[dispatch..].starts_with(&[0x4c, 0x8d, 0x1d]) {
+                    required_patch = Some((end + 3, PROFILE_INVOKE));
+                    dispatch += 32;
+                }
+                let code = text.get(dispatch..).ok_or(LoadError::Fixup)?;
                 let tail = !code.starts_with(&call);
                 if tail {
                     // A tail jump leaves no return map. Neither side may
@@ -938,7 +952,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                     }
                 }
                 if ranged || !tail {
-                    let pc = end as usize + if tail { guard.len() + jump.len() } else { 0 };
+                    let pc = dispatch + if tail { guard.len() + jump.len() } else { 0 };
                     if !text[pc..].starts_with(&call) || result_start(pc + call.len()).is_none() {
                         return Err(LoadError::Fixup);
                     }

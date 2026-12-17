@@ -239,6 +239,7 @@ fn native_pipeline() {
         .unwrap();
     rotation::changing_bound(&mut loops, [base, hot]);
     check_callable_identity(&files);
+    check_indirect_profiles(&files);
     closures::check(|w, id| {
         w.install(verify(&files[&format!("CLOSURE-{id}")]).unwrap())
             .unwrap()
@@ -1721,6 +1722,103 @@ fn check_spill_publication(files: &HashMap<String, Vec<u8>>) {
     w.promote(job, right).unwrap();
     assert_eq!(w.entry(base), w.entry(right));
     branching::pressure(&mut w, [base]);
+}
+
+fn check_indirect_profiles(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::abi::PROFILE_INVOKE;
+    // Symbol resolution must rejoin before the sample, including after
+    // rebinding. The two identity functions have distinct code versions.
+    let mut w = Window::with_symbols(1, 1).unwrap();
+    let symbol = w.symbol(0).unwrap();
+    w.link_symbol(0, 0).unwrap();
+    let invoke = w
+        .install(verify(&files["SAMPLE-PRIMARY"]).unwrap())
+        .unwrap();
+    for id in [543, 553] {
+        let body = w
+            .install(verify(&files[&format!("CLOSURE-{id}")]).unwrap())
+            .unwrap();
+        w.bind(0, body).unwrap();
+        for _ in 0..128 {
+            assert_eq!(
+                unsafe { w.invoke_values(invoke, &[symbol, 36], None) }.unwrap(),
+                [36]
+            );
+        }
+        let batch = w.drain_profiles();
+        let (_, row) = batch
+            .iter()
+            .find(|(s, _)| s.kind == PROFILE_INVOKE)
+            .unwrap();
+        assert_eq!(row.keys, [(id << 32) | 1, 0, 0, 0]);
+    }
+
+    for (caller, name) in [(560, "SAMPLE-SAVED"), (561, "SAMPLE-PRIMARY")] {
+        let bytes = &files[name];
+        let sample = bytes
+            .windows(7)
+            .position(|b| b == [0x41, 0x3b, 0x5b, 4, 0x72, 5, 0xe8])
+            .unwrap();
+        for index in [sample - 21, sample, sample + 6, sample + 11] {
+            let mut bad = bytes.clone();
+            bad[index] ^= 1;
+            assert!(verify(&bad).is_err());
+        }
+        let mut w = Window::reserve(1).unwrap();
+        let mut install = |name: &str| w.install(verify(&files[name]).unwrap()).unwrap();
+        let body = install("CLOSURE-541");
+        let invoke = install(name);
+        w.bind(0, body).unwrap();
+        let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
+        for capture in [24, 42] {
+            let mut roots = unsafe { w.invoke_values(make, &[capture], None) }.unwrap();
+            for _ in 0..128 {
+                let result = unsafe { w.invoke_values(invoke, &[roots[0], 36], None) }.unwrap();
+                assert_eq!(result[0], capture);
+                if caller == 560 {
+                    assert_eq!(result, [capture, 36]);
+                }
+            }
+            w.conses.collect(&mut roots, true).unwrap();
+            assert_eq!(
+                unsafe { w.invoke_values(invoke, &[roots[0], 36], None) }.unwrap()[0],
+                capture
+            );
+            w.conses.collect(&mut [], true).unwrap();
+            assert_eq!(w.conses.identity_hash(roots[0]), None);
+        }
+        let batch = w.drain_profiles();
+        let (site, row) = batch
+            .iter()
+            .find(|(s, _)| s.kind == PROFILE_INVOKE)
+            .unwrap();
+        assert_eq!(
+            (site.definition, site.operation, row.heat),
+            (caller, 1, 258)
+        );
+        assert_eq!(row.keys, [(541_u64 << 32) | 1, 0, 0, 0]);
+        assert!(row.hits[0] > 0);
+        for rev in 2..=6 {
+            let body = w
+                .install(verify(&files[&format!("CAPTURE-REV-{rev}")]).unwrap())
+                .unwrap();
+            w.bind(0, body).unwrap();
+            let closure = unsafe { w.invoke_values(make, &[42], None) }.unwrap()[0];
+            for _ in 0..512 {
+                assert_eq!(
+                    unsafe { w.invoke_values(invoke, &[closure, 36], None) }.unwrap()[0],
+                    42
+                );
+            }
+        }
+        let batch = w.drain_profiles();
+        let (_, row) = batch
+            .iter()
+            .find(|(s, _)| s.kind == PROFILE_INVOKE)
+            .unwrap();
+        assert_eq!(row.keys, [2, 3, 4, 5].map(|rev| (541_u64 << 32) | rev));
+        assert!(row.other > 0);
+    }
 }
 
 fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {

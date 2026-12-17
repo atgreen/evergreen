@@ -2056,6 +2056,22 @@ fn profile_completed_loops() {
     assert_eq!(bins, b"122334", "{log}");
 }
 
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn indirect_profile_feedback() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-indirect.lisp"
+    );
+    let hot = run(
+        &["--profile", "--script", script, "20000"],
+        Ok("200010000\n"),
+    );
+    assert!(hot.contains(" 29 20000 0 (12884901889 "), "{hot}");
+    assert!(hot.contains(":REASON :INDIRECT :TARGETS NIL"), "{hot}");
+    assert!(!hot.contains(":INLINE-PATH ("), "{hot}");
+}
+
 #[test]
 fn native_profile_feedback() {
     let folded = run(&["--profile", "--eval", "(+ 1 2)"], Ok("3\n"));

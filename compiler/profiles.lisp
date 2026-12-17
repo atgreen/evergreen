@@ -33,7 +33,7 @@
   (loop for (token count) in bins for bin in bins do
     (assert (= (length bin) 2))
     (check-type count (integer 1 #xffffffff))
-    (cond ((= kind egcl.abi::+profile-call+)
+    (cond ((or (= kind egcl.abi::+profile-call+) (= kind egcl.abi::+profile-invoke+))
            (check-type token (unsigned-byte 64))
            (assert (and (plusp (ash token -32)) (plusp (ldb (byte 32 0) token)))))
           ((= kind egcl.abi::+profile-trips+) (check-type token (integer 1 4)))
@@ -71,6 +71,7 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
             (check-type op (unsigned-byte 32))
             (assert (or (<= egcl.abi::+profile-entry+ kind egcl.abi::+profile-tags+)
                         (= kind egcl.abi::+profile-layout+)
+                        (= kind egcl.abi::+profile-invoke+)
                         (= kind egcl.abi::+profile-trips+)))
             (when (= kind egcl.abi::+profile-entry+) (assert (zerop op)))
             (check-profile-row kind heat other bins)
@@ -147,16 +148,26 @@ RESOLVE must return NIL when a weak token is dead or has changed revision."
       (loop for inst in (bb-instructions b) for id = (instruction-id inst)
             when (eq :call (egcl.abi::core-safepoint
                             (instruction-contract inst) (instruction-args inst))) do
-              (push (cons id (site-for snapshot cfg id egcl.abi::+profile-call+)) sites)))
-    (flet ((heat (entry) (if (cdr entry) (profile-site-heat (cdr entry)) 0)))
+              (let ((kind (if (member (instruction-op inst) '(:invoke :save-invoke))
+                              egcl.abi::+profile-invoke+ egcl.abi::+profile-call+)))
+                (push (list id (site-for snapshot cfg id kind) kind) sites))))
+    (flet ((heat (entry) (if (second entry) (profile-site-heat (second entry)) 0)))
       (setf sites (sort sites (lambda (x y)
                                (if (= (heat x) (heat y))
                                    (< (car x) (car y)) (> (heat x) (heat y)))))))
-    (loop for (id . site) in sites collect
+    (loop for (id site kind) in sites collect
       (multiple-value-bind (tokens reason) (candidate-tokens site)
         (let ((cost 0))
           (cond ((member id (core-function-notinline caller)) (setf reason :notinline))
                 ((> (length ancestry) 4) (setf reason :depth))
+                ;; An indirect version identifies code, never the captured
+                ;; environment. Do not spend the named-call budget on it.
+                ((and tokens (= kind egcl.abi::+profile-invoke+))
+                 (setf reason
+                       (if (every (lambda (token)
+                                    (funcall resolve (ash token -32) (ldb (byte 32 0) token)))
+                                  tokens)
+                           :indirect :stale)))
                 (tokens
                  (multiple-value-bind (charge decline) (candidate-cost tokens ancestry resolve)
                    (cond (decline (setf reason decline))
