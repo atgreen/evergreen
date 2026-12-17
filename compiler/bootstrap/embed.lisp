@@ -5,7 +5,7 @@
 (format t "(in-package #:egcl.xc)~%")
 (dolist (group '((reader "reader") (syntax "../compiler/bootstrap/reader") (package "packages" "fibers" "pathnames" "system") (repl "repl") (mop "classes" "characters" "types" "mop") (input "input") (number "numbers" "integers" "floats")
                  (sequence "case-table" "case" "sequences" "lists" "strings")
-                 (condition "conditions") (stream "streams" "format" "directives") (hash "hash-tables") (vector "vectors" "arrays")))
+                 (condition "conditions") (stream "streams" "format" "directives" "pprint") (hash "hash-tables") (vector "vectors" "arrays")))
   (format t "(defun cold-~A-source () ~S)~%" (first group)
           (with-output-to-string (out)
             (dolist (file (rest group))

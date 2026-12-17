@@ -63,6 +63,10 @@
   (when (plusp (length text))
     (setf (%output-mid-line destination) (not (eql (char text (1- (length text))) #\Newline))))
   (let ((target (%output-target destination)))
+    ;; A pretty stream records text for the logical block layout.
+    (when (%pp-p target)
+      (%pp-text target text)
+      (return-from %send nil))
     (when (or (eq target :stdout) (eq target :stderr))
       (unless (if (eq target :stdout) (%stdout text) (%stderr text))
         (error 'stream-error :stream destination))
@@ -221,50 +225,6 @@
 (defun %ed (&optional x)
   (declare (ignore x))
   (error "ED is not supported."))
-
-;;; Pretty printer interface. Output is never pretty printed, so there
-;;; is no logical block and the layout directives have no effect.
-(defun %pprint-list (stream list colon-p)
-  ;; The ordinary printer handles *PRINT-CIRCLE*, *PRINT-LENGTH*, dotted
-  ;; tails and cycles. Without COLON-P the outer parentheses are omitted.
-  (let ((dest (%print-destination stream)))
-    (if (or colon-p (not (consp list)))
-        (%format dest "~S" list)
-        (let ((text (%format nil "~S" list)))
-          (if (and (> (length text) 1) (eql (char text 0) #\()
-                   (eql (char text (1- (length text))) #\)))
-              (%format dest "~A" (subseq text 1 (1- (length text))))
-              (%format dest "~A" text))))
-    nil))
-
-(defun %pprint-fill (stream list &optional (colon-p t) at-sign-p)
-  (declare (ignore at-sign-p))
-  (%pprint-list stream list colon-p))
-(defun %pprint-linear (stream list &optional (colon-p t) at-sign-p)
-  (declare (ignore at-sign-p))
-  (%pprint-list stream list colon-p))
-(defun %pprint-tabular (stream list &optional (colon-p t) at-sign-p (tabsize 16))
-  (declare (ignore at-sign-p tabsize))
-  (%pprint-list stream list colon-p))
-
-(defun %pprint-newline (kind &optional stream)
-  (declare (ignore stream))
-  (unless (member kind '(:linear :fill :miser :mandatory))
-    (error 'type-error :datum kind :expected-type '(member :linear :fill :miser :mandatory)))
-  nil)
-
-(defun %pprint-indent (relative-to n &optional stream)
-  (declare (ignore n stream))
-  (unless (member relative-to '(:block :current))
-    (error 'type-error :datum relative-to :expected-type '(member :block :current)))
-  nil)
-
-(defun %pprint-tab (kind colnum colinc &optional stream)
-  (declare (ignore colnum colinc stream))
-  (unless (member kind '(:line :section :line-relative :section-relative))
-    (error 'type-error :datum kind
-                       :expected-type '(member :line :section :line-relative :section-relative)))
-  nil)
 
 ;;; A dispatch table maps each type specifier to (FUNCTION . PRIORITY).
 (defstruct (%pprint-table (:constructor %new-pprint-table ()) (:copier nil))

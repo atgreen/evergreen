@@ -405,20 +405,41 @@
 ;;; Count the references to every labellable object. Children are walked
 ;;; only on the first visit, so cycles terminate.
 (defun %reference-counts (value)
-  (let ((counts (make-hash-table :test 'eq)) (stack (list value)))
+  ;; Count only what the printer will reach: lists and vectors up to
+  ;; *PRINT-LENGTH* elements, nothing below *PRINT-LEVEL*. A cycle or
+  ;; shared tail the printer cuts off gets no label (#794). Entries are
+  ;; (OBJECT DEPTH); the conses of one list share its depth.
+  (let ((counts (make-hash-table :test 'eq)) (stack (list (list value 0)))
+        (level (and (not *print-readably*) *print-level*))
+        (length (and (not *print-readably*) *print-length*)))
     (loop while stack do
-      (let ((v (pop stack)))
+      (let* ((entry (pop stack)) (v (first entry)) (depth (second entry)))
         (when (%labellable-p v)
           (let ((n (gethash v counts 0)))
             (setf (gethash v counts) (1+ n))
-            (when (eq n 0)
-              (cond ((consp v) (push (cdr v) stack) (push (car v) stack))
+            (when (and (eq n 0) (not (and level (>= depth level))))
+              (cond ((consp v)
+                     (let ((tail v) (i 0))
+                       (loop
+                         (push (list (car tail) (1+ depth)) stack)
+                         (setf i (1+ i) tail (cdr tail))
+                         (cond ((not (consp tail))
+                                (push (list tail (1+ depth)) stack)
+                                (return))
+                               ((and length (>= i length)) (return))
+                               (t
+                                ;; A tail is referenced like any other cons.
+                                (let ((m (gethash tail counts 0)))
+                                  (setf (gethash tail counts) (1+ m))
+                                  (unless (eq m 0) (return))))))))
                     ((%container-vector-p v)
-                     (dotimes (i (length v)) (push (aref v i) stack)))
+                     (dotimes (i (if length (min length (length v)) (length v)))
+                       (push (list (aref v i) (1+ depth)) stack)))
                     ;; Library code sees only rank-one arrays: use the storage.
                     ((%array-p v)
                      (let ((storage (funcall '%md-storage v)))
-                       (dotimes (i (length storage)) (push (aref storage i) stack))))))))))
+                       (dotimes (i (length storage))
+                         (push (list (aref storage i) (1+ depth)) stack))))))))))
     counts))
 
 ;;; Print conses and vectors with an explicit stack, so deep nesting
@@ -433,13 +454,29 @@
 ;;; rank other than one prints as #nA with one (:ROW STORAGE DEPTH COUNT AXIS
 ;;; START DIMENSIONS) step per row over its row-major storage; the array and
 ;;; its first row share a level, as in SBCL, and each further row adds one.
+;;; Inside a pretty-printing logical block the outermost block's reference
+;;; counts and labels are shared by every nested print, so #n= and #n#
+;;; agree across them; *%PP-LEVEL* is that block's nesting.
+(defvar *%circle-counts* nil)
+(defvar *%circle-labels* nil)
+(defvar *%circle-next* nil)
+(defvar *%pp-level* 0)
+
+;;; Library initial values may not exist in a standalone unit: read these
+;;; with defaults, or reporting the unbound variable would recurse here.
+(defun %circle-counts () (and (boundp '*%circle-counts*) *%circle-counts*))
+(defun %circle-labels () (and (boundp '*%circle-labels*) *%circle-labels*))
+(defun %circle-next () (and (boundp '*%circle-next*) *%circle-next*))
+(defun %pp-level () (if (boundp '*%pp-level*) *%pp-level* 0))
+
 (defun %object-text (value escape base control &optional radix)
-  (let* ((counts (and *print-circle* (%reference-counts value)))
+  (let* ((counts (and *print-circle* (or (%circle-counts) (%reference-counts value))))
          (level (and (not *print-readably*) *print-level*))
          (length (and (not *print-readably*) *print-length*))
-         (assigned (make-hash-table :test 'eq)) (next 0)
+         (assigned (or (and *print-circle* (%circle-labels)) (make-hash-table :test 'eq)))
+         (next (or (and *print-circle* (%circle-next)) (list 0)))
          (active (make-hash-table :test 'eq))
-         (out (%open)) (stack (list (list :value value 0 0))))
+         (out (%open)) (stack (list (list :value value (%pp-level) 0))))
     (flet ((shared-p (v) (and counts (> (gethash v counts 0) 1)))
            (enter (v)
              (unless counts
@@ -515,9 +552,9 @@
                  (t
                   ;; A shared object is labelled even when it prints as #.
                   (when (shared-p v)
-                    (incf next)
-                    (setf (gethash v assigned) next)
-                    (%send out "#") (%send out (%integer-text next 10)) (%send out "="))
+                    (setf (car next) (+ (car next) 1))
+                    (setf (gethash v assigned) (car next))
+                    (%send out "#") (%send out (%integer-text (car next) 10)) (%send out "="))
                   (cond ((and container level (>= depth level)) (%send out "#"))
                         ((and (or (%container-vector-p v) (%array-p v)) (not *print-array*) (not *print-readably*))
                          (%send out (%unreadable-array-text v)))
