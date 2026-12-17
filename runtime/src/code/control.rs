@@ -184,12 +184,31 @@ impl<'a> Chain<'a> {
         if self.propagate { 0 } else { self.floor }
     }
 
-    /// This thread's PROGV binding of a heap symbol, if any.
-    pub(super) fn fresh_binding(&self, symbol: usize) -> Option<usize> {
-        self.records.iter().rev().find_map(|r| match r.kind {
-            Kind::Fresh([name, cell]) if name == symbol => Some(cell),
-            _ => None,
-        })
+    /// SYMBOL must be a valid tagged value in this execution. No poll or
+    /// collection can move it during this read. Pinned symbols have a
+    /// separate globals array and must never use the heap slot offset.
+    unsafe fn read_value(&mut self, symbol: usize) -> Option<usize> {
+        if let Some(index) = self.index(symbol) {
+            return self.special(index, None);
+        }
+        if symbol & TAG_MASK as usize != HEAP_TAG as usize {
+            return None;
+        }
+        for record in self.records.iter().rev() {
+            if let Kind::Fresh([name, value]) = record.kind
+                && name == symbol
+            {
+                return Some(value);
+            }
+        }
+        let base = symbol - HEAP_TAG as usize;
+        let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
+        if header as u64 != crate::verify::header(SYMBOL_LAYOUT, 6).ok()? {
+            return None;
+        }
+        // Block 2, word 0. Use the same acquire load in team and solo mode.
+        let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(base + 4 * size_of::<usize>());
+        Some(unsafe { &*cell }.load(Ordering::Acquire))
     }
 
     /// Whether `symbol` is an image symbol with a global value word.
@@ -339,6 +358,16 @@ pub(super) unsafe extern "C" fn symbol_cell(
     let exec = unsafe { &mut *exec };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (0, &[symbol, default]) = (mode, args) {
+        return match unsafe { chain.read_value(symbol) } {
+            Some(value) if value == MARKER_TAG as usize => default,
+            Some(value) => value,
+            None => {
+                exec.pending = exec.storage_error;
+                0
+            }
+        };
+    }
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
@@ -585,18 +614,16 @@ pub(super) unsafe extern "C" fn symbol_cell(
         }
         return symbol;
     }
-    let marker = MARKER_TAG as usize;
-    let (symbol, store) = match (mode, args) {
-        (0, &[symbol, _]) => (symbol, None),
-        (1, &[symbol, value]) => (symbol, Some(value)),
-        (2, &[symbol]) => (symbol, Some(marker)),
+    let (symbol, value) = match (mode, args) {
+        (1, &[symbol, value]) => (symbol, value),
+        (2, &[symbol]) => (symbol, MARKER_TAG as usize),
         _ => {
             exec.pending = exec.type_error;
             return 0;
         }
     };
     let result = if let Some(index) = chain.index(symbol) {
-        chain.special(index, store)
+        chain.special(index, Some(value))
     } else if let Some(cell) = chain
         .records
         .iter_mut()
@@ -606,18 +633,12 @@ pub(super) unsafe extern "C" fn symbol_cell(
             _ => None,
         })
     {
-        if let Some(value) = store {
-            *cell = value;
-        }
-        Some(*cell)
+        *cell = value;
+        Some(value)
     } else {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
-        if let Some(value) = store {
-            heap.advance(exec.cons_next);
-            heap.store_symbol_value(symbol, value).then_some(value)
-        } else {
-            heap.objects.symbol_value(symbol)
-        }
+        heap.advance(exec.cons_next);
+        heap.store_symbol_value(symbol, value).then_some(value)
     };
     match result {
         None => {
@@ -625,7 +646,6 @@ pub(super) unsafe extern "C" fn symbol_cell(
             0
         }
         Some(_) if mode == 2 => symbol,
-        Some(value) if value == marker => args[1],
         Some(value) => value,
     }
 }

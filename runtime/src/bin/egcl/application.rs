@@ -762,7 +762,18 @@ fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
 fn eligible_library(name: &str, heat: u32) -> bool {
     (heat >= 65_536 && name.starts_with("EGCL-MOP::"))
         || (heat >= 1_048_576
-            && (name.starts_with("EGCL-HASH::") || name.starts_with("EGCL-STREAMS::")))
+            && (name.starts_with("EGCL-HASH::")
+                || name.starts_with("EGCL-STREAMS::")
+                || name.starts_with("EGCL-PACKAGES::")))
+}
+
+#[test]
+fn saved_package_reads_need_sustained_heat() {
+    let read = "EGCL-PACKAGES::%CURRENT-VALUE";
+    assert!(!eligible_library(read, 1_048_575));
+    assert!(eligible_library(read, 1_048_576));
+    assert!(!eligible_library("EGCL-PACKAGES-TEST::F", u32::MAX));
+    assert!(!eligible_saved(read, u32::MAX, true));
 }
 
 #[test]

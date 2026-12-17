@@ -522,6 +522,13 @@ transfer status explicitly because a successful result can be zero.
 The target library handles self-valued symbols and translates unbound
 reads to UNBOUND-VARIABLE with the original CELL-ERROR-NAME.
 
+Mode 0 resolves pinned symbols through the binding table and global
+array. For movable symbols the innermost PROGV binding takes precedence.
+Otherwise the noncollecting read checks the six-word symbol header and
+loads word 4 with acquire ordering. A global store to that word uses
+release ordering after the ordinary write barriers. The header check
+and load run without a safepoint, so the object cannot move between them.
+
 Primitive version 18 adds mode 3 to update the printable home. Pass a
 canonical package name or NIL. Pinned symbols update their window-local
 name record. Movable symbols store through the card barrier at word 3.

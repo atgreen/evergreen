@@ -194,6 +194,25 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
+def check_saved_cells(call, dump, disabled):
+    marker = b"T2:EGCL-PACKAGES::%CURRENT-VALUE\0"
+    assert call("(defvar *sample-cell* 7)") == "*SAMPLE-CELL*"
+    assert call("(loop repeat 4000000 sum *sample-cell*)") == "28000000"
+    assert installed(dump, marker) != disabled
+    # Both an image symbol and a movable symbol can have local bindings.
+    for name in ("*print-base*", "*sample-cell*"):
+        assert call(f"(progv '({name}) '(11) (egcl-ext:gc :full t) "
+                    f"(eql (symbol-value '{name}) 11))") == "T"
+        assert call(f"(progv '({name}) nil (handler-case (symbol-value '{name}) "
+                    f"(unbound-variable (c) (eq (cell-error-name c) '{name}))))") == "T"
+    assert call("(list *print-base* *sample-cell*)") == "(10 7)"
+    assert call('(let ((s (make-symbol "MOVABLE-CELL"))) (set s (list 42)) '
+                '(egcl-ext:gc :full t) (list (symbol-value s) '
+                '(progv (list s) (list nil) (list (boundp s) (symbol-value s))) '
+                '(symbol-value s) (progn (makunbound s) (boundp s))))') == "((42) (T NIL) (42) NIL)"
+    assert call("(list (symbol-value nil) (symbol-value t) (symbol-value :key))") == "(NIL T :KEY)"
+
+
 def check_character_reads(call, promoted):
     assert call("(defvar *view* (make-array 2 :element-type 'character :displaced-to "
                 "(make-array 3 :element-type 'character :displaced-to \"abλ😀\" "
@@ -253,6 +272,7 @@ def check(work, disabled, dump=None):
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
+                check_saved_cells(call, dump, disabled)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

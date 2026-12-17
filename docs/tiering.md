@@ -272,11 +272,12 @@ feeds those counters to the [adaptive scheduler](#experimental-adaptive-scheduli
 between inputs. Its unscaled thresholds are 1,024 calls, 16,384 total
 backedges, or at least 128 calls with 16,384 combined events. The
 ordinary bundle also retains Core and entry and backedge counters
-for selected CLOS, hash table and stream helpers. The builder selects
-small structure accessors, bounded dispatch and table operations, and
-stream functions with a character store and at most 192 Core operations.
-A saved CLOS helper needs at least 65,536 events at one site. Hash and
-stream helpers need 1,048,576 to avoid starting the worker for routine
+for selected library helpers. The builder selects small structure
+accessors, dispatch and table operations, stream functions with a
+character store and package functions that read a symbol value cell.
+Each selected body has at most 192 Core operations.
+A saved CLOS helper needs at least 65,536 events at one site. Other
+saved helpers need 1,048,576 to avoid starting the worker for routine
 package lookup, FASL loading or short bursts of output.
 For selected helpers with more than 16 frame slots the builder reuses
 slots for temporaries with disjoint lifetimes before emitting T1 and
