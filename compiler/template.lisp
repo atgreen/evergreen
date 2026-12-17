@@ -10,7 +10,9 @@
   (cursor 0)
   unary-failures svref-failures indexed-failures numeric-inputs numeric-errors
   (labels (make-hash-table :test #'eql))
-  fixups calls resumes profile-stubs site-masks)
+  fixups calls resumes profile-stubs site-masks
+  ;; The label of the wrong-argument-count stub, made on first use.
+  entry-arity)
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
@@ -490,6 +492,17 @@
   (octets c #xbe) (little c 4 4)        ; mov esi,4: the arity mode
   (emit-helper c +exec-key+)
   (octets c #x48 #x83 #xc4 #x10))       ; add rsp,16
+
+(defun entry-arity-label (c)
+  (or (body-code-entry-arity c) (setf (body-code-entry-arity c) (fresh-label))))
+
+;;; Emit the stub when an entry check referenced it. Kept out of
+;;; EMIT-BASELINE, whose frame is close to the home limit.
+(defun emit-entry-arity-stub (c branch transfer)
+  (when (body-code-entry-arity c)
+    (mark-label c (body-code-entry-arity c))
+    (emit-arity-signal c)
+    (funcall branch nil transfer)))
 
 (defun emit-capture (c)
   (octets c #x48 #x89 #xc6) ; mov rsi,rax
@@ -2075,7 +2088,7 @@
         (environment (environment-home operations arity))
         (exact-rest nil) (return-labels nil)
         (drain (and rest-p minimum (<= arity 128) (rest-drain-sites operations)))
-        (bad-arity (fresh-label)) (entry-arity (fresh-label)) (transfer (fresh-label)) (symbol-calls nil)
+        (bad-arity (fresh-label)) (transfer (fresh-label)) (symbol-calls nil)
         (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
         (cold-arithmetic nil)
         (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
@@ -2218,11 +2231,11 @@
           (setf exact-rest (rest-entry-plan operations minimum (1- arity) drain
                                             stack-rest-site shuffle c #'load-home #'store-home)))
         (if minimum
-            (emit-ranged-entry c minimum (1- arity) homes args #'store-home entry-arity rest-p transfer environment
+            (emit-ranged-entry c minimum (1- arity) homes args #'store-home (entry-arity-label c) rest-p transfer environment
                                (when drain (fresh-label)) exact-rest return-roots)
             (progn
               (emit-arity-check c arity)
-              (branch #x85 entry-arity)
+              (branch #x85 (entry-arity-label c))
               (when (and early-return (not prefix))
                 (funcall (cdr early-return) c args #'branch #'epilogue))
               (spill-environment c environment #'store-home)
@@ -2785,10 +2798,7 @@
                           (emit-vector-call c :elements (cddr operands) homes bad-list transfer)
                           (store-home (first operands) 0))
                          (:resume nil)))))))
-      (when (find entry-arity (body-code-fixups c) :key #'third)
-        (mark-label c entry-arity)
-        (emit-arity-signal c)
-        (branch nil transfer))
+      (emit-entry-arity-stub c #'branch transfer)
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)
