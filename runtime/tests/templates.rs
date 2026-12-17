@@ -938,7 +938,20 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
     w.bind(0, leaf).unwrap();
     let caller = w.install(body("GROUP-CALLER")).unwrap();
     let hot = w.install_specialized(body(name), caller, &[leaf]).unwrap();
-    let checks = Decoder::new(64, w.text(hot).unwrap(), DecoderOptions::NONE)
+    // Skip the six descriptor words after each inline exit jump.
+    // Decoding these data bytes as instructions can consume the start
+    // of the next basic block, including its binding check.
+    let obj = &files[name];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let mut text = w.text(hot).unwrap().to_vec();
+    for fix in (60..60 + 12 * word(48)).step_by(12) {
+        let kind = word(fix + 4) as u32;
+        if matches!(kind, egcl_runtime::abi::INLINE_CALL | egcl_runtime::abi::INLINE_LEAF) {
+            let descriptor = word(fix) + 4;
+            text[descriptor..descriptor + 24].fill(0x90);
+        }
+    }
+    let checks = Decoder::new(64, &text, DecoderOptions::NONE)
         .into_iter()
         .filter(|i| {
             i.mnemonic() == Mnemonic::Cmp
@@ -1721,6 +1734,19 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
     let obj = &files["PATH-HOT-0"];
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
     let start = obj.len() - word(44);
+    // A miss at each depth stages just the active prefix, ending at
+    // the final tagged home of the innermost resumed function.
+    let mut depths = [false; 3];
+    for fix in (60..60 + 12 * word(48)).step_by(12) {
+        if word(fix + 4) == egcl_runtime::abi::INLINE_LEAF as usize {
+            let jump = start + word(fix);
+            let homes = word(jump + 12);
+            let base = word(jump + 20);
+            assert_eq!(word(jump + 24), base + homes);
+            depths[word(jump + 4) - 31] = true;
+        }
+    }
+    assert_eq!(depths, [true; 3]);
     let fix = (60..60 + 12 * word(48))
         .step_by(12)
         .find(|i| word(i + 4) == egcl_runtime::abi::INLINE_CALL as usize)

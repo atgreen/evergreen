@@ -29,7 +29,7 @@
 
 (defun inline-frame-words (core)
   ;; Budget the complete T1 frame plus the real return PC and saved FP
-  ;; of the next child. Every reserved word starts as a tagged zero.
+  ;; of the next child. An exit may need only a prefix of this space.
   (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
 
 (defun inline-operation-p (op &optional keep-pools)
@@ -162,6 +162,12 @@
       (values (make-core-function :arity (core-function-arity (second (first path)))
                                   :homes words :operations (nreverse ops))
               sites guards))))
+
+(defun inline-exit-words (frames)
+  ;; The last active frame ends at its final tagged home. Deeper
+  ;; callees and the trailing alignment and linkage words are absent.
+  (let ((leaf (car (last frames))))
+    (+ (inline-frame-base leaf) (core-function-homes (inline-frame-core leaf)))))
 
 (defun emit-inline-exit (c total frames)
   ;; Stage in increasing address order. No calls into Rust, allocation,
@@ -305,13 +311,14 @@
                  (if s390x
                      (progn (funcall 'restore-tagged-homes-s390x c core recipe load store)
                             (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames))
-                     (progn (restore-tagged-homes c core recipe load store)
-                            (when roots
-                              (x64-clear-recovery-holes c (core-function-homes core) recipe))
-                            ;; A persistent miss retires this exact helper.
-                            ;; Child operation numbers are not caller sites.
-                            (when helper (x64-helper-miss c))
-                            (emit-inline-exit c (core-function-homes core) frames)))))
+                     (let ((total (inline-exit-words frames)))
+                       ;; Spill sources still use the full physical frame.
+                       (restore-tagged-homes c core recipe load store)
+                       (when roots (x64-clear-recovery-holes c total recipe))
+                       ;; A persistent miss retires this exact helper.
+                       ;; Child operation numbers are not caller sites.
+                       (when helper (x64-helper-miss c))
+                       (emit-inline-exit c total frames)))))
              (encode (kind id c load store)
                (ecase kind
                  (:entry
@@ -322,7 +329,7 @@
                     (assert (and root (zerop (inline-frame-base root))))
                     (if s390x
                         (funcall 'emit-inline-exit-s390x c (core-function-homes core) (list root))
-                        (emit-inline-exit c (core-function-homes core) (list root)))))
+                        (emit-inline-exit c (core-function-homes (inline-frame-core root)) (list root)))))
                  (:guard
                   (destructuring-bind (slot expected &rest checks) (gethash (original id) guards)
                     (assert (or helper (null checks)))

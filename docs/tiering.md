@@ -2452,7 +2452,10 @@ T1 before that call. A multiple-value caller reserves its result packet
 after the guard and before the child starts, just as T1 does.
 
 On a failed arithmetic guard, parallel moves restore tagged homes and
-the exit copies them into preallocated execution scratch. Relocation 22
+the exit copies them into preallocated execution scratch. Spill offsets
+still use the full physical frame. The copy ends at the last tagged
+home of the innermost active function, so a binding miss before a call
+skips the space reserved for that callee and its descendants. Relocation 22
 returns to the original parent's indirect CALL with a temporary entry
 point for the next frame. This pushes a real mapped return PC so the
 existing T1 result consumer and transfer branch run unchanged. The last
