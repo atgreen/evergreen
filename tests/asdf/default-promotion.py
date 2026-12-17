@@ -55,6 +55,9 @@ def check_primary_inlining(work, call, promoted, during_input=False):
             assert before >= 32
             call("(egcl-ext:gc :full t)")
             assert call(f"(loop repeat 50 sum ({target} {args}))") == "2100"
+            # A hit bypasses the call that normally sets the value count.
+            assert call(f"(multiple-value-bind (a b c) ({target} {args}) "
+                        "(list a (null b) (null c)))") == "(42 T T)", target
             assert int(call(count)) == before, target
         assert call(f"({name} *a* most-positive-fixnum)") == str(2**62)
         assert call(f"({name} *a* 1.5)") == "2.5"
@@ -85,7 +88,8 @@ def check_primary_inlining(work, call, promoted, during_input=False):
         select_method(target)
         before = int(call(count))
         call("(egcl-ext:gc :full t)")
-        assert call(f"(eq ({target} {args}) {args.split()[-1]})") == "T"
+        assert call(f"(equal (multiple-value-list ({target} {args})) "
+                    f"(list {args.split()[-1]}))") == "T"
         assert int(call(count)) == before, target
 
     # A large tagged immediate needs a scratch register. A NOTINLINE

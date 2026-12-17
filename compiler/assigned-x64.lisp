@@ -3987,7 +3987,7 @@
            (ret (cdr (car (last body)))) (op (cdadr body)))
       (when (and (eq :label (second (car (last ops 2))))
                  (equal (cdr (car (last ops))) '(:return-saved)))
-        (cond ((and (= 1 (length body)) (eq (first ret) :return)
+        (cond ((and (= 1 (length body)) (eq (first ret) :return) (= (length ret) 2)
                     (<= 1 (second ret)) (< (second ret) count))
                (list :argument (second ret)))
               ((and (eq :constant (first first)) (typep (third first) 'fixnum)
@@ -4029,7 +4029,9 @@
                (x64-load-fixnum c 11 (second operation))
                (x64-rr c (if (eq (first operation) :add) #x01 #x29) 0 11)))
          (fail #x80)))
-      (egcl.abi::octets c #xf8 #xe9) ; CLC, one value
+      ;; RETURN-SAVED forwards the result registers, including RCX.
+      ;; The dispatch probe used RCX for its hit counter address.
+      (egcl.abi::octets c #xb9 1 0 0 0 #xf8 #xe9)
       (egcl.abi::reference c 0 hit)
       (egcl.abi::mark-label c miss)
       (assert (<= (- (egcl.abi::pc c) start) 128))
