@@ -879,7 +879,12 @@
                                                       (list (getf slot :name) access
                                                             (unless (getf slot :read-only)
                                                               (list (standard-name s "SETF")
-                                                                    access))))))
+                                                                    access)))))
+                                          ;; #S builds one with the keyword constructor.
+                                          (list 'quote
+                                                (let ((ctor (find '&key (getf plan :constructors)
+                                                                  :key (lambda (c) (first (getf c :lambda-list))))))
+                                                  (and ctor (getf ctor :name)))))
                                   now later))))
          name))
       ((or (eq op (standard-name s "DEFSETF"))

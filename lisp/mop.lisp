@@ -29,16 +29,37 @@
 ;;; Structures defined in a resident session register their name, their
 ;;; :INCLUDE chain (most specific first) and a compiled type test. Method
 ;;; dispatch and run-time TYPEP use these rows.
-(defun %register-structure (name lineage test slots)
-  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS). Car and cdr walks keep the MOP
+(defun %register-structure (name lineage test slots &optional constructor)
+  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS CONSTRUCTOR). Car and cdr walks keep the MOP
   ;; library from linking sequence functions into every unit.
   (let ((rows (%read-cell '*structure-classes* nil)) (kept nil) (depth 0) (tail lineage))
     (loop while tail do (setf depth (+ depth 1) tail (cdr tail)))
     (loop while rows do
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
-    (setf *structure-classes* (cons (list name lineage test depth slots) kept)))
+    (setf *structure-classes* (cons (list name lineage test depth slots constructor) kept)))
   name)
+
+;;; A structure's type and slot values, (NAME VALUE ...), for EQUALP; NIL
+;;; for anything else.
+(defun %structure-parts (object)
+  (let ((row (%structure-row object)))
+    (when row
+      (cons (car row) (mapcar (lambda (slot) (funcall (second slot) object)) (fifth row))))))
+
+;;; #S(NAME slot value ...): call NAME's keyword constructor with each
+;;; slot name as a keyword (CLHS 2.4.8.13).
+(defun %read-structure (name plist)
+  (let ((row (assoc name (%read-cell '*structure-classes* nil))))
+    (unless (and row (sixth row))
+      (error "#S: ~S is not a structure with a keyword constructor" name))
+    (let ((args nil))
+      (loop while plist do
+        (unless (and (cdr plist) (symbolp (car plist)))
+          (error "#S: malformed slot list for ~S" name))
+        (setf args (list* (second plist) (intern (symbol-name (car plist)) "KEYWORD") args)
+              plist (cddr plist)))
+      (apply (sixth row) (nreverse args)))))
 
 (defun %structure-row (object)
   ;; A parent's test also accepts its descendants, so keep the deepest

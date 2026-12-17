@@ -376,6 +376,18 @@
                (#\' (list 'function (required)))
                (#\( (coerce (sequence-form) 'simple-vector))
                (#\: (read-token t))
+               ;; #S(name slot value ...): the structure's standard
+               ;; constructor, slot names as keywords (CLHS 2.4.8.13).
+               ((#\s #\S)
+                (let ((form (required)))
+                  (unless *suppress*
+                    (unless (and (consp form) (symbolp (car form)) (listp (cdr form)))
+                      (error 'reader-error :stream stream))
+                    ;; The MOP library does it; a unit without one cannot.
+                    (let ((make (find-symbol "READ-STRUCTURE" "EGCL-MOP")))
+                      (if (and make (fboundp make))
+                          (funcall make (car form) (cdr form))
+                          (error 'reader-error :stream stream))))))
                ((#\p #\P)
                 ;; A suppressed pathname still consumes one whole object.
                 (let ((text (required)))
