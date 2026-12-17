@@ -692,8 +692,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                 (assert (and (eq (instruction-op (machine-op-source op)) :aref)
                              (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
                              ;; On the guarded path the invariant length
-                             ;; is a nonnegative fixnum. The unit step
-                             ;; from zero can reach it without overflow.
+                             ;; is a nonnegative fixnum. The checked
+                             ;; stride cannot overflow on the last trip.
                              ;; This proves the subscript even if generic
                              ;; LENGTH lost its range at a list/vector join.
                              (member mask '(0 2)) size
@@ -732,8 +732,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                                (and (eq code :template)
                                     (member (instruction-op (machine-op-source op))
                                             '(:exit-lt :exit-ge))))))
+              ;; The independently rechecked vector proof above covers
+              ;; the subscript tag only under the retained layout guard.
               (loop for arg in args for bit from 0
-                    when (logbitp bit mask) do (assert (member arg known))))
+                    when (logbitp bit mask) do
+                      (assert (or (member arg known)
+                                  (and (= bit 1) (machine-op-in-bounds op))))))
             (case code
               ((:guard-add :guard-sub)
                (loop for arg in args for bit from 0

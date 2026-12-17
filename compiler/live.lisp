@@ -397,18 +397,19 @@
                      always (or (size-p (nth i (arc-arguments edge)))
                                 (list-only-path-p (arc-from edge) owner))))))))
 
-(defun vector-exit-minimum (edge index owner preheader latch block)
-  ;; Equality alone says nothing about order. The caller has proved a
-  ;; zero seed and a single +1 latch. A nonnegative invariant limit must
-  ;; therefore be reached before the counter can pass it.
+(defun vector-exit-minimum (edge index owner preheader latch block unit-from-zero)
+  ;; The fallthrough of an ordered test proves index < limit. Equality
+  ;; needs the stronger proof that the counter cannot skip the limit.
   (let* ((from (arc-from edge))
          (test (car (last (bb-instructions from))))
          (next (find :next (bb-outgoing from) :key #'arc-kind)))
     (when (and test next (null (rest (bb-incoming (arc-to next))))
                (dominates-block-p (arc-to next) block)
                (dominates-block-p (arc-to next) (arc-from latch))
-               (or (and (eq (arc-kind edge) :exit) (eq (instruction-op test) :exit-ge))
-                   (and (eq (arc-kind edge) :eq) (eq (instruction-op test) :branch-eq))))
+               (or (and (eq (arc-kind edge) :exit)
+                        (member (instruction-op test) '(:exit-ge :branch-real-ge)))
+                   (and unit-from-zero (eq (arc-kind edge) :eq)
+                        (eq (instruction-op test) :branch-eq))))
       (let* ((args (instruction-inputs test))
              (x (copy-source (first args))) (y (copy-source (second args)))
              (bound (cond ((eq x index) y)
@@ -439,11 +440,17 @@
            (when (and slot backs (null (rest backs)))
              (let* ((pre (natural-loop-preheader region))
                     (entry (first (bb-outgoing pre)))
-                    (latch (first backs)))
-               (and (eql 0 (literal-step (nth slot (arc-arguments entry))))
-                    (eql 1 (latch-stride index (nth slot (arc-arguments latch))))
+                    (latch (first backs))
+                    (seed (literal-step (nth slot (arc-arguments entry))))
+                    (step (latch-stride index (nth slot (arc-arguments latch)))))
+               ;; On the checked vector layout even the last index plus
+               ;; this positive step fits a fixnum. The test dominates
+               ;; both the use and every trip back to the header.
+               (and (typep seed '(integer 0 #x3fffffff))
+                    (typep step '(integer 1 #x3fffffff))
                     (loop for edge in (natural-loop-exits region)
-                          thereis (vector-exit-minimum edge index owner pre latch block)))))))))
+                          thereis (vector-exit-minimum edge index owner pre latch block
+                                                       (and (zerop seed) (= step 1)))))))))))
 
 (defun svref-bounds-proved-p (machine block op)
   (eql 0 (vector-loop-minimum machine block op)))
@@ -478,10 +485,11 @@
                      (member (first (machine-op-inputs op)) facts))
             (setf (machine-op-fixnum-mask op) 1))
           ;; A tag fact alone cannot remove the unsigned bounds check.
-          (when (and (checked-index-p op) (member (second (machine-op-inputs op)) facts))
-            (setf (machine-op-fixnum-mask op) 2
-                  (machine-op-in-bounds op) (and (svref-leaf-p op)
-                                                 (svref-bounds-proved-p machine block op))))
+          (when (checked-index-p op)
+            (let ((bounded (and (svref-leaf-p op) (svref-bounds-proved-p machine block op))))
+              (when (or bounded (member (second (machine-op-inputs op)) facts))
+                (setf (machine-op-fixnum-mask op) 2
+                      (machine-op-in-bounds op) bounded))))
           (when (or (signed-loop-comparison-p op)
                     (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))
             (loop for arg in (machine-op-inputs op) for bit from 0
