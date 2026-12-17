@@ -6,6 +6,12 @@
 (defstruct (%output (:constructor %open (&optional target)) (:copier nil))
   chunks (size 0) target closed mid-line)
 
+;;; Standard output and error have a keyword target; they are not
+;;; string streams.
+(defun %output-stream-type (stream)
+  (let ((target (%output-target stream)))
+    (if (or (null target) (stringp target)) 'string-stream 'stream)))
+
 (defun %make-string-output-stream (&key (element-type 'character))
   (%require (eq element-type 'character))
   (%open))
