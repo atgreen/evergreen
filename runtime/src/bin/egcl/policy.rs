@@ -14,6 +14,7 @@ const STALE: Duration = Duration::from_millis(250);
 pub(super) enum Origin {
     Saved,
     Helper,
+    SelectiveHelper,
     GenericHelper,
 }
 

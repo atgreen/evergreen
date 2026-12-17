@@ -311,6 +311,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                             time.sleep(.01)
             check_integer_assertions(call)
             check_backoff(call)
+            check_phase_sites(call)
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
@@ -555,6 +556,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert b"\x48\xa1" + struct.pack("<Q", cell) + b"\xff\x50\x05" in live
     [subtract] = installed(dump, "COMMON-LISP-USER::PAIR-SUBTRACT")
     assert sum("0x9(%" in op and ",4)" in op for _, op in decode(subtract, work)) == 2
+    assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
     for candidate, checks in ((first, 1), (retry, 2)):
         ops = [op for _, op in decode(candidate, work)]
@@ -1801,6 +1803,48 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_phase_sites(call):
+    # Only S changes at first. R should keep its fixnum guard until B
+    # changes too. Then even alternating types must stay in the last T2.
+    assert call("(defun phase-sites (a b) (let ((s 0) (r 0)) "
+                "(dotimes (i (length a) (+ s r)) "
+                "(incf s (svref a i)) (incf r (svref b i)))))") == "PHASE-SITES"
+    tier = "(egcl-ext:function-tier 'phase-sites)"
+
+    def warm(args):
+        deadline = time.monotonic() + 30
+        while call(tier) != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 20000) (phase-sites {args}))") == "NIL"
+            time.sleep(.02)
+
+    def events():
+        assert call("(egcl-ext:events-stop)") == "NIL"
+        return json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+
+    warm("#(1 2) #(2 3)")
+    for args, result in (("#(1.5 2) #(2 3)", "8.5"), ("#(1.5 2) #(2.5 3)", "9.0")):
+        call("(egcl-ext:events-reset)")
+        assert call("(egcl-ext:events-start)") == "T"
+        assert call(f"(let ((r nil)) (dotimes (i 16 r) "
+                    f"(setq r (phase-sites {args}))))") == result
+        exits = events()
+        assert [e["value"] for e in exits if e["kind"] == "deopts-at-return"] == [8]
+        assert sum(e["kind"] == "demotion" for e in exits) == 1
+        assert call(tier) == "1"
+        warm(args)
+        assert call(f"(phase-sites {args})") == result
+
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    assert call("(dotimes (i 10000) "
+                "(unless (and (= (phase-sites #(1 2) #(2 3)) 8) "
+                "(= (phase-sites #(1.5 2) #(2.5 3)) 9.0)) (error \"sum\")))") == "NIL"
+    assert call("(dotimes (i 20000) (phase-sites #(1 2) #(2 3)))") == "NIL"
+    assert not any(e["kind"] in ("deopts-at-return", "demotion") for e in events())
+    assert call(tier) == "2"
 
 
 def check_backoff(call):

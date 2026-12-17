@@ -137,7 +137,7 @@ fn publish(
     Ok((id, exits))
 }
 
-use egcl_runtime::code::{LiveRequest, LiveWorker};
+use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 
 enum Request {
     Osr(LiveRequest),
@@ -402,10 +402,10 @@ impl Background {
             Vec::new()
         };
         let samples = w.helper_operand_samples(site);
-        let trigger = if w.helper_generic_retry(site.definition) {
-            "generic-retry"
-        } else {
-            trigger
+        let trigger = match w.helper_retry(site.definition) {
+            HelperRetry::Initial => trigger,
+            HelperRetry::Selective => "site-retry",
+            HelperRetry::Generic => "generic-retry",
         };
         self.ensure_started();
         self.sender
@@ -783,10 +783,10 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
 }
 
 fn helper_attempt(w: &Window, definition: u32) -> (u32, Origin) {
-    let origin = if w.helper_generic_retry(definition) {
-        Origin::GenericHelper
-    } else {
-        Origin::Helper
+    let origin = match w.helper_retry(definition) {
+        HelperRetry::Initial => Origin::Helper,
+        HelperRetry::Selective => Origin::SelectiveHelper,
+        HelperRetry::Generic => Origin::GenericHelper,
     };
     (definition, origin)
 }
@@ -989,7 +989,7 @@ impl ResidentTiering {
                 let site = choice.site;
                 let name = choice.name.to_owned();
                 let result = match choice.origin {
-                    Origin::Helper | Origin::GenericHelper => {
+                    Origin::Helper | Origin::SelectiveHelper | Origin::GenericHelper => {
                         self.attempted_helpers
                             .insert(helper_attempt(w, site.definition));
                         bg.submit_helper(

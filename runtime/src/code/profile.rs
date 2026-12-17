@@ -287,15 +287,21 @@ impl Window {
     }
 
     // Helper requests include a fourth field for mixed fixnum/single
-    // pairs. Generic retries suppress both octet and fixnum guards.
+    // pairs. Filter failed sites independently of fresh sample counts.
     pub(super) fn operand_rows(
         &self,
         definition: u32,
         revision: u32,
-        helper_retry: Option<bool>,
+        helper: Option<&super::publication::Version>,
     ) -> Vec<usize> {
         let mut rows = Vec::new();
-        for (site, counts) in self.operand_profile(definition, revision, helper_retry.is_some()) {
+        for (site, counts) in self.operand_profile(definition, revision, helper.is_some()) {
+            let suppress = helper.is_some_and(|v| {
+                v.retry == super::HelperRetry::Generic
+                    || v.misses
+                        .as_ref()
+                        .is_some_and(|log| log.contains(site.operation))
+            });
             let mut total = counts.other as usize;
             let mut eligible = 0;
             let mut mixed = 0;
@@ -304,10 +310,10 @@ impl Window {
                 // Each operation has one opcode. The same row carries
                 // plain octet hits for AREF and fixnum pairs for +/-.
                 if site.kind == PROFILE_LAYOUT {
-                    if key == 1 + u64::from(OCTET_VECTOR_LAYOUT) && helper_retry != Some(true) {
+                    if key == 1 + u64::from(OCTET_VECTOR_LAYOUT) && !suppress {
                         eligible += hits;
                     }
-                } else if key == 1 && helper_retry != Some(true) {
+                } else if key == 1 && !suppress {
                     eligible += hits;
                 } else if key == 1 + u64::from(SINGLE_TAG)
                     || key == 1 + (u64::from(SINGLE_TAG) << 4)
@@ -317,7 +323,7 @@ impl Window {
                 total += hits;
             }
             rows.extend([site.operation as usize, eligible, total]);
-            if helper_retry.is_some() {
+            if helper.is_some() {
                 rows.push(mixed);
             }
         }

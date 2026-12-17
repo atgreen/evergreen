@@ -158,12 +158,14 @@ impl Window {
             .collect()
     }
 
-    /// Retry only the exact T1 owner demoted for sampled arithmetic.
-    pub fn helper_generic_retry(&self, definition: u32) -> bool {
-        self.helpers
-            .as_ref()
-            .and_then(|a| a.code.bodies.get((definition as usize).checked_sub(1)?))
-            .is_some_and(|b| b.version.generic_retry)
+    pub fn helper_retry(&self, definition: u32) -> HelperRetry {
+        self.helper_version(definition)
+            .map_or(HelperRetry::Initial, |v| v.retry)
+    }
+
+    fn helper_version(&self, definition: u32) -> Option<&publication::Version> {
+        let id = (definition as usize).checked_sub(1)?;
+        Some(&self.helpers.as_ref()?.code.bodies.get(id)?.version)
     }
 
     /// Helper sites use the arena-local body number, even when several
@@ -173,7 +175,7 @@ impl Window {
             arena.code.operand_rows(
                 site.definition,
                 site.revision,
-                Some(self.helper_generic_retry(site.definition)),
+                self.helper_version(site.definition),
             )
         })
     }
@@ -539,11 +541,30 @@ impl Window {
 // never move. The rest of the window remains available for RX bodies.
 const POOL_BYTES: usize = 64 << 20;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HelperRetry {
+    #[default]
+    Initial,
+    Selective,
+    Generic,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct MissLog {
+    operations: [u32; 8],
+    count: usize,
+}
+
+impl MissLog {
+    pub(super) fn contains(&self, operation: u32) -> bool {
+        self.operations[..self.count].contains(&operation)
+    }
+}
+
 impl Arena {
     // Code in the helper arena is append-only. The site PC identifies
     // this exact installed candidate, independent of shared Core IDs.
     fn record_miss(&mut self, pc: usize, operation: u32) {
-        const BUDGET: u8 = 8;
         let Some(offset) = pc.checked_sub(self.code.base.as_ptr().addr()) else {
             return;
         };
@@ -558,7 +579,8 @@ impl Arena {
         let Some(owner) = body.version.baseline else {
             return;
         };
-        if body.version.helper_misses >= BUDGET {
+        let misses = body.version.misses.get_or_insert_with(Default::default);
+        if misses.count == misses.operations.len() {
             return;
         }
         let definition = (owner + 1) as u32;
@@ -568,22 +590,39 @@ impl Arena {
             operation,
             kind: PROFILE_TAGS,
         };
-        body.version.unsampled_miss |= operation == 0
-            || !(self.code.profiles.contains_key(&site)
-                || self.code.profiles.contains_key(&profile::Site {
-                    kind: PROFILE_LAYOUT,
-                    ..site
-                }));
-        body.version.helper_misses += 1;
-        let retry = !body.version.unsampled_miss;
-        // A stale frame must not reset a newer entry's heat or policy.
-        if body.version.helper_misses == BUDGET && self.code.demote(id).is_ok() && retry {
-            let baseline = &mut self.code.bodies[owner].version;
-            if !baseline.generic_retry {
-                baseline.generic_retry = true;
-                self.code.retire_helper_heat(definition);
-            }
+        let sampled = self.code.profiles.contains_key(&site)
+            || self.code.profiles.contains_key(&profile::Site {
+                kind: PROFILE_LAYOUT,
+                ..site
+            });
+        // Zero marks an exit that changing sample policy cannot repair.
+        misses.operations[misses.count] = if sampled { operation } else { 0 };
+        misses.count += 1;
+        if misses.count < misses.operations.len() {
+            return;
         }
+        let repairable = !misses.contains(0);
+        // A stale frame must not reset a newer entry's heat or policy.
+        if self.code.demote(id).is_err() || !repairable {
+            return;
+        }
+        let next = match self.code.bodies[owner].version.retry {
+            HelperRetry::Initial => HelperRetry::Selective,
+            HelperRetry::Selective => HelperRetry::Generic,
+            HelperRetry::Generic => return,
+        };
+        // Keep the exhausted log on the candidate for late exits. Only the
+        // baseline's copy is used to filter the next compilation request.
+        let failed = &self.code.bodies[id].version.misses;
+        let filter = if next == HelperRetry::Selective {
+            failed.clone()
+        } else {
+            None
+        };
+        let baseline = &mut self.code.bodies[owner].version;
+        baseline.misses = filter;
+        baseline.retry = next;
+        self.code.retire_helper_heat(definition);
     }
 
     fn grow_pool(&mut self) -> Result<(), LoadError> {
