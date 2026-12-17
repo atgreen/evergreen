@@ -1680,7 +1680,7 @@
 (defun emit-double-reduction (c operands load store)
   ;; Bounded chunk between polls. RDI/RSI are guarded vector bases,
   ;; RDX the tagged index, RCX the tagged limit, XMM0 the running sum.
-  (destructuring-bind (kind (flag out-i out-lo out-hi) a i limit lo hi &optional b) operands
+  (destructuring-bind (kind (flag out-i out-lo out-hi) a i limit lo hi &optional b bias) operands
     (let ((scalar (consp kind)) (slow (gensym)) (step (gensym)) (done (gensym)) (save (gensym)))
       (flet ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
              (branch (cc label)
@@ -1716,7 +1716,13 @@
                 (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
                 (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
                 (branch #x85 slow)
-                (emit #xf2 #x0f #x10 #x48 (- 8 egcl.abi::+heap-tag+))))
+                (emit #xf2 #x0f #x10 #x48 (- 8 egcl.abi::+heap-tag+)))
+              (when bias
+                (funcall load 0 bias)
+                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+                (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
+                (branch #x85 slow)
+                (emit #xf2 #x0f #x10 #x50 (- 8 egcl.abi::+heap-tag+))))
             (progn
               (dolist (source (if b (list a b) (list a)))
                 (funcall load 0 source)
@@ -1741,15 +1747,19 @@
             (let ((opcode (ecase (second kind)
                             (:add #x58) (:sub #x5c)
                             (:rational-product #x59) (:rational-divide #x5e))))
-              (ecase (third kind)
-                (:both (emit #xf2 #x0f opcode #xc0))
-                (:left (emit #xf2 #x0f opcode #xc1))
-                (:right
-                  ;; Keep XMM0 intact until TERM op ACC succeeds. A trap
-                  ;; resumes the original operation with both operands.
-                  (emit #x66 #x0f #x28 #xd1     ; MOVAPD XMM2, XMM1
-                        #xf2 #x0f opcode #xd0   ; XMM2 op XMM0
-                        #x66 #x0f #x28 #xc2)))) ; MOVAPD XMM0, XMM2
+              ;; Commit only after both operations succeed. On a trap the
+              ;; original loop replays this iteration from XMM0 and RDX.
+              ;; Separate instructions preserve rounding of the intermediate.
+              (cond (bias
+                     (emit #x66 #x0f #x28 (if (eq (third kind) :right) #xd9 #xd8)
+                           #xf2 #x0f opcode (if (eq (third kind) :left) #xd9 #xd8)
+                           #xf2 #x0f (ecase (sixth kind) (:add #x58) (:sub #x5c)) #xda
+                           #x66 #x0f #x28 #xc3))
+                    ((eq (third kind) :right)
+                     (emit #x66 #x0f #x28 #xd1     ; MOVAPD XMM2, XMM1
+                           #xf2 #x0f opcode #xd0   ; XMM2 op XMM0
+                           #x66 #x0f #x28 #xc2))   ; MOVAPD XMM0, XMM2
+                    (t (emit #xf2 #x0f opcode (if (eq (third kind) :both) #xc0 #xc1)))))
             (let ((opcode (ecase kind (:add #x58) (:sub #x5c)))
                   (offset (- 16 egcl.abi::+heap-tag+)))
               (if b
@@ -3157,6 +3167,8 @@
                                  (not (member saved (list (third bound) (third init))))))
                      (list site operation (third call) (fourth arg) (sixth call)))
                    (pop tail)))
+             (adjust (and site (member (second (car tail)) '(:add :sub)) (pop tail)))
+             (bias (fifth adjust))
              (write (take :copy))
              (limit (third bound)) (i (third init)) (tmp (third update))
              (left (fourth update)) (right (fifth update))
@@ -3175,7 +3187,11 @@
                     (< acc arity) (< term arity)
                     (<= arity limit) (<= arity i) (/= limit i)
                     (<= arity tmp) (not (member tmp (list limit i)))
-                    (eql (fourth write) tmp)))
+                    (eql (fourth write) (third (or adjust update)))))
+        (when adjust
+          ;; The second operand must remain invariant across chunks.
+          (check (and (eql (fourth adjust) tmp) (< bias arity) (/= bias acc)
+                      (<= arity (third adjust)) (not (member (third adjust) (list limit i))))))
         (let* ((one (take :constant)) (advance (take :add)) (back (take :jump))
                (done (take :label)) (ret (take :return)) (step (third one))
                (body (copy-core-function core)))
@@ -3192,12 +3208,14 @@
                 (append (ldiff ops loop-tail)
                         (list (new :constant zero 0) (new :copy lo zero) (new :copy hi zero)
                               (new :label chunk) (new :poll)
-                              (new :double-reduce (list :scalar (second update)
-                                                        (cond ((eql acc term) :both)
-                                                              ((eql acc right) :right)
-                                                              (t :left))
-                                                        (fourth call) definition)
-                                   (list flag i lo hi) acc i limit lo hi term)
+                              (apply #'new :double-reduce
+                                     (list :scalar (second update)
+                                           (cond ((eql acc term) :both)
+                                                 ((eql acc right) :right)
+                                                 (t :left))
+                                           (fourth call) definition (second adjust))
+                                     (list flag i lo hi) acc i limit lo hi term
+                                     (when adjust (list bias)))
                               (new :branch-nil flag miss) (new :branch-eq i limit finish)
                               (new :jump chunk) (new :label finish)
                               (new :words-double acc lo hi) (new :return acc)

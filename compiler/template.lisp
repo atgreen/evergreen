@@ -2767,11 +2767,15 @@
                ;; Keep argument evidence separate from callable identity.
                (when (and (consp *profile-t1*) (eq op :call) (= (length inputs) 2)
                           (member id *profile-t1*)
-                          (eq (second (first remaining)) :copy)
-                          (eq (fourth (first remaining)) dst)
-                          (eq (second (second remaining)) :constant)
-                          (eq (second (third remaining)) :add)
-                          (eq (second (fourth remaining)) :jump))
+                          (let* ((next (first remaining))
+                                 (adjust (and (member (second next) '(:add :sub))
+                                              (eql (fourth next) dst)))
+                                 (tail (if adjust (cdr remaining) remaining)))
+                            (and (eq (second (first tail)) :copy)
+                                 (eql (fourth (first tail)) (if adjust (third next) dst))
+                                 (eq (second (second tail)) :constant)
+                                 (eq (second (third tail)) :add)
+                                 (eq (second (fourth tail)) :jump))))
                  ;; The tag sampler reads RAX and RDX. Preserve the two
                  ;; staged arguments and leave the arity load by the call.
                  (emit #x48 #x89 #xf8 #x48 #x89 #xf2)

@@ -317,6 +317,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_join(call)
             check_double_inline(call)
             check_helper_reduction(call)
+            check_affine_loop(call, work)
             check_product_reductions(call, work)
             check_self_reductions(call)
             check_shared_pair(call, work)
@@ -2366,6 +2367,48 @@ def check_helper_reduction(call):
     call("(defun sum-step (x y) (incf *step-count*) (- x y))")
     assert call("(sum-loop 513 1.5d0 2d0)") == "-1024.5d0"
     assert call("*step-count*") == "513"
+
+
+def check_affine_loop(call, work):
+    for fn, expr in (("affine", "(+ (* x a) b)"),
+                     ("reverse-scale", "(- (* a x) b)"),
+                     ("square-shift", "(+ (* x x) b)")):
+        assert call(f"(defun {fn} (n x a b) (dotimes (i n x) (setq x {expr})))") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 1d0 1d0 0d0))")
+            time.sleep(.02)
+        allocated = call(f"(let ((x 1d0) (a 1d0) (b 0d0) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x a b) (- (egcl-prim:clock 5) start))")
+        assert allocated == "16", (fn, allocated)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        ops = [op.split()[0] for _, op in decode(body, work)]
+        i = ops.index("mulsd")
+        assert ops[i:i+6] == ["mulsd", "subsd" if fn == "reverse-scale" else "addsd",
+                              "movapd", "add", "cmp", "jb"], ops[i:i+6]
+    assert call("(affine 0 :keep nil nil)") == ":KEEP"
+    assert call("(affine 513 1.5d0 1d0 2d0)") == "1027.5d0"
+    assert call("(reverse-scale 3 2d0 3d0 1d0)") == "41.0d0"
+    assert call("(square-shift 3 1d0 nil 1d0)") == "26.0d0"
+    # The product rounds to one before adding -1. FMA would retain -2^-54.
+    assert call("(zerop (affine 1 (+ 1d0 (expt 2d0 -27)) (- 1d0 (expt 2d0 -27)) -1d0))") == "T"
+    assert call("(handler-case (affine 400 1d0 8d0 0d0) "
+                "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "*"
+    assert call("(handler-case (affine 1 5d307 2d0 1d308) "
+                "(floating-point-overflow (c) (list (arithmetic-error-operation c) "
+                "(= (first (arithmetic-error-operands c)) 1d308))))") == "(+ T)"
+    assert call("(affine 3 2 3 1)") == "67"
+    assert call("(affine 3 2d0 3d0 1)") == "67.0d0"
+    # A use of the old accumulator after the product varies on every trip.
+    call("(defun changing-offset (n x a) (dotimes (i n x) (setq x (+ (* x a) x))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'changing-offset)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 1000) (changing-offset 32 1d0 1d0))")
+        time.sleep(.02)
+    assert call("(changing-offset 3 2d0 3d0)") == "128.0d0"
 
 
 def check_product_reductions(call, work):

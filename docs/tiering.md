@@ -2771,6 +2771,21 @@ the ordinary call. For `(setq x (/ y x))`, a zero divisor or other
 enabled trap leaves XMM0 unchanged for the original division, with Y
 as the numerator. Exact rational division stays in the library.
 
+A guarded binary call may feed an addition or subtraction before the
+accumulator is stored. For example, the following loop rounds the
+product before adding the offset.
+
+```lisp
+(defun affine (n x scale offset)
+  (dotimes (i n x) (setq x (+ (* x scale) offset))))
+```
+
+T2 requires the offset to be an invariant double argument. Each chunk
+loads it into XMM2. Separate MULSD and ADDSD instructions compute the
+next value in XMM3. Only then does the loop replace XMM0. If ADDSD
+traps, the original iteration starts from the old accumulator and
+recomputes the product so the condition reports the correct operands.
+
 ### Operand profiles for named x86-64 vector loops
 
 For a named helper containing a jump, T1 samples the layout at each
