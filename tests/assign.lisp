@@ -550,6 +550,25 @@
   (allocation-must-fail m (machine-function-assignment m)))
 
 ;; The comparison must dominate the read and every path to the latch.
+;; The branch snapshot still needs two T1 homes after the comparison
+;; bypasses its temporary. Reject an unrelated physical source for it.
+(let* ((core (test-core 1 7
+                        '((1 :vector-call 1 :length 0) (2 :constant 2 1)
+                          (3 :label head) (4 :poll) (5 :copy 3 2)
+                          (6 :branch-real-ge 3 1 done 1)
+                          (7 :svref 4 0 2 2) (8 :constant 5 2)
+                          (9 :add 2 2 5) (10 :jump head) (11 :label done) (12 :return 2))))
+       (m (build-assigned-machine core 1 1 :target :x64 :guard-fixnums :helper))
+       (plan (machine-function-assignment m))
+       (snapshot (instruction-before (machine-op-source (live-site m 6))))
+       (recipe (gethash (resume-state-key snapshot) (assignment-recipes plan)))
+       (sources (frame-recipe-sources recipe)))
+  (assert (eq :dead (machine-op-opcode (live-site m 5))))
+  (assert (and (assoc 2 sources) (assoc 3 sources)
+               (equal (second (assoc 2 sources)) (second (assoc 3 sources)))))
+  (setf (second (assoc 3 sources)) (second (assoc 1 sources)))
+  (allocation-must-fail m plan))
+
 ;; Rebinding the limit destroys invariance even with a unit stride.
 (let ((egcl.abi::*machine-target* :x64))
   (dolist (variant '(:bypass :rebind :skip-test))

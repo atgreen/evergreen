@@ -45,6 +45,20 @@
 (defun recovery-names (state)
   (when state (tagged-operands (resume-state-bindings state))))
 
+(defun recovery-inputs (names op)
+  ;; Preserve the original T1 homes. A forwarded comparison can read
+  ;; both homes from the same live SSA definition, even after a poll.
+  (when (and names op (eq :template (machine-op-opcode op))
+             (member (instruction-op (machine-op-source op)) '(:branch-real-ge :exit-ge))
+             (equal '(:flags) (machine-op-clobbers op)))
+    (let ((original (first (instruction-inputs (machine-op-source op))))
+          (index (first (machine-op-inputs op))))
+      (unless (eq original index)
+        (assert (eq index (copy-source original (ssa-name-block original))))
+        (return-from recovery-inputs
+          (loop for name in names collect (if (eq name original) index name))))))
+  names)
+
 (defun compute-live-plan (machine)
   ;; Number in RPO, with an explicit entry and exit even in empty
   ;; preheaders. Each SSA name owns disjoint half-open segments. Keep
@@ -73,8 +87,8 @@
                      (assert part)
                      (setf (live-segment-end part) (1+ point))
                      (push (live-use point kind owner cost) (live-segment-uses part))))
-                 (recover (state)
-                   (dolist (name (recovery-names state))
+                 (recover (state &optional op)
+                   (dolist (name (recovery-inputs (recovery-names state) op))
                      (use name :recovery state 0))))
           (setf (aref blocks index) block)
           (mapc #'start (tagged-operands (bb-parameters b)))
@@ -84,7 +98,7 @@
               (setf (gethash op positions) point)
               (let ((fixed (member :fixed (machine-op-clobbers op))))
                 (when fixed (push (cons point (cdr fixed)) reservations)))
-              (recover (instruction-before inst))
+              (recover (instruction-before inst) op)
               (dolist (name (machine-op-inputs op)) (use name :input op weight))
               (incf point)
               (when (member :all (machine-op-clobbers op))
@@ -149,7 +163,7 @@
               (decf cursor)
               (assert (= cursor (gethash op (live-plan-positions plan))))
               (read-names (machine-op-inputs op))
-              (read-names (recovery-names (instruction-before inst)))))
+              (read-names (recovery-inputs (recovery-names (instruction-before inst)) op))))
           (assert (equal barriers (live-block-barriers block)))
           (assert (= (decf cursor) (live-block-start block)))
           (mapc #'define (tagged-operands (bb-parameters b)))
@@ -488,12 +502,17 @@
     proofs))
 
 (defun select-vector-inductions (machine)
-  (let ((proofs (vector-induction-proofs machine)))
+  (let ((proofs (vector-induction-proofs machine)) forwarded)
     (when proofs
-      (loop for ops across (machine-function-blocks machine) do
-        (dolist (op ops)
+      (dolist (block (cfg-blocks (machine-function-cfg machine)))
+        (dolist (op (aref (machine-function-blocks machine) (bb-index block)))
           (let* ((inst (machine-op-source op)) (proof (gethash inst proofs)))
             (cond ((eq proof :compare)
+                   (let* ((args (machine-op-inputs op))
+                          (index (copy-source (first args) block)))
+                     (unless (eq index (first args))
+                       (setf (machine-op-inputs op) (list index (second args))
+                             forwarded t)))
                    (setf (machine-op-clobbers op) '(:flags)
                          (machine-op-fixnum-mask op) 3))
                   ((and proof (member (machine-op-opcode op) '(:generic-arithmetic :guard-add)))
@@ -504,7 +523,8 @@
                          (machine-op-clobbers op) '(:flags)
                          (machine-op-fixnum-mask op) 0
                          (machine-op-no-overflow op) :induction
-                         (gethash (instruction-id inst) (machine-function-sites machine)) op)))))))))
+                         (gethash (instruction-id inst) (machine-function-sites machine)) op)))))))
+    forwarded))
 
 (defun svref-bounds-proved-p (machine block op)
   (eql 0 (vector-loop-minimum machine block op)))
@@ -711,7 +731,7 @@
                  (when (member (instruction-op inst) '(:car :cdr :svref))
                    (setf (machine-op-outputs op) nil)))))
             (keep (machine-op-inputs op))
-            (keep (recovery-names (instruction-before inst)))))))))
+            (keep (recovery-inputs (recovery-names (instruction-before inst)) op))))))))
 
 (defun attach-liveness (machine &optional helper)
   (when (and (eq (machine-function-target machine) :x64)
@@ -723,7 +743,8 @@
   ;; declarations see the exact result of ADD, including across blocks.
   (when helper
     (guard-helper-vectors machine)
-    (select-vector-inductions machine))
+    (when (select-vector-inductions machine)
+      (prune-unused-results machine)))
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
