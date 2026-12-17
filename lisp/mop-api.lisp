@@ -105,28 +105,31 @@
         (unless (assoc (car row) out)
           (push (list (car row) nil (cdr row)) out))))))
 
-;;; Slot definition fields: name initargs initform initfunction type
-;;; allocation readers writers location documentation.
+;;; A slot definition: an instance of KIND made with AMOP's initargs.
 (defun %slot-definition (kind name initargs initfunction info location)
-  (%mop-instance kind (vector name initargs (getf info :initform) initfunction
-                              (getf info :type t) (getf info :allocation :instance)
-                              (getf info :readers) (getf info :writers) location
-                              (getf info :documentation))))
+  (let ((args (list :name name :initargs initargs :initform (getf info :initform)
+                    :initfunction initfunction :type (getf info :type t)
+                    :allocation (getf info :allocation :instance)
+                    :documentation (getf info :documentation))))
+    (if (eq kind 'egcl-mop:standard-direct-slot-definition)
+        (setf args (list* :readers (getf info :readers) :writers (getf info :writers) args))
+        (setf args (list* :location location args)))
+    (%instantiate (%classes-table) (find-class kind) args)))
 
-(defun %slot-definition-field (slot index)
+(defun %slot-definition-field (slot name)
   (unless (%class-instance-p slot 'egcl-mop:slot-definition)
     (error 'type-error :datum slot :expected-type 'egcl-mop:slot-definition))
-  (svref (%instance-fields slot) index))
+  (if (slot-exists-p slot name) (slot-value slot name) nil))
 
-(defun %slot-definition-name (slot) (%slot-definition-field slot 0))
-(defun %slot-definition-initargs (slot) (%slot-definition-field slot 1))
-(defun %slot-definition-initform (slot) (%slot-definition-field slot 2))
-(defun %slot-definition-initfunction (slot) (%slot-definition-field slot 3))
-(defun %slot-definition-type (slot) (%slot-definition-field slot 4))
-(defun %slot-definition-allocation (slot) (%slot-definition-field slot 5))
-(defun %slot-definition-readers (slot) (%slot-definition-field slot 6))
-(defun %slot-definition-writers (slot) (%slot-definition-field slot 7))
-(defun %slot-definition-location (slot) (%slot-definition-field slot 8))
+(defun %slot-definition-name (slot) (%slot-definition-field slot 'name))
+(defun %slot-definition-initargs (slot) (%slot-definition-field slot 'initargs))
+(defun %slot-definition-initform (slot) (%slot-definition-field slot 'initform))
+(defun %slot-definition-initfunction (slot) (%slot-definition-field slot 'initfunction))
+(defun %slot-definition-type (slot) (%slot-definition-field slot 'type))
+(defun %slot-definition-allocation (slot) (%slot-definition-field slot 'allocation))
+(defun %slot-definition-readers (slot) (%slot-definition-field slot 'readers))
+(defun %slot-definition-writers (slot) (%slot-definition-field slot 'writers))
+(defun %slot-definition-location (slot) (%slot-definition-field slot 'location))
 
 ;;; The objects for CLASS's current direct or effective slots, made once
 ;;; per slot list: a redefined class has a new list and gets new objects.
@@ -319,3 +322,34 @@
                  (cond ((< pa pb) (return t))
                        ((> pa pb) (return nil)))))))
       (values (mapcar #'fifth (stable-sort applicable #'earlier)) t))))
+
+;;; COMPUTE-CLASS-PRECEDENCE-LIST (CLHS 4.3.5, AMOP 5.5): computed afresh
+;;; from the direct superclasses.
+(defun %compute-class-precedence-list (class)
+  (%compute-precedence (%mop-class class)))
+
+;;; ENSURE-CLASS (AMOP 5.5): define or redefine the class NAME from
+;;; canonicalized slot specifications (plists with :NAME, :INITARGS,
+;;; :INITFORM, :INITFUNCTION, :READERS, :WRITERS, :ALLOCATION, :TYPE,
+;;; :DOCUMENTATION) and default initargs (INITARG FORM FUNCTION).
+(defun %ensure-class (name &rest initargs &key direct-superclasses direct-slots
+                                            direct-default-initargs (metaclass 'standard-class)
+                      &allow-other-keys)
+  (declare (ignore initargs))
+  (let* ((bases (or (mapcar (lambda (c) (if (%meta-p c) (%meta-name c) c)) direct-superclasses)
+                    (list 'standard-object)))
+         (probe (%new-meta name))
+         (metaclass (if (%meta-p metaclass) (%meta-name metaclass) metaclass)))
+    (setf (%meta-parents probe) (mapcar (lambda (base) (find-class base)) bases))
+    (%define-class name bases (mapcar #'%meta-name (%compute-precedence probe))
+                   (mapcar (lambda (spec)
+                             (list (getf spec :name) (getf spec :initargs)
+                                   (getf spec :initfunction)
+                                   (eq (getf spec :allocation) :class)
+                                   (list :initform (getf spec :initform) :type (getf spec :type t)
+                                         :allocation (getf spec :allocation :instance)
+                                         :readers (getf spec :readers) :writers (getf spec :writers)
+                                         :documentation (getf spec :documentation))))
+                           direct-slots)
+                   (mapcar (lambda (row) (cons (first row) (third row))) direct-default-initargs)
+                   metaclass)))
