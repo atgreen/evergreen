@@ -124,9 +124,11 @@
 (defun %rassoc-if-not (pred alist &key key) (%assoc-scan pred alist key t t))
 
 (defun %rassoc (item alist &key key (test #'eql supplied) (test-not nil negate))
+  ;; Keep ITEM in the caller instead of capturing it in a unary predicate.
   (let ((fn (%choose-test test supplied test-not negate)))
-    (%assoc-scan (lambda (v) (let ((hit (funcall fn item v))) (if negate (not hit) hit)))
-                 alist key t nil)))
+    (dolist (entry alist)
+      (when (and (consp entry) (%test-match item (cdr entry) key fn negate))
+        (return-from %rassoc entry)))))
 
 (defun %member-if-not (pred list &key key)
   (loop while list do

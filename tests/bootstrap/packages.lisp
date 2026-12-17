@@ -23,6 +23,18 @@
 (load "../../compiler/bootstrap/packages.lisp")
 (in-package #:egcl.xc)
 
+;; Only keyword designators are translated for RASSOC. Preserve data
+;; symbols and the caller's list of options even under APPLY.
+(let* ((s (new-session)) (name (gensym)) (test (gensym))
+       (lookup (designated-helper s "RASSOC" #'rassoc))
+       (pair (cons :hit name))
+       (options (list :key name :test test)))
+  (setf (gethash name (session-helpers s)) #'car
+        (gethash test (session-helpers s)) #'eql)
+  (assert (eq pair (funcall lookup name (list nil pair))))
+  (assert (eq :hit (car (apply lookup name (list (list :hit name)) options))))
+  (assert (equal options (list :key name :test test))))
+
 (let* ((w (make-world)) (s (new-session w))
        (hidden (intern "HOST-ONLY-MARKER" :keyword)))
   (setf (world-package-library w) (define-package w "EGCL-PACKAGES"))

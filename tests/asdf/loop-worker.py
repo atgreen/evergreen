@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_shared_pair(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
+            check_rassoc(call)
             check_indirect_order(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
@@ -2111,6 +2112,14 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_rassoc(call):
+    # A character escape lookup must not allocate a predicate per character.
+    call(r"(defun escape-lookup (ch) (rassoc ch '((:a . #\a) nil (:b . #\b))))")
+    assert call(r"(car (escape-lookup #\b))") == ":B"
+    assert call(r"(let ((start (egcl-prim:clock 5))) (dotimes (i 1000) (escape-lookup #\z)) "
+                "(- (egcl-prim:clock 5) start))") == "0"
 
 
 def check_indirect_order(call, work):

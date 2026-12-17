@@ -132,6 +132,12 @@
 (defun helper-designator (s fn)
   (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn))
 
+(defun resolve-helper-keywords (s options)
+  (loop for tail on options by #'cddr
+        when (and (cdr tail) (member (car tail) '(:key :test :test-not)) (cadr tail))
+          do (setf (cadr tail) (helper-designator s (cadr tail))))
+  options)
+
 (defun designated-helper (s name fn)
   ;; Only function positions accept designators. In particular LIST in
   ;; (MERGE 'LIST ...) and symbols used as SUBST data must stay symbols.
@@ -150,15 +156,20 @@
                          ((or secondp (member name '("SUBST" "NSUBST" "NSUBSTITUTE")
                                               :test #'equal)) 3)
                          (t 2))))
-    (lambda (&rest args)
-      (let ((copy (copy-list args)))
-        (when (and position (nthcdr position copy))
-          (setf (car (nthcdr position copy)) (helper-designator s (nth position copy))))
-        (unless variadic
-          (loop for tail on (nthcdr required copy) by #'cddr
-                when (and (cdr tail) (member (car tail) '(:key :test :test-not)) (cadr tail))
-                  do (setf (cadr tail) (helper-designator s (cadr tail)))))
-        (apply fn copy)))))
+    ;; When both required arguments are data, a plain two-argument
+    ;; call needs neither a rest list nor a mutable copy for translation.
+    (if (and (not position) (= required 2))
+        (lambda (a b &rest options)
+          (if options
+              (apply fn a b (resolve-helper-keywords s (copy-list options)))
+              (funcall fn a b)))
+        (lambda (&rest args)
+          (let ((copy (copy-list args)))
+            (when (and position (nthcdr position copy))
+              (setf (car (nthcdr position copy)) (helper-designator s (nth position copy))))
+            (unless variadic
+              (resolve-helper-keywords s (nthcdr required copy)))
+            (apply fn copy))))))
 
 (defun install-predicate-helpers (register)
   ;; Direct tests are open coded. Higher-order calls and FDEFINITION
