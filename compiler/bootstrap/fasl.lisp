@@ -325,9 +325,7 @@
          ;; this path. No operation above can publish an intermediate state.
          (return (and (<= 1 (length results) 3) (not (member nil results))
                       (if (member :pair results)
-                          ;; A surviving cycle needs the original heap write.
-                          (and (not (eq head :pair)) (not (eq tail :pair))
-                               (list* :cons head tail results))
+                          (list* :cons head tail results)
                           results)))))
       (otherwise (return nil)))))
 

@@ -2745,9 +2745,15 @@
                  (:cons
                   ;; Ordinary CONS provides a mapped refill poll. Emit it
                   ;; once even when several results alias the same pair.
-                  (let ((pair (materialize
-                               (list :cons (materialize (second node))
-                                     (materialize (third node))))))
+                  ;; Initialize self-links to NIL so every field is valid
+                  ;; at a safepoint. Use the ordinary %WRITE-CAR/CDR
+                  ;; operations to install the new identity before return.
+                  (let* ((head (second node)) (tail (third node))
+                         (pair (materialize
+                                (list :cons (materialize (if (eq head :pair) '(:nil) head))
+                                      (materialize (if (eq tail :pair) '(:nil) tail))))))
+                    (when (eq head :pair) (materialize (list :symbol-cell 6 pair pair)))
+                    (when (eq tail :pair) (materialize (list :symbol-cell 7 pair pair)))
                     (emit (cons :return (mapcar #'materialize
                                                 (substitute pair :pair (cdddr node)))))))
                  (otherwise (emit (cons :return (mapcar #'materialize node)))))))
@@ -3417,11 +3423,9 @@
              (pair-results-valid-p (fourth node) fields actuals (1- depth)))))
     ((eq (first node) :cons)
      (and (<= 4 (length node) 6)
-          (pair-result-operand-p (second node) fields actuals)
-          (pair-result-operand-p (third node) fields actuals)
           (member :pair (cdddr node))
           (every (lambda (h) (or (eq h :pair) (pair-result-operand-p h fields actuals)))
-                 (cdddr node))))
+                 (cdr node))))
     (t (and (<= 1 (length node) 3)
             (every (lambda (h) (pair-result-operand-p h fields actuals)) node)))))
 

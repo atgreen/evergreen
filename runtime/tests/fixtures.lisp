@@ -368,7 +368,8 @@
   (assert (not (shared-pair-reader-p (test-core 2 4 ops) 2))))
 
 (assert (pair-results-valid-p '(:cons 0 1 :pair 0 :pair) '(0 1) '(2 :pair) 2))
-(dolist (invalid '((:cons 0 1 0) (:cons :pair 1 :pair) (:cons 0 99 :pair)
+(assert (pair-results-valid-p '(:cons :pair :pair :pair) '(0 1) '(2 :pair) 2))
+(dolist (invalid '((:cons 0 1 0) (:cons :pair 1 0) (:cons 0 99 :pair)
                    (:cons 0 1 :pair 0 1 0) (:cons 0 1 :pair 99)))
   (assert (not (pair-results-valid-p invalid '(0 1) '(2 :pair) 2))))
 

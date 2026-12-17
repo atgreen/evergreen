@@ -2527,7 +2527,34 @@ def check_pair_identity(call, work):
         assert call(f"(multiple-value-bind (a b) ({fn} 4 5 t) (egcl-ext:gc :full t) "
                     "(list (eq a b) a))") == "(T (4 . 5))"
 
-    # An escaping cycle must retain the original heap write.
+    # Escaping self-links need one cell. The other path reads through
+    # the cycle privately and must not pay for that allocation.
+    for field, other, value in (("cdr", "car", 1), ("car", "cdr", 2)):
+        fn = promote("cycle-" + field, "p v q",
+                     f"(setf ({field} p) q) (if v ({other} ({field} p)) (values p q))",
+                     "p v p", file=field == "car")
+        assert allocated(fn) == "0", fn
+        assert call(f"({fn} 1 2 t)") == str(value)
+        check_conditional_allocation(fn)
+        assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 nil) "
+                    "(- (egcl-prim:clock 5) n))") == "16"
+        assert call(f"(let ((x (list 7))) (multiple-value-bind (p q) ({fn} x x nil) "
+                    f"(egcl-ext:gc :full t) (and (eq p q) (eq ({field} p) q) "
+                    f"(eq ({other} p) x))))") == "T"
+
+    fn = promote("both-links", "p v q",
+                 "(setf (car p) q (cdr q) p) (if v (if (eq (car p) (cdr q)) t nil) (values p q))",
+                 "p v p")
+    assert allocated(fn) == "0"
+    assert call(f"({fn} 1 2 t)") == "T"
+    assert call(f"(dotimes (i 100000 :pass) (multiple-value-bind (p q) ({fn} i i nil) "
+                "(unless (and (eq p q) (eq (car p) q) (eq (cdr q) p)) "
+                '(error "broken self-links"))))') == ":PASS"
+    call("(defun inspect-both-links (p v q) (values p q))")
+    assert call(f"(multiple-value-bind (a b) ({fn} 4 5 t) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (4 . 5))"
+
+    # An unconditional escape still needs one heap cell.
     fn = promote("cycle", "p v q", "(setf (cdr p) q) (values (cdr q) p)", "p v p")
     assert allocated(fn) == "16"
     assert call(f"(multiple-value-bind (a b) ({fn} 1 2 nil) (egcl-ext:gc :full t) "
