@@ -4808,3 +4808,40 @@ the guard, moving the two products from 0xa9/0xb2 to 0xb9/0xc2.
 
 The flag alternates predictably and both multipliers are constants.
 These timings do not estimate the cost of unpredictable branches.
+
+### Scalar double products and quotients
+
+Compare default builds of 37f768771 and the candidate on Linux x86-64
+(Core Ultra 7 255H, powersave, pinned to CPU 4 with taskset). Evaluate
+one definition per fresh REPL, substituting / for * in the second run.
+
+```lisp
+(defun reverse-add (n x y)
+  (dotimes (i n x) (setq x (* y x))))
+```
+
+For multiplication use x = 1d0 and y = 1.0000000000000002d0. For division
+use x = 2d0 and y = 6d0, so the result alternates between 3 and 2.
+Run 1,024 steps in T1, then ten calls of 30,780 steps separated by
+10 ms. Continue training until (egcl-ext:function-tier 'reverse-add)
+returns 2. Warm up with one million steps. Time repeated million-step
+calls with GET-INTERNAL-RUN-TIME, checking each result against
+1.0000000002220446d0 or 2d0 respectively. Use 12 calls for the baseline
+and 350 products or 110 quotients of one million steps each for the
+candidate. Confirm tier 2 again after timing.
+
+Median CPU ns per step over 21 randomized blocks. Intervals are the
+2.5th and 97.5th percentiles of 10,000 bootstrap resamples of the
+median paired ratio (seed 4321). The placement control inserts 16 NOPs
+before the step label in emit-double-reduction, shifting the arithmetic
+instruction from offset 19 to 35 modulo 64.
+
+| Operation | Before | After | Shifted | After / before (95% interval) |
+|---|---:|---:|---:|---:|
+| y * x | 76.46 | 0.853 | 0.854 | 0.01118 [0.01002, 0.01121] |
+| y / x | 43.41 | 2.119 | 2.120 | 0.05484 [0.04494, 0.05544] |
+
+The installed code grows from 320 to 1,054 bytes including recovery.
+For 513 steps with x = 2d0 and y = 1d0, allocation drops from 8,208
+to 16 bytes for either operation. These loops isolate repeated calls
+with stable bindings and double operands.

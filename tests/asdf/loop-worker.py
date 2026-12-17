@@ -317,6 +317,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_join(call)
             check_double_inline(call)
             check_helper_reduction(call)
+            check_product_reductions(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -631,6 +632,16 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert [op.split()[0] for _, op in rows[add - 4:add + 4]] == [
         "movabs", "movabs", "cmp", "jne", "addsd", "add", "cmp", "jb"]
     assert int(rows[add + 3][1].split()[1], 16) == rows[add - 4][0]
+    for fn, opcode in (("SCALE-LEFT", "mulsd"), ("SCALE-RIGHT", "mulsd"),
+                       ("DIVIDE-LEFT", "divsd"), ("DIVIDE-RIGHT", "divsd")):
+        [body] = installed(dump, "COMMON-LISP-USER::" + fn)
+        rows = decode(body, work)
+        step, = [i for i, (_, op) in enumerate(rows) if op.startswith(opcode)]
+        branch = next(op for _, op in rows[step:] if op.startswith("jb "))
+        start = int(branch.split()[1], 16)
+        hot = [op.split()[0] for pc, op in rows[:step] if pc >= start]
+        assert hot == ["movabs", "movabs", "cmp", "jne"] + (
+            ["movapd"] if fn.endswith("RIGHT") else []), (fn, hot)
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
@@ -2071,6 +2082,42 @@ def check_helper_reduction(call):
     call("(defun sum-step (x y) (incf *step-count*) (- x y))")
     assert call("(sum-loop 513 1.5d0 2d0)") == "-1024.5d0"
     assert call("*step-count*") == "513"
+
+
+def check_product_reductions(call, work):
+    for fn, op, args in (("scale-left", "*", "x y"), ("scale-right", "*", "y x"),
+                         ("divide-left", "/", "x y"), ("divide-right", "/", "y x"),
+                         ("opaque-scale", "*", "x y"), ("opaque-divide", "/", "y x")):
+        opaque = fn.startswith("opaque")
+        decl = f"(declare (notinline {op}))" if opaque else ""
+        form = f"(defun {fn} (n x y) {decl} (dotimes (i n x) (setq x ({op} {args}))))"
+        if fn == "divide-right":
+            (work / "divide.lisp").write_text(form)
+            assert call('(load (compile-file "divide.lisp" :verbose nil))') == "T"
+        else:
+            assert call(form) == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 2d0 1d0))")
+            time.sleep(.02)
+        expected = "0.5d0" if op == "/" and args == "y x" else "2.0d0"
+        assert call(f"({fn} 513 2d0 1d0)") == expected
+        allocated = call(f"(let ((x 2d0) (y 1d0) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x y) (- (egcl-prim:clock 5) start))")
+        assert allocated == ("8208" if opaque else "16"), (fn, allocated)
+    assert call("(scale-right 3 2d0 3d0)") == "54.0d0"
+    assert call("(divide-left 3 16d0 2d0)") == "2.0d0"
+    assert call("(divide-right 256 4d0 2d0)") == "4.0d0"
+    assert call("(divide-right 257 4d0 2d0)") == "0.5d0"
+    assert call("(divide-left 3 1 2)") == "1/8"
+    assert call("(divide-right 0 :keep 0d0)") == ":KEEP"
+    assert call("(handler-case (divide-right 1 0d0 1d0) "
+                "(division-by-zero (c) (arithmetic-error-operands c)))") == "(1.0d0 0.0d0)"
+    assert call("(handler-case (scale-right 400 1d0 8d0) "
+                "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (= (first args) 8d0) "
+                "(> (second args) 1d307)))))") == "(* T T)"
 
 
 def check_double_join(call):

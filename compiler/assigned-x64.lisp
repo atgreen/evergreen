@@ -1701,7 +1701,7 @@
         ;; Check every lookup. A replacement resumes the original loop
         ;; with exactly the completed prefix in XMM0 and RDX.
         (when (and scalar (fourth kind))
-          (x64-guard-binding c (fourth kind) slow 0))
+          (x64-guard-binding c (fourth kind) slow (fifth kind)))
         (if scalar
             (let ((opcode (ecase (second kind)
                             (:add #x58) (:sub #x5c)
@@ -3014,7 +3014,7 @@
             ((and osr (member op '(:label :jump :branch-eq :branch-nil :add :sub :poll))))
             (t (return nil))))))
 
-(defun lower-double-accumulator (core &optional site callee)
+(defun lower-double-accumulator (core &optional site operation (definition 0))
   ;; Preserve the declaration checks before a counted loop. Only the
   ;; original entry can reach the new chunk, with index zero.
   (let* ((ops (core-function-operations core))
@@ -3036,18 +3036,13 @@
              (call (and site (take :call)))
              (update
                (if site
-                   (let* ((steps (core-function-operations callee)) (op (first steps))
-                          (saved (third arg)))
-                     ;; Only a pure binary body returning its sole result.
-                     ;; The original call stays in LOOP-TAIL for all misses.
+                   (let ((saved (third arg)))
+                     ;; Keep the original call in LOOP-TAIL for all misses.
                      (check (and (eql site (first call)) (= (length call) 6)
+                                 (not (member site (core-function-notinline core)))
                                  (eql (fifth call) saved) (<= arity saved)
-                                 (not (member saved (list (third bound) (third init))))
-                                 (= (core-function-arity callee) 2)
-                                 (= (length steps) 2) (member (second op) '(:add :sub))
-                                 (eql (fourth op) 0) (eql (fifth op) 1)
-                                 (equal (cdr (second steps)) (list :return (third op)))))
-                     (list site (second op) (third call) (fourth arg) (sixth call)))
+                                 (not (member saved (list (third bound) (third init))))))
+                     (list site operation (third call) (fourth arg) (sixth call)))
                    (pop tail)))
              (write (take :copy))
              (limit (third bound)) (i (third init)) (tmp (third update))
@@ -3086,7 +3081,7 @@
                               (new :label chunk) (new :poll)
                               (new :double-reduce (list :scalar (second update)
                                                         (if (eql acc right) :right :left)
-                                                        (fourth call))
+                                                        (fourth call) definition)
                                    (list flag i lo hi) acc i limit lo hi term)
                               (new :branch-nil flag miss) (new :branch-eq i limit finish)
                               (new :jump chunk) (new :label finish)

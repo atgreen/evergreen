@@ -226,6 +226,22 @@
           (values (list (first call) definition (packed-core-fields body) :named extra) pin))))))
 
 #+egcl
+(defun linked-double-candidate (core pools)
+  ;; The owner can identify fixed library imports even in a plain image
+  ;; without linked Core. Never infer the operator from a printed name.
+  (let* ((ops (core-function-operations core))
+         (site (inline-double-site ops))
+         (call (and site (assoc site ops))))
+    (when (and (eq (second call) :call) (= (length call) 6)
+               (not (member site (core-function-notinline core))))
+      (let* ((slot (fourth call)) (fn (aref (aref pools 0) slot))
+             (helpers (session-helpers (resident-session)))
+             (op (and (functionp fn)
+                      (cond ((eq fn (gethash '* helpers)) :rational-product)
+                            ((eq fn (gethash '/ helpers)) :rational-divide)))))
+        (when op (list site slot op :linked-double))))))
+
+#+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
@@ -278,13 +294,25 @@
                                  ((and (eq (second call) :save-invoke)
                                        (>= hits 16) (>= (* hits 100) (* samples 95)))
                                   (let ((fields (primary-inline-fields fn name callee)))
-                                    (when fields (list site definition fields :primary)))))))
+                                    (when fields (list site definition fields :primary))))
+                                 ((eq egcl.abi::*machine-target* :x64)
+                                  (linked-double-candidate core (aref (cdr record) 0))))))
                     (values (coerce (encode-metadata (session-world (resident-session))
                                                      (list* (packed-core-fields core) candidate readers))
                                     'simple-vector)
                             pins))))
             (error () nil))
           (aref (cdr record) 0)))))
+
+#+egcl
+(defun inline-double-operation (callee)
+  ;; Only a pure binary body returning its sole result.
+  (let* ((steps (core-function-operations callee)) (op (first steps)))
+    (and (= (core-function-arity callee) 2)
+         (= (length steps) 2) (member (second op) '(:add :sub))
+         (eql (fourth op) 0) (eql (fifth op) 1)
+         (equal (cdr (second steps)) (list :return (third op)))
+         (second op))))
 
 #+egcl
 (defun compile-helper-t2 (bytes observations imports)
@@ -308,6 +336,17 @@
                        original)))
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
+          (when (eq (fourth indirect) :linked-double)
+            ;; The publisher verifies the definition against the original
+            ;; callable and patches the guard to read its live binding.
+            (let* ((slot (second indirect))
+                   (definition (and (< slot (length imports)) (aref imports slot))))
+              (when (and (eq core original) definition (plusp definition)
+                         (profiled-heap-pair-p (first indirect) observations))
+                (setf core (or (funcall 'lower-double-accumulator original (first indirect)
+                                       (third indirect) definition)
+                               original))))
+            (setf indirect nil))
           (when (and (eq core original) (eq (fourth indirect) :masked))
             (let* ((call (assoc (first indirect) (core-function-operations core)))
                    (raw (unpack-core-fields 'callee (third indirect))))
@@ -332,7 +371,7 @@
                                 (profiled-heap-pair-p (inline-double-site (core-function-operations core))
                                                       observations)
                                 (or (funcall 'lower-double-accumulator caller (first indirect)
-                                             (second (second path)))
+                                             (inline-double-operation (second (second path))))
                                     (funcall 'lower-double-run (flatten-inline-path path t) nil caller))))
                    (result (handler-case
                                (cond (double

@@ -2755,6 +2755,17 @@ a trapped operation resumes the original loop at the failing index.
 The completed prefix is boxed once when needed. Zero trips preserve
 the original object and skip the call entirely.
 
+Binary `*` and `/` in an accumulator loop use the same argument
+sampling and recovery path. For these calls the owner compares the
+actual imported function with the registered library function. Only
+the operation and local slot number travel to the worker. The linker
+checks the original definition and binds the guard to its live cell.
+This also works in the default image without the library's Core.
+NOTINLINE, unrelated functions and unsupported operand layouts keep
+the ordinary call. For `(setq x (/ y x))`, a zero divisor or other
+enabled trap leaves XMM0 unchanged for the original division, with Y
+as the numerator. Exact rational division stays in the library.
+
 ### Operand profiles for named x86-64 vector loops
 
 For a named helper containing a jump, T1 samples the layout at each
