@@ -65,6 +65,8 @@
            m)))
   (let ((m (compile-ops '((1 :copy 2 0) (2 :copy 3 2) (3 :copy 4 3)
                           (4 :constant 4 7) (5 :return 4)))))
+    ;; Stack emission sees the same pruned sites with no operands.
+    (assert (plusp (length (emit-selected-stack m))))
     (dolist (id '(1 2 3))
       (let ((op (live-site m id)))
         (assert (and (eq :dead (machine-op-opcode op))

@@ -542,6 +542,8 @@ All incoming values of a phi must qualify, including every backedge."
   (let ((op (machine-op-opcode selected))
         (inputs (machine-op-inputs selected))
         (imm (machine-op-immediate selected)))
+    ;; Pruning retains the Core site for recovery but removes its operands.
+    (when (eq op :dead) (return-from encode-stack-operation))
     (when (eq op :copy)
       (funcall load-home 0 (ssa-name-variable (first inputs)))
       (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)
