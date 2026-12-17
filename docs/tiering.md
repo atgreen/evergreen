@@ -279,11 +279,13 @@ Each selected body has at most 192 Core operations.
 A saved CLOS helper needs at least 65,536 events at one site. Other
 saved helpers need 1,048,576 to avoid starting the worker for routine
 package lookup, FASL loading or short bursts of output.
-For selected helpers with more than 16 frame slots the builder reuses
-slots for temporaries with disjoint lifetimes before emitting T1 and
-saving Core. T2 uses the same slot numbers for recovery. Arguments,
-the environment and typed locals keep separate slots.
-Unselected definitions retain their original slot numbers and share
+For selected helpers and named x86-64 REPL and FASL functions with
+more than 16 frame slots, the compiler reuses slots for temporaries
+with disjoint lifetimes before emitting T1 and saving Core. T2 uses
+the same slot numbers for recovery. Arguments, the environment and
+typed locals keep separate slots. A temporary read before its first
+write in any label region also keeps its own slot.
+Unselected saved definitions retain their original slot numbers and share
 packed executable pages between instrumented bodies. Only the full
 profile build adds saved arithmetic observations
 and live OSR checkpoints.

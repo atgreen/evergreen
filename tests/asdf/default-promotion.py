@@ -75,7 +75,7 @@ def installed(dump, marker):
         return data.find(marker) >= 0
 
 
-def check_stream_frame(dump, marker):
+def check_frame(dump, marker):
     # The jitdump load record puts code immediately after the terminated
     # name. Bound the frame without fixing its exact spill count.
     with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
@@ -115,9 +115,9 @@ def check_saved_streams(call, dump, disabled):
             time.sleep(.02)
     assert installed(dump, markers[1]) != disabled
     for marker in markers:
-        check_stream_frame(dump, marker.replace(b"T2:", b"T1:"))
+        check_frame(dump, marker.replace(b"T2:", b"T1:"))
         if not disabled:
-            check_stream_frame(dump, marker)
+            check_frame(dump, marker)
     # Survive buffer growth and a collection with earlier chunks live.
     assert call(r'(let ((s (make-string-output-stream)) (expected (make-string 4097))) '
                 r'(dotimes (i 4097) (let ((c (if (evenp i) #\λ #\x))) '
@@ -247,6 +247,50 @@ def check_character_reads(call, promoted):
             assert call(f"({name} *view* 1)") == "128512"
 
 
+def check_application_frames(work, call, dump, disabled, promoted):
+    # The 24 updates used to require 52 distinct homes in both tiers.
+    # Force overflow after the first few updates to exercise recovery.
+    updates = " ".join(["(incf x y)"] * 24)
+    for name in ("repl-updates", "file-updates"):
+        form = f"(defun {name} (x y) {updates} (values x y))"
+        if name.startswith("file"):
+            (work / "updates.lisp").write_text(form)
+            assert call('(load (compile-file "updates.lisp" :verbose nil))') == "T"
+        else:
+            call(form)
+        marker = b"COMMON-LISP-USER::" + name.upper().encode() + b"\0"
+        check_frame(dump, b"T1:" + marker)
+        assert call(f"(loop repeat 5000 sum ({name} 1 2))") == "245000"
+        if not disabled:
+            promoted(name)
+            check_frame(dump, b"T2:" + marker)
+        assert call(f"(multiple-value-list ({name} (- most-positive-fixnum 9) 2))") == (
+            f"({2**62 + 38} 2)")
+        assert call(f"(multiple-value-list ({name} 1 0.5))") == "(13.0 0.5)"
+
+    # Recovery must resume at the guarded addition without repeating
+    # earlier updates. Eight misses retire the specialized body.
+    call(f"""(defun update-sum (v x y)
+      {updates}
+      (dotimes (i (length v) x) (incf x (svref v i))))""")
+    assert call("(loop repeat 20000 sum (update-sum #(1 2 3) 1 2))") == "1100000"
+    if not disabled:
+        promoted("update-sum")
+    for _ in range(8):
+        assert call("(update-sum #(1 2.5 3) 1 2)") == "55.5"
+    assert call("(egcl-ext:function-tier 'update-sum)") == "1"
+
+    # A later typed local and a captured value span the temporary chain.
+    call(f"""(defun retain-update (x y)
+      (let ((remember (lambda () x)))
+        {updates}
+        (let ((z (the fixnum (+ y 7))))
+          (declare (type fixnum z))
+          (values remember z))))""")
+    assert call("(multiple-value-bind (fn z) (retain-update 1 2) "
+                "(egcl-ext:gc :full t) (list (funcall fn) z))") == "(49 9)"
+
+
 def check_live_application(work, call, disabled):
     # Each definition uses the same local object number. Its entry counter
     # and snapshot must follow the pinned callable across redefinition.
@@ -318,6 +362,7 @@ def check(work, disabled, dump=None):
                 check_saved_streams(call, dump, disabled)
                 check_saved_cells(call, dump, disabled)
                 check_live_application(work, call, disabled)
+                check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

@@ -236,7 +236,12 @@
                    pool))
                (install (core &optional name)
                  ;; Pack before T1 emission so retained Core and T2 agree on homes.
-                 (when (or (and name (eq kind :generic))
+                 ;; Beyond 16 slots even a temporary needs a wide x64
+                 ;; displacement. Use the same layout in compiled files
+                 ;; regardless of the loading session's tiering policy.
+                 (when (or (and name (or (eq kind :generic)
+                                         (and (eq egcl.abi::*machine-target* :x64)
+                                              (> (core-function-homes core) 16))))
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
                    (pack-local-homes core))
