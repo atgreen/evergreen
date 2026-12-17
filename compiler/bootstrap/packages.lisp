@@ -319,6 +319,7 @@
                         (list (list "*READTABLE*" (copy-readtable nil))
                            (list "*RANDOM-STATE*" (make-random-state t))
                            (list "*READ-DEFAULT-FLOAT-FORMAT*" (standard-name s "SINGLE-FLOAT"))
+                           (list "*MACROEXPAND-HOOK*" (standard-name s "FUNCALL"))
                            (list "*PRINT-PPRINT-DISPATCH*" (make-hash-table))
                            (list "*READ-EVAL*" *read-eval*)
                            (list "*STANDARD-INPUT*" input)

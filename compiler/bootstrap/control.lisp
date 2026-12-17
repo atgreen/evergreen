@@ -349,7 +349,8 @@
      ;; The image starts with its own random state, which
      ;; WITH-STANDARD-IO-SYNTAX leaves alone.
      (unless standard
-       (list (list (cl-name "*RANDOM-STATE*") (list (cl-name "MAKE-RANDOM-STATE") t))))
+       (list (list (cl-name "*RANDOM-STATE*") (list (cl-name "MAKE-RANDOM-STATE") t))
+             (list (cl-name "*MACROEXPAND-HOOK*") (list 'quote (cl-name "FUNCALL")))))
      (loop for (name value) in (if standard *io-defaults* *initial-special-defaults*)
            collect (list (cl-name name)
                          (if (and (not standard) (equal name "*PRINT-READABLY*")) nil value))))))

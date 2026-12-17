@@ -762,6 +762,8 @@
       (helper "SLOT-MAKUNBOUND" #'slot-makunbound)
       (helper "FIND-CLASS" #'find-class)
       (helper "FIND-METHOD" #'find-method)
+      (helper "REMOVE-METHOD" #'remove-method)
+      (helper "ADD-METHOD" #'add-method)
       (helper "METHOD-QUALIFIERS" #'method-qualifiers)
       (helper "CLASS-NAME" #'class-name)
       (helper "CLASS-OF" #'class-of)

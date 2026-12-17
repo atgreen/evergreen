@@ -118,7 +118,15 @@
 
 (defun %handlers () *handlers*)
 
+(declaim (special *break-on-signals*))
+
 (defun %dispatch (condition)
+  ;; CLHS SIGNAL: enter the debugger first when the condition is of type
+  ;; *BREAK-ON-SIGNALS*. Bind it to NIL so the break does not recurse.
+  (let ((type (and (boundp '*break-on-signals*) *break-on-signals*)))
+    (when (and type (typep condition type))
+      (let ((*break-on-signals* nil))
+        (break "~A~%(*BREAK-ON-SIGNALS* is ~S)" condition type))))
   (let ((clusters *handlers*))
     (loop while clusters do
       (let ((handlers (car clusters)) (*handlers* (cdr clusters)))

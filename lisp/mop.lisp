@@ -159,6 +159,31 @@
           (return-from %find-method (fifth row)))))
     (when errorp (error "No matching method"))))
 
+;;; REMOVE-METHOD and ADD-METHOD replace the method list rather than
+;;; change it, so caches keyed on the old list's identity are retired.
+(defun %checked-generic-state (generic)
+  (or (%generic-state generic)
+      (error 'type-error :datum generic :expected-type 'generic-function)))
+
+(defun %remove-method (generic method)
+  (let ((state (%checked-generic-state generic)))
+    (setf (car state) (remove-if (lambda (row) (eq (fifth row) method)) (car state)))
+    generic))
+
+(defun %add-method (generic method)
+  (unless (%class-instance-p method 'standard-method)
+    (error 'type-error :datum method :expected-type 'standard-method))
+  (let* ((state (%checked-generic-state generic))
+         (fields (%instance-fields method))
+         (qualifier (svref fields 0)) (specs (svref fields 2)))
+    (unless (= (length specs) (length (cddr state)))
+      (error "Method ~S has the wrong number of specializers for ~S" method generic))
+    (setf (car state)
+          (cons (list qualifier (svref fields 1) specs (svref fields 3) method)
+                (remove-if (lambda (row) (and (equal (first row) qualifier) (equal (third row) specs)))
+                           (car state))))
+    generic))
+
 (defun %classes-table ()
   (or (%read-cell '*class-table* nil)
       (let ((table (%make-class-table (lambda (x) x))))
