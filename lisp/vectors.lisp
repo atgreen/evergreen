@@ -12,7 +12,9 @@
 ;;; not apply to them; the array functions below dispatch on %ARRAY-P.
 (defstruct (%array (:constructor %new-md-array (dimensions storage)) (:copier nil)
                    (:conc-name %md-))
-  dimensions storage)
+  dimensions storage
+  ;; Made with :ADJUSTABLE T: ADJUST-ARRAY changes this array in place.
+  adjustable)
 
 (defun %array-displacement (v)
   (%check-array v)
@@ -173,7 +175,7 @@
 
 (defun %adjustable-array-p (v)
   (%check-array v)
-  (cond ((%array-p v) nil)
+  (cond ((%array-p v) (%md-adjustable v))
         ((%vector-p v) (%vector-adjustable v))
         (t (array-total-size v) nil)))
 

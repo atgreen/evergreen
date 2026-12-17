@@ -49,7 +49,6 @@
 (defun %make-md-array (dimensions &key (element-type t) (initial-element nil initial-p)
                                        (initial-contents nil contents-p) adjustable
                                        fill-pointer displaced-to displaced-index-offset)
-  (declare (ignore adjustable))
   (%require (listp dimensions))
   (when fill-pointer (error "An array of rank ~D cannot have a fill pointer" (length dimensions)))
   (%require (not (and initial-p contents-p)))
@@ -81,7 +80,47 @@
                              (loop while x do (walk (car x) (cdr dims)) (setf x (cdr x)))
                              (dotimes (k (car dims)) (walk (aref x k) (cdr dims))))))))
           (walk initial-contents dimensions)))
-      (%new-md-array (%copy-dimensions dimensions) storage))))
+      (let ((array (%new-md-array (%copy-dimensions dimensions) storage)))
+        (when adjustable (setf (%md-adjustable array) t))
+        array))))
+
+;;; ADJUST-ARRAY for arrays of rank other than one (CLHS ADJUST-ARRAY). The
+;;; elements whose subscripts are in both the old and new bounds keep
+;;; their places; the rest come from INITIAL-ELEMENT. An adjustable array
+;;; takes the new dimensions and storage in place.
+(defun %adjust-md-array (array dimensions &key (element-type nil type-p)
+                                            (initial-element nil initial-p)
+                                            (initial-contents nil contents-p)
+                                            fill-pointer displaced-to (displaced-index-offset 0))
+  (%require (%array-p array))
+  (%require (and (listp dimensions) (eq (length dimensions) (length (%md-dimensions array)))))
+  (when fill-pointer (error "An array of rank ~D cannot have a fill pointer" (length dimensions)))
+  (let* ((type (if type-p element-type (array-element-type (%md-storage array))))
+         (new (apply #'%make-md-array dimensions :element-type type
+                     (append (when initial-p (list :initial-element initial-element))
+                             (when contents-p (list :initial-contents initial-contents))
+                             (when displaced-to (list :displaced-to displaced-to
+                                                      :displaced-index-offset displaced-index-offset))))))
+    (unless (or contents-p displaced-to)
+      (%copy-md-overlap array new))
+    (if (%md-adjustable array)
+        (progn (setf (%md-dimensions array) (%md-dimensions new)
+                     (%md-storage array) (%md-storage new))
+               array)
+        new)))
+
+;;; Copy the elements of FROM whose subscripts are within TO's bounds.
+(defun %copy-md-overlap (from to)
+  (let ((old (%md-dimensions from)) (dims (%md-dimensions to)))
+    (labels ((walk (old-dims new-dims old-index new-index)
+               (if (null old-dims)
+                   (setf (aref (%md-storage to) new-index) (aref (%md-storage from) old-index))
+                   (let ((old-rest (cdr old-dims)) (new-rest (cdr new-dims)))
+                     (dotimes (i (min (car old-dims) (car new-dims)))
+                       (walk old-rest new-rest
+                             (+ (* old-index (car old-dims)) i)
+                             (+ (* new-index (car new-dims)) i)))))))
+      (walk old dims 0 0))))
 
 (defun %md-index (array subscripts)
   (if (%array-p array)
@@ -133,7 +172,11 @@
 (defun %md-typep (object type)
   (let ((head (if (consp type) (car type) type)) (args (if (consp type) (cdr type) nil)))
     (cond ((or (eq head 'array) (eq head 'simple-array))
-           (values (and (%md-element-matches object (if args (car args) '*))
+           (values (and (or (eq head 'array)
+                            ;; Adjustable and displaced arrays are not simple.
+                            (and (not (%md-adjustable object))
+                                 (not (array-displacement (%md-storage object)))))
+                        (%md-element-matches object (if args (car args) '*))
                         (%md-dimensions-match object (if (and args (cdr args)) (car (cdr args)) '*)))
                    t))
           ((or (eq head 'vector) (eq head 'simple-vector) (eq head 'string)
@@ -190,6 +233,16 @@
                                           (initial-contents nil contents-p)
                                           (fill-pointer nil fill-p)
                                           displaced-to (displaced-index-offset 0))
+  ;; Rank other than one has its own path.
+  (when (or (%array-p array) (and (consp dimensions) (cdr dimensions)))
+    (return-from %adjust-array
+      (apply #'%adjust-md-array array dimensions
+             (append (when type-p (list :element-type element-type))
+                     (when initial-p (list :initial-element initial-element))
+                     (when contents-p (list :initial-contents initial-contents))
+                     (when fill-p (list :fill-pointer fill-pointer))
+                     (when displaced-to (list :displaced-to displaced-to
+                                              :displaced-index-offset displaced-index-offset))))))
   (unless displaced-to (%require (eq displaced-index-offset 0)))
   (let* ((size (if (consp dimensions)
                    (progn (%require (null (cdr dimensions))) (car dimensions))
