@@ -366,6 +366,11 @@ reject() {
     fi
     grep -Fq "$expected" error || { cat error >&2; exit 1; }
 }
+# A literal BYTE used by LDB needs no per-iteration cons.
+check $'124716\n0' '(lambda (n)
+  (let ((start (egcl-prim:clock 5)) (sum 0))
+    (dotimes (i n) (incf sum (ldb (byte 8 0) i)))
+    (values sum (- (egcl-prim:clock 5) start))))' 1000
 check 42 '(lambda (x) (+ x 1))' 41
 check 42 '(lambda (x) (when x (incf x)))' 41
 check 5 '(lambda (x) (do ((i 0 (+ i 1))) ((eq i x) i)))' 5

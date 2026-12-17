@@ -59,3 +59,6 @@
 (check-bit-operand 1.5)
 (check-bit-operand :bad)
 (check-bit-operand 7)
+(list (ldb (byte 0 3) -1) (ldb (byte 8 8) -257) (ldb (byte 70 63) -1) (ldb (byte 8 100) (ash 129 100)))
+(let ((x 0)) (list (ldb (byte (incf x) (incf x)) (incf x)) x))
+(let ((x 0)) (list (ldb (byte 8 0) (progn (incf x) 257)) x))

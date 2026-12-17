@@ -920,6 +920,24 @@
         (list *ash-right* (first args) (- (second args)))
         form)))
 
+(defun transform-ldb (form env)
+  ;; Target BYTE returns (size . position). Only LDB sees the literal
+  ;; and never mutates it. Leave dynamic or invalid fields to BYTE.
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (spec (first args)))
+    (if (and (world-number-package (session-world s)) (= (length args) 2)
+             (consp spec) (eq (car spec) (standard-name s "BYTE"))
+             (not (member (car spec) (environment-notinline env)))
+             (not (member (car spec) (environment-shadowed env)))
+             (not (assoc (car spec) (environment-macros env)))
+             (= (length spec) 3)
+             (typep (second spec) '(unsigned-byte 62))
+             (typep (third spec) '(unsigned-byte 62)))
+        (list (standard-name s "LDB") (list 'quote (cons (second spec) (third spec)))
+              (second args))
+        form)))
+
 (defun transform-binary-number (form env)
   ;; Keep argument evaluation in the ordinary call path. Only the
   ;; callee changes, so no temporary rest list is needed.
@@ -1137,6 +1155,7 @@
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
+  (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
   (dolist (name '("=" "LOGIOR"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-binary-number))
   (setf (gethash 'eql (session-compiler-macros s)) #'transform-eql)
