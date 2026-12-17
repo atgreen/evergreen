@@ -10,7 +10,11 @@
 (declaim (special *print-pretty* *print-right-margin* *print-miser-width* *print-lines*
                   *print-level* *print-length* *print-circle* *print-readably*
                   *standard-output* *terminal-io*
-                  *%circle-counts* *%circle-labels* *%circle-next* *%pp-level*))
+                  *%circle-counts* *%circle-labels* *%circle-next* *%pp-level*
+                  *%pp-start-column*))
+
+;;; FORMAT's ~< lays a block out from its buffer's column.
+(defvar *%pp-start-column* nil)
 
 (defstruct (%pp-block (:constructor %pp-block (prefix per-line suffix)) (:copier nil))
   prefix per-line suffix (items nil))
@@ -67,7 +71,9 @@
           (%pp-token pp block)
           (push block (%pp-stack pp))
           stream)
-        (let ((pp (%pp-make stream (%stream-column stream))))
+        (let ((pp (%pp-make stream (if (and (boundp '*%pp-start-column*) *%pp-start-column*)
+                                       *%pp-start-column*
+                                       (%stream-column stream)))))
           (push block (%pp-stack pp))
           (%open pp)))))
 

@@ -1,0 +1,30 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; FORMAT's logical blocks: ~<...~:>, ~_, ~I, ~T inside a block, ~:@>
+;;; fill newlines, per-line prefixes and FORMATTER (GitHub #788, #791, #792).
+(defun fmt (margin control &rest args)
+  (with-standard-io-syntax
+    (let ((*print-pretty* t) (*print-right-margin* margin) (*print-readably* nil)
+          (*print-miser-width* nil) (*print-escape* nil))
+      (apply #'format nil control args))))
+(list (fmt 10 "~:@<~@{~A~^ ~}~:@>" 1 2 3 4 5 6 7 8 9 10)
+      (fmt 2 "~:@<~@{~A~^ ~}~:@>" 1 2 3)
+      (fmt 10 "~:<~@{~A~^ ~:_~}~:>" '(1 2 3 4 5 6 7 8 9 10))
+      (fmt 10 "~:<~@{~A~^ ~_~}~:>" '(1 2 3 4 5 6 7 8 9 10))
+      (fmt 80 "~:<~@{~A~^ ~_~}~:>" '(1 2 3))
+      (fmt 3 "~@<**~@;~@{~A~^       ~}~:@>" 1 2 3)
+      (fmt 12 "~<[~;~@{~A~^ ~:_~}~;]~:>" '(aa bb cc dd ee))
+      (fmt 14 "~:<~A~2I~:@_~A~:@_~A~:>" '(defun f body))
+      (fmt 14 "~:<~A ~:I~@{~A~^ ~_~}~:>" '(let a b c d e f))
+      (fmt 30 "~:<~@{~A~^~:@T~}~:>" '(a bb ccc))
+      (fmt 80 "~:<~A~:>" 42)
+      (fmt 80 "x~:<~A ~A~:>y" '(1 2))
+      (fmt 80 "~@<~A ~A~:>" 1 2))
+(list (with-output-to-string (s) (funcall (formatter "~A-~A") s 1 2))
+      (funcall (formatter "~A") (make-broadcast-stream) 1 2 3)
+      (format nil (formatter "~A+~A") 3 4)
+      (let ((*print-pretty* nil)) (format nil "a~_b~:@_c~I"))
+      (let ((*print-circle* t) (*print-pretty* t))
+        (format nil "~:<~@{~A~^ ~}~:>" (let ((l (list 0))) (setf (cdr l) l) l)))
+      (let ((*print-circle* t) (*print-pretty* t))
+        (format nil "~:<~@{~A~^ ~}~:>" (let ((x (list 0))) (list* x x)))))
