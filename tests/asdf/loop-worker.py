@@ -325,6 +325,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_closures(call, work)
             check_inline_globals(call, work)
             check_inline_values(call, work)
+            check_inline_wrappers(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -949,6 +950,59 @@ def check_inline_values(call, work):
     code = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::FOLD-PAIR"))[-1]
     assert bytes.fromhex("4d899f18010000") in code and bytes.fromhex("ff5005") not in code
     assert call("(list (fold-pair 3 0) (fold-pair 4 0) (fold-pair 5 0))") == "(6 5 13)"
+
+
+def check_inline_wrappers(call, work):
+    for source in ("live", "file", "opaque"):
+        leaf, wrap, walk = (source + "-nested-" + name for name in ("leaf", "wrap", "walk"))
+        decl = f"(declare (notinline {leaf}))" if source == "opaque" else ""
+        forms = [f"(defun {leaf} (x i) (+ x i))",
+                 f"(defun {wrap} (x i) {decl} (+ 1 ({leaf} x i)))",
+                 f"(defun {walk} (n x) (dotimes (i n x) (setf x ({wrap} x i))))"]
+        if source == "file":
+            (work / "nested.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "nested.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{walk})") != "2":
+            assert time.monotonic() < deadline, walk
+            assert call(f"({walk} 20000 0)") == "200010000"
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + walk.upper()))[-1]
+        if source == "opaque":
+            assert bytes.fromhex("ff5005") in code
+            continue
+        assert code.count(bytes.fromhex("48a1")) >= 2 and bytes.fromhex("ff5005") not in code
+        call("(egcl-ext:gc :full t)")
+        assert call(f"({walk} 4 0.5d0)") == "10.5d0"
+        # Overflow in the leaf after two full iterations. Recovery needs
+        # the wrapper's pending increment and the outer induction variable.
+        assert call(f"({walk} 4 (- most-positive-fixnum 3))") == str(2**62 + 6)
+        call("(defparameter *nested-effects* 0)")
+        call(f"(defun {leaf} (x i) (incf *nested-effects*) (- x i))")
+        assert call(f"(list ({walk} 4 0) *nested-effects*)") == "(-2 4)"
+        call(f"(defun {wrap} (x i) (+ 2 x))")
+        assert call(f"(list ({walk} 4 0) *nested-effects*)") == "(8 4)"
+
+    # Both suspended callers bind multiple values. Resuming a leaf must
+    # not consume the other caller's packet or leave an extra one behind.
+    call("(defun pair-leaf (x i) (values i (+ x i)))")
+    call("(defun pair-wrap (x i) (multiple-value-bind (a b) (pair-leaf x i) (values a b)))")
+    call("(defun pair-walk (n x) (dotimes (i n x) (multiple-value-bind (a b) "
+         "(pair-wrap x i) (setf x (+ a b)))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'pair-walk)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(pair-walk 20000 0)") == "399980000"
+        time.sleep(.02)
+    code = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::PAIR-WALK"))[-1]
+    assert code.count(bytes.fromhex("48a1")) >= 2 and bytes.fromhex("ff5005") not in code
+    assert call("(pair-walk 4 most-positive-fixnum)") == str(2**62 + 11)
+    call("(defun pair-leaf (x i) (values 1 (- x i)))")
+    assert call("(pair-walk 4 0)") == "-2"
 
 
 def check_inline_closures(call, work):

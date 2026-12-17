@@ -6,6 +6,10 @@
 use super::*;
 use crate::walk::CodeRange;
 
+// The worker uses this private import for a second named call. Its
+// definition-zero guard is distinct from primary-image reader guards.
+const NESTED_HELPER_IMPORT: u32 = 0x8000_0000;
+
 // A FASL preflights and installs its objects in the same order. Keep
 // only a bounded prefix. No borrowed text, heap addresses or pool values
 // survive an intervening poll. Nested loads may displace the entire queue.
@@ -207,20 +211,58 @@ impl Window {
             args[3] = sample.site << 1;
             args[4] = sample.definition << 1;
             args[5] = sample.callee;
+            // helper_invoke admitted an arena id and checked its version.
+            let child = sample.definition - HELPER_DEFINITION_BIT as usize - 1;
+            if let Some(inner) = code.helper_invoke(child)
+                && inner.callee != function
+            {
+                let path = [
+                    sample.callee,
+                    inner.total << 1,
+                    inner.hits << 1,
+                    inner.site << 1,
+                    inner.definition << 1,
+                    inner.callee,
+                ];
+                args[5] = self
+                    .conses
+                    .objects
+                    .vector(path.into_iter())
+                    .ok_or(LoadError::Memory)?;
+            }
         }
-        let result = unsafe { self.invoke_allocating(input, &args) }.map_err(|_| LoadError::Format)?;
+        let result =
+            unsafe { self.invoke_allocating(input, &args) }.map_err(|_| LoadError::Format)?;
         match result.as_slice() {
             [value, pins] if export && *value != self.conses.nil() => {
                 let mut list = *pins;
                 while list != self.conses.nil() {
                     let (pair, rest) = self.conses.fields(list).ok_or(LoadError::Format)?;
-                    let (slot, reader) = self.conses.fields(pair).ok_or(LoadError::Format)?;
+                    let (slot, pin) = self.conses.fields(pair).ok_or(LoadError::Format)?;
+                    let index = u32::try_from(slot >> 1).map_err(|_| LoadError::Bounds)?;
+                    let reader = if index == NESTED_HELPER_IMPORT {
+                        let (symbol, body) = self.conses.fields(pin).ok_or(LoadError::Format)?;
+                        let key = self
+                            .conses
+                            .objects
+                            .symbol_link_key(symbol)
+                            .unwrap_or(symbol);
+                        let arena = self.helpers.as_ref().ok_or(LoadError::Format)?;
+                        ticket.nested_slot = Some(
+                            *arena
+                                .named_slots
+                                .get(&(key, false))
+                                .ok_or(LoadError::Stale)?,
+                        );
+                        body
+                    } else {
+                        pin
+                    };
                     // SAFETY: the trusted exporter returns actual Lisp
                     // values. Only pinned bodies outlive this invocation.
                     if slot & 1 != 0 || unsafe { pinned_body_version(reader) }.is_none() {
                         return Err(LoadError::Format);
                     }
-                    let index = u32::try_from(slot >> 1).map_err(|_| LoadError::Bounds)?;
                     ticket.readers.insert(index, reader);
                     list = rest;
                 }
@@ -298,6 +340,14 @@ impl Window {
         ticket: &Compilation,
     ) -> Option<(u32, usize, usize)> {
         let expected = *ticket.readers.get(&index)?;
+        if index == NESTED_HELPER_IMPORT {
+            let cell = self.helpers.as_ref()?.code.slot(ticket.nested_slot?).ok()?;
+            return (cell.load(Ordering::Acquire) == expected).then_some((
+                0,
+                cell.as_ptr().addr(),
+                expected,
+            ));
+        }
         let heap = &self.conses;
         let import = heap.element(heap.element(pools, 0)?, index as usize)?;
         let symbol = heap.element(import, 0)?;
@@ -1028,8 +1078,16 @@ mod tests {
         assert_eq!(pinned, original);
         let cell = w.helpers.as_ref().unwrap().code.slot(0).unwrap();
         assert_eq!(address, cell.as_ptr().addr());
+        ticket.readers.insert(NESTED_HELPER_IMPORT, original);
+        assert_eq!(w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket), None);
+        ticket.nested_slot = Some(0);
+        assert_eq!(
+            w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket),
+            Some((0, address, original))
+        );
         cell.store(replacement, Ordering::Release);
         assert_eq!(w.reader_import(pools, 0, &ticket), None);
+        assert_eq!(w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket), None);
     }
 
     #[cfg(target_arch = "x86_64")]

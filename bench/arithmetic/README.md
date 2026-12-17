@@ -4188,3 +4188,32 @@ from a runtime packet to direct binding removed three helper calls and
 reduced the inspected loop body from 941 to 774 bytes. Only the third
 row supplies extra declarations to SBCL. This stable-target microbenchmark
 does not measure startup, instrumentation during warmup or application speed.
+
+### Two named calls through a wrapper
+
+Use the comparison function above with `--wrapper` in place of
+`--two-values`. The loop calls `(bench-add x i)`, which returns
+`(+ 1 (bench-inner x i))`. BENCH-INNER computes `(+ x i)`. Each run
+checks the triangular number. Use 53b29a24 as the earlier executable.
+
+```sh
+compare_values "$old" 950000000
+compare_values sbcl 950000000 --sbcl-iterations 200000000
+compare_values sbcl 950000000 --sbcl-iterations 1500000000 --sbcl-inline
+compare_values "$old" 240000000 --t1
+```
+
+Same host, 11 pairs per comparison, CPU ns per iteration.
+
+| Control | Control ns | New ns | New / control |
+|---|---:|---:|---:|
+| Earlier automatic worker | 1.635 | 0.562 | 0.3439 [0.3429, 0.3907] |
+| SBCL same source | 2.733 | 0.562 | 0.2055 [0.2050, 0.2068] |
+| SBCL with explicit INLINE and FIXNUM | 0.418 | 0.561 | 1.3424 [1.3388, 1.3486] |
+| Earlier T1 vs new T1, worker disabled | 3.843 | 4.229 | 1.1013 [1.0956, 1.1095] |
+
+The worker-disabled regression persisted with 180 million iterations
+on both sides (1.1045), reversed executable order (0.9069) and three
+fresh process pairs. An earlier-build self-comparison measured 0.9969.
+All three T1 bodies were byte-identical in separate jitdump captures
+with EGCL_AUTO_T2=0. Attribution remains open in eg2-msg56.
