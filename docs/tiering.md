@@ -2876,8 +2876,10 @@ must still recover through T1. Linked code retains continuous sampling.
 At promotion the mutator copies five fields per helper site from
 the helper's code arena and revision. These are the Core operation ID,
 eligible hits, total samples, mixed fixnum/single-float pairs in
-either order, and pairs with two heap tags. AREF counts exact plain
-octet layouts as eligible and has zero mixed and heap pairs. Arithmetic counts fixnum pairs as eligible.
+either order, and pairs with two heap tags. Arithmetic counts fixnum
+pairs as eligible. For AREF, the second field counts plain octet
+vectors, the fourth counts simple vectors, and the fifth is zero.
+A retry suppresses both layout counts at a failed array site.
 Linked bodies still use the first three fields for arithmetic.
 The worker reconstructs a Lisp vector in its own heap.
 It discards observations if double reduction lowering replaces the
@@ -2885,7 +2887,8 @@ Core body. With at least 256 samples and at least 95% fixnum pairs,
 the shared selector can choose guarded arithmetic. A profile alone
 never proves an operand type.
 
-The same threshold selects a guarded AREF. On every read, check
+The same threshold selects a guarded AREF for plain octet vectors.
+For a local guard, check
 the heap tag, exact octet layout and unsigned bounds. Check the
 index tag unless the SSA facts already prove it. A miss reconstructs
 the frame before AREF and continues in T1. The only result reaching
@@ -2894,6 +2897,18 @@ the compiler remove the element tag check and prove that adding one
 cannot overflow. For a running sum, retain overflow recovery unless
 the entire accumulator range is proved. Descriptors, including those
 with fill pointers, still use the original physical AREF semantics.
+
+For a masked index such as `(aref v (logand i 8191))`, a dominant
+simple-vector profile also selects a guard. A successful LOGAND with
+a nonnegative literal mask M produces an index in [0, M], including
+when the other input is negative or a bignum. Require the tagged
+minimum length M+1 to fit a signed 32-bit immediate. When the owner
+traces to a fixed argument, check its exact layout and minimum length
+at entry. This applies to both sampled layouts. Reads continue to use
+the current owner after polls and fetch the current element on every
+iteration. A simple-vector element has no implied type. Keep arithmetic
+guards and overflow recovery. A miss resumes T1 before the first
+operation, so a short array can still complete a short loop.
 
 For an ordinary fixed-arity x86-64 helper, T2 can move the byte guard
 to function entry. The owner must trace through copies to an argument.

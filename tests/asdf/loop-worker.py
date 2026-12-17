@@ -318,6 +318,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_inline(call)
             check_helper_reduction(call)
             check_affine_loop(call, work)
+            check_masked_aref(call, work)
             check_octet_sum(call, work)
             check_double_map(call, work)
             check_product_reductions(call, work)
@@ -2442,6 +2443,39 @@ def check_double_map(call, work):
     assert call(f"(let ((old (egcl-ext:float-traps)) (x {array('1d308', 2)})) "
                 "(unwind-protect (progn (egcl-ext:set-float-traps nil) (map-add x x x 2) "
                 "(egcl-prim:double-high (aref x 1))) (egcl-ext:set-float-traps old)))") == str(0x7ff00000)
+
+
+def check_masked_aref(call, work):
+    for name in ("masked-read", "loaded-masked-read"):
+        source = (f"(defun {name} (n v seed) (let ((sum seed)) "
+                  "(dotimes (i n sum) (incf sum (aref v (logand i 31))))))")
+        if name.startswith("loaded"):
+            (work / "masked.lisp").write_text(source)
+            assert call('(load (compile-file "masked.lisp" :verbose nil))') == "T"
+        else:
+            assert call(source) == name.upper()
+        call("(defparameter *ring* (make-array 32 :initial-element 2))")
+        tier = f"(egcl-ext:function-tier '{name})"
+        deadline = time.monotonic() + 30
+        while call(tier) != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} 32768 *ring* 1)") == "65537"
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + name.upper()))[-1]
+        ops = [op for _, op in decode(code, work)]
+        guard = next(i for i, op in enumerate(ops) if op.startswith("cmpq") and "$0x40," in op)
+        poll = next(i for i, op in enumerate(ops) if "0x157(%r15)" in op)
+        read = next(i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op)
+        assert guard < poll < read and not any("0x1(%" in op for op in ops[poll:read])
+        assert call("(setf (aref *ring* 0) 7)") == "7"
+        assert call(f"({name} 65 *ring* 0)") == "145"
+        assert call(f"({name} 1 *ring* most-positive-fixnum)") == str(2**62 + 6)
+        assert call(f"({name} 0 nil 7)") == "7"
+        assert call(f"({name} 2 #(7 9) 1)") == "17"
+        assert call(f"(handler-case ({name} 3 #(7 9) 0) (error () :bounds))") == ":BOUNDS"
+        assert call(f"({name} 33 (make-array 32 :element-type '(unsigned-byte 8) "
+                    ":initial-element 3) 0)") == "99"
 
 
 def check_octet_sum(call, work):

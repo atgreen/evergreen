@@ -579,7 +579,14 @@
               (setf (machine-op-no-overflow op) t)))
           (setf facts (fixnum-success op facts)))))))
 
-(defun guard-helper-octets (machine)
+(defun sampled-read-minimum (machine block op)
+  (let ((args (machine-op-inputs op)))
+    (when (and (not (machine-function-osr-headers machine))
+               (eq (ssa-name-origin (copy-source (first args))) :entry))
+      (or (masked-index-minimum (second args))
+          (vector-loop-minimum machine block op)))))
+
+(defun guard-helper-arrays (machine)
   ;; Use one sampled entry guard so the miss can identify its T1
   ;; counter. Other owners keep their own local exiting guards.
   (let* ((cfg (machine-function-cfg machine))
@@ -588,15 +595,18 @@
          (check nil))
     (dolist (block (cfg-blocks cfg))
       (dolist (op (aref blocks (bb-index block)))
-        (when (and (eq (machine-op-opcode op) :guard-aref)
-                   (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
-          (let* ((size (vector-loop-minimum machine block op))
+        (when (eq (machine-op-opcode op) :guard-aref)
+          (let* ((layout (machine-op-immediate op))
+                 (kind (cond ((eql layout egcl.abi::+octet-vector-layout+) :octets)
+                             ((eql layout egcl.abi::+simple-vector-layout+) :vector)))
+                 (size (and kind (sampled-read-minimum machine block op)))
                  (owner (copy-source (first (machine-op-inputs op))))
                  (home (ssa-name-variable owner)))
-            (when (and size (< home arity) (or (not check) (= home (first check))))
+            (when (and size (< home arity)
+                       (or (not check) (and (= home (first check)) (eq kind (second check)))))
               (when (or (not check) (> size (third check)))
-                (setf check (list home :octets size (instruction-id (machine-op-source op)))))
-              (setf (machine-op-opcode op) :octet-read))))))
+                (setf check (list home kind size (instruction-id (machine-op-source op)))))
+              (setf (machine-op-opcode op) (if (eq kind :octets) :octet-read :vector-read)))))))
     (when check (setf (machine-function-entry-checks machine) (list check)))))
 
 (defun guard-helper-vectors (machine)
@@ -623,7 +633,7 @@
                       (machine-op-clobbers op) nil
                       (gethash id (machine-function-sites machine)) op))))))
       (unless (machine-function-entry-checks machine)
-        (guard-helper-octets machine)))))
+        (guard-helper-arrays machine)))))
 
 (defun vector-read-epochs (blocks)
   ;; Don't allocate memory state for a function without two reads.

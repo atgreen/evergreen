@@ -24,9 +24,19 @@
              thereis (and (eql (aref observations i) site)
                           (dominant-profile-p (aref observations (+ i 4)) samples 32)))))
 
+(defun masked-index-minimum (index)
+  ;; LOGAND with a nonnegative constant bounds any successful result,
+  ;; even for negative or bignum inputs. The tagged size must fit imm32.
+  (let ((op (ssa-name-origin (copy-source index))))
+    (when (and (instruction-p op) (eq :logand (instruction-op op)))
+      (loop for arg in (instruction-inputs op)
+            for mask = (literal-step arg)
+            when (typep mask '(integer 0 #x3ffffffe)) return (1+ mask)))))
+
 (defun apply-operand-observations (cfg observations &optional helper)
   ;; IDs refer to one unchanged Core body. The opcode determines
-  ;; whether the eligible count means octet layouts or fixnum pairs.
+  ;; whether the first two hit counts represent octet and simple-vector
+  ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
   (when observations
     (let ((sites (make-hash-table)))
       (loop for i from 0 below (length observations) by (if helper +helper-sample-width+ 3)
@@ -34,19 +44,24 @@
             for site = (aref observations i)
             do (cond ((dominant-profile-p (aref observations (1+ i)) samples)
                       (setf (gethash site sites) t))
+                     ((and helper (dominant-profile-p (aref observations (+ i 3)) samples))
+                      (setf (gethash site sites) :secondary))
                      ((and helper (>= samples 32)
                            (>= (* 4 (aref observations (+ i 3))) samples))
                       (setf (gethash site sites) :mixed-add))))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
-          (when (and helper (eq (instruction-op inst) :aref)
-                     (eq t (gethash (instruction-id inst) sites)))
+          (when (and helper (eq (instruction-op inst) :aref))
             ;; This selects an exiting guard, never an unchecked load.
-            (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+            (case (gethash (instruction-id inst) sites)
+              ((t) (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+              (:secondary
+               (when (masked-index-minimum (second (instruction-inputs inst)))
+                 (setf (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+)))))
           (when (member (instruction-op inst) '(:add :sub))
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-tag-hint inst) '((0 0))))
-              (:mixed-add
+              ((:mixed-add :secondary)
                (when (eq (instruction-op inst) :add)
                  (setf (instruction-tag-hint inst)
                        (list (list 0 egcl.abi::+single-tag+) (list egcl.abi::+single-tag+ 0)))))))))

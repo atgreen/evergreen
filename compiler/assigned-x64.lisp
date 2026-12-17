@@ -451,21 +451,21 @@
   ;; their canonical homes and the body has performed no effects.
   (let ((fail (gensym)) (pass (gensym))
         ;; Existing guards use (home . minimum) or (home). The sampled
-        ;; byte guard carries (home :octets minimum original-site).
-        (octets (and (consp (cdar checks)) (first checks))))
-    (when octets
-      (assert (and (eq (second octets) :octets) (null (rest checks)))))
+        ;; array guard carries (home kind minimum original-site).
+        (sampled (and (consp (cdar checks)) (first checks))))
+    (when sampled
+      (assert (and (member (second sampled) '(:octets :vector)) (null (rest checks)))))
     (flet ((reject (cc)
              (egcl.abi::octets c #x0f cc)
              (egcl.abi::reference c 0 fail)))
       (loop for (home . bound) in checks
-            for length = (if octets (third octets) bound) do
+            for length = (if sampled (third sampled) bound) do
         (funcall load 0 home)
         (if length
             (progn
               (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
               (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
-                                (if octets egcl.abi::+octet-vector-layout+
+                                (if (eq (second sampled) :octets) egcl.abi::+octet-vector-layout+
                                     egcl.abi::+simple-vector-layout+))
               (reject #x85)
               (when (plusp length)
@@ -479,7 +479,7 @@
     (if inline-encoder
         (funcall inline-encoder :entry id c load nil)
         (progn
-          (when helper-backoff (x64-helper-miss c (fourth octets)))
+          (when helper-backoff (x64-helper-miss c (fourth sampled)))
           (emit-frame-exit c (core-function-homes core) nil id :before)))
     (egcl.abi::mark-label c pass)))
 

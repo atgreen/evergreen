@@ -524,6 +524,29 @@
   (setf (machine-op-fixnum-mask (live-site hot 1)) 2)
   (allocation-must-fail hot (machine-function-assignment hot)))
 
+;; A sampled simple-vector read must keep both its entry layout guard
+;; and enough room for every possible successful masked subscript.
+(let ((egcl.abi::*machine-target* :x64))
+  (flet ((masked (mask samples)
+           (build-helper-machine
+            (test-core 2 5 `((1 :constant 2 ,mask) (2 :logand 3 1 2)
+                             (3 :aref 4 0 3) (4 :return 4)))
+            samples)))
+    (let* ((machine (masked 31 #(3 0 400 380 0)))
+           (check (first (machine-function-entry-checks machine))))
+      (assert (equal check '(0 :vector 32 3)))
+      (assert (eq :vector-read (machine-op-opcode (live-site machine 3))))
+      (setf (third check) 31)
+      (allocation-must-fail machine (machine-function-assignment machine))
+      (setf (third check) 32 (second check) :octets)
+      (allocation-must-fail machine (machine-function-assignment machine))
+      (setf (machine-function-entry-checks machine) nil)
+      (allocation-must-fail machine (machine-function-assignment machine)))
+    (dolist (mask '(-1 #x3fffffff))
+      (assert (not (machine-function-entry-checks (masked mask #(3 0 400 400 0))))))
+    (dolist (samples '(#(3 0 400 379 0) #(3 0 255 255 0) #(3 0 400 0 0)))
+      (assert (not (machine-function-entry-checks (masked 31 samples)))))))
+
 (let ((egcl.abi::*machine-target* :x64))
   (flet ((walk (bound &optional (owner 0) (seed 0) (step 1) (test '(:exit-ge 3 2)))
            (build-helper-machine

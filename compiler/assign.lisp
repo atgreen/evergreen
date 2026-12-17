@@ -700,26 +700,28 @@ lets the overflow edge invert an in-place operation modulo word size."
                (assert (and (member code '(:guard-add :guard-sub))
                             (not (cfg-origins cfg))
                             (guarded-range-safe-p machine op block)))))
-            (when (eq code :octet-read)
+            (when (or (eq code :octet-read)
+                      (and (eq code :vector-read) (or (null checks) (consp (cdar checks)))
+                           (eq (instruction-op (machine-op-source op)) :aref)))
               (let* ((owner (copy-source (first args)))
                      (home (ssa-name-variable owner))
-                     (size (vector-loop-minimum machine block op))
+                     (size (sampled-read-minimum machine block op))
                      (check (first checks)))
                 (assert (and (eq (instruction-op (machine-op-source op)) :aref)
-                             (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
-                             ;; On the guarded path the invariant length
-                             ;; is a nonnegative fixnum. The checked
-                             ;; stride cannot overflow on the last trip.
-                             ;; This proves the subscript even if generic
-                             ;; LENGTH lost its range at a list/vector join.
+                             (eql (machine-op-immediate op)
+                                  (if (eq code :octet-read) egcl.abi::+octet-vector-layout+
+                                      egcl.abi::+simple-vector-layout+))
+                             ;; Recompute the minimum from the mask or
+                             ;; checked induction, independently of the
+                             ;; subscript tag facts used by selection.
                              (member mask '(0 2)) size
                              (not (or (core-function-minimum (cfg-core cfg))
                                       (core-function-rest-p (cfg-core cfg))))
                              (< home (core-function-arity (cfg-core cfg)))
                              (= 1 (length checks)) (= home (first check))
-                             (eq (second check) :octets)
+                             (eq (second check) (if (eq code :octet-read) :octets :vector))
                              (let ((site (gethash (fourth check) (machine-function-sites machine))))
-                               (and site (eq (machine-op-opcode site) :octet-read)))
+                               (and site (eq (machine-op-opcode site) code)))
                              (<= size (third check) #x3fffffff)))))
             (when (and (eq code :vector-read) (eq (instruction-op (machine-op-source op)) :svref))
               (let* ((owner (copy-source (first args)))
