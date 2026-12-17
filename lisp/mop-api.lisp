@@ -205,3 +205,117 @@
   (unless (%class-instance-p specializer 'egcl-mop:eql-specializer)
     (error 'type-error :datum specializer :expected-type 'egcl-mop:eql-specializer))
   (svref (%instance-fields specializer) 0))
+
+;;; Generic functions and methods (AMOP 5.4). A generic's methods are the
+;;; method objects of its state's rows; the name and lambda list come
+;;; from when it was defined.
+
+(defun %mop-generic (gf)
+  (or (and (functionp gf) (%generic-state gf))
+      (error 'type-error :datum gf :expected-type 'generic-function)))
+
+(defun %mop-method (method)
+  (unless (%class-instance-p method 'standard-method)
+    (error 'type-error :datum method :expected-type 'standard-method))
+  method)
+
+(defun %generic-function-methods (gf)
+  (let ((out nil))
+    (dolist (row (car (%mop-generic gf)) (nreverse out))
+      (when (fifth row) (push (fifth row) out)))))
+
+(defun %generic-function-name (gf)
+  (%mop-generic gf)
+  (let ((names (%read-cell '*generic-names* nil)))
+    (and names (gethash gf names))))
+
+(defun %generic-function-lambda-list (gf)
+  (let* ((state (%mop-generic gf))
+         (name (%generic-function-name gf))
+         (table (%read-cell '*generic-lambda-lists* nil))
+         (known (and name table (gethash name table))))
+    ;; Without a recorded one, the required parameters are all that is known.
+    (if known (copy-list known)
+        (loop for i below (length (cddr state)) collect (intern (format nil "ARG~D" i))))))
+
+(defun %generic-function-argument-precedence-order (gf)
+  (let* ((state (%mop-generic gf))
+         (required (loop for p in (%generic-function-lambda-list gf)
+                         until (member p lambda-list-keywords) collect p)))
+    (mapcar (lambda (i) (nth i required)) (cddr state))))
+
+(defun %generic-function-method-class (gf)
+  (%mop-generic gf)
+  (find-class 'standard-method))
+
+;;; A method's specializers as metaobjects: classes, or EQL specializers.
+(defun %mop-specializer (spec)
+  (if (consp spec) (%intern-eql-specializer (second spec)) (find-class spec)))
+
+(defun %method-specializers (method)
+  (mapcar #'%mop-specializer (svref (%instance-fields (%mop-method method)) 2)))
+
+(defun %method-generic-function (method)
+  (%mop-method method)
+  (let ((table (%read-cell '*generic-states* nil)) (found nil))
+    (when table
+      (maphash (lambda (fn state)
+                 (when (and (not found) (find method (car state) :key #'fifth))
+                   (setf found fn)))
+               table))
+    found))
+
+;;; The methods, and their generic functions, with SPECIALIZER among
+;;; their specializers.
+(defun %specializer-spec-p (specializer spec)
+  (if (consp spec)
+      (and (%class-instance-p specializer 'egcl-mop:eql-specializer)
+           (eql (second spec) (%eql-specializer-object specializer)))
+      (and (%meta-p specializer) (eq spec (%meta-name specializer)))))
+
+(defun %specializer-direct-pairs (specializer)
+  (let ((table (%read-cell '*generic-states* nil)) (out nil))
+    (when table
+      (maphash (lambda (fn state)
+                 (dolist (row (car state))
+                   (when (and (fifth row)
+                              (find-if (lambda (spec) (%specializer-spec-p specializer spec))
+                                       (third row)))
+                     (push (cons fn (fifth row)) out))))
+               table))
+    out))
+
+(defun %specializer-direct-methods (specializer)
+  (mapcar #'cdr (%specializer-direct-pairs specializer)))
+
+(defun %specializer-direct-generic-functions (specializer)
+  (let ((out nil))
+    (dolist (pair (%specializer-direct-pairs specializer) out)
+      (unless (member (car pair) out) (push (car pair) out)))))
+
+;;; COMPUTE-APPLICABLE-METHODS-USING-CLASSES: the methods applicable to
+;;; arguments of CLASSES, most specific first. The second value is NIL
+;;; when an EQL specializer makes the answer depend on the arguments.
+(defun %compute-applicable-methods-using-classes (gf classes)
+  (let* ((state (%mop-generic gf))
+         (order (cddr state))
+         (precedences (mapcar #'%class-precedence-list classes))
+         (applicable nil))
+    (dolist (row (car state))
+      (let ((specs (third row)) (ok t))
+        (loop for spec in specs for cpl in precedences
+              do (cond ((consp spec) (return-from %compute-applicable-methods-using-classes
+                                       (values nil nil)))
+                       ((eq spec t))
+                       ((not (find spec cpl :key #'%meta-name)) (setf ok nil))))
+        (when (and ok (fifth row)) (push row applicable))))
+    (flet ((earlier (a b)
+             ;; Compare specializers in argument precedence order.
+             (dolist (i order nil)
+               (let* ((cpl (nth i precedences))
+                      (pa (position (nth i (third a)) cpl :key #'%meta-name))
+                      (pb (position (nth i (third b)) cpl :key #'%meta-name)))
+                 (setf pa (or pa (length cpl)) pb (or pb (length cpl)))
+                 (cond ((< pa pb) (return t))
+                       ((> pa pb) (return nil)))))))
+      (values (mapcar #'fifth (stable-sort applicable #'earlier)) t))))

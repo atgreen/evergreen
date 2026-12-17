@@ -7,7 +7,39 @@
 ;; unit knows the complete set of methods and their final precedence.
 ;; Both the compiler and the resident native entry use this same traced
 ;; pair of methods and (signature . argument-precedence-order).
-(defstruct generic-plan name arity state)
+;; LAMBDA-LIST is what GENERIC-FUNCTION-LAMBDA-LIST reports: DEFGENERIC's,
+;; or one derived from the first method (AMOP, ENSURE-GENERIC-FUNCTION).
+(defstruct generic-plan name arity state lambda-list)
+
+;;; A generic function lambda list from a method's: the required names,
+;;; optional names, &REST, and &KEY without its keys (AMOP 5.4).
+(defun method-generic-lambda-list (lambda-list)
+  (let ((out nil) (section :required))
+    (dolist (item lambda-list (nreverse out))
+      (cond ((eq item '&aux) (return (nreverse out)))
+            ((member item '(&optional &rest &body))
+             (setf section item) (push (if (eq item '&body) '&rest item) out))
+            ((eq item '&key) (setf section item) (push item out))
+            ((eq item '&allow-other-keys) (push item out))
+            ((eq section '&key))
+            (t (push (if (consp item) (first item) item) out))))))
+
+;;; Tell the running image a generic's lambda list, so MOP readers see it.
+;;; A DERIVED one, from a method, never replaces one already known.
+(defun note-generic-lambda-list (s plan lambda-list &optional derived)
+  (unless (and derived (generic-plan-lambda-list plan))
+    (setf (generic-plan-lambda-list plan) lambda-list))
+  (note-image-lambda-list s (generic-plan-name plan) lambda-list derived))
+
+(defun note-image-lambda-list (s name lambda-list derived)
+  (let ((note (and (session-function-publisher s)
+                   (gethash (mop-symbol s "%NOTE-GENERIC-LAMBDA-LIST") (session-helpers s)))))
+    (when note (funcall note name lambda-list derived))))
+
+;;; A standard generic's lambda list is not one of its methods'.
+(defun standard-generic-name-p (s name)
+  (let ((base (if (consp name) (second name) name)))
+    (and (symbolp base) (eq (symbol-package base) (world-cl-package (session-world s))))))
 
 (defun generic-plan-methods (plan) (car (generic-plan-state plan)))
 (defun generic-plan-signature (plan) (car (cdr (generic-plan-state plan))))
@@ -140,7 +172,7 @@
                (entry (funcall (session-generic-installer s) s plan profile)))
           (funcall publish s name entry)
           (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
-                   entry state))
+                   entry state name))
         (let* ((invoke (gethash dispatch (session-helpers s)))
                (link (gethash name (session-helper-links s)))
                (fn (lambda (&rest args)
@@ -284,12 +316,20 @@
                        extra))
          (args (loop for p in parameters collect (if (consp p) (first p) p)))
          (plan (ensure-generic-plan s name args signature nil early))
-         (specs (loop for p in parameters
+         (specs (progn
+                  (unless (or (generic-plan-lambda-list plan) (standard-generic-name-p s name))
+                    (let ((derived (method-generic-lambda-list lambda-list)))
+                      (note-generic-lambda-list s plan derived t)
+                      ;; A compiled file carries just the lambda list: no
+                      ;; signature, so loading it leaves the generic's alone.
+                      (when (and (not early) (session-native-file-p s))
+                        (record-action s (list :generic (list name nil nil derived))))))
+                  (loop for p in parameters
                       collect (if (consp p)
                                   (destructuring-bind (var type) p
                                     (declare (ignore var))
                                     (method-specializer s type))
-                                  t)))
+                                  t))))
          (w (session-world s))
          (body nil) (fields nil)
          (next (gensym))
@@ -409,8 +449,9 @@
         (error "Invalid argument precedence order for ~S" name))
       (setf (cdr (cdr (generic-plan-state plan)))
             (mapcar (lambda (arg) (position arg args)) order))
+      (note-generic-lambda-list s plan parameters)
       (when (and (not early) (session-native-file-p s))
-        (record-action s (list :generic (list name signature (generic-plan-order plan)))))
+        (record-action s (list :generic (list name signature (generic-plan-order plan) parameters))))
       (dolist (option options)
         (case (car option)
           (:method (register-method s name (cdr option) early))
