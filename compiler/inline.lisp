@@ -43,7 +43,7 @@
                (push (list* next op args) ops))
              (expand (tail parents &optional consume)
                (destructuring-bind (definition core site) (first tail)
-                 (let ((base words) (found nil) (originals (make-hash-table))
+                 (let ((base words) (found nil) (binder nil) (originals (make-hash-table))
                        (labels (make-hash-table)) (join nil))
                    (assert (and (not (core-function-minimum core))
                                 (not (core-function-rest-p core))
@@ -68,7 +68,7 @@
                                                          :instruction (gethash id originals)
                                                          :base base :site id :packet (eq op :save-call))
                            for stack = (cons frame parents)
-                           when (inline-frame-instruction frame) do
+                           when (and (inline-frame-instruction frame) (not (eql id (first binder)))) do
                        ;; A local dynamic record would have a different owner
                        ;; after recovery. Keep such callees out of this path.
                        (assert (inline-operation-p op))
@@ -88,7 +88,8 @@
                                 ;; A direct binder has no reserved packet there.
                                 (when (eq op :save-call)
                                   (if (and direct-bind (eq (second (car remaining)) :bind-values))
-                                      (setf (inline-frame-packet frame) :direct)
+                                      (setf binder (car remaining)
+                                            (inline-frame-packet frame) :direct)
                                       (emit stack :save-values)))
                                 (loop for src in inputs for dest from words
                                       do (emit stack :copy dest src))
@@ -98,11 +99,20 @@
                                           ;; which reads every result at RETURN.
                                           (when (and (eq op :call) (rest results))
                                             (apply #'emit stack :inline-keep (rest results)))
-                                          (cond ((eq op :save-call)
-                                                 (apply #'emit stack
-                                                        (if (eq (inline-frame-packet frame) :direct)
-                                                            :save-values :inline-publish)
-                                                        results))
+                                          (cond (binder
+                                                 ;; The selected call and its binder are
+                                                 ;; adjacent. Each child return defines the
+                                                 ;; parent's homes before the common join.
+                                                 ;; Child and parent homes never overlap.
+                                                 (let ((values-left results))
+                                                   (dolist (out (cddr binder))
+                                                     (if values-left
+                                                         (emit stack :copy (home out) (pop values-left))
+                                                         (emit stack :nil (home out))))
+                                                   (when values-left
+                                                     (apply #'emit stack :inline-keep values-left))))
+                                                ((eq op :save-call)
+                                                 (apply #'emit stack :inline-publish results))
                                                 (results (emit stack :copy (home dst) (first results)))
                                                 (t (emit stack :nil (home dst))))))))
                              ((eq op :return)

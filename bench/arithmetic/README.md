@@ -4142,3 +4142,49 @@ jmp    poll
 These are stable-target runs at one placement per process. The T1
 interval is wide and excludes any warmup instrumentation cost because
 the worker was off. Application throughput and short runs can differ.
+
+### Named calls returning two values
+
+The worker can inline both results of this undeclared step.
+
+```lisp
+(defun bench-add (x i) (values (+ i 1) (+ x i)))
+(defun bench-method (n x)
+  (dotimes (i n x)
+    (multiple-value-bind (a b) (bench-add x i)
+      (setf x (+ a b)))))
+```
+
+Run the following with the earlier automatic worker (36f7089e) as
+`$old` and the new default executable as `$new`.
+
+```sh
+compare_values() {
+  control="$1" count="$2"
+  shift 2
+  taskset -c 2 python3 bench/arithmetic/dispatch.py "$control" "$new" \
+    --named --two-values --default-promotion --warm-batches 3 \
+    --iterations "$count" --baseline-iterations 200000000 --pairs 11 "$@"
+}
+compare_values "$old" 700000000
+compare_values sbcl 700000000 --sbcl-iterations 200000000
+compare_values sbcl 700000000 --sbcl-iterations 1300000000 --sbcl-inline
+compare_values "$old" 240000000 --t1
+```
+
+Median CPU ns per iteration on a Core Ultra 7 255H with SBCL 2.6.10.
+Ratios use paired observations with 95% intervals.
+
+| Control | Control ns | New ns | New / control |
+|---|---:|---:|---:|
+| Earlier automatic worker | 1.421 | 0.497 | 0.3494 [0.3486, 0.3511] |
+| SBCL same source | 2.940 | 0.496 | 0.1688 [0.1686, 0.1693] |
+| SBCL with explicit INLINE and FIXNUM | 0.418 | 0.497 | 1.1879 [1.1850, 1.1921] |
+| Earlier T1 vs new T1, worker disabled | 3.373 | 3.376 | 1.0006 [0.9999, 1.0025] |
+
+The automatic comparison includes both selecting the call and binding
+its results directly. With inlining enabled in both builds, switching
+from a runtime packet to direct binding removed three helper calls and
+reduced the inspected loop body from 941 to 774 bytes. Only the third
+row supplies extra declarations to SBCL. This stable-target microbenchmark
+does not measure startup, instrumentation during warmup or application speed.
