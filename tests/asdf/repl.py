@@ -135,6 +135,17 @@ with tempfile.TemporaryDirectory() as directory:
     # Check the interactive and FASL paths, including zero values,
     # a dynamically redirected report, and an allocation across a GC.
     report = r"(\d+) us elapsed, (\d+) us CPU, (\d+) us GC, (\d+) bytes allocated"
+    rows = run("""
+(defun peel (x y) (cdr (car (cons (cons x y) nil))))
+(defun peel-many (n) (let ((s 0)) (dotimes (i n s) (incf s (peel 0 i)))))
+(time (peel-many 10000))
+(defun share (x) (let ((p (cons x nil))) (cons p p)))
+(let ((p (share 1))) (egcl-ext:gc :full t) (setf (car (car p)) 42) (car (cdr p)))
+(defun capture (x) (let ((p (car (cons (cons x nil) nil)))) (lambda () p)))
+(let ((f (capture 1))) (setf (car (funcall f)) 42) (egcl-ext:gc :full t) (car (funcall f)))
+""")
+    assert re.fullmatch(report, rows[2]).group(4) == "0", rows
+    assert rows[3:] == ["49995000", "SHARE", "42", "CAPTURE", "42"], rows
     rows = run("(cl:time (+ 2 3))\n(time (values))\n(time (values 11 22 33))\n")
     assert len(rows) == 7 and rows[1] == "5" and rows[4:] == ["11", "22", "33"], rows
     assert all(re.fullmatch(report, rows[i]) for i in [0, 2, 3]), rows

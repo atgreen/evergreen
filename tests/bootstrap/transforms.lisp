@@ -36,6 +36,9 @@
       (assert (not (intersection '(:exit-ge :jump) simple)))
       (assert (= 1 (count :branch-eq many)))
       (assert (= 1 (count :exit-ge many))))
+    ;; Peeling the outer pair exposes a second field-only use.
+    (assert (not (member :cons (ops "(defun f (a b) (cdr (car (cons (cons a b) nil))))"))))
+    (assert (= 1 (count :cons (ops "(defun f (a b) (car (cons (cons a b) nil)))"))))
     ;; Projected arguments can only read the register prefix. With six
     ;; positional parameters a packed call has no prefix left for rest.
     (dolist (source '("(defun f (&rest x) (declare (dynamic-extent x)) (car (cdr x)))"

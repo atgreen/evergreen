@@ -660,37 +660,46 @@ slots. Assign each ID before following any edge, including backedges."
                       (and n (<= 0 n (if (eq mode :bits) 1 255))))))
                  width))))))
 
-(defun project-vector-fields (origin reads writes edits)
+(defun project-immutable-fields (origin reads writes edits)
   ;; Follow the complete alias family before committing any edit. A
   ;; returned alias, store, unknown call or possible bounds error keeps
   ;; the allocation and every checked access intact.
-  (let* ((mode (fourth origin)) (width (fixed-vector-width origin writes))
-         (elements (cddddr origin))
+  (let* ((pair (eq (second origin) :cons))
+         (mode (unless pair (fourth origin)))
+         (width (if pair 2 (fixed-vector-width origin writes)))
+         (elements (if pair (cdddr origin) (cddddr origin)))
          (pending (list (third origin))) (drop (list origin)) replacements)
     (unless (and width (immutable-definition (third origin) writes)
                  (every (lambda (h) (immutable-definition h writes)) elements))
-      (return-from project-vector-fields nil))
+      (return-from project-immutable-fields nil))
     (loop while pending for home = (pop pending) do
       (dolist (op (aref reads home))
         (case (second op)
           (:copy
            (unless (immutable-definition (third op) writes)
-             (return-from project-vector-fields nil))
+             (return-from project-immutable-fields nil))
            (push op drop)
            (push (third op) pending))
+          ((:car :cdr)
+           (unless pair (return-from project-immutable-fields nil))
+           (push (cons op (list (first op) :copy (third op)
+                                (if (eq (second op) :car) (fourth origin) (fifth origin))))
+                 replacements))
           ((:aref :svref :char :schar)
+           (when pair (return-from project-immutable-fields nil))
            (let ((i (constant-index (fifth op) writes)))
              (unless (and (= home (fourth op)) i (<= 0 i) (< i width)
                           (case (second op)
                             (:svref (member mode '(:elements :fill)))
                             ((:char :schar) (eq mode :string))
                             (:aref t)))
-               (return-from project-vector-fields nil))
+               (return-from project-immutable-fields nil))
              (push (cons op (list (first op) :copy (third op) (if (eq mode :elements) (nth i elements) (sixth origin))))
                    replacements)))
           (:array-size
+           (when pair (return-from project-immutable-fields nil))
            (push (cons op (list (first op) :constant (third op) width)) replacements))
-          (otherwise (return-from project-vector-fields nil)))))
+          (otherwise (return-from project-immutable-fields nil)))))
     (dolist (op drop) (setf (gethash op edits) nil))
     (dolist (edit replacements) (setf (gethash (car edit) edits) (list (cdr edit))))
     t))
@@ -804,14 +813,14 @@ slots. Assign each ID before following any edge, including backedges."
     ;; Peel outer containers before analyzing their children. Reindex
     ;; rewritten uses so a surviving child can never be dropped. Bound
     ;; analysis cost and exclude loop-carried definitions and rest packets.
-    (when (and vectors (< depth 4) (not root)
+    (when (and (or vectors (cdr pairs)) (< depth 4) (not root)
                ;; The resident compiler leaves a trailing implicit exit.
                (loop for (op . more) on ops always
                  (or (not (eq :label (second op)))
                      (and (eq :return-saved (second (car more))) (null (cdr more))))))
       (dolist (op ops)
-        (when (eq (second op) :vector-call)
-          (project-vector-fields op reads writes edits)))
+        (when (member (second op) '(:vector-call :cons))
+          (project-immutable-fields op reads writes edits)))
       (when (plusp (hash-table-count edits))
         (return-from eliminate-temporaries
           (eliminate-temporaries
