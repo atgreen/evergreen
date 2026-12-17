@@ -1194,6 +1194,13 @@
 (defun x64-early-return (ops arity cfg schedule)
   ;; Split a side-effect-free return arm before spilling incoming arguments.
   ;; On a tag miss use the original checked branch with its full frame.
+  ;; The unary fast path checks the tag before returning. That proves
+  ;; exactly a full fixnum declaration. A miss runs the original checks,
+  ;; including the linked error call, in the ordinary framed body.
+  (when (and (= arity 1) (eq :symbol (second (first ops))))
+    (multiple-value-bind (body checks) (integer-entry-checks (cfg-core cfg))
+      (when (equal checks '((0 -4611686018427387904 4611686018427387903)))
+        (setf ops body))))
   (let ((literal (first ops)) (test (second ops)) (ret (third ops)))
     ;; A pure unary offset needs no frame on a fixnum hit. Preserve
     ;; the input and count so all misses can restart at normal entry.

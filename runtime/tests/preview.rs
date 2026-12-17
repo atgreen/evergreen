@@ -96,7 +96,8 @@ fn typed_early_return() {
             ],
             Ok("6765\n"),
         );
-        assert!(trace.contains("entry=FIB definitions=1 "), "{trace}");
+        // Checked declarations link the condition handler around FIB.
+        assert!(trace.contains("entry=EGCL-CONDITIONS::%RUN "), "{trace}");
         assert!(trace.contains("deoptimizations=0 "));
     }
     let listing = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
@@ -113,10 +114,32 @@ fn typed_early_return() {
         .unwrap();
     assert!(listing.status.success());
     let text = String::from_utf8(listing.stdout).unwrap();
-    let (early, _) = text.split_once("ret\n").unwrap();
+    let (early, framed) = text.split_once("ret\n").unwrap();
     assert!(early.contains("cmp rdi,4") && !early.contains("rbp") && !early.contains("rsp"));
     assert_eq!(early.matches("  +").count(), 9);
-    assert_eq!(text.matches("call qword").count(), 2);
+    // The checked declaration and arity stubs have separate cold calls.
+    assert!(text.starts_with("; FIB T2-assigned "), "{text}");
+    let recursive = framed.split("ret\n").nth(1).unwrap();
+    assert_eq!(recursive.matches("call qword").count(), 2, "{text}");
+    run(
+        &[
+            "--tier",
+            "allocated",
+            "--entry",
+            "fib",
+            "--script",
+            file,
+            "1/2",
+        ],
+        Err("TYPE-ERROR"),
+    );
+    run(
+        &[
+            "--tier", "allocated", "--eval",
+            "(let ((f (lambda (n) (declare (type (integer 2 9) n)) (if (< n 3) n 3)))) (funcall f 1))",
+        ],
+        Err("TYPE-ERROR"),
+    );
     run(
         &[
             "--tier",
