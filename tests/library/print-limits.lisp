@@ -1,0 +1,26 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; *PRINT-LENGTH*, *PRINT-LEVEL* and *PRINT-ARRAY*, through PRIN1, FORMAT
+;;; and the WRITE keywords.
+(let ((*print-length* 3)) (prin1-to-string '(1 2 3 4 5)))
+(let ((*print-length* 3)) (prin1-to-string '(1 2 3)))
+(let ((*print-length* 0)) (prin1-to-string '(1 2)))
+(let ((*print-length* 2)) (prin1-to-string '(1 2 . 3)))
+(let ((*print-length* 1)) (prin1-to-string '(1 2 . 3)))
+(let ((*print-length* 2)) (prin1-to-string #(1 2 3 4)))
+(let ((*print-length* 0)) (prin1-to-string #(1 2)))
+(let ((*print-length* 2)) (prin1-to-string #()))
+(let ((*print-length* 2)) (prin1-to-string "abcdef"))
+(let ((*print-level* 2)) (prin1-to-string '(1 (2 (3 (4))))))
+(let ((*print-level* 0)) (prin1-to-string '(1 2)))
+(let ((*print-level* 0)) (prin1-to-string 7))
+(let ((*print-level* 1)) (prin1-to-string '(1 #(2 3) "s")))
+(let ((*print-level* 2) (*print-length* 2)) (prin1-to-string '((a b c) (d (e)) f g)))
+(let ((*print-level* 1) (*print-circle* t) (x (list 1 2))) (prin1-to-string (list x x)))
+(let ((*print-length* 2) (*print-readably* t)) (prin1-to-string '(1 2 3)))
+(let ((*print-length* 2)) (format nil "~S ~A" '(1 2 3) '(a b c)))
+(list (write-to-string '(1 2 3 4) :length 2) (write-to-string '(1 (2 (3))) :level 1)
+      (write-to-string 'foo :case :downcase) (write-to-string (make-symbol "G") :gensym nil))
+(with-output-to-string (s) (write '(1 2 3) :stream s :length 1))
+(let ((*print-array* nil)) (list (subseq (prin1-to-string #(1 2)) 0 2) (prin1-to-string "str")))
+(let ((*print-array* nil)) (search "SIMPLE-VECTOR 2" (prin1-to-string #(1 2))))

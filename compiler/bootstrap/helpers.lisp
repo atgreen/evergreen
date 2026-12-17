@@ -1031,6 +1031,7 @@
                       (intern "%OBJECT-PRINT-PARTS" (world-mop-package w)))
                 (world-stream-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-mop-package w))
+        (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-stream-package w))
         ;; The printer reports conditions for ~A and names them for ~S.
         (import (list (condition-symbol s "%CONDITION-P") (condition-symbol s "%CONDITION-CLASSES")
                       (condition-symbol s "%REPORT"))
