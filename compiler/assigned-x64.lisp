@@ -1785,6 +1785,114 @@
         (funcall store out-lo 2)
         (funcall store out-hi 0)))))
 
+(defun emit-octet-sum (c operands load store)
+  ;; SSE2 is part of the x86-64 baseline. No interior pointer or SIMD
+  ;; value survives the chunk. Even a failed guard returns tagged homes.
+  (destructuring-bind ((flag out-i out-sum) array i limit sum) operands
+    (let ((slow (gensym)) (step (gensym)) (save (gensym)))
+      (flet ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+             (reject (cc)
+               (egcl.abi::octets c #x0f cc)
+               (egcl.abi::reference c 0 slow)))
+        (funcall load 2 i)
+        (funcall load 6 sum)
+        (funcall load 1 limit)
+        (funcall load 0 array)
+        (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+        (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+octet-vector-layout+)
+        (reject #x85)
+        ;; All three values must be fixnums. Unsigned comparisons prove
+        ;; 0 <= index < limit <= length for this simple byte vector.
+        (emit #x41 #x89 #xd3 #x41 #x09 #xcb #x41 #x09 #xf3 #x41 #xf6 #xc3 1)
+        (reject #x85)
+        (emit #x48 #x39 #xca)
+        (reject #x83)
+        (emit #x48 #x39 #x48 (- 8 egcl.abi::+heap-tag+))
+        (reject #x82)
+        ;; Every prefix fits if the tagged sum can grow by 256 * 255.
+        (x64-rr c #x89 11 6)
+        (emit #x49 #x81 #xc3)
+        (egcl.abi::little c (* 2 256 255) 4)
+        (reject #x80)
+        ;; RCX = tagged min(limit - i, 256), rounded down to 16 bytes.
+        (emit #x48 #x29 #xd1 #x41 #xbb 0 2 0 0 #x4c #x39 #xd9
+              #x49 #x0f #x47 #xcb #x48 #x83 #xe1 #xe0)
+        (reject #x84)
+        ;; RDI and RCX bound the byte range. RDX holds the next index.
+        (emit #x48 #x89 #xd7 #x48 #xd1 #xef
+              #x48 #x8d #x7c #x38 (- 16 egcl.abi::+heap-tag+)
+              #x48 #x01 #xca #x48 #xd1 #xe9 #x48 #x01 #xf9)
+        (emit #x66 #x0f #xef #xc0 #x66 #x0f #xef #xc9)
+        (egcl.abi::mark-label c step)
+        (emit #xf3 #x0f #x6f #x17     ; MOVDQU XMM2, [RDI]
+              #x66 #x0f #xf6 #xd1     ; PSADBW against zero sums two groups of eight
+              #x66 #x0f #xd4 #xc2     ; PADDQ XMM0, XMM2
+              #x48 #x83 #xc7 16 #x48 #x39 #xcf #x0f #x82)
+        (egcl.abi::reference c 0 step)
+        ;; Combine lanes and add twice the byte sum to the tagged prefix.
+        (emit #x0f #x12 #xc8 #x66 #x0f #xd4 #xc1 #x66 #x48 #x0f #x7e #xc0
+              #x48 #x8d #x34 #x46 #x31 #xc0 #xe9)
+        (egcl.abi::reference c 0 save)
+        (egcl.abi::mark-label c slow)
+        (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
+        (egcl.abi::mark-label c save)
+        (funcall store flag 0)
+        (funcall store out-i 2)
+        (funcall store out-sum 6)))))
+
+#+egcl
+(defun lower-octet-sum (core observations)
+  ;; Only the terminal counted reduction can discard its temporaries.
+  ;; Keep the prefix (including LENGTH) and the entire scalar loop.
+  (let* ((ops (core-function-operations core))
+         (suffix (member :aref ops :key #'second))
+         (tail suffix) (id 0) (chunk (gensym)))
+    (labels ((check (ok) (unless ok (return-from lower-octet-sum nil)))
+             (take (op)
+               (let ((row (pop tail))) (check (eq (second row) op)) row))
+             (new (op &rest args) (list* (incf id) op args)))
+      (check (and suffix
+                  (loop for k from 0 below (length observations) by +helper-sample-width+
+                        thereis (and (eql (aref observations k) (caar suffix))
+                                     (dominant-profile-p (aref observations (1+ k))
+                                                         (aref observations (+ k 2)))))))
+      (let* ((n (- (length ops) (length suffix)))
+             (read (take :aref)) (flag (third read)) (add (take :add)) (copy (take :copy))
+             (write (if (eq (second (car tail)) :copy) (take :copy) copy))
+             (one (take :constant)) (advance (take :add)) (jump (take :jump))
+             (end (take :label)) (ret (take :return))
+             (a (fourth read)) (i (fifth read)) (sum (third write)))
+        (check (>= n 3))
+        (let* ((loop-tail (nthcdr (- n 3) ops)) (head (first loop-tail))
+               (test (third loop-tail)) (limit (fourth test))
+               (live (list a i sum limit)))
+          (check (and (eq (second head) :label) (eq (second (second loop-tail)) :poll)
+                      (eq (second test) :exit-ge) (eql (third test) i)
+                      (eq (fifth test) (third end)) (eq (third jump) (third head))
+                      (eql (fourth add) sum) (eql (fifth add) (third read))
+                      (eql (fourth copy) (third add))
+                      (or (eq copy write) (eql (fourth write) (third copy)))
+                      (eql (fourth one) 1) (eql (third advance) i)
+                      (eql (fourth advance) i) (eql (fifth advance) (third one))
+                      (equal (cdr ret) (list :return sum))
+                      (= (length (remove-duplicates live)) 4)
+                      (or (eq copy write) (not (member (third copy) live)))
+                      (loop for row in (list read add one)
+                            never (member (third row) live))))
+          (dolist (op ops) (setf id (max id (first op))))
+          (let ((body (copy-core-function core)))
+            ;; A guard in the prefix can still resume T1. Keep its frame
+            ;; size and operation IDs. AREF overwrites FLAG before any use.
+            (setf (core-function-operations body)
+                  (append (ldiff ops loop-tail)
+                          (list (new :label chunk) (new :poll)
+                                (new :octet-sum (list flag i sum) a i limit sum)
+                                (new :branch-nil flag (third head))
+                                (new :branch-eq i limit (third end))
+                                (new :jump chunk))
+                          loop-tail))
+            body))))))
+
 (defun lower-double-reduction (core)
   ;; Prove the reduction using expression trees over fresh Core homes.
   ;; Ignore copies, but reject any other writes, effects or side exits.
@@ -2369,6 +2477,7 @@
                                         (loop for (home loc) in (frame-recipe-sources after)
                                               always (equal loc (list :slot home))))))
                       (setf register-call id))))
+                 (:octet-sum (emit-octet-sum c detail load store))
                  (:double-reduce (emit-double-reduction c detail load store))
                  (:double-run (x64-double-run c detail load store))
                  (:inline-guard (funcall inline-encoder :guard id c load store) t)

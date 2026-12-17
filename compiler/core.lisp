@@ -51,6 +51,7 @@
       (define '(:branch-eq) '(:src :src :imm) :pure :none :control :eq)
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil)
       (define '(:poll) nil :poll :none :safepoint :poll)
+      (define '(:octet-sum) '(:out-list :inputs) :runtime :homes :support :canonical)
       (define '(:double-run :double-reduce) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)

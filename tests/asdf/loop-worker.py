@@ -318,6 +318,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_inline(call)
             check_helper_reduction(call)
             check_affine_loop(call, work)
+            check_octet_sum(call, work)
             check_product_reductions(call, work)
             check_self_reductions(call)
             check_shared_pair(call, work)
@@ -2367,6 +2368,56 @@ def check_helper_reduction(call):
     call("(defun sum-step (x y) (incf *step-count*) (- x y))")
     assert call("(sum-loop 513 1.5d0 2d0)") == "-1024.5d0"
     assert call("*step-count*") == "513"
+
+
+def check_octet_sum(call, work):
+    call("(defparameter *bytes-to-sum* (make-array 513 :element-type '(unsigned-byte 8) "
+         ":initial-element 255))")
+    for fn, args, init, extra in (("byte-sum", "a", "0", ""),
+                                  ("byte-prefix", "a n s", "s", " 513 0")):
+        limit = "n" if extra else "(length a)"
+        call(f"(defun {fn} ({args}) (let ((s {init})) (dotimes (i {limit} s) "
+             "(incf s (aref a i)))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (i 60) ({fn} *bytes-to-sum*{extra}))") == "NIL"
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        rows = decode(body, work)
+        i = next(i for i, (_, op) in enumerate(rows) if op.startswith("psadbw"))
+        assert [op.split()[0] for _, op in rows[i-1:i+5]] == [
+            "movdqu", "psadbw", "paddq", "add", "cmp", "jb"]
+        assert int(rows[i+4][1].split()[1], 16) == rows[i-1][0]
+    for n in (0, 1, 15, 16, 17, 31, 32, 255, 256, 257, 511, 512, 513):
+        assert call(f"(byte-prefix *bytes-to-sum* {n} -77)") == str(255*n - 77)
+    assert call("(byte-sum *bytes-to-sum*)") == "130815"
+    assert call("(byte-prefix *bytes-to-sum* 513 (- most-positive-fixnum 65280))") == str(2**62-1+65535)
+    assert call("(byte-prefix *bytes-to-sum* 257 0.5d0)") == "65535.5d0"
+    assert call("(handler-case (byte-prefix *bytes-to-sum* 514 0) "
+                "(type-error (c) (type-error-datum c)))") == "513"
+    assert call("(byte-sum #(1 2 3.5))") == "6.5"
+    assert call("(byte-sum (make-array 37 :element-type '(unsigned-byte 8) "
+                ":displaced-to *bytes-to-sum* :displaced-index-offset 3))") == "9435"
+    assert call("(byte-sum (make-array 50 :element-type '(unsigned-byte 8) "
+                ":fill-pointer 19 :initial-element 2))") == "38"
+    assert call("(let ((a (make-array 513 :element-type '(unsigned-byte 8)))) "
+                "(dotimes (i 513) (setf (aref a i) (mod (* 73 i) 256))) (byte-sum a))") == "65280"
+    # An overlapping destination feeds the next iteration. The stores
+    # must remain interleaved with reads even after warming on disjoint arrays.
+    call("(defun sum-and-shift (a b n) (let ((s 0)) (dotimes (i n s) "
+         "(incf s (aref a i)) (setf (aref b (1+ i)) (aref a i)))))")
+    call("(defparameter *shift-output* (make-array 513 :element-type '(unsigned-byte 8)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'sum-and-shift)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 60) (sum-and-shift *bytes-to-sum* *shift-output* 512))") == "NIL"
+        time.sleep(.02)
+    assert call("(let ((v *shift-output*)) (setf (aref v 0) 7) "
+                "(list (sum-and-shift v v 512) (aref v 512)))") == "(3584 7)"
+    body = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-AND-SHIFT"))[-1]
+    assert not any(op.startswith("psadbw") for _, op in decode(body, work))
 
 
 def check_affine_loop(call, work):

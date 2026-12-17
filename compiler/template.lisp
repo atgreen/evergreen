@@ -2474,7 +2474,7 @@
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number
                                 (and inverted-tests (gethash id inverted-tests))))))
-            ((:double-run :double-reduce) (funcall shuffle op id c #'load-home #'store-home operands))
+            ((:double-run :double-reduce :octet-sum) (funcall shuffle op id c #'load-home #'store-home operands))
             (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))

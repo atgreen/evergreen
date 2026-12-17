@@ -2789,6 +2789,32 @@ the loop replace XMM0. If ADDSD traps, the original iteration starts
 from the old accumulator and recomputes the product so the condition
 reports the correct operands.
 
+### Summing octets with SSE2
+
+The resident x86-64 worker recognizes a counted loop that returns
+the sum of successive array elements. For example, the following
+function can run the same compiled body on octets and other numbers.
+
+```lisp
+(defun byte-sum (a)
+  (let ((s 0))
+    (dotimes (i (length a) s)
+      (incf s (aref a i)))))
+```
+
+The worker requires a dominant octet profile at AREF. The loop must
+advance by one, with no stores or other effects, and only the sum can
+escape. Each chunk checks for a simple octet vector and fixnum operands,
+checks the bounds and reserves room for 256 additions of 255. All
+prefix sums then fit because octets are nonnegative.
+
+SSE2 is part of the x86-64 baseline. MOVDQU loads 16 bytes, PSADBW
+against zero sums two groups of eight and PADDQ accumulates both
+lanes. The loop combines them and saves the tagged sum and next index
+before polling. Each chunk covers at most 256 bytes. The original
+scalar loop handles short tails and guard failures, starting at the
+first unread element. No interior address crosses a poll.
+
 ### Operand profiles for named x86-64 vector loops
 
 For a named helper containing a jump, T1 samples the layout at each

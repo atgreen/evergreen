@@ -494,7 +494,8 @@
              (fields (car input)) (indirect (second input)) (readers (cddr input))
              (original (unpack-core-fields 'helper fields))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
-                            (or (funcall 'lower-double-reduction original)
+                            (or (and observations (funcall 'lower-octet-sum original observations))
+                                (funcall 'lower-double-reduction original)
                                 (funcall 'lower-double-accumulator original)
                                 (and observations
                                      (profiled-heap-pair-p (double-choice-site (core-function-operations original))
