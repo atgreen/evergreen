@@ -337,15 +337,17 @@
                    (lambda (id rev) (assert (= id rev 1)) reader))
                  (error "Missing rooted pair call"))))
 
-;; In the three-argument case only the nested callee polls.
+;; For three and four arguments only the named or computed callee polls.
 (egcl.abi::save-test "SAME-POLL" 1 1 1 1 '((1 :poll) (2 :return 0)))
-(dolist (count '(2 3 6))
+(dolist (count '(2 3 4 6))
   (let* ((last (1- count))
          (reader (test-core count 10
-                   `((1 :copy 6 0) ,@(unless (= count 3) '((2 :poll))) (3 :constant 7 0)
+                   `((1 :copy 6 0)
+                     ,@(case count (3 nil) (4 '((2 :function 9 0))) (t '((2 :poll))))
+                     (3 :constant 7 0)
                      (4 :branch-eq 6 ,last same) (5 :jump done)
                      (6 :label same) (7 :constant 7 1) (8 :label done)
-                     ,(if (= count 3) '(9 :call 8 0 7) '(9 :poll))
+                     ,(case count (3 '(9 :call 8 0 7)) (4 '(9 :invoke 8 9 7)) (t '(9 :poll)))
                      (10 :car 8 ,last) (11 :cdr 9 0) (12 :return 7 8 9))))
          (args (loop repeat last collect 3))
          (caller (test-core 2 4 `((1 :cons 2 0 1) (2 :copy 3 2)
@@ -377,6 +379,15 @@
               (test-core 2 5 '((1 :copy 2 1) (2 :copy 3 2) (3 :call 4 0 3) (4 :return 4))) 2)))
 (assert (shared-pair-reader-p
          (test-core 2 4 '((1 :car 2 1) (2 :call 3 0 2) (3 :return 3))) 2))
+
+;; A computed call can expose a borrowed value through the designator,
+;; the arguments, the truth operand or either input to the resolver probe.
+(dolist (op '((3 :invoke 4 2 3) (3 :invoke 4 3 2)
+              (3 :tag-test 4 2 3 :function) (3 :tag-test 4 3 2 :function)
+              (3 :symbol-cell 4 14 2 3) (3 :symbol-cell 4 14 3 2)
+              (3 :symbol-cell 4 7 3 3)))
+  (assert (not (shared-pair-reader-p
+                (test-core 2 5 `((1 :copy 2 1) (2 :nil 3) ,op (4 :return 4))) 2))))
 
 (assert (pair-results-valid-p '(:cons 0 1 :pair 0 :pair) '(0 1) '(2 :pair) 2))
 (assert (pair-results-valid-p '(:cons :pair :pair :pair) '(0 1) '(2 :pair) 2))

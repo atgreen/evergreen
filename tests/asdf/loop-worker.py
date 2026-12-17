@@ -2492,6 +2492,41 @@ def check_shared_pair(call, work):
                 "(- (egcl-prim:clock 5) n))") == "16"
     assert call("(progn (egcl-ext:gc :full t) *published*)") == "(17)"
 
+    # The callback may retain a field and collect while the pair is live.
+    # Both the direct callable and the symbol resolver must still run.
+    call("(defun callback-reader (p f q) (funcall f (car p)) (values (car p) (cdr q) (eq p q)))")
+    call("(defun callback-lend (x y f) (declare (notinline callback-reader)) "
+         "(let ((p (cons x y))) (callback-reader p f p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'callback-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(let ((f #'visit-field)) (dotimes (i 10000) (callback-lend i i f)))")
+        time.sleep(.02)
+    assert call("(let* ((f #'visit-field) (n (egcl-prim:clock 5))) (callback-lend 1 2 f) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((x (list 7)) (y (list 8)) (seen nil)) "
+                "(multiple-value-bind (a b same) (callback-lend x y (lambda (v) "
+                "(setq seen v) (egcl-ext:gc :full t))) "
+                "(and same (eq a x) (eq b y) (eq seen a))))") == "T"
+    assert call("(catch 'done (callback-lend :exit nil 'visit-field))") == ":LEFT"
+    assert call("(multiple-value-list (callback-lend 3 4 'visit-field))") == "(3 4 T)"
+    call("(defun callback-reader (p f q) (funcall f q) (car p))")
+    assert call("(callback-lend 9 10 #'publish)") == "9"
+    assert call("(progn (egcl-ext:gc :full t) *published*)") == "(9 . 10)"
+
+    (work / "callback-publish.lisp").write_text(
+        "(defun pass-pair (p f q) (let ((a q)) (funcall f a) (car p)))\n"
+        "(defun call-publisher (x f) (let ((p (cons x nil))) (pass-pair p f p)))")
+    assert call('(load (compile-file "callback-publish.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'call-publisher)") != "2":
+        assert time.monotonic() < deadline
+        call("(let ((f #'publish)) (dotimes (i 10000) (call-publisher i f)))")
+        time.sleep(.02)
+    assert call("(let* ((f #'publish) (n (egcl-prim:clock 5))) (call-publisher 23 f) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    assert call("(progn (egcl-ext:gc :full t) *published*)") == "(23)"
+
     # A single borrowed position in the last argument register, with
     # the other parameters in reverse order, exercises the full shuffle.
     (work / "wide-lend.lisp").write_text(

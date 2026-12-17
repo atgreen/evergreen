@@ -2848,13 +2848,26 @@
       (dolist (op (core-function-operations reader))
         (case (second op)
           ((:label :branch-eq :branch-nil :jump :poll))
-          ((:car :cdr :copy :nil :symbol :constant :call)
+          ((:car :cdr :copy :nil :symbol :constant :call :invoke
+            :function :tag-test :symbol-cell)
            (when (< (third op) count) (return-from shared-pair-reader-p nil))
            (case (second op)
              ;; A nested call may collect or unwind. The suspended caller
              ;; roots both fields. Check all arguments after closing the
              ;; copy graph, including aliases arriving on backedges.
              (:call (dolist (h (cddddr op)) (push h arguments)))
+             ;; FUNCALL snapshots a designator, checks FUNCTIONP and
+             ;; probes the symbol resolver before invoking the target.
+             ;; Neither the target nor any lookup input may be borrowed.
+             (:invoke (dolist (h (cdddr op)) (push h arguments)))
+             (:tag-test
+              (unless (eq (sixth op) :function) (return-from shared-pair-reader-p nil))
+              (push (fourth op) arguments)
+              (push (fifth op) arguments))
+             (:symbol-cell
+              (unless (and (eql (fourth op) 14) (= (length op) 6))
+                (return-from shared-pair-reader-p nil))
+              (dolist (h (cddddr op)) (push h arguments)))
              (:copy (push (third op) (aref copies (fourth op))))
              ((:car :cdr)
               (unless (member (fourth op) pending) (return-from shared-pair-reader-p nil)))))

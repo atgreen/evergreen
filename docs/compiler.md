@@ -325,7 +325,10 @@ proves every actual is a copy of the constructor result. The callee may
 compare identities, branch, copy, load constants, poll and project fields
 directly from unchanged parameters. Any home reachable by copies from a
 formal is a possible alias, including through joins and backedges. No
-return value or argument to a nested named call may be such an alias.
+return value or argument to a nested call may be such an alias. For a
+computed FUNCALL, the designator and every input to its function test
+and symbol lookup must also be independent of the pair. This lets a
+callback retain a field without exposing a stack address.
 A field cannot contain the new pair because both fields predate it and
 the reader cannot store into it. The reader may pass a field or an
 independent value to another function. The suspended caller keeps both

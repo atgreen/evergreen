@@ -1462,7 +1462,7 @@ fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_shared_pair(files: &HashMap<String, Vec<u8>>) {
-    for count in [2, 3, 6] {
+    for count in [2, 3, 4, 6] {
         let mut w = Window::reserve(4).unwrap();
         let object = |name: &str| verify(&files[&format!("SAME-{name}{count}")]).unwrap();
         let poll = w.install(verify(&files["SAME-POLL"]).unwrap()).unwrap();
