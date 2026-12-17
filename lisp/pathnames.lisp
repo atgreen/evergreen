@@ -467,6 +467,13 @@
   (let ((row (%find-library name)))
     (when row (%load-library-row row nil))))
 
+;;; Raw file operations on physical names, for the stream library: no
+;;; pathname merging, which would give a typeless name the source's type.
+#+egcl
+(defun %unlink-physical (name) (%unlink name))
+#+egcl
+(defun %rename-physical (from to) (%rename from to))
+
 #+egcl
 (defun %delete-file (designator)
   (let ((path (%pathname designator)))
