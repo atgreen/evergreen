@@ -290,7 +290,13 @@
 
 (defun %find-class (name &optional (errorp t) environment)
   (%require (and (symbolp name) (null environment)))
-  (%lookup-class (%classes-table) name errorp))
+  (or (%lookup-class (%classes-table) name nil)
+      ;; A DEFSTRUCT names a class as soon as it is defined (eg2-1odt);
+      ;; its STRUCTURE-CLASS is otherwise made when first needed.
+      (let ((row (assoc name (%read-cell '*structure-classes* nil))))
+        (when row
+          (%structure-class (append (second row) (list 'structure-object)))))
+      (%lookup-class (%classes-table) name errorp)))
 
 ;;; (SETF FIND-CLASS). The class keeps its own name; NIL removes the entry.
 (defun %set-find-class (name class)
@@ -603,13 +609,15 @@
 ;;; with its included structures as superclasses. LINEAGE runs from the
 ;;; type to STRUCTURE-OBJECT.
 (defun %structure-class (lineage)
-  (or (find-class (car lineage) nil)
-      (let ((table (%classes-table)))
-        (unless (eq (cadr lineage) 'structure-object)
-          (%structure-class (cdr lineage)))
-        (%install-class table 'structure-class (car lineage) (list (cadr lineage))
-                        (append lineage '(t)) nil)
-        (find-class (car lineage)))))
+  ;; The class table itself: FIND-CLASS comes back here for a structure.
+  (let ((table (%classes-table)))
+    (or (%lookup-class table (car lineage) nil)
+        (progn
+          (unless (eq (cadr lineage) 'structure-object)
+            (%structure-class (cdr lineage)))
+          (%install-class table 'structure-class (car lineage) (list (cadr lineage))
+                          (append lineage '(t)) nil)
+          (%lookup-class table (car lineage) t)))))
 
 ;;; Bootstrap standard method combination. Method rows are immutable
 ;;; (qualifier function-name specializers signature) in declaration argument order.
