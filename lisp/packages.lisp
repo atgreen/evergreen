@@ -1144,8 +1144,8 @@
 (defun %install-arity-signaller ()
   ;; Through the symbol: units without the conditions library keep the
   ;; runtime's fatal arity error.
-  (when (fboundp '%signal-arity-error)
-    (%thread-op 35 (fdefinition '%signal-arity-error))))
+  (when (fboundp '%signal-runtime-error)
+    (%thread-op 35 (fdefinition '%signal-runtime-error))))
 
 (defun %user-homedir-pathname (&optional host)
   (%home-path (%getenv "HOME") host))

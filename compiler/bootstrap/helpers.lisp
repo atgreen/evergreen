@@ -1007,7 +1007,7 @@
                     (intern "%TABLE-VALUES" (world-hash-package w))
                     (intern "%INSTANCE-P" (world-mop-package w))
                     (intern "%STRUCTURE-LINEAGE" (world-mop-package w))
-                    (condition-symbol s "%SIGNAL-ARITY-ERROR"))
+                    (condition-symbol s "%SIGNAL-RUNTIME-ERROR"))
               (world-package-library w))
       (import (list (intern "%INPUT-STREAM-TYPE" (world-input-package w))
                     (intern "%OUTPUT-STREAM-TYPE" (world-stream-package w)))

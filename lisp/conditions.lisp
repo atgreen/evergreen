@@ -147,12 +147,17 @@
           (apply #'%make-condition datum args)
           (%make-condition default :format-control datum :format-arguments args))))
 
-;;; The runtime calls this when a body is entered with the wrong number
-;;; of arguments, nested at the caller's call site (CLHS 3.5.1.2, 3.5.1.3).
-(defun %signal-arity-error ()
-  (let ((condition (make-condition 'program-error)))
-    (setf (%condition-report condition) "Invalid number of arguments")
-    (error condition)))
+;;; The runtime calls this, nested at the failing call site, for errors
+;;; compiled code detects. KIND 0: a body entered with the wrong number of
+;;; arguments, from its caller (CLHS 3.5.1.2, 3.5.1.3). 1: LENGTH of a
+;;; non-sequence. 2: an invalid inline array size.
+(defun %signal-runtime-error (kind &optional datum)
+  (case kind
+    (1 (error 'type-error :datum datum :expected-type 'sequence))
+    (2 (error 'type-error :datum datum :expected-type '(integer 0 4294967293)))
+    (t (let ((condition (make-condition 'program-error)))
+         (setf (%condition-report condition) "Invalid number of arguments")
+         (error condition)))))
 
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))

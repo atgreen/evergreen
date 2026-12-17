@@ -328,7 +328,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
             (:check-end
              (into 0 a)
              (emit #x49 #x3b #x47 egcl.abi::+exec-nil+)
-             (branch #x85 arity-error))
+             (branch #x85 entry-arity))
             (:branch-nil
              (into 0 a)
              (emit #x49 #x3b #x47 egcl.abi::+exec-nil+)

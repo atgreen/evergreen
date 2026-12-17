@@ -12,7 +12,12 @@
   (labels (make-hash-table :test #'eql))
   fixups calls resumes profile-stubs site-masks
   ;; The label of the wrong-argument-count stub, made on first use.
-  entry-arity)
+  entry-arity
+  ;; (KIND . LABEL) for each runtime-error stub this body references.
+  runtime-failures
+  ;; Every tagged home is valid and current: no return roots, no
+  ;; register caching. Only then may a stub expose the frame to the GC.
+  runtime-ok)
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
@@ -493,6 +498,40 @@
   (emit-helper c +exec-key+)
   (octets c #x48 #x83 #xc4 #x10))       ; add rsp,16
 
+;;; Kinds of type error a stub reports with the datum in RAX. The runtime
+;;; passes the kind to %SIGNAL-RUNTIME-ERROR; 0 is a wrong argument count.
+(defconstant +runtime-sequence-error+ 1)
+(defconstant +runtime-size-error+ 2)
+
+(defun runtime-failure-label (c kind)
+  (or (cdr (assoc kind (body-code-runtime-failures c)))
+      (let ((label (fresh-label)))
+        (push (cons kind label) (body-code-runtime-failures c))
+        label)))
+
+;;; The object in RAX failed a type check. Run the Lisp signaller nested
+;;; at this frame, through a poll-shaped site whose map covers every home:
+;;; only bodies without return roots or register caching use it, so all
+;;; tagged homes are valid and current. A handler's transfer leaves its
+;;; token pending; otherwise the type error code does, as before.
+(defun emit-runtime-failure-stubs (c branch transfer)
+  (loop for (kind . label) in (reverse (body-code-runtime-failures c)) do
+    (let ((return (fresh-label)))
+      (mark-label c label)
+      (octets c #x49 #x89 #xc0)           ; mov r8,rax: the datum
+      (octets c #xb9) (little c (* 2 kind) 4) ; mov ecx,KIND as a fixnum
+      (octets c #x49 #x8b #x87) (little c +exec-runtime-error+ 4)
+      (octets c #x4c #x89 #xff)           ; mov rdi,r15
+      (octets c #x48 #x89 #xee)           ; mov rsi,rbp
+      (octets c #x48 #x8d #x15)           ; lea rdx,[rip+return]
+      (reference c 3 return)
+      (octets c #xff #xd0)                ; call rax
+      (mark-label c return)
+      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      (octets c #x85 #xc0)                ; test eax,eax
+      (funcall branch #x85 transfer)
+      (funcall branch nil transfer))))
+
 (defun entry-arity-label (c)
   (or (body-code-entry-arity c) (setf (body-code-entry-arity c) (fresh-label))))
 
@@ -502,7 +541,8 @@
   (when (body-code-entry-arity c)
     (mark-label c (body-code-entry-arity c))
     (emit-arity-signal c)
-    (funcall branch nil transfer)))
+    (funcall branch nil transfer))
+  (emit-runtime-failure-stubs c branch transfer))
 
 (defun emit-capture (c)
   (octets c #x48 #x89 #xc6) ; mov rsi,rax
@@ -1506,7 +1546,8 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
-(defun emit-vector-call (c mode inputs homes failure transfer &optional discard-result)
+(defun emit-vector-call (c mode inputs homes failure transfer &optional discard-result runtime)
+  ;; RUNTIME: report a bad sequence or size through the runtime-error stubs.
   (flet ((load-input (reg h)
            (assert (<= 0 h (1- homes)))
            (octets c (if (< reg 8) #x48 #x4c) #x8b (logior #x85 (ash (logand reg 7) 3)))
@@ -1517,7 +1558,9 @@
        (emit-octet-probe c (lambda () (load-input 11 (second inputs)))))
       (:length
        (load-input 0 (first inputs))
-       (emit-vector-access c :array-size nil failure :logical t))
+       (emit-vector-access c :array-size nil
+                           (if runtime (runtime-failure-label c +runtime-sequence-error+) failure)
+                           :logical t))
       (:require
        (load-input 0 (first inputs))
        (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
@@ -1526,7 +1569,8 @@
       ((:fill :octets :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
-       (emit-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (emit-fixnum-guard c 0 (- #xffffffff 2)
+                          (if runtime (runtime-failure-label c +runtime-size-error+) failure))
        (when (member mode '(:octets :bits))
          (load-input 0 (second inputs))
          (emit-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
@@ -2083,7 +2127,7 @@
     (assert (and minimum rest-p (not return-roots)))
     (let ((total (+ homes (mod homes 2) (* 2 +stack-rest-limit+))))
       (if (<= total +home-limit+) (setf homes total) (setf stack-rest-site nil))))
-  (let ((c (make-body-code))
+  (let ((c (make-body-code :runtime-ok (not (or return-roots shuffle))))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
         (exact-rest nil) (return-labels nil)
@@ -2356,7 +2400,9 @@
                (octets-4 c #x49 #x3b #x47 +exec-nil+)
                (equality-branch target id)))
             ((:cons-ref :check-end :car :cdr :require-cons)
-             (emit-list-access c op operands bad-list bad-arity #'branch #'load-home #'store-home))
+             ;; Argument-list checks run while parsing the lambda list,
+             ;; before any landing: the frame is never resumed.
+             (emit-list-access c op operands bad-list (entry-arity-label c) #'branch #'load-home #'store-home))
             (:cons
              (if (eql id stack-rest-site)
                  (emit-rest-cons c id operands exhausted #'branch #'poll #'load-home #'store-home
@@ -2517,7 +2563,7 @@
                                    (and unused-store-results (gethash id unused-store-results)))))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
-               (emit-vector-call c mode inputs homes bad-list transfer)
+               (emit-vector-call c mode inputs homes bad-list transfer nil (body-code-runtime-ok c))
                (store-home dst 0)))
             (:structure
              (destructuring-bind (dst descriptor &rest inputs) operands

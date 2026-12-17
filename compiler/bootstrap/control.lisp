@@ -191,7 +191,9 @@
   (destructuring-bind (op pattern value &body body) form
     (declare (ignore op))
     (let ((bindings nil) (names nil)
-          (fail `(,(standard-name s "ERROR") "Destructuring mismatch")))
+          ;; A mismatch is a PROGRAM-ERROR (CLHS 3.5.1.x), as for a call.
+          (fail `(,(standard-name s "ERROR")
+                  (,(standard-name s "QUOTE") ,(standard-name s "PROGRAM-ERROR")))))
       (labels ((temp (init)
                  (let ((name (gensym "TAIL")))
                    (push (list name init) bindings)
