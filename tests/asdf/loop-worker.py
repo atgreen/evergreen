@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_shared_pair(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
+            check_primary_chain(call)
             check_float_format(call)
             check_rassoc(call)
             check_indirect_order(call, work)
@@ -2113,6 +2114,19 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_primary_chain(call):
+    call("(defgeneric chain-cost (x &optional y))")
+    call("(defmethod chain-cost (x &optional y) (values y x))")
+    call("(defmethod chain-cost ((x number) &optional y) (values x y))")
+    call("(defmethod chain-cost ((x integer) &optional y) (call-next-method))")
+    assert call("(multiple-value-list (chain-cost 1 2))") == "(1 2)"
+    # The three sorted rows already form a chain. Rebuilding a list of
+    # functions in both directions previously cost 1056 bytes per call.
+    size = call("(let ((start (egcl-prim:clock 5))) (dotimes (i 100) (chain-cost 1 2)) "
+                "(- (egcl-prim:clock 5) start))")
+    assert int(size) < 100 * 960, size
 
 
 def check_float_format(call):

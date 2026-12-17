@@ -652,6 +652,24 @@
       (push (apply fn nil args) parts))
     (apply #'append (nreverse parts))))
 
+(defun %only-primaries-p (rows)
+  (loop while rows do
+    (unless (eq (caar rows) :primary) (return-from %only-primaries-p nil))
+    (setf rows (cdr rows)))
+  t)
+
+;; Standard combination with no auxiliary methods can walk the sorted
+;; rows directly. Keep the complete ordering for replacement checks,
+;; even when a next method captures its continuation and calls it later.
+(defun %invoke-primaries (methods descriptor sorted rows args)
+  (let ((next (when (cdr rows)
+                (lambda (replacement)
+                  (%invoke-primaries methods descriptor sorted (cdr rows)
+                                     (if replacement
+                                         (%check-replacement methods descriptor sorted replacement)
+                                         args))))))
+    (apply (second (car rows)) next args)))
+
 (defun %invoke-chain (name methods descriptor sorted chain around args)
   (when (and (null chain) (fourth (car descriptor)))
     (return-from %invoke-chain
@@ -890,7 +908,9 @@
               (%cache-selected-primary name methods descriptor profile index
                                        sorted (car args) (second args)))
             (apply (second (car sorted)) nil args))
-          (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))))
+          (if (and (null (fourth (car descriptor))) (%only-primaries-p sorted))
+              (%invoke-primaries methods descriptor sorted sorted args)
+              (%invoke-chain name methods descriptor sorted (%select sorted :around) t args))))))
 
 (defun %receiver-class (object)
   (when (%instance-p object) (%instance-class object)))

@@ -48,3 +48,14 @@
 (progn (deftype lib-char () 'character) t)
 (let ((spec '(lib-small 5)) (char 'lib-char)) (list (typep 3 spec) (typep 9 spec) (subtypep char 'character) (typep #\x char)))
 (defun lib-2d-decl (x) (declare (type (array * (* 2)) x)) x)
+
+;; A retained continuation must validate replacements against the whole
+;; chain and preserve multiple values across both next-method calls.
+(progn (defgeneric lib-retain (x &optional y)) t)
+(progn (defmethod lib-retain (x &optional y) (values x y (next-method-p))) t)
+(progn (defmethod lib-retain ((x number) &optional y) (call-next-method)) t)
+(progn (defmethod lib-retain ((x integer) &optional y)
+         (lambda (z) (if z (call-next-method z y) (call-next-method)))) t)
+(let ((resume (lib-retain 3 :saved)))
+  (list (multiple-value-list (funcall resume nil))
+        (multiple-value-list (funcall resume 4))))
