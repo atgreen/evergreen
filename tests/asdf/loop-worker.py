@@ -581,6 +581,20 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [pick] = installed(dump, "COMMON-LISP-USER::PICK-WORD")
     ops = [op.split()[0] for _, op in decode(pick, work)]
     assert ops.count("imul") == 2 and "call" not in ops[:ops.index("ret")]
+    for driver in ("MANY-PICK-WORD", "CHECK-PICK-WORD", "OPAQUE-PICK-WORD"):
+        [body] = installed(dump, "COMMON-LISP-USER::" + driver)
+        rows = [op for _, op in decode(body, work)]
+        hot = rows[:next(i for i, op in enumerate(rows) if op.startswith("ret"))]
+        products = [op for op in hot if op.startswith("imul")]
+        if driver == "OPAQUE-PICK-WORD":
+            assert not products and any(op.startswith("call") for op in hot)
+        else:
+            assert len(products) == 2 and not any(op.startswith("call") for op in hot)
+            if driver == "MANY-PICK-WORD":
+                assert all("$" in op for op in products)
+                first = hot.index(products[0])
+                end = next(i for i in range(first, len(hot)) if hot[i].startswith("cmpb"))
+                assert not any("(%rbp)" in op for op in hot[first:end])
     for word, immediate in (("MIX-CONSTANT", True), ("MIX-HOLES", True),
                             ("MIX-WIDE", False), ("MIX-LEFT", True)):
         [body] = installed(dump, "COMMON-LISP-USER::" + word)
@@ -1882,6 +1896,32 @@ def check_masked_arithmetic(call):
                     "(- (egcl-prim:clock 5) n))") == "0"
     assert call("(handler-case (pick-word nil 1 :bad 2) "
                 "(type-error (c) (type-error-datum c)))") == ":BAD"
+    for driver, decl in (("many-pick-word", ""), ("opaque-pick-word", "(declare (notinline pick-word))")):
+        call(f"(defun {driver} (n) {decl} (let ((x #xffffffff) (flag t)) "
+             "(dotimes (i n x) (setq x (pick-word flag x #xfffffffd #xfffffffb) flag (not flag)))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{driver})") != "2":
+            assert time.monotonic() < deadline, driver
+            assert call(f"({driver} 30001)") == "2444333694"
+            time.sleep(.02)
+        assert call(f"({driver} 30001)") == "2444333694"
+    call("(defun check-pick-word (n flag y z) (let ((x #xffffffff)) "
+         "(dotimes (i n x) (setq x (pick-word flag x y z)))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'check-pick-word)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(check-pick-word 30000 t #xfffffffd #xfffffffb)") == "3972836975"
+        time.sleep(.02)
+    assert call("(check-pick-word 1 :true 3 4)") == "1"
+    assert call("(check-pick-word 1 nil 3 4)") == "0"
+    # A declaration on the unselected operand must still be enforced.
+    assert call("(handler-case (check-pick-word 1 nil :bad 4) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    call("(defvar *pick-log* nil)")
+    call("(defun pick-word (flag x y z) (push (list flag x y z) *pick-log*) (values (1+ x) 17))")
+    assert call("(many-pick-word 2)") == "4294967297"
+    assert call("*pick-log*") == ("((NIL 4294967296 4294967293 4294967291) "
+                                 "(T 4294967295 4294967293 4294967291))")
 
     # A 33rd output bit distinguishes 2^32 - 3 from -3. A sparse
     # mask still observes carries across all the intervening bits.

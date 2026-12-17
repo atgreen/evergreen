@@ -4757,3 +4757,54 @@ Linux x86-64, Core Ultra 7 255H, CPU ns per call.
 The first prototype generated the same two adjacent additions. The
 two final runs favored the change, but the size of the timing effect
 varied between builds. The reliable result is one fewer instruction.
+
+### Guarded inlining across integer branch joins (eg2-ewx3q.10)
+
+The same PICK-WORD recurrence above previously had seven stack stores
+and seven stack loads around a call on every iteration. The promoted
+caller now compares the current binding with the pinned target and
+checks the Lisp predicate against NIL. The two arms use the known
+multipliers, then share the add and mask.
+
+```asm
+cmp %r11, %rax
+jne miss
+cmp 0x20(%r15), %r8
+je other
+imul $-3, %rdi, %rax
+jmp join
+other:
+imul $-5, %rdi, %rax
+join:
+add %rbx, %rax
+movabs $0x1fffffffe, %r11
+and %r11, %rax
+```
+
+The installed caller grows from 501 to 587 bytes, including cold recovery.
+A changed binding or missing argument proof with a failed runtime check
+resumes the original call before either product executes. The worker test
+checks invalid input on the unselected arm, NOTINLINE and two calls to a
+replacement that records every argument.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py BEFORE AFTER --masked-join \
+  --default-promotion --cpu --pairs 11 --baseline-iterations 160000001 \
+  --iterations 280000001
+```
+
+BEFORE is a92fb9ecc. For typed SBCL use sbcl and omit --baseline-iterations.
+Add --sbcl-inline for explicit INLINE. Linux x86-64, Core Ultra 7 255H,
+CPU ns per iteration. The placement experiment executes 16 NOPs before
+the guard, moving the two products from 0xa9/0xb2 to 0xb9/0xc2.
+
+| Baseline | Placement | Baseline ns | New ns | Paired CPU ratio (95% interval) |
+|---|---|---:|---:|---:|
+| Previous EGCL | Normal | 2.33 | 1.05 | 0.4490 [0.4478, 0.4498] |
+| Previous EGCL | Shifted | 2.33 | 1.05 | 0.4489 [0.4468, 0.4500] |
+| Typed SBCL | Normal | 2.11 | 1.05 | 0.4956 [0.4910, 0.4964] |
+| Typed SBCL with explicit INLINE | Normal | 1.49 | 1.05 | 0.7038 [0.7032, 0.7064] |
+| Typed SBCL with explicit INLINE | Shifted | 1.49 | 1.05 | 0.7040 [0.7009, 0.7060] |
+
+The flag alternates predictably and both multipliers are constants.
+These timings do not estimate the cost of unpredictable branches.

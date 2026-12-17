@@ -970,18 +970,42 @@
 ;; current value of each reused Core home and accept a single arithmetic
 ;; chain over arguments and literals. No raw intermediate ever reaches a
 ;; Lisp home, poll, call, exit or second result.
-(defun masked-integer-return (core)
+(defun masked-integer-return (core &optional allow-choice)
   (let* ((ops (core-function-operations core)) (arity (core-function-arity core)))
     (unless (and (<= 1 arity 6) (find :logand ops :key #'second)
                  (<= (length ops) 80))
       (return-from masked-integer-return nil))
     (let ((values (make-array (core-function-homes core) :initial-element nil))
-          (bounds (make-array arity :initial-element nil)) result)
+          (bounds (make-array arity :initial-element nil)) result flag written)
       (labels ((reject () (return-from masked-integer-return nil))
-               (read-value (h) (or (aref values h) (reject)))
+               (read-value (h)
+                 (when (eql h flag) (reject))
+                 (or (aref values h) (reject)))
                (take (kind)
                  (unless (eq (second (car ops)) kind) (reject))
-                 (pop ops)))
+                 (pop ops))
+               (arm (end)
+                 ;; Each edge has a private set of temporaries. Only its
+                 ;; last copy may reach the shared continuation.
+                 (let ((local (copy-seq values)) dst)
+                   (loop until (eq (second (first ops)) end) do
+                     (let ((op (pop ops)))
+                       (unless (and op (member (second op) '(:copy :rational-product))
+                                    (>= (third op) arity)) (reject))
+                       (let ((a (aref local (fourth op))))
+                         (unless (and a (not (eql flag (fourth op)))) (reject))
+                         (push (third op) written)
+                         (setf dst (third op)
+                               (aref local dst)
+                               (if (eq (second op) :copy) a
+                                   (let ((b (aref local (fifth op))))
+                                     (unless (and (consp a) (eq (first a) :arg)
+                                                  (consp b) (eq (first b) :arg)
+                                                  (not (eql flag (fifth op)))) (reject))
+                                     (list :rational-product a b)))))))
+                   (unless (and dst (consp (aref local dst))
+                                (eq :rational-product (first (aref local dst)))) (reject))
+                   (list dst (aref local dst)))))
         (dotimes (i arity) (setf (aref values i) (list :arg i)))
         ;; ASSERT-INTERVAL's success edge only. Check the same bounds
         ;; at entry and let the original body report the first failure.
@@ -999,6 +1023,23 @@
             (take :call) (take :numeric-failure)
             (unless (eq (third jump) (third (take :label))) (reject))
             (setf (aref bounds arg) (list (sixth test) (seventh test)))))
+        (when (and allow-choice
+                   (find :branch-nil ops :key #'second))
+          (loop while (eq :constant (second (first ops))) do
+            (let ((op (pop ops)))
+              (unless (>= (third op) arity) (reject))
+              (setf (aref values (third op)) (fourth op))))
+          (let ((branch (take :branch-nil)))
+            (setf flag (third branch))
+            (unless (< flag arity) (reject))
+            (unless (aref bounds flag) (setf (aref bounds flag) :any))
+            (let* ((yes (arm :jump)) (jump (take :jump)))
+              (unless (eq (fourth branch) (third (take :label))) (reject))
+              (let ((no (arm :label)))
+                (unless (and (eq (third jump) (third (take :label)))
+                             (= (first yes) (first no))) (reject))
+                (dolist (h written) (setf (aref values h) nil))
+                (setf (aref values (first yes)) (list :choice flag (second yes) (second no)))))))
         (loop until (eq (second (car ops)) :return) do
           (let ((op (pop ops)))
             (unless (and op (member (second op) '(:constant :copy :add :sub :rational-product :logand))
@@ -1021,7 +1062,7 @@
         (unless (and (consp result) (eq (first result) :logand)
                      (typep (third result) '(unsigned-byte 62))
                      (consp (second result))
-                     (member (first (second result)) '(:add :sub :rational-product)))
+                     (member (first (second result)) '(:add :sub :rational-product :choice)))
           (reject))
         (values result bounds)))))
 
@@ -1047,6 +1088,22 @@
                                         ((eq (first term) :arg) (nth (second term) constants)))
                                   (third expression)))
              (compute (term)
+               (when (and (consp term) (eq (first term) :choice))
+                 ;; A Lisp predicate is true for every value except NIL.
+                 ;; R11 may hold a different spill or literal on each edge.
+                 (let ((r (argument (second term))) (other (gensym)) (join (gensym)))
+                   (egcl.abi::octets c (if (> r 7) #x4d #x49) #x3b
+                                     (+ #x47 (* 8 (mod r 8))) egcl.abi::+exec-nil+)
+                   (funcall branch #x84 other)
+                   (compute (third term))
+                   (egcl.abi::octets c #xe9)
+                   (egcl.abi::reference c 0 join)
+                   (egcl.abi::mark-label c other)
+                   (setf cached nil)
+                   (compute (fourth term))
+                   (egcl.abi::mark-label c join)
+                   (setf cached nil))
+                 (return-from compute nil))
                (if (or (integerp term) (eq (first term) :arg))
                    (load-term term 0)
                    (let* ((lhs (second term)) (rhs (third term))
@@ -1076,7 +1133,7 @@
       ;; equal (unsigned-byte N) domains. Other intervals
       ;; need independent comparisons.
       ;; NIL bounds mean all arguments were proven at the call site.
-      (let ((limit (and bounds (second (aref bounds 0)))))
+      (let ((limit (and bounds (consp (aref bounds 0)) (second (aref bounds 0)))))
         (if (and limit (eql 0 (first (aref bounds 0)))
                  (zerop (logand limit (1+ limit)))
                  (loop for pair across bounds always (equal pair (aref bounds 0))))
@@ -1090,9 +1147,10 @@
               (funcall branch #x82 miss))
             (dotimes (i arity)
               (let ((pair (aref bounds i)))
-                (x64-rr c #x89 0 (argument i))
-                (egcl.abi::emit-fixnum-guard c (or (first pair) +fix-low+)
-                                            (or (second pair) +fix-high+) miss)))))
+                (unless (eq pair :any)
+                  (x64-rr c #x89 0 (argument i))
+                  (egcl.abi::emit-fixnum-guard c (or (first pair) +fix-low+)
+                                              (or (second pair) +fix-high+) miss))))))
       (compute expression))))
 
 (defun x64-masked-return (core)

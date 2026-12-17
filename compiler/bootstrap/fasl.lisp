@@ -153,7 +153,7 @@
                             (packed-core-fields core)))))))))))
 
 #+egcl
-(defun named-inline-core (original child)
+(defun named-inline-core (original child &optional keep-pools)
   ;; A resident DEFUN ends with an implicit BLOCK landing. Only strip
   ;; an unreachable suffix. The retained T1 operation numbers stay fixed.
   (let* ((core (copy-core-function original))
@@ -170,7 +170,8 @@
                (not (core-function-minimum core)) (not (core-function-rest-p core))
                (<= (core-function-arity core) 6)
                (loop for op in ops always
-                 (and (inline-operation-p (second op))
+                 (and (or (inline-operation-p (second op))
+                          (and keep-pools (member (second op) '(:symbol :tag-test))))
                       ;; Do not interpret a child's local pool in the parent.
                       (not (member (second op) '(:aref :read-special :write-special)))
                       (not (and child (member (second op) '(:call :save-call)))))))
@@ -182,7 +183,7 @@
     (when (and target (symbolp (car target)) (vectorp link)
                (null (aref link 1))
                (eq callee (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
-               (named-inline-core core nil))
+               (named-inline-core core nil t))
       (let* ((raw (unpack-fasl-body (car target) (cdr target)))
              (body (named-inline-core raw (null nested)))
              (ops (and body (core-function-operations body)))
@@ -193,9 +194,11 @@
                    (eq egcl.abi::*machine-target* :x64)
                    (null (core-function-minimum raw)) (not (core-function-rest-p raw))
                    (= (length (cddddr call)) (core-function-arity raw))
-                   (funcall 'masked-integer-return raw))
+                   (funcall 'masked-integer-return raw t))
           (return-from named-inline-candidate
             (list (first call) definition (packed-core-fields raw) :masked)))
+        ;; Only the site-local masked replacement retains caller pools.
+        (unless (named-inline-core core nil) (return-from named-inline-candidate nil))
         (when (and body nested)
           (let* ((site (aref nested 3)) (edge (assoc site ops))
                  (leaf (aref nested 5)) (imports (aref (cdr target) 0)))
@@ -308,7 +311,7 @@
           (when (and (eq core original) (eq (fourth indirect) :masked))
             (let* ((call (assoc (first indirect) (core-function-operations core)))
                    (raw (unpack-core-fields 'callee (third indirect))))
-              (multiple-value-bind (expr bounds) (funcall 'masked-integer-return raw)
+              (multiple-value-bind (expr bounds) (funcall 'masked-integer-return raw t)
                 (when (and expr (eq (second call) :call))
                   (setf core (copy-core-function original)
                         (core-function-operations core)
