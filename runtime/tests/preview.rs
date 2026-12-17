@@ -2143,6 +2143,36 @@ fn profile_source_loop_completions() {
     );
 }
 
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn profile_inclusive_loop_completions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-inclusive-trips.lisp"
+    );
+    let log = run(
+        &["--profile", "--script", script],
+        Ok("16\n9\n18\n4\n2\n11\n2\n8192\n"),
+    );
+    let batch = log.lines().find(|s| s.starts_with("(:egcl-profile")).unwrap();
+    for row in [
+        "(1 1 10 14 17 0 (2 2))", // taken branch still means continue
+        "(1 1 10 25 1 0 (4 1))", // sixteen trips, one completion
+        "(2 1 8 25 1 0 (3 1))",  // floating bound, stride two
+        "(3 1 8 25 1 0 (2 1))",  // one descending iteration
+        "(4 1 25 25 1 0 (3 1))", // typed fixnum comparison
+        "(6 1 8 25 0 0)",        // early return bypasses exhaustion
+        "(8 1 10 25 1 0 (1 1))", // zero trips
+    ] {
+        assert!(batch.contains(row), "{batch}");
+    }
+    assert!(!batch.contains("(7 1 8 25 "), "{batch}"); // mutated counter
+    let nested = batch.split_once("(9 1 8 25 1024 0 ").unwrap().1;
+    let bins = nested.split_once("))").unwrap().0;
+    assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
+    assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
+}
+
 #[test]
 fn profile_completed_loops() {
     let script = concat!(

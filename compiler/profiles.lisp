@@ -229,7 +229,7 @@ An unobserved edge remains possible even when its sample count is zero."
     (sort decisions #'< :key #'first)))
 
 (defun completed-trip-home (region edge)
-  ;; A taken header test ends one activation of this loop. Express
+  ;; A header exit ends one activation of this loop. Express
   ;; each trip threshold in terms of the counter visible at that exit.
   (let* ((head (natural-loop-header region))
          (backs (natural-loop-backedges region))
@@ -237,8 +237,8 @@ An unobserved edge remains possible even when its sample count is zero."
          (incoming (bb-incoming block))
          (forms (bb-instructions block))
          (test (car (last forms))))
-    (when (and (member (arc-kind edge) '(:exit :eq))
-               (member (instruction-op test) '(:branch-real-ge :branch-eq))
+    (when (and (member (arc-kind edge) '(:exit :eq :next))
+               (member (instruction-op test) '(:branch-real-ge :branch-eq :exit-ge :exit-lt))
                ;; Only the first decision after the header poll measures
                ;; exhaustion. A later RETURN can also dominate the latch.
                (null (rest incoming)) (eq (arc-from (first incoming)) head)
@@ -260,13 +260,16 @@ An unobserved edge remains possible even when its sample count is zero."
                     (let ((limits (loop for n in (egcl.abi::trip-thresholds)
                                         collect (+ seed (* step n)))))
                       (when (every (lambda (x) (<= +fix-low+ x +fix-high+)) limits)
-                        (return (values (cons home limits) (instruction-id test))))))))))))
+                        (return (values (list home limits (arc-kind edge))
+                                        (instruction-id test))))))))))))
 
 (defun add-completed-trip-sites (core sites)
   ;; Only the full profiling driver loads the graph builder. Ordinary
   ;; T1 compilation and bounded operand sampling never construct SSA.
   (when (and (find :jump (core-function-operations core) :key #'second)
-             (some (lambda (op) (member (second op) '(:branch-real-ge :branch-eq)))
+             (some (lambda (op)
+                     (and (member (second op) '(:branch-real-ge :branch-eq :exit-ge :exit-lt))
+                          (not (member (first op) (core-function-trip-tests core)))))
                    (core-function-operations core)))
     (handler-case
         (multiple-value-bind (cfg loops) (build-loop-ssa core 1 1)

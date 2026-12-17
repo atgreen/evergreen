@@ -39,7 +39,7 @@
   "When set, the specialized T2 compiler for another target. It takes SPECIALIZE's arguments.")
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
-(defvar *profile-trip-tests* nil "Trip sites map to (home . thresholds) or T for a count already in RAX.")
+(defvar *profile-trip-tests* nil "Trip sites map to (home thresholds exit-kind) or T for a count already in RAX.")
 (defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, :ARITHMETIC adds operand tags, a list selects helper arithmetic site IDs, T samples all sites.")
 
 (defun pc (code) (body-code-cursor code))
@@ -2338,14 +2338,18 @@
                      (emit-profile c +profile-branch+ id)
                      (emit #x41 #x83 #xfc 2)
                      (if counter
-                         (let ((body (fresh-label)))
-                           (branch #x85 body)
+                         (let ((body (unless (and (consp counter) (eq (third counter) :next))
+                                       (fresh-label))))
+                           ;; Inclusive loops branch to the body. Preserve
+                           ;; the branch profile and sample only exhaustion.
+                           (if body (branch #x85 body) (branch #x84 target))
                            ;; A generic real comparison may leave a tagged
                            ;; ordering in RAX. Read the actual tested value.
                            (when (consp counter) (load-home 0 (car counter)))
-                           (emit-profile c +profile-trips+ id (and (consp counter) (cdr counter)))
-                           (branch nil target)
-                           (mark-label c body))
+                           (emit-profile c +profile-trips+ id (and (consp counter) (second counter)))
+                           (when body
+                             (branch nil target)
+                             (mark-label c body)))
                          (branch #x84 target)))
                    (branch cc target)))
              (resume (id phase)
