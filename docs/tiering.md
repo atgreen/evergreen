@@ -2412,7 +2412,7 @@ two allocatable registers, a suspended caller whose sole live list moves
 during the call, and a guard miss after allocation. The helper must allocate
 exactly once. The unspecialized template path remains available.
 
-### Value numbering for assigned x86-64 integer arithmetic
+### Value numbering for assigned x86-64 arithmetic and vector reads
 
 Before assigning registers, T2 gives each tagged SSA input a value
 number. Copies inherit the number of their source. A proven fixnum
@@ -2430,7 +2430,15 @@ keeps its result home and original recovery snapshot. If the inputs
 are now needed only for recovery, the allocator can retain their
 incoming registers on a single edge when those registers are free.
 
-This pass skips OSR and grouped graphs. It does not reuse memory
+For a checked SVREF leaf the key includes the vector, index and a
+number representing the current memory state. A join inherits a
+number only if every incoming edge has the same known number. An
+unvisited backedge starts a new state. Any store can alias the vector.
+Calls, polls, stores and unknown effects all start new states. A read
+on just one branch cannot supply the result at the join. The first
+read still checks the vector and index unless independently proven safe.
+
+This pass skips OSR and grouped graphs. It does not reuse other memory
 reads, assume two calls return the same object, or extend a dead
 result through intervening blocks. An intervening call can preserve
 a proven fixnum expression if its inputs and result still reach

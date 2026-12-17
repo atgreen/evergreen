@@ -21,7 +21,7 @@ from local import process_clock
 def prepare(stack, binary, expected, iterations, alternate, designator,
             vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
             warm_batches=0, first_present=False, default_promotion=False, primary=False, named=False,
-            sbcl_inline=False, two_values=False, wrapper=False, repeated=False):
+            sbcl_inline=False, two_values=False, wrapper=False, repeated=False, twice=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -76,6 +76,8 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         else:
             bonus = n // 2 if alternate else 0
         expected_value = 7 * n if designator == "two-symbols" else 3 * n + bonus
+        if twice:
+            expected_value = 4096 * n
         if named:
             expected_value = n * n if two_values else n * (n - 1) // 2
             if wrapper:
@@ -166,6 +168,16 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         call("(defun bench-method (n v) (declare (notinline bench-add)) "
              "(let ((x 0)) (dotimes (i n x) (incf x (bench-add v)))))")
         call("(defparameter *op* (vector " + "nil " * 15 + "3))")
+    elif twice:
+        body = "(let ((a (svref v i))) (incf x (+ a (svref v i))))"
+        if declared:
+            body = ("(let ((a (the fixnum (svref v i)))) "
+                    "(incf x (the fixnum (+ a (the fixnum (svref v i))))))")
+        types = "(declare (type simple-vector v) (fixnum x))" if declared else ""
+        call(f"(defun bench-add (v x) {types} (dotimes (i 1024 x) {body}))")
+        call("(defun bench-method (n v) (declare (notinline bench-add)) "
+             "(let ((x 0)) (dotimes (i n x) (setf x (bench-add v x)))))")
+        call("(defparameter *op* (make-array 1024 :initial-element 2))")
     elif vector:
         reads = [f"(svref v {i})" for i in (3, 0, 1, 2)]
         declarations = ""
@@ -267,6 +279,7 @@ def main():
     parser.add_argument("--declared", action="store_true", help="declare vector and integer ranges")
     mode.add_argument("--first-present", action="store_true", help="search 16 slots across a call")
     mode.add_argument("--vector", action="store_true", help="four constant-index reads per named call")
+    parser.add_argument("--twice", action="store_true", help="--vector reads each of 1024 slots twice per iteration")
     parser.add_argument("--fixed-reader", action="store_true", help="read the fixed first receiver")
     mode.add_argument("--second-classes", type=int, choices=(1, 2, 4, 8, 16, 32),
                       help="cycle through a vector of second-argument classes")
@@ -293,8 +306,8 @@ def main():
         parser.error("--warm-batches must be nonnegative")
     if args.fixed_reader and not args.second_classes:
         parser.error("--fixed-reader requires --second-classes")
-    if args.declared and not args.vector:
-        parser.error("--declared requires --vector")
+    if (args.declared or args.twice) and not args.vector:
+        parser.error("--declared and --twice require --vector")
     if args.t1 and "sbcl" in (args.baseline, args.candidate):
         parser.error("--t1 requires two EGCL workloads")
     if (args.funcall or args.vector or args.first_present or args.primary or args.named) and args.baseline_t1_generics:
@@ -318,7 +331,7 @@ def main():
                                     args.vector, args.declared, args.siblings, args.class_pairs,
                                     args.second_classes, args.fixed_reader, args.warm_batches,
                                     args.first_present, args.default_promotion, args.primary, args.named,
-                                    args.sbcl_inline, args.two_values, args.wrapper, args.repeated)
+                                    args.sbcl_inline, args.two_values, args.wrapper, args.repeated, args.twice)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

@@ -4280,3 +4280,38 @@ this change. The second use now reads the existing result through a
 register move. The loop body including recovery code shrank from 1,290
 to 1,056 bytes. The last row supplies extra declarations only to SBCL.
 This measures one hot expression and does not predict application speed.
+
+### Reading a simple vector twice
+
+Each timed iteration visits 1,024 elements. The inner loop evaluates
+`(let ((a (svref v i))) (incf x (+ a (svref v i))))`. The enclosing
+function calls the loop through a NOTINLINE boundary. Compare b34e4196
+with the same build including SVREF value numbering.
+
+```sh
+compare_reads() {
+  control="$1"
+  shift
+  taskset -c 2 python3 bench/arithmetic/dispatch.py "$control" "$new" \
+    --vector --twice --default-promotion --warm-batches 1 \
+    --iterations 350000 --sbcl-iterations 550000 --pairs 11 "$@"
+}
+compare_reads "$old"
+compare_reads sbcl
+compare_reads sbcl --declared
+```
+
+Median CPU ns **per element** on the Core Ultra 7 255H with SBCL 2.6.10.
+The declared comparison supplies both implementations with simple-vector
+and fixnum types. Paired ratios include 95% intervals.
+
+| Control | Control ns | New ns | New / control |
+|---|---:|---:|---:|
+| Earlier automatic worker | 0.779 | 0.708 | 0.9093 [0.9066, 0.9101] |
+| SBCL same source | 1.069 | 0.707 | 0.6613 [0.6603, 0.6626] |
+| SBCL declared vs EGCL declared | 0.427 | 0.710 | 1.6624 [1.6608, 1.6625] |
+
+A separate jitdump of the loop with a variable trip count showed one
+indexed load in place of two. The worker test warms a conditional
+write on the no-write path and then passes the same vector as both
+arguments to verify that the second read sees the store.

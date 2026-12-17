@@ -327,6 +327,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_values(call, work)
             check_inline_wrappers(call, work)
             check_repeated_sum(call, work)
+            check_repeated_vector(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -1020,6 +1021,25 @@ def check_repeated_sum(call, work):
     assert call("(sum-walk 4 most-positive-fixnum)") == str(2**62 + 43)
     call("(defun combine-sums (n i) (- n i))")
     assert call("(sum-walk 4 0)") == "10"
+
+
+def check_repeated_vector(call, work):
+    call("(defparameter *twice* (make-array 20000 :initial-element 2))")
+    for name, write in (("read-twice", ""), ("maybe-write", "(when other (setf (svref other i) (+ a 1)))")):
+        call(f"(defun {name} (v n other) (let ((x 0)) (dotimes (i n x) "
+             f"(let ((a (svref v i))) {write} (incf x (+ a (svref v i)))))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} *twice* 20000 nil)") == "80000"
+            time.sleep(.02)
+        call("(egcl-ext:gc :full t)")
+        assert call(f"({name} #(1 2 3 4) 4 nil)") == "20"
+        assert call(f"(handler-case ({name} #(1 2) 3 nil) (type-error () :bounds))") == ":BOUNDS"
+    # Both parameters can denote the same object even though warming
+    # never took the write path. Each second read must see the new value.
+    assert call("(let ((v (vector 1 2 3 4))) (maybe-write v 4 v))") == "24"
+    assert call("(let ((v (vector 1 2 3 4))) (maybe-write v 4 (copy-seq v)))") == "20"
 
 
 def check_inline_closures(call, work):
