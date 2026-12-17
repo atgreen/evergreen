@@ -161,7 +161,8 @@
               (make-generic-plan :name name :arity (length (cddr state)) :state state))))))
 
 (defun check-combination-qualifier (name signature qualifier)
-  (unless (or (eq qualifier :around)
+  ;; A user-defined or built-in combination checks qualifiers itself.
+  (unless (or (eq qualifier :around) (consp (fourth signature))
               (if (fourth signature) (eq qualifier 'append)
                   (member qualifier '(:primary :before :after))))
     (error "Incompatible method qualifier ~S for ~S" qualifier name)))
@@ -263,13 +264,14 @@
           (cons (list* qualifier body specs signature
                        (cond (fields (list method reader fields))
                              (method (if reader (list method reader) (list method)))))
-                (remove-if (lambda (row) (and (eq qualifier (first row))
+                (remove-if (lambda (row) (and (equal qualifier (first row))
                                               (equal specs (third row))))
                            (generic-plan-methods plan))))
     method))
 
 (defun register-method (s name tail early &optional reader)
-  (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
+  (let* ((qualifier (pop-method-qualifiers tail))
+         (tail (nthcdr (qualifier-count tail) tail))
          (lambda-list (pop tail))
          (parameters (required-parameters lambda-list))
          (extra (nthcdr (length parameters) lambda-list))
@@ -292,7 +294,8 @@
          (body nil) (fields nil)
          (next (gensym))
          (*source-environment* (method-environment s next)))
-    (unless (member qualifier '(:primary :before :after :around append))
+    (unless (or (consp (fourth (generic-plan-signature plan)))
+                (member qualifier '(:primary :before :after :around append)))
       (error "Unsupported method qualifier ~S" qualifier))
     (when (and (stringp (first tail)) (rest tail)) (pop tail))
     (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
@@ -336,7 +339,8 @@
   ;; body takes the next-method continuation first, as compiled methods do.
   (destructuring-bind (op name &rest tail) form
     (declare (ignore op))
-    (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
+    (let* ((qualifier (pop-method-qualifiers tail))
+           (tail (nthcdr (qualifier-count tail) tail))
            (lambda-list (pop tail))
            (parameters (required-parameters lambda-list))
            (extra (nthcdr (length parameters) lambda-list))
@@ -349,8 +353,7 @@
            (specs (loop for p in parameters
                         collect (if (consp p) (method-specializer s (second p)) t)))
            (next (gensym "NEXT")))
-      (unless (member qualifier '(:primary :before :after :around append))
-        (error "Unsupported method qualifier ~S" qualifier))
+      ;; Adding the method checks QUALIFIER against the combination.
       (when (and (stringp (first tail)) (rest tail)) (pop tail))
       (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                          collect (pop tail))))
@@ -362,9 +365,26 @@
             (,*method-scope* ,next
              (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail))))))))
 
+(defun qualifier-count (tail)
+  (loop for x in tail while (and x (atom x)) count t))
+
+;;; The qualifiers before a method's lambda list: :PRIMARY for none, the
+;;; qualifier itself for one, and a list for several.
+(defun pop-method-qualifiers (tail)
+  (let ((qualifiers (subseq tail 0 (qualifier-count tail))))
+    (cond ((null qualifiers) :primary)
+          ((cdr qualifiers) qualifiers)
+          (t (car qualifiers)))))
+
+;;; STANDARD keeps the plain signature and APPEND its legacy order
+;;; keyword. Any other combination is (:COMBINATION NAME . OPTIONS),
+;;; found by name when the generic function is first called.
 (defun combination-signature (signature options)
   (let ((option (assoc :method-combination options)))
     (cond ((null option) signature)
+          ((and (symbolp (second option)) (string= (symbol-name (second option)) "STANDARD")
+                (null (cddr option)))
+           signature)
           ((assoc :method-combination (cdr (member option options)))
            (error "Duplicate method combination"))
           ((and (eq (second option) 'append)
@@ -372,6 +392,8 @@
                     (and (= (length option) 3)
                          (member (third option) '(:most-specific-first :most-specific-last)))))
            (append signature (list (or (third option) :most-specific-first))))
+          ((and (second option) (symbolp (second option)))
+           (append signature (list (list* :combination (second option) (cddr option)))))
           (t (error "Unsupported generic option ~S" option)))))
 
 (defun register-generic (s form early)
@@ -569,3 +591,73 @@
           (when (and now (session-helper-installer s))
             (register-method s (first method) (second method) t (third method)))
           (when loadp (register-method s (first method) (second method) nil (third method))))))))
+;;; DEFINE-METHOD-COMBINATION. Both forms register a function that takes
+;;; the generic function, its applicable methods most specific first and
+;;; the :METHOD-COMBINATION options, and returns the effective method.
+(defun expand-define-method-combination (s form)
+  (destructuring-bind (op name &rest tail) form
+    (declare (ignore op))
+    (let ((define (mop-symbol s "%DEFINE-METHOD-COMBINATION")))
+      (if (or (null tail) (keywordp (first tail)))
+          ;; Short form: :AROUND methods and primary methods qualified NAME.
+          (let ((operator (getf tail :operator name))
+                (identity (getf tail :identity-with-one-argument)))
+            (loop for key in tail by #'cddr
+                  unless (member key '(:operator :identity-with-one-argument :documentation))
+                    do (error "Invalid DEFINE-METHOD-COMBINATION option ~S" key))
+            `(progn (,define ',name (,(mop-symbol s "%SHORT-COMBINATION") ',name ',operator ,identity))
+                    ',name))
+          (expand-long-method-combination s name tail define)))))
+
+(defun expand-long-method-combination (s name tail define)
+  (destructuring-bind (lambda-list groups &rest body) tail
+    (let ((gf (gensym "GENERIC")) (methods (gensym "METHODS")) (options (gensym "OPTIONS"))
+          (lists (gensym "GROUPS")) (arguments nil) (gf-var nil)
+          (args (gensym "ARGS")))
+      (loop while (and (consp (car body)) (member (caar body) '(:arguments :generic-function)))
+            do (let ((option (pop body)))
+                 (if (eq (car option) :arguments)
+                     (setf arguments (cdr option))
+                     (setf gf-var (second option)))))
+      (when (and (stringp (car body)) (cdr body)) (pop body))
+      (let ((argument-bindings
+              ;; Each variable stands for a form that reads the argument.
+              (let ((i 0) (mode :required) (out nil))
+                (dolist (item arguments (nreverse out))
+                  (cond ((member item '(&optional &rest &key &aux &allow-other-keys)) (setf mode item))
+                        ((eq item '&whole) (setf mode '&whole))
+                        (t (let ((var (if (consp item) (car item) item)))
+                             (case mode
+                               (&whole (push `(,var ,args) out) (setf mode :required))
+                               ((:required &optional) (push `(,var (list 'nth ,i ,args)) out) (incf i))
+                               (&rest (push `(,var (list 'nthcdr ,i ,args)) out)))))))))
+            (group-forms
+              (loop for spec in groups
+                    collect (destructuring-bind (group-name &rest items) spec
+                              (let ((patterns nil) (predicate nil))
+                                ;; () is the pattern for unqualified methods.
+                                (if (and (car items) (symbolp (car items)) (not (eq (car items) '*))
+                                         (not (keywordp (car items))))
+                                    (setf predicate (pop items))
+                                    (loop while (and items (or (listp (car items)) (eq (car items) '*)))
+                                          do (push (pop items) patterns)))
+                                `(list ',(nreverse patterns)
+                                       ,(when predicate `(function ,predicate))
+                                       ,(getf items :order :most-specific-first)
+                                       ,(getf items :required)
+                                       ',group-name))))))
+        `(progn
+           (,define ',name
+            (lambda (,gf ,methods ,options)
+              (declare (ignorable ,gf))
+              (destructuring-bind ,lambda-list ,options
+                (let* (,@(when argument-bindings
+                           `((,args (,(mop-symbol s "%EFFECTIVE-ARGUMENTS")))))
+                       ,@argument-bindings
+                       ,@(when gf-var `((,gf-var ,gf)))
+                       (,lists (,(mop-symbol s "%GROUP-METHODS") ,methods (list ,@group-forms)))
+                       ,@(loop for spec in groups for i from 0
+                               collect `(,(car spec) (nth ,i ,lists))))
+                  (declare (ignorable ,lists))
+                  ,@body))))
+           ',name)))))
