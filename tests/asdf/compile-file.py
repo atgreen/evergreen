@@ -140,7 +140,8 @@ with tempfile.TemporaryDirectory() as tmp:
     bad = subprocess.run([egcl, "--no-init", "--eval",
                           "(coerce '(1 2) '(simple-array (integer 0 1000000000) (3)))"],
                          cwd=work, capture_output=True, text=True, timeout=30)
-    assert bad.returncode and "type error" in bad.stderr.lower(), bad
+    # A failed library precondition reports the requirement that failed.
+    assert bad.returncode and any(word in bad.stderr.lower() for word in ("type error", "type-error", "requirement")), bad
 
     # UIOP creates packages through already-compiled library code.
     (work / "uiop-package.lisp").write_text("""
