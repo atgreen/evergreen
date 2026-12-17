@@ -533,8 +533,18 @@ unsafe extern "C" fn schedule_busy(
     // other fibers on the same carrier make progress. Park when asked to
     // yield or sleep, and for any pending collection.
     let fiber = !exec.fiber.is_null();
-    exec.poll_requested = fiber;
-    exec.poll = Some(super::poll);
+    {
+        // A sender may enqueue after POLL drained the last callback.
+        // Serialize disarming with enqueue so that either we see the
+        // pending work or the sender arms the next poll after us.
+        let state = team.state.lock().unwrap();
+        let pending = state
+            .threads
+            .get(&exec.thread_id)
+            .is_some_and(|r| !r.interrupts.is_empty());
+        exec.poll = Some(super::poll);
+        exec.poll_requested = fiber || pending;
+    }
     let now = micros();
     if fiber && exec.slice_end == 0 {
         exec.slice_end = now + 500;
@@ -615,7 +625,7 @@ impl Worker {
             record.state = ThreadState::InLisp;
             record.exec = std::ptr::from_mut(exec).addr();
             if !record.interrupts.is_empty() {
-                exec.interrupted = true;
+                exec.interrupted.store(true, Ordering::Release);
                 exec.poll = Some(super::poll);
                 exec.poll_requested = true;
             }
@@ -740,7 +750,7 @@ unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
     if record.exec != 0 {
         let target = record.exec as *mut Execution;
         unsafe {
-            std::ptr::write_volatile(&raw mut (*target).interrupted, true);
+            (*target).interrupted.store(true, Ordering::Release);
             std::ptr::write_volatile(&raw mut (*target).poll, Some(super::poll));
             std::ptr::write_volatile(&raw mut (*target).poll_requested, true);
         }
@@ -1046,7 +1056,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 checkpoint: Some(checkpoint),
                 // A new stack has no suspended segments.
                 boundary: std::ptr::null(),
-                interrupted: false,
+                interrupted: AtomicBool::new(false),
                 ..*exec
             });
             if fiber {

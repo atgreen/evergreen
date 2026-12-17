@@ -41,7 +41,7 @@ use crate::{
 use packets::Packets;
 use std::{
     ptr::NonNull,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -299,7 +299,7 @@ struct Execution {
     boundary: *const crate::walk::Boundary,
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
-    interrupted: bool,
+    interrupted: AtomicBool,
 }
 
 
@@ -1023,12 +1023,12 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             return 1;
         }
         // Interrupts from other threads, one at a time, oldest first.
-        if unsafe { std::ptr::read_volatile(&raw const exec.interrupted) } {
-            exec.interrupted = false;
+        if exec.interrupted.load(Ordering::Acquire) {
+            exec.interrupted.store(false, Ordering::Relaxed);
             while let Some(callable) = team::next_interrupt(exec) {
                 if unsafe { run_handshake(exec, fp, pc, callable, false, &[]) } {
                     // Leave the rest for a poll after the transfer.
-                    exec.interrupted = true;
+                    exec.interrupted.store(true, Ordering::Release);
                     exec.poll = Some(poll);
                     exec.poll_requested = true;
                     return 1;
@@ -2592,7 +2592,7 @@ impl Window {
             parallel: false,
             local_objects: std::ptr::null_mut(),
             boundary: std::ptr::null(),
-            interrupted: false,
+            interrupted: AtomicBool::new(false),
             runtime_error,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
