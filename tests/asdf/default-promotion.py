@@ -81,9 +81,15 @@ def check_saved_hash(call, dump, disabled):
     call('(setf (gethash (copy-seq "name") *table*) 7)')
     assert call('(loop repeat 10000 sum (gethash "name" *table*))') == "70000"
     assert not any(installed(dump, m) for m in markers)
+    # The previous input submits a REPL job. Its reply needs a boundary,
+    # but a long input must still admit saved entries in the meantime.
+    call("(defun pending-add (x) (+ x 1))")
+    call("(dotimes (i 1024) (pending-add i))")
     assert call('(loop repeat 4000000 sum (gethash "name" *table*))') == "28000000"
     for marker in markers:
         assert installed(dump, marker) != disabled, marker
+    assert call("(egcl-ext:function-tier 'pending-add)") == ("1" if disabled else "2")
+    assert call("(pending-add 41)") == "42"
     # Compare both tiers against the same 32-bit string recurrence.
     # Include wraparound, narrow literals, mutable strings and the largest scalar.
     for size, scalar in [(0, 0), (63, 255), (64, 955), (65, 0x10FFFF)]:
@@ -117,8 +123,10 @@ def check_saved_dispatch(call, dump, disabled):
     marker = b"T2:EGCL-MOP::%SECONDARY-MISS\0"
 
     assert not installed(dump, marker)
-    # Cancel a cold worker inside the input, then give its replacement
-    # enough calls to compile and install before the next REPL boundary.
+    # Cancel a worker with an unpublished ticket inside this input.
+    # A replacement must be able to start before the next boundary.
+    call("(defun interrupted-add (x) (+ x 1))")
+    call("(dotimes (i 1024) (interrupted-add i))")
     assert call('(progn (dotimes (i 80000) (pick *owner* *item-2*)) '
                 '(egcl-ext:setenv "EGCL_TEST" "ok") '
                 '(loop repeat 6000000 sum (pick *owner* *item-2*)))') == "12000000"
@@ -158,6 +166,11 @@ def check(work, disabled, dump=None):
         try:
             if dump:
                 check_saved_dispatch(call, dump, disabled)
+                # Refresh the cancelled job after the long input. The
+                # scheduler ignores counters unchanged for 250 ms.
+                assert call("(interrupted-add 41)") == "42"
+                if not disabled:
+                    promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)

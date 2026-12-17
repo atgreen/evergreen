@@ -253,6 +253,7 @@ impl Worker {
 }
 
 struct Pending {
+    reply: Option<Response>,
     helper: Option<(usize, String)>,
     ticket: egcl_runtime::code::Compilation,
     definition: u32,
@@ -368,6 +369,7 @@ impl Background {
             ))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
+            reply: None,
             helper: None,
             ticket,
             definition,
@@ -413,6 +415,7 @@ impl Background {
             .send(Request::Helper(bytes, samples, imports))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
+            reply: None,
             helper: Some((input, name)),
             ticket,
             definition: site.definition,
@@ -421,6 +424,24 @@ impl Background {
             trigger,
         });
         Ok(())
+    }
+
+    // Only the input boundary can validate the ticket and publish.
+    // Retain its reply there while freeing the worker for a live entry.
+    fn awaiting_boundary_reply(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        if pending.reply.is_none() {
+            debug_assert!(self.live.is_none());
+            pending.reply = Some(match self.results.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
+            });
+        }
+        false
     }
 
     fn take_completed(&mut self, request: LiveRequest) -> Option<Response> {
@@ -482,22 +503,21 @@ impl Background {
             }
             self.live = None;
         }
-        if self.pending.is_none() {
-            return false;
+        if self.awaiting_boundary_reply() {
+            return true;
         }
-        let result = match self.results.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return true,
-            Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
-        };
-        let Pending {
+        let Some(Pending {
+            reply: Some(result),
             helper,
             ticket,
             definition,
             revision,
             heat,
             trigger,
-        } = self.pending.take().unwrap();
+        }) = self.pending.take()
+        else {
+            return false;
+        };
         if let Some((input, name)) = helper {
             match result.and_then(|bytes| {
                 let body = verify(&bytes).map_err(load_error)?;
@@ -569,7 +589,6 @@ impl LiveWorker for AutomaticHelpers {
     fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
         let key = (request.definition, Origin::Saved);
         if request.operation.is_some()
-            || self.pending.is_some()
             || !eligible_library(name, heat)
             || self.attempted.contains(&key)
         {
@@ -579,6 +598,11 @@ impl LiveWorker for AutomaticHelpers {
         // managed data to the worker or wait for compilation here.
         let mut slot = self.worker.try_lock().ok()?;
         if slot.is_none() {
+            // An environment write can cancel a boundary ticket in
+            // this same input. Retire it before replacing the worker.
+            if let Some(cancelled) = self.pending.take() {
+                self.attempted.remove(&cancelled);
+            }
             let Ok(worker) = Background::start() else {
                 self.attempted.insert(key);
                 return None;
@@ -586,7 +610,9 @@ impl LiveWorker for AutomaticHelpers {
             *slot = Some(worker);
         }
         let bg = slot.as_mut()?;
-        debug_assert!(bg.pending.is_none());
+        if bg.awaiting_boundary_reply() {
+            return None;
+        }
         bg.ensure_started();
         let reply = bg.take_completed(request).or_else(|| bg.poll_live(request));
         if let Some(result) = reply {

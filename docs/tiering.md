@@ -288,7 +288,10 @@ helpers can also request compilation and take the matching reply
 at sampled function entries during a long input. Only subsequent
 calls use the new entry. The current call finishes in T1. The worker
 receives the saved definition number and revision and uses its own
-copy of Core. A failed compilation leaves the original entry active.
+copy of Core. If a REPL job finishes while an input is running, the
+owner can keep its reply with the original compilation ticket until
+a boundary and use the free worker for a saved entry. Only one
+compilation runs at a time. A failed compilation leaves T1 active.
 An environment write joins the worker before changing libc state.
 An unpublished job can be retried at a subsequent boundary. The
 worker has its own heap and floating-point trap settings. The
