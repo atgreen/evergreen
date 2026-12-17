@@ -815,6 +815,57 @@ pub(crate) struct Objects {
     pub(super) allocated: usize,
     pub(super) promoted: usize,
     pub string_moves: usize,
+    // Bytes live after the last major collection (conses and objects).
+    live_after_major: usize,
+    // That collection left more than the heap limit live: refuse the next
+    // allocation once, so it signals STORAGE-CONDITION (#471).
+    over_limit: bool,
+    // The refusal happened; allocate until the next major collection so
+    // the handler can run.
+    limit_grace: bool,
+}
+
+/// The heap limit in bytes, from EGCL_HEAP_MAX ("512M", "4G", plain
+/// bytes), else three quarters of physical memory, as HotSpot bounds its
+/// heap with -Xmx. Zero means unlimited.
+pub(crate) fn heap_limit() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        if let Some(text) = std::env::var_os("EGCL_HEAP_MAX").and_then(|v| v.into_string().ok()) {
+            let text = text.trim();
+            let (digits, scale) = match text.chars().last().map(|c| c.to_ascii_uppercase()) {
+                Some('K') => (&text[..text.len() - 1], 1usize << 10),
+                Some('M') => (&text[..text.len() - 1], 1 << 20),
+                Some('G') => (&text[..text.len() - 1], 1 << 30),
+                Some('T') => (&text[..text.len() - 1], 1 << 40),
+                _ => (text, 1),
+            };
+            if let Ok(n) = digits.trim().parse::<usize>() {
+                return n.saturating_mul(scale);
+            }
+        }
+        physical_memory() / 4 * 3
+    })
+}
+
+/// Physical memory in bytes, or 0 (no default limit) where unknown.
+#[cfg(target_os = "linux")]
+fn physical_memory() -> usize {
+    unsafe extern "C" {
+        fn sysconf(name: i32) -> isize;
+    }
+    // _SC_PHYS_PAGES and _SC_PAGESIZE on Linux.
+    let (pages, size) = unsafe { (sysconf(85), sysconf(30)) };
+    if pages > 0 && size > 0 {
+        (pages as usize).saturating_mul(size as usize)
+    } else {
+        0
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn physical_memory() -> usize {
+    0
 }
 
 // The closure ABI fixes the size, including the padding word.
@@ -886,7 +937,23 @@ impl Place for Objects {
 }
 
 impl Objects {
+    /// An allocation the heap limit refuses: the first one after a major
+    /// collection that left too much live. Later ones proceed until the
+    /// next major collection, so a handler can run.
+    fn refuse_over_limit(&mut self) -> bool {
+        if self.over_limit && !self.limit_grace {
+            self.limit_grace = true;
+            return true;
+        }
+        false
+    }
+
     fn eden_capacity(&self) -> usize {
+        // Over the heap limit, eden takes nothing: allocation falls back
+        // to INSERT, which refuses once.
+        if self.over_limit && !self.limit_grace {
+            return 0;
+        }
         // Room for every running thread's private budget (LocalObjects::due)
         // plus its buffer slack, so eden rarely fills before the safepoint
         // that collects it.
@@ -918,6 +985,9 @@ impl Objects {
     }
 
     fn insert(&mut self, object: Object) -> Option<usize> {
+        if self.refuse_over_limit() {
+            return None;
+        }
         let capacity = self.eden_capacity();
         if let Some(value) = self.eden.take(&object, capacity) {
             self.allocated = self.allocated.checked_add(object.bytes())?;
@@ -1259,7 +1329,16 @@ impl Objects {
     }
 
     pub(super) fn major_due(&self) -> bool {
-        self.promoted >= self.promotion_budget()
+        self.promoted >= self.promotion_budget() || self.limit_pressure()
+    }
+
+    /// The heap may have grown past its limit since the last major
+    /// collection: live then, plus promotions and young allocation since.
+    /// Only a full collection measures it, so the next one is full.
+    pub(super) fn limit_pressure(&self) -> bool {
+        let limit = heap_limit();
+        limit != 0
+            && self.live_after_major.saturating_add(self.promoted).saturating_add(self.allocated) > limit
     }
 
     pub(super) fn promotion_budget(&self) -> usize {
@@ -1604,6 +1683,15 @@ impl Objects {
             self.compiler_promotion_budget = Some(live.clamp(MIN_PROMOTION, MAX_PROMOTION));
         }
         self.promoted = 0;
+        let limit = heap_limit();
+        self.live_after_major = live;
+        // The resident REPL runs user code on the compiler's heap: limit it too.
+        self.over_limit = limit != 0 && live > limit;
+        self.limit_grace = false;
+        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some()) {
+            eprintln!("gc major live={live} limit={limit} over={}", self.over_limit);
+        }
         reindex
     }
 

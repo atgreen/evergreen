@@ -602,7 +602,9 @@ impl ConsSpace {
         let start = std::time::Instant::now();
         self.classify_new_hashes();
         // No forwarding or root mutation until every possible promotion fits.
-        let forced = major || self.available() < self.survivors;
+        // Near the heap limit every collection is full: only a sweep
+        // measures the live heap that decides STORAGE-CONDITION.
+        let forced = major || self.available() < self.survivors || self.objects.limit_pressure();
         let cycle = self.finish_mark(roots, forced);
         if forced || (self.grove.is_none() && self.objects.major_due()) {
             let needed = self.sweep(roots);
