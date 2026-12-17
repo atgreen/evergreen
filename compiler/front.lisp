@@ -242,7 +242,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "FIND-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
+                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"

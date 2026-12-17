@@ -291,7 +291,7 @@
         ((arrayp v) (format t "~S" v))
         (t (format t "#<~A>" (handler-case (class-name (class-of v)) (error () 'object))))))
 
-(declaim (special * ** ***))
+(declaim (special * ** *** + ++ +++ / // ///))
 (defun resident-eval (s form)
   (let ((results (multiple-value-list (process-top-level s form t nil))))
     (when (consp form)
@@ -299,7 +299,9 @@
         ((defun defmacro deftype defparameter defvar defconstant) (setf results (list (second form))))
         (in-package (setf *package* (world-current (session-world s))
                           results (list *package*)))))
-    (setf *** ** ** * * (first results))
+    (setf *** ** ** * * (first results)
+          +++ ++ ++ + + form
+          /// // // / / results)
     results))
 
 (defun print-resident-results (results)
@@ -398,8 +400,9 @@
               (and (eql step 1)
                    (or (and (null mode) (null *linked-core*))
                        (equal mode "background") (equal mode "adaptive")))))
-      (setf * nil ** nil *** nil
-            (session-root s) (apply-declarations (session-root s) '((special * ** ***))))
+      (setf * nil ** nil *** nil + nil ++ nil +++ nil / nil // nil /// nil
+            (session-root s) (apply-declarations (session-root s)
+                                                 '((special * ** *** + ++ +++ / // ///))))
       ;; As SBCL does: the banner, then sysinit and userinit, then input.
       ;; Piped input stays quiet, like the prompts.
       (let ((inputs (nth-value 3 (startup-options))))
