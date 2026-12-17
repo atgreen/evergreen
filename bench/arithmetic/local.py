@@ -194,6 +194,8 @@ def main():
     mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
     mode.add_argument("--sum-octets", action="store_true", help="sum 100 bytes with AREF")
     mode.add_argument("--stride", choices=("vector", "octets"), help="sum the 256 odd-indexed elements")
+    parser.add_argument("--lexical-vector", action="store_true",
+                        help="read *xs* once outside the --stride driver loop")
     parser.add_argument("--equality-limit", choices=("fixed", "length"),
                         help="sum octets with recursive LABELS until the index equals 100 or LENGTH")
     parser.add_argument("--fixnum-sum", action="store_true", help="also declare the octet accumulator")
@@ -206,6 +208,8 @@ def main():
                         help="compile the vector driver before defining its callee")
     parser.add_argument("--length", type=int, help="number of elements for --sum-vector (default 100)")
     args = parser.parse_args()
+    if args.lexical_vector and not args.stride:
+        parser.error("--lexical-vector needs --stride")
     if args.equality_limit and not args.sum_octets:
         parser.error("--equality-limit needs --sum-octets")
     if args.fixnum_sum and not (args.sum_octets and args.typed):
@@ -243,8 +247,11 @@ def main():
                     (tagbody again
                       (if (< i n) (progn (incf sum {item}) (incf i 2) (go again)) nil))
                     sum))""",
-            """(defun many-stride (n)
-                 (let ((s 0)) (dotimes (i n s) (incf s (stride *xs*)))))""",
+            ("""(defun many-stride (n)
+                  (let ((s 0) (v *xs*)) (dotimes (i n s) (incf s (stride v)))))"""
+             if args.lexical_vector else
+             """(defun many-stride (n)
+                  (let ((s 0)) (dotimes (i n s) (incf s (stride *xs*)))))"""),
         ]
     elif args.sum_list:
         names, expected = ["walk-list"], sum(range(-40, 60))

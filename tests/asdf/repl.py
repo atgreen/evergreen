@@ -692,6 +692,17 @@ with tempfile.TemporaryDirectory() as directory:
         "READ-LATER", "LATER", "WRITE-LATER", "21", "(7 21)", "42", "21",
         "LATER", "10", "LATER", ":MISSING",
     ]
+    # Read the live cell again after binding, collection and unwinding.
+    assert run("""
+(defparameter *counter* 42)
+(defun read-counter () (list *counter* (boundp '*counter*) (symbol-value '*counter*)))
+(let ((*counter* nil)) (read-counter))
+(progv '(*counter*) '(19) (egcl-ext:gc :full t) (read-counter))
+(progv '(*counter*) nil (list (boundp '*counter*) (handler-case (read-counter) (unbound-variable (c) (cell-error-name c)))))
+(read-counter)
+(list (symbol-value nil) (symbol-value t) (symbol-value :ready) (boundp :ready))
+""") == ["*COUNTER*", "READ-COUNTER", "(NIL T NIL)", "(19 T 19)",
+        "(NIL *COUNTER*)", "(42 T 42)", "(NIL T :READY T)"]
     # Share standard operator identities across bodies, but resolve
     # reader package changes and user definitions in source order.
     operators = work / "operators.lisp"

@@ -95,6 +95,14 @@
     (dotimes (i 2000) (make-symbol "garbage"))
     (set dyn (cons 42 nil))
     (dotimes (i 2000) (make-symbol "garbage"))
+    ;; Importing an already bound symbol gives it a keyword home.
+    ;; Self-evaluation masks the old value until it loses that home.
+    (let ((moved (make-symbol "ADOPTED-CELL")))
+      (set moved 42)
+      (import moved :keyword)
+      (unless (eq moved (symbol-value moved)) (error "Lost keyword value"))
+      (unintern moved :keyword)
+      (unless (eql 42 (symbol-value moved)) (error "Lost original cell")))
     (values (boundp s)
             (handler-case (symbol-value s)
               (unbound-variable (c) (eq s (cell-error-name c))))
