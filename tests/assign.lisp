@@ -1890,6 +1890,21 @@
 (save-assigned "GROUP-T2" (group-machine :x64))
 (save-assigned "GROUP-PROFILE" (profiled-group :x64))
 
+;; Returning arithmetic retains the original literal in its snapshot.
+;; Out-of-range tagged operands must never be truncated to imm32.
+(dolist (value '(-1073741825 -1073741824 -64 0 63 1073741823 1073741824))
+  (dolist (kind '(:add :sub))
+    (let* ((core (test-core 1 3 `((1 :constant 1 ,value) (2 ,kind 2 0 1 0) (3 :return 2))))
+           (machine (build-assigned-machine core 226 1 :target :x64)))
+      (dolist (bank '(nil (2) (2 3 6 7)))
+        (let* ((plan (assign-machine machine :bank bank))
+               (rhs (second (allocated-inputs machine plan 2)))
+               (recipe (gethash '(226 1 2 :before) (assignment-recipes plan))))
+          (assert (equal rhs (second (assoc 1 (frame-recipe-sources recipe)))))
+          (if (<= -1073741824 value 1073741823)
+              (assert (equal rhs (list :immediate value 1)))
+              (assert (not (eq (first rhs) :immediate)))))))))
+
 ;; Both operands disappear from the folded addition. The pre-commit
 ;; exit still needs both tagged values, including a negative literal.
 (let* ((ops '((1 :constant 0 17) (2 :constant 1 -18) (3 :add 0 0 1) (4 :return 0)))

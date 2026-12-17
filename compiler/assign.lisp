@@ -271,15 +271,31 @@ lets the overflow edge invert an in-place operation modulo word size."
                      (push pred work))))))
   parts)
 
+(defun immediate-arithmetic-use-p (machine name use)
+  (when (and (eq (live-use-kind use) :input)
+             (eq (machine-function-target machine) :x64))
+    (let* ((op (live-use-owner use)) (inst (machine-op-source op)))
+      (and (eq (machine-op-opcode op) :generic-arithmetic)
+           (member (instruction-op inst) '(:add :sub))
+           ;; The mixed single-float stub reads two registers.
+           (null (instruction-tag-hint inst))
+           (eq name (second (machine-op-inputs op)))
+           (not (eq name (first (machine-op-inputs op))))
+           ;; The tagged value must fit a sign-extended imm32.
+           (typep (instruction-immediate (ssa-name-origin name)) '(signed-byte 31))))))
+
 (defun recovery-literal (machine range)
-  ;; The constant has no ordinary use left after immediate selection.
-  ;; Require one segment with no edge or canonical template dependency.
+  ;; A local literal needs no storage if every use can materialize it.
+  ;; Keep both SSA operands for fixnum proofs and the original snapshot.
   (let* ((name (live-interval-name range)) (origin (ssa-name-origin name))
          (segments (live-interval-segments range)) (part (first segments)))
     (when (and (instruction-p origin) (eq :constant (instruction-op origin))
                (gethash (instruction-id origin) (machine-function-sites machine))
                (null (rest segments)) (not (live-segment-stay-home part))
-               (every (lambda (u) (eq (live-use-kind u) :recovery)) (live-segment-uses part))
+               (every (lambda (u)
+                        (or (eq (live-use-kind u) :recovery)
+                            (immediate-arithmetic-use-p machine name u)))
+                      (live-segment-uses part))
                (let* ((blocks (live-plan-blocks (machine-function-liveness machine)))
                       (block (aref blocks (bb-index (live-segment-block part)))))
                  (not (loop for p in (live-block-barriers block)
@@ -475,9 +491,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                             do (setf (gethash (live-interval-name range) table) pieces)
                                (index-fragments allocation (live-interval-name range) pieces)
                                (when literal
-                                 (assert (and (null (rest pieces))
-                                              (zerop (fragment-weight (first pieces)))))
-                                 (setf (fragment-location (first pieces)) literal))
+                                 (assert (null (rest pieces)))
+                                 (setf (fragment-weight (first pieces)) 0
+                                       (fragment-location (first pieces)) literal))
                             append pieces))
                (active (loop for part in (extend-register-demand parts live)
                              when (plusp (fragment-weight part)) collect part)))

@@ -2370,8 +2370,13 @@
                   (gethash arithmetic pairs) undo)))))
     pairs))
 
+(defun x64-add-sub (c kind a b)
+  (if (consp b)
+      (x64-arithmetic-immediate c kind a (ash (second b) 1))
+      (x64-rr c (if (eq kind :add) #x01 #x29) a b)))
+
 (defun x64-checked-arithmetic (c kind a b overflow)
-  (x64-rr c (if (eq kind :add) #x01 #x29) a b)
+  (x64-add-sub c kind a b)
   (egcl.abi::octets c #x0f #x80)
   (egcl.abi::reference c 0 overflow))
 
@@ -2617,8 +2622,7 @@
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
                           (cond ((eq kind :ash-right) (x64-shift-right-immediate c (second rhs) a))
-                                (immediate
-                                 (assert (eq kind :logand))
+                                ((and immediate (eq kind :logand))
                                  (x64-arithmetic-immediate c kind a (ash (second rhs) 1)))
                                 ((eq kind :logand) (x64-rr c #x21 a b))
                                 (t (x64-checked-arithmetic c kind a b undo)))
@@ -2829,7 +2833,7 @@
                     ;; untouched, so the tag-miss path sees both originals.
                     (when (member kind '(:add :sub))
                       (egcl.abi::mark-label c undo)
-                      (x64-rr c (if (eq kind :add) #x29 #x01) a b))
+                      (x64-add-sub c (if (eq kind :add) :sub :add) a b))
                     (egcl.abi::mark-label c miss)
                     (when (assigned-leaf-mixed-add (gethash site (move-schedule-leaves schedule)))
                       (x64-mixed-add c a b done))

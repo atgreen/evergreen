@@ -492,11 +492,29 @@ def check_live_arithmetic(call, dump):
                          (= (live-seven 0.5) 13.5) (live-seven 4))""") == (
         f"({2**62 + 14} {2**62 + 6} T 10)")
     hot = installed_body(dump, "LIVE-SEVEN").split(bytes.fromhex("5dc3"), 1)[0]
-    # Both destructive operations should stay out of the RAX scratch.
-    for opcode in (0x29, 0x01):
-        assert any(hot[i] in (0x48, 0x49, 0x4c, 0x4d) and hot[i + 1] == opcode
-                   and hot[i + 2] >= 0xc0 and (hot[i] & 1 or hot[i + 2] & 7)
-                   and hot[i + 3:i + 5] == b"\x0f\x80" for i in range(len(hot) - 4)), hot.hex()
+    # SUB and ADD share a non-RAX accumulator. The tagged literal 14
+    # belongs in the ADD instruction, including when overflow is possible.
+    assert any(hot[i] in (0x48, 0x49) and hot[i + 1] == 0x29
+               and hot[i + 2] >= 0xc0 and (hot[i] & 1 or hot[i + 2] & 7)
+               and hot[i + 3:i + 5] == bytes.fromhex("0f80")
+               and bytes((hot[i], 0x83, 0xc0 | (hot[i + 2] & 7), 14, 0x0f, 0x80)) in hot[i + 9:]
+               for i in range(len(hot) - 4)), hot.hex()
+
+    # These subtracts reach the signed limits of imm8 and imm32 after
+    # tagging. Negating the latter to undo SUB would overflow imm32.
+    call("(defun live-sub (x) (- (- x -64) -1073741824))")
+    assert call("""(progn
+      (dotimes (k 500)
+        (unless (= (loop repeat 100000 sum (live-sub 3)) 107374189100000)
+          (error "wrong difference"))
+        (when (= 2 (egcl-ext:function-tier 'live-sub)) (return)))
+      (list (egcl-ext:function-tier 'live-sub)
+            (live-sub most-positive-fixnum)
+            (live-sub (- most-positive-fixnum 64))))""") == (
+        f"(2 {2**62 - 1 + 64 + 2**30} {2**62 - 1 + 2**30})")
+    assert call("(handler-case (live-sub 'bad) (type-error () :caught))") == ":CAUGHT"
+    hot = installed_body(dump, "LIVE-SUB").split(bytes.fromhex("5dc3"), 1)[0]
+    assert bytes.fromhex("83ef80 0f80") in hot and bytes.fromhex("81ef00000080 0f80") in hot
 
 
 def check_live_pairs(work, call, dump):
