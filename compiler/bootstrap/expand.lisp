@@ -144,6 +144,45 @@
 
 (defun target-implementation-type () "Evergreen Common Lisp")
 
+;;; The standard float constants (CLHS 12.1.6). Each is built from an
+;;; exact rational, so it is right whatever the reader's rounding. Short
+;;; floats are single floats and long floats double floats, as the reader
+;;; makes them. PI is the double nearest pi.
+(defun float-constants ()
+  (flet ((single (r) (float r 1f0)) (double (r) (float r 1d0)))
+    (let* ((most-single (single (* (- (expt 2 24) 1) (expt 2 104))))
+           (least-single (single (expt 2 -149)))
+           (normal-single (single (expt 2 -126)))
+           (most-double (double (* (- (expt 2 53) 1) (expt 2 971))))
+           (least-double (double (expt 2 -1074)))
+           (normal-double (double (expt 2 -1022)))
+           (epsilon-single (single (+ (expt 2 -24) (expt 2 -47))))
+           (negative-epsilon-single (single (+ (expt 2 -25) (expt 2 -48))))
+           (epsilon-double (double (+ (expt 2 -53) (expt 2 -105))))
+           (negative-epsilon-double (double (+ (expt 2 -54) (expt 2 -106)))))
+      (append
+       (loop for prefix in '("SHORT" "SINGLE")
+             append (flet ((name (fmt) (format nil fmt prefix)))
+                      (list (cons (name "MOST-POSITIVE-~A-FLOAT") most-single)
+                            (cons (name "MOST-NEGATIVE-~A-FLOAT") (- most-single))
+                            (cons (name "LEAST-POSITIVE-~A-FLOAT") least-single)
+                            (cons (name "LEAST-NEGATIVE-~A-FLOAT") (- least-single))
+                            (cons (name "LEAST-POSITIVE-NORMALIZED-~A-FLOAT") normal-single)
+                            (cons (name "LEAST-NEGATIVE-NORMALIZED-~A-FLOAT") (- normal-single))
+                            (cons (name "~A-FLOAT-EPSILON") epsilon-single)
+                            (cons (name "~A-FLOAT-NEGATIVE-EPSILON") negative-epsilon-single))))
+       (loop for prefix in '("DOUBLE" "LONG")
+             append (flet ((name (fmt) (format nil fmt prefix)))
+                      (list (cons (name "MOST-POSITIVE-~A-FLOAT") most-double)
+                            (cons (name "MOST-NEGATIVE-~A-FLOAT") (- most-double))
+                            (cons (name "LEAST-POSITIVE-~A-FLOAT") least-double)
+                            (cons (name "LEAST-NEGATIVE-~A-FLOAT") (- least-double))
+                            (cons (name "LEAST-POSITIVE-NORMALIZED-~A-FLOAT") normal-double)
+                            (cons (name "LEAST-NEGATIVE-NORMALIZED-~A-FLOAT") (- normal-double))
+                            (cons (name "~A-FLOAT-EPSILON") epsilon-double)
+                            (cons (name "~A-FLOAT-NEGATIVE-EPSILON") negative-epsilon-double))))
+       (list (cons "PI" (double (* 7074237752028440 (expt 2 -51)))))))))
+
 (defun new-session (&optional (world (make-world)))
   (let ((s (%session world)))
     (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT"
@@ -158,6 +197,9 @@
                              ;; Microseconds, as runtime/src/code/clock.rs reports.
                              1000000)
           do (setf (gethash (standard-name s name) (session-constants s)) value))
+    (loop for (name . value) in (float-constants)
+          do (setf (gethash (standard-name s name) (session-constants s)) value))
+    (setf (gethash (standard-name s "ARRAY-RANK-LIMIT") (session-constants s)) 4096)
     (loop for (name value) in *library-constants*
           do (setf (gethash (standard-name s name) (session-constants s)) value))
     #+(or sbcl egcl-host)
