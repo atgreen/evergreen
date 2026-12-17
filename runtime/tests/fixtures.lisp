@@ -371,6 +371,11 @@
                ((1 :nil 2) (2 :label top) (3 :call 3 0 2) (4 :copy 2 0)
                 (5 :branch-nil 3 top) (6 :return 3))
                ((1 :call 1 0) (2 :car 3 1) (3 :return 3))
+               ;; Identity hashing, foreign operations and stores require
+               ;; heap ownership even for a copied formal.
+               ((1 :copy 2 1) (2 :key-call 3 0 2) (3 :return 3))
+               ((1 :copy 2 1) (2 :process-env 3 35 2) (3 :return 3))
+               ((1 :copy 2 1) (2 :symbol-cell 3 6 2 0) (3 :return 3))
                ((1 :rplaca 2 0 1) (2 :return 2))
                ((1 :car 2 0) (2 :return 2 1))))
   (assert (not (shared-pair-reader-p (test-core 2 4 ops) 2))))

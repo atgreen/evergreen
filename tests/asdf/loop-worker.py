@@ -320,6 +320,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_product_reductions(call, work)
             check_self_reductions(call)
             check_shared_pair(call, work)
+            check_pair_boundaries(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
             check_unary_precedence(call)
@@ -2556,6 +2557,49 @@ def check_shared_pair(call, work):
             time.sleep(.02)
         assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 8) (- (egcl-prim:clock 5) n))") == "16"
         assert call(f"(let ((p ({fn} :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
+
+
+def check_pair_boundaries(call, work):
+    def promote(fn, args):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 10000) ({fn} {args}))")
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        return [op for _, op in decode(body, work)]
+
+    # A cold arm can expose a pair to identity hashing and mutation even
+    # when its lifetime is explicitly limited to the call.
+    call("(defvar *pair-keys* (make-hash-table :test #'eq))")
+    call("(defun key-reader (p v q) (if v (progn (setf (gethash p *pair-keys*) (car p)) "
+         "(rplaca q v) (egcl-ext:gc :full t) (let ((old (gethash q *pair-keys*))) "
+         "(remhash p *pair-keys*) (values old (car p) (eq p q)))) (cdr q)))")
+    call("(defun key-lend (x y v) (let ((p (cons x y))) (declare (dynamic-extent p)) "
+         "(key-reader p v p)))")
+    ops = promote("key-lend", "i 1 nil")
+    assert not any("0x1(%rsp)" in op for op in ops)
+    assert call("(let ((n (egcl-prim:clock 5))) (key-lend 1 2 nil) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    assert call("(let ((x (list 7)) (v (list 9))) (multiple-value-bind (old new same) "
+                "(key-lend x nil v) (and same (eq old x) (eq new v))))") == "T"
+    assert call("(hash-table-count *pair-keys*)") == "0"
+
+    # Only a scalar field crosses into C. The sibling field must remain
+    # rooted while the helper calls foreign code and collects.
+    call('(defun field-abs (v) (when v (let ((a (egcl-ffi:foreign-call '
+         '(egcl-ffi:foreign-symbol-pointer "labs") :long (quote (:long)) (list v)))) '
+         '(egcl-ext:gc :full t) a)))')
+    call("(defun field-reader (p q) (values (field-abs (car p)) (cdr q) (eq p q)))")
+    call("(defun field-lend (x y) (declare (notinline field-reader)) "
+         "(let ((p (cons x y))) (declare (dynamic-extent p)) (field-reader p p)))")
+    ops = promote("field-lend", "nil i")
+    assert any(op.startswith("lea ") and "0x1(%rsp)" in op for op in ops)
+    assert call("(let ((n (egcl-prim:clock 5))) (field-lend nil 2) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((y (list 17))) (multiple-value-bind (a b same) (field-lend -42 y) "
+                "(and same (eq b y) (= (car b) 17) a)))") == "42"
 
 
 def check_pair_identity(call, work):
