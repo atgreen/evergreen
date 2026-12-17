@@ -365,3 +365,19 @@
                            direct-slots)
                    (mapcar (lambda (row) (cons (first row) (third row))) direct-default-initargs)
                    metaclass)))
+
+;;; Slot access for instances of a user metaclass (AMOP 5.5). The
+;;; library's SLOT-VALUE and kin call the SLOT-...-USING-CLASS generics
+;;; with the effective slot definition; their standard methods reach the
+;;; slot directly through these.
+(defun %mop-effective-slot (class name)
+  (find name (%class-slots class) :key #'%slot-definition-name))
+
+(defun %standard-slot-value (object slotd)
+  (%raw-slot-value object (%slot-definition-name slotd)))
+(defun %standard-write-slot (value object slotd)
+  (%raw-write-slot object (%slot-definition-name slotd) value))
+(defun %standard-slot-boundp (object slotd)
+  (%raw-slot-boundp object (%slot-definition-name slotd)))
+(defun %standard-slot-makunbound (object slotd)
+  (%raw-slot-makunbound object (%slot-definition-name slotd)))
