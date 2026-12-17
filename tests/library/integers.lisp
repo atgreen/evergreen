@@ -63,3 +63,17 @@
 (let ((x 0)) (list (ldb (byte (incf x) (incf x)) (incf x)) x))
 (let ((x 0)) (list (ldb (byte 8 0) (progn (incf x) 257)) x))
 (list (ldb (byte 0 0) -1) (ldb (byte 62 0) -1) (ldb (byte 63 0) -1) (ldb (byte 8 0) (+ (ash 1 100) 257)) (funcall #'ldb (byte 8 0) -2))
+(list (logxor 3 6) (logxor -1 (ash 1 80)) (logxor 0 -7 17 9 10) (logior -1 2 4 8) (funcall #'logxor 2 4 8))
+(let ((i 1)) (list (logior i (incf i) (incf i) (incf i)) i (logxor i (incf i) (incf i)) i))
+(let ((n 0)) (list (< (incf n) (incf n) (incf n)) n (> (incf n) (incf n) (incf n)) n))
+(list (< -1 1/2 1) (> 2 1.0 0) (<= 42 42 42) (>= 42 42 42) (funcall #'< 0 1 1))
+(let ((x 0)) (list (<= x (incf x) (incf x)) x (>= x (decf x) (decf x)) x))
+(list (logior -3) (logxor (ash 1 90)) (funcall #'logior 0))
+(let ((bad (identity :bad)))
+  (handler-case (logior bad) (type-error (c) (type-error-datum c))))
+;; Use the ordinary SBCL call as the oracle. Its inline expansion can
+;; signal on the first argument before evaluating the last argument.
+(let ((bad (identity :bad)) (n 0))
+  #+sbcl (declare (notinline logxor))
+  (handler-case (logxor bad 3 (incf n))
+    (type-error (c) (list (type-error-datum c) n))))

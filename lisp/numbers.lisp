@@ -209,12 +209,13 @@
 (defun %lognot (x) (- -1 (%bit-operand x)))
 (defun %logandc2 (x y) (logand (%bit-operand x) (%lognot y)))
 
+(defun %binary-logxor (x y)
+  ;; The two sets of bits are disjoint, so addition has no carry.
+  (+ (%logandc2 x y) (%logandc2 y x)))
+
 (defun %logxor (&rest numbers)
   (let ((result 0))
-    ;; The two sets of bits are disjoint, so addition has no carry.
-    (dolist (x numbers)
-      (setf result (+ (%logandc2 result x) (%logandc2 x result))))
-    result))
+    (dolist (x numbers result) (setf result (%binary-logxor result x)))))
 
 (defun %binary-logior (x y)
   (- -1 (logand (%lognot x) (%lognot y))))
