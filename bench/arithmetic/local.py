@@ -189,6 +189,7 @@ def main():
     parser.add_argument("--fallback-baseline", action="store_true",
                         help="expect the old EGCL baseline to stay in T1 after the switch")
     mode.add_argument("--sum-list", action="store_true", help="sum a list with CAR and CDR")
+    mode.add_argument("--closure", choices=("read", "add"), help="sum 100 indirect closure calls")
     mode.add_argument("--image-call", action="store_true", help="call a preloaded UIOP function by name")
     mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
     mode.add_argument("--sum-octets", action="store_true", help="sum 100 bytes with AREF")
@@ -242,6 +243,18 @@ def main():
             sources[0] = sources[0].replace(
                 "(let ((total 0))", "(declare (type list xs)) (let ((total 0)) (declare (fixnum total))"
             ).replace("(car xs)", "(the fixnum (car xs))")
+    elif args.closure:
+        if args.typed:
+            parser.error("--closure measures undeclared captures")
+        add = args.closure == "add"
+        names, expected = ["walk"], 5650 if add else 700
+        sources = [
+            "(defun factory (x) (lambda (i) (+ x i)))" if add else "(defun factory (x) (lambda () x))",
+            f"""(defun walk (fn) (let ((s 0))
+                 (dotimes (i 100 s) (incf s (funcall fn{' i' if add else ''})))))""",
+            """(defun many-walk (n) (let ((fn (factory 7)) (s 0))
+                 (dotimes (i n s) (incf s (walk fn)))))""",
+        ]
     elif args.sum_octets:
         names, expected = ["read-octet"], 4900
         decl = "(declare (type (simple-array (unsigned-byte 8) (*)) v))" if args.typed else ""

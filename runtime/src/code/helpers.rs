@@ -197,9 +197,18 @@ impl Window {
         let code = &self.helpers.as_ref().ok_or(LoadError::Format)?.code;
         code.validate_compilation(ticket)?;
         let function = code.callable(ticket.owner)?;
-        let flag = if export { 2 } else { self.conses.nil() };
-        let result = unsafe { self.invoke_allocating(input, &[function, flag]) }
-            .map_err(|_| LoadError::Format)?;
+        // NIL requests the pools. A sample count (including zero)
+        // requests Core and leaves the eligibility policy in Lisp.
+        let nil = self.conses.nil();
+        let mut args = [function, if export { 0 } else { nil }, 0, 0, 0, nil];
+        if export && let Some(sample) = code.helper_invoke(ticket.owner) {
+            args[1] = sample.total << 1;
+            args[2] = sample.hits << 1;
+            args[3] = sample.site << 1;
+            args[4] = sample.definition << 1;
+            args[5] = sample.callee;
+        }
+        let result = unsafe { self.invoke_allocating(input, &args) }.map_err(|_| LoadError::Format)?;
         match result.as_slice() {
             [value, pins] if export && *value != self.conses.nil() => {
                 let mut list = *pins;
@@ -971,6 +980,23 @@ mod tests {
         assert_eq!(address, cell.as_ptr().addr());
         cell.store(replacement, Ordering::Release);
         assert_eq!(w.reader_import(pools, 0, &ticket), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn helper_versions_distinguish_reused_object_numbers() {
+        let mut window = Window::reserve(1).unwrap();
+        let bytes = object(1, 0);
+        let primary = window.install(crate::object::verify(&bytes).unwrap()).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        for id in 1..=2 {
+            let pin = arena.link(&bytes, None).unwrap();
+            let version = unsafe { pinned_body_version(pin) }.unwrap();
+            assert_eq!(version >> 32, u64::from(HELPER_DEFINITION_BIT | id));
+            assert_eq!(version as u32, 1);
+        }
+        assert_eq!(window.bodies[primary].callable.version, (1 << 32) | 1);
     }
 
     #[cfg(target_arch = "x86_64")]

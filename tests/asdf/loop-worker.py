@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_designators(call)
             check_order(call)
             check_closure_code(call, work)
+            check_inline_closures(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -857,6 +858,60 @@ def check_repeated_reads(call):
                         ("(read-join :wrong nil)", ":WRONG"), ("(read-join #(1) nil)", "1"),
                         ("(read-new #(1 2 3) :other)", ":OTHER"), ("(read-new #(1 2 3) #())", "1")):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == datum, form
+
+
+def check_inline_closures(call, work):
+    for source in ("repl", "file"):
+        factory = source + "-make-offset"
+        walk = source + "-apply-offset"
+        forms = [f"(defun {factory} (x) (lambda (i) (+ i x)))",
+                 f"(defun {walk} (fn n) (let ((s 0)) (dotimes (i n s) (incf s (funcall fn i)))))"]
+        if source == "file":
+            (work / "offset.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "offset.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        call(f"(defparameter *offset* ({factory} 7))")
+        call(f"(defparameter *float-offset* ({factory} 0.5))")
+        call(f"(defparameter *overflow-offset* ({factory} most-positive-fixnum))")
+        assert call(f"({walk} *offset* 20000)") == "200130000"
+        deadline = time.monotonic() + 20
+        while call(f"(egcl-ext:function-tier '{walk})") != "2":
+            assert time.monotonic() < deadline, walk
+            assert call(f"({walk} *offset* 20000)") == "200130000"
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + walk.upper()))[-1]
+        assert bytes.fromhex("83780105") in code and bytes.fromhex("817819") in code, walk
+        assert call(f"({walk} ({factory} 10) 3)") == "33"
+        call("(egcl-ext:gc :full t)")
+        assert call(f"({walk} *offset* 3)") == "24"
+        call(f"(defun {factory} (x) (lambda (i) (- x i)))")
+        assert call(f"({walk} ({factory} 10) 3)") == "27"
+        assert call(f"({walk} *offset* 3)") == "24"
+        assert call(f"({walk} '1+ 3)") == "6"
+        assert call(f"(let ((k 0)) (list ({walk} (lambda (i) (incf k) (values i 99)) 5) k))") == "(10 5)"
+        assert call(f"({walk} *overflow-offset* 2)") == str(2**63 - 1)
+        assert call(f"({walk} *float-offset* 3)") == "4.5"
+
+    call("(defun getter-pair (x) (values (lambda () x) (lambda (y) (setf x y))))")
+    call("(defparameter *getters* (multiple-value-list (getter-pair 7)))")
+    call("(defparameter *getter* (first *getters*))")
+    call("(defparameter *another* (getter-pair 13))")
+    for name, decl in (("get-sum", ""), ("get-opaque", "(declare (notinline funcall))")):
+        call(f"(defun {name} (fn n) {decl} (let ((s 0)) (dotimes (i n s) (incf s (funcall fn)))))")
+        deadline = time.monotonic() + 20
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} *getter* 20000)") == "140000"
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + name.upper()))[-1]
+        assert (bytes.fromhex("817819") in code) == (not decl), name
+        assert call(f"({name} *another* 10)") == "130"
+    assert call("(funcall (second *getters*) 42)") == "42"
+    assert call("(get-sum *getter* 10)") == "420"
 
 
 def check_closure_code(call, work):

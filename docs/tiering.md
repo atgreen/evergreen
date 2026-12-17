@@ -969,8 +969,30 @@ the sampler between the invoke guard and the original dispatch.
 
 The planner reports `:INDIRECT` for stable live candidates and `:STALE`
 for an unresolved revision. Neither consumes the named inline budget.
-An eventual inline hit must still supply the actual environment.
-The default REPL worker does not request indirect samples yet.
+The ordinary x86-64 helper worker has a separate, bounded path for
+REPL and FASL functions. In functions containing a loop, T1 samples
+primary-value INVOKE sites with zero or one argument for the first
+16,384 visits. NOTINLINE sites are excluded. The owner selects at most
+one site per job by target hits, resolves the immutable pinned body,
+and checks its full version. Lisp requires at least 256 samples and a
+95% majority including overflow. Only a lifted local body with at most
+five Core operations can cross to the worker. It receives the numeric
+identity and serialized Core. The original environment stays on the owner.
+
+Different helper compilations can both use object definition 1. The
+runtime sets bit 31 of the callable definition word for x86-64 helper
+bodies and uses the one-based arena index in the other bits. Primary
+definitions cannot use this bit. Each replacement has a new index,
+and promoting an existing body preserves its identity. Image restore
+reconstructs closure versions from their relocated pinned bodies.
+
+T2 recognizes a captured cell read or checked fixnum addition or
+subtraction using the captured value. It emits at most 128 extra bytes.
+The hit checks for a five-word callable of the expected identity and
+reads the current environment and cell. On a miss the original mapped
+call still owns argument checking, allocation, errors and multiple
+values. The inline prefix has no observable effects or safepoints.
+SAVE-INVOKE, larger bodies and calls with arbitrary effects stay generic.
 
 For a named call example run
 

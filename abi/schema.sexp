@@ -22,6 +22,7 @@
  (exit-before 18) (exit-after-call 19) (return-barrier 20) (exit-after-poll 21)
  (inline-call 22) (inline-leaf 23) (profile-layout 24) (profile-trips 25)
  (function-slot 26) (invoke-guard 27) (self-slot 28) (profile-invoke 29)
+ (helper-definition-bit #x80000000)
  (profile-stride 64) (profile-keys 8) (profile-counts 40)
  (profile-other 56) (profile-seed 60)
  (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)
