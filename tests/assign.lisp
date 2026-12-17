@@ -251,7 +251,8 @@
        (normal (build-assigned-machine core 939 1 :target :x64))
        (osr (build-osr-machine core 939 1 :x64 (register-bank :x64))))
   (assert (eq :tag (machine-op-interval-proof (live-site normal 7))))
-  (assert (null (machine-op-interval-proof (live-site osr 7)))))
+  (assert (null (machine-op-interval-proof (live-site osr 7))))
+  (assert (zerop (machine-op-fixnum-mask (live-site osr 7)))))
 
 (flet ((result-test (input high)
          (let* ((core (test-core 2 7
@@ -370,6 +371,26 @@
   (let* ((op (live-site machine site))
          (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  (flet ((guarded-test (op high profile)
+           (build-helper-machine
+            (test-core 2 5 `((1 ,op 2 0 1) (2 :symbol 3 0)
+                             (3 :fixnum-test 4 2 3 ,+fix-low+ ,high)
+                             (4 :branch-nil 4 miss) (5 :return 2)
+                             (6 :label miss) (7 :return 0)))
+            profile)))
+    (dolist (op '(:add :sub))
+      (let* ((m (guarded-test op +fix-high+ #(1 400 400 0)))
+             (pairs (x64-predicate-branches (machine-function-cfg m) (schedule-assignment m)))
+             (narrow (guarded-test op 127 #(1 400 400 0)))
+             (generic (guarded-test op +fix-high+ #(1 0 400 0))))
+        (assert (eq :omit (gethash 4 pairs)))
+        (assert (eq :tag (assigned-leaf-interval-proof
+                          (gethash 3 (move-schedule-leaves (schedule-assignment narrow))))))
+        (assert (zerop (machine-op-fixnum-mask (live-site generic 3))))
+        (setf (machine-op-fixnum-mask (live-site generic 3)) 1)
+        (allocation-must-fail generic (machine-function-assignment generic))))))
 
 ;; A sampled byte read supports range reasoning only behind an exiting
 ;; layout and bounds guard. At exactly 95% the add is safe even if the
