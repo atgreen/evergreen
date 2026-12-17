@@ -2737,6 +2737,11 @@ binary operation. For `(setq x (- y x))`, T2 subtracts XMM0 from a copy
 of the invariant Y and updates XMM0 only after the instruction succeeds.
 The original operand order is visible if the subtraction traps.
 
+When both operands refer to the accumulator, as in `(setq x (* x x))`,
+the instruction reads XMM0 twice. After each poll the next chunk uses
+the restored accumulator for both operands. If an operation traps,
+the original loop resumes with the same boxed value in both positions.
+
 For a loop such as the following, the resident compiler samples the
 two argument tags at the call as well as the resolved callable.
 

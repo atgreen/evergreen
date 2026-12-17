@@ -4845,3 +4845,36 @@ The installed code grows from 320 to 1,054 bytes including recovery.
 For 513 steps with x = 2d0 and y = 1d0, allocation drops from 8,208
 to 16 bytes for either operation. These loops isolate repeated calls
 with stable bindings and double operands.
+
+### Repeated double operands
+
+Use the scalar protocol above with baseline 78fe1d986 and this body,
+substituting + for * for doubling.
+
+```lisp
+(defun self-step (n x)
+  (dotimes (i n x) (setq x (* x x))))
+```
+
+Start squaring at -1d0 and doubling at 0d0 so a million steps stay
+finite. Check 1d0 and 0d0 respectively. Use 12 baseline calls, 350
+candidate calls for squaring and 110 for doubling. The 513-step
+allocation probe starts both at 1d0. Each drops from 8,208 bytes to
+16. The arithmetic instruction reads XMM0 twice, with no loop spills.
+Including recovery, code grows from 307 to 980 bytes for squaring
+and from 424 to 1,059 bytes for doubling.
+
+| Operation | Before | After | Shifted | After / before (95% interval) |
+|---|---:|---:|---:|---:|
+| x * x | 29.00 | 0.642 | 0.643 | 0.02215 [0.02212, 0.02219] |
+| x + x | 21.82 | 0.442 | 0.444 | 0.02035 [0.02025, 0.02057] |
+
+CPU ns per step, 21 paired blocks on CPU 4. The 16-byte shift moves
+MULSD from offset 19 to 35 and ADDSD from 57 to 9 modulo 64. These
+stable inputs measure throughput. The worker tests use changing
+values across polls and check overflow recovery separately.
+
+A separate control with untyped SBCL 2.6.10 (speed 3, safety 1,
+debug 0) on CPU 4 used generic arithmetic calls. Five warmup and
+50 measured million-step calls per process gave median CPU times
+of 4.22 and 4.23 ns per step respectively over 21 processes.

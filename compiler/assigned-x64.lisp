@@ -1677,11 +1677,13 @@
               (branch #x85 slow)
               (emit #xf2 #x0f #x10 #x40 (- 8 egcl.abi::+heap-tag+))
               (egcl.abi::mark-label c ready)
-              (funcall load 0 b)
-              (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
-              (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
-              (branch #x85 slow)
-              (emit #xf2 #x0f #x10 #x48 (- 8 egcl.abi::+heap-tag+)))
+              ;; A repeated operand lives in XMM0 even after a poll.
+              (unless (eq (third kind) :both)
+                (funcall load 0 b)
+                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+                (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
+                (branch #x85 slow)
+                (emit #xf2 #x0f #x10 #x48 (- 8 egcl.abi::+heap-tag+))))
             (progn
               (dolist (source (if b (list a b) (list a)))
                 (funcall load 0 source)
@@ -1706,13 +1708,15 @@
             (let ((opcode (ecase (second kind)
                             (:add #x58) (:sub #x5c)
                             (:rational-product #x59) (:rational-divide #x5e))))
-              (if (eq (third kind) :right)
+              (ecase (third kind)
+                (:both (emit #xf2 #x0f opcode #xc0))
+                (:left (emit #xf2 #x0f opcode #xc1))
+                (:right
                   ;; Keep XMM0 intact until TERM op ACC succeeds. A trap
                   ;; resumes the original operation with both operands.
                   (emit #x66 #x0f #x28 #xd1     ; MOVAPD XMM2, XMM1
                         #xf2 #x0f opcode #xd0   ; XMM2 op XMM0
-                        #x66 #x0f #x28 #xc2)    ; MOVAPD XMM0, XMM2
-                  (emit #xf2 #x0f opcode #xc1)))
+                        #x66 #x0f #x28 #xc2)))) ; MOVAPD XMM0, XMM2
             (let ((opcode (ecase kind (:add #x58) (:sub #x5c)))
                   (offset (- 16 egcl.abi::+heap-tag+)))
               (if b
@@ -3025,7 +3029,7 @@
              (take (kind)
                (let ((row (pop tail))) (check (eq (second row) kind)) row))
              (new (kind &rest args) (list* (incf id) kind args)))
-      (check (and (>= arity 3) (not (core-function-minimum core))
+      (check (and (>= arity 2) (not (core-function-minimum core))
                   (not (core-function-rest-p core)) (< zero egcl.abi::+home-limit+)))
       (loop while (and tail (not (eq (second (car tail)) :copy))) do
         (check (member (second (pop tail))
@@ -3059,7 +3063,7 @@
         (check (and (member (second update) '(:add :sub :rational-product :rational-divide))
                     (eql (fourth init) 0) (eql (third test) i) (eql (fourth test) limit)
                     (< (fourth bound) arity) (member acc (list left right))
-                    (< acc arity) (< term arity) (/= acc term)
+                    (< acc arity) (< term arity)
                     (<= arity limit) (<= arity i) (/= limit i)
                     (<= arity tmp) (not (member tmp (list limit i)))
                     (eql (fourth write) tmp)))
@@ -3080,7 +3084,9 @@
                         (list (new :constant zero 0) (new :copy lo zero) (new :copy hi zero)
                               (new :label chunk) (new :poll)
                               (new :double-reduce (list :scalar (second update)
-                                                        (if (eql acc right) :right :left)
+                                                        (cond ((eql acc term) :both)
+                                                              ((eql acc right) :right)
+                                                              (t :left))
                                                         (fourth call) definition)
                                    (list flag i lo hi) acc i limit lo hi term)
                               (new :branch-nil flag miss) (new :branch-eq i limit finish)

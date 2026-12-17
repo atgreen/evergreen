@@ -318,6 +318,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_inline(call)
             check_helper_reduction(call)
             check_product_reductions(call, work)
+            check_self_reductions(call)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -642,6 +643,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         hot = [op.split()[0] for pc, op in rows[:step] if pc >= start]
         assert hot == ["movabs", "movabs", "cmp", "jne"] + (
             ["movapd"] if fn.endswith("RIGHT") else []), (fn, hot)
+    for fn, opcode in (("REPEATED-SQUARE", "mulsd"), ("REPEATED-DOUBLE", "addsd"),
+                       ("SELF-DIVIDE", "divsd"), ("SELF-SUBTRACT", "subsd")):
+        [body] = installed(dump, "COMMON-LISP-USER::" + fn)
+        steps = [op for _, op in decode(body, work) if op.startswith(opcode)]
+        assert len(steps) == 1 and steps[0].endswith("%xmm0,%xmm0"), steps
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
@@ -2118,6 +2124,31 @@ def check_product_reductions(call, work):
                 "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
                 "(list (arithmetic-error-operation c) (= (first args) 8d0) "
                 "(> (second args) 1d307)))))") == "(* T T)"
+
+
+def check_self_reductions(call):
+    for fn, op, value in (("repeated-square", "*", "-1d0"), ("repeated-double", "+", "0d0"),
+                          ("self-divide", "/", "2d0"), ("self-subtract", "-", "2d0")):
+        assert call(f"(defun {fn} (n x) (dotimes (i n x) (setq x ({op} x x))))") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 {value}))")
+            time.sleep(.02)
+        allocated = call(f"(let ((x {value}) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x) (- (egcl-prim:clock 5) start))")
+        assert allocated == "16", (fn, allocated)
+    assert call("(self-subtract 513 3d0)") == "0.0d0"
+    assert call("(self-divide 513 3d0)") == "1.0d0"
+    assert call("(handler-case (self-divide 1 0d0) "
+                "(arithmetic-error (c) (arithmetic-error-operands c)))") == "(0.0d0 0.0d0)"
+    assert call("(repeated-square 0 :keep)") == ":KEEP"
+    assert call("(repeated-square 3 2d0)") == "256.0d0"
+    assert call("(repeated-square 3 1/2)") == "1/256"
+    assert call("(= (repeated-double 513 1d0) (ash 1 513))") == "T"
+    assert call("(handler-case (repeated-double 1024 1d0) "
+                "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
+                "(and (= (first args) (second args)) (> (first args) 1d307)))))") == "T"
 
 
 def check_double_join(call):
