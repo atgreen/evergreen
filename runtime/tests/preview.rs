@@ -7,6 +7,33 @@
 ))]
 use std::process::Command;
 
+// Interrupted runs can leave fixtures behind, and PID namespaces reuse IDs.
+// Claim a fresh directory atomically without touching another run's files.
+fn fixture_dir(name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let root = std::env::temp_dir();
+    let pid = std::process::id();
+    for attempt in 0..1024 {
+        let path = root.join(format!("egcl-{name}-{pid}-{attempt}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create {}: {e}", path.display()),
+        }
+    }
+    panic!("no free {name} fixture under {}", root.display());
+}
+
+#[test]
+fn fixture_directory_collision() {
+    let first = fixture_dir("collision");
+    let second = fixture_dir("collision");
+    assert_ne!(first, second);
+    std::fs::remove_dir(second).unwrap();
+    std::fs::remove_dir(first).unwrap();
+}
+
 const SUM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sum.lisp");
 const CONTROL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/control.lisp");
 
@@ -1356,8 +1383,7 @@ fn stack_arguments() {
 
 #[test]
 fn packed_arguments() {
-    let dir = std::env::temp_dir().join(format!("egcl-wide-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir("wide");
     let script = dir.join("wide.lisp");
     let words = |prefix: &str, start| {
         (start..257)
@@ -3045,8 +3071,7 @@ fn asdf_prefix_probe(name: &str, boundary: &str, probe: &str, expected: &str) {
     let (prefix, _) = include_str!("../../lisp/asdf.lisp")
         .split_once(boundary)
         .unwrap();
-    let dir = std::env::temp_dir().join(format!("egcl-{name}-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir(name);
     let script = dir.join(format!("{name}.lisp"));
     std::fs::write(&script, format!("{prefix}\n{probe}")).unwrap();
     for tier in ["T1", "allocated"] {
@@ -3205,8 +3230,7 @@ fn asdf_package_definition() {
         r#"(:SHADOWING-IMPORT-FROM "PD-ORIGIN" "SHARED") (:IMPORT-FROM "PD-ORIGIN" "BLUE" "RED") "#,
         r#"(:EXPORT "A" "PRIVATE" "Z") (:INTERN "INTERNAL"))"#,
     );
-    let dir = std::env::temp_dir().join(format!("egcl-asdf-definition-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir("asdf-definition");
     let script = dir.join("definition.lisp");
     for tier in ["T1", "allocated"] {
         let args = ["--tier", tier, "--script", script.to_str().unwrap()];
@@ -3245,8 +3269,7 @@ fn asdf_package_lookup() {
             "(eval-when (:load-toplevel :compile-toplevel :execute)\n  #+(or clisp clozure)\n  (defun get-setf-function-symbol ",
         )
         .unwrap();
-    let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir("asdf-condition");
     let provider = dir.join("provider.lisp");
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
