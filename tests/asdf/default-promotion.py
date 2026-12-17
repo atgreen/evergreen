@@ -498,7 +498,10 @@ def check_live_pairs(work, call, dump):
         assert binding_guard_count(dump, caller.upper()) == 1, caller
         # The hit returns two values directly, without dispatching the reader.
         code = installed_body(dump, caller.upper())
-        assert bytes.fromhex("b902000000f8") in code, caller
+        # Keep RDI and RSI across the guard. Either order of the two
+        # independent moves into RAX and RDX is valid.
+        assert any(bytes.fromhex(moves + " b902000000 f8") in code
+                   for moves in ("4889f8 4889f2", "4889f2 4889f8")), caller
         call(f"(defun {reader} (p) (egcl-ext:gc :full t) (values p p))")
         assert call(f"""(let ((i 0))
           (multiple-value-bind (a b) ({caller} (incf i) (incf i))

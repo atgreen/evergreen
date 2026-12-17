@@ -362,11 +362,11 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let ((allowed (register-bank (machine-function-target machine))))
     (every (lambda (r) (member r allowed)) bank)))
 
-(defun retain-recovery-registers (machine allocation blocks available place)
-  ;; A reused operation may now need its former inputs only in its
-  ;; snapshot. Carry an existing register along a single edge if it is
-  ;; still free after all real demand. Never displace a spill or root.
-  (dolist (b (machine-function-reused-blocks machine))
+(defun retain-edge-registers (candidates allocation blocks available place)
+  ;; Snapshot-only inputs and terminal results carry no register demand.
+  ;; Keep an incoming register if still free after coloring real uses.
+  ;; Never displace a spill or a forced home.
+  (dolist (b candidates)
     (let ((edge (first (bb-incoming b))))
       (when (and edge (null (rest (bb-incoming b))))
         (let ((start (live-block-start (aref blocks (bb-index b))))
@@ -393,6 +393,7 @@ lets the overflow edge invert an in-place operation modulo word size."
          (allocation (make-assignment :bank bank :fragments table
                                       :splits (make-hash-table) :edges (make-hash-table)))
          (results (result-registers (machine-function-target machine)))
+         (retain (machine-function-reused-blocks machine))
          groups spills returns)
     (assert (and (valid-register-bank-p machine bank)
                  (= (length bank) (length (remove-duplicates bank)))))
@@ -452,11 +453,14 @@ lets the overflow edge invert an in-place operation modulo word size."
       ;; computed results spare registers only after ordinary uses have
       ;; been colored. Try secondary and tertiary ABI registers first,
       ;; including when one value also supplies the primary result.
-      (loop for block across (machine-function-blocks machine)
+      (loop for b in (cfg-blocks (machine-function-cfg machine))
+            for block = (aref (machine-function-blocks machine) (bb-index b))
             for op = (car (last block))
             when (and op (eq :return (instruction-op (machine-op-source op)))
                       (null (machine-op-clobbers op)))
-              do (push (machine-op-inputs op) returns))
+              do (push (machine-op-inputs op) returns)
+                 (when (and incoming (null (rest block)))
+                   (push b retain)))
       (dolist (family (allocation-families machine))
         (let* ((parts (loop for range in family
                             for pieces = (split-interval range live)
@@ -494,8 +498,8 @@ lets the overflow edge invert an in-place operation modulo word size."
       (dolist (args returns)
         (loop for name in (rest args) for r in (rest results) do (try-result name r)))
       (dolist (args returns) (mapc #'try-result args))
-      (when (machine-function-reused-blocks machine)
-        (retain-recovery-registers machine allocation blocks #'available #'place))
+      (when retain
+        (retain-edge-registers retain allocation blocks #'available #'place))
       (maphash (lambda (name parts)
                  (dolist (part parts)
                    (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
