@@ -264,6 +264,73 @@
   (and value (not (eq value :pair))))
 
 #+egcl
+(defun pair-result-path (ops symbols homes head tail remaining splits)
+  ;; Only forward jumps are representable. Each unresolved test forks
+  ;; the private state. Two levels bound the summary to four leaves.
+  (loop while (and ops (plusp remaining))
+        for op = (pop ops) for dst = (third op) for src = (fourth op) do
+    (decf remaining)
+    (case (second op)
+      (:copy (setf (aref homes dst) (aref homes src)))
+      ((:car :cdr)
+       (unless (eq (aref homes src) :pair) (return nil))
+       (setf (aref homes dst) (if (eq (second op) :car) head tail)))
+      (:nil (setf (aref homes dst) :false))
+      ((:constant :character) (setf (aref homes dst) (list (second op) src)))
+      ;; SETF checks CONSP and branches to a type error on failure.
+      (:symbol
+       (unless (eq (aref symbols src) t) (return nil))
+       (setf (aref homes dst) :true))
+      (:tag-test
+       (unless (and (eq (sixth op) :cons) (eq (aref homes src) :pair)
+                    (eq (aref homes (fifth op)) :true)) (return nil))
+       (setf (aref homes dst) :true))
+      ((:branch-nil :branch-eq :jump)
+       (let* ((test nil)
+              (target
+                (case (second op)
+                  (:jump dst)
+                  (:branch-nil
+                   (let ((a (aref homes dst)))
+                     (cond ((eq a :false) src)
+                           ((integerp a) (setf test (list :branch-nil a)) src)
+                           ((null a) (return nil)))))
+                  (:branch-eq
+                   (let ((a (aref homes dst)) (b (aref homes src)))
+                     ;; A fresh pair cannot equal a pre-allocation value.
+                     (cond ((or (null a) (null b)) (return nil))
+                           ((eql a b) (fifth op))
+                           ((or (eq a :pair) (eq b :pair)) nil)
+                           ((and (integerp a) (integerp b))
+                            (setf test (list :branch-eq a b)) (fifth op))
+                           (t (return nil))))))))
+         (when target
+           (let ((fallthrough ops))
+             (loop while ops until (and (eq (second (car ops)) :label)
+                                        (eq (third (car ops)) target)) do (pop ops))
+             (when test
+               (unless (and ops (plusp splits)) (return nil))
+               (let* ((left (pair-result-path fallthrough symbols (copy-seq homes)
+                                              head tail remaining (1- splits)))
+                      (right (and left (pair-result-path ops symbols homes
+                                                         head tail remaining (1- splits)))))
+                 (return (and right (list :if test left right)))))))))
+      (:label)
+      (:symbol-cell
+       ;; %WRITE-CAR and %WRITE-CDR return the stored value. A
+       ;; write through any other argument could affect the caller.
+       (unless (and (= (length op) 6) (member src '(6 7))
+                    (eq (aref homes (fifth op)) :pair)) (return nil))
+       (let ((value (aref homes (sixth op))))
+         (unless (pair-result-p value) (return nil))
+         (if (= src 6) (setf head value) (setf tail value))
+         (setf (aref homes dst) value)))
+      (:return
+       (let ((results (mapcar (lambda (h) (aref homes h)) (cddr op))))
+         (return (and (<= 1 (length results) 3) (every #'pair-result-p results) results))))
+      (otherwise (return nil)))))
+
+#+egcl
 (defun pair-result-homes (reader symbols fields count actuals)
   ;; Evaluate a bounded, effect-free path with a private mutable pair.
   ;; Integers denote original caller homes, never immediate Lisp values.
@@ -273,61 +340,16 @@
              ;; separately from the 64 operations we actually interpret.
              (null (nthcdr 128 (core-function-operations reader))))
     (let ((homes (make-array (core-function-homes reader) :initial-element nil))
-          (head (first fields)) (tail (second fields))
           (ops (core-function-operations reader)))
       (dotimes (i count)
         (setf (aref homes i) (if actuals (nth i actuals) :pair)))
-      (loop repeat 64 while ops for op = (pop ops) for dst = (third op) for src = (fourth op) do
-        (case (second op)
-          (:copy (setf (aref homes dst) (aref homes src)))
-          ((:car :cdr)
-           (unless (eq (aref homes src) :pair) (return nil))
-           (setf (aref homes dst) (if (eq (second op) :car) head tail)))
-          (:nil (setf (aref homes dst) :false))
-          ((:constant :character) (setf (aref homes dst) (list (second op) src)))
-          ;; SETF checks CONSP and branches to a type error on failure.
-          (:symbol
-           (unless (eq (aref symbols src) t) (return nil))
-           (setf (aref homes dst) :true))
-          (:tag-test
-           (unless (and (eq (sixth op) :cons) (eq (aref homes src) :pair)
-                        (eq (aref homes (fifth op)) :true)) (return nil))
-           (setf (aref homes dst) :true))
-          ((:branch-nil :branch-eq :jump)
-           ;; A fresh pair cannot equal any pre-allocation value. Two
-           ;; different caller homes, however, can hold the same object.
-           (let ((target
-                   (case (second op)
-                     (:jump dst)
-                     (:branch-nil
-                      (case (aref homes dst)
-                        (:false src)
-                        ((:true :pair) nil)
-                        (otherwise (unless (consp (aref homes dst)) (return nil)))))
-                     (:branch-eq
-                      (let ((a (aref homes dst)) (b (aref homes src)))
-                        (cond ((or (null a) (null b)) (return nil))
-                              ((eql a b) (fifth op))
-                              ((or (eq a :pair) (eq b :pair)) nil)
-                              (t (return nil))))))))
-             ;; Searching only the remaining suffix rejects backedges.
-             (when target
-               (loop while ops until (and (eq (second (car ops)) :label)
-                                          (eq (third (car ops)) target)) do (pop ops)))))
-          (:label)
-          (:symbol-cell
-           ;; %WRITE-CAR and %WRITE-CDR return the stored value. A
-           ;; write through any other argument could affect the caller.
-           (unless (and (= (length op) 6) (member src '(6 7))
-                        (eq (aref homes (fifth op)) :pair)) (return nil))
-           (let ((value (aref homes (sixth op))))
-             (unless (pair-result-p value) (return nil))
-             (if (= src 6) (setf head value) (setf tail value))
-             (setf (aref homes dst) value)))
-          (:return
-           (let ((results (mapcar (lambda (h) (aref homes h)) (cddr op))))
-             (return (and (<= 1 (length results) 3) (every #'pair-result-p results) results))))
-          (otherwise (return nil)))))))
+      (pair-result-path ops symbols homes (first fields) (second fields) 64 2))))
+
+#+egcl
+(defun pair-result-uses-t-p (results)
+  (if (eq (first results) :if)
+      (or (pair-result-uses-t-p (third results)) (pair-result-uses-t-p (fourth results)))
+      (member :true results)))
 
 #+egcl
 (defun pair-result-operands (fn record results)
@@ -335,7 +357,7 @@
   ;; only its retained pools, preserving every existing index and the
   ;; original FASL body. Publication reads these pools again on the owner.
   (let* ((pools (aref (cdr record) 0)) (symbols (aref pools 1))
-         (needs-t (member :true results))
+         (needs-t (pair-result-uses-t-p results))
          (index (and needs-t (position t symbols))))
     (when (and needs-t (null index))
       (let ((body (copy-seq (cdr record))) (extended (copy-seq pools)))
@@ -343,12 +365,8 @@
               (aref extended 1) (concatenate 'simple-vector symbols (vector t))
               (aref body 0) extended)
         (retain-loaded-core fn (car record) body)))
-    (mapcar (lambda (value)
-              (case value
-                (:true (list :symbol index))
-                (:false (list :nil))
-                (otherwise value)))
-            results)))
+    (subst (list :nil) :false
+           (if needs-t (subst (list :symbol index) :true results) results))))
 
 #+egcl
 (defun helper-pair-candidate (core pools)
@@ -365,13 +383,16 @@
                (fn (and (vectorp link) (null (aref link 1))
                         (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil)))
                (record (and fn (gethash fn *loaded-core*)))
-               (reader (and record (without-block-landing
-                                    (unpack-fasl-body (car record) (cdr record)))))
+               ;; Nested IFs can leave an unreachable jump to the block
+               ;; landing. Scalar analysis rejects any reachable saved
+               ;; return. Stack borrowing still checks the whole body.
+               (reader (and record (unpack-fasl-body (car record) (cdr record))))
                (count (length (cddddr call)))
                (results (and reader (not (member (first call) (core-function-notinline core)))
                              (pair-result-homes reader (aref (aref (cdr record) 0) 1)
                                                 (cdddr allocation) count actuals))))
-          (when (and reader (or results (funcall 'shared-pair-reader-p reader count actuals)))
+          (when (and reader (or results (funcall 'shared-pair-reader-p
+                                                 (without-block-landing reader) count actuals)))
             (values (list (first call) slot results :pair) (cons slot fn))))))))
 
 #+egcl

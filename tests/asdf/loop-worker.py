@@ -2382,10 +2382,11 @@ def check_shared_pair(call, work):
 
 
 def check_pair_identity(call, work):
-    def promote(name, params, body, args, file=False):
+    def promote(name, params, body, args, file=False, notinline=False):
         reader, wrapper = "inspect-" + name, "construct-" + name
+        decl = f"(declare (notinline {reader}))" if notinline else ""
         forms = [f"(defun {reader} ({params}) {body})",
-                 f"(defun {wrapper} (x y v) (let ((p (cons x y))) ({reader} {args})))"]
+                 f"(defun {wrapper} (x y v) {decl} (let ((p (cons x y))) ({reader} {args})))"]
         if file:
             (work / "identity.lisp").write_text("\n".join(forms))
             assert call('(load (compile-file "identity.lisp" :verbose nil))') == "T"
@@ -2435,10 +2436,40 @@ def check_pair_identity(call, work):
         fn = promote(name, "p v q", body, "p v p")
         assert call(f"({fn} 1 2 3)") == "T"
         assert allocated(fn) == "16", name
-    # The caller cannot predict the branch. Both exits are safe, so
-    # the reader can borrow the same stack pair in two argument slots.
+    # Prove both arms, including private stores that differ across paths.
+    for name, body, yes, no in (
+            ("select", "(if v (values (eq p q) (car q)) (values nil (cdr p)))", "(T 1)", "(NIL 2)"),
+            ("mutate", "(if v (setf (car p) 7) (setf (cdr q) 8)) (values (car q) (cdr p))",
+             "(7 2)", "(1 8)"),
+            ("same", "(if (eq v (car p)) (values v (cdr p)) (car q))", "(1 2)", "(1)"),
+            ("nested", "(if v (if (eq v (car q)) 42 43) (cdr p))", "(42)", "(2)")):
+        fn = promote(name, "p v q", body, "p v p", file=name == "select")
+        assert call(f"(multiple-value-list ({fn} 1 2 1))") == yes
+        assert call(f"(multiple-value-list ({fn} 1 2 nil))") == no
+        assert allocated(fn) == "0", name
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work)), name
+    assert call("(construct-nested 1 2 3)") == "43"
+    assert call("(let ((y (list 9))) (egcl-ext:gc :full t) "
+                "(eq y (nth-value 1 (construct-select 1 y nil))))") == "T"
+    call("(defun inspect-select (p v q) (values p q))")
+    assert call("(multiple-value-bind (a b) (construct-select 4 5 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (4 . 5))"
+    # The third runtime split exceeds the budget. An effect in a cold
+    # arm also rules out scalar replacement even after a private store.
+    fn = promote("deep", "p v q", "(if v (if (car p) (if (cdr q) (setf (car p) v) 4) 5) 6)",
+                 "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"({fn} 1 nil 3)") == "4"
+    call("(defparameter *published-pair* nil)")
+    fn = promote("cold-store", "p v q", "(if v (car p) (progn (setf (cdr p) 9) "
+                 "(setq *published-pair* q) (car q)))", "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"(progn ({fn} 1 2 nil) (egcl-ext:gc :full t) *published-pair*)") == "(1 . 9)"
+    # NOTINLINE still permits borrowing the pair in both argument slots.
     fn = promote("choose", "p v q", "(if v (values (eq p q) (car q)) (values nil (cdr p)))",
-                 "p v p", file=True)
+                 "p v p", file=True, notinline=True)
     assert allocated(fn) == "0"
     code = list(installed((work / "profile.dump").read_bytes(),
                           "COMMON-LISP-USER::CONSTRUCT-CHOOSE"))[-1]
