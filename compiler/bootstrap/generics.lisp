@@ -456,7 +456,9 @@
         (case (car option)
           (:method (register-method s name (cdr option) early))
           ;; DECLARE allows only OPTIMIZE, which is advisory.
-          ((:documentation :argument-precedence-order :method-combination declare))
+          ;; :GENERIC-FUNCTION-CLASS is applied by the DEFGENERIC that follows.
+          ((:documentation :argument-precedence-order :method-combination declare
+            :generic-function-class))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
 (defun initialization-plan (s &optional reinitialize)

@@ -815,6 +815,12 @@
       ((and (world-mop-package w) (eq op (standard-name s "DEFGENERIC")))
        (when (and mode (session-helper-installer s)) (register-generic s form t))
        (when loadp (register-generic s form nil))
+       ;; :GENERIC-FUNCTION-CLASS: the generic becomes an instance of it (#780).
+       (let ((class (assoc :generic-function-class (cdddr form))))
+         (when class
+           (process-top-level s `(,(target-symbol w "EGCL-MOP" "SET-GENERIC-FUNCTION-CLASS")
+                                  ',(second form) ',(second class))
+                              mode loadp env)))
        (when (and mode (session-function-publisher s))
          (target-fdefinition s (second form))))
       ((and (world-mop-package w) (eq op (standard-name s "DEFMETHOD")))
