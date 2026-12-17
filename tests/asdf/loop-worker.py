@@ -2435,6 +2435,30 @@ def check_pair_identity(call, work):
         fn = promote(name, "p v q", body, "p v p")
         assert call(f"({fn} 1 2 3)") == "T"
         assert allocated(fn) == "16", name
+    # The caller cannot predict the branch. Both exits are safe, so
+    # the reader can borrow the same stack pair in two argument slots.
+    fn = promote("choose", "p v q", "(if v (values (eq p q) (car q)) (values nil (cdr p)))",
+                 "p v p", file=True)
+    assert allocated(fn) == "0"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CONSTRUCT-CHOOSE"))[-1]
+    assert [op.split(",")[-1] for _, op in decode(code, work)
+            if op.startswith("lea ") and "0x1(%rsp)" in op] == ["%rdi", "%rdx"]
+    assert call(f"(multiple-value-list ({fn} 1 2 3))") == "(T 1)"
+    assert call(f"(multiple-value-list ({fn} 1 2 nil))") == "(NIL 2)"
+    assert call(f"(let ((y (list 9))) (multiple-value-bind (same x) ({fn} 1 y nil) "
+                "(egcl-ext:gc :full t) (and (not same) (eq x y))))") == "T"
+    call("(defun inspect-choose (p v q) (values p q))")
+    assert call(f"(multiple-value-bind (a b) ({fn} 4 5 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (4 . 5))"
+    # A copied alias on either exit disqualifies the whole reader.
+    for name, flag, body in (
+            ("early", "t", "(let ((a q)) (if v (values v a) (values nil (cdr p))))"),
+            ("late", "nil", "(let ((a p)) (if v (values v (car q)) (values nil a)))")):
+        fn = promote(name, "p v q", body, "p v p")
+        assert allocated(fn) == "16"
+        assert call(f"(let ((p (nth-value 1 ({fn} 4 5 {flag})))) "
+                    "(egcl-ext:gc :full t) p)") == "(4 . 5)"
     # When the proven arm itself escapes, the reader needs a heap pair.
     fn = promote("escape", "p v q", "(if (eq p q) q v)", "p v p")
     assert allocated(fn) == "16"

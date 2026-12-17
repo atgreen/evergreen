@@ -2811,9 +2811,9 @@
            (pending nil) (results nil))
       (dotimes (i count)
         (when (or (null actuals) (eq (nth i actuals) :pair)) (push i pending)))
-      (loop for (op . more) on (core-function-operations reader) do
+      (dolist (op (core-function-operations reader))
         (case (second op)
-          ((:label :branch-eq :jump :poll))
+          ((:label :branch-eq :branch-nil :jump :poll))
           ((:car :cdr :copy :nil :symbol :constant)
            (when (< (third op) count) (return-from shared-pair-reader-p nil))
            (case (second op)
@@ -2821,14 +2821,16 @@
              ((:car :cdr)
               (unless (member (fourth op) pending) (return-from shared-pair-reader-p nil)))))
           (:return
-           (when more (return-from shared-pair-reader-p nil))
-           (setf results (cddr op)))
+           ;; Every exit must return only values independent of the
+           ;; borrowed address, including exits absent from the profile.
+           (unless (<= 1 (length (cddr op)) 3) (return-from shared-pair-reader-p nil))
+           (dolist (h (cddr op)) (push h results)))
           (otherwise (return-from shared-pair-reader-p nil))))
       (loop while pending for h = (pop pending) do
         (unless (aref aliases h)
           (setf (aref aliases h) t)
           (dolist (dst (aref copies h)) (push dst pending))))
-      (and (<= 1 (length results) 3)
+      (and results
            (every (lambda (h) (not (aref aliases h))) results)))))
 
 (defun specialize-aggregate-call (core definition allocation op shape resolve)
