@@ -17,6 +17,10 @@ HERE = Path(__file__).resolve().parent
 LISPS = {"egcl": ("EGCL", "#2f8f4e"), "sbcl": ("SBCL", "#3a6fb0")}
 TITLES = {
     "idle": "Start REPL",
+    "brightness": "Pixel sum (warm)",
+    "mix": "Audio mix (warm)",
+    "floats": "Float recurrence (warm)",
+    "compile-ppcre": "Compile CL-PPCRE",
     "fib": "Recursive FIB 32",
     "tak": "TAK 18 12 6 ×200",
     "sort": "SORT 10⁶ fixnums",
@@ -99,14 +103,19 @@ def chart(rows, table, benchmarks):
         y = TOP + j * ROW
         if j % 2 == 0:
             out.append(f'<rect x="10" y="{y - 6}" width="{WIDTH - 20}" height="{ROW}" fill="#f6f8fa"/>')
-        out.append(text(20, y + BAR + 6, TITLES.get(name, name), 14, weight="600"))
         pair = [table.get((lisp, name)) for lisp in LISPS]
+        first = all(r and r.get("first_seconds") for r in pair)
+        title_y = y + (11 if first else BAR + 6)
+        out.append(text(20, title_y, TITLES.get(name, name), 14, weight="600"))
+        if first:
+            times = " / ".join(label(float(r["first_seconds"]), "s") for r in pair)
+            out.append(text(20, title_y + 34, f"First call  {times}", 11, fill="#59636e"))
         ratio = ratios[name]
         if ratio != float("inf"):
             winner, color = LISPS["egcl" if ratio < 1 else "sbcl"]
             factor = max(ratio, 1 / ratio)
             verdict = f"{winner} {factor:.1f}× faster" if factor >= 1.05 else "Within 5% on time"
-            out.append(text(20, y + BAR + 24, verdict, 12, weight="600",
+            out.append(text(20, title_y + 18, verdict, 12, weight="600",
                             fill=color if factor >= 1.05 else "#59636e"))
         for i, (key, _, unit) in enumerate(COLUMNS):
             x0 = LEFT + i * CELL
@@ -123,7 +132,7 @@ def chart(rows, table, benchmarks):
                 w = max(1.0, value * scale)
                 out.append(f'<rect x="{bx}" y="{by}" width="{w:.1f}" height="{BAR}" rx="2" fill="{color}"/>')
                 out.append(text(bx + w + 6, by + BAR - 4, label(value, unit), 12))
-    out.append(text(20, height - 20, "Rows rank EGCL time relative to SBCL. Each bar pair shares a scale. "
+    out.append(text(20, height - 20, "Each bar pair shares a scale. Warm bars show the second call. First calls show EGCL / SBCL. "
                     "Only Compile rows time library builds. Peak RSS includes setup.",
                     11, fill="#59636e"))
     out.append("</svg>\n")

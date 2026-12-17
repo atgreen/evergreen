@@ -1,17 +1,22 @@
 # Application comparison with SBCL
 
-EGCL ran **recursive Fibonacci 2.3× faster** (13.8 vs 31.6 ms) and
-**compiled and loaded Ironclad 2.0× faster** (14.67 vs 29.83 s) than
-SBCL. Ironclad also had lower peak RSS on EGCL (443 vs 460 MiB),
-though SBCL retained less memory after collection (46 vs 443 MiB).
-SBCL had lower median times on the other eight workloads.
+EGCL summed grayscale pixels **14.2× faster** and mixed audio blocks
+**1.5× faster** on the second call. First-call latency matters for
+short jobs. EGCL took 1.95 s for the first audio mix against SBCL's
+47 ms. EGCL also ran recursive Fibonacci **2.2× faster** and compiled
+and loaded Ironclad **2.1× faster**. CL-PPCRE compilation was within
+5%. SBCL was faster on the other nine workloads and retained less
+memory after collection on all fourteen.
 
 These are medians of three fresh processes per workload on an Intel
-Core Ultra 7 255H running x86-64 Linux, with EGCL `c3d0df219` and
+Core Ultra 7 255H running x86-64 Linux, with EGCL `a2d16d3d5` and
 SBCL 2.6.10. Rows are sorted by EGCL time divided by SBCL time,
-with incomplete comparisons last.
+with incomplete comparisons last. The three warm rows were rerun
+together on both Lisps after adding a REPL response between calls.
+That run overlapped part of the SBCL Ironclad build. These numbers
+describe this machine under load.
 
-![EGCL and SBCL time, peak RSS and idle RSS on ten workloads](comparison.svg)
+![EGCL and SBCL time, peak RSS and idle RSS on fourteen workloads](comparison.svg)
 
 This suite compares EGCL with SBCL on small programs. It also tracks
 which libraries EGCL can run. A workload that fails on EGCL stays in
@@ -76,7 +81,7 @@ wall clock.
    and then that file cannot be read.
 
 `idle` measures only the time from launch to the REPL's first response.
-`compile-alexandria` and `compile-ironclad` time `ASDF:LOAD-SYSTEM` with an
+All three `compile-*` rows time `ASDF:LOAD-SYSTEM` with an
 empty compiled-file cache for each sample. Ironclad's dependency, Bordeaux
 Threads, compiles untimed during setup. The other workloads share a warm cache for each
 Lisp, so their untimed setup stays short. The table reports medians of
@@ -88,10 +93,33 @@ This suite does not replace the paired experiments elsewhere in
 Use it to see broad trends between commits. To decide about a compiler
 change, use a paired protocol.
 
+### First and warmed calls
+
+For `brightness`, `mix` and `floats`, the runner times the same checked
+workload twice in each fresh process. It waits 250 ms between calls on
+both Lisps and requests one untimed REPL response so EGCL can install
+code compiled in the background before timing resumes. The TSV records
+the first median in `first_seconds` and the second in `seconds`. The
+chart displays both and ranks these rows by the second call. First
+calls include any compilation during execution. The fixed wait is
+outside both measurements and does not guarantee promotion.
+
+The pixel and audio kernels use identical array declarations and
+`(optimize (speed 3) (safety 1))` on both implementations. They use
+synthetic inputs prepared during setup. They isolate operations used
+in image and audio processing and exclude file decoding. The float
+recurrence follows Miser's `tools/benchmark.lisp`. Its application
+suite uses Imago and Bordeaux-FFT for different workloads, so these
+numbers cannot be compared directly with Miser's chart.
+
 ## Workloads
 
 | Workload | What it does |
 |---|---|
+| `brightness` | Sum 64 passes over a 2048 × 2048 grayscale image, checking each total |
+| `mix` | Mix 16,384 pairs of 4,096-sample double-float blocks, changing the first sample and checking the final output |
+| `floats` | Iterate `x = (x + 0.25) × 0.5` a million times from 1.0d0 and check for 0.25d0 |
+| `compile-ppcre` | Compile and load CL-PPCRE, then check the start and end of a regex match |
 | `idle` | Start the REPL and answer once |
 | `fib` | `(fib 32)` with no declarations |
 | `tak` | `(tak 18 12 6)` 200 times |

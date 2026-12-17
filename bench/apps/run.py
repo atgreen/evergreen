@@ -27,11 +27,12 @@ ROOT = HERE.parents[1]
 WORK = ROOT / "build" / "bench-apps"
 WORKLOADS = HERE / "workloads"
 
-# Both compile workloads start each sample with an empty
+# Compile workloads start each sample with an empty
 # compiled-file cache; every other workload reuses a warm one for its setup.
 SUITE = ("idle", "fib", "tak", "sort", "hash", "babel", "compile-alexandria",
-         "compile-ironclad", "ppcre", "json")
-COLD = {"compile-alexandria", "compile-ironclad"}
+         "compile-ironclad", "ppcre", "json", "brightness", "mix", "floats", "compile-ppcre")
+COLD = {"compile-alexandria", "compile-ironclad", "compile-ppcre"}
+WARM = {"brightness", "mix", "floats"}
 LISPS = ("egcl", "sbcl")
 
 # Marker lines start on a fresh line: SBCL prints a prompt before each value.
@@ -96,29 +97,44 @@ def prelude(lisp, name, deps):
 
 
 def sample(lisp, command, name, deps, cache, log, timeout):
-    """One fresh process. Return (seconds, peak KiB, idle KiB)."""
+    """One fresh process. Return seconds, peak KiB, idle KiB and optional first-run seconds."""
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     start = time.monotonic()
     child = subprocess.Popen(command, cwd=WORK, env=env, start_new_session=True,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT)
+
+    def execute():
+        start = time.monotonic()
+        child.stdin.write(GO)
+        child.stdin.flush()
+        end, marker = receive(child, log, [b"BENCH-DONE", b"BENCH-FAIL"],
+                              start + timeout, "execution")
+        if marker == b"BENCH-FAIL":
+            raise Failed("the workload signalled an error")
+        return end - start
+
+    first = None
     try:
         if name == "idle":
             child.stdin.write(READY)
             child.stdin.flush()
             end, _ = receive(child, log, [b"BENCH-READY"], start + timeout, "startup")
+            elapsed = end - start
         else:
             child.stdin.write(prelude(lisp, name, deps) + READY)
             child.stdin.flush()
             receive(child, log, [b"BENCH-READY"], start + timeout, "setup")
-            start = time.monotonic()
-            child.stdin.write(GO)
-            child.stdin.flush()
-            end, marker = receive(child, log, [b"BENCH-DONE", b"BENCH-FAIL"],
-                                  start + timeout, "execution")
-            if marker == b"BENCH-FAIL":
-                raise Failed("the workload signalled an error")
-        elapsed = end - start
+            if name in WARM:
+                first = execute()
+                # Give background compilation time to finish between calls.
+                time.sleep(0.25)
+                # Return to the REPL once before starting the next timer.
+                # EGCL can publish pending code at this boundary.
+                child.stdin.write(READY)
+                child.stdin.flush()
+                receive(child, log, [b"BENCH-READY"], time.monotonic() + timeout, "warmup")
+            elapsed = execute()
         before = kib(child.pid, "status", "VmRSS:")
         child.stdin.write(IDLE[lisp])
         child.stdin.flush()
@@ -131,7 +147,7 @@ def sample(lisp, command, name, deps, cache, log, timeout):
         child.stdin.close()
         tail, _ = child.communicate(timeout=30)
         log.write(tail)
-        return elapsed, peak, idle
+        return elapsed, peak, idle, first
     finally:
         if child.poll() is None:
             with_suppressed(os.killpg, child.pid, signal.SIGKILL)
@@ -246,7 +262,9 @@ def main():
                         print(f"  {status}; see {log_path}", flush=True)
                         failures += 1
                         break
-                    seconds, peak, idle = samples[-1]
+                    seconds, peak, idle, first = samples[-1]
+                    if first is not None:
+                        print(f"  first call {first:.4f} s", flush=True)
                     print(f"  {seconds:.4f} s, peak {peak / 1024:.1f} MiB, idle {idle / 1024:.1f} MiB",
                           flush=True)
                 median = ([statistics.median(s[k] for s in samples) for k in range(3)]
@@ -256,6 +274,8 @@ def main():
                              "seconds": median[0], "peak_kib": median[1], "idle_kib": median[2],
                              "timeout_seconds": args.timeout,
                              "egcl_commit": commit if lisp == "egcl" else "",
+                             "first_seconds": (statistics.median(s[3] for s in samples)
+                                               if name in WARM and status == "ok" else ""),
                              "platform": platform_name()})
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="") as out:
