@@ -2730,6 +2730,31 @@ before the first step when hardware traps are unavailable. GC sees
 tagged halves and the index at chunk boundaries.
 The successful path allocates only the boxed return value.
 
+### Scalar double accumulators and named calls on x86-64
+
+A counted loop can update a double accumulator on either side of a
+binary operation. For `(setq x (- y x))`, T2 subtracts XMM0 from a copy
+of the invariant Y and updates XMM0 only after the instruction succeeds.
+The original operand order is visible if the subtraction traps.
+
+For a loop such as the following, the resident compiler samples the
+two argument tags at the call as well as the resolved callable.
+
+```lisp
+(defun sum-step (x y) (+ x y))
+(defun sum-loop (n x y)
+  (dotimes (i n x) (setq x (sum-step x y))))
+```
+
+With at least 32 samples and 95% agreement for each observation, the
+worker can inline a fixed binary helper whose only operation adds or
+subtracts its arguments and returns the result. NOTINLINE excludes the
+call. The generated loop checks the actual double layouts at entry and
+the current function binding on every iteration. A changed binding or
+a trapped operation resumes the original loop at the failing index.
+The completed prefix is boxed once when needed. Zero trips preserve
+the original object and skip the call entirely.
+
 ### Operand profiles for named x86-64 vector loops
 
 For a named helper containing a jump, T1 samples the layout at each

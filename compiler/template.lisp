@@ -2730,6 +2730,19 @@
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
+               ;; A counted recurrence can inline a named binary helper.
+               ;; Keep argument evidence separate from callable identity.
+               (when (and (consp *profile-t1*) (eq op :call) (= (length inputs) 2)
+                          (member id *profile-t1*)
+                          (eq (second (first remaining)) :copy)
+                          (eq (fourth (first remaining)) dst)
+                          (eq (second (second remaining)) :constant)
+                          (eq (second (third remaining)) :add)
+                          (eq (second (fourth remaining)) :jump))
+                 ;; The tag sampler reads RAX and RDX. Preserve the two
+                 ;; staged arguments and leave the arity load by the call.
+                 (emit #x48 #x89 #xf8 #x48 #x89 #xf2)
+                 (emit-profile c +profile-tags+ id))
                (let* ((cleanup (and (> (length inputs) 6) frame))
                       (guard (and reader-guard (member op '(:call :save-call :forward-call :invoke :save-invoke))
                                   (funcall reader-guard c id slot (length inputs))))

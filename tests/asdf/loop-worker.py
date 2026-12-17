@@ -316,6 +316,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_scalar_chunks(call)
             check_double_join(call)
             check_double_inline(call)
+            check_helper_reduction(call)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -624,6 +625,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert "imul" in signed_ops[:signed_ops.index("ret")]
     [opaque] = installed(dump, "COMMON-LISP-USER::OPAQUE-WORD")
     assert not any(op.startswith("imul") for _, op in decode(opaque, work))
+    [body] = installed(dump, "COMMON-LISP-USER::SUM-LOOP")
+    rows = decode(body, work)
+    add, = [i for i, (_, op) in enumerate(rows) if op.startswith("addsd")]
+    assert [op.split()[0] for _, op in rows[add - 4:add + 4]] == [
+        "movabs", "movabs", "cmp", "jne", "addsd", "add", "cmp", "jb"]
+    assert int(rows[add + 3][1].split()[1], 16) == rows[add - 4][0]
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
@@ -2039,6 +2046,31 @@ def check_double_inline(call):
     call("(defun helper-sum (x y) (incf *helper-count*) (- x y))")
     assert call("(use-helper 1.5d0 2d0)") == "1.5d0"
     assert call("*helper-count*") == "1"
+
+
+def check_helper_reduction(call):
+    call("(defun sum-step (x y) (+ x y))")
+    for fn, decl in (("sum-loop", ""), ("opaque-sum-loop", "(declare (notinline sum-step))")):
+        call(f"(defun {fn} (n x y) {decl} (dotimes (i n x) (setq x (sum-step x y))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 1.5d0 2d0))")
+            time.sleep(.02)
+        assert call(f"({fn} 513 1.5d0 2d0)") == "1027.5d0"
+        allocated = call(f"(let ((x 1.5d0) (y 2d0) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x y) (- (egcl-prim:clock 5) start))")
+        assert allocated == ("16" if not decl else "8208"), (fn, allocated)
+    assert call("(sum-loop 0 :keep :unused)") == ":KEEP"
+    assert call("(sum-loop 3 15 2)") == "21"
+    assert call("(handler-case (sum-loop 300 0d0 6.25d305) "
+                "(floating-point-overflow (c) "
+                "(> (first (arithmetic-error-operands c)) 1.79d308)))") == "T"
+    assert call("(egcl-ext:function-tier 'sum-loop)") == "2"
+    call("(defvar *step-count* 0)")
+    call("(defun sum-step (x y) (incf *step-count*) (- x y))")
+    assert call("(sum-loop 513 1.5d0 2d0)") == "-1024.5d0"
+    assert call("*step-count*") == "513"
 
 
 def check_double_join(call):

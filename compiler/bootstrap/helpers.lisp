@@ -130,7 +130,14 @@
 
 #+egcl
 (defun inline-double-site (ops)
-  ;; Sample the arithmetic consuming a named call's primary value.
+  ;; A loop update samples its own arguments. A straight-line call
+  ;; instead uses the arithmetic consuming its primary value.
+  (when (and (eq (second (third ops)) :label)
+             (eq (second (fourth ops)) :poll)
+             (eq (second (fifth ops)) :exit-ge)
+             (eq (second (sixth ops)) :copy)
+             (eq (second (seventh ops)) :call))
+    (return-from inline-double-site (first (seventh ops))))
   (loop while (eq (second (car ops)) :copy) do (pop ops))
   (let ((call (first ops)) (use (second ops)))
     (and (eq (second call) :call) (member (second use) '(:add :sub))

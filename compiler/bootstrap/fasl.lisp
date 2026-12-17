@@ -331,7 +331,9 @@
                    (double (and (null nested) observations
                                 (profiled-heap-pair-p (inline-double-site (core-function-operations core))
                                                       observations)
-                                (funcall 'lower-double-run (flatten-inline-path path t) nil caller)))
+                                (or (funcall 'lower-double-accumulator caller (first indirect)
+                                             (second (second path)))
+                                    (funcall 'lower-double-run (flatten-inline-path path t) nil caller))))
                    (result (handler-case
                                (cond (double
                                       (funcall 'emit-assigned-x64 (build-helper-machine double nil)
