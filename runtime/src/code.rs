@@ -279,6 +279,10 @@ struct Execution {
     slice_end: u64,
     slot_cards: *mut u8,
     satb: *mut usize,
+    // Signals a type error compiled code found: (exec, fp, pc, kind, datum)
+    // at a poll-shaped site. Before every target-dependent field, so its
+    // offset is the same on all targets.
+    runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
@@ -296,9 +300,6 @@ struct Execution {
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
     interrupted: bool,
-    // Signals a type error compiled code found: (exec, fp, pc, kind, datum)
-    // at a poll-shaped site. Appended so no other offset moves.
-    runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
 }
 
 
