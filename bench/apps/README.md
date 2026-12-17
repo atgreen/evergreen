@@ -50,6 +50,20 @@ upstream. Each Lisp's output goes to `build/bench-apps/LISP.log`. A failed
 or timed-out workload has blank measurements. The runner continues and
 exits nonzero.
 
+## Diagnose CL-JSON
+
+After `make`, run `python3 bench/apps/diagnose-json.py` to collect
+per-phase timings and allocation counts for both Lisps. The logs in
+`build/bench-apps/{egcl,sbcl}-json-diagnostics.log` include five rounds
+of record construction, encoding, decoding and ID validation.
+
+The last three measurements encode one batch three ways. Compare
+**Generic rows** with **Known alist rows** to measure the cost of
+asking CL-JSON to choose a representation for each row. Both use the
+same outer loop. The probe requires both outputs to match the original
+encoder character for character. Each Lisp reports its own allocation
+counters. These probes leave the benchmark and chart data unchanged.
+
 ## Update the published chart
 
 ```sh
