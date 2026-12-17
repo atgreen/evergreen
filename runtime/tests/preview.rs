@@ -920,15 +920,7 @@ fn generated_strings_survive_native_polls() {
     );
     // The Lisp renderer has its own mapped polls and temporary strings.
     // Check all aliases after forcing collections through both cleanups.
-    let moves: usize = trace
-        .split_once("string-moves=")
-        .unwrap()
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let moves = string_moves(&trace);
     assert!(moves >= 3, "{trace}");
 }
 
@@ -1767,6 +1759,20 @@ fn managed_simple_vectors() {
     }
 }
 
+// The runtime retains the working directory components as strings.
+// Compare with a control in the same process environment and directory.
+fn string_moves(trace: &str) -> usize {
+    trace
+        .split_once("string-moves=")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
 #[test]
 fn adjustable_vectors() {
     let script = concat!(
@@ -1791,9 +1797,9 @@ fn adjustable_vectors() {
         );
         assert!(trace.contains("deoptimizations=0"), "{trace}");
         let trace = call("hidden-child", Ok("0\n64\n\"live7\"\n63\n"));
-        // Printing links the vector library, and with it the sequence,
-        // number and condition libraries, whose strings also move.
-        assert!(trace.contains("string-moves=8 "), "{trace}");
+        // The hidden child survives two moves beyond the linked strings.
+        let baseline = call("string-control", Ok("NIL\n"));
+        assert_eq!(string_moves(&trace), string_moves(&baseline) + 2);
         call("pressure", Ok("T\n:LIVE\nT\n8194\nT\n254\n255\n2\n65537\n"));
         for entry in [
             "bad-fill",
@@ -1860,8 +1866,9 @@ fn mutable_strings() {
             )
         };
         let trace = call("main", Ok("#\\z\n\"abλ😀c\"\n\"xz\"\nT\n0\nT\n"));
-        // As above, the linked libraries' strings move too.
-        assert!(trace.contains("string-moves=10 "), "{trace}");
+        // Both mutable strings must survive two moves apiece.
+        let baseline = call("string-control", Ok("NIL\n"));
+        assert_eq!(string_moves(&trace), string_moves(&baseline) + 4);
         for entry in [
             "bad-element",
             "bad-init",
@@ -3098,15 +3105,7 @@ fn lexical_function_bindings() {
                 Ok(expected),
             );
             assert!(trace.contains("deoptimizations=0 "), "{trace}");
-            trace
-                .split_once("string-moves=")
-                .unwrap()
-                .1
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .parse::<usize>()
-                .unwrap()
+            string_moves(&trace)
         };
         assert_eq!(moves("1", "\"kkkkk\"\n"), moves("0", "NIL\n") + 2);
     }
