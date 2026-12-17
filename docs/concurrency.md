@@ -492,6 +492,15 @@ itself. Publish the cons frontier before the old-to-young store barrier.
 This path is single-mutator. PROGV still needs execution-local binding
 indices for symbols created at runtime.
 
+At the Lisp level, `%current-value` returns NIL and T directly and
+reads the live cell on every other lookup. A binding to NIL counts
+as present. Only the unbound marker normally requires a package
+lookup to recognize a self-valued keyword. Before adopting a symbol
+into KEYWORD, the registry sets a sticky flag that restores the
+keyword check even for bound cells. The symbol can carry an old
+value into the package and recover it after UNINTERN. This fallback
+lasts for the lifetime of that registry.
+
 A page stores 32 children or 32 values, with a separate presence mask.
 Binding records retain the previous root, arena length and the first
 modified slot in an existing page. LIFO restoration undoes that write

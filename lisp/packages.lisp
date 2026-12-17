@@ -315,7 +315,7 @@
   canonical aliases uses index shadows users)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
-  names home-index packages docs pending macro-query standard-macros)
+  names home-index packages docs pending macro-query standard-macros adopted-keyword-p)
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -512,7 +512,14 @@
 
 (defun %current-value (symbol)
   (%require (symbolp symbol))
-  (if (%self-valued-p symbol) symbol (%read-cell symbol '%unbound)))
+  ;; Ordinary reads must observe the current dynamic binding. A fresh
+  ;; keyword has no writable cell. Only package adoption can give an
+  ;; already bound symbol a keyword home.
+  (if (or (eq symbol nil) (eq symbol t)) symbol
+      (let ((value (%read-cell symbol '%unbound)))
+        (if (and (or (eq value '%unbound) (%registry-adopted-keyword-p *registry*))
+                 (keywordp symbol))
+            symbol value))))
 
 (defun %boundp (symbol)
   (if (eq (%current-value symbol) '%unbound) nil t))
@@ -773,6 +780,8 @@
 
 (defun %adopt (pkg symbol)
   (unless (symbol-package symbol)
+    (when (eq pkg (find-package "KEYWORD"))
+      (setf (%registry-adopted-keyword-p *registry*) t))
     (%change-home symbol (%package-canonical pkg))
     (setf (gethash symbol (%registry-homes *registry*)) pkg)))
 

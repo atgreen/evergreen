@@ -115,3 +115,39 @@ path too. The machine was also running validation during sampling.
 One instruction disappears on each trip. The typed SVREF advantage
 is small in both placements. The measurements leave the effect on
 byte reads and the second untyped SVREF placement unresolved.
+
+## Cost of the driver's special-variable read
+
+The original MANY-STRIDE evaluates `*xs*` on every call to STRIDE.
+On 576d91c1f, Linux perf instruction sampling with JIT names in
+the typed SVREF run attributed 43% of samples to STRIDE, 14% to
+%EQUAL-HASH and 11% to %GETHASH-UNLOCKED. Checking whether every
+bound symbol was a keyword required package lookups. The new Lisp
+reader of symbol values consults the live cell first. It still
+recognizes unbound keywords and handles adoption into KEYWORD.
+
+Use the commands above with OLD at 576d91c1f, 3600000 outer
+iterations, and both OLD and sbcl as baselines for the typed
+and undeclared runs. CPU 4, 11 pairs per row. Validation also ran
+on this machine. Timing includes the driver and entry guards.
+
+| Read | Baseline | Baseline ns | New EGCL ns | Ratio (95% interval) |
+|---|---|---:|---:|---:|
+| SVREF | EGCL before | 0.839 | 0.412 | 0.490 (0.487–0.492) |
+| Typed SVREF | EGCL before | 0.844 | 0.410 | 0.486 (0.485–0.487) |
+| Byte AREF | EGCL before | 0.842 | 0.423 | 0.502 (0.499–0.505) |
+| Typed byte AREF | EGCL before | 0.844 | 0.431 | 0.511 (0.463–0.511) |
+| SVREF | SBCL | 0.688 | 0.408 | 0.594 (0.590–0.597) |
+| Typed SVREF | SBCL | 0.256 | 0.412 | 1.609 (1.602–1.617) |
+| Byte AREF | SBCL | 1.540 | 0.428 | 0.278 (0.277–0.278) |
+| Typed byte AREF | SBCL | 1.048 | 0.431 | 0.411 (0.377–0.411) |
+
+For the typed SVREF control, add `--lexical-vector` and use 4700000
+iterations with OLD and NEW. This reads the special once before
+the outer loop and passes the local vector on every call. The CPU
+medians were 0.338 and 0.337 ns per element, ratio 0.992
+(0.984–1.006). With the original driver, `--t1` in place of
+`--default-promotion` and 900000 iterations, medians were 3.127
+and 2.572 ns, ratio 0.823 (0.816–0.828). These controls locate
+the large improvement in repeated symbol access in the driver.
+They give no evidence of a faster inner vector loop.
