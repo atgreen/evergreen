@@ -381,7 +381,7 @@
               (%send out ">")))))
     (%get-output-stream-string out)))
 
-(declaim (special *print-circle*))
+(declaim (special *print-circle* *print-level* *print-length* *print-array*))
 
 ;;; Objects that *PRINT-CIRCLE* can label when they are reached twice.
 (defun %labellable-p (v)
@@ -410,60 +410,92 @@
 ;;; reached twice prints as #n= the first time and #n# afterwards.
 ;;; Otherwise ancestors stay active until both edges are visited:
 ;;; shared structure is legal, but a back edge is an unprintable cycle.
+;;; A container at depth *PRINT-LEVEL* or deeper prints as #, and only
+;;; the first *PRINT-LENGTH* elements of each one print, then "...".
+;;; Steps are (KIND OBJECT DEPTH COUNT): DEPTH is the nesting of OBJECT's
+;;; container and COUNT the elements already printed from it.
 (defun %object-text (value escape base control &optional radix)
   (let* ((counts (and *print-circle* (%reference-counts value)))
+         (level (and (not *print-readably*) *print-level*))
+         (length (and (not *print-readably*) *print-length*))
          (assigned (make-hash-table :test 'eq)) (next 0)
          (active (make-hash-table :test 'eq))
-         (out (%open)) (stack (list (cons :value value))))
+         (out (%open)) (stack (list (list :value value 0 0))))
     (flet ((shared-p (v) (and counts (> (gethash v counts 0) 1)))
            (enter (v)
              (unless counts
                (when (gethash v active)
                  (error "Circular structure cannot print without *PRINT-CIRCLE*"))
                (setf (gethash v active) t)
-               (push (cons :leave v) stack))))
+               (push (list :leave v 0 0) stack)))
+           (full-p (n) (and length (>= n length))))
       (loop while stack do
-        (let* ((step (pop stack)) (kind (car step)) (v (cdr step)))
+        (let* ((step (pop stack)) (kind (first step)) (v (second step))
+               (depth (third step)) (n (fourth step)))
           (case kind
             (:leave (remhash v active))
             (:text (%send out v))
             (:tail
              (cond ((null v) (%send out ")"))
                    ((and (consp v) (not (shared-p v)))
-                    (enter v)
                     (%send out " ")
-                    (push (cons :tail (cdr v)) stack)
-                    (push (cons :value (car v)) stack))
+                    (if (full-p n)
+                        (%send out "...)")
+                        (progn
+                          (enter v)
+                          (push (list :tail (cdr v) depth (1+ n)) stack)
+                          (push (list :value (car v) depth 0) stack))))
                    (t (%send out " . ")
-                      (push (cons :text ")") stack)
-                      (push (cons :value v) stack))))
+                      (push (list :text ")" 0 0) stack)
+                      (push (list :value v depth 0) stack))))
             (:element
-             (let ((vector (car v)) (i (cdr v)))
-               (if (eq i (length vector))
-                   (%send out ")")
-                   (progn
-                     (unless (eq i 0) (%send out " "))
-                     (push (cons :element (cons vector (1+ i))) stack)
-                     (push (cons :value (aref vector i)) stack)))))
+             (cond ((eq n (length v)) (%send out ")"))
+                   (t
+                    (unless (eq n 0) (%send out " "))
+                    (if (full-p n)
+                        (%send out "...)")
+                        (progn
+                          (push (list :element v depth (1+ n)) stack)
+                          (push (list :value (aref v n) depth 0) stack))))))
             (otherwise
-             (let ((label (gethash v assigned)))
+             (let ((label (gethash v assigned))
+                   (container (or (consp v) (%container-vector-p v))))
                (cond
                  (label (%send out "#") (%send out (%integer-text label 10)) (%send out "#"))
                  (t
+                  ;; A shared object is labelled even when it prints as #.
                   (when (shared-p v)
                     (incf next)
                     (setf (gethash v assigned) next)
                     (%send out "#") (%send out (%integer-text next 10)) (%send out "="))
-                  (cond ((consp v)
+                  (cond ((and container level (>= depth level)) (%send out "#"))
+                        ((and (%container-vector-p v) (not *print-array*) (not *print-readably*))
+                         (%send out (%unreadable-array-text v)))
+                        ((consp v)
                          (enter v)
                          (%send out "(")
-                         (push (cons :tail (cdr v)) stack)
-                         (push (cons :value (car v)) stack))
+                         (if (full-p 0)
+                             (%send out "...)")
+                             (progn
+                               (push (list :tail (cdr v) (1+ depth) 1) stack)
+                               (push (list :value (car v) (1+ depth) 0) stack))))
                         ((%container-vector-p v)
                          (enter v)
                          (%send out "#(")
-                         (push (cons :element (cons v 0)) stack))
+                         (push (list :element v (1+ depth) 0) stack))
                         (t (%send out (%atom-text v escape base control radix))))))))))))
+    (%get-output-stream-string out)))
+
+;;; *PRINT-ARRAY* NIL: an array prints as #<TYPE {ID}>, like SBCL.
+(defun %unreadable-array-text (array)
+  (let ((out (%open)) (*print-array* t))
+    (%send out "#<")
+    (%send out (%object-text (type-of array) t 10 nil))
+    (when (fboundp '%identity-hash)
+      (%send out " {")
+      (%send out (%integer-text (funcall '%identity-hash array) 16))
+      (%send out "}"))
+    (%send out ">")
     (%get-output-stream-string out)))
 
 (defun %render-plan (dest plan args control)

@@ -169,20 +169,30 @@
 (defun %prin1-to-string (object) (%format nil "~S" object))
 (defun %princ-to-string (object) (%format nil "~A" object))
 
-(declaim (special *print-circle* *print-readably* *print-base* *print-radix*))
+(declaim (special *print-circle* *print-readably* *print-base* *print-radix*
+                  *print-length* *print-level* *print-array* *print-case* *print-gensym*))
+
+;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
+;;; The pretty-printer keywords are accepted and ignored.
 (defun %write (object &key (stream nil) (escape *print-escape*) (circle *print-circle*)
                       (readably *print-readably*) (base *print-base*) (radix *print-radix*)
+                      (length *print-length*) (level *print-level*) (array *print-array*)
+                      (case *print-case*) (gensym *print-gensym*)
                       &allow-other-keys)
   (let ((*print-circle* circle) (*print-readably* readably)
-        (*print-base* base) (*print-radix* radix))
+        (*print-base* base) (*print-radix* radix) (*print-length* length)
+        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
     (%format (%print-destination stream) (if (or escape readably) "~S" "~A") object))
   object)
 
 (defun %write-to-string (object &key (escape *print-escape*) (circle *print-circle*)
                                 (readably *print-readably*) (base *print-base*)
-                                (radix *print-radix*) &allow-other-keys)
+                                (radix *print-radix*) (length *print-length*)
+                                (level *print-level*) (array *print-array*)
+                                (case *print-case*) (gensym *print-gensym*) &allow-other-keys)
   (let ((*print-circle* circle) (*print-readably* readably)
-        (*print-base* base) (*print-radix* radix))
+        (*print-base* base) (*print-radix* radix) (*print-length* length)
+        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
     (%format nil (if (or escape readably) "~S" "~A") object)))
 
 ;;; Output is unbuffered, so there is nothing to discard.
