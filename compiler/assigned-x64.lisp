@@ -3979,10 +3979,10 @@
                            (eql 2 (third op)) (eql (second first) (fourth op)))
                       (list (first op) (third first))))))))))
 
-(defun x64-inline-primary (c slot definition operation)
+(defun x64-inline-primary (c slot definition operation load-argument)
   ;; The dispatcher has already selected a line using the exact receiver
   ;; class and live method list. Guard the callable it actually selected.
-  ;; A miss must leave all argument registers intact for SAVE-INVOKE.
+  ;; A miss reloads the original arguments from their tagged homes.
   (let ((miss (gensym)) (hit (gensym)) (start (egcl.abi::pc c)))
     (flet ((fail (cc)
              (egcl.abi::octets c #x0f cc)
@@ -3996,13 +3996,12 @@
       (egcl.abi::little c definition 4)
       (fail #x85)
       (ecase (first operation)
-        (:argument (x64-rr c #x89 0 (if (= (second operation) 1)
-                                       egcl.abi::+x64-args-1+ egcl.abi::+x64-args-2+)))
+        (:argument (funcall load-argument (second operation)))
         (:constant (x64-load-fixnum c 0 (second operation)))
         ((:add :sub)
-         (x64-test-fixnum c egcl.abi::+x64-args-2+)
+         (funcall load-argument 2)
+         (x64-test-fixnum c 0)
          (fail #x85)
-         (x64-rr c #x89 0 egcl.abi::+x64-args-2+)
          (if (typep (second operation) '(signed-byte 31))
              (x64-arithmetic-immediate c (first operation) 0 (ash (second operation) 1))
              (progn
@@ -4018,20 +4017,25 @@
 #+egcl
 (defun emit-reader-t2 (machine &optional imports dynamic indirect)
   (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core imports dynamic)
-    (flet ((reader-guard (c id slot count)
-             (if (eql id (first indirect))
-                 (let ((core (unpack-core-fields 'callee (third indirect))))
-                   (if (eq :primary (fourth indirect))
-                       (let ((op (x64-primary-operation core count)))
-                         (when op (x64-inline-primary c slot (second indirect) op)))
-                       (let ((op (x64-capture-operation core count)))
-                         (when op (x64-inline-capture c slot (second indirect) op)))))
-                 (let ((site (gethash id readers)))
-                   (when (eql slot (first site))
-                     (if (= count 1)
-                         (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
-                                            (fourth site))
-                         (x64-forwarded-call c slot (second site) count (fourth site))))))))
+    (flet ((reader-guard (c id slot count &optional load-argument)
+             (cond
+               (load-argument
+                (when (and (eql id (first indirect)) (eq :primary (fourth indirect)))
+                  (let* ((core (unpack-core-fields 'callee (third indirect)))
+                         (op (x64-primary-operation core count)))
+                    (when op (x64-inline-primary c slot (second indirect) op load-argument)))))
+               ((eql id (first indirect))
+                (unless (eq :primary (fourth indirect))
+                  (let* ((core (unpack-core-fields 'callee (third indirect)))
+                         (op (x64-capture-operation core count)))
+                    (when op (x64-inline-capture c slot (second indirect) op)))))
+               (t
+                (let ((site (gethash id readers)))
+                  (when (eql slot (first site))
+                    (if (= count 1)
+                        (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
+                                           (fourth site))
+                        (x64-forwarded-call c slot (second site) count (fourth site)))))))))
       (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts :reader-sites readers
                          :helper-backoff (not (null imports))))))
 

@@ -2471,7 +2471,7 @@
               for contract = (core-contract op)
               for replacement = (and selected (gethash id selected))
               for prior-maps = (body-code-calls c)
-              for forward = nil for tail-invoke = nil do
+              for forward = nil for tail-invoke = nil for early-guard = nil do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -2786,6 +2786,13 @@
                    (setf prior-maps (body-code-calls c)))
                  (unless register-bind (prepare 0)))
                (check-type slot (unsigned-byte 32))
+               ;; SAVE-INVOKE arguments have canonical homes at the poll.
+               ;; A small primary can read just its operand there and skip
+               ;; preparing the indirect call entirely on a guard hit.
+               (when (and reader-guard (eq op :save-invoke) (<= 2 (length inputs) 3))
+                 (setf early-guard
+                       (funcall reader-guard c id slot (length inputs)
+                                (lambda (index) (load-home 0 (nth index inputs))))))
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
@@ -2807,8 +2814,8 @@
                  (emit #x48 #x89 #xf8 #x48 #x89 #xf2)
                  (emit-profile c +profile-tags+ id))
                (let* ((cleanup (and (> (length inputs) 6) frame))
-                      (guard (and reader-guard (member op '(:call :save-call :forward-call :invoke :save-invoke))
-                                  (funcall reader-guard c id slot (length inputs))))
+                      (guard (or early-guard
+                                 (and reader-guard (funcall reader-guard c id slot (length inputs)))))
                       ;; A delayed hit joins after the verified result
                       ;; publication and the miss-only reload.
                       (delayed (and guard (= 1 (length inputs)) shuffle

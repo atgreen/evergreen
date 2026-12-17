@@ -846,7 +846,7 @@ slots. Assign each ID before following any edge, including backedges."
               (local-rest-site root packet reads)))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
-                                      outer-vars outer-blocks outer-tags local-name file-body)
+                                      outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (setf body (definition-body body))
@@ -2283,9 +2283,17 @@ slots. Assign each ID before following any edge, including backedges."
            (computed-call (x vars save)
              ;; Snapshot the designator before any argument can rebind it.
              (let* ((call (if (consp (car x)) x (cdr x)))
-                    (designator (new :copy (expr (first call) vars)))
-                    (args (inputs (rest call) vars))
-                    (target (resolve-designator designator)))
+                    ;; LIVE-GENERIC-ENTRY calls a cached function with
+                    ;; NIL and unmodified lexical arguments. No subsequent
+                    ;; form can rebind an earlier operand. INVOKE still
+                    ;; checks the callable tag on the indirect path.
+                    (direct (and generic-entry (every #'symbolp call)))
+                    (fn (expr (first call) vars))
+                    (designator (if direct fn (new :copy fn)))
+                    (args (if direct
+                              (loop for arg in (rest call) collect (expr arg vars))
+                              (inputs (rest call) vars)))
+                    (target (if direct designator (resolve-designator designator))))
                (cond ((> (length args) egcl.abi::+stack-argument-limit+)
                       (apply #'emit :save-values args)
                       (dispatch-packets 1 nil target)

@@ -322,6 +322,7 @@
                                   (:read #'symbol-value)
                                   (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body
+                             :generic-entry (eq kind :generic)
                              :helper-slot (unless closed-layouts #'special-slot))
                  published-name))))))
 

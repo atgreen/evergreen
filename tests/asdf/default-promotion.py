@@ -75,6 +75,19 @@ def check_primary_inlining(work, call, promoted, during_input=False):
           (egcl-ext:function-tier 'mixed-primary))""") == "1"
         return
 
+    # Projected values come from different saved argument homes.
+    for target, parameters, body, args in (
+            ("return-receiver", "((x sample))", "x", "*a*"),
+            ("return-other", "((x sample) y)", "y", "*a* *b*")):
+        call(f"(defmethod {target} {parameters} {body})")
+        assert call(f"(dotimes (i 1500) ({target} {args}))") == "NIL"
+        promoted(target)
+        select_method(target)
+        before = int(call(count))
+        call("(egcl-ext:gc :full t)")
+        assert call(f"(eq ({target} {args}) {args.split()[-1]})") == "T"
+        assert int(call(count)) == before, target
+
     # A large tagged immediate needs a scratch register. A NOTINLINE
     # arithmetic call must remain an ordinary invocation.
     for target, body, entries in (
@@ -566,8 +579,21 @@ def check(work, disabled, dump=None):
                         # Check the profile and both cache lines. The non-NIL
                         # line already proved the layout for SVREF 1.
                         hit = code.index(bytes.fromhex("48 89 39 e9"))  # store hit count
-                        function = code.index(bytes.fromhex("41 83 fb 03"), hit)
-                        assert bytes.fromhex("83 78 f9 03") not in code[hit:function], name
+                        version = code.index(bytes.fromhex("81 78 19"), hit)
+                        fast = code[hit:version]
+                        assert bytes.fromhex("83 78 f9 03") not in fast, name
+                        # The inline guard still tests the callable tag.
+                        # No designator resolution precedes that guard.
+                        assert bytes.fromhex("41 f6 c3 0f") in fast, name
+                        assert bytes.fromhex("41 83 fb 03") not in fast, name
+                        # Only misses load the continuation, receiver and
+                        # second argument into RDI, RSI and RDX.
+                        miss = version + 13 + int.from_bytes(
+                            code[version + 9:version + 13], "little", signed=True)
+                        for i, reg in enumerate((0xbd, 0xb5, 0x95)):
+                            load = bytes((0x48, 0x8b, reg))
+                            assert load not in code[hit:miss], name
+                            assert code.startswith(load, miss + 7 * i), name
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
