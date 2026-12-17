@@ -2044,6 +2044,7 @@ fn packed_octets() {
             ("bad-value", &["1/2"]),
             ("bad-index", &["17"]),
             ("bad-svref", &[]),
+            ("bad-reader", &[]),
             ("bad-field", &[]),
             ("bad-init", &[]),
         ] {

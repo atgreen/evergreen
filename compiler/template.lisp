@@ -1749,7 +1749,7 @@
       (octets c #x49 #x8b #x47 +exec-nil+)
       (mark-label c done))))
 
-(defun emit-structure (c descriptor inputs homes failure transfer)
+(defun emit-structure (c descriptor inputs homes failure transfer &optional deopt)
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants &optional reader-error) descriptor
@@ -1765,7 +1765,9 @@
       (labels ((guard-error (home id index)
                  ;; A range check may have subtracted its lower bound.
                  ;; Recover the original value on the cold edge only.
-                 (if (or reader-error *structure-error-link*)
+                 ;; Speculative readers resume at the original T1 guard.
+                 ;; Only the canonical writer emits linked error stubs.
+                 (if (and (not deopt) (or reader-error *structure-error-link*))
                      (let ((label (fresh-label)))
                        (push (list label home (or reader-error (funcall *structure-error-link* id index))) errors)
                        label)

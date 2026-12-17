@@ -406,7 +406,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (move-one dst '(:reg 0)))
             (:structure
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::emit-structure c imm (mapcar #'second args) homes (guard-target p) transfer)
+             (egcl.abi::emit-structure c imm (mapcar #'second args) homes (guard-target p) transfer t)
              (move-one dst '(:reg 0)))
             ((:format :key-call :process-env :install-code :symbol-cell)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
