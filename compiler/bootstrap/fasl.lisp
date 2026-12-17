@@ -259,11 +259,6 @@
         (when op (list site slot op :linked-double))))))
 
 #+egcl
-(defun pair-result-p (value)
-  ;; Neither an unknown home nor the private pair can escape.
-  (and value (not (eq value :pair))))
-
-#+egcl
 (defun pair-result-path (ops symbols homes head tail remaining splits)
   ;; Only forward jumps are representable. Each unresolved test forks
   ;; the private state. Two levels bound the summary to four leaves.
@@ -320,7 +315,8 @@
        (unless (and (= (length op) 6) (member src '(6 7))
                     (eq (aref homes (fifth op)) :pair)) (return nil))
        (let ((value (aref homes (sixth op))))
-         (unless (pair-result-p value) (return nil))
+         ;; A self-link denotes the same private identity on subsequent reads.
+         (unless value (return nil))
          (if (= src 6) (setf head value) (setf tail value))
          (setf (aref homes dst) value)))
       (:return
@@ -329,7 +325,9 @@
          ;; this path. No operation above can publish an intermediate state.
          (return (and (<= 1 (length results) 3) (not (member nil results))
                       (if (member :pair results)
-                          (list* :cons head tail results)
+                          ;; A surviving cycle needs the original heap write.
+                          (and (not (eq head :pair)) (not (eq tail :pair))
+                               (list* :cons head tail results))
                           results)))))
       (otherwise (return nil)))))
 

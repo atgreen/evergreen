@@ -2430,6 +2430,33 @@ def check_pair_identity(call, work):
         return call(f"(let ((start (egcl-prim:clock 5))) ({fn} 1 2 3) "
                     "(- (egcl-prim:clock 5) start))")
 
+    def check_conditional_allocation(fn):
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        ops = [op for _, op in decode(code, work)]
+        assert not any("*0x5(%rax)" in op for op in ops)
+        assert ops.index("ret") < next(i for i, op in enumerate(ops) if "0x28(%r15)" in op)
+
+    # A self-link can be followed privately or broken before publication.
+    for field, other, value in (("cdr", "car", 1), ("car", "cdr", 2)):
+        fn = promote("ring-" + field, "p v q",
+                     f"(setf ({field} p) q) (if v ({other} ({field} p)) "
+                     f"(progn (setf ({field} p) nil) q))", "p v p", file=field == "car")
+        assert call(f"({fn} 1 2 t)") == str(value)
+        assert allocated(fn) == "0", fn
+        assert call(f"(let ((r ({fn} 1 2 nil))) (egcl-ext:gc :full t) "
+                    f"(list ({other} r) ({field} r)))") == f"({value} NIL)"
+        check_conditional_allocation(fn)
+        call(f"(defun inspect-ring-{field} (p v q) (values p q))")
+        assert call(f"(multiple-value-bind (a b) ({fn} 4 5 t) (egcl-ext:gc :full t) "
+                    "(list (eq a b) a))") == "(T (4 . 5))"
+
+    # An escaping cycle must retain the original heap write.
+    fn = promote("cycle", "p v q", "(setf (cdr p) q) (values (cdr q) p)", "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"(multiple-value-bind (a b) ({fn} 1 2 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) (eq (cdr a) b) (car a)))") == "(T T 1)"
+
     for name, body, expected in (
             ("aliases", "(if (eq p q) (progn (setf (cdr p) v) (values (car q) (cdr q))) "
                         "(values p q))", "(1 3)"),
@@ -2544,11 +2571,7 @@ def check_pair_identity(call, work):
     assert call(f"(multiple-value-list ({fn} 1 2 t))") == "(1 2)"
     assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 nil) "
                 "(- (egcl-prim:clock 5) n))") == "16"
-    code = list(installed((work / "profile.dump").read_bytes(),
-                          "COMMON-LISP-USER::CONSTRUCT-PARTIAL"))[-1]
-    ops = [op for _, op in decode(code, work)]
-    assert not any("*0x5(%rax)" in op for op in ops)
-    assert ops.index("ret") < next(i for i, op in enumerate(ops) if "0x28(%r15)" in op)
+    check_conditional_allocation(fn)
     assert call(f"(let ((x (list 7))) (dotimes (i 100000 :pass) "
                 f"(multiple-value-bind (p v q) ({fn} x i nil) "
                 "(unless (and (eq p q) (eq v x) (eq x (car q)) (= (cdr p) 99)) "
@@ -2585,8 +2608,8 @@ def check_pair_stores(call, work):
         assert call(f"(multiple-value-bind (a v b) ({fn} 1 2 3) (egcl-ext:gc) "
                     "(list (eq a b) a v))") == "(T (1 . 2) 3)"
 
-    # A NOTINLINE writer, a returned alias and a store to an external
-    # cell all require a real call with a heap pair.
+    # NOTINLINE, returning an alias and publishing through an external
+    # cell all require a heap pair.
     for name, body in (("private", "(setf (car p) v) (car q)"),
                        ("expose", "(setf (car p) v) q"),
                        ("publish", "(setf (car v) p) (car q)")):
