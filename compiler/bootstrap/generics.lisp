@@ -252,7 +252,7 @@
           (environment-macros env))
     env))
 
-(defun install-method-row (s plan qualifier body specs signature early &optional reader)
+(defun install-method-row (s plan qualifier body specs signature early &optional reader fields)
   (check-combination-qualifier (generic-plan-name plan) (generic-plan-signature plan) qualifier)
   ;; Qualifiers and ordered specializers identify a method. Keep the
   ;; private body identity distinct even when replacing a prior method.
@@ -260,7 +260,9 @@
                   (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
                            qualifier body specs signature))))
     (setf (car (generic-plan-state plan))
-          (cons (list* qualifier body specs signature (when method (if reader (list method reader) (list method))))
+          (cons (list* qualifier body specs signature
+                       (cond (fields (list method reader fields))
+                             (method (if reader (list method reader) (list method)))))
                 (remove-if (lambda (row) (and (eq qualifier (first row))
                                               (equal specs (third row))))
                            (generic-plan-methods plan))))
@@ -287,7 +289,7 @@
                                     (method-specializer s type))
                                   t)))
          (w (session-world s))
-         (body nil)
+         (body nil) (fields nil)
          (next (gensym))
          (*source-environment* (method-environment s next)))
     (unless (member qualifier '(:primary :before :after :around append))
@@ -307,11 +309,19 @@
                                  (list* 'lambda params forms)))
           (return-from register-method nil))
         (if early
-            (setf body (compile-helper s params forms *source-environment*))
+            (if (and (world-resident w)
+                     (eq qualifier :primary) (not reader) (null extra)
+                     (member (length specs) '(1 2)))
+                ;; Keep small live bodies with their immutable method row.
+                ;; Temporary compiler helpers must not enter *LOADED-CORE*.
+                (multiple-value-setq (body fields)
+                  (funcall (session-helper-installer s) s (list* 'lambda params forms)
+                           *source-environment* nil nil nil :method))
+                (setf body (compile-helper s params forms *source-environment*)))
             (progn
               (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
-    (install-method-row s plan qualifier body specs signature early reader)))
+    (install-method-row s plan qualifier body specs signature early reader fields)))
 
 ;;; Attach a method closure to the live plan, as loading a FASL does.
 #+egcl

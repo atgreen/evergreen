@@ -237,7 +237,24 @@ chains and auxiliary methods are excluded. No additional method or
 instance references are stored. A compiler can copy the numeric triple
 as a hint. It must revalidate it on the mutator and guard the binding,
 method list, receiver layout and call shape before using a target.
-The background compiler does not yet inline these methods.
+
+On x86-64 the background compiler can inline one direct primary
+inside the generic dispatcher. The usual receiver and method-list
+checks still run. The receiver must account for at least 95% of at
+least 256 observations. At the indirect call, at least 16 samples
+must agree on the same callable and cover at least 95% of samples.
+This uses the receiver counts already available at promotion time.
+The worker receives a numeric code identity and the small Core body.
+The generated code checks the identity of the selected callable on
+each execution. The generic entry retains its normal argument checks.
+
+Eligible bodies return an argument or a fixnum constant, or add or
+subtract a fixnum constant from the second user argument. A type miss,
+overflow or target change calls the already selected function with
+the original arguments. The hit has no calls, polls or observable
+effects before the last guard, so a miss needs no reconstructed frame.
+The inline expansion has a 128-byte limit. More complex methods keep
+the ordinary call.
 
 The compiler retains Core for live generic entries, so the background
 worker can promote a dispatcher without freezing its method list. For

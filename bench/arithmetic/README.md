@@ -4033,3 +4033,50 @@ The paired runs preceded moving the dominance threshold into Lisp and
 adding the NOTINLINE exclusion. The final plain build passed both
 benchmark modes. JIT dumps of equivalent REPL walks with a runtime
 trip count matched the measured build byte for byte in T1 and T2.
+
+### Arithmetic primary in the live dispatcher (eg2-dik.7.2)
+
+Run from the repository root with plain release bundles. BASE is
+b069db1f4 and NEW includes the direct primary guard. The loop carries
+the result of each generic call into the next one. Its single method
+is `(defmethod bench-add ((op bench-adder) x) (+ x 3))`.
+
+```sh
+taskset -c 3 python3 bench/arithmetic/dispatch.py "$BASE" "$NEW" \
+  --primary --default-promotion --warm-batches 3 --pairs 15 \
+  --iterations 75000000 --sbcl-iterations 100000000
+```
+
+Repeat with sbcl as BASE, then with both EGCL binaries and --t1.
+The driver checks tiers and sums and reports primary entries for 1,000
+untimed calls. On an Intel Core Ultra 7 255H the new automatic build
+recorded zero primary entries. The parent and both T1 runs recorded
+1,000. The dispatcher still runs on every iteration.
+
+| Comparison | Baseline ns/iteration | New ns/iteration | Paired CPU ratio (95% bootstrap interval) |
+|---|---:|---:|---:|
+| Parent automatic T2 | 5.093 | 3.913 | 0.7686 [0.7658, 0.7695] |
+| SBCL 2.6.10 speed 3 safety 1 debug 0 | 3.794 | 3.906 | 1.0290 [1.0278, 1.0299] |
+| Parent T1 vs new T1 with worker disabled | 9.068 | 8.868 | 0.9785 [0.9770, 0.9791] |
+
+These medians use process CPU time, randomized pair order and one
+placement per process. The intervals measure variation within those
+processes. Small differences can reflect placement. The T1 control
+disables sampling and does not measure warmup costs. No type declarations
+or method combinations were used.
+
+An equivalent REPL method adding 1 showed the following hit in the
+installed T2 jitdump (objdump, after the callable tag check). The
+immediate 2 is tagged 1. Every miss rejoins the original SAVE-INVOKE.
+
+```asm
+cmpl $0x80000015,0x19(%rax)
+jne  miss
+test $1,%dl
+jne  miss
+mov  %rdx,%rax
+add  $2,%rax
+jo   miss
+clc
+jmp  result
+```

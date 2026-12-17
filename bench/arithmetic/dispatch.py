@@ -20,7 +20,7 @@ from local import process_clock
 
 def prepare(stack, binary, expected, iterations, alternate, designator,
             vector=False, declared=False, siblings=False, pairs=False, width=None, fixed_reader=False,
-            warm_batches=0, first_present=False, default_promotion=False):
+            warm_batches=0, first_present=False, default_promotion=False, primary=False):
     alternate = alternate or siblings or pairs
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -51,7 +51,7 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         names.append("bench-other")
     if first_present:
         names.append("bench-first")
-    elif not (designator or vector):
+    elif not (designator or vector or primary):
         names.append("bench-delta")
     query = "(list " + " ".join(f"(egcl-ext:function-tier '{name})" for name in names) + ")"
 
@@ -78,7 +78,13 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
         assert int(value) == expected_value, value
         return elapsed
 
-    if pairs or width:
+    if primary:
+        call("(defclass bench-adder () ())")
+        call("(defmethod bench-add ((op bench-adder) x) (+ x 3))")
+        call("(defun bench-method (n op) (let ((x 0)) "
+             "(dotimes (i n x) (setf x (bench-add op x)))))")
+        call("(defparameter *op* (make-instance 'bench-adder))")
+    elif pairs or width:
         call("(defclass bench-base () ((delta :initarg :delta :reader bench-delta)))")
         call("(defclass bench-receiver (bench-base) ())" if fixed_reader else
              "(defclass bench-receiver () ())")
@@ -178,6 +184,14 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             print(binary, "MOP", promoted, file=sys.stderr)
         print(binary, "warm batches CPU ns", cpu, file=sys.stderr)
     print(binary, "warmup", round(time.monotonic() - start, 4), file=sys.stderr)
+    if primary and not sbcl:
+        call("(defparameter *primary* (loop for v across (aref (nth-value 1 "
+             "(egcl.xc::loaded-core #'bench-add)) 3) when (and (simple-vector-p v) "
+             "(= (length v) 16)) return (svref (svref v 11) 1)))")
+        count = "(egcl-ext:function-invoke-count *primary*)"
+        before = int(call(count))
+        sample(1000)
+        print(binary, "primary entries per 1000", int(call(count)) - before, file=sys.stderr)
 
     def measure():
         elapsed = sample(iterations)
@@ -211,6 +225,7 @@ def main():
     mode.add_argument("--class-pairs", action="store_true", help="alternate second argument classes")
     mode.add_argument("--siblings", action="store_true", help="alternate disjoint primary methods")
     mode.add_argument("--alternate", action="store_true", help="alternate parent and child receivers")
+    mode.add_argument("--primary", action="store_true", help="a single arithmetic primary without slot reads")
     parser.add_argument("--warm-batches", type=int, default=0,
                         help="run additional 50000-iteration batches to warm saved helpers")
     parser.add_argument("--pairs", type=int, default=15)
@@ -223,7 +238,7 @@ def main():
         parser.error("--declared requires --vector")
     if args.t1 and "sbcl" in (args.baseline, args.candidate):
         parser.error("--t1 requires two EGCL workloads")
-    if (args.funcall or args.vector or args.first_present) and args.baseline_t1_generics:
+    if (args.funcall or args.vector or args.first_present or args.primary) and args.baseline_t1_generics:
         parser.error("--baseline-t1-generics requires CLOS")
     rng = random.Random(771)
     ratios = []
@@ -233,7 +248,7 @@ def main():
         runs = []
         for i, binary in enumerate((args.baseline, args.candidate)):
             tiers = "(2 1 1)" if i == 0 and args.baseline_t1_generics else "(2 2 2)"
-            if (args.funcall and args.funcall != "two-symbols") or args.vector:
+            if (args.funcall and args.funcall != "two-symbols") or args.vector or args.primary:
                 tiers = "(1 1)" if args.t1 else "(2 2)"
             elif args.t1:
                 tiers = "(1 1 1)"
@@ -243,7 +258,7 @@ def main():
             proc, measure = prepare(stack, binary, tiers, n, args.alternate, args.funcall,
                                     args.vector, args.declared, args.siblings, args.class_pairs,
                                     args.second_classes, args.fixed_reader, args.warm_batches,
-                                    args.first_present, args.default_promotion)
+                                    args.first_present, args.default_promotion, args.primary)
             runs.append((binary, proc, measure, n))
         for pair in range(args.pairs):
             times = [0, 0]

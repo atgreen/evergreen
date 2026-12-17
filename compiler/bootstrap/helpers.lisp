@@ -192,7 +192,13 @@
                         (egcl.abi::*structure-error-link*
                           (when descriptors (structure-error-links unit links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
-                        (egcl.abi::*profile-t1* (helper-profile-mode core name collect-body))
+                        (egcl.abi::*profile-t1*
+                          (or (and (eq kind :generic) *sample-helper-operands*
+                                   (eq egcl.abi::*machine-target* :x64)
+                                   (loop for op in (core-function-operations core)
+                                         when (eq :save-invoke (second op))
+                                           collect (first op)))
+                              (helper-profile-mode core name collect-body)))
                         (bytes (progn
                                  (when descriptors (link-resident-structures unit core))
                                  (emit-seed core 1 1)))
@@ -211,7 +217,10 @@
                                 (retain-local-core fn published-name local-index
                                                    (vector pools (packed-core-fields core)))
                                 (incf local-index)))
-                         fn))))
+                         (if (and (eq kind :method)
+                                  (<= (length (core-function-operations core)) 5))
+                             (values fn (packed-core-fields core))
+                             fn)))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
                  ;; resulting callable goes into the parent's link table.
@@ -266,11 +275,14 @@
   ;; Only the one- and two-argument entries specialize dispatch. All
   ;; other arities take the same &REST path. SETF names use the literal
   ;; pool instead of the symbol pool. Share within one resident world.
-  (let ((cache (make-array 6 :initial-element nil)))
+  ;; Cold initialization can populate the cache before the REPL selects
+  ;; a sampling policy. Never reuse a heat-only dispatcher for a worker.
+  (let ((cache (make-array 12 :initial-element nil)))
     (lambda (s plan profile)
       (let* ((name (generic-plan-name plan)) (writer (consp name))
              (arity (generic-plan-arity plan))
-             (key (+ (if writer 3 0) (if (member arity '(1 2)) arity 0)))
+             (key (+ (if *sample-helper-operands* 6 0)
+                     (if writer 3 0) (if (member arity '(1 2)) arity 0)))
              (recipe (or (aref cache key)
                          (setf (aref cache key) (compile-generic-entry s arity writer)))))
         (destructuring-bind ((bytes template core) name-index state-index profile-index) recipe

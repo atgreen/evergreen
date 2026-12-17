@@ -11,6 +11,64 @@ import time
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
 
+def check_primary_inlining(work, call, promoted):
+    count = "(egcl-ext:function-invoke-count *method*)"
+
+    def select_method(target):
+        call(f"(defparameter *method* (loop for v across (aref (nth-value 1 "
+             f"(egcl.xc::loaded-core #'{target})) 3) when (and (simple-vector-p v) "
+             "(= (length v) 16)) return (svref (svref v 11) 1)))")
+
+    call("(defclass sample () ())")
+    call("(defclass alternate () ())")
+    call("(defparameter *a* (make-instance 'sample))")
+    call("(defparameter *b* (make-instance 'alternate))")
+    for source in ("live", "file"):
+        name = source + "-primary"
+        unary = source + "-constant"
+        forms = [f"(defmethod {name} ((x sample) y) (+ y 1))",
+                 f"(defmethod {name} ((x alternate) y) (- y 1))",
+                 f"(defmethod {unary} ((x sample)) 42)"]
+        if source == "file":
+            (work / "methods.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "methods.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        for target, args in ((name, "*a* 41"), (unary, "*a*")):
+            assert call(f"(dotimes (i 1500) ({target} {args}))") == "NIL"
+            promoted(target)
+            # A fast cache hit alone still enters the primary. Inlining
+            # leaves the selected method's entry counter unchanged.
+            select_method(target)
+            before = int(call(count))
+            assert before >= 32
+            call("(egcl-ext:gc :full t)")
+            assert call(f"(loop repeat 50 sum ({target} {args}))") == "2100"
+            assert int(call(count)) == before, target
+        assert call(f"({name} *a* most-positive-fixnum)") == str(2**62)
+        assert call(f"({name} *a* 1.5)") == "2.5"
+        assert call(f"(dotimes (i 50) ({name} *b* 41))") == "NIL"
+        assert call(f"({name} *b* 41)") == "40"
+        call(f"(defmethod {name} ((x sample) y) (values (+ y 2) :changed))")
+        assert call(f"(dotimes (i 40) ({name} *a* i))") == "NIL"
+        assert call(f"(let ((n 0)) (list (multiple-value-list ({name} *a* (incf n))) n))") == "((3 :CHANGED) 1)"
+
+    # A large tagged immediate needs a scratch register. A NOTINLINE
+    # arithmetic call must remain an ordinary invocation.
+    for target, body, entries in (
+            ("wide-sub", "(- y 2147483648)", 0),
+            ("opaque-add", "(declare (notinline +)) (+ y 1)", 50)):
+        call(f"(defmethod {target} ((x sample) y) {body})")
+        assert call(f"(dotimes (i 1500) ({target} *a* i))") == "NIL"
+        promoted(target)
+        select_method(target)
+        before = int(call(count))
+        expected = -2147483647 if target == "wide-sub" else 2
+        assert call(f"(loop repeat 50 sum ({target} *a* 1))") == str(50 * expected)
+        assert int(call(count)) - before == entries, target
+
+
 def check(work, disabled):
     env = dict(HOME=str(work), PATH="/nonexistent")
     if disabled:
@@ -229,6 +287,7 @@ def check(work, disabled):
                     assert call("(list (changing-byte *bytes* 0) (changing-byte '(4 5) 1))") == "((0 2) (5 2))"
                     for args in ("*bytes* -1", "*bytes* 4", "*short* 1"):
                         assert call(f"(handler-case (file-elt {args}) (type-error () :bad))") == ":BAD"
+                check_primary_inlining(work, call, promoted)
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"
             out, err = proc.communicate(timeout=15)
