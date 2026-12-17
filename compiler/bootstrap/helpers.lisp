@@ -161,9 +161,10 @@
              fields (or profile-index (not (aref fields 2))))
     (handler-case
         (let ((words (aref fields 4)))
-          ;; Leave compact FASL words packed until the worker needs them.
+          ;; Keep packed FASLs compact. A named body can be optimized on
+          ;; its own, while a local leaf is retained only for inlining.
           (when (<= (if (consp words) (ash (length (car words)) -1) (length words))
-                    (if localp 32 1024))
+                    (if localp 32 4096))
             (let* ((data (encode-metadata (session-world (resident-session))
                                           (cond (profile-index (list fields :generic))
                                                 (localp (list fields :local (fixed-product-import-p pools)))
@@ -216,10 +217,11 @@
         (when site (return-from helper-profile-mode (list site)))))
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
-                 ;; Small wrappers supply the second edge of an inline path.
+                 ;; A short caller may use its own literals even when it
+                 ;; would be ineligible as the second edge of an inline path.
                  (and (<= (length ops) 16)
                       (= 1 (count-if #'named-inline-call-p ops))
-                      (named-inline-core core nil)))
+                      (named-inline-core core nil t)))
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop with choice = (double-choice-site ops)

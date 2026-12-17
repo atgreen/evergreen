@@ -468,7 +468,7 @@ def installed_body(dump, name, package="COMMON-LISP-USER"):
         return data[start + len(marker):start + len(marker) + size]
 
 
-def binding_guard_count(dump, name):
+def binding_guard_count(dump, name, *, arithmetic=True):
     # Promoted callees no longer increment T1 counters. Inspect the
     # actual T2 load record for the guard against the pinned identity.
     code = installed_body(dump, name)
@@ -477,9 +477,44 @@ def binding_guard_count(dump, name):
         if (code[i:i + 2] == b"\x48\xa1" and code[i + 10:i + 12] == b"\x49\xbb"
                 and code[i + 20:i + 23] == b"\x4c\x39\xd8"):
             # The successful arithmetic path needs no frame clear.
-            assert b"\x0f\x57\xc0" not in code[:i], name
+            if arithmetic:
+                assert b"\x0f\x57\xc0" not in code[:i], name
             guards += 1
     return guards
+
+
+def check_large_application(call):
+    # More than 1,024 Core words, with a hot first arm and cold exits.
+    arms = " ".join(f"((= x {i}) {i + 1})" for i in range(30))
+    call(f"(defun many-branches (x) (cond {arms} (t 0)))")
+    assert call("""(progn
+      (dotimes (k 1000)
+        (unless (= 100000 (loop repeat 100000 sum (many-branches 0)))
+          (error "wrong first arm"))
+        (when (= 2 (egcl-ext:function-tier 'many-branches)) (return)))
+      (list (egcl-ext:function-tier 'many-branches)
+            (many-branches 28) (many-branches -1)))""") == "(2 29 0)"
+
+
+def check_literal_callers(call, dump):
+    # Both wrappers refer to a symbol in their own pool. The callee
+    # must still be guarded and the fallback must see the original args.
+    call("(defun inc-leaf (x) (+ x 1))")
+    call("(defun tag-check (x) (if (characterp x) 0 (inc-leaf x)))")
+    call("(defun pick-leaf (x tag) (declare (ignore tag)) (+ x 1))")
+    call("(defun send-tag (x) (pick-leaf x :item))")
+    for name in ("tag-check", "send-tag"):
+        assert call(f"""(progn
+          (dotimes (k 1000)
+            (unless (= 4200000 (loop repeat 100000 sum ({name} 41)))
+              (error "incorrect inline result"))
+            (when (= 2 (egcl-ext:function-tier '{name})) (return)))
+          (egcl-ext:function-tier '{name}))""") == "2"
+        assert binding_guard_count(dump, name.upper(), arithmetic=False) == 1, name
+    call("(defun inc-leaf (x) (- x 1))")
+    call("(defun pick-leaf (x tag) (list tag x))")
+    call("(egcl-ext:gc :full t)")
+    assert call(r"(list (tag-check #\x) (tag-check 41) (send-tag 41))") == "(0 40 (:ITEM 41))"
 
 
 def check_live_chain(work, call, dump, promoted):
@@ -771,6 +806,8 @@ def check(work, disabled, dump=None):
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
+                    check_large_application(call)
+                    check_literal_callers(call, dump)
                     check_live_chain(work, call, dump, promoted)
                     check_live_arithmetic(call, dump)
                     check_live_pairs(work, call, dump)

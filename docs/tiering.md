@@ -302,7 +302,9 @@ the new entry. The current call finishes in T1. For saved functions
 the worker looks up Core by definition number and revision.
 
 For application functions without a rest argument, the installer copies
-a snapshot of up to 1,024 Core words and 64 KiB of encoded metadata.
+a snapshot of up to 4,096 Core words and 64 KiB of encoded metadata.
+This allows larger functions to tier up during a single long input.
+The limit for a lifted local leaf remains 32 words.
 It keeps the relocation indices of the original T1 slots. Once the
 entry count reaches 65,536, the owner can send the snapshot and operand
 counts to the worker at a non-collecting checkpoint. The counter address
@@ -318,6 +320,11 @@ both generations and bindings before publication. The high bit on a
 nested guard selects the wrapper's import table, so identical local
 slot numbers in separate files still refer to independent bindings.
 Each guard reads its binding on every execution.
+
+A short caller with a single named call can collect a target profile
+even if it uses its own literal pool for an argument or type check.
+The inlined callee still has to pass the separate import and frame
+checks. A caller's literal slots cannot stand in for a callee's.
 
 At a profiled FUNCALL the worker can also inline a lifted closure
 that reads a captured cell or adds or subtracts a single argument.
