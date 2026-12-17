@@ -1078,6 +1078,9 @@
                     (intern "%USER-TERMINATOR-P" (world-package-library w)))
               (world-reader-package w))
       (import (condition-symbol s "%READER-PACKAGE-ERROR") (world-reader-package w))
+      ;; The MOP signals PROGRAM-ERROR for a call with the wrong arguments.
+      (import (list (condition-symbol s "%PROGRAM-ERROR") (condition-symbol s "%RESTART-P"))
+              (world-mop-package w))
       (install-library-helper s)
       ;; Destructuring checks in native expanders signal in the compiler.
       (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
