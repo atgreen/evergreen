@@ -1090,19 +1090,29 @@ def check_inline_values(call, work):
 
 
 def check_forward_values(call, work):
-    for source in ("live", "file", "opaque"):
+    for source, spec in (("live", None), ("file", None), ("opaque", None),
+                         ("typed", "fixnum"), ("typed-file", "(integer 0 100000)")):
         leaf, wrap, walk = (source + "-forward-" + name for name in ("leaf", "wrap", "walk"))
         decl = f"(declare (notinline {leaf}))" if source == "opaque" else ""
+        bound = f"(declare (type {spec} n))" if spec else ""
         forms = [f"(defun {leaf} (x i) (values (+ i 1) (+ x i)))",
                  f"(defun {wrap} (x i) {decl} ({leaf} x i))",
-                 f"(defun {walk} (n x) (dotimes (i n x) "
+                 f"(defun {walk} (n x) {bound} (dotimes (i n x) "
                  f"(multiple-value-bind (a b) ({wrap} x i) (setf x (+ a b)))))"]
-        if source == "file":
+        if source in ("file", "typed-file"):
             (work / "forward.lisp").write_text("\n".join(forms))
             assert call('(load (compile-file "forward.lisp" :verbose nil))') == "T"
         else:
             for form in forms:
                 call(form)
+
+        def reject(value):
+            assert call(f"(handler-case ({walk} {value} 0) (type-error (c) "
+                        "(list (type-error-datum c) (type-error-expected-type c))))") == (
+                            f"({value} {spec.upper()})")
+
+        if spec:
+            reject(":BAD")
         for name, warm, expected in ((wrap, f"(dotimes (i 20000) ({wrap} i i))", "NIL"),
                                      (walk, f"({walk} 20000 0)", "400000000")):
             deadline = time.monotonic() + 30
@@ -1112,10 +1122,18 @@ def check_forward_values(call, work):
                 time.sleep(.02)
             code = list(installed((work / "profile.dump").read_bytes(),
                                   "COMMON-LISP-USER::" + name.upper()))[-1]
-            assert (bytes.fromhex("ff5005") in code) == (source == "opaque"), name
-            if source != "opaque":
+            # Typed callers retain exactly the type-error call.
+            calls = sum(code[i:i+3] == b"\xff\x50\x05" for i, _ in decode(code, work))
+            if source == "opaque":
+                assert calls, name
+            else:
+                assert calls == int(bool(spec) and name == walk), name
                 assert code.count(bytes.fromhex("4d899f18010000")) >= (2 if name == walk else 1), name
         call("(egcl-ext:gc :full t)")
+        if spec:
+            reject(":BAD")
+            reject("4611686018427387904" if spec == "fixnum" else "100001")
+            assert call(f"(egcl-ext:function-tier '{walk})") == "2"
         # Leaf overflow preserves both results through the forwarding frame.
         assert call(f"(multiple-value-list ({wrap} most-positive-fixnum 1))") == f"(2 {2**62})"
         assert call(f"({walk} 4 (- most-positive-fixnum 1))") == str(2**62 + 14)
@@ -1123,6 +1141,8 @@ def check_forward_values(call, work):
         call("(defparameter *forward-effects* 0)")
         call(f"(defun {leaf} (x i) (incf *forward-effects*) (values x i :extra))")
         assert call(f"(multiple-value-list ({wrap} 7 2))") == "(7 2 :EXTRA)"
+        if spec:
+            reject(":BAD")
         assert call(f"(list ({walk} 4 0) *forward-effects*)") == "(6 5)"
 
 

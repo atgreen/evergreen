@@ -180,9 +180,8 @@
                (not (core-function-minimum core)) (not (core-function-rest-p core))
                (<= (core-function-arity core) 6)
                (loop for op in ops always
-                 (and (or (inline-operation-p (second op))
-                          (and (eq (second op) :forward-call) (eq op (car (last ops))))
-                          (and keep-pools (member (second op) '(:symbol :tag-test))))
+                 (and (or (inline-operation-p (second op) keep-pools)
+                          (and (eq (second op) :forward-call) (eq op (car (last ops)))))
                       ;; Do not interpret a child's local pool in the parent.
                       (not (member (second op) '(:aref :read-special :write-special)))
                       (not (and child (named-inline-call-p op))))))
@@ -194,7 +193,7 @@
     (when (and target (symbolp (car target)) (vectorp link)
                (null (aref link 1))
                (eq callee (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
-               (named-inline-core core nil t))
+               (named-inline-core core nil outer))
       (let* ((raw (unpack-fasl-body (car target) (cdr target)))
              (body (named-inline-core raw (null nested)))
              (ops (and body (core-function-operations body)))
@@ -208,8 +207,6 @@
                    (funcall 'masked-integer-return raw t))
           (return-from named-inline-candidate
             (list (first call) definition (packed-core-fields raw) :masked)))
-        ;; Only the site-local masked replacement retains caller pools.
-        (unless (named-inline-core core nil) (return-from named-inline-candidate nil))
         (when (and body nested)
           (let* ((site (aref nested 3)) (edge (assoc site ops))
                  (leaf (aref nested 5)) (imports (aref (cdr target) 0)))
@@ -450,7 +447,7 @@
               (setf indirect nil)))
           (when (and (eq core original) (member (fourth indirect) '(:named :early-double)))
             (let* ((nested (fifth indirect))
-                   (caller (named-inline-core core nil))
+                   (caller (named-inline-core core nil t))
                    (path (list* (list 1 caller (first indirect))
                                 (list (second indirect) (unpack-core-fields 'callee (third indirect))
                                       (first nested))

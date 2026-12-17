@@ -162,7 +162,8 @@
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (eq (second read) :aref)
-                            (and (or (and named (named-inline-call-p read))
+                            (and (or (and named (named-inline-call-p read)
+                                          (not (eq (second next) :numeric-failure)))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
                      collect (first read)

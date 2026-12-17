@@ -32,13 +32,16 @@
   ;; of the next child. Every reserved word starts as a tagged zero.
   (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
 
-(defun inline-operation-p (op)
-  (member op '(:constant :nil :copy :add :sub :logand :aref :poll
-               :label :jump :branch-nil :branch-eq :exit-ge :exit-lt
-               :read-special :write-special :call :save-call
-               :save-values :bind-values :return)))
+(defun inline-operation-p (op &optional keep-pools)
+  (or (member op '(:constant :nil :copy :add :sub :logand :aref :poll
+                   :label :jump :branch-nil :branch-eq :exit-ge :exit-lt
+                   :read-special :write-special :call :save-call
+                   :save-values :bind-values :return))
+      ;; Declaration checks and their error arms refer to the owner's
+      ;; truth symbol, expected type and function binding.
+      (and keep-pools (member op '(:symbol :literal :fixnum-test :tag-test :numeric-failure)))))
 
-(defun flatten-inline-path (path &optional direct-bind)
+(defun flatten-inline-path (path &optional x64)
   "Each entry supplies (definition Core call-site), ending with a NIL site."
   (let ((sites (make-hash-table)) (guards (make-hash-table))
         (next 0) (words 0) ops)
@@ -76,7 +79,7 @@
                            when (and (inline-frame-instruction frame) (not (eql id (first binder)))) do
                        ;; A local dynamic record would have a different owner
                        ;; after recovery. Keep such callees out of this path.
-                       (assert (or (inline-operation-p op)
+                       (assert (or (inline-operation-p op (and x64 (null parents)))
                                    (and (eq op :forward-call) (eql id site) (null remaining))))
                        (multiple-value-bind (reads dst outputs immediate)
                            (egcl.abi::decode-operands contract args (core-function-homes core))
@@ -93,7 +96,7 @@
                                 ;; Rebuilt parents re-enter at the original CALL.
                                 ;; A direct binder has no reserved packet there.
                                 (when (eq op :save-call)
-                                  (if (and direct-bind (eq (second (car remaining)) :bind-values))
+                                  (if (and x64 (eq (second (car remaining)) :bind-values))
                                       (setf binder (car remaining)
                                             (inline-frame-packet frame) :direct)
                                       (emit stack :save-values)))
@@ -298,7 +301,10 @@
                   (loop for (label . site) in (nreverse misses) do
                     (egcl.abi::mark-label c label)
                     (exit-at site c load store))))))
-      (emit-assigned-for machine :inline-encoder #'encode))))
+      ;; Helper calls left on the error path can target the image
+      ;; outside the near window. Reserve space for wide slot loads.
+      (apply #'emit-assigned-for machine :inline-encoder #'encode
+             (when helper '(:helper-backoff t))))))
 
 (defun compile-inline-path (path &key (bank (register-bank :x64)))
   (emit-inline-job (prepare-inline-job path :x64 bank)))
