@@ -668,6 +668,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   ;; edge. A skipped check can never serve as its own witness.
   (let* ((cfg (machine-function-cfg machine))
          (entries (machine-function-fixnum-entries machine))
+         (inductions (vector-induction-proofs machine))
          (checks (machine-function-entry-checks machine)))
     (dolist (block (cfg-blocks cfg))
       (let* ((i (bb-index block)) (known (and entries (aref entries i))))
@@ -679,11 +680,23 @@ lets the overflow edge invert an in-place operation modulo word size."
                          (member (list (ssa-name-variable name)) checks :test #'equal)))))
         (dolist (op (aref (machine-function-blocks machine) i))
           (let* ((code (machine-op-opcode op)) (args (machine-op-inputs op))
-                 (mask (machine-op-fixnum-mask op)) (dst (first (machine-op-outputs op))))
-            (when (machine-op-no-overflow op)
-              (assert (and (member code '(:guard-add :guard-sub))
-                           (not (cfg-origins cfg))
-                           (guarded-range-safe-p machine op block))))
+                 (mask (machine-op-fixnum-mask op)) (dst (first (machine-op-outputs op)))
+                 (proof (and inductions (gethash (machine-op-source op) inductions))))
+            (when (or (eq proof :compare)
+                      (and (eq :branch-real-ge (instruction-op (machine-op-source op)))
+                           (equal '(:flags) (machine-op-clobbers op))))
+              (assert (and (eq proof :compare) (eq code :template) (= mask 3)
+                           (equal args (tagged-operands (instruction-inputs (machine-op-source op)))))))
+            (case (machine-op-no-overflow op)
+              (:induction
+               (assert (and (consp proof) (eq code :add)
+                            (equal args (list (car proof)))
+                            (eql (machine-op-immediate op) (cdr proof)))))
+              ((nil))
+              (otherwise
+               (assert (and (member code '(:guard-add :guard-sub))
+                            (not (cfg-origins cfg))
+                            (guarded-range-safe-p machine op block)))))
             (when (eq code :octet-read)
               (let* ((owner (copy-source (first args)))
                      (home (ssa-name-variable owner))
@@ -731,12 +744,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                                                    (member code '(:vector-read :octet-read))))
                                (and (eq code :template)
                                     (member (instruction-op (machine-op-source op))
-                                            '(:exit-lt :exit-ge))))))
+                                            '(:exit-lt :exit-ge :branch-real-ge))))))
               ;; The independently rechecked vector proof above covers
               ;; the subscript tag only under the retained layout guard.
               (loop for arg in args for bit from 0
                     when (logbitp bit mask) do
-                      (assert (or (member arg known)
+                      (assert (or (member arg known) (eq proof :compare)
                                   (and (= bit 1) (machine-op-in-bounds op))))))
             (case code
               ((:guard-add :guard-sub)
@@ -961,7 +974,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                          :output (and dst (assigned-location allocation dst (+ at 2)))))))
               (when (and (eq :template (machine-op-opcode op))
                          (equal '(:flags) (machine-op-clobbers op)))
-                (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
+                (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :full-group :branch-eq :branch-real-ge)))
                 (destructuring-bind (left right) (machine-op-inputs op)
                   (let ((at (gethash op (live-plan-positions live))))
                     (setf (gethash (instruction-id inst) (move-schedule-comparisons schedule))

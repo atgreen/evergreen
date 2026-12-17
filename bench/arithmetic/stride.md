@@ -40,3 +40,24 @@ The automatically installed SVREF body now loads directly from
 `0x9(%rdi,%rsi,4)` after the loop comparison and register reloads.
 The byte AREF path uses a byte load after shifting the tagged index.
 The generic loop test and checked counter increment still cost work.
+
+## Simplifying the counter and loop test
+
+Repeat the commands above with OLD built from 1cc6c3217 and NEW
+including the induction pass. The same CPU, declarations and sampling
+method apply. Each SBCL row compares matching source variants.
+
+| Read | Baseline | Baseline ns | New EGCL ns | Ratio (95% interval) |
+|---|---|---:|---:|---:|
+| SVREF | EGCL before | 1.393 | 0.888 | 0.639 (0.632–0.641) |
+| SVREF | SBCL | 0.685 | 0.890 | 1.298 (1.285–1.304) |
+| Typed SVREF | SBCL | 0.256 | 0.973 | 3.805 (3.803–3.821) |
+| Byte AREF | EGCL before | 1.398 | 0.909 | 0.653 (0.644–0.654) |
+| Byte AREF | SBCL | 1.536 | 0.908 | 0.592 (0.587–0.592) |
+| Typed byte AREF | SBCL | 1.048 | 0.910 | 0.866 (0.860–0.918) |
+
+The automatically promoted loops compare registers directly and add
+4 to the tagged index for a stride of 2. From the poll through the
+backedge, the fast path has no helper calls or frame accesses. The
+untyped SVREF loop still checks the element tag and accumulator
+overflow. Typed SVREF remains the largest gap in these measurements.
