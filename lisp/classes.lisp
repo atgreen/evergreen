@@ -348,6 +348,11 @@
     fields))
 
 (defun %defaulted-initargs (table class args)
+  ;; A user metaclass computes its classes' defaults (AMOP).
+  #+egcl
+  (when (and (%meta-shared class) (%protocol-class-p (%meta-shared class))
+             (fboundp 'egcl-mop:compute-default-initargs))
+    (return-from %defaulted-initargs (%protocol-default-initargs class args)))
   ;; Walk the current definitions in precedence order, so redefining
   ;; a superclass also updates defaults for existing subclasses.
   (let ((missing nil))
