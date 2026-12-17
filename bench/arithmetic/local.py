@@ -191,7 +191,7 @@ def main():
                         help="use automatic promotion in the ordinary bundle")
     parser.add_argument("--cpu", action="store_true", help="also measure Linux child process CPU time")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--double-reduction", choices=("sum", "dot"))
+    mode.add_argument("--double-reduction", choices=("sum", "dot", "scalar"))
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
     parser.add_argument("--fallback-baseline", action="store_true",
@@ -234,7 +234,20 @@ def main():
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.double_reduction:
+    if args.double_reduction == "scalar":
+        length = args.length or 513
+        names = ["repeat-add"]
+        expected = 1.5 + 2.0 * length
+        bounds = "(type fixnum n)" if args.typed else ""
+        sources = [
+            f"""(defun repeat-add (n x y)
+                  (declare (type double-float x y) {bounds}
+                           (optimize (speed 3) (safety 1)))
+                  (dotimes (i n x) (incf x y)))""",
+            f"""(defun many-repeat-add (n)
+                  (let ((x 1.5d0) (y 2d0) (r 0d0))
+                    (dotimes (i n r) (setq r (repeat-add {length} x y)))))"""]
+    elif args.double_reduction:
         dot = args.double_reduction == "dot"
         length = args.length or 513
         names = ["reduce-doubles"]

@@ -313,6 +313,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_backoff(call)
             check_phase_sites(call)
             check_double_reductions(call)
+            check_scalar_chunks(call)
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
@@ -561,6 +562,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         [body] = installed(dump, "COMMON-LISP-USER::CHUNK-" + suffix)
         assert [op.split()[0] for _, op in decode(body, work)
                 if op.startswith(("addsd", "subsd", "mulsd"))] == expected
+    for suffix, opcode in (("ADD", "addsd"), ("SUB", "subsd")):
+        [body] = installed(dump, "COMMON-LISP-USER::REPEAT-" + suffix)
+        ops = [op for _, op in decode(body, work)]
+        start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
+        assert [op.split()[0] for op in ops[start:start + 4]] == [opcode, "add", "cmp", "jb"]
+        assert "%xmm1,%xmm0" in ops[start]
     assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
     for candidate, checks in ((first, 1), (retry, 2)):
@@ -1808,6 +1815,40 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_scalar_chunks(call):
+    for fn, decl, update in (
+            ("repeat-add", "(declare (type fixnum n) (type double-float x y))", "(incf x y)"),
+            ("repeat-sub", "", "(setq x (- x y))")):
+        assert call(f"(defun {fn} (n x y) {decl} (dotimes (i n x) {update}))") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 60) ({fn} 513 1.5d0 2d0))") == "NIL"
+            time.sleep(.02)
+        for n in (-1, 0):
+            assert call(f"(let ((x -0d0)) (eq x ({fn} {n} x 2d0)))") == "T"
+        for n in (1, 255, 256, 257, 513):
+            result = 1.5 + n * (2 if fn == "repeat-add" else -2)
+            assert call(f"(= ({fn} {n} 1.5d0 2d0) {result}d0)") == "T"
+        assert call(f"(let ((x 1.5d0) (y 2d0) (n (egcl-prim:clock 5))) "
+                    f"(dotimes (i 10) ({fn} 513 x y)) (- (egcl-prim:clock 5) n))") == "160"
+
+    assert call("(repeat-sub 3 15 2)") == "9"
+    assert call("(repeat-sub 3 15d0 2)") == "9.0d0"
+    assert call("(repeat-sub 0 :keep :unused)") == ":KEEP"
+    assert call("(handler-case (repeat-sub 1 15d0 :bad) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    assert call("(handler-case (repeat-add :bad 1d0 2d0) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    # The trapped addition must report the accumulated total beyond step 256.
+    assert call("(handler-case (repeat-add 300 0d0 6.25d305) "
+                "(floating-point-overflow (c) "
+                "(let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (> (first args) 1.79d308) "
+                "(= (second args) 6.25d305)))))") == "(+ T T)"
+    assert call("(repeat-add 1 1d0 2d0)") == "3.0d0"
 
 
 def check_double_reductions(call):

@@ -2310,12 +2310,25 @@ such use creates it and later aliases copy it. COMBINE returns three
 values in two boxes. No raw bits appear in a GC map or change the ABI.
 
 A counted DOTIMES loop with one argument accumulator, an invariant
-argument operand and a single arithmetic update can also carry two
-tagged words across its backedge poll. A NIL high word means the
-original home holds the current object. A zero-trip loop returns that
-object unchanged. A failed update boxes the previous total if needed
-and runs the generic operation for that iteration only. This entry
-optimization does not add OSR entries or handle arbitrary loop bodies.
+argument operand and a single arithmetic update uses the same 256-step
+chunks as vector reductions. For example,
+
+```lisp
+(defun repeat-add (n x y)
+  (declare (type fixnum n) (type double-float x y))
+  (dotimes (i n x) (incf x y)))
+```
+
+The resident worker keeps the entry checks and recognizes both a
+direct assignment and the extra copy that INCF can introduce.
+The first chunk checks for a positive fixnum bound and two boxed
+doubles. XMM0 holds the accumulator and XMM1 the unchanged operand.
+At a poll, two tagged words preserve the sum. The next chunk loads the
+operand from its GC-updated home. The tagged index distinguishes
+initial entry from a partial sum. A miss at index zero runs the original
+loop on the original objects, preserving zero-trip identity. Later
+misses materialize the accumulated double and resume the checked loop
+at the failing index. This path does not add OSR entries.
 
 ### Sharing binding checks within a group on x86-64
 

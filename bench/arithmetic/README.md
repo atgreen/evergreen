@@ -4376,3 +4376,47 @@ The allocation counter around ten calls on an existing vector fell from
 328480 bytes for dot and 164320 for sum to 160 each. This measures
 the recognized loop shapes. It does not cover general floating-point
 control flow or arbitrary array access.
+
+### Scalar double accumulator across polls
+
+Compare cbaafab1b and the candidate on the same Core Ultra 7 255H.
+Use already boxed inputs 1.5d0 and 2d0, check the result 1027.5d0 for
+513 steps, and warm the ordinary REPL until the caller and loop reach
+T2. For SBCL 2.6.10 use 1500000 baseline iterations. Omit `--typed`
+to remove just the fixnum count declaration. Both variants declare the
+two double inputs and use speed 3, safety 1.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py OLD NEW --double-reduction scalar \
+  --typed --cpu --pairs 11 --default-promotion --iterations 1500000 --baseline-iterations 50000
+```
+
+Median CPU ns per call with paired 95% intervals from separate runs.
+
+| Count | Old | New | New/old | SBCL | New/SBCL |
+|---|---:|---:|---:|---:|---:|
+| Fixnum | 11291.88 | 208.65 | 0.0185 [0.0182, 0.0185] | 179.88 | 1.1563 [1.1468, 1.1581] |
+| Undeclared | 10966.99 | 208.43 | 0.0190 [0.0190, 0.0191] | 1808.37 | 0.1149 [0.1079, 0.1155] |
+
+Ten calls allocated 160 bytes, down from 82080. The automatic T2
+body for the declared count grew from 588 to 1216 bytes including
+the fallback. The original code contained no ADDSD. The new inner
+loop has no calls or frame traffic.
+
+```asm
+172: addsd %xmm1,%xmm0
+176: add   $0x2,%rdx
+17a: cmp   %rcx,%rdx
+17d: jb    0x172
+```
+
+SBCL uses ADDSD, ADD, CMP and JL for the declared count. EGCL also
+saves the accumulator between chunks for polling. Dropping the count
+declaration changed the body size but left the loop at 0x172. The two
+EGCL timings are close, while SBCL is sensitive to that declaration.
+
+A separate placement control inserted 16 one-byte NOPs before the
+scalar loop label in a temporary build. Disassembly confirmed the
+loop moved from 0x172 to 0x182. The 11-pair shifted/unshifted CPU
+ratio was 1.0123 [1.0100, 1.0144]. The padding executes once per
+chunk, so this includes its cost. The shipped loop has no padding.
