@@ -1544,6 +1544,7 @@ impl Objects {
             }
             return text.set(index, crate::data::character(new)?).map(|()| new);
         }
+        let symbol_value = matches!(field, Field::SymbolValue);
         let index = match (obj.header()? as u32, field) {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
             (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
@@ -1571,7 +1572,14 @@ impl Objects {
             );
         }
         let old = *field;
-        *field = new;
+        if symbol_value {
+            // Writers hold the heap lock, but SYMBOL-VALUE readers do
+            // not. Publish only after the card and SATB barriers above.
+            let cell = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) };
+            cell.store(new, Ordering::Release);
+        } else {
+            *field = new;
+        }
         Some(old)
     }
 

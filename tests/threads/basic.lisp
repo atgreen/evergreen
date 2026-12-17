@@ -26,6 +26,16 @@
                     (list (mapcar #'egcl-thread:join-thread ts) *special*)))
 (check "setq-global" (progn (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (setq *special* :changed)))) (prog1 *special* (setq *special* :global))))
 
+;; A heap symbol's local binding masks a global published by another thread.
+(check "heap-cell"
+       (let ((s (make-symbol "SHARED")))
+         (set s :initial)
+         (list (progv (list s) '(:local)
+                 (egcl-thread:join-thread
+                  (egcl-thread:make-thread (lambda () (set s (list 42)))))
+                 (symbol-value s))
+               (symbol-value s))))
+
 ;; A mutex protects a shared counter.
 (defvar *count* 0)
 (defvar *lock* (egcl-thread:make-mutex :name "count"))
