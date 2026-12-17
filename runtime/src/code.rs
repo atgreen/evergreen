@@ -403,6 +403,45 @@ unsafe extern "C" fn instance(
     len: usize,
 ) -> usize {
     let exec = unsafe { &mut *exec };
+    // Keep the two constructor frames independent. Both targets use
+    // the native calling convention so the dispatcher can tail-call.
+    if layout == DOUBLE_LAYOUT {
+        unsafe { double_instance(exec, ptr, len) }
+    } else {
+        unsafe { aggregate_instance(exec, layout, ptr, len) }
+    }
+}
+
+#[inline(never)]
+unsafe extern "C" fn double_instance(exec: &mut Execution, ptr: *const usize, len: usize) -> usize {
+    let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
+    // Both arguments are tagged unsigned 32-bit words. Concatenate
+    // them without converting through the machine floating point unit.
+    let &[lo, hi] = slots else {
+        exec.pending = exec.type_error;
+        return 0;
+    };
+    if (lo | hi) & 1 != 0 || (lo | hi) >> 33 != 0 {
+        exec.pending = exec.type_error;
+        return 0;
+    }
+    let bits = ((hi as u64) << 31) | ((lo as u64) >> 1);
+    // While threads run, box privately without the heap lock.
+    if let Some(local) = unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
+        let due = local.due();
+        return allocation_result(exec, local.double(bits), due);
+    }
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    allocation_result(exec, objects.double(bits), objects.due())
+}
+
+#[inline(never)]
+unsafe extern "C" fn aggregate_instance(
+    exec: &mut Execution,
+    layout: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
     // Mixed constructors and copiers encode the trailing raw count
     // alongside the payload length. Decode before borrowing the slice.
     let (len, raw) = if layout >= FIRST_INSTANCE_LAYOUT && len & MIXED_SIZE as usize != 0 {
@@ -412,25 +451,7 @@ unsafe extern "C" fn instance(
     };
     let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    let result = if layout == DOUBLE_LAYOUT {
-        // Both arguments are tagged unsigned 32-bit words. Concatenate
-        // them without converting through the machine floating point unit.
-        let &[lo, hi] = slots else {
-            exec.pending = exec.type_error;
-            return 0;
-        };
-        if (lo | hi) & 1 != 0 || (lo | hi) >> 33 != 0 {
-            exec.pending = exec.type_error;
-            return 0;
-        }
-        let bits = ((hi as u64) << 31) | ((lo as u64) >> 1);
-        // While threads run, box privately without the heap lock.
-        if let Some(local) = unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
-            let due = local.due();
-            return allocation_result(exec, local.double(bits), due);
-        }
-        objects.double(bits)
-    } else if layout == COMPLEX_LAYOUT {
+    let result = if layout == COMPLEX_LAYOUT {
         let &[a, b] = slots else {
             exec.pending = exec.type_error;
             return 0;
