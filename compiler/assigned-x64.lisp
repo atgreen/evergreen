@@ -1891,7 +1891,9 @@
                         (encode-assigned-move c homes load store '(:reg 0) owner)
                         (encode-assigned-move c homes load store '(:reg 2) value)
                         (egcl.abi::emit-tagged-store c (x64-vector-displacement index) nil)
-                        (funcall store (first detail) 2)
+                        (unless (and (machine-function-unused-store-results machine)
+                                     (gethash id (machine-function-unused-store-results machine)))
+                          (funcall store (first detail) 2))
                         t))))
                  (:leaf
                   (let ((source (and predicate-branches (gethash id predicate-branches))))
@@ -2206,7 +2208,7 @@
                      (cfg-origins cfg))
            (if (or return-roots stack-rest-site borrow-aggregate)
                t (x64-forwarding-mode core placed)))
-         helper-backoff reader-guard)))))
+         helper-backoff reader-guard (machine-function-unused-store-results machine))))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair
