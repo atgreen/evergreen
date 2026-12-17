@@ -1,0 +1,21 @@
+implementation	benchmark	status	version	runs	seconds	peak_kib	idle_kib	timeout_seconds	egcl_commit	platform
+egcl	idle	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.18155910196946934	130916	119612	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	fib	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.013906884007155895	239468	239468	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	tak	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.045240192965138704	239520	239520	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	sort	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.9268019269802608	250400	250400	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	hash	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.9669502039905638	267612	267612	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	babel	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	2.1683720810106024	293952	293952	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	compile-alexandria	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.5141674740007147	251448	251448	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	compile-ironclad	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	13.369466495991219	446952	446952	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	2.816185520030558	258304	258304	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	23.6413558810018	355468	355468	300	c0fce237534c6de274f52ac6be7f361911008783	Linux x86-64
+sbcl	idle	ok	SBCL 2.6.10-1.fc44	3	0.008671930991113186	19704	19704	300		Linux x86-64
+sbcl	fib	ok	SBCL 2.6.10-1.fc44	3	0.03212246799375862	76608	33160	300		Linux x86-64
+sbcl	tak	ok	SBCL 2.6.10-1.fc44	3	0.037175729987211525	76816	33180	300		Linux x86-64
+sbcl	sort	ok	SBCL 2.6.10-1.fc44	3	0.19180437200702727	85136	33272	300		Linux x86-64
+sbcl	hash	ok	SBCL 2.6.10-1.fc44	3	0.08082589495461434	100444	33664	300		Linux x86-64
+sbcl	babel	ok	SBCL 2.6.10-1.fc44	3	0.041011875960975885	103112	40304	300		Linux x86-64
+sbcl	compile-alexandria	ok	SBCL 2.6.10-1.fc44	3	0.3607209280016832	99680	36600	300		Linux x86-64
+sbcl	compile-ironclad	ok	SBCL 2.6.10-1.fc44	3	28.90071129699936	471260	46696	300		Linux x86-64
+sbcl	ppcre	ok	SBCL 2.6.10-1.fc44	3	0.14293356699636206	95764	36232	300		Linux x86-64
+sbcl	json	ok	SBCL 2.6.10-1.fc44	3	0.9055347769754007	136148	35960	300		Linux x86-64
