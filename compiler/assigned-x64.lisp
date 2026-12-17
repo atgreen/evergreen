@@ -157,6 +157,14 @@
                       (+ (mod r 8) (ecase code (:add #xc0) (:sub #xe8) (:logand #xe0))))
     (egcl.abi::little c imm (if short 1 4))))
 
+(defun x64-multiply-immediate (c dst src value)
+  ;; The register already holds 2*x. An untagged multiplier leaves
+  ;; exactly one factor of two in the product, even after wraparound.
+  (let ((short (typep value '(signed-byte 8))))
+    (egcl.abi::octets c (+ #x48 (if (> dst 7) 4 0) (if (> src 7) 1 0))
+                      (if short #x6b #x69) (+ #xc0 (* 8 (mod dst 8)) (mod src 8)))
+    (egcl.abi::little c value (if short 1 4))))
+
 (defun encode-assigned-operation (machine op c load store &optional forward)
   (let* ((plan (machine-function-assignment machine))
          (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
@@ -208,7 +216,9 @@
         (progn
           (assert (eql 0 (machine-op-tie op)))
           (encode-assigned-move c homes load store result lhs)
-          (cond ((eq code :low-product)
+          (cond ((and (eq code :low-product) imm)
+                 (x64-multiply-immediate c r r imm))
+                ((eq code :low-product)
                  ;; Keep the product tagged. Preserve an aliased RHS
                  ;; before shifting the destination in place.
                  (let ((b (if (equal result rhs) 11 (or (x64-assigned-register rhs) 11))))
@@ -273,14 +283,15 @@
              (egcl.abi::octets c #x0f cc)
              (egcl.abi::reference c 0 target)))
       (when (eq (machine-op-opcode op) :guard-word)
-        (destructuring-bind (slot expr bounds) (machine-op-immediate op)
+        (destructuring-bind (slot expr bounds constants) (machine-op-immediate op)
           (let* ((locations (map 'vector (lambda (name) (assigned-location plan name at))
                                  (machine-op-inputs op)))
                  (args (map 'vector #'x64-assigned-register locations)))
             (assert (or (null bounds) (= (length args) (length bounds))))
             (x64-guard-binding c slot fail 0)
             (x64-masked-expression c expr bounds args #'branch fail
-                                   (lambda (i) (move '(:reg 11) (aref locations i))))
+                                   (lambda (i) (move '(:reg 11) (aref locations i)))
+                                   constants)
             (move dst result)
             (return-from encode-guarded-operation (list fail nil (third key) recipe)))))
       (destructuring-bind (left right) (machine-op-inputs op)
@@ -1014,7 +1025,7 @@
           (reject))
         (values result bounds)))))
 
-(defun x64-masked-expression (c expression bounds args branch miss &optional spill)
+(defun x64-masked-expression (c expression bounds args branch miss &optional spill constants)
   ;; Inputs stay intact for the original call. RAX accumulates the value
   ;; and R11 holds either a spilled input or the last literal.
   (let ((arity (length bounds)) cached)
@@ -1031,12 +1042,25 @@
                      (when (= dst 11) (setf cached term)))
                    (let ((r (argument (second term))))
                      (unless (= r dst) (x64-rr c #x89 dst r)))))
+             (multiplier (term)
+               (masked-multiplier (cond ((integerp term) term)
+                                        ((eq (first term) :arg) (nth (second term) constants)))
+                                  (third expression)))
              (compute (term)
                (if (or (integerp term) (eq (first term) :arg))
                    (load-term term 0)
-                   (let* ((rhs (third term))
+                   (let* ((lhs (second term)) (rhs (third term))
+                          (product (eq (first term) :rational-product))
+                          (factor (and product (multiplier rhs)))
                           (r (if (integerp rhs) 11 (or (aref args (second rhs)) 11))))
-                     (compute (second term))
+                     (when (and product (null factor) (multiplier lhs))
+                       (setf factor (multiplier lhs) lhs rhs))
+                     (when factor
+                       (let ((src (if (and (consp lhs) (eq (first lhs) :arg))
+                                      (argument (second lhs))
+                                      (progn (compute lhs) 0))))
+                         (return-from compute (x64-multiply-immediate c 0 src factor))))
+                     (compute lhs)
                      (when (= r 11) (load-term rhs 11))
                      (case (first term)
                        (:rational-product

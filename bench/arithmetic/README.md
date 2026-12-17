@@ -4667,3 +4667,35 @@ therefore needs no argument tests and executes SAR, IMUL, ADD, MOVABS
 and AND after the guard. Redefinition exits before the original call.
 The placement control inserts 16 executed NOPs before the binding guard,
 moving IMUL from 0x92 to 0xa2. These numbers cover one recurrence.
+
+### Constant multipliers in masked chains (eg2-ewx3q.8)
+
+Repeat the preceding MIX-WORD commands with 62c61d701 as BEFORE.
+The inlined caller knows the multiplier is 4294967293. The final
+mask retains 32 bits, so using -3 gives the same result. Multiplying
+the tagged accumulator by that untagged immediate preserves its tag.
+MOV, SAR and register IMUL become one instruction.
+
+```asm
+imul $-3, %rbx, %rax
+add %r8, %rax
+movabs $0x1fffffffe, %r11
+and %r11, %rax
+```
+
+Linux x86-64, Core Ultra 7 255H, 11 pairs of 280 million iterations.
+The placement control executes 16 NOPs before the binding guard and
+moves IMUL from 0x8c to 0x9c.
+
+| Baseline | Placement | Baseline ns | New ns | Paired CPU ratio (95% interval) |
+|---|---|---:|---:|---:|
+| Previous EGCL | Normal | 1.26 | 1.05 | 0.8336 [0.8333, 0.8338] |
+| Previous EGCL | Shifted | 1.26 | 1.05 | 0.8335 [0.8329, 0.8337] |
+| Typed SBCL | Normal | 1.69 | 1.05 | 0.6207 [0.5783, 0.6227] |
+| Typed SBCL with explicit INLINE | Normal | 1.05 | 1.05 | 0.9947 [0.9942, 0.9956] |
+| Typed SBCL with explicit INLINE | Shifted | 1.05 | 1.05 | 0.9953 [0.9922, 0.9956] |
+
+Treat the sub-percent difference against explicit INLINE as practical
+parity for this recurrence. A 33-bit mask distinguishes the multiplier
+from -3. In that case the regression test requires a register multiply
+and checks the low bits against Python integers.
