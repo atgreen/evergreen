@@ -52,6 +52,40 @@
       (setf rows (cdr rows)))
     best))
 
+;;; Printing standard objects and structures. A PRINT-OBJECT method the
+;;; user defined runs first: %RUN-USER-PRINT returns T when one applied.
+(defun %run-user-print (object stream)
+  (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
+    (when (and state (%applicable-methods (car state) (list object stream) (cdr state)))
+      (funcall (fdefinition 'print-object) object stream)
+      t)))
+
+;;; Units without hash tables print no identity.
+(defun %print-identity (object)
+  (when (fboundp '%identity-hash) (funcall '%identity-hash object)))
+
+;;; How OBJECT prints by default: (:STRUCTURE NAME ((SLOT . VALUE) ...)),
+;;; (:UNREADABLE TYPE NAME ID) for a class, (:UNREADABLE TYPE NIL ID) for
+;;; an instance or random state, or (NIL NIL NIL ID). ID is the identity
+;;; hash, stable when a young object moves.
+(defun %object-print-parts (object)
+  (let ((row (and (not (%instance-p object)) (not (%meta-p object)) (%structure-row object))))
+    (cond (row
+           (let ((out nil) (slots (car (cdr (cdr (cdr (cdr row)))))))
+             (loop while slots do
+               (setf out (cons (cons (car (car slots)) (funcall (car (cdr (car slots))) object)) out)
+                     slots (cdr slots)))
+             (let ((ordered nil))
+               (loop while out do (setf ordered (cons (car out) ordered) out (cdr out)))
+               (list :structure (car row) ordered))))
+          ((%meta-p object)
+           (list :unreadable (if (%meta-metaclass object) (%meta-name (%meta-metaclass object)) 'class)
+                 (%meta-name object) (%print-identity object)))
+          ((%instance-p object)
+           (list :unreadable (%meta-name (%instance-class object)) nil (%print-identity object)))
+          ((random-state-p object) (list :unreadable 'random-state nil (%print-identity object)))
+          (t (list nil nil nil (%print-identity object))))))
+
 (defun %structure-lineage (object)
   (let ((best (second (%structure-row object))))
     (when best

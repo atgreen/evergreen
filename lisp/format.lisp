@@ -344,7 +344,42 @@
            (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
         ((functionp value) "#<FUNCTION>")
         ((streamp value) "#<STREAM>")
-        (t (%invalid-format control))))
+        (t (%standard-object-text value escape base control radix))))
+
+;;; A standard object, class, structure or other object the cases above
+;;; do not cover: a user's PRINT-OBJECT method if one applies, else
+;;; #S(NAME :SLOT VALUE ...) for a structure and #<TYPE [NAME] {ID}>
+;;; otherwise. Never the unhandled runtime failure that ended the process.
+(defun %standard-object-text (value escape base control radix)
+  ;; Called through symbols: units built without the MOP library link
+  ;; the printer but have no standard objects or structures to print.
+  (unless (fboundp '%object-print-parts) (%invalid-format control))
+  (let ((out (%open)))
+    (unless (funcall '%run-user-print value out)
+      (let ((parts (funcall '%object-print-parts value)))
+        (if (eq (car parts) :structure)
+            (progn
+              (%send out "#S(")
+              (%send out (%object-text (second parts) escape base control radix))
+              (dolist (slot (third parts))
+                (%send out " :")
+                (%send out (%name-text (symbol-name (car slot)) escape base))
+                (%send out " ")
+                (%send out (%object-text (cdr slot) escape base control radix)))
+              (%send out ")"))
+            (progn
+              (when *print-readably* (error 'print-not-readable :object value))
+              (%send out "#<")
+              (%send out (if (second parts) (%object-text (second parts) nil base control radix) "OBJECT"))
+              (when (third parts)
+                (%send out " ")
+                (%send out (%object-text (third parts) escape base control radix)))
+              (when (fourth parts)
+                (%send out " {")
+                (%send out (%integer-text (fourth parts) 16))
+                (%send out "}"))
+              (%send out ">")))))
+    (%get-output-stream-string out)))
 
 (declaim (special *print-circle*))
 

@@ -204,6 +204,10 @@
                                                  (1- depth)))))))
         (t (%key-hash key))))
 
+;;; The identity hash as a function, for libraries that cannot assume
+;;; the hash key operation is linked. Stable when a young object moves.
+(defun %identity-hash (object) (%key-hash object))
+
 (defun %hash (table key)
   (case (%table-test table)
     (equal (%equal-hash key 6))

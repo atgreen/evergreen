@@ -1020,6 +1020,11 @@
         ;; Gray stream dispatch belongs to the package library.
         (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-input-package w))
         (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-stream-package w))
+        ;; The printer's fallback for standard objects and structures.
+        (import (list (intern "%RUN-USER-PRINT" (world-mop-package w))
+                      (intern "%OBJECT-PRINT-PARTS" (world-mop-package w)))
+                (world-stream-package w))
+        (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-mop-package w))
         ;; The printer reports conditions for ~A and names them for ~S.
         (import (list (condition-symbol s "%CONDITION-P") (condition-symbol s "%CONDITION-CLASSES")
                       (condition-symbol s "%REPORT"))
