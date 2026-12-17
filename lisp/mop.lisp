@@ -889,6 +889,8 @@
 
 (defun %select-unary (name state a profile methods)
   ;; Keep applicability and profile installation out of a reader hit's frame.
+  (when (consp (fourth (car (cdr state))))
+    (return-from %select-unary (%combined-dispatch name state (list a))))
   (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
              (%matches (car (third (car methods))) a))
     (let ((index (%observe-receiver profile methods a)))
@@ -900,8 +902,8 @@
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.
 ;; Check method identity again before trusting any cached offset.
 (defun %dispatch-one (name state a profile &optional (class (%receiver-class a)))
-  (when (consp (fourth (car (cdr state))))
-    (return-from %dispatch-one (%combined-dispatch name state (list a))))
+  ;; A hit needs an offset %SELECT-UNARY cached, which it never does for
+  ;; a non-standard method combination. Keep the hit path's frame small.
   (let* ((methods (car state)) (history (svref profile 15))
          (offset (and history class (eq methods (svref profile 0))
                       (%lookup-class-entry class history))))
