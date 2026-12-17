@@ -1964,7 +1964,7 @@
 (defun emit-borrowed-argument (c kind width args)
   ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
-  (ecase (cond ((atom kind) kind) ((member (first kind) '(:instance :capture)) (first kind)) (t :packed))
+  (ecase (cond ((atom kind) kind) ((member (first kind) '(:instance :capture :rooted-cons)) (first kind)) (t :packed))
     (:packed (emit-borrowed-buffer c kind))
     (:capture
      ;; RDI is the captured value and RSI is NIL. Two mapped pairs
@@ -1986,7 +1986,14 @@
      ;; the fields in place even while the callee holds the tagged address.
      (assert (= 2 width))
      (octets c #x48 #x89 #x3c #x24 #x48 #x89 #x74 #x24 8)
-     (octets c #x48 #x8d #x7c #x24 +list-tag+))
+     (octets c #x48 #x8d #x7c #x24 +list-tag+)
+     ;; Copy the same tagged address from RDI to every other argument.
+     (let ((count (second kind)))
+       (assert (<= 1 count (length args)))
+       (loop for i from 1 below count for reg = (aref args i) do
+         (octets c (if (< reg 8) #x48 #x49) #x89 (+ #xf8 (mod reg 8))))
+       (octets c #xb9 count 0 0 0)
+       (return-from emit-borrowed-argument nil)))
     (:cons
      (assert (= 2 width))
      (octets c #x56 #x57 #x48 #x8d #x7c #x24 +list-tag+))

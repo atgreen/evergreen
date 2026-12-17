@@ -2192,9 +2192,10 @@
          (let ((total (+ homes (assignment-spill-count plan))))
            ;; A collecting call needs two aligned, initialized tagged slots
            ;; below every spill. Inline guards already disable sparse maps.
-           (let ((size (cond ((eq (cdr borrow-aggregate) :rooted-cons) 2)
-                             ((and (consp (cdr borrow-aggregate))
-                                   (eq (second borrow-aggregate) :capture)) 4))))
+           (let ((size (when (consp (cdr borrow-aggregate))
+                         (case (second borrow-aggregate)
+                           (:rooted-cons 2)
+                           (:capture 4)))))
              (if size (+ total (mod total 2) size) total)))
          placed
          (core-function-minimum core) (core-function-rest-p core)
@@ -2391,15 +2392,54 @@
         (emit-assigned-x64 machine :inline-encoder #'guard
                            :borrow-aggregate (when borrow
                                                (cons (core-function-homes core)
-                                                     (or shape (if collecting :rooted-cons (second allocation))))))))))
+                                                     (or shape (if collecting '(:rooted-cons 1) (second allocation))))))))))
+
+(defun shared-pair-reader-p (reader count)
+  ;; Every formal names the same borrowed object. Follow copies across
+  ;; joins and backedges, never killing a possible alias on reassignment.
+  ;; Projecting an original field is safe because the pair is fresh and
+  ;; nothing in this whitelist can store a reference into it.
+  (when (and reader (= count (core-function-arity reader))
+             (not (core-function-minimum reader)) (not (core-function-rest-p reader)))
+    (let* ((homes (core-function-homes reader))
+           (aliases (make-array homes :initial-element nil))
+           (copies (make-array homes :initial-element nil))
+           (pending nil) (results nil))
+      (dotimes (i count) (push i pending))
+      (loop for (op . more) on (core-function-operations reader) do
+        (case (second op)
+          ((:label :branch-eq :jump :poll))
+          ((:car :cdr :copy :nil :symbol :constant)
+           (when (< (third op) count) (return-from shared-pair-reader-p nil))
+           (case (second op)
+             (:copy (push (third op) (aref copies (fourth op))))
+             ((:car :cdr)
+              (unless (< (fourth op) count) (return-from shared-pair-reader-p nil)))))
+          (:return
+           (when more (return-from shared-pair-reader-p nil))
+           (setf results (cddr op)))
+          (otherwise (return-from shared-pair-reader-p nil))))
+      (loop while pending for h = (pop pending) do
+        (unless (aref aliases h)
+          (setf (aref aliases h) t)
+          (dolist (dst (aref copies h)) (push dst pending))))
+      (and (<= 1 (length results) 3)
+           (every (lambda (h) (not (aref aliases h))) results)))))
 
 (defun specialize-aggregate-call (core definition allocation op shape resolve)
   (let* ((reader (funcall resolve (1+ (fourth op)) 1))
+         (count (length (cddddr op)))
          (width (length (cddddr allocation)))
          (fields
            (case (second allocation)
-             (:cons (mapcar (lambda (field) (if (eq :car field) 0 1))
-                            (pair-reader-summary reader)))
+             (:cons
+              (when (> count 1)
+                (return-from specialize-aggregate-call
+                  (when (and (not (eq (second op) :call)) (shared-pair-reader-p reader count))
+                    (emit-aggregate-reader core definition allocation op nil t
+                                           (list :rooted-cons count)))))
+              (mapcar (lambda (field) (if (eq :car field) 0 1))
+                      (pair-reader-summary reader)))
              (:call
               (let ((layout (positional-instance-layout
                              (funcall resolve (1+ (fourth allocation)) 1) width)))
@@ -2810,8 +2850,9 @@
               (setf allocation op aliases (list (third op))))
              (t
                (return
-                 (when (and (= (length (cddddr op)) 1)
-                            (member (fifth op) aliases) (/= definition (1+ (fourth op)))
+                 (when (and (<= 1 (length (cddddr op)) (if (eq (second allocation) :cons) 6 1))
+                            (every (lambda (h) (member h aliases)) (cddddr op))
+                            (/= definition (1+ (fourth op)))
                             (case (second op)
                               (:forward-call (null more))
                               (:call (and (= 1 (length more))

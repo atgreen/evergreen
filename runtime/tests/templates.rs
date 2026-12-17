@@ -116,6 +116,7 @@ fn native_pipeline() {
     check_list_leaves(&files);
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
+    check_shared_pair(&files);
     check_rest_homes(&files);
     check_double_arrays(&files);
     check_double_arithmetic(&files);
@@ -1452,6 +1453,43 @@ fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.conses.element(got[0], 1), Some(moved));
             assert_eq!(w.conses.fields(moved), Some((42, 84)));
         }
+    }
+}
+
+fn check_shared_pair(files: &HashMap<String, Vec<u8>>) {
+    for count in [2, 6] {
+        let mut w = Window::reserve(3).unwrap();
+        let object = |name: &str| verify(&files[&format!("SAME-{name}{count}")]).unwrap();
+        let reader = w.install(object("READ")).unwrap();
+        w.bind(0, reader).unwrap();
+        let caller = w.install(object("CALL")).unwrap();
+        w.bind(1, caller).unwrap();
+        let before = w.conses.cons(0, 0).unwrap();
+        let baseline = unsafe { w.invoke_values(caller, &[42, 84], None) }.unwrap();
+        assert_eq!(baseline, [2, 42]);
+        assert_eq!(w.conses.cons(0, 0).unwrap() - before, 32);
+        let mut job = w.begin_compilation(1, caller, &[]).unwrap();
+        let obj = object("HOT");
+        w.capture_linked_guards(&mut job, &obj).unwrap();
+        let hot = w.install_compilation(&job, obj).unwrap();
+        w.promote(job, hot).unwrap();
+        let before = w.conses.cons(0, 0).unwrap();
+        let got = unsafe { w.invoke_values(hot, &[42, 84], None) }.unwrap();
+        assert_eq!(got, [2, 42]);
+        assert_eq!(w.conses.cons(0, 0).unwrap() - before, 16);
+        let child = w.conses.cons(20, 40).unwrap();
+        let got = unsafe { w.invoke_values(hot, &[child, 84], Some(&mut [])) }.unwrap();
+        assert_eq!(got[0], 2);
+        assert_ne!(got[1], child);
+        assert_eq!(w.conses.fields(got[1]), Some((20, 40)));
+
+        // A replacement may expose both aliases. Resume at the constructor.
+        let escape = w.install(object("ESCAPE")).unwrap();
+        w.bind(0, escape).unwrap();
+        let got = unsafe { w.invoke_values(hot, &[42, 84], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(got[0], got[1]);
+        assert_eq!(w.conses.fields(got[0]), Some((42, 84)));
     }
 }
 

@@ -465,6 +465,13 @@ fn automatic_borrowed_pair() {
 
 #[test]
 #[cfg(target_arch = "x86_64")]
+fn automatic_shared_pair() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/extent.lisp");
+    check_borrow(file, "heat-opaque", "promoted=OPAQUE ", "mov rsi,rdi");
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
 fn automatic_borrowed_vector() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/aggregate.lisp");
     check_borrow(file, "heat-vectors", "promoted=LEND ", "lea rdi,[rsp+7]");

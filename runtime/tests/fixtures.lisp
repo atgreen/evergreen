@@ -330,6 +330,36 @@
                    (lambda (id rev) (assert (= id rev 1)) reader))
                  (error "Missing rooted pair call"))))
 
+(dolist (count '(2 6))
+  (let* ((last (1- count))
+         (reader (test-core count 9
+                   `((1 :copy 6 0) (2 :poll) (3 :constant 7 0)
+                     (4 :branch-eq 6 ,last same) (5 :jump done)
+                     (6 :label same) (7 :constant 7 1) (8 :label done)
+                     (9 :poll) (10 :car 8 ,last) (11 :return 7 8))))
+         (args (loop repeat last collect 3))
+         (caller (test-core 2 4 `((1 :cons 2 0 1) (2 :copy 3 2)
+                                  (3 :save-call nil 0 ,@args 2) (4 :return-saved))))
+         (suffix (write-to-string count)))
+    (egcl.abi::save-test (concatenate 'string "SAME-READ" suffix) 1 1 count 9
+                         (core-function-operations reader))
+    (egcl.abi::save-test (concatenate 'string "SAME-CALL" suffix) 2 1 2 4
+                         (core-function-operations caller))
+    (egcl.abi::save-test (concatenate 'string "SAME-ESCAPE" suffix) 3 1 count count
+                         `((1 :return 0 ,last)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) (concatenate 'string "SAME-HOT" suffix)
+               (guarded-aggregate-reader caller 2 (lambda (id rev) (assert (= id rev 1)) reader)))
+    (assert (not (guarded-aggregate-reader
+                  (test-core 2 3 '((1 :cons 2 0 1) (2 :forward-call nil 0 2 1)))
+                  2 (lambda (id rev) (declare (ignore id rev)) reader))))))
+
+(dolist (ops '(((1 :copy 2 1) (2 :copy 3 2) (3 :return 3))
+               ((1 :copy 2 1) (2 :nil 2) (3 :return 2))
+               ((1 :call 2 0 1) (2 :return 2))
+               ((1 :rplaca 2 0 1) (2 :return 2))
+               ((1 :car 2 0) (2 :return 2 1))))
+  (assert (not (shared-pair-reader-p (test-core 2 4 ops) 2))))
+
 ;; Request a yield immediately before entering the borrowing caller.
 ;; Its reader is the first poll, so the parked frame owns a live pair.
 (egcl.abi::save-test "ROOTED-CHILD" 611 1 0 4
