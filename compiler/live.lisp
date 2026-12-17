@@ -452,6 +452,15 @@
       (let ((facts entry))
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
+          ;; An exiting arithmetic guard proves a fixnum only on its
+          ;; normal continuation. Use the converged facts so a join
+          ;; or an OSR entry cannot inherit a bypassed guard.
+          (when (and (eq (machine-function-target machine) :x64)
+                     (eq (machine-op-opcode op) :leaf)
+                     (eq (instruction-op (machine-op-source op)) :fixnum-test)
+                     (null (machine-op-interval-proof op))
+                     (member (first (machine-op-inputs op)) facts))
+            (setf (machine-op-fixnum-mask op) 1))
           ;; A tag fact alone cannot remove the unsigned bounds check.
           (when (and (checked-index-p op) (member (second (machine-op-inputs op)) facts))
             (setf (machine-op-fixnum-mask op) 2

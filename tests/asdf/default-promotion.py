@@ -160,6 +160,20 @@ def check(work, disabled):
                 promoted("fixed-sum")
                 assert call("(fixed-sum *bytes* t)") == "367"
                 assert call("(setf (aref *bytes* 3) 67)") == "67"
+                # The guarded hit proves the accumulator is a fixnum.
+                # On overflow, T1 must still check its declaration.
+                assert call("(defun checked-sum (v seed) (declare (type fixnum seed)) "
+                            "(let ((s seed)) (declare (type fixnum s)) "
+                            "(dotimes (i 4 s) (incf s (aref v i)))))") == "CHECKED-SUM"
+                overflow = ("(handler-case (checked-sum *bytes* (- most-positive-fixnum 421)) "
+                            "(type-error () :overflow))")
+                assert call(overflow) == ":OVERFLOW"
+                assert call("(dotimes (i 12000) (checked-sum *bytes* i))") == "NIL"
+                promoted("checked-sum")
+                assert call("(checked-sum *bytes* -422)") == "0"
+                assert call(overflow) == ":OVERFLOW"
+                assert call("(handler-case (checked-sum #(1 1 1 2.5) 0) "
+                            "(type-error () :float))") == ":FLOAT"
                 assert call("(handler-case (fixed-sum (make-array 3 :element-type "
                             "'(unsigned-byte 8)) nil) (error () :short))") == ":SHORT"
                 assert call("(fixed-sum *short* nil)") == "396"

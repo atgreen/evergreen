@@ -1423,6 +1423,16 @@ can skip the tag branch and compare the tagged value directly with
 10100. The unsigned comparison also rejects negative fixnums. Only
 a proof of the entire interval permits removing the range check.
 
+Guarded addition and subtraction also establish a fixnum on their
+normal continuation. After dataflow converges, the allocator verifies
+the input tag fact at each affected FIXNUM-TEST. For a declaration
+covering the entire fixnum range this discharges the test. A narrower
+declaration retains the value comparison. If the arithmetic overflows,
+execution resumes in T1 where the original declaration is still
+checked. Generic arithmetic can return a bignum or float and supplies
+no such fact. Joins require evidence on every incoming path, including
+any alternate entry.
+
 For ASH-RIGHT with a proven fixnum dividend and a count interval
 within 0 through 62, shift each endpoint by the count that makes
 its bound conservative. For example, shifting -101 through -5 right
