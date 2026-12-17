@@ -228,7 +228,8 @@
                                      (define (initializer
                                               `(,(mop-symbol s "%REGISTER-GENERIC")
                                                 (function ,(or (library-binding s name) name))
-                                                ',(generic-plan-state plan)) nil))))
+                                                ',(generic-plan-state plan) ',name
+                                                ',(generic-plan-lambda-list plan)) nil))))
                                  ;; The new resident session needs declarations,
                                  ;; including DEFVARs without initializers. The
                                  ;; values themselves stay in the saved cells.

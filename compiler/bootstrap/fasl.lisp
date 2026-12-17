@@ -435,7 +435,7 @@
   ;; circular or shared with a pool, stay in the literal table.
   (case kind
     ((:constant :modify :short-defsetf) 2)
-    (:generic 3)
+    (:generic 4)
     (:method 4)
     (:reader-method 5)
     (:condition 6)
@@ -842,9 +842,13 @@
                  (acons class plan (remove class (world-condition-plans w) :key #'car))
                  (gethash class (session-condition-constructors s)) fn))))
       (:generic
-       (destructuring-bind (generic signature order) name
-         (let ((plan (ensure-generic-plan s generic order signature t t)))
-           (setf (cddr (generic-plan-state plan)) order))))
+       (destructuring-bind (generic signature order &optional lambda-list) name
+         (if signature
+             (let ((plan (ensure-generic-plan s generic order signature t t)))
+               (setf (cddr (generic-plan-state plan)) order)
+               (when lambda-list (note-generic-lambda-list s plan lambda-list)))
+             ;; Only a lambda list derived from a method (DEFMETHOD).
+             (note-image-lambda-list s generic lambda-list t))))
       ((:method :reader-method)
        (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))

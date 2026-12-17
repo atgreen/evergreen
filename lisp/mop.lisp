@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *class-table* *generic-states* *receiver-profiles* *structure-classes* *derived-types*))
+(declaim (special *class-table* *generic-states* *generic-names* *generic-lambda-lists* *receiver-profiles* *structure-classes* *derived-types*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -129,9 +129,15 @@
 
 ;; The resident compiler installs one immutable callable per generic.
 ;; Look up by callable identity so saved functions survive FMAKUNBOUND.
-(defun %register-generic (fn state)
+(defun %register-generic (fn state &optional name lambda-list)
   (unless (%read-cell '*generic-states* nil)
     (setf *generic-states* (make-hash-table :test 'eq)))
+  ;; The name and lambda list are what the MOP's readers report.
+  (when name
+    (unless (%read-cell '*generic-names* nil)
+      (setf *generic-names* (make-hash-table :test 'eq)))
+    (setf (gethash fn *generic-names*) name)
+    (when lambda-list (%note-generic-lambda-list name lambda-list)))
   ;; Linked rows have function names and no host method objects.
   ;; Materialize each target method once so FIND-METHOD has stable identity.
   (when (car state)
@@ -143,6 +149,13 @@
                   (car state))))
   (setf (gethash fn *generic-states*) state)
   fn)
+
+(defun %note-generic-lambda-list (name lambda-list &optional derived)
+  (unless (%read-cell '*generic-lambda-lists* nil)
+    (setf *generic-lambda-lists* (make-hash-table :test 'equal)))
+  ;; One derived from a method never replaces a known lambda list.
+  (unless (and derived (nth-value 1 (gethash name *generic-lambda-lists*)))
+    (setf (gethash name *generic-lambda-lists*) lambda-list)))
 
 (defun %generic-state (fn)
   (let ((table (%read-cell '*generic-states* nil)))
