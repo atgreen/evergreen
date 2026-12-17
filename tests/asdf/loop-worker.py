@@ -320,6 +320,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_product_reductions(call, work)
             check_self_reductions(call)
             check_shared_pair(call, work)
+            check_pair_stores(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -650,6 +651,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         pair = next(i for i, op in enumerate(ops) if op.endswith("0x1(%rsp),%rdi"))
         assert ops[pair + 1].endswith("%rdi,%rsi")
         assert ops[pair + 2].endswith("$0x2,%ecx")
+    for wrapper in ("UPDATE-CAR", "UPDATE-CDR"):
+        [body] = installed(dump, "COMMON-LISP-USER::" + wrapper)
+        ops = [op for _, op in decode(body, work)]
+        assert not any(op.startswith("call") and "*0x5(%rax)" in op for op in ops)
+        assert not any("0x1(%rsp)" in op for op in ops)
     [body] = installed(dump, "COMMON-LISP-USER::MIXED-LEND")
     pair_regs = [op.split(",")[-1] for _, op in decode(body, work)
                  if op.startswith("lea ") and "0x1(%rsp)" in op]
@@ -2214,6 +2220,54 @@ def check_shared_pair(call, work):
             time.sleep(.02)
         assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 8) (- (egcl-prim:clock 5) n))") == "16"
         assert call(f"(let ((p ({fn} :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
+
+
+def check_pair_stores(call, work):
+    for field in ("car", "cdr"):
+        writer = f"change-{field}"
+        fn = f"update-{field}"
+        forms = [f"(defun {writer} (p v q) (let ((old ({field} p))) "
+                 f"(setf ({field} p) v) (values old (car q) (cdr q))))",
+                 f"(defun {fn} (x y v) (let ((p (cons x y))) ({writer} p v p)))"]
+        if field == "cdr":
+            (work / "update.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "update.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(dotimes (i 10000) ({fn} 1 2 i))")
+            time.sleep(.02)
+        expected = "(1 3 2)" if field == "car" else "(2 1 3)"
+        assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
+        allocated = call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 3) (- (egcl-prim:clock 5) n))")
+        assert allocated == "0", (fn, allocated)
+        call(f"(defun {writer} (p v q) (values p v q))")
+        assert call(f"(multiple-value-bind (a v b) ({fn} 1 2 3) (egcl-ext:gc) "
+                    "(list (eq a b) a v))") == "(T (1 . 2) 3)"
+
+    # A NOTINLINE writer, a returned alias and a store to an external
+    # cell all require a real call with a heap pair.
+    for name, body in (("private", "(setf (car p) v) (car q)"),
+                       ("expose", "(setf (car p) v) q"),
+                       ("publish", "(setf (car v) p) (car q)")):
+        writer = "write-" + name
+        fn = "try-" + name
+        decl = f"(declare (notinline {writer}))" if name == "private" else ""
+        call(f"(defun {writer} (p v q) {body})")
+        call(f"(defun {fn} (x y v) {decl} (let ((p (cons x y))) ({writer} p v p)))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(let ((v (list 7))) (dotimes (i 10000) ({fn} 1 2 v)))")
+            time.sleep(.02)
+        assert call(f"(let ((v (list 7)) (n (egcl-prim:clock 5))) "
+                    f"({fn} 1 2 v) (- (egcl-prim:clock 5) n))") == "16"
+    assert call("(try-private 1 2 7)") == "7"
+    assert call("(try-expose 1 2 7)") == "(7 . 2)"
+    assert call("(let ((v (list 7))) (try-publish 1 2 v) (egcl-ext:gc) (car v))") == "(1 . 2)"
 
 
 def check_self_reductions(call):

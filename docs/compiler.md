@@ -327,8 +327,8 @@ directly from unchanged parameters. Any home reachable by copies from a
 formal is a possible alias, including through joins and backedges. No
 return value may be such an alias. A field cannot contain the new pair
 because both fields predate it and the reader cannot store into it.
-Unknown readers, calls within the reader, mutation,
-hashing and foreign operations retain ordinary allocation. A declaration
+Unknown readers, calls within the reader, mutation, hashing and foreign
+operations preclude borrowing the stack address. A declaration
 alone never authorizes exposing a frame address to arbitrary code.
 
 The native fixtures measure 16 bytes per T1 construction and zero in
@@ -398,6 +398,55 @@ call took 3.76 ns and allocated zero (median paired ratio 0.419,
 offsets 26 and 31 to 42 and 47 modulo 64 gave 3.93 ns. The wrapper
 grew from 367 to 433 bytes. T1 medians were 15.63 and 14.65 ns.
 The separate SBCL control took 4.25 ns and allocated zero.
+
+### Replacing private pair updates with field values
+
+T2 can sometimes remove both the pair and the call. In this example
+P and Q refer to the same fresh pair, so the second result is V.
+
+```lisp
+(defun observe (p v q)
+  (setf (cdr p) v)
+  (values (car q) (cdr q)))
+
+(defun opaque (x)
+  (let ((p (cons x nil)))
+    (declare (dynamic-extent p))
+    (observe p x p)))
+```
+
+The owner tracks CAR and CDR as two caller homes. A copy of a field
+keeps its previous value when a later write changes the field. A copy
+of the pair sees the change. For SETF, the CONSP test of the fresh
+pair succeeds, so the owner can skip the error arm. Only forward
+jumps and known tests are followed, with a limit of 64 operations in
+the callee. A poll or an unknown effect on that path ends the proof.
+
+All one to three results must come from the constructor inputs or
+unchanged caller parameters. The worker checks these home numbers
+and emits a binding guard before returning the values directly. No
+pair address reaches the runtime store or its write barrier. Returning
+the modified pair, writing into a caller-owned cell or declaring the
+writer NOTINLINE preserves the call and heap allocation. Rebinding
+the writer resumes T1 with the original field values before CONS.
+
+For this variant, use the same DRIVE protocol as above. After the T1
+measurement, train the writer directly before training the driver so
+the original callee can also reach T2.
+
+```lisp
+(let ((p (cons 1 nil)))
+  (dotimes (i 100000) (observe p i p)))
+```
+
+Against 097ac24f8, T1 measured 19.53 CPU ns per step on both builds.
+T2 fell from 11.65 to 1.97 ns (median paired ratio 0.184, 95% bootstrap
+interval 0.173 to 0.185). Moving the guard from offset 26 to 42 modulo
+64 gave 2.35 ns. OPAQUE shrank from 367 to 267 bytes. Allocation for
+1,000 calls fell from 16,000 bytes to zero. The independent SBCL
+control measured 3.61 ns and zero allocated bytes.
+
+### Inspecting the borrowing path
 
 To inspect the generated code, run the following after building.
 

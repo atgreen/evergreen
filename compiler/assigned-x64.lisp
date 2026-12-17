@@ -2686,7 +2686,7 @@
   (egcl.abi::octets c #x0f #x85)
   (egcl.abi::reference c 0 miss))
 
-(defun emit-aggregate-reader (core definition allocation call fields collecting shape &optional helper)
+(defun emit-aggregate-reader (core definition allocation call fields collecting shape &optional helper results)
   (let* ((site (first allocation)) (slot (fourth call))
          (capture (and (consp shape) (eq (first shape) :capture)))
          (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
@@ -2707,8 +2707,9 @@
           (append (ldiff (core-function-operations core)
                          (member allocation (core-function-operations core)))
                   (list (list* site :inline-guard slot (if mixed (append inputs actuals) inputs))
-                        (if borrow (list* (first call) :forward-call nil slot actuals)
-                            (list (first call) :return (nth (first fields) inputs))))))
+                        (cond (borrow (list* (first call) :forward-call nil slot actuals))
+                              (results (list* (first call) :return results))
+                              (t (list (first call) :return (nth (first fields) inputs)))))))
     (let* ((machine (build-assigned-machine body definition 1 :target :x64))
            (recipes (assignment-recipes (machine-function-assignment machine)))
            (recipe (gethash (list definition 1 site :before) recipes)))
@@ -2746,7 +2747,7 @@
                   (when borrow (funcall store (core-function-homes core) 11))
                   ;; Save both fields before the argument shuffle can
                   ;; overwrite them. No safepoint precedes the call.
-                  (when mixed
+                  (when (and borrow mixed)
                     (loop for h in inputs for offset from 0 by 8 do
                       (encode-assigned-move c (core-function-homes body) load store
                                             '(:reg 0) (second (assoc h (frame-recipe-sources recipe))))
@@ -3321,13 +3322,17 @@
       (when allocation
         (specialize-aggregate-call core definition allocation op shape resolve)))))
 
-(defun emit-helper-pair (core slot)
+(defun emit-helper-pair (core slot results)
   (multiple-value-bind (allocation op shape actuals) (aggregate-call-site core nil)
     (declare (ignore shape))
     (when (and (eq (second allocation) :cons) (eq (second op) :forward-call)
-               (eql (fourth op) slot))
-      (emit-aggregate-reader core 1 allocation op nil t
-                             (list :rooted-cons (length (cddddr op)) actuals) t))))
+               (eql (fourth op) slot)
+               (or (null results)
+                   (and (not (member (first op) (core-function-notinline core)))
+                        (every (lambda (h) (or (member h (cdddr allocation)) (member h actuals)))
+                               results))))
+      (emit-aggregate-reader core 1 allocation op nil (null results)
+                             (list :rooted-cons (length (cddddr op)) actuals) t results))))
 
 (defun x64-reader-layout (desc)
   (let ((variants (third desc)))

@@ -248,9 +248,55 @@
         (when op (list site slot op :linked-double))))))
 
 #+egcl
+(defun pair-result-homes (reader symbols fields count actuals)
+  ;; Evaluate a bounded, effect-free path with a private mutable pair.
+  ;; Integers denote original caller homes, never immediate Lisp values.
+  (when (and (= count (core-function-arity reader))
+             (not (core-function-minimum reader)) (not (core-function-rest-p reader))
+             (<= (length (core-function-operations reader)) 64))
+    (let ((homes (make-array (core-function-homes reader) :initial-element nil))
+          (head (first fields)) (tail (second fields))
+          (ops (core-function-operations reader)))
+      (dotimes (i count)
+        (setf (aref homes i) (if actuals (nth i actuals) :pair)))
+      (loop while ops for op = (pop ops) for dst = (third op) for src = (fourth op) do
+        (case (second op)
+          (:copy (setf (aref homes dst) (aref homes src)))
+          ((:car :cdr)
+           (unless (eq (aref homes src) :pair) (return nil))
+           (setf (aref homes dst) (if (eq (second op) :car) head tail)))
+          ;; SETF checks CONSP and branches to a type error on failure.
+          ;; Follow only a known true test and forward jumps.
+          (:symbol
+           (unless (eq (aref symbols src) t) (return nil))
+           (setf (aref homes dst) :true))
+          (:tag-test
+           (unless (and (eq (sixth op) :cons) (eq (aref homes src) :pair)
+                        (eq (aref homes (fifth op)) :true)) (return nil))
+           (setf (aref homes dst) :true))
+          (:branch-nil (unless (eq (aref homes dst) :true) (return nil)))
+          (:jump
+           (loop while ops until (and (eq (second (car ops)) :label)
+                                      (eq (third (car ops)) dst)) do (pop ops)))
+          (:label)
+          (:symbol-cell
+           ;; %WRITE-CAR and %WRITE-CDR return the stored value. A
+           ;; write through any other argument could affect the caller.
+           (unless (and (= (length op) 6) (member src '(6 7))
+                        (eq (aref homes (fifth op)) :pair)) (return nil))
+           (let ((value (aref homes (sixth op))))
+             (unless (integerp value) (return nil))
+             (if (= src 6) (setf head value) (setf tail value))
+             (setf (aref homes dst) value)))
+          (:return
+           (let ((results (mapcar (lambda (h) (aref homes h)) (cddr op))))
+             (return (and (<= 1 (length results) 3) (every #'integerp results) results))))
+          (otherwise (return nil)))))))
+
+#+egcl
 (defun helper-pair-candidate (core pools)
-  ;; Check the reader on the owner. Only its slot crosses to the
-  ;; worker. The ticket pins the exact callable until publication.
+  ;; Keep reader pools on the owner. Export the slot and any proven
+  ;; result homes. The ticket pins the callable until publication.
   (when (find :cons (core-function-operations core) :key #'second)
     (setf core (without-block-landing core))
     (unless core (return-from helper-pair-candidate nil))
@@ -263,9 +309,13 @@
                         (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil)))
                (record (and fn (gethash fn *loaded-core*)))
                (reader (and record (without-block-landing
-                                    (unpack-fasl-body (car record) (cdr record))))))
-          (when (and reader (funcall 'shared-pair-reader-p reader (length (cddddr call)) actuals))
-            (values (list (first call) slot nil :pair) (cons slot fn))))))))
+                                    (unpack-fasl-body (car record) (cdr record)))))
+               (count (length (cddddr call)))
+               (results (and reader (not (member (first call) (core-function-notinline core)))
+                             (pair-result-homes reader (aref (aref (cdr record) 0) 1)
+                                                (cdddr allocation) count actuals))))
+          (when (and reader (or results (funcall 'shared-pair-reader-p reader count actuals)))
+            (values (list (first call) slot results :pair) (cons slot fn))))))))
 
 #+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
@@ -367,7 +417,8 @@
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
           (when (eq (fourth indirect) :pair)
-            (let ((body (funcall 'emit-helper-pair (without-block-landing original) (second indirect))))
+            (let ((body (funcall 'emit-helper-pair (without-block-landing original)
+                                 (second indirect) (third indirect))))
               (when body (return-from compile-helper-t2 (coerce body 'simple-vector))))
             (setf indirect nil))
           (when (eq (fourth indirect) :linked-double)
