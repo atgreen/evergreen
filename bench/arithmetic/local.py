@@ -73,7 +73,7 @@ def process_clock(pid):
 
 
 def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallback=False,
-            default_promotion=False):
+            default_promotion=False, sbcl_inline=False, observe_helper=False):
     sbcl = binary == "sbcl"
     image_call = names == ["image-call"]
     work = stack.enter_context(tempfile.TemporaryDirectory())
@@ -105,6 +105,12 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
     callees = ["uiop/launch-program::%signal-to-exit-code"] if image_call else names
 
     def ready():
+        if observe_helper:
+            # The old caller can retire to T1 or keep a generic T2 body.
+            # Record both outcomes and require a hot driver in either case.
+            tier = call("(egcl-ext:function-tier 'use-helper)")
+            print(f"{binary} use-helper T{tier}", file=sys.stderr)
+            return tier in ("1", "2") and call("(egcl-ext:function-tier 'many-use-helper)") == required
         return sbcl or all(call(f"(egcl-ext:function-tier '{fn})") ==
                            (required if fn in names else ("1" if t1 else "2"))
                            for fn in callees + ["many-" + name for name in names])
@@ -125,6 +131,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
             return value, elapsed, time.clock_gettime_ns(clock) - before
         return value, elapsed
 
+    if sbcl and sbcl_inline:
+        call("(declaim (inline helper-sum))")
     for form in sources:
         assert call(" ".join(form.split())).upper() == form.split()[1].upper()
     if mixed:
@@ -193,6 +201,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--double-reduction", choices=("sum", "dot", "scalar"))
     mode.add_argument("--double-choice", choices=("then", "else", "integers"))
+    mode.add_argument("--double-helper", choices=("double", "integers"))
+    parser.add_argument("--sbcl-inline", action="store_true")
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
     parser.add_argument("--fallback-baseline", action="store_true",
@@ -233,9 +243,26 @@ def main():
         parser.error("--forward needs --sum-vector or --mixed-vector")
     if args.fallback_baseline and (not args.mixed_vector or args.baseline == "sbcl"):
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
+    if args.sbcl_inline and not (args.double_helper and args.baseline == "sbcl"):
+        parser.error("--sbcl-inline needs --double-helper and an SBCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.double_choice:
+    if args.double_helper:
+        names = ["use-helper"]
+        integer = args.double_helper == "integers"
+        expected = 5.0 if integer else 5.5
+        values = "(x 1) (y 2) (r 0)" if integer else "(x 1.5d0) (y 2d0) (r 0d0)"
+        types = "fixnum" if integer else "double-float"
+        decl = f"(type {types} x y)" if args.typed else ""
+        sources = [
+            f"""(defun helper-sum (x y)
+                  (declare {decl} (optimize (speed 3) (safety 1))) (+ x y))""",
+            f"""(defun use-helper (x y)
+                  (declare {decl} (optimize (speed 3) (safety 1))) (+ (helper-sum x y) y))""",
+            f"""(defun many-use-helper (n)
+                  (let ({values})
+                    (dotimes (i n r) (setq r (use-helper x y)))))"""]
+    elif args.double_choice:
         names = ["either-add"]
         integer = args.double_choice == "integers"
         if integer and args.typed:
@@ -432,7 +459,8 @@ def main():
     with ExitStack() as stack:
         runs = {key: prepare(stack, binary, args.t1, names, sources, expected, args.cpu,
                              args.mixed_vector, args.fallback_baseline and key == "baseline",
-                             args.default_promotion)
+                             args.default_promotion, args.sbcl_inline,
+                             args.double_helper and key == "baseline" and binary != "sbcl")
                 for key, binary in [("baseline", args.baseline), ("candidate", args.candidate)]}
         for i in range(args.pairs):
             jobs = [(key, fn) for key in runs for fn in names]

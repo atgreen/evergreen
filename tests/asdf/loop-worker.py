@@ -315,6 +315,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_reductions(call)
             check_scalar_chunks(call)
             check_double_join(call)
+            check_double_inline(call)
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
@@ -572,6 +573,13 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
+    [inline] = installed(dump, "COMMON-LISP-USER::USE-HELPER")
+    ops = [op.split()[0] for _, op in decode(inline, work)]
+    assert ops.count("stmxcsr") == 1 and ops.count("movsd") == 2
+    first, last = [i for i, op in enumerate(ops) if op == "addsd"]
+    assert not any(op.startswith("call") for op in ops[first:last])
+    for body in installed(dump, "COMMON-LISP-USER::OPAQUE-HELPER"):
+        assert not any("addsd" in op for _, op in decode(body, work))
     [integer] = installed(dump, "COMMON-LISP-USER::INTEGER-CHOICE")
     assert not any("addsd" in op for _, op in decode(integer, work))
     assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
@@ -1821,6 +1829,30 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_double_inline(call):
+    call("(defun helper-sum (x y) (+ x y))")
+    for fn, decl in (("use-helper", ""), ("opaque-helper", "(declare (notinline helper-sum))")):
+        call(f"(defun {fn} (x y) {decl} (+ (helper-sum x y) y))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (i 3000) ({fn} 1.5d0 2d0))") == "NIL"
+            time.sleep(.02)
+    assert call("(let ((x 1.5d0) (y 2d0) (n (egcl-prim:clock 5))) "
+                "(dotimes (i 10) (use-helper x y)) (- (egcl-prim:clock 5) n))") == "160"
+    assert call("(use-helper 1 2)") == "5"
+    assert call("(use-helper 1 2d0)") == "5.0d0"
+    for x in ("1d308", "0d0"):
+        assert call(f"(handler-case (use-helper {x} 1d308) "
+                    "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "+"
+    assert call("(use-helper 1.5d0 2d0)") == "5.5d0"
+    assert call("(egcl-ext:function-tier 'use-helper)") == "2"
+    call("(defvar *helper-count* 0)")
+    call("(defun helper-sum (x y) (incf *helper-count*) (- x y))")
+    assert call("(use-helper 1.5d0 2d0)") == "1.5d0"
+    assert call("*helper-count*") == "1"
 
 
 def check_double_join(call):

@@ -129,6 +129,14 @@
     (first (nth 8 ops))))
 
 #+egcl
+(defun inline-double-site (ops)
+  ;; Sample the arithmetic consuming a named call's primary value.
+  (loop while (eq (second (car ops)) :copy) do (pop ops))
+  (let ((call (first ops)) (use (second ops)))
+    (and (eq (second call) :call) (member (second use) '(:add :sub))
+         (member (third call) (cdddr use)) (first use))))
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
@@ -145,8 +153,9 @@
                    with named = (and (or (find :call ops :key #'second)
                                          (find :save-call ops :key #'second))
                                      (named-inline-core core nil))
+                   with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
-                   when (or (eql choice (first read)) (eq (second read) :aref)
+                   when (or (eql choice (first read)) (eql consumer (first read)) (eq (second read) :aref)
                             (and (or (and named (member (second read) '(:call :save-call)))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
