@@ -1397,10 +1397,31 @@ fn check_borrowed_buffers(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
+    for name in ["ORDERED-REST", "ORDERED-REST-T2"] {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let body = w.install(verify(&files[name]).unwrap()).unwrap();
+        let nil = w.conses.nil();
+        let args = [2, nil, 16, 4, 10, nil, 14];
+        for n in 0..=args.len() {
+            let expected = args[..n]
+                .iter()
+                .fold(2, |acc, &x| 2 * acc + if x == nil { 0 } else { x });
+            let got = unsafe { w.invoke_values(body, &args[..n], None) }.unwrap();
+            assert_eq!(got, [expected], "{name} length {n}");
+        }
+    }
     for name in ["LOCAL-REST", "LOCAL-REST-T2"] {
         let mut w = Window::with_symbols(1, 1).unwrap();
         let body = w.install(verify(&files[name]).unwrap()).unwrap();
-        for n in [0, 1, 5, 6, 12, 13, 31] {
+        // CMP RCX,6 / JA selects the packet fallback beyond the register prefix.
+        assert!(
+            w.text(body)
+                .unwrap()
+                .windows(6)
+                .any(|bytes| bytes == [0x48, 0x83, 0xf9, 6, 0x0f, 0x87]),
+            "{name} lacks the register rest path"
+        );
+        for n in [0, 1, 2, 3, 4, 5, 6, 12, 13, 31] {
             let args = (0..=n).map(|i| 2 * i).collect::<Vec<_>>();
             let before = w.conses.cons(0, 0).unwrap();
             let result = unsafe { w.invoke_values(body, &args, None) }.unwrap();
@@ -1418,17 +1439,19 @@ fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
 
         // The last argument is the first cell built. Its nested references
         // must survive every subsequent poll without any external roots.
-        let leaf = w.conses.cons(42, 84).unwrap();
-        let owner = w.conses.vector(2, leaf).unwrap();
-        let mut nested = [0; 13];
-        nested[12] = owner;
-        let got = unsafe { w.invoke_values(body, &nested, Some(&mut [])) }.unwrap();
-        let moved = w.conses.element(got[0], 0).unwrap();
-        // A promoted vector may reuse its original address after two
-        // collections. The cons moves into a separate old generation.
-        assert_ne!(moved, leaf);
-        assert_eq!(w.conses.element(got[0], 1), Some(moved));
-        assert_eq!(w.conses.fields(moved), Some((42, 84)));
+        for len in [6, 13] {
+            let leaf = w.conses.cons(42, 84).unwrap();
+            let owner = w.conses.vector(2, leaf).unwrap();
+            let mut nested = vec![0; len];
+            nested[len - 1] = owner;
+            let got = unsafe { w.invoke_values(body, &nested, Some(&mut [])) }.unwrap();
+            let moved = w.conses.element(got[0], 0).unwrap();
+            // A promoted vector may reuse its original address after two
+            // collections. The cons moves into a separate old generation.
+            assert_ne!(moved, leaf);
+            assert_eq!(w.conses.element(got[0], 1), Some(moved));
+            assert_eq!(w.conses.fields(moved), Some((42, 84)));
+        }
     }
 }
 
