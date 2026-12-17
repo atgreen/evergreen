@@ -779,7 +779,7 @@
                (branch #x85 (egcl.abi::unary-failure-label c a (third args) bad-list)))
              (if (eq op :require-cons)
                  (progn (compare-nil a) (branch #x84 bad-arity))
-                 (progn
+                 (when dst
                    (load-field a (- (if (eq op :car) egcl.abi::+car-offset+
                                         egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
@@ -791,6 +791,7 @@
            (finish 0))
           (:svref
            (when (integerp access-proof)
+             (unless dst (return-from encode-x64-leaf nil))
              (let ((base (or (x64-assigned-register src) 0)))
                (input base src)
                (load-field base (x64-vector-displacement access-proof))
@@ -814,7 +815,8 @@
                  (unless bounded
                    (egcl.abi::check-array-index c (lambda ()) (or (third labels) bad-list)
                                                  (logbitp 1 (assigned-leaf-fixnum-mask leaf)))))
-               (x64-vector-read c 0 (or index 11) r))
+               (when dst (x64-vector-read c 0 (or index 11) r)))
+             (unless dst (return-from encode-x64-leaf nil))
              (finish r)))
           (otherwise
            (when (and (eq op :structure) (eq (car (second args)) :primary-line))
@@ -1673,7 +1675,7 @@
         (when (and (eq kind :label) (eq dst head)) (return))
         (cond (op
                (when (eq (machine-op-opcode op) :vector-read)
-                 (check (and (not read) (machine-op-in-bounds op)))
+                 (check (and (not read) (machine-op-in-bounds op) (machine-op-outputs op)))
                  (setf read op))
                (when (member (machine-op-opcode op) '(:add :sub))
                  (check (not update))
@@ -1828,6 +1830,11 @@
                      (push (list miss nil id state) guard-stubs)
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
+             ;; A checked, unused SVREF can still have its type check
+             ;; hoisted to entry and its bounds proved by the loop.
+             (when (and (null (machine-op-outputs op))
+                        (member (machine-op-opcode op) '(:dead :vector-read)))
+               (return-from encode nil))
              (let ((id (instruction-id (machine-op-source op))))
                (let ((move (and reader-transfers (gethash id reader-transfers))))
                  (when move

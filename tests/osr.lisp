@@ -87,6 +87,10 @@
           (alternate (build-osr-machine core 91 1 target (register-bank target))))
       (flet ((opcode (machine id)
                (machine-op-opcode (gethash id (machine-function-sites machine)))))
-        (assert (eq :literal (opcode normal 7)))
+        ;; Only the original entry can fold the sum. On x86-64 the
+        ;; resulting literal has no users and dies before allocation.
+        (assert (eq :literal (opcode (build-selected-ssa core 91 1 :target target
+                                                        :guard-fixnums t) 7)))
+        (assert (eq (if (eq target :x64) :dead :literal) (opcode normal 7)))
         (assert (eq :guard-add (opcode alternate 7)))
         (assert (eq :add (opcode alternate 8)))))))

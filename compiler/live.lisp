@@ -611,11 +611,41 @@
                  (setf epoch (incf next)))))))
         (when epochs (setf (aref epochs (bb-index block)) epoch))))))
 
+(defun prune-unused-results (machine)
+  ;; Keep the Core instruction and its PC for recovery. Only the selected
+  ;; computation disappears, before it can create register or spill demand.
+  (let ((needed (make-hash-table)) (blocks (machine-function-blocks machine)))
+    (flet ((keep (names)
+             (dolist (name names) (setf (gethash name needed) t))))
+      (dolist (block (cfg-blocks (machine-function-cfg machine)))
+        (clrhash needed)
+        (dolist (edge (bb-outgoing block)) (keep (arc-arguments edge)))
+        (dolist (op (reverse (aref blocks (bb-index block))))
+          (let* ((inst (machine-op-source op)) (results (machine-op-outputs op)))
+            (keep (recovery-names (instruction-after inst)))
+            (when (and results (null (rest results)) (not (gethash (first results) needed)))
+              (case (machine-op-opcode op)
+                ((:copy :literal :add :sub :logand)
+                 ;; Only proven arithmetic is pure. A guard or generic
+                 ;; helper can still signal a condition.
+                 (setf (machine-op-opcode op) :dead
+                       (machine-op-inputs op) nil (machine-op-outputs op) nil
+                       (machine-op-immediate op) nil (machine-op-tie op) nil
+                       (machine-op-clobbers op) nil))
+                (:leaf
+                 ;; Keep the checking operation, including its error
+                 ;; edge. Only the field load and result store disappear.
+                 (when (member (instruction-op inst) '(:car :cdr :svref))
+                   (setf (machine-op-outputs op) nil)))))
+            (keep (machine-op-inputs op))
+            (keep (recovery-names (instruction-before inst)))))))))
+
 (defun attach-liveness (machine &optional helper)
   (when (and (eq (machine-function-target machine) :x64)
              (null (machine-function-osr-headers machine))
              (null (cfg-origins (machine-function-cfg machine))))
-    (number-machine-expressions machine))
+    (number-machine-expressions machine)
+    (prune-unused-results machine))
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
