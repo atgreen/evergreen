@@ -3977,6 +3977,32 @@
       (assert (<= (- (egcl.abi::pc c) start) 128))
       hit)))
 
+(defun x64-primary-values (body count)
+  ;; The continuation in home zero is private. Track only argument
+  ;; projections and immediate values through the short return prefix.
+  (let ((ret (cdar (last body))) (locals nil))
+    (unless (and (eq :return (first ret)) (<= (length (rest ret)) 3)
+                 (<= (length body) 3))
+      (return-from x64-primary-values nil))
+    (flet ((source (home)
+             (or (cdr (assoc home locals))
+                 (and (<= 1 home) (< home count) (list :argument home))
+                 (return-from x64-primary-values nil))))
+      (dolist (inst (butlast body))
+        (let ((dst (third inst)) (arg (fourth inst)))
+          (unless (and (integerp dst) (>= dst count))
+            (return-from x64-primary-values nil))
+          (push (cons dst
+                      (case (second inst)
+                        (:copy (source arg))
+                        (:nil '(:nil))
+                        (:constant
+                         (unless (typep arg 'fixnum) (return-from x64-primary-values nil))
+                         (list :constant arg))
+                        (otherwise (return-from x64-primary-values nil))))
+                locals)))
+      (cons :values (mapcar #'source (rest ret))))))
+
 (defun x64-primary-operation (core count)
   ;; The leading argument is the next-method continuation. Only accept
   ;; entire effect-free leaves, including the dead BLOCK exit suffix.
@@ -3987,18 +4013,13 @@
            (ret (cdr (car (last body)))) (op (cdadr body)))
       (when (and (eq :label (second (car (last ops 2))))
                  (equal (cdr (car (last ops))) '(:return-saved)))
-        (cond ((and (= 1 (length body)) (eq (first ret) :return) (= (length ret) 2)
-                    (<= 1 (second ret)) (< (second ret) count))
-               (list :argument (second ret)))
-              ((and (eq :constant (first first)) (typep (third first) 'fixnum)
-                    (>= (second first) count))
-               (cond ((and (= 2 (length body)) (equal ret (list :return (second first))))
-                      (list :constant (third first)))
-                     ((and (= count 3) (= 3 (length body))
-                           (member (first op) '(:add :sub))
-                           (equal ret (list :return (second op)))
-                           (eql 2 (third op)) (eql (second first) (fourth op)))
-                      (list (first op) (third first))))))))))
+        (if (and (= count 3) (= 3 (length body))
+                 (eq :constant (first first)) (typep (third first) 'fixnum)
+                 (>= (second first) count) (member (first op) '(:add :sub))
+                 (equal ret (list :return (second op)))
+                 (eql 2 (third op)) (eql (second first) (fourth op)))
+            (list (first op) (third first))
+            (x64-primary-values body count))))))
 
 (defun x64-inline-primary (c slot definition operation load-argument)
   ;; The dispatcher has already selected a line using the exact receiver
@@ -4017,10 +4038,19 @@
       (egcl.abi::little c definition 4)
       (fail #x85)
       (ecase (first operation)
-        (:argument (funcall load-argument (second operation)))
-        (:constant (x64-load-fixnum c 0 (second operation)))
+        (:values
+         ;; All sources remain in tagged homes, even for repeated or
+         ;; permuted results. Zero values still require NIL in RAX.
+         (loop for value in (or (rest operation) '((:nil)))
+               for reg in (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+
+                                egcl.abi::+x64-results-2+) do
+           (ecase (first value)
+             (:argument (funcall load-argument reg (second value)))
+             (:constant (x64-load-fixnum c reg (second value)))
+             (:nil (egcl.abi::octets c (if (< reg 8) #x49 #x4d) #x8b
+                                     (+ #x47 (* 8 (mod reg 8))) egcl.abi::+exec-nil+)))))
         ((:add :sub)
-         (funcall load-argument 2)
+         (funcall load-argument 0 2)
          (x64-test-fixnum c 0)
          (fail #x85)
          (if (typep (second operation) '(signed-byte 31))
@@ -4031,7 +4061,8 @@
          (fail #x80)))
       ;; RETURN-SAVED forwards the result registers, including RCX.
       ;; The dispatch probe used RCX for its hit counter address.
-      (egcl.abi::octets c #xb9 1 0 0 0 #xf8 #xe9)
+      (egcl.abi::octets c #xb9 (if (eq :values (first operation)) (length (rest operation)) 1)
+                        0 0 0 #xf8 #xe9)
       (egcl.abi::reference c 0 hit)
       (egcl.abi::mark-label c miss)
       (assert (<= (- (egcl.abi::pc c) start) 128))

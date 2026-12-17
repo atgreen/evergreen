@@ -2792,7 +2792,7 @@
                (when (and reader-guard (eq op :save-invoke) (<= 2 (length inputs) 3))
                  (setf early-guard
                        (funcall reader-guard c id slot (length inputs)
-                                (lambda (index) (load-home 0 (nth index inputs))))))
+                                (lambda (reg index) (load-home reg (nth index inputs))))))
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))

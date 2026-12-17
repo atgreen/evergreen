@@ -67,6 +67,40 @@ def check_primary_inlining(work, call, promoted, during_input=False):
         assert call(f"(dotimes (i 40) ({name} *a* i))") == "NIL"
         assert call(f"(let ((n 0)) (list (multiple-value-list ({name} *a* (incf n))) n))") == "((3 :CHANGED) 1)"
 
+    # Inlined RETURN-SAVED must publish all result registers and their
+    # count. A zero-value return also supplies NIL in primary position.
+    for target, body, expected in (
+            ("empty-primary", "(values)", "nil"),
+            ("pair-primary", "(values y nil)", "(list 21 nil)"),
+            ("wide-primary", "(values y -2147483649)", "(list 21 -2147483649)"),
+            ("triple-primary", "(values y x y)", "(list 21 *a* 21)")):
+        form = f"(defmethod {target} ((x sample) y) {body})"
+        if target == "triple-primary":
+            (work / "triple.lisp").write_text(form)
+            assert call('(load (compile-file "triple.lisp" :verbose nil))') == "T"
+        else:
+            call(form)
+        if during_input:
+            result = call(f"""(progn
+              (dotimes (k 500)
+                (dotimes (i 100000) ({target} *a* i))
+                (when (= 2 (egcl-ext:function-tier '{target})) (return)))
+              (egcl-ext:function-tier '{target}))""")
+            assert result == "2", target
+        else:
+            assert call(f"(dotimes (i 1500) ({target} *a* i))") == "NIL"
+            promoted(target)
+        select_method(target)
+        before = int(call(count))
+        call("(egcl-ext:gc :full t)")
+        assert call(f"(equal (multiple-value-list ({target} *a* 21)) {expected})") == "T"
+        if target == "empty-primary":
+            assert call(f"(null ({target} *a* 21))") == "T"
+        assert int(call(count)) == before, target
+        call(f"(defmethod {target} ((x sample) y) (values y 2 3 4))")
+        assert call(f"(let ((n 0)) (list (multiple-value-list ({target} *a* (incf n))) n))") == (
+            "((1 2 3 4) 1)")
+
     if during_input:
         # Two equally hot receiver classes must not authorize a single
         # primary, even when both calls return the same value.
