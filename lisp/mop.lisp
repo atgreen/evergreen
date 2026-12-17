@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *class-table* *generic-states* *generic-names* *generic-lambda-lists* *receiver-profiles* *structure-classes* *derived-types*))
+(declaim (special *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -229,11 +229,28 @@
                        (egcl-mop:standard-effective-slot-definition
                         egcl-mop:standard-slot-definition egcl-mop:effective-slot-definition)))
           (let ((order (%mop-bootstrap-order table (cdr row))))
-            (%install-class table 'standard-class (car row) (cdr row) (cons (car row) order) nil)))
+            (%install-class table 'standard-class (car row) (cdr row) (cons (car row) order)
+                            (%mop-bootstrap-slots (car row)))))
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(t))
                           (third row) nil))
         (setf *class-table* table))))
+
+;;; The slots of the AMOP slot definition classes (AMOP 5.4.2), as
+;;; DEFCLASS rows: (NAME INITARGS INITFUNCTION SHARED). Users subclass
+;;; these, so their instances hold real slots.
+(defun %mop-bootstrap-slots (name)
+  (flet ((slot (slot key &optional (default nil defaultp))
+           (list slot (list key) (when defaultp (lambda () default)) nil)))
+    (case name
+      (egcl-mop:standard-slot-definition
+       (list (slot 'name :name) (slot 'initargs :initargs nil) (slot 'initform :initform nil)
+             (slot 'initfunction :initfunction nil) (slot 'type :type t)
+             (slot 'allocation :allocation :instance) (slot 'documentation :documentation nil)))
+      (egcl-mop:standard-direct-slot-definition
+       (list (slot 'readers :readers nil) (slot 'writers :writers nil)))
+      (egcl-mop:standard-effective-slot-definition
+       (list (slot 'location :location nil))))))
 
 ;;; The precedence below a new bootstrap class: its superclasses' orders
 ;;; merged left to right, each class once, the last occurrence winning.
@@ -539,6 +556,17 @@
 (defun %stream-kind (stream)
   (or (and (fboundp '%stream-type) (funcall '%stream-type stream)) 'stream))
 
+;;; The precedence names of METACLASS. Bootstrap metaclasses record none;
+;;; compute theirs once from their superclasses.
+(defun %metaclass-precedence (metaclass)
+  ;; Not cached in %META-PRECEDENCE: an empty one marks a bootstrap class.
+  (or (%meta-precedence metaclass)
+      (let ((cache (or (%read-cell '*metaclass-precedences* nil)
+                       (setf *metaclass-precedences* (make-hash-table :test 'eq)))))
+        (or (gethash metaclass cache)
+            (setf (gethash metaclass cache)
+                  (mapcar #'%meta-name (%compute-precedence metaclass)))))))
+
 (defun %classes (object)
   (when (functionp object) (setq object (%instance-storage object)))
   (when (%instance-p object)
@@ -548,6 +576,10 @@
             '(standard-method method standard-object)))))
   (when (and (functionp object) (%generic-state object))
     (return-from %classes '(standard-generic-function generic-function function standard-object)))
+  ;; A class is an instance of its metaclass, so methods on CLASS,
+  ;; STANDARD-CLASS or a user metaclass apply to it.
+  (when (%meta-p object)
+    (return-from %classes (%metaclass-precedence (%meta-metaclass object))))
   (when (vectorp object)
     (return-from %classes
       (cond ((stringp object) '(string vector array sequence))
