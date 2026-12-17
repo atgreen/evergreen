@@ -182,16 +182,38 @@
   pools)
 
 #+egcl
+(defun arithmetic-chain-site (ops)
+  ;; A successful fixnum guard proves both inputs and the result on
+  ;; the normal edge. Sample one producer in short arithmetic leaves.
+  ;; This scan only chooses a profile site. SSA verifies actual reuse.
+  (let (site results candidate)
+    (dolist (op ops)
+      (case (second op)
+        (:copy
+         (when site
+           (let ((alias (member (fourth op) results)))
+             (setf results (remove (third op) results))
+             (when alias (push (third op) results)))))
+        ((:add :sub)
+         (when (and (null candidate)
+                    (or (member (fourth op) results) (member (fifth op) results)))
+           (setf candidate site))
+         (setf site (first op) results (list (third op))))
+        (:return (return candidate))
+        (otherwise (return nil))))))
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
-    ;; A private pair wrapper needs just its final reader binding.
+    ;; Select a single binding or operand profile for short helpers.
     (when (and name (eq egcl.abi::*machine-target* :x64)
                (or filep *sample-helper-operands*) (<= (length ops) 16)
                (null (core-function-notinline core)))
-      (let ((pair (helper-pair-site core)))
-        (when pair (return-from helper-profile-mode (list (first pair))))))
+      (let ((site (or (first (helper-pair-site core))
+                      (arithmetic-chain-site ops))))
+        (when site (return-from helper-profile-mode (list site)))))
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
                  ;; Small wrappers supply the second edge of an inline path.

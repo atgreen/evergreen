@@ -477,6 +477,46 @@ def binding_guard_count(dump, name):
     return guards
 
 
+def check_live_chain(work, call, dump, promoted):
+    for source in ("repl", "file"):
+        name = source + "-chain"
+        form = f"(defun {name} (x y) (let ((sum (+ x y))) (- sum y)))"
+        if source == "file":
+            (work / "chain.lisp").write_text(form)
+            assert call('(load (compile-file "chain.lisp" :verbose nil))') == "T"
+        else:
+            call(form)
+        assert call(f"""(let ((before (egcl-ext:function-tier '{name})))
+          (dotimes (k 500)
+            (unless (= (loop repeat 100000 sum ({name} 3 7)) 300000)
+              (error "wrong difference"))
+            (when (= 2 (egcl-ext:function-tier '{name})) (return)))
+          (list before (egcl-ext:function-tier '{name})))""") == "(1 2)"
+        hot = installed_body(dump, name.upper()).split(bytes.fromhex("5dc3"), 1)[0]
+        # Each incoming fixnum tag is checked once. Both overflow exits remain.
+        assert hot.count(bytes.fromhex("40f6c701")) == 1, hot.hex()
+        assert hot.count(bytes.fromhex("40f6c601")) == 1, hot.hex()
+        assert hot.count(bytes.fromhex("0f80")) == 2, hot.hex()
+        assert call(f"({name} most-positive-fixnum 1)") == str(2**62 - 1)
+        assert call(f"({name} most-negative-fixnum -1)") == str(-(2**62))
+        assert call(f"({name} 13 5)") == "13"
+        assert call(f"(dotimes (i 8) (assert (= ({name} 1.5 2) 1.5)))") == "NIL"
+        assert call(f"(egcl-ext:function-tier '{name})") == "1"
+        call(f"(dotimes (i 20000) ({name} 1.5 2))")
+        promoted(name)
+        assert call(f"(dotimes (i 64) (assert (= ({name} 1.5 2) 1.5)))") == "NIL"
+        assert call(f"(egcl-ext:function-tier '{name})") == "2"
+
+    # An unrelated third argument still needs its own check. Repeated
+    # misses there should keep using the returning numeric helper.
+    call("(defun independent-sub (x y z) (- (+ x y) z))")
+    assert call("(dotimes (i 20000) (independent-sub 5 7 3))") == "NIL"
+    promoted("independent-sub")
+    assert call("(dotimes (i 32) (assert (= (independent-sub 5 7 0.5) 11.5)))") == "NIL"
+    assert call("(egcl-ext:function-tier 'independent-sub)") == "2"
+    assert call("(independent-sub most-positive-fixnum 0 -1)") == str(2**62)
+
+
 def check_live_arithmetic(call, dump):
     call("(defun live-seven (x) (+ (- 7 x) 7))")
     assert call("""(let ((before (egcl-ext:function-tier 'live-seven)))
@@ -726,6 +766,7 @@ def check(work, disabled, dump=None):
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
+                    check_live_chain(work, call, dump, promoted)
                     check_live_arithmetic(call, dump)
                     check_live_pairs(work, call, dump)
                     check_live_closures(work, call, dump)
