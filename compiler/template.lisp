@@ -400,13 +400,16 @@
   (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+ #x0f #x85)
   (reference c 0 failure))
 
-(defun emit-tag-test (c kind load-truth)
-  (let ((hit (fresh-label)) (miss (fresh-label)) (done (fresh-label)))
+(defun emit-tag-branch (c kind miss)
+  ;; RAX holds the tested value. Fall through on success, including
+  ;; early successes such as NIL for SYMBOLP and ATOM.
+  (let ((hit (fresh-label)))
     (flet ((if-nil (label)
              (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
              (reference c 0 label)))
       (ecase kind
-        (:null (if-nil hit) (octets c #xe9) (reference c 0 miss))
+        (:null (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x85)
+               (reference c 0 miss))
         (:list (check-rax-tag c +list-tag+ miss))
         (:cons (if-nil miss) (check-rax-tag c +list-tag+ miss))
         (:atom (if-nil hit) (check-rax-tag c +list-tag+ hit)
@@ -434,7 +437,11 @@
                      (:simple-vector +simple-vector-layout+))
                    #x0f #x85)
          (reference c 0 miss))))
-    (mark-label c hit)
+    (mark-label c hit)))
+
+(defun emit-tag-test (c kind load-truth)
+  (let ((miss (fresh-label)) (done (fresh-label)))
+    (emit-tag-branch c kind miss)
     (funcall load-truth)
     (octets c #xe9)
     (reference c 0 done)

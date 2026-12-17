@@ -557,10 +557,9 @@
             for prior = nil then test
             for test = (car tail) for branch = (second tail)
             when (and (or (eq (instruction-op test) :fixnum-test)
-                          ;; The resolver supplies a literal truth symbol.
-                          ;; An arbitrary success value could itself be NIL.
+                          ;; Core emits :NIL separately. Only a literal
+                          ;; symbol guarantees a non-NIL success value.
                           (and (eq (instruction-op test) :tag-test)
-                               (eq (fourth (instruction-args test)) :function)
                                prior (eq (instruction-op prior) :symbol)
                                (= (first (instruction-args prior))
                                   (third (instruction-args test)))))
@@ -2564,9 +2563,9 @@
                                  ;; Retarget only the pending stub's final jump.
                                  (setf (second stub) miss)
                                  (encode-interval-branch c homes load store guard miss))))
-                          ((eq (second source) :function)
+                          ((keywordp (second source))
                            (encode-assigned-move c homes load store '(:reg 0) (first source))
-                           (egcl.abi::check-rax-tag c egcl.abi::+callable-tag+ (second (second detail))))
+                           (egcl.abi::emit-tag-branch c (second source) (second (second detail))))
                           (source
                            (encode-interval-branch c homes load store source (second (second detail))))
                           ((member (first detail) '(:char :schar))

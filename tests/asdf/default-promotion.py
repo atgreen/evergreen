@@ -216,6 +216,11 @@ def check_saved_list_scan(call, dump, disabled):
             assert call("(pair-hits 100000)") == "100000"
             time.sleep(.02)
     assert installed(dump, marker) != disabled
+    if not disabled:
+        code = installed_body(dump, "%RASSOC-EQ", "EGCL-SEQUENCE")
+        # NULL branches on non-NIL. CONSP skips NIL before checking the tag.
+        assert bytes.fromhex("49 3b 47 20 0f 85") in code
+        assert bytes.fromhex("49 3b 47 20 0f 84") in code
     # Mutating a field changes the first match even after a moving GC.
     call(r"(setf (cdr (second *pairs*)) #\a)")
     call("(egcl-ext:gc :full t)")
@@ -454,8 +459,8 @@ def check_application_frames(work, call, dump, disabled, promoted):
                 "(egcl-ext:gc :full t) (list (funcall fn) z))") == "(49 9)"
 
 
-def installed_body(dump, name):
-    marker = f"T2:COMMON-LISP-USER::{name}\0".encode()
+def installed_body(dump, name, package="COMMON-LISP-USER"):
+    marker = f"T2:{package}::{name}\0".encode()
     with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
         start = data.find(marker)
         assert start >= 56, marker
