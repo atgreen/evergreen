@@ -380,7 +380,9 @@
                   (if skip (let ((*suppress* t)) (required) +skip+) (required))))
                (#\. (let ((form (required)))
                       (unless *suppress*
-                        (unless (and *read-eval* (world-evaluator w) (world-literal-validator w))
+                        ;; With *READ-EVAL* false, #. is a READER-ERROR (CLHS 2.4.8.6).
+                        (unless *read-eval* (error 'reader-error :stream stream))
+                        (unless (and (world-evaluator w) (world-literal-validator w))
                           (error "Target read-time evaluation disabled"))
                         (let ((value (funcall (world-evaluator w) form)))
                           (funcall (world-literal-validator w) w value)

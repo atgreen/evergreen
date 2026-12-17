@@ -32,6 +32,19 @@
 ;;; instead of setting the shared slots: #(world current evaluator validator).
 (defvar *source-reader* nil)
 
+;;; READ and READ-FROM-STRING in the resident world. Bind this thread's
+;;; reader state rather than setting the shared world: the current package
+;;; is *PACKAGE*, and #. evaluates (when *READ-EVAL* is true) with the
+;;; enclosing LOAD's evaluator, or else EVAL, accepting any object.
+(defun call-reading (w fn)
+  (let* ((outer *source-reader*)
+         (inside (and outer (eq (svref outer 0) w)))
+         (*source-reader*
+           (vector w *package*
+                   (if inside (svref outer 2) (lambda (form) (funcall 'eval form)))
+                   (if inside (svref outer 3) (lambda (world value) (declare (ignore world)) value)))))
+    (funcall fn)))
+
 ;;; The resident compiler's session tables, code buffers and installation
 ;;; are shared by every thread. Like SBCL's world lock, this serializes
 ;;; compiling and installing native code, but not running it: a compiled

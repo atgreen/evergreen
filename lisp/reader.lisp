@@ -34,23 +34,31 @@
              (intern name pkg))
             (t (error (%reader-package-error pkg name)))))))
 
+;;; A world for READ: #. evaluates in the global environment when
+;;; *READ-EVAL* is true, and any object may be read. EVAL is resolved
+;;; when #. runs, since this library links before it.
+(defun %reader-world ()
+  (make-world :features *features*
+              :evaluator (lambda (form) (funcall 'eval form))
+              :literal-validator (lambda (world value) (declare (ignore world)) value)))
+
 (defun %read-from-string (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
   (let ((*source-offsets* nil) (*reading-line* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
-    (read-text (make-world :features *features*) text errorp value start end
+    (read-text (%reader-world) text errorp value start end
                preserve-whitespace *read-suppress*)))
 
 (defun %read-preserving-whitespace (&optional stream (errorp t) value recursive)
   (let ((*source-offsets* nil) (*reading-line* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
-    (read-target (make-world :features *features*)
+    (read-target (%reader-world)
                  (if (eq stream t) *terminal-io* (or stream *standard-input*))
                  errorp value nil *read-suppress* recursive)))
 
 (defun %read (&optional stream (errorp t) value recursive)
   (let ((*source-offsets* nil) (*reading-line* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
-    (read-target (make-world :features *features*)
+    (read-target (%reader-world)
                  (if (eq stream t) *terminal-io* (or stream *standard-input*))
                  errorp value t *read-suppress* recursive)))
 

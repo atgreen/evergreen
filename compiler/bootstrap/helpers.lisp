@@ -682,13 +682,9 @@
       ;; A reader macro in a source file can read inside a backquote.
       ;; Stay in the source reader so its comma objects and depth agree.
       (flet ((source-read (stream errorp value recursive consume)
-               (let ((current (world-current w)))
-                 (unwind-protect
-                      (progn
-                        (setf (world-current w) *package*)
-                        (read-target w (if (eq stream t) *terminal-io* (or stream *standard-input*))
-                                     errorp value consume *read-suppress* recursive))
-                   (setf (world-current w) current)))))
+               (call-reading w (lambda ()
+                                 (read-target w (if (eq stream t) *terminal-io* (or stream *standard-input*))
+                                              errorp value consume *read-suppress* recursive)))))
         (helper "READ"
                 (lambda (&optional stream (errorp t) value recursive)
                   (if (and recursive (boundp '*depth*))
@@ -699,12 +695,9 @@
                   (source-read stream errorp value recursive nil))))
       (helper "READ-FROM-STRING"
               (lambda (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
-                (let ((current (world-current w)))
-                  (unwind-protect
-                       (progn
-                         (setf (world-current w) *package*)
-                         (read-text w text errorp value start end preserve-whitespace *read-suppress*))
-                    (setf (world-current w) current)))))
+                (call-reading w (lambda ()
+                                  (read-text w text errorp value start end preserve-whitespace
+                                             *read-suppress*)))))
       (helper "LOAD" (lambda (source &rest keys) (apply #'load-in-session s source keys)))
       (helper "COPY-READTABLE" #'copy-readtable)
       (helper "READTABLEP" #'readtablep)

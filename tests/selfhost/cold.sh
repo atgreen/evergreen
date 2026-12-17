@@ -196,7 +196,8 @@ cat >disabled.lisp <<'LISP'
 (defun main () #.42)
 LISP
 if file disabled.lisp >actual 2>trace; then exit 1; fi
-grep -Fq 'Target read-time evaluation disabled' trace || { cat trace >&2; exit 1; }
+# With *READ-EVAL* false, #. is a READER-ERROR (CLHS 2.4.8.6).
+grep -Fq 'READER-ERROR' trace || { cat trace >&2; exit 1; }
 # :START2 and :END2 first occur in the linked sequence library.
 cat >bounds.lisp <<'LISP'
 (defmacro bounded () (search "bc" "abcabc" :start2 2 :end2 6))
