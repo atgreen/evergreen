@@ -1537,6 +1537,12 @@ cycles, then perform two narrowing sweeps. Check the resulting bounds
 against every propagated edge before using arithmetic proofs. An unknown
 generic sum may return a non-fixnum. Sampled tags provide no proof.
 
+A successful `CHAR-CODE` produces an integer from 0 through #x10ffff.
+String hashing masks the initial length and each subsequent hash to
+32 bits. The compiler can therefore prove that nine times the hash plus
+the next character code fits in a fixnum. An OSR entry after the
+conversion must establish its own bounds before using this proof.
+
 For a local call lowered to bindings, a successful integer test
 applies to every unchanged copy of the tested value. For example,
 

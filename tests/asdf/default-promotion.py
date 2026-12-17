@@ -84,6 +84,15 @@ def check_saved_hash(call, dump, disabled):
     assert call('(loop repeat 4000000 sum (gethash "name" *table*))') == "28000000"
     for marker in markers:
         assert installed(dump, marker) != disabled, marker
+    # Compare both tiers against the same 32-bit string recurrence.
+    # Include wraparound, narrow literals, mutable strings and the largest scalar.
+    for size, scalar in [(0, 0), (63, 255), (64, 955), (65, 0x10FFFF)]:
+        expected = size
+        for _ in range(size):
+            expected = (9 * expected + scalar) & 0xFFFFFFFF
+        form = f"(sxhash (make-string {size} :initial-element (code-char {scalar})))"
+        assert call(form) == str(expected), form
+        assert call(f'(sxhash "{chr(scalar) * size}")') == str(expected), scalar
     # Retain the two return values on hits, misses and stored NIL. Exercise
     # recursive hashing and table growth after the string path is hot.
     call("(setf (gethash (list 1 2) *table*) nil)")

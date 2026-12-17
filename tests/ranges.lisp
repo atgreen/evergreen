@@ -6,6 +6,21 @@
 (defun range-site (cfg id)
   (find id (bb-instructions (at-site cfg id)) :key #'instruction-id))
 
+;; A successful CHAR-CODE bounds the addend, even with an unknown
+;; character argument. A synthetic arrival after the conversion must
+;; forget both operands. Keep overflow possible near the fixnum limit.
+(dolist (bias (list #xffffffff +fix-high+))
+  (let* ((core (test-core 1 4
+                 `((1 :char-code 1 0) (2 :constant 2 ,bias)
+                   (3 :jump join) (4 :label join) (5 :add 3 1 2) (6 :return 3))))
+         (cfg (build-analyzed-ssa core 1 1))
+         (analysis (analyze-ranges cfg))
+         (add (range-site cfg 5))
+         (imported (analyze-ranges cfg :unknown-entries (list (at-site cfg 4)))))
+    (assert (equal '(0 . #x10ffff) (first (gethash add (range-analysis-inputs analysis)))))
+    (assert (eq (< bias +fix-high+) (gethash add (range-analysis-safe analysis))))
+    (assert (not (gethash add (range-analysis-safe imported))))))
+
 ;; The shift count joins from two branches. Larger counts round negative
 ;; inputs up toward -1 and positive inputs down toward zero.
 (loop for (low high a b expected) in

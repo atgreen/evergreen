@@ -182,7 +182,9 @@
                 (%equal-hash (cdr key) (- depth 1))))
       (if (stringp key)
           ;; Same 32-bit recurrence as %MIX, without a call per character.
-          (let* ((n (length key)) (hash n))
+          ;; Reduce the seed as well as each step. This preserves the
+          ;; low 32 bits and bounds the first iteration like the rest.
+          (let* ((n (length key)) (hash (logand n 4294967295)))
             (dotimes (i n hash)
               (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
