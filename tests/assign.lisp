@@ -510,6 +510,15 @@
           (assert (null (machine-function-entry-checks unsafe)))
           (assert (eq :guard-aref (machine-op-opcode (live-site unsafe 6)))))))
     (dolist (test '((:exit-ge 3 2) (:branch-real-ge 3 2)))
+      (let* ((m (walk '(1 :vector-call 2 :length 0) 0 1 2 test))
+             (compare (live-site m 5)) (step (live-site m 8)))
+        (assert (= 3 (machine-op-fixnum-mask compare)))
+        (assert (equal '(:flags) (machine-op-clobbers compare)))
+        (assert (eq :add (machine-op-opcode step)))
+        (assert (eq :induction (machine-op-no-overflow step)))
+        (assert (eql 4 (machine-op-immediate step)))
+        (setf (machine-op-immediate step) 6)
+        (allocation-must-fail m (machine-function-assignment m)))
       (assert (equal '((0 :octets 100 6))
                      (machine-function-entry-checks (walk '(1 :constant 2 100) 0 1 2 test))))
       (assert (equal '((0 :octets 0 6))
@@ -523,6 +532,22 @@
                      (walk '(1 :constant 2 #x40000000))))
       (assert (null (machine-function-entry-checks m)))
       (assert (eq :guard-aref (machine-op-opcode (live-site m 6)))))))
+
+;; The next index may be computed eagerly, even on a zero-trip path.
+;; Dominating the backedge does not mean the test dominates this ADD.
+(let* ((egcl.abi::*machine-target* :x64)
+       (core (test-core 1 7
+               '((1 :vector-call 1 :length 0) (2 :constant 2 1)
+                 (3 :label head) (4 :poll) (5 :constant 3 2)
+                 (6 :add 4 2 3) (7 :branch-real-ge 2 1 done)
+                 (8 :aref 5 0 2) (9 :copy 2 4) (10 :jump head)
+                 (11 :label done) (12 :return 4))))
+       (m (build-helper-machine core #(8 400 400 0)))
+       (step (live-site m 6)))
+  (assert (eq :octet-read (machine-op-opcode (live-site m 8))))
+  (assert (not (eq :induction (machine-op-no-overflow step))))
+  (setf (machine-op-no-overflow step) :induction)
+  (allocation-must-fail m (machine-function-assignment m)))
 
 ;; The comparison must dominate the read and every path to the latch.
 ;; Rebinding the limit destroys invariance even with a unit stride.

@@ -1475,6 +1475,21 @@ The allocator verifier checks the claimed proof before the emitter
 uses the tagged index directly at scale four. Grouped loops and OSR
 imports retain their bounds checks.
 
+When an entry guard establishes the layout before the loop, T2 can
+also reuse the induction proof at the comparison and the increment.
+A local guard at the read comes too late to justify either change.
+For the ordered test both operands are fixnums even on a zero-trip
+entry and after the last step overshoots the bound. Use the assigned
+register comparison in place of the generic real comparison.
+
+Fold the tagged positive step into the ADD only when the continuing
+edge also dominates the instruction computing the next index. Checking
+the backedge alone would miss an eagerly computed update before the
+test. Rebuild the evidence from the guarded access, loop edges and SSA
+operands during allocation verification. Check the exact counter name
+and tagged immediate. This proof says nothing about the sum of the
+elements, which still needs its own overflow handling.
+
 At a join, assigned x86-64 code can also use successful SVREFs from
 different arms. For example, after `(if flag (svref v 2) (svref v 1))`
 returns, `(svref v 0)` needs only a load. Index 2 still needs a bounds

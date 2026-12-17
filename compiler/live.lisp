@@ -423,7 +423,24 @@
                         (vector-length-bound-p bound owner))
                    0))))))))
 
-(defun vector-loop-minimum (machine block op)
+(defun record-vector-induction (proofs edge index update step)
+  ;; The exit proof covers the test, including the final overshoot.
+  ;; The update itself may precede the test even when the backedge
+  ;; follows it. Require the continuing edge to dominate that operation.
+  (let* ((from (arc-from edge))
+         (test (car (last (bb-instructions from))))
+         (next (find :next (bb-outgoing from) :key #'arc-kind)))
+    (when (eq (arc-kind edge) :exit)
+      (setf (gethash test proofs) :compare))
+    (when (and (eq (instruction-op update) :add)
+               (dominates-block-p (arc-to next)
+                                  (ssa-name-block (first (instruction-results update)))))
+      (let ((args (instruction-inputs update)))
+        (setf (gethash update proofs)
+              (cons (if (eq index (copy-source (first args))) (first args) (second args))
+                    (ash step 1)))))))
+
+(defun vector-loop-minimum (machine block op &optional proofs)
   ;; Restrict identity to an entry argument. Independent OSR imports
   ;; could bypass both the original length and the induction seed.
   (let ((owner (copy-source (first (machine-op-inputs op))))
@@ -441,16 +458,53 @@
              (let* ((pre (natural-loop-preheader region))
                     (entry (first (bb-outgoing pre)))
                     (latch (first backs))
-                    (seed (literal-step (nth slot (arc-arguments entry))))
-                    (step (latch-stride index (nth slot (arc-arguments latch)))))
+                    (seed (literal-step (nth slot (arc-arguments entry)))))
                ;; On the checked vector layout even the last index plus
                ;; this positive step fits a fixnum. The test dominates
                ;; both the use and every trip back to the header.
-               (and (typep seed '(integer 0 #x3fffffff))
-                    (typep step '(integer 1 #x3fffffff))
-                    (loop for edge in (natural-loop-exits region)
-                          thereis (vector-exit-minimum edge index owner pre latch block
-                                                       (and (zerop seed) (= step 1)))))))))))
+               (multiple-value-bind (step update)
+                   (latch-stride index (nth slot (arc-arguments latch)))
+                 (when (and (typep seed '(integer 0 #x3fffffff))
+                            (typep step '(integer 1 #x3fffffff)))
+                   (loop for edge in (natural-loop-exits region)
+                         for size = (vector-exit-minimum edge index owner pre latch block
+                                                         (and (zerop seed) (= step 1)))
+                         when size do
+                           (when proofs (record-vector-induction proofs edge index update step))
+                           (return size))))))))))
+
+(defun vector-induction-proofs (machine)
+  ;; A local layout check at a read cannot protect the earlier loop
+  ;; comparison. Only use reads covered by a function entry guard.
+  (let ((checks (machine-function-entry-checks machine)) proofs)
+    (when (and checks (eq :x64 (machine-function-target machine)))
+      (dolist (block (cfg-blocks (machine-function-cfg machine)))
+        (dolist (op (aref (machine-function-blocks machine) (bb-index block)))
+          (when (or (eq :octet-read (machine-op-opcode op))
+                    (and (eq :vector-read (machine-op-opcode op))
+                         (eq :svref (instruction-op (machine-op-source op)))))
+            (unless proofs (setf proofs (make-hash-table)))
+            (vector-loop-minimum machine block op proofs)))))
+    proofs))
+
+(defun select-vector-inductions (machine)
+  (let ((proofs (vector-induction-proofs machine)))
+    (when proofs
+      (loop for ops across (machine-function-blocks machine) do
+        (dolist (op ops)
+          (let* ((inst (machine-op-source op)) (proof (gethash inst proofs)))
+            (cond ((eq proof :compare)
+                   (setf (machine-op-clobbers op) '(:flags)
+                         (machine-op-fixnum-mask op) 3))
+                  ((and proof (member (machine-op-opcode op) '(:generic-arithmetic :guard-add)))
+                   (setf (machine-op-opcode op) :add
+                         (machine-op-inputs op) (list (car proof))
+                         (machine-op-immediate op) (cdr proof)
+                         (machine-op-tie op) 0
+                         (machine-op-clobbers op) '(:flags)
+                         (machine-op-fixnum-mask op) 0
+                         (machine-op-no-overflow op) :induction
+                         (gethash (instruction-id inst) (machine-function-sites machine)) op)))))))))
 
 (defun svref-bounds-proved-p (machine block op)
   (eql 0 (vector-loop-minimum machine block op)))
@@ -669,7 +723,9 @@
                                         (signed-loop-comparison-p op)
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))
-  (when helper (guard-helper-vectors machine))
+  (when helper
+    (guard-helper-vectors machine)
+    (select-vector-inductions machine))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)

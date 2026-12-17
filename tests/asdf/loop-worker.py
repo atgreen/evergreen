@@ -1064,6 +1064,12 @@ def check_strided_reads(call, work):
                     and (",4)" in text if op == "svref" else "movzbl" in text))
         test = max(i for i in range(read) if ops[i].startswith("jge"))
         assert not any(text.startswith("j") for text in ops[test + 1:read]), ops[test:read+1]
+        poll = max(i for i in range(test) if "0x157(%r15)" in ops[i])
+        back = next(i for i in range(read, len(ops)) if ops[i].startswith("jmp"))
+        loop = ops[poll:back]
+        assert not any(text.startswith("call") or "(%rbp)" in text for text in loop), loop
+        assert sum(text.startswith("jo ") for text in loop) == 1, loop
+        assert any(text.startswith("add") and "$0x4," in text for text in loop), loop
         for n, result in ((0, 0), (1, 0), (2, 2), (7, 6), (8, 8)):
             assert call(f"({name} (make-array {n} :element-type {kind} :initial-element 2))") == str(result)
         assert call(f"(progn (setf (aref *steps* 3) 7) (egcl-ext:gc :full t) ({name} *steps*))") == "20005"

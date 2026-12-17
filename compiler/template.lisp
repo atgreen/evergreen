@@ -2364,8 +2364,10 @@
                  (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8))
                (branch (if (eq op :short-group) #x82 #x83) target)))
             (:branch-real-ge
-             (emit-real-branch c id operands entry-test deferred-literal transfer
-                               #'load-home #'branch #'decision))
+             (if (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+                 (decision #x8d (third operands) id)
+                 (emit-real-branch c id operands entry-test deferred-literal transfer
+                                   #'load-home #'branch #'decision)))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
                (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home bad-number))
