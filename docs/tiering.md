@@ -281,12 +281,17 @@ bodies. Only the full profile build adds saved arithmetic observations
 and live OSR checkpoints.
 Use `EGCL_AUTO_T2=0` for a T1 control.
 
-The first eligible job starts a single worker. Publication is quiet
-and happens only at a later input boundary. A failed compilation
-leaves the original entry active. An environment write joins the
-worker before changing libc state. An unpublished job can be retried
-at a subsequent boundary. The worker has its own heap and floating-point
-trap settings. The application keeps its trap settings across inputs.
+The first eligible job starts a single worker. Named REPL and FASL
+functions publish quietly at a later input boundary. Saved CLOS
+helpers can also request compilation and take the matching reply
+at sampled function entries during a long input. Only subsequent
+calls use the new entry. The current call finishes in T1. The worker
+receives the saved definition number and revision and uses its own
+copy of Core. A failed compilation leaves the original entry active.
+An environment write joins the worker before changing libc state.
+An unpublished job can be retried at a subsequent boundary. The
+worker has its own heap and floating-point trap settings. The
+application keeps its trap settings across inputs.
 
 Run `python3 tests/asdf/default-promotion.py` on a normal bundle.
 The separate profile build below additionally instruments saved

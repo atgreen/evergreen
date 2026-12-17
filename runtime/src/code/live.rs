@@ -28,6 +28,9 @@ pub trait LiveWorker {
     ) -> Option<Vec<u8>> {
         self.check_entry(request, name, heat)
     }
+    fn declined_entry(&mut self, name: &str, error: LoadError) {
+        eprintln!("T2-declined\t{name:?}\t{error:?}");
+    }
     fn admitted(&mut self, request: LiveRequest, name: &str);
     fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64);
 }
@@ -284,7 +287,7 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize
         live.link(obj, ctx.bindings, ctx.bodies, ctx.epochs, name, epoch)
     });
     if let Err(error) = result {
-        eprintln!("T2-declined\t{name:?}\t{error:?}");
+        live.worker.declined_entry(name, error);
         return None;
     }
     // The owner has validated every dependency and registered the range.

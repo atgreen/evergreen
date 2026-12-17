@@ -88,13 +88,12 @@ def check_saved_dispatch(call, dump, disabled):
             return data.find(marker) >= 0
 
     assert not installed()
-    deadline = time.monotonic() + 20
-    while True:
-        assert call("(loop repeat 70000 sum (pick *owner* *item-2*))") == "140000"
-        if disabled or installed():
-            break
-        assert time.monotonic() < deadline
-        time.sleep(.02)
+    # Cancel a cold worker inside the input, then give its replacement
+    # enough calls to compile and install before the next REPL boundary.
+    assert call('(progn (dotimes (i 80000) (pick *owner* *item-2*)) '
+                '(egcl-ext:setenv "EGCL_TEST" "ok") '
+                '(loop repeat 6000000 sum (pick *owner* *item-2*)))') == "12000000"
+    assert installed() != disabled
     call("(egcl-ext:gc :full t)")
     assert call("(pick *owner* *item-2*)") == "2"
     call("(defmethod pick ((a owner) (b item-2)) 42)")

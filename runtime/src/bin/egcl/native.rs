@@ -1272,6 +1272,13 @@ fn execute(
                     owner,
                     env::var("EGCL_GC_STRESS").as_deref() == Ok("1"),
                 )
+            } else if let Some(owner) = automatic_helpers.as_mut().filter(|_| repl_step != 1) {
+                w.invoke_live(
+                    entry,
+                    &argv,
+                    owner,
+                    env::var("EGCL_GC_STRESS").as_deref() == Ok("1"),
+                )
             } else if cold {
                 w.invoke_compiler(entry, &argv)
             } else if interactive {

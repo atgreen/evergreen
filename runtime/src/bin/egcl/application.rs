@@ -277,8 +277,7 @@ struct Background {
 }
 
 impl Background {
-    // The thread is created outside managed code. The first eligible
-    // checkpoint only sends a timestamp through a one-shot channel.
+    // The wake signal lets the worker start restoring its own image.
     fn ensure_started(&mut self) {
         if let Some(wake) = self.wake.take() {
             let _ = wake.send(Instant::now());
@@ -424,6 +423,37 @@ impl Background {
         Ok(())
     }
 
+    fn take_completed(&mut self, request: LiveRequest) -> Option<Response> {
+        let index = self.completed.iter().position(|(key, _)| *key == request)?;
+        Some(self.completed.remove(index).1)
+    }
+
+    // A response can only be installed at the matching checkpoint.
+    // Stash replies for other entries so they cannot block this one.
+    fn poll_live(&mut self, request: LiveRequest) -> Option<Response> {
+        if let Some(old) = self.live {
+            let result = match self.results.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.live = None;
+                    return None;
+                }
+                Ok(result) => result,
+            };
+            self.live = None;
+            if old == request {
+                return Some(result);
+            }
+            // Bound unlinked objects even if no sampled site ever returns.
+            // Eviction leaves T1 intact and allows a later retry.
+            if self.completed.len() == 8 {
+                drop(self.completed.remove(0));
+            }
+            self.completed.push((old, result));
+        }
+        None
+    }
+
     fn busy(&mut self, w: &mut Window, names: &[String], report: bool) -> bool {
         use std::sync::mpsc::TryRecvError;
         // Arithmetic exits resume before the sampled T1 operation.
@@ -528,6 +558,58 @@ pub(super) struct AutomaticHelpers {
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
     pending: Option<(u32, Origin)>,
+}
+
+impl LiveWorker for AutomaticHelpers {
+    // The ordinary image has no OSR sources.
+    fn check(&mut self, _: LiveRequest, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
+        let key = (request.definition, Origin::Saved);
+        if request.operation.is_some()
+            || self.pending.is_some()
+            || !eligible_saved(name, heat, true)
+            || self.attempted.contains(&key)
+        {
+            return None;
+        }
+        // The owner is stopped at a non-collecting entry. Never pass
+        // managed data to the worker or wait for compilation here.
+        let mut slot = self.worker.try_lock().ok()?;
+        if slot.is_none() {
+            let Ok(worker) = Background::start() else {
+                self.attempted.insert(key);
+                return None;
+            };
+            *slot = Some(worker);
+        }
+        let bg = slot.as_mut()?;
+        debug_assert!(bg.pending.is_none());
+        bg.ensure_started();
+        let reply = bg.take_completed(request).or_else(|| bg.poll_live(request));
+        if let Some(result) = reply {
+            self.attempted.insert(key);
+            return result.ok();
+        }
+        if bg.live.is_none() {
+            bg.sender
+                .as_ref()?
+                .send(Request::Linked(
+                    request.definition,
+                    request.revision,
+                    Vec::new(),
+                ))
+                .ok()?;
+            bg.live = Some(request);
+        }
+        None
+    }
+
+    fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
+    fn admitted(&mut self, _: LiveRequest, _: &str) {}
+    fn published(&mut self, _: usize, _: u32, _: u32, _: u64) {}
 }
 
 impl AutomaticHelpers {
@@ -840,8 +922,7 @@ impl ResidentTiering {
         bg.ensure_started();
         // Only the matching callback may link a reply. A different hot
         // site can still free the compiler slot when a burst ends.
-        if let Some(i) = bg.completed.iter().position(|(key, _)| *key == request) {
-            let (_, result) = bg.completed.remove(i);
+        if let Some(result) = bg.take_completed(request) {
             return self.take_live(request, name, result);
         }
         if request.operation.is_none() {
@@ -857,25 +938,11 @@ impl ResidentTiering {
                 return None;
             }
         }
-        if let Some(old) = bg.live {
-            let result = match bg.results.try_recv() {
-                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    bg.live = None;
-                    return None;
-                }
-                Ok(result) => result,
-            };
-            bg.live = None;
-            if old == request {
-                return self.take_live(request, name, result);
-            }
-            // Bound unlinked objects even if no sampled site ever returns.
-            // Eviction leaves T1 intact and allows a later retry.
-            if bg.completed.len() == 8 {
-                drop(bg.completed.remove(0));
-            }
-            bg.completed.push((old, result));
+        if let Some(result) = bg.poll_live(request) {
+            return self.take_live(request, name, result);
+        }
+        if bg.live.is_some() {
+            return None;
         }
         // Drain the previous reply before admission. An unprofitable
         // checkpoint can still dispatch a hotter site. OSR always goes first.
