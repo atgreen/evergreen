@@ -153,6 +153,12 @@
           ((and name (eq name (standard-name s "SETF")) (eq name (car form)))
            (let ((next (expand-assignment s form env)))
              (values next (not (eq form next)) name)))
+          ;; In test position OR need only report success. Preserve the
+          ;; ordinary expansion for local macros and all value contexts.
+          ((and macro (eq compiler-macros :predicate) (eq name 'or)
+                (not (assoc name (environment-macros env)))
+                (consp (cdr form)) (consp (cddr form)))
+           (values `(if ,(second form) t (or ,@(cddr form))) t name))
           (macro (values (invoke-expander macro form env) t name))
           (compiler
            (let ((next (invoke-expander compiler form env)))

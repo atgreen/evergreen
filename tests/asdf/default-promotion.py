@@ -278,6 +278,46 @@ def check_character_reads(call, promoted):
             assert call(f"({name} *view* 1)") == "128512"
 
 
+def check_branch_tests(work, call, promoted):
+    # No boolean join should survive in the input to either native tier.
+    for name in ("live-decision", "file-decision"):
+        form = (f"(defun {name} (a b c) "
+                "(if (or (and (eq a b) (eq b c)) (eq a c)) 11 22))")
+        if name.startswith("file"):
+            (work / "decision.lisp").write_text(form)
+            assert call('(load (compile-file "decision.lisp" :verbose nil))') == "T"
+        else:
+            call(form)
+        ops = f"(egcl.xc::core-function-operations (egcl.xc::loaded-core #'{name}))"
+        assert call(f"(let ((ops {ops})) (list (count :branch-eq ops :key #'second) "
+                    "(count :branch-nil ops :key #'second) "
+                    "(count :symbol ops :key #'second)))") == "(3 0 0)"
+        for tier in (1, 2):
+            if tier == 2:
+                assert call(f"(loop repeat 3000 sum ({name} nil t nil))") == "33000"
+                promoted(name)
+            assert call(f"(egcl-ext:function-tier '{name})") == str(tier)
+            assert call(f"(list ({name} nil nil nil) ({name} t nil t) "
+                        f"({name} nil nil t) ({name} nil t t))") == "(11 11 22 22)"
+
+    # Side effects occur in source order. The right EQ operand changes
+    # the binding, so the left operand must already have been saved.
+    call("""(defun decide-once (x)
+      (let ((n 0))
+        (values (if (or (and (eq x (progn (incf n) (setq x :b)))
+                             (progn (incf n) (values t nil)))
+                        (progn (incf n 10) (values))) 1 2)
+                n x)))""")
+    for tier in (1, 2):
+        if tier == 2:
+            call("(dotimes (i 3000) (decide-once :b))")
+            promoted("decide-once")
+        assert call("(multiple-value-list (decide-once :a))") == "(2 11 :B)"
+        assert call("(multiple-value-list (decide-once :b))") == "(1 2 :B)"
+    assert call("(multiple-value-list (or nil (and t (values 3 4))))") == "(3 4)"
+    assert call('(or (values 7 8) (error "unexpected"))') == "7"
+
+
 def check_application_frames(work, call, dump, disabled, promoted):
     # The 24 updates used to require 52 distinct homes in both tiers.
     # Force overflow after the first few updates to exercise recovery.
@@ -593,6 +633,7 @@ def check(work, disabled, dump=None):
                     assert call("(list (changing-byte *bytes* 0) (changing-byte '(4 5) 1))") == "((0 2) (5 2))"
                     for args in ("*bytes* -1", "*bytes* 4", "*short* 1"):
                         assert call(f"(handler-case (file-elt {args}) (type-error () :bad))") == ":BAD"
+                check_branch_tests(work, call, promoted)
                 check_primary_inlining(work, call, promoted)
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"

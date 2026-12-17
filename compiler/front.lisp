@@ -1462,8 +1462,24 @@ slots. Assign each ID before following any edge, including backedges."
            (branch-if-false (test vars else)
              ;; EXIT-GE checks both tags but cannot handle general reals.
              ;; Only lexical reads and literals can bypass argument copies.
-             (let ((x (expand-for-core test env)))
+             (let ((x (expand-for-core test env :compiler-macros :predicate)))
                (cond
+                 ;; Nested IF consumes only the primary truth value.
+                 ;; AND can share its failure edge and OR its success
+                 ;; edge. Neither needs a materialized result at a join.
+                 ((and (consp x) (eq (car x) 'if))
+                  (destructuring-bind (op predicate yes &optional no) x
+                    (declare (ignore op))
+                    (if (null no)
+                        (progn (branch-if-false predicate vars else)
+                               (branch-if-false yes vars else))
+                        (let ((alternative (gensym)) (done (gensym)))
+                          (branch-if-false predicate vars alternative)
+                          (unless (eq yes t) (branch-if-false yes vars else))
+                          (emit :jump done)
+                          (emit :label alternative)
+                          (branch-if-false no vars else)
+                          (emit :label done)))))
                  ;; Only tagged fixnums can use word equality here.
                  ;; Save the operand once for the ordinary ZEROP call
                  ;; on floats, bignums, ratios, complex values and errors.
