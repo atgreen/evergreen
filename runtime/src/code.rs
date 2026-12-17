@@ -19,7 +19,7 @@ pub use helpers::HelperRetry;
 mod inflate;
 mod image;
 mod live;
-pub use live::{LiveRequest, LiveWorker};
+pub use live::{LiveCallee, LiveRequest, LiveWorker};
 mod packets;
 mod perf;
 mod publication;
@@ -2515,6 +2515,11 @@ impl Window {
         mode: PollMode,
         worker: Option<&mut dyn LiveWorker>,
     ) -> Result<[usize; 4], usize> {
+        // A live helper may install an inline exit while Execution borrows
+        // this buffer. Reserve the full verified bound before taking its pointer.
+        if worker.is_some() && self.inline_data.len() < crate::abi::HOME_LIMIT as usize {
+            self.inline_data.resize(crate::abi::HOME_LIMIT as usize, 0);
+        }
         let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
             return Err(1);

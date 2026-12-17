@@ -14,13 +14,22 @@ pub struct LiveRequest {
     pub epoch: u64,
 }
 
+/// A copied call profile and relocatable callee Core. No owner pointers.
+pub struct LiveCallee {
+    pub core: Vec<u8>,
+    pub site: usize,
+    pub definition: usize,
+    pub hits: usize,
+    pub total: usize,
+}
+
 pub trait LiveWorker {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>>;
     fn check_helper(
         &mut self,
         _request: LiveRequest,
         _core: &[u8],
-        _samples: &dyn Fn() -> Vec<usize>,
+        _samples: &dyn Fn() -> (Vec<usize>, Option<LiveCallee>),
     ) -> Option<Vec<u8>> {
         None
     }

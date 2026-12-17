@@ -3,6 +3,7 @@
 
 //! A trusted native file unit followed by its relocatable heap.
 use super::*;
+use egcl_runtime::code::LiveCallee;
 use std::{
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hasher},
@@ -142,16 +143,10 @@ use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 enum Request {
     Osr(LiveRequest),
     Linked(u32, u32, Vec<usize>),
-    Helper(Vec<u8>, Vec<usize>, Vec<usize>),
+    Helper(Vec<u8>, Vec<usize>, Vec<usize>, Option<LiveCallee>),
 }
 
-fn emit_helper(
-    w: &mut Window,
-    compiler: usize,
-    bytes: Vec<u8>,
-    samples: &[usize],
-    imports: &[usize],
-) -> Response {
+fn core_vector(w: &mut Window, bytes: Vec<u8>) -> Result<usize, String> {
     let data = w
         .conses
         .vector(bytes.len(), 0)
@@ -160,6 +155,37 @@ fn emit_helper(
         if !w.conses.store_element(data, i, usize::from(b) << 1) {
             return Err("Core write failed".into());
         }
+    }
+    Ok(data)
+}
+
+fn emit_helper(
+    w: &mut Window,
+    compiler: usize,
+    bytes: Vec<u8>,
+    samples: &[usize],
+    imports: &[usize],
+    callee: Option<LiveCallee>,
+) -> Response {
+    let mut data = core_vector(w, bytes)?;
+    if let Some(target) = callee {
+        let child = core_vector(w, target.core)?;
+        let envelope = profile_vector(
+            w,
+            &[
+                0,
+                0,
+                target.site,
+                target.definition,
+                target.hits,
+                target.total,
+            ],
+        )?;
+        if !w.conses.store_element(envelope, 0, data) || !w.conses.store_element(envelope, 1, child)
+        {
+            return Err("call profile write failed".into());
+        }
+        data = envelope;
     }
     let observations = profile_vector(w, samples)?;
     let imports = profile_vector(w, imports)?;
@@ -233,9 +259,9 @@ impl Worker {
                     &names[definition as usize - 1],
                     &samples,
                 ),
-                Request::Helper(bytes, samples, imports) => helper
+                Request::Helper(bytes, samples, imports, callee) => helper
                     .ok_or_else(|| "missing helper compiler".to_owned())
-                    .and_then(|slot| emit_helper(w, slot, bytes, &samples, &imports)),
+                    .and_then(|slot| emit_helper(w, slot, bytes, &samples, &imports, callee)),
             };
             if let Some((id, start)) = entry {
                 let us = start.elapsed().as_micros() as u64;
@@ -412,7 +438,7 @@ impl Background {
         self.sender
             .as_ref()
             .unwrap()
-            .send(Request::Helper(bytes, samples, imports))
+            .send(Request::Helper(bytes, samples, imports, None))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
             reply: None,
@@ -600,10 +626,11 @@ impl LiveWorker for AutomaticHelpers {
         &mut self,
         request: LiveRequest,
         core: &[u8],
-        samples: &dyn Fn() -> Vec<usize>,
+        samples: &dyn Fn() -> (Vec<usize>, Option<LiveCallee>),
     ) -> Option<Vec<u8>> {
         self.exchange(request, (request.definition, Origin::Helper), || {
-            Request::Helper(core.to_vec(), samples(), Vec::new())
+            let (operands, target) = samples();
+            Request::Helper(core.to_vec(), operands, Vec::new(), target)
         })
     }
 

@@ -2379,7 +2379,7 @@
     shared))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts reader-sites)
+                                    return-barriers inline-encoder inline-roots osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts reader-sites)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -2420,8 +2420,9 @@
          ;; depends on the verified edge moves, not the width of the root map.
          (normal-calls (not (or checks force-exit return-barriers inline-encoder osr-entries
                                 (cfg-origins cfg) (core-function-rest-p core) egcl.abi::*profile-t1*)))
-         (return-roots (when normal-calls
-                         (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
+         (return-roots (or inline-roots
+                           (when normal-calls
+                             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          (result-registers (when (and *register-call-results* normal-calls)
                              (x64-result-registers plan schedule)))

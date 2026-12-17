@@ -383,7 +383,25 @@ def check_application_frames(work, call, dump, disabled, promoted):
                 "(egcl-ext:gc :full t) (list (funcall fn) z))") == "(49 9)"
 
 
-def check_live_application(work, call, disabled):
+def has_binding_guard(dump, name):
+    # Promoted callees no longer increment T1 counters. Inspect the
+    # actual T2 load record for the guard against the pinned identity.
+    marker = f"T2:COMMON-LISP-USER::{name}\0".encode()
+    with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        start = data.find(marker)
+        assert start >= 56, marker
+        size = int.from_bytes(data[start - 16:start - 8], "little")
+        code = data[start + len(marker):start + len(marker) + size]
+    for i in range(len(code) - 22):
+        if (code[i:i + 2] == b"\x48\xa1" and code[i + 10:i + 12] == b"\x49\xbb"
+                and code[i + 20:i + 23] == b"\x4c\x39\xd8"):
+            # The successful arithmetic path needs no frame clear.
+            assert b"\x0f\x57\xc0" not in code[:i], name
+            return True
+    return False
+
+
+def check_live_application(work, call, disabled, dump):
     # Each definition uses the same local object number. Its entry counter
     # and snapshot must follow the pinned callable across redefinition.
     call("(defun live-step (x) (+ x 1))")
@@ -405,16 +423,28 @@ def check_live_application(work, call, disabled):
     assert call("(list (funcall *original-step* 41) (live-step 41))") == "(42 40)"
     # Keep the original binding slot live through GC and replacement.
     call("(defun live-wrapper (x) (live-step x))")
-    result = call(f"""(progn
-      (dotimes (k {limit})
-        (unless (= (loop repeat 100000 sum (live-wrapper 41)) 4000000)
-          (error "wrong target during promotion"))
-        (when (= 2 (egcl-ext:function-tier 'live-wrapper)) (return)))
-      (egcl-ext:function-tier 'live-wrapper))""")
-    assert result == ("1" if disabled else "2"), result
+    (work / "opaque-wrapper.lisp").write_text(
+        "(defun opaque-wrapper (x) (declare (notinline live-step)) (live-step x))\n"
+        "(defun live-adjust (x) (+ 2 (live-step x)))")
+    assert call('(load (compile-file "opaque-wrapper.lisp" :verbose nil))') == "T"
+    for name, extra in (("live-wrapper", 0), ("opaque-wrapper", 0), ("live-adjust", 2)):
+        result = call(f"""(progn
+          (dotimes (k {limit})
+            (unless (= (loop repeat 100000 sum ({name} 41)) {(40 + extra) * 100000})
+              (error "wrong target during promotion"))
+            (when (= 2 (egcl-ext:function-tier '{name})) (return)))
+          (egcl-ext:function-tier '{name}))""")
+        assert result == ("1" if disabled else "2"), result
+        if not disabled:
+            assert has_binding_guard(dump, name.upper()) == (name != "opaque-wrapper")
+        assert call(f"({name} most-negative-fixnum)") == str(-(2**62) - 1 + extra)
+        assert call(f"({name} 3.5)") == str(2.5 + extra)
     call("(defun live-step (x) (values x :new))")
     call("(egcl-ext:gc :full t)")
-    assert call("(multiple-value-list (live-wrapper 41))") == "(41 :NEW)"
+    assert call("(multiple-value-list (live-adjust 41))") == "(43)"
+    for name in ("live-wrapper", "opaque-wrapper"):
+        assert call(f"(let ((n 40)) (list (multiple-value-list ({name} (incf n))) n))") == (
+            "((41 :NEW) 41)")
 
 
 def check(work, disabled, dump=None):
@@ -454,7 +484,7 @@ def check(work, disabled, dump=None):
                 check_saved_streams(call, dump, disabled)
                 check_saved_cells(call, dump, disabled)
                 check_saved_list_scan(call, dump, disabled)
-                check_live_application(work, call, disabled)
+                check_live_application(work, call, disabled, dump)
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)

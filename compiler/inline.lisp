@@ -283,6 +283,16 @@
          (redundant (redundant-binding-guards machine))
          (misses nil)
          (s390x (eq :s390x (machine-function-target machine)))
+         ;; Leaf paths have no collection point. Restore all live words,
+         ;; then initialize the remaining T1 homes only on a miss.
+         (roots (and helper (eq :x64 (machine-function-target machine))
+                     (not (machine-function-entry-checks machine))
+                     (not (cfg-origins cfg))
+                     (every (lambda (op)
+                              (member (second op) '(:inline-guard :constant :nil :copy
+                                                     :add :sub :logand :return)))
+                            (core-function-operations core))
+                     (make-hash-table)))
          (recipes (assignment-recipes (machine-function-assignment machine))))
     ;; Each cloned site has its own allocated recipe, but still names
     ;; the original logical stack and the same guarded definition.
@@ -296,6 +306,8 @@
                      (progn (funcall 'restore-tagged-homes-s390x c core recipe load store)
                             (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames))
                      (progn (restore-tagged-homes c core recipe load store)
+                            (when roots
+                              (x64-clear-recovery-holes c (core-function-homes core) recipe))
                             ;; A persistent miss retires this exact helper.
                             ;; Child operation numbers are not caller sites.
                             (when helper (x64-helper-miss c))
@@ -343,7 +355,7 @@
       ;; Helper calls left on the error path can target the image
       ;; outside the near window. Reserve space for wide slot loads.
       (apply #'emit-assigned-for machine :inline-encoder #'encode
-             (when helper '(:helper-backoff t))))))
+             (when helper (list :helper-backoff t :inline-roots roots))))))
 
 (defun compile-inline-path (path &key (bank (register-bank :x64)))
   (emit-inline-job (prepare-inline-job path :x64 bank)))
