@@ -3922,3 +3922,22 @@ gave 62.92 ns in T2 and 35.57 ns in SBCL. The EGCL array-only T2 body
 shrank from 923 to 521 bytes. Its hot loop uses one layout comparison,
 an unsigned bounds check, MOVZBL and ADD with overflow recovery.
 T1 grew from 1,139 to 1,556 bytes with the two bounded sampling sites.
+
+### Moving plain byte checks to entry
+
+The next comparison used e91b7fda7 as the baseline, the same driver,
+8 million sums per batch, 11 shuffled fresh-process rounds per case,
+and CPU 4. The table shows median process CPU ns per sum and paired
+candidate/baseline ratios with 95% bootstrap intervals.
+
+| Declarations | Old T2 | New T2 | SBCL | T2 ratio |
+|---|---:|---:|---:|---:|
+| None | 60.19 | 40.40 | 167.16 | 0.671 [0.670, 0.688] |
+| Array | 60.34 | 40.34 | 74.08 | 0.667 [0.654, 0.671] |
+| Array and accumulator | 63.09 | 43.73 | 35.74 | 0.689 [0.673, 0.698] |
+
+The first-batch T1 paired median ratios were between 1.000 and 1.002.
+All three T1 intervals included 1. The array-only T2 body shrank from
+521 to 498 bytes. The layout and minimum length checks precede the loop.
+The loop still polls and checks overflow. With both declarations the
+installed code also retested the accumulator tag after the guarded ADD.

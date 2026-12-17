@@ -397,7 +397,7 @@
                      always (or (size-p (nth i (arc-arguments edge)))
                                 (list-only-path-p (arc-from edge) owner))))))))
 
-(defun svref-bounds-proved-p (machine block op)
+(defun vector-loop-minimum (machine block op)
   ;; Restrict identity to an entry argument. Independent OSR imports
   ;; could bypass both the original length and the induction seed.
   (let ((owner (copy-source (first (machine-op-inputs op))))
@@ -420,7 +420,17 @@
                     next (null (rest (bb-incoming (arc-to next))))
                     (dominates-block-p (arc-to next) block)
                     (dominates-block-p (arc-to next) (arc-from (induction-latch iv)))
-                    (vector-length-bound-p (induction-bound iv) owner))))))))
+                    ;; Zero means the loop already stops at this owner's
+                    ;; length. A fixed trip count requires an entry check
+                    ;; of the tagged minimum, encoded as a signed imm32.
+                    (let ((bound (induction-bound iv)))
+                      (if (vector-length-bound-p bound owner)
+                          0
+                          (let ((size (literal-step bound)))
+                            (when (typep size '(integer 1 #x3fffffff)) size)))))))))))
+
+(defun svref-bounds-proved-p (machine block op)
+  (eql 0 (vector-loop-minimum machine block op)))
 
 (defun discharge-fixnum-guards (machine)
   (let* ((blocks (machine-function-blocks machine))
@@ -462,6 +472,27 @@
               (setf (machine-op-no-overflow op) t)))
           (setf facts (fixnum-success op facts)))))))
 
+(defun guard-helper-octets (machine)
+  ;; Use one sampled entry guard so the miss can identify its T1
+  ;; counter. Other owners keep their own local exiting guards.
+  (let* ((cfg (machine-function-cfg machine))
+         (arity (core-function-arity (cfg-core cfg)))
+         (blocks (machine-function-blocks machine))
+         (check nil))
+    (dolist (block (cfg-blocks cfg))
+      (dolist (op (aref blocks (bb-index block)))
+        (when (and (eq (machine-op-opcode op) :guard-aref)
+                   (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
+                   (= 2 (machine-op-fixnum-mask op)))
+          (let* ((size (vector-loop-minimum machine block op))
+                 (owner (copy-source (first (machine-op-inputs op))))
+                 (home (ssa-name-variable owner)))
+            (when (and size (< home arity) (or (not check) (= home (first check))))
+              (when (or (not check) (> size (third check)))
+                (setf check (list home :octets size (instruction-id (machine-op-source op)))))
+              (setf (machine-op-opcode op) :octet-read))))))
+    (when check (setf (machine-function-entry-checks machine) (list check)))))
+
 (defun guard-helper-vectors (machine)
   ;; Only a promoted helper has the matching baseline for an entry
   ;; miss. Length is proved separately, so zero is a valid minimum.
@@ -481,7 +512,9 @@
                 (pushnew (cons home 0) (machine-function-entry-checks machine) :key #'car)
                 (setf (machine-op-opcode op) :vector-read
                       (machine-op-clobbers op) nil
-                      (gethash id (machine-function-sites machine)) op)))))))))
+                      (gethash id (machine-function-sites machine)) op))))))
+      (unless (machine-function-entry-checks machine)
+        (guard-helper-octets machine)))))
 
 (defun attach-liveness (machine &optional helper)
   (when (loop for ops across (machine-function-blocks machine)
