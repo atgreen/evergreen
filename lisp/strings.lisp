@@ -6,6 +6,13 @@
 
 (defun %char-int (c) (char-code c))
 
+;;; CHARACTER: a character designator (CLHS 13.1.12).
+(defun %character (x)
+  (cond ((characterp x) x)
+        ((and (stringp x) (= (length x) 1)) (char x 0))
+        ((and (symbolp x) (= (length (symbol-name x)) 1)) (char (symbol-name x) 0))
+        (t (error 'type-error :datum x :expected-type '(or character (string 1) symbol)))))
+
 (defun %upper-case-p (c) (not (eq (%char-downcase c) c)))
 (defun %lower-case-p (c) (not (eq (%char-upcase c) c)))
 (defun %both-case-p (c) (or (%upper-case-p c) (%lower-case-p c)))

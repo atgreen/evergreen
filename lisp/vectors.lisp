@@ -236,6 +236,8 @@
       (when contents-p (%initialize storage contents))
       (return-from %displaced (%wrap storage fill adjustable))))
   (%require (not (or initial-p contents-p)))
+  ;; Displacing to an array of another rank shares its row-major storage.
+  (when (%array-p base) (setf base (%md-storage base)))
   (%require (typep (- (- (array-total-size base) offset) size) '(integer 0 4294967293)))
   (let ((actual (%array-element-type base))
         (width (and (consp type) (eq (car type) 'unsigned-byte)

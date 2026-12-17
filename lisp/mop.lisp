@@ -315,6 +315,16 @@
                    (%select sorted :around) t actual)
     object))
 
+;;; ALLOCATE-INSTANCE: a new instance whose slots are all unbound, with
+;;; no initialization. Initargs are accepted and ignored (CLHS 7.1.3).
+(defun %allocate-instance (class &rest initargs)
+  (declare (ignore initargs))
+  (let* ((meta (if (%meta-p class) class (find-class class)))
+         (storage (%new-instance meta (%initialize-fields meta nil nil t))))
+    (if (eq (%meta-name (%meta-metaclass meta)) 'egcl-ext:funcallable-standard-class)
+        (%callable-wrapper (cons storage nil))
+        storage)))
+
 (defun %change-class (object class &rest args)
   (%change-instance-class object (if (%meta-p class) class (find-class class)) args))
 

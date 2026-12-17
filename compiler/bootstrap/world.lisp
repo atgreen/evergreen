@@ -213,7 +213,7 @@
 ;;; helper for each name. Rows marked :DESIGNATORS take function
 ;;; designators, which their helpers translate like MEMBER-IF's.
 (defparameter *library-functions*
-  '((:sequence "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST"
+  '((:sequence "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST" "CHARACTER"
      "GET-PROPERTIES" "FILL"
      "CHAR-INT" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P" "ALPHA-CHAR-P" "ALPHANUMERICP"
      "GRAPHIC-CHAR-P" "STANDARD-CHAR-P" "DIGIT-CHAR" "CHAR-NAME" "NAME-CHAR"

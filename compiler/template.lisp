@@ -17,7 +17,9 @@
   runtime-failures
   ;; Every tagged home is valid and current: no return roots, no
   ;; register caching. Only then may a stub expose the frame to the GC.
-  runtime-ok)
+  runtime-ok
+  ;; (LABEL OP DONE RESUME BAD-NUMBER) for loop limits that are not fixnums.
+  limit-stubs)
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
@@ -502,6 +504,7 @@
 ;;; passes the kind to %SIGNAL-RUNTIME-ERROR; 0 is a wrong argument count.
 (defconstant +runtime-sequence-error+ 1)
 (defconstant +runtime-size-error+ 2)
+(defconstant +runtime-integer-error+ 3)
 
 (defun runtime-failure-label (c kind)
   (or (cdr (assoc kind (body-code-runtime-failures c)))
@@ -537,11 +540,99 @@
 
 ;;; Emit the stub when an entry check referenced it. Kept out of
 ;;; EMIT-BASELINE, whose frame is close to the home limit.
+;;; A counted loop's limit check. The counter is a fixnum; a bignum limit
+;;; leaves the fast compare for an out-of-line stub (CLHS DOTIMES: a
+;;; negative count runs no iterations).
+(defun emit-exit-compare (c op operands id shuffle inverted-tests bad-number load-home store-home
+                          branch decision)
+  (destructuring-bind (a b done) operands
+    (let ((limit nil) (step (and inverted-tests (gethash id inverted-tests))))
+      (unless (and shuffle (funcall shuffle :compare id c load-home store-home bad-number))
+        (setf limit (fresh-label))
+        (funcall load-home 0 a)
+        (funcall load-home 2 b)
+        (octets c #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+        (funcall branch #x85 limit)
+        (octets c #x48 #x39 #xd0))
+      (if step
+          (progn (emit-loop-backedge c #x8c step) (funcall branch nil done))
+          (funcall decision (if (eq op :exit-ge) #x8d #x8c) done id))
+      ;; Continuing is the backedge to STEP when the test is inverted, or
+      ;; the fall-through after the decision.
+      (when limit
+        (let ((resume (or step (fresh-label))))
+          (unless step (mark-label c resume))
+          (push (list limit op done resume bad-number) (body-code-limit-stubs c)))))))
+
+;;; RAX holds the counter and RDX the limit. A counter that left the
+;;; fixnum range keeps the numeric error. A bignum limit is beyond every
+;;; fixnum: its sign decides. Anything else is not an integer.
+(defun emit-limit-stubs (c branch)
+  (loop for (label op done resume bad-number) in (reverse (body-code-limit-stubs c)) do
+    (let ((negative (fresh-label)) (other (fresh-label)))
+      (mark-label c label)
+      (octets c #xf6 #xc2 +fixnum-mask+)  ; test dl,mask: a fixnum limit
+      (funcall branch #x84 bad-number)    ; means the counter overflowed
+      (octets c #x48 #x89 #xd0)           ; mov rax,rdx: the limit
+      (check-rax-tag c +heap-tag+ other)
+      (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +bignum-layout+ #x0f #x85)
+      (reference c 0 other)
+      ;; cmp qword [rax+8-tag],0: the tagged signed limb count.
+      (octets c #x48 #x83 #x78 (ldb (byte 8 0) (- 8 +heap-tag+)) 0)
+      (funcall branch #x8c negative)
+      (funcall branch nil (if (eq op :exit-ge) resume done))
+      (mark-label c negative)
+      (funcall branch nil (if (eq op :exit-ge) done resume))
+      ;; LOOP BELOW also counts here and takes real limits: a ratio or
+      ;; float keeps the numeric path. Only a non-number is a type error.
+      (mark-label c other)
+      (let ((non-real (if (body-code-runtime-ok c)
+                          (runtime-failure-label c +runtime-integer-error+)
+                          bad-number)))
+        (octets c #x83 #xf8 +single-tag+ #x0f #x84)
+        (reference c 0 bad-number)
+        (check-rax-tag c +heap-tag+ non-real)
+        (dolist (layout (list +ratio-layout+ +double-layout+))
+          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
+          (reference c 0 bad-number))
+        (funcall branch nil non-real)))))
+
+;;; At the transfer label of a frame with handlers or bindings: an error
+;;; code still pending from a failed check or helper becomes its Lisp
+;;; condition here, in this frame's dynamic context, through the same
+;;; poll-shaped runtime site (kind 16 + code). A handler's transfer comes
+;;; back to TRANSFER; an unhandled signal leaves the code, as before.
+(defun emit-pending-conversion (c branch transfer)
+  (when (body-code-runtime-ok c)
+    (let ((skip (fresh-label)) (return (fresh-label)))
+      (octets c #x49 #x8b #x47 +exec-pending+)    ; mov rax,[r15+pending]
+      (octets c #x48 #x85 #xc0)                   ; test rax,rax
+      (funcall branch #x84 skip)
+      (octets c #x48 #x83 #xf8 9)                 ; cmp rax,9: the largest error code
+      (funcall branch #x87 skip)
+      (octets c #x48 #x83 #xf8 6)                 ; cmp rax,6: DELIVER is a transfer
+      (funcall branch #x84 skip)
+      (octets c #x4d #x8b #x47 +exec-nil+)        ; mov r8,[r15+nil]: no datum
+      (octets c #x8d #x0c #x45) (little c 32 4)   ; lea ecx,[rax*2+32]: fixnum 16+code
+      (octets c #x49 #x8b #x87) (little c +exec-runtime-error+ 4)
+      (octets c #x4c #x89 #xff)                   ; mov rdi,r15
+      (octets c #x48 #x89 #xee)                   ; mov rsi,rbp
+      (octets c #x48 #x8d #x15)                   ; lea rdx,[rip+return]
+      (reference c 3 return)
+      (octets c #xff #xd0)                        ; call rax
+      (mark-label c return)
+      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      (octets c #x85 #xc0)                        ; test eax,eax
+      (funcall branch #x85 transfer)
+      (mark-label c skip))))
+
 (defun emit-entry-arity-stub (c branch transfer)
   (when (body-code-entry-arity c)
     (mark-label c (body-code-entry-arity c))
     (emit-arity-signal c)
     (funcall branch nil transfer))
+  ;; Limit stubs may reference the runtime-error stubs, so they go first.
+  (emit-limit-stubs c branch)
   (emit-runtime-failure-stubs c branch transfer))
 
 (defun emit-capture (c)
@@ -2448,16 +2539,8 @@
                  (emit-real-branch c id operands entry-test deferred-literal transfer
                                    #'load-home #'branch #'decision)))
             ((:exit-ge :exit-lt)
-             (destructuring-bind (a b done) operands
-               (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home bad-number))
-                 (load-home 0 a)
-                 (load-home 2 b)
-                 (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
-                 (branch #x85 bad-number)
-                 (emit #x48 #x39 #xd0))
-               (let ((step (and inverted-tests (gethash id inverted-tests))))
-                 (if step (progn (emit-loop-backedge c #x8c step) (branch nil done))
-                     (decision (if (eq op :exit-ge) #x8d #x8c) done id)))))
+             (emit-exit-compare c op operands id shuffle inverted-tests bad-number
+                                #'load-home #'store-home #'branch #'decision))
             ((:ash-right :logand)
              (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))
             (:character
@@ -2864,6 +2947,7 @@
       ;; on transfer. Landing numbers never escape their owning body.
       (when (or landings (find :bind-special operations :key #'second)
                 (find :bind-progv operations :key #'second))
+        (emit-pending-conversion c #'branch transfer)
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))

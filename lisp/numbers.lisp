@@ -437,13 +437,15 @@
         real
         (%make-complex real imag)))
 
+  ;; The complex accessors are unchecked primitives: test first.
   (defun %realpart (x)
-    (if (typep x '(or fixnum bignum ratio single-float double-float))
-        x
-        (%complex-real x)))
+    (cond ((typep x '(or fixnum bignum ratio single-float double-float)) x)
+          ((complexp x) (%complex-real x))
+          (t (error 'type-error :datum x :expected-type 'number))))
 
   (defun %imagpart (x)
     (cond ((typep x '(or fixnum bignum ratio)) 0)
           ((typep x 'single-float) (egcl-prim:bits-single 0))
           ((typep x 'double-float) (egcl-prim:words-double 0 0))
-          (t (%complex-imag x)))))
+          ((complexp x) (%complex-imag x))
+          (t (error 'type-error :datum x :expected-type 'number)))))
