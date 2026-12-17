@@ -1046,10 +1046,12 @@ def check_repeated_vector(call, work):
 
 
 def check_strided_reads(call, work):
-    for name, op, kind in (("stride-vector", "svref", "t"),
+    for name, op, kind in (("stride-typed", "svref", "t"),
+                           ("stride-vector", "svref", "t"),
                            ("stride-octets", "aref", "'(unsigned-byte 8)")):
         call(f"(defparameter *steps* (make-array 20001 :element-type {kind} :initial-element 2))")
-        call(f"(defun {name} (v) (let ((n (length v)) (i 1) (sum 0)) "
+        decl = "(declare (fixnum i))" if name == "stride-typed" else ""
+        call(f"(defun {name} (v) (let ((n (length v)) (i 1) (sum 0)) {decl} "
              f"(tagbody again (if (< i n) (progn (incf sum ({op} v i)) "
              "(incf i 2) (go again)) nil)) sum))")
         deadline = time.monotonic() + 30
@@ -1069,7 +1071,8 @@ def check_strided_reads(call, work):
         loop = ops[poll:back]
         assert not any(text.startswith("call") or "(%rbp)" in text for text in loop), loop
         assert sum(text.startswith("jo ") for text in loop) == 1, loop
-        assert any(text.startswith("add") and "$0x4," in text for text in loop), loop
+        step = next(i for i, text in enumerate(loop) if text.startswith("add") and "$0x4," in text)
+        assert not any("test" in text for text in loop[step + 1:]), loop
         for n, result in ((0, 0), (1, 0), (2, 2), (7, 6), (8, 8)):
             assert call(f"({name} (make-array {n} :element-type {kind} :initial-element 2))") == str(result)
         assert call(f"(progn (setf (aref *steps* 3) 7) (egcl-ext:gc :full t) ({name} *steps*))") == "20005"
