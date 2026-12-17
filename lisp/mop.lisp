@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types*))
+(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -613,7 +613,13 @@
           (when (%class-instance-p object 'standard-method)
             '(standard-method method standard-object)))))
   (when (and (functionp object) (%generic-state object))
-    (return-from %classes '(standard-generic-function generic-function function standard-object)))
+    (return-from %classes
+      ;; DEFGENERIC :GENERIC-FUNCTION-CLASS may have named a subclass.
+      (let* ((table (%read-cell '*generic-classes* nil))
+             (class (and table (gethash object table))))
+        (if class
+            (%meta-precedence class)
+            '(standard-generic-function generic-function function standard-object)))))
   ;; A class is an instance of its metaclass, so methods on CLASS,
   ;; STANDARD-CLASS or a user metaclass apply to it.
   (when (%meta-p object)

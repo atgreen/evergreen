@@ -422,3 +422,39 @@
                   (loop for tail on args by #'cddr thereis (eq (car tail) (first row))))
         (push row missing)))
     (append args (loop for row in (nreverse missing) append (list (first row) (funcall (third row)))))))
+
+;;; The class of the generic function NAME, from DEFGENERIC's
+;;; :GENERIC-FUNCTION-CLASS or ENSURE-GENERIC-FUNCTION (#780): a user
+;;; subclass of STANDARD-GENERIC-FUNCTION. Dispatch, CLASS-OF and TYPEP
+;;; then see the generic as an instance of it.
+(defun %set-generic-function-class (name class)
+  (let ((fn (fdefinition name))
+        (class (if (%meta-p class) class (find-class class))))
+    (unless (%generic-state fn)
+      (error "~S does not name a generic function" name))
+    (unless (member 'generic-function (%meta-precedence class))
+      (error "~S is not a subclass of GENERIC-FUNCTION" (%meta-name class)))
+    (let ((table (or (%read-cell '*generic-classes* nil)
+                     (setf *generic-classes* (make-hash-table :test 'eq)))))
+      (if (eq (%meta-name class) 'standard-generic-function)
+          (remhash fn table)
+          (setf (gethash fn table) class)))
+    fn))
+
+;;; ENSURE-GENERIC-FUNCTION (CLHS 7.7, AMOP): define the generic function
+;;; NAME if it is not one, from LAMBDA-LIST, and give it
+;;; GENERIC-FUNCTION-CLASS.
+(defun %ensure-generic-function (name &rest options &key (lambda-list nil lambda-list-p)
+                                        generic-function-class &allow-other-keys)
+  (declare (ignore options))
+  (let ((existing (and (fboundp name) (fdefinition name))))
+    (cond ((and existing (functionp existing) (%generic-state existing)))
+          (existing (error 'program-error))
+          (t (unless lambda-list-p
+               (error "ENSURE-GENERIC-FUNCTION needs a :LAMBDA-LIST to define ~S" name))
+             ;; The resident compiler's EVAL, found at run time.
+             (funcall (find-symbol "EVAL" "COMMON-LISP")
+                      (list (find-symbol "DEFGENERIC" "COMMON-LISP") name lambda-list)))))
+  (when generic-function-class
+    (%set-generic-function-class name generic-function-class))
+  (fdefinition name))

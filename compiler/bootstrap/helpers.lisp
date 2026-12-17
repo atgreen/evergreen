@@ -389,6 +389,7 @@
                (when binding (setf (gethash binding (session-helpers s)) fn)))))
       ;; Install session-specific adapters after the library defaults.
       ;; BEGIN library table helpers, written by compiler/bootstrap/library-helpers.lisp
+      (helper "ENSURE-GENERIC-FUNCTION" #'ensure-generic-function)
       (helper "RPLACA" #'rplaca)
       (helper "RPLACD" #'rplacd)
       (helper "REVAPPEND" #'revappend)

@@ -93,8 +93,9 @@
         ((%condition-p object) (not (null (member name (%condition-classes object)))))
         ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
         #+egcl
+        ;; Its class may be a subclass, from :GENERIC-FUNCTION-CLASS.
         ((and (functionp object) (%generic-state object))
-         (%inherits-name (find-class 'standard-generic-function) name))
+         (%inherits-name (%class-of object) name))
         ;; A DEFSTRUCT instance, once its STRUCTURE-CLASS exists.
         #+egcl
         ((%structure-lineage object) (not (null (member name (%structure-lineage object)))))))
