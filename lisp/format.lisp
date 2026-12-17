@@ -383,6 +383,14 @@
 
 (declaim (special *print-circle* *print-level* *print-length* *print-array*))
 
+;;; A structure printed as #S(...) is a container: *PRINT-LEVEL* cuts it to
+;;; #, and each slot name and value counts as one *PRINT-LENGTH* element
+;;; (CLHS 22.1.3.12, #796). Returns (NAME . SLOTS) or NIL.
+(defun %printable-structure (v)
+  (and (not (or (numberp v) (symbolp v) (characterp v) (stringp v) (functionp v)))
+       (fboundp '%structure-print-parts)
+       (funcall '%structure-print-parts v)))
+
 ;;; Arrays of rank other than one need the vector library, so the printer
 ;;; reaches its accessors through their symbols: a unit linked without it
 ;;; has no such arrays.
@@ -479,6 +487,15 @@
                                         (%send out "(")
                                         (push (list :row v (1+ depth) 0 (1+ axis) (+ start (* n stride)) dims)
                                               stack)))))))))))
+            (:slots
+             (cond ((null v) (%send out ")"))
+                   ((full-p n) (%send out " ...)"))
+                   (t
+                    (%send out " :")
+                    (%send out (%name-text (symbol-name (car (car v))) escape base))
+                    (%send out " ")
+                    (push (list :slots (cdr v) depth (1+ n)) stack)
+                    (push (list :value (cdr (car v)) depth 0) stack))))
             (:element
              (cond ((eq n (length v)) (%send out ")"))
                    (t
@@ -489,8 +506,10 @@
                           (push (list :element v depth (1+ n)) stack)
                           (push (list :value (aref v n) depth 0) stack))))))
             (otherwise
-             (let ((label (gethash v assigned))
-                   (container (or (consp v) (%container-vector-p v) (%array-p v))))
+             (let* ((label (gethash v assigned))
+                   (struct (and (not (consp v)) (not (vectorp v)) (not (%array-p v))
+                                (%printable-structure v)))
+                   (container (or (consp v) (%container-vector-p v) (%array-p v) struct)))
                (cond
                  (label (%send out "#") (%send out (%integer-text label 10)) (%send out "#"))
                  (t
@@ -514,6 +533,10 @@
                          (enter v)
                          (%send out "#(")
                          (push (list :element v (1+ depth) 0) stack))
+                        (struct
+                         (%send out "#S(")
+                         (%send out (%object-text (car struct) escape base control radix))
+                         (push (list :slots (cdr struct) (1+ depth) 0) stack))
                         ((%array-p v)
                          (enter v)
                          (let ((dims (funcall '%md-dimensions v)) (storage (funcall '%md-storage v)))

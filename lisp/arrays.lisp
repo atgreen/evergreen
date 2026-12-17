@@ -11,9 +11,11 @@
 
 (defun %arrayp (x) (or (%vectorp x) (%array-p x)))
 (defun %array-rank (array)
+  (%check-array array)
   (if (%array-p array) (length (%md-dimensions array)) (progn (%require (%vectorp array)) 1)))
 
 (defun %array-dimension (array axis)
+  (%check-array array)
   (if (%array-p array)
       (let ((dimensions (%md-dimensions array)))
         (%require (and (typep axis '(integer 0 4294967293)) (%below axis (length dimensions))))
