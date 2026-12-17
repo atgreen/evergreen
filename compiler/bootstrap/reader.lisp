@@ -44,8 +44,10 @@
     (and (not (eq syntax :constituent)) (or syntax (find c "()'\";`,")))))
 
 (defun next-char (w stream)
+  ;; A whitespace character given a macro, as by
+  ;; (SET-SYNTAX-FROM-CHAR #\Newline #\;), is that macro (#806).
   (loop for c = (peek-char nil stream nil nil)
-        do (cond ((whitespace c) (read-char stream))
+        do (cond ((and (whitespace c) (not (reader-macro w c))) (read-char stream))
                  ((and (eql c #\;) (not (constituent-override-p w c))) (read-line stream nil nil))
                  (t (return c)))))
 
