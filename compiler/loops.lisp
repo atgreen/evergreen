@@ -133,6 +133,84 @@ operand tags nor the absence of overflow."
                       (return (make-induction :counter counter :bound bound :stride stride
                                               :update update :test test :latch latch))))))))))
 
+(defun private-length-region-p (cfg head forms test owner limit)
+  ;; The front end can reuse scratch homes elsewhere. None may carry
+  ;; a value into the header or out of LENGTH except for its result.
+  (let ((ids (mapcar #'first forms)) (jumps 0) temps labels comparison)
+    (dolist (form forms)
+      (when (eq :label (second form)) (push (third form) labels)))
+    (dolist (block (cfg-blocks cfg))
+      (dolist (inst (bb-instructions block))
+        (let ((writes (instruction-writes inst)))
+          (when (member owner writes) (return-from private-length-region-p nil))
+          (cond ((member (instruction-id inst) ids)
+                 (dolist (home writes)
+                   (when (or (< home (core-function-arity (cfg-core cfg)))
+                             (mask-member-p home (instruction-live-before head)))
+                     (return-from private-length-region-p nil))
+                   (pushnew home temps)))
+                (t
+                 (when (= (instruction-id inst) (first test)) (setf comparison inst))
+                 (when (or (member limit writes)
+                           (member (instruction-op inst) '(:push-block :push-tags :push-cleanup)))
+                   (return-from private-length-region-p nil))
+                 (when (member (egcl.abi::core-contract-control (instruction-contract inst))
+                               '(:eq :nil :exit :miss :jump))
+                   (let ((target (instruction-immediate inst)))
+                     (when (member target labels) (return-from private-length-region-p nil))
+                     (when (eq target (instruction-immediate head)) (incf jumps)))))))))
+    (and comparison (= jumps 1) (not (member (third test) temps))
+         (loop for home in temps
+               always (or (= home limit)
+                          (not (mask-member-p home (instruction-live-before comparison))))))))
+
+(defun loop-length-prefix (cfg head start)
+  ;; Recognize SEQUENCE-LENGTH from the shared front end. Its list arm
+  ;; is unreachable on the guarded path. Keep the entire expression
+  ;; together, including internal labels, source sites and the list poll.
+  (let* ((body (if (eq (second (fourth start)) :copy) (cdddr start) (cddr start)))
+         (shape '(:copy :constant :symbol :tag-test :branch-nil
+                  :label :branch-nil :poll :cdr :constant :add :jump
+                  :label :vector-call :label))
+         (end (nthcdr (length shape) body))
+         (test (first end)))
+    (when (and (eq :poll (second (second start)))
+               (eq :branch-real-ge (second test))
+               (loop for form in body for kind in shape always (eq kind (second form))))
+      (let ((forms (ldiff body end)))
+        (destructuring-bind (input zero truth tag dispatch walk done-test poll cdr one add jump
+                             vector-label size join) forms
+          (declare (ignore poll cdr one add))
+          (let ((owner (fourth input)) (cursor (third input)) (limit (third size)))
+            (when (and (< owner (core-function-arity (cfg-core cfg)))
+                       (= 4 (length (remove-duplicates (list cursor limit (third truth) (third tag)))))
+                       (eq (fourth size) :length) (= (fifth size) cursor)
+                       (= (fourth test) limit) (= (third zero) limit)
+                       (eq (sixth tag) :list) (= (fourth tag) cursor)
+                       (= (fifth tag) (third truth)) (= (third dispatch) (third tag))
+                       (eq (fourth dispatch) (third vector-label))
+                       (eq (fourth done-test) (third join))
+                       (eq (third jump) (third walk))
+                       (private-length-region-p cfg head forms test owner limit))
+              (values owner (append forms (ldiff start body) end)))))))))
+
+(defun hoist-helper-length (cfg regions)
+  ;; The sole jump targets the header from the latch. All outside
+  ;; entries must fall through the new preheader before that label.
+  (let* ((core (cfg-core cfg)) (ops (core-function-operations core)))
+    (dolist (region regions)
+      (let* ((head (first (bb-instructions (natural-loop-header region))))
+             (backs (natural-loop-backedges region)))
+        (when (and head (eq :label (instruction-op head)) backs (null (rest backs))
+                   (eq :jump (arc-kind (first backs))))
+          (let ((start (member (instruction-id head) ops :key #'first)))
+            (when (and start (not (eq start ops)))
+              (multiple-value-bind (owner tail) (loop-length-prefix cfg head start)
+                (when owner
+                  (let ((new (copy-core-function core)))
+                    (setf (core-function-operations new) (append (ldiff ops start) tail))
+                    (return-from hoist-helper-length (values new owner))))))))))))
+
 (defun rotated-core (cfg regions)
   "Plan from SSA, then materialize a private Core order for reanalysis.
 The old latch jump enters the test. The body falls through to the same

@@ -593,6 +593,39 @@
   (setf (second (assoc 3 sources)) (second (assoc 1 sources)))
   (allocation-must-fail m plan))
 
+;; A generic LENGTH is private to the loop test. A new core must
+;; carry the protecting entry guard. Reject external entries, live
+;; scratch values and mutations even when the stride is unchanged.
+(let ((egcl.abi::*machine-target* :x64))
+  (flet ((walk (hoisted &key (read :svref) before extra samples)
+           (let* ((ops `((1 :constant 2 1) ,@before
+                         (2 :label outer) (3 :poll) (4 :copy 3 2)
+                         (5 :copy 4 0) (6 :constant 5 0) (7 :symbol 6 0)
+                         (8 :tag-test 7 4 6 :list) (9 :branch-nil 7 vector)
+                         (10 :label walk) (11 :branch-nil 4 join) (12 :poll)
+                         (13 :cdr 4 4 0) (14 :constant 8 1) (15 :add 5 5 8)
+                         (16 :jump walk) (17 :label vector) (18 :vector-call 5 :length 4)
+                         (19 :label join) (20 :branch-real-ge 3 5 done 1)
+                         (21 ,read 9 0 2) ,@extra (22 :constant 10 2)
+                         (23 :add 2 2 10) (24 :jump outer) (25 :label done) (26 :return 2)))
+                  (core (test-core 2 11 ops))
+                  (machine (build-helper-machine core samples))
+                  (result (cfg-core (machine-function-cfg machine))))
+             (assert (eq (core-function-operations core) ops))
+             (if hoisted
+                 (progn
+                   (assert (assoc 0 (machine-function-entry-checks machine)))
+                   (let ((ids (mapcar #'first (core-function-operations result))))
+                     (assert (< (position 18 ids) (position 2 ids) (position 20 ids)))))
+                 (assert (eq result core))))))
+    (walk t)
+    (walk t :read :aref :samples #(21 400 400 0))
+    (walk nil :read :aref)
+    (walk nil :extra '((27 :copy 0 1)))
+    (walk nil :extra '((27 :copy 5 1)))
+    (walk nil :extra '((27 :copy 10 4)))
+    (walk nil :before '((27 :branch-nil 1 outer)))))
+
 ;; Rebinding the limit destroys invariance even with a unit stride.
 (let ((egcl.abi::*machine-target* :x64))
   (dolist (variant '(:bypass :rebind :skip-test))

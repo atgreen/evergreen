@@ -2767,6 +2767,24 @@ either operand order for equality. The compiler accepts two limits.
 * For a positive constant limit, entry checks that the tagged length
   covers the whole loop. The tagged minimum must fit a signed imm32.
 
+For a repeated `(< i (length v))` test in a promoted x86-64 helper,
+T2 can move the shared front end's LENGTH expansion before the loop
+label. It recognizes the contiguous list/vector split after the poll
+and optional index copy. The sole jump to the header must be the latch,
+so all external paths execute the calculation. The input must be an
+unmodified argument. Check the expansion's labels, live homes on entry
+and at the test, and writes to the cached length. A private scratch
+home can be reused later, after its value dies.
+
+Rebuild SSA and the poll maps for a private Core order with the same
+site identities. Install it only if assignment produces an entry check
+for the same simple vector or sampled plain byte vector. Otherwise
+compile the original order. A failed entry guard runs T1 before any
+effects, so a list or adjustable array still gets the original LENGTH
+test on every trip. The loop retains its poll. OSR and the shared T1
+Core keep their original order. This handles one eligible loop per
+helper and does not move arbitrary calls or general sequence reads.
+
 For example, a recursive LABELS walk can stop at `(eq i limit)` where
 `limit` was bound to `(length v)` before the walk. Generic LENGTH may
 merge list and vector paths and lose its inferred range. On the guarded

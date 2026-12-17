@@ -177,3 +177,32 @@ The earlier experiment before the symbol access change was mixed.
 The four original placement ratios in table order were 1.021,
 0.956, 1.046 and 1.014. Timing the driver alongside the kernel
 makes small gains sensitive to both code layout and other work.
+
+### Hoisting repeated LENGTH
+
+Use the same machine and driver with a lexical vector and a fresh
+`(< i (length v))` test on every trip. For example, with the previous
+binary built from 84791268e and the candidate in the second position,
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py OLD NEW --default-promotion \
+  --stride vector --repeat-length --lexical-vector --cpu --pairs 11 --iterations 3500000
+```
+
+Repeat with `--typed`, with `--stride octets`, and with SBCL 2.6.10
+as OLD. Median process CPU ns per visit and paired candidate/old
+95% intervals follow. The SBCL column comes from separate pairs.
+
+| Read | Old | New | New/old | SBCL | New/SBCL |
+|---|---:|---:|---:|---:|---:|
+| SVREF | 1.556 | 0.321 | 0.208 [0.190, 0.209] | 1.513 | 0.212 |
+| Typed SVREF | 1.452 | 0.316 | 0.219 [0.203, 0.220] | 0.249 | 1.270 |
+| Byte AREF | 1.726 | 0.344 | 0.199 [0.193, 0.200] | 2.505 | 0.137 |
+| Typed byte AREF | 1.568 | 0.344 | 0.220 [0.219, 0.262] | 1.054 | 0.326 |
+
+The x86-64 loop keeps the length in a register and ends with the poll,
+`cmp %r8,%rsi` and `jl` back to the body. Typed SVREF still takes 27%
+more CPU than SBCL. Shifting the typed vector helper with an early NIL
+return gave 0.208 [0.201, 0.209] against old EGCL. The T1 control
+gave 1.0001 [0.9997, 1.0003]. These are short loop bodies with 256
+visits per call. The benefit depends on repeating the length test.
