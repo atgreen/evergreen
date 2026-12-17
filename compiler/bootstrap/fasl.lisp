@@ -280,6 +280,9 @@
                (when (and (eq (second data) :local)
                           (funcall 'x64-capture-operation raw (length (cddddr call)) (third data)))
                  (list site definition (packed-core-fields raw) :capture (third data))))
+              ((and (null (second data)) (eq (second call) :forward-call)
+                    (find :cons (core-function-operations core) :key #'second))
+               (live-pair-candidate core site raw))
               ((and (null (second data)) (named-inline-core core nil t))
                (let ((edge (when nested
                              (let* ((fields (car (decode-metadata world (aref child 1))))
@@ -320,7 +323,7 @@
       ((:constant :character) (setf (aref homes dst) (list (second op) src)))
       ;; SETF checks CONSP and branches to a type error on failure.
       (:symbol
-       (unless (eq (aref symbols src) t) (return nil))
+       (unless (and symbols (eq (aref symbols src) t)) (return nil))
        (setf (aref homes dst) :true))
       (:tag-test
        ;; Only the fresh object and its aliases are known non-NIL conses.
@@ -422,31 +425,47 @@
            (if needs-t (subst (list :symbol index) :true results) results))))
 
 #+egcl
+(defun helper-pair-site (core)
+  (when (find :cons (core-function-operations core) :key #'second)
+    (let ((body (without-block-landing core)))
+      (when body
+        (multiple-value-bind (allocation call shape actuals) (funcall 'aggregate-call-site body nil)
+          (declare (ignore shape))
+          (when (and (eq (second allocation) :cons) (eq (second call) :forward-call))
+            (values call allocation actuals)))))))
+
+#+egcl
+(defun live-pair-candidate (core site reader)
+  ;; Live jobs have no symbol pools. Decline paths that need a symbol
+  ;; and leave stack borrowing to the owner at an input boundary.
+  (multiple-value-bind (call allocation actuals) (helper-pair-site core)
+    (when (eql site (first call))
+      (let ((results (pair-result-homes reader nil (cdddr allocation)
+                                        (length (cddddr call)) actuals)))
+        (when results
+          (list site (fourth call) (subst (list :nil) :false results) :pair))))))
+
+#+egcl
 (defun helper-pair-candidate (core pools)
   ;; Keep reader pools on the owner. Export the slot and any proven
   ;; result homes. The ticket pins the callable until publication.
-  (when (find :cons (core-function-operations core) :key #'second)
-    (setf core (without-block-landing core))
-    (unless core (return-from helper-pair-candidate nil))
-    (multiple-value-bind (allocation call shape actuals) (funcall 'aggregate-call-site core nil)
-      (declare (ignore shape))
-      (when (and (eq (second allocation) :cons)
-                 (eq (second call) :forward-call))
-        (let* ((slot (fourth call)) (link (aref (aref pools 0) slot))
-               (fn (and (vectorp link) (null (aref link 1))
-                        (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil)))
-               (record (and fn (gethash fn *loaded-core*)))
-               ;; Nested IFs can leave an unreachable jump to the block
-               ;; landing. Scalar analysis rejects any reachable saved
-               ;; return. Stack borrowing still checks the whole body.
-               (reader (and record (unpack-fasl-body (car record) (cdr record))))
-               (count (length (cddddr call)))
-               (results (and reader (not (member (first call) (core-function-notinline core)))
-                             (pair-result-homes reader (aref (aref (cdr record) 0) 1)
-                                                (cdddr allocation) count actuals))))
-          (when (and reader (or results (funcall 'shared-pair-reader-p
-                                                 (without-block-landing reader) count actuals)))
-            (values (list (first call) slot results :pair) (cons slot fn))))))))
+  (multiple-value-bind (call allocation actuals) (helper-pair-site core)
+    (when call
+      (let* ((slot (fourth call)) (link (aref (aref pools 0) slot))
+             (fn (and (vectorp link) (null (aref link 1))
+                      (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil)))
+             (record (and fn (gethash fn *loaded-core*)))
+             ;; Nested IFs can leave an unreachable jump to the block
+             ;; landing. Scalar analysis rejects any reachable saved
+             ;; return. Stack borrowing still checks the whole body.
+             (reader (and record (unpack-fasl-body (car record) (cdr record))))
+             (count (length (cddddr call)))
+             (results (and reader (not (member (first call) (core-function-notinline core)))
+                           (pair-result-homes reader (aref (aref (cdr record) 0) 1)
+                                              (cdddr allocation) count actuals))))
+        (when (and reader (or results (funcall 'shared-pair-reader-p
+                                               (without-block-landing reader) count actuals)))
+          (values (list (first call) slot results :pair) (cons slot fn)))))))
 
 #+egcl
 (defun helper-t2-input (fn samples hits site definition callee)

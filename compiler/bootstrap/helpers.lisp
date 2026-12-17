@@ -186,6 +186,12 @@
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
+    ;; A private pair wrapper needs just its final reader binding.
+    (when (and name (eq egcl.abi::*machine-target* :x64)
+               (or filep *sample-helper-operands*) (<= (length ops) 16)
+               (null (core-function-notinline core)))
+      (let ((pair (helper-pair-site core)))
+        (when pair (return-from helper-profile-mode (list (first pair))))))
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
                  ;; Small wrappers supply the second edge of an inline path.

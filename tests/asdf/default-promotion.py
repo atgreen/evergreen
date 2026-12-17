@@ -477,6 +477,34 @@ def binding_guard_count(dump, name):
     return guards
 
 
+def check_live_pairs(work, call, dump):
+    for source in ("repl", "file"):
+        reader, caller = source + "-fields", source + "-pair"
+        forms = [f"(defun {reader} (p) (values (car p) (cdr p)))",
+                 f"(defun {caller} (x y) ({reader} (cons x y)))"]
+        if source == "file":
+            (work / "pair.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "pair.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        assert call(f"""(let ((before (egcl-ext:function-tier '{caller})))
+          (dotimes (k 500)
+            (unless (= (loop repeat 100000 sum ({caller} 42 17)) 4200000)
+              (error "wrong field"))
+            (when (= 2 (egcl-ext:function-tier '{caller})) (return)))
+          (list before (egcl-ext:function-tier '{caller})
+                (multiple-value-list ({caller} 13 27))))""") == "(1 2 (13 27))"
+        assert binding_guard_count(dump, caller.upper()) == 1, caller
+        # The hit returns two values directly, without dispatching the reader.
+        code = installed_body(dump, caller.upper())
+        assert bytes.fromhex("b902000000f8") in code, caller
+        call(f"(defun {reader} (p) (egcl-ext:gc :full t) (values p p))")
+        assert call(f"""(let ((i 0))
+          (multiple-value-bind (a b) ({caller} (incf i) (incf i))
+            (list i (eq a b) (car a) (cdr b))))""") == "(2 T 1 2)"
+
+
 def check_live_closures(work, call, dump):
     for source in ("repl", "file"):
         factory = source + "-offset"
@@ -655,6 +683,7 @@ def check(work, disabled, dump=None):
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
+                    check_live_pairs(work, call, dump)
                     check_live_closures(work, call, dump)
                     check_capture_arithmetic(work, call, dump, promoted)
                     check_primary_inlining(work, call, promoted, during_input=True)
