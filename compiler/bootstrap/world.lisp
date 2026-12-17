@@ -42,7 +42,9 @@
          (*source-reader*
            (vector w *package*
                    (if inside (svref outer 2) (lambda (form) (funcall 'eval form)))
-                   (if inside (svref outer 3) (lambda (world value) (declare (ignore world)) value)))))
+                   ;; READ itself accepts any object, even inside a LOAD whose
+                   ;; source is checked for compilable literals (#807).
+                   (lambda (world value) (declare (ignore world)) value))))
     (funcall fn)))
 
 ;;; The resident compiler's session tables, code buffers and installation
@@ -216,7 +218,7 @@
 ;;; EGCL-MOP's other names, such as its generic functions, are ordinary
 ;;; definitions made when the image is built.
 (defparameter *mop-library-functions*
-  '("STRUCTURE-PARTS" "READ-STRUCTURE" "SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
+  '("DEFINE-LOAD-FORM-OBJECT" "LOAD-FORM-OBJECT" "STRUCTURE-PARTS" "READ-STRUCTURE" "SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
     "STANDARD-COMPUTE-DEFAULT-INITARGS" "STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"
     "STANDARD-SLOT-MAKUNBOUND" "CLASS-DIRECT-SUPERCLASSES" "CLASS-DIRECT-SUBCLASSES" "CLASS-PRECEDENCE-LIST"
     "CLASS-DIRECT-SLOTS" "CLASS-SLOTS" "CLASS-DIRECT-DEFAULT-INITARGS" "CLASS-DEFAULT-INITARGS"
@@ -343,7 +345,10 @@
 
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :%evaluator evaluator
-                    :%literal-validator (lambda (world value) (literal-graph world value))))
+                    ;; Objects with MAKE-LOAD-FORM are rebuilt at load time instead.
+                    :%literal-validator (lambda (world value)
+                                          (unless (load-form-tree-p value)
+                                            (literal-graph world value)))))
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
     (setf (world-cl-package w) cl
           (world-keyword-package w) (find-package :keyword)
@@ -505,6 +510,8 @@
                                "COMPUTE-DEFAULT-INITARGS" "FUNCALLABLE-STANDARD-CLASS"
                                ;; EGCL's: DEFGENERIC :GENERIC-FUNCTION-CLASS expands into it.
                                "SET-GENERIC-FUNCTION-CLASS"
+                               ;; What COMPILE-FILE emits for MAKE-LOAD-FORM objects.
+                               "DEFINE-LOAD-FORM-OBJECT" "LOAD-FORM-OBJECT"
                                "METAOBJECT" "SPECIALIZER" "EQL-SPECIALIZER" "SLOT-DEFINITION" "DIRECT-SLOT-DEFINITION" "EFFECTIVE-SLOT-DEFINITION" "STANDARD-SLOT-DEFINITION" "STANDARD-DIRECT-SLOT-DEFINITION" "STANDARD-EFFECTIVE-SLOT-DEFINITION")
                     ;; What the standard SLOT-...-USING-CLASS methods call.
                     :interns '("STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"

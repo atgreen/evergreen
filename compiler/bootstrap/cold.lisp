@@ -459,7 +459,10 @@
       (let ((world (session-world session)))
         (setf (world-evaluator world)
               (lambda (form) (funcall (compile-helper session nil (list form))))
-              (world-literal-validator world) #'literal-graph)))
+              (world-literal-validator world)
+              (lambda (world value)
+                ;; Objects with MAKE-LOAD-FORM are rebuilt at load time instead.
+                (unless (load-form-tree-p value) (literal-graph world value))))))
     (with-input-from-string (input source)
       (if filep
           (let* ((world (session-world session))

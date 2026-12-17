@@ -143,7 +143,9 @@
   (let ((*active-compile-session* s)
         (*source-reader* (vector (session-world s) *package*
                                  (lambda (form) (funcall (compile-helper s nil (list form))))
-                                 #'literal-graph)))
+                                 ;; MAKE-LOAD-FORM rebuilds such objects at load time.
+                                 (lambda (world value)
+                                   (unless (load-form-tree-p value) (literal-graph world value))))))
     (funcall fn)))
 
 ;;; CL:COMPILE. Every function is already native code, so compiling an
