@@ -390,6 +390,8 @@
       (egcl::%exit 1))))
 
 (defun resident-repl (interactive reporter step)
+  ;; Every step is a new invocation; register the arity signaller in each.
+  (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil))
     (unless (eql step 2)

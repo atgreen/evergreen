@@ -1130,6 +1130,14 @@
         ((%input-p x) (if (fboundp '%input-stream-type) (funcall '%input-stream-type x) 'stream))
         ((%output-p x) (if (fboundp '%output-stream-type) (funcall '%output-stream-type x) 'stream))))
 
+;;; Register the wrong-argument-count signaller with the runtime for this
+;;; invocation. Program entries and the REPL call this first.
+(defun %install-arity-signaller ()
+  ;; Through the symbol: units without the conditions library keep the
+  ;; runtime's fatal arity error.
+  (when (fboundp '%signal-arity-error)
+    (%thread-op 35 (fdefinition '%signal-arity-error))))
+
 (defun %user-homedir-pathname (&optional host)
   (%home-path (%getenv "HOME") host))
 

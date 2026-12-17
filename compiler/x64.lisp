@@ -90,7 +90,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
          (rest-p (core-function-rest-p core))
          (frame (egcl.abi::entry-frame-size homes minimum))
          (argument-registers (argument-registers :x64))
-         (arity-error (gensym)) (transfer (gensym))
+         (arity-error (gensym)) (entry-arity (gensym)) (transfer (gensym))
          (entry-miss (gensym))
          (guards (entry-guards g))
          (facts (flow-facts g guards (remove nil (mapcar #'placement-inline
@@ -239,9 +239,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word32 frame)
       (if minimum
           (egcl.abi::emit-ranged-entry c minimum (1- arity) homes argument-registers
-                                       (lambda (h r) (memory #x89 r h)) arity-error rest-p transfer)
+                                       (lambda (h r) (memory #x89 r h)) entry-arity rest-p transfer)
           (progn
-            (egcl.abi::emit-arity-check c arity) (branch #x85 arity-error)
+            (egcl.abi::emit-arity-check c arity) (branch #x85 entry-arity)
             (emit #x31 #xc0)
             (dotimes (i (min 6 arity)) (memory #x89 (nth i argument-registers) i))
             (egcl.abi::emit-incoming c arity (lambda (h r) (memory #x89 r h)))
@@ -468,6 +468,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
       (when (some #'identity guards)
         (label entry-miss)
         (deopt (ssa-node-id (first (graph-nodes g)))))
+      (label entry-arity)
+      (egcl.abi::emit-arity-signal c)
+      (branch nil transfer)
       (label arity-error)
       (emit #x49 #x8b #x47 egcl.abi::+exec-arity-error+
             #x49 #x89 #x47 egcl.abi::+exec-pending+)

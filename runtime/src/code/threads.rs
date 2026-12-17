@@ -137,6 +137,21 @@ pub(super) fn callable_value(exec: &Execution, ctx: &PollContext, callable: usiz
             })
 }
 
+/// Thread operation 35: the Lisp function the runtime calls, nested at the
+/// caller's call site, when a body is entered with the wrong number of
+/// arguments. Kept for this invocation and traced like a handshake.
+pub(super) fn set_arity_signaller(exec: &mut Execution, callable: usize) -> usize {
+    let Some(ctx) = (unsafe { exec.context.cast::<PollContext>().as_mut() }) else {
+        return exec.nil;
+    };
+    if !callable_value(exec, ctx, callable) {
+        exec.pending = exec.type_error;
+        return exec.nil;
+    }
+    ctx.arity_signaller = Some(callable);
+    exec.nil
+}
+
 /// Thread operation 30: run a callable on this thread at its next poll,
 /// nested below the interrupted code (INTERRUPT-THREAD). Returns NIL, or
 /// 0 when an interrupt is already queued. Stage 0 of eg2-ynwn.19: this
@@ -223,6 +238,7 @@ pub(super) unsafe fn dispatch(
         before_env_write: ctx.before_env_write,
         handoff: None,
         handshake: None,
+        arity_signaller: None,
         live: None,
         closure_bindings: ctx.closure_bindings,
         bodies: ctx.bodies,

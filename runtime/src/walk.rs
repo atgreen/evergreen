@@ -22,6 +22,9 @@ pub(crate) struct Boundary {
     pub fp: usize,
     pub pc: usize,
     pub host_fp: usize,
+    // The suspended frame stopped at a call, not a poll: PC is that call's
+    // return address, described by the return maps.
+    pub at_call: bool,
 }
 
 pub(crate) struct Homes {
@@ -69,6 +72,7 @@ pub(crate) unsafe fn suspend<'a>(
     let mut innermost = true;
     let mut locations = Vec::new();
     let mut parent_size = None;
+    let mut at_call = false;
     loop {
         if !fp.is_multiple_of(16) || fp >= host_fp {
             return Err(());
@@ -82,7 +86,7 @@ pub(crate) unsafe fn suspend<'a>(
                 let offset = pc.checked_sub(range.start).filter(|&o| o <= range.len)?;
                 let offset = u32::try_from(offset).ok()?;
                 let meta = range.metadata;
-                let (sites, masks) = if parent_size.is_none() {
+                let (sites, masks) = if parent_size.is_none() && !at_call {
                     (&meta.polls, &meta.poll_masks)
                 } else {
                     (&meta.returns, &meta.return_masks)
@@ -99,6 +103,7 @@ pub(crate) unsafe fn suspend<'a>(
         if parent_size.is_some_and(|n| n != meta.frame.size as usize) {
             return Err(());
         }
+        at_call = false;
         frame(pc);
         // The installer verified tagged_end <= frame.size and the generated
         // prologue reserves exactly that frame before reaching a mapped PC.
@@ -148,6 +153,7 @@ pub(crate) unsafe fn suspend<'a>(
                 break;
             };
             (fp, pc, host_fp, outer) = (boundary.fp, boundary.pc, boundary.host_fp, boundary.prev);
+            at_call = boundary.at_call;
             parent_size = None;
             innermost = false;
             continue;

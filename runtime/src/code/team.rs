@@ -811,6 +811,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     if let &[64, id, callable] = args {
         return unsafe { interrupt(exec, id, callable) };
     }
+    if let &[70, callable] = args {
+        return super::threads::set_arity_signaller(exec, callable);
+    }
     if args == [66] {
         return unsafe { record_suspended_frames(exec) };
     }
