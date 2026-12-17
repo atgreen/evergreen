@@ -877,6 +877,32 @@
     (octets c #x48 #x83 #x3c #x24 6 #x77 8)) ; JA past teardown and JMP
   (octets c #x48 #x8d #x65 0 #x5d #xff #x60 (- +entry-offset+ +callable-tag+)))
 
+(defun emit-symbol-failures (c symbol-calls frame transfer bad-list branch symbol-binding)
+  (when symbol-calls
+    (let ((bad-call (fresh-label)) (unbound-call (fresh-label)))
+      ;; Resolve symbols only after argument evaluation and packing.
+      ;; Preserve RCX and the six argument registers until CALL.
+      (loop for (miss . entry) in symbol-calls do
+        (mark-label c miss)
+        (octets-4 c #x49 #x3b #x47 +exec-nil+)
+        (funcall branch #x84 unbound-call)
+        (octets c #x41 #x83 #xfb +heap-tag+) ; R11D still contains the low tag
+        (funcall branch #x85 bad-call)
+        (funcall symbol-binding bad-call unbound-call)
+        (funcall branch nil entry))
+      (mark-label c unbound-call)
+      (octets c #x48 #x8d #xa5)
+      (little c (- frame) 4)
+      (octets c #x49 #x8b #x87)
+      (little c +exec-undefined-function+ 4)
+      (octets c #x49 #x89 #x47 +exec-pending+)
+      (funcall branch nil transfer)
+      (mark-label c bad-call)
+      ;; Failed tag checks can still have outgoing arguments on stack.
+      (octets c #x48 #x8d #xa5)
+      (little c (- frame) 4)
+      (funcall branch nil bad-list))))
+
 (defun record-site-p (tail minimum id cold-polls)
   ;; Fixed tail jumps have no return PC. Ranged ones retain the
   ;; fallback CALL even when their request poll is emitted out of line.
@@ -1977,8 +2003,7 @@
         (environment (environment-home operations arity))
         (exact-rest nil) (return-labels nil)
         (drain (and rest-p minimum (<= arity 128) (rest-drain-sites operations)))
-        (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-call (fresh-label))
-        (unbound-call (fresh-label)) (symbol-calls nil)
+        (bad-arity (fresh-label)) (transfer (fresh-label)) (symbol-calls nil)
         (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
         (cold-arithmetic nil)
         (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
@@ -2666,29 +2691,7 @@
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)
       (emit-indexed-failures c transfer return-roots #'load-home)
-      ;; Resolve symbols only after argument evaluation and packing.
-      ;; Preserve RCX and the six argument registers until CALL.
-      (loop for (miss . entry) in symbol-calls do
-        (mark-label c miss)
-        (octets-4 c #x49 #x3b #x47 +exec-nil+)
-        (branch #x84 unbound-call)
-        (emit #x41 #x83 #xfb +heap-tag+) ; R11D still contains the low tag
-        (branch #x85 bad-call)
-        (symbol-binding bad-call unbound-call)
-        (branch nil entry))
-      (when symbol-calls
-        (mark-label c unbound-call)
-        (emit #x48 #x8d #xa5)
-        (little c (- frame) 4)
-        (emit #x49 #x8b #x87)
-        (little c +exec-undefined-function+ 4)
-        (emit #x49 #x89 #x47 +exec-pending+)
-        (branch nil transfer)
-        (mark-label c bad-call)
-        ;; Failed tag checks can still have outgoing arguments on stack.
-        (emit #x48 #x8d #xa5)
-        (little c (- frame) 4)
-        (branch nil bad-list))
+      (emit-symbol-failures c symbol-calls frame transfer bad-list #'branch #'symbol-binding)
       ;; Cold materialization starts with all sources restored to tagged
       ;; homes. Polling must not spill the now obsolete register assignment.
       (when recovery
