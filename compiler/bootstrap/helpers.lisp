@@ -144,20 +144,25 @@
          (member (third call) (cdddr use)) (first use))))
 
 #+egcl
-(defun live-helper-pools (pools fields)
+(defun live-helper-pools (pools fields &optional localp)
   ;; An entry checkpoint cannot allocate in the managed heap. Hand the
-  ;; installer a temporary fifth field containing only relocatable Core.
+  ;; installer only relocatable Core. A lifted leaf can be inlined at
+  ;; its call site but cannot be entered without its environment.
   ;; Keep the ordinary four pools unchanged for boundary compilation.
   (when (and *sample-helper-operands* (eq egcl.abi::*machine-target* :x64)
              fields (not (aref fields 2)))
     (handler-case
         (let ((words (aref fields 4)))
           ;; Leave compact FASL words packed until the worker needs them.
-          (when (if (consp words) (<= (length (car words)) 2048) (<= (length words) 1024))
-            (let ((data (encode-metadata (session-world (resident-session)) (list fields nil))))
+          (when (<= (if (consp words) (ash (length (car words)) -1) (length words))
+                    (if localp 32 1024))
+            (let* ((data (encode-metadata (session-world (resident-session))
+                                          (list fields (and localp :local))))
+                   (bytes (fasl-octets data)))
               (return-from live-helper-pools
-                (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3)
-                        (fasl-octets data))))))
+                (if localp
+                    (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) nil bytes)
+                    (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) bytes))))))
       (error () nil)))
   pools)
 
@@ -268,15 +273,14 @@
                    (when (and name (eq kind :generic))
                      (return-from install (list bytes pools (packed-core-fields core))))
                    (if collect-body (funcall collect-body bytes pools core descriptors)
-                       (let* ((fields (and name (packed-core-fields core)))
-                              (input (live-helper-pools pools fields))
+                       (let* ((fields (and (or name published-name) (packed-core-fields core)))
+                              (input (live-helper-pools pools fields (null name)))
                               (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
                          (cond (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
-                                (retain-local-core fn published-name local-index
-                                                   (vector pools (packed-core-fields core)))
+                                (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))
                          (if (and (eq kind :method)
                                   (<= (length (core-function-operations core)) 5))

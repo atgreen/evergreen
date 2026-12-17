@@ -319,11 +319,19 @@ nested guard selects the wrapper's import table, so identical local
 slot numbers in separate files still refer to independent bindings.
 Each guard reads its binding on every execution.
 
+At a profiled FUNCALL the worker can also inline a lifted closure
+that reads a captured cell or adds or subtracts a single argument.
+The owner retains a compact copy of the leaf's Core under its pinned
+body ID. The worker receives no environment pointers. The generated
+code checks the closure shape and definition and follows the current
+environment and cell on each hit. A guard miss invokes the original
+callable with its arguments intact.
+
 The application reserves recovery space before entering managed code.
 Straight-line arithmetic leaves without calls or polls initialize dead
 T1 homes on recovery, after restoring the live operands. Other paths
-retain the ordinary frame initialization. New imports, deeper paths,
-closure and method selection still use the input boundary path.
+retain the ordinary frame initialization. New imports, deeper paths
+and method selection still use the input boundary path.
 
 If a boundary job finishes while an input is running, the owner can
 keep its reply with the original compilation ticket until a boundary

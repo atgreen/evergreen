@@ -383,15 +383,19 @@ def check_application_frames(work, call, dump, disabled, promoted):
                 "(egcl-ext:gc :full t) (list (funcall fn) z))") == "(49 9)"
 
 
-def binding_guard_count(dump, name):
-    # Promoted callees no longer increment T1 counters. Inspect the
-    # actual T2 load record for the guard against the pinned identity.
+def installed_body(dump, name):
     marker = f"T2:COMMON-LISP-USER::{name}\0".encode()
     with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
         start = data.find(marker)
         assert start >= 56, marker
         size = int.from_bytes(data[start - 16:start - 8], "little")
-        code = data[start + len(marker):start + len(marker) + size]
+        return data[start + len(marker):start + len(marker) + size]
+
+
+def binding_guard_count(dump, name):
+    # Promoted callees no longer increment T1 counters. Inspect the
+    # actual T2 load record for the guard against the pinned identity.
+    code = installed_body(dump, name)
     guards = 0
     for i in range(len(code) - 22):
         if (code[i:i + 2] == b"\x48\xa1" and code[i + 10:i + 12] == b"\x49\xbb"
@@ -400,6 +404,42 @@ def binding_guard_count(dump, name):
             assert b"\x0f\x57\xc0" not in code[:i], name
             guards += 1
     return guards
+
+
+def check_live_closures(work, call, dump):
+    for source in ("repl", "file"):
+        factory = source + "-offset"
+        walk = source + "-walk"
+        forms = [
+            f"(defun {factory} (x) (values (lambda (i) (+ i x)) (lambda (y) (setq x y))))",
+            f"(defun {walk} (fn n) (let ((s 0)) (dotimes (i n s) (incf s (funcall fn i)))))",
+        ]
+        if source == "file":
+            (work / "offset.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "offset.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        call(f"(defparameter *pair* (multiple-value-list ({factory} 7)))")
+        call("(defparameter *offset* (first *pair*))")
+        assert call(f"""(let ((before (egcl-ext:function-tier '{walk})))
+          (dotimes (k 1000)
+            (unless (= (loop repeat 10000 sum ({walk} *offset* 8)) 840000)
+              (error "wrong capture"))
+            (when (= 2 (egcl-ext:function-tier '{walk})) (return)))
+          (list before (egcl-ext:function-tier '{walk})))""") == "(1 2)"
+        code = installed_body(dump, walk.upper())
+        assert bytes.fromhex("83780105") in code and bytes.fromhex("817819") in code, walk
+        assert call(f"({walk} ({factory} 10) 3)") == "33"
+        assert call("(funcall (second *pair*) 42)") == "42"
+        call("(egcl-ext:gc :full t)")
+        assert call(f"({walk} *offset* 3)") == "129"
+        assert call(f"({walk} ({factory} most-positive-fixnum) 2)") == str(2**63 - 1)
+        assert call(f"({walk} ({factory} 0.5) 3)") == "4.5"
+        call(f"(defun {factory} (x) (lambda (i) (- x i)))")
+        assert call(f"({walk} ({factory} 10) 3)") == "27"
+        assert call(f"({walk} *offset* 3)") == "129"
+        assert call(f"(let ((n 0)) (list ({walk} (lambda (i) (incf n) (values i 8)) 5) n))") == "(10 5)"
 
 
 def check_live_application(work, call, disabled, dump):
@@ -498,6 +538,8 @@ def check(work, disabled, dump=None):
                 check_saved_cells(call, dump, disabled)
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
+                if not disabled:
+                    check_live_closures(work, call, dump)
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)

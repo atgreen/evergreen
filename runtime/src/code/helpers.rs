@@ -93,6 +93,9 @@ struct LiveInput {
 pub(super) struct Arena {
     // Keyed by the pinned entry counter, independent of FASL-local IDs.
     live_inputs: std::collections::BTreeMap<usize, (usize, LiveInput)>,
+    // Lifted leaves have no standalone promotion request. Their Core
+    // is indexed by pinned body, never by a moving closure address.
+    live_leaves: std::collections::BTreeMap<usize, Vec<u8>>,
     preflight: Preflight,
     // Pinned image functions can be imported directly, without a symbol
     // vector. Index their identities lazily on the first such promotion.
@@ -530,6 +533,7 @@ impl Window {
             self.helpers = Some(Box::new(Arena {
                 preflight: Preflight::default(),
                 live_inputs: Default::default(),
+                live_leaves: Default::default(),
                 originals: Default::default(),
                 code,
                 functions: Default::default(),
@@ -621,7 +625,8 @@ impl Arena {
             if id == owner {
                 break;
             }
-            let Some(source) = self.live_source(id) else {
+            let leaf = self.live_leaves.get(&id);
+            let Some(bytes) = leaf.or_else(|| self.live_source(id).map(|s| &s.bytes)) else {
                 break;
             };
             let Ok(ticket) = self.code.body_ticket(id) else {
@@ -629,12 +634,15 @@ impl Arena {
             };
             *edge = Some((id, ticket.generation));
             targets.push(LiveCallee {
-                core: source.bytes.clone(),
+                core: bytes.clone(),
                 site: sample.site,
                 definition: sample.definition,
                 hits: sample.hits,
                 total: sample.total,
             });
+            if leaf.is_some() {
+                break;
+            }
             current = id;
         }
         input.path.set(path);
@@ -1113,6 +1121,14 @@ impl Arena {
             .code
             .install_body(obj, baseline, children, super::LinkMode::Helper, 0)?;
         if baseline.is_none()
+            && self.recording.is_none()
+            && let Some((heap, pools)) = source
+            && let Some(data) = heap.element(pools, 5)
+            && let Some(bytes) = heap.objects.octet_slice(data)
+            && bytes.len() <= MAX_LIVE_CALLEE_BYTES
+        {
+            self.live_leaves.insert(id, bytes.to_vec());
+        } else if baseline.is_none()
             && self.recording.is_none()
             && let Some(counter) = self.code.bodies[id].counter
             && let Some((heap, pools)) = source
