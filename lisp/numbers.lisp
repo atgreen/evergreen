@@ -265,6 +265,12 @@
 
 (defun %division (x y)
   (%require (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0))))
+  #+egcl
+  ;; The runtime's exact truncating division, in place of repeated
+  ;; doubling and subtraction (eg2-cq1l.13).
+  (multiple-value-bind (q r) (%integer-divide 2 x y)
+    (values (if (%plusp q) (- 0 q) q) (if (%plusp r) (- 0 r) r)))
+  #-egcl
   (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
 
 (defun %ceiling (x &optional (y 1))
