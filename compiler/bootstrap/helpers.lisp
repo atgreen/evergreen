@@ -624,6 +624,7 @@
         (extension 'egcl-ext:function-tier #'egcl-ext:function-tier)
         (extension 'egcl-ext:function-invoke-count #'egcl-ext:function-invoke-count)
         (extension 'egcl-ext:explain-optimization #'egcl-ext:explain-optimization)
+        (extension 'egcl-ext:generic-method-profile #'egcl-ext:generic-method-profile)
         (extension 'egcl-ext:generic-receiver-profile #'egcl-ext:generic-receiver-profile)
         (extension 'egcl-ext:generic-receiver-profile-count #'egcl-ext:generic-receiver-profile-count)
         (extension 'egcl-ext:generic-receiver-profile-distinct-count #'egcl-ext:generic-receiver-profile-distinct-count)

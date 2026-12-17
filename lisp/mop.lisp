@@ -567,8 +567,8 @@
 ;; traced slots. A replacement method list starts a fresh profile.
 ;; 0 holds the method list, 1 and 2 the total and distinct counts,
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
-;; 15 a bounded history of additional instance reader offsets. 13..14
-;; are unused. A cache line is an immutable #(class function offset
+;; 13 the method-list generation, 14 reserved, 15 a bounded history of
+;; additional reader offsets. A line is an immutable #(class function offset
 ;; methods) published with one store, so a caller running in parallel
 ;; with a writer never pairs one class with another's function or slot.
 ;; Keys and counts are statistics; concurrent updates may be lost.
@@ -590,7 +590,8 @@
   ;; its identity stable across method replacement and saved callers.
   (unless (eq methods (aref profile 0))
     (setf (aref profile 11) nil (aref profile 12) nil
-          (aref profile 13) nil (aref profile 14) nil (aref profile 15) nil
+          (aref profile 13) (1+ (or (aref profile 13) 0))
+          (aref profile 14) nil (aref profile 15) nil
           (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
@@ -629,6 +630,37 @@
       (unless (and (eq (car row) :primary) (symbolp (first specs))
                    (or (null (cdr specs)) (eq (second specs) t)))
         (return nil)))))
+
+(defun %resolve-primary (name generation bin ordinal)
+  ;; Resolve on the mutator. Numeric observations are hints. Installation
+  ;; and execution must still guard the actual binding, methods and class.
+  (let* ((p (%receiver-profile name))
+         (state (and p (fboundp name) (%generic-state (fdefinition name))))
+         (methods (car state))
+         (line (and methods (<= 0 bin) (< bin 2) (svref p (+ 11 bin)))))
+    (when (and line (eql generation (svref p 13))
+               (eq methods (svref p 0)) (eq methods (svref line 3))
+               (%receiver-only-methods methods))
+      (let ((class (svref line 0)) (fn (svref line 1)))
+        (when (and (eq class (svref p (+ 3 bin)))
+                   (eq class (%find-class (class-name class) nil))
+                   (functionp fn) (eq fn (second (nth ordinal methods))))
+          line)))))
+
+(defun %generic-method-profile (name)
+  ;; Only direct primary lines have an exact target. Never export a
+  ;; class, closure, cache line or methods list to a background worker.
+  (let ((p (%receiver-profile name)) (rows nil))
+    (when p
+      (dotimes (bin 2)
+        (let ((line (svref p (+ 11 bin))) (generation (svref p 13)))
+          (when line
+            (let ((ordinal (position (svref line 1) (svref line 3)
+                                     :key #'second :test #'eq)))
+              (when (and ordinal (eq line (%resolve-primary name generation bin ordinal)))
+                (push (list (class-name (svref line 0)) generation bin ordinal
+                            (svref p (+ 7 bin))) rows)))))))
+    (nreverse rows)))
 
 (defun %class-pair-methods (methods)
   ;; Check even the rows that failed to match on the training call.

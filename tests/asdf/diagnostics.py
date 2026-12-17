@@ -37,6 +37,20 @@ with tempfile.TemporaryDirectory() as tmp:
 (egcl-ext:generic-receiver-profile 'fruit)
 (egcl-ext:generic-receiver-profile-count 'fruit)
 (egcl-ext:generic-receiver-profile-distinct-count 'fruit)
+(defparameter *pear* (make-instance 'pear))
+(defparameter *fruit* #'fruit)
+(dotimes (i 31) (fruit *pear*))
+(egcl-ext:generic-method-profile 'fruit)
+(fmakunbound 'fruit)
+(egcl-ext:generic-method-profile 'fruit)
+(defgeneric fruit (x))
+(defmethod fruit ((x pear)) 8)
+(dotimes (i 32) (fruit *pear*))
+(egcl-ext:generic-method-profile 'fruit)
+(dotimes (i 32) (funcall *fruit* *pear*))
+(egcl-ext:generic-method-profile 'fruit)
+(dotimes (i 32) (fruit *pear*))
+(egcl-ext:generic-method-profile 'fruit)
 """
     p = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True,
@@ -48,7 +62,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[:3] == ["SQ", "9", "16"], lines
     assert lines[4:11] == ["(1 2)", "*OLD*", "SQ", "6", "(2 1)", "T", "42"], lines
     assert lines[11] == "1", lines
-    assert lines[-4:] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
+    assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
+    # A saved generic can still dispatch, but cannot supply a target
+    # for a different definition under the same name.
+    assert lines[-11] == "((PEAR 1 0 0 32))" and lines[-9] == "NIL", lines
+    assert lines[-5:] == ["((PEAR 2 0 0 32))", "NIL", "NIL", "NIL", "((PEAR 4 0 0 32))"], lines
     dump = (cwd / f"jit-{p.pid}.dump").read_bytes()
     magic, version, header, arch, _, pid, stamp, flags = struct.unpack_from("<6I2Q", dump)
     assert (magic, version, header, arch, pid, flags) == (0x4A695444, 1, 40, 62, p.pid, 0)
