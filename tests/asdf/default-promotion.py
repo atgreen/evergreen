@@ -475,6 +475,51 @@ def check_live_closures(work, call, dump):
         assert call(f"(let ((n 0)) (list ({walk} (lambda (i) (incf n) (values i 8)) 5) n))") == "(10 5)"
 
 
+def check_capture_arithmetic(work, call, dump, promoted):
+    for name, body, expected, opcode in (
+            ("scale", "(* i x)", 196, "48 0f af c7"),
+            ("times", "(* x i)", 196, "48 0f af c7"),
+            ("boundary", "(* i x)", 196, "48 0f af c7"),
+            ("minus", "(- i x)", -28, "49 29 c3"),
+            ("opaque", "(declare (notinline *)) (* i x)", 196, None),
+            ("other", "(max i x)", 56, None)):
+        factory = f"make-{name}"
+        walk = f"sum-{name}"
+        forms = [f"(defun {factory} (x) (values (lambda (i) {body}) (lambda (y) (setq x y))))",
+                 f"(defun {walk} (fn n) (let ((s 0)) (dotimes (i n s) (incf s (funcall fn i)))))"]
+        if name in ("times", "opaque"):
+            (work / "scale.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "scale.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        call(f"(defparameter *pair* (multiple-value-list ({factory} 7)))")
+        call("(defparameter *op* (first *pair*))")
+        if name == "boundary":
+            # Stay below the 16K entry poll and promote between inputs.
+            assert call(f"(dotimes (i 1500) ({walk} *op* 8))") == "NIL"
+            promoted(walk)
+        else:
+            assert call(f"""(progn
+              (dotimes (k 1000)
+                (unless (= (loop repeat 10000 sum ({walk} *op* 8)) {expected * 10000})
+                  (error "wrong closure arithmetic"))
+                (when (= 2 (egcl-ext:function-tier '{walk})) (return)))
+              (egcl-ext:function-tier '{walk}))""") == "2", name
+        code = installed_body(dump, walk.upper())
+        assert (bytes.fromhex("83 78 01 05") in code) == bool(opcode), name
+        if opcode:
+            assert bytes.fromhex(opcode) in code, name
+            call("(funcall (second *pair*) -3)")
+            call("(egcl-ext:gc :full t)")
+            minus = name == "minus"
+            assert call(f"({walk} *op* 3)") == ("12" if minus else "-9")
+            assert call(f"({walk} ({factory} 0.5) 2)") == ("0.0" if minus else "0.5")
+            assert call(f"({walk} ({factory} most-negative-fixnum) 3)") == str(
+                3 + 3 * 2**62 if minus else -3 * 2**62)
+            assert call(f"({walk} (lambda (i) (1+ i)) 3)") == "6"
+
+
 def check_live_application(work, call, disabled, dump):
     # Each definition uses the same local object number. Its entry counter
     # and snapshot must follow the pinned callable across redefinition.
@@ -573,6 +618,7 @@ def check(work, disabled, dump=None):
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
                     check_live_closures(work, call, dump)
+                    check_capture_arithmetic(work, call, dump, promoted)
                     check_primary_inlining(work, call, promoted, during_input=True)
                     for name in ("LIVE-PRIMARY", "FILE-PRIMARY"):
                         code = installed_body(dump, name)

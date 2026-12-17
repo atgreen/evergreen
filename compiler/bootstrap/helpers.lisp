@@ -144,6 +144,14 @@
          (member (third call) (cdddr use)) (first use))))
 
 #+egcl
+(defun fixed-product-import-p (pools)
+  ;; Only a direct library callable is immutable. Late-bound imports
+  ;; have a descriptor instead, even when their current value is *.
+  (let ((links (aref pools 0)))
+    (and (= 1 (length links)) (functionp (aref links 0))
+         (eq (aref links 0) (gethash '* (session-helpers (resident-session)))))))
+
+#+egcl
 (defun live-helper-pools (pools fields &optional localp profile-index state-index)
   ;; An entry checkpoint cannot allocate in the managed heap. Hand the
   ;; installer only relocatable Core. A lifted leaf can be inlined at
@@ -157,8 +165,9 @@
           (when (<= (if (consp words) (ash (length (car words)) -1) (length words))
                     (if localp 32 1024))
             (let* ((data (encode-metadata (session-world (resident-session))
-                                          (list fields (cond (profile-index :generic)
-                                                             (localp :local)))))
+                                          (cond (profile-index (list fields :generic))
+                                                (localp (list fields :local (fixed-product-import-p pools)))
+                                                (t (list fields nil)))))
                    (bytes (fasl-octets data)))
               (return-from live-helper-pools
                 (cond (profile-index

@@ -278,8 +278,8 @@
                ;; The capture template checks the callable version and
                ;; reads the actual environment on each hit.
                (when (and (eq (second data) :local)
-                          (funcall 'x64-capture-operation raw (length (cddddr call))))
-                 (list site definition (packed-core-fields raw))))
+                          (funcall 'x64-capture-operation raw (length (cddddr call)) (third data)))
+                 (list site definition (packed-core-fields raw) :capture (third data))))
               ((and (null (second data)) (named-inline-core core nil t))
                (let ((edge (when nested
                              (let* ((fields (car (decode-metadata world (aref child 1))))
@@ -494,7 +494,8 @@
                                        (consp (car target)) (eq :local (caar target)))
                                   (let ((body (unpack-fasl-body (car target) (cdr target))))
                                     (when (<= (length (core-function-operations body)) 5)
-                                      (list site definition (packed-core-fields body)))))
+                                      (list site definition (packed-core-fields body) :capture
+                                            (fixed-product-import-p (aref (cdr target) 0))))))
                                  ;; Dispatch counts every receiver. Use that full
                                  ;; population for the usual 256/95% gate and
                                  ;; corroborate the selected callable at this site.

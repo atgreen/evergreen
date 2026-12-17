@@ -3900,12 +3900,22 @@
         (egcl.abi::mark-label c miss)
         hit))))
 
-(defun x64-capture-operation (core count)
+(defun x64-capture-operation (core count product-import)
   ;; Only single-result leaves. A miss can replay the whole call because
   ;; no operation in this prefix has a visible effect.
   (cond ((and (zerop count) (captured-value-reader-p core)) :read)
         ((and (= count 1) (fixed-core-p core 1)
               (= 5 (length (core-function-operations core))))
+         ;; The fixed * helper is a tail call. Its first argument is
+         ;; copied before the second is evaluated in either order.
+         (when (and product-import (null (core-function-notinline core))
+                    (member (mapcar #'cdr (core-function-operations core))
+                            '(((:environment 1) (:car 3 1) (:copy 2 0) (:car 4 3)
+                               (:forward-call nil 0 2 4))
+                              ((:environment 1) (:car 2 1) (:car 3 2) (:copy 4 3)
+                               (:forward-call nil 0 4 0)))
+                            :test #'equal))
+           (return-from x64-capture-operation :rational-product))
          (destructuring-bind (env cell value op ret) (core-function-operations core)
            (when (and (equal (cdr env) '(:environment 1))
                       (equal (cdr cell) '(:car 2 1))
@@ -3915,7 +3925,8 @@
                       (equal (cdr ret) '(:return 4))
                       (not (member (first op) (core-function-notinline core))))
              (cond ((and (eql 3 (fourth op)) (eql 0 (fifth op))) (second op))
-                   ((and (eq :add (second op)) (eql 0 (fourth op)) (eql 3 (fifth op))) :add)))))))
+                   ((and (eql 0 (fourth op)) (eql 3 (fifth op)))
+                    (if (eq :add (second op)) :add :argument-minus-capture))))))))
 
 (defun x64-inline-capture (c slot definition operation)
   ;; RDI still holds the original argument on every failure edge.
@@ -3946,7 +3957,17 @@
         (fail #x85)
         (x64-test-fixnum c 7)
         (fail #x85)
-        (x64-rr c (if (eq operation :add) #x01 #x29) 0 7)
+        (ecase operation
+          ((:add :sub) (x64-rr c (if (eq operation :add) #x01 #x29) 0 7))
+          (:argument-minus-capture
+           ;; Preserve RDI for the miss. MOV leaves overflow intact.
+           (x64-rr c #x89 11 7)
+           (x64-rr c #x29 11 0)
+           (x64-rr c #x89 0 11))
+          (:rational-product
+           ;; Untag the captured operand only. IMUL checks the tagged
+           ;; result against the signed word range.
+           (egcl.abi::octets c #x48 #xd1 #xf8 #x48 #x0f #xaf #xc7)))
         (fail #x80))
       (egcl.abi::octets c #xe9)
       (egcl.abi::reference c 0 hit)
@@ -4027,7 +4048,7 @@
                ((eql id (first indirect))
                 (unless (eq :primary (fourth indirect))
                   (let* ((core (unpack-core-fields 'callee (third indirect)))
-                         (op (x64-capture-operation core count)))
+                         (op (x64-capture-operation core count (fifth indirect))))
                     (when op (x64-inline-capture c slot (second indirect) op)))))
                (t
                 (let ((site (gethash id readers)))
