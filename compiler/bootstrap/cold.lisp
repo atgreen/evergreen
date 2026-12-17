@@ -399,6 +399,12 @@
                  (egcl.abi::*profile-t1*
                    (cond (heat :arithmetic)
                          ((and archive (profile-library-helper-p world name core)) :heat))))
+            ;; Compact before emitting T1 and retaining Core so both tiers
+            ;; agree on recovery homes. Beyond 16 words frame references
+            ;; also need a full displacement on x86-64.
+            (when (and (eq egcl.abi::*profile-t1* :heat)
+                       (> (core-function-homes core) 16))
+              (pack-local-homes core))
             (setf (aref objects i)
                   (coerce (if release
                               (emit-release-body core (1+ i))

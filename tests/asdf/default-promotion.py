@@ -75,6 +75,22 @@ def installed(dump, marker):
         return data.find(marker) >= 0
 
 
+def check_stream_frame(dump, marker):
+    # The jitdump load record puts code immediately after the terminated
+    # name. Bound the frame without fixing its exact spill count.
+    with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        start = data.find(marker)
+        assert start >= 0, marker
+        entry = data[start + len(marker):start + len(marker) + 11]
+    assert entry.startswith(bytes.fromhex("55 48 89 e5 48")), entry.hex()
+    if entry[5:7] == bytes.fromhex("81 ec"):
+        size = int.from_bytes(entry[7:11], "little")
+    else:
+        assert entry[5:7] == bytes.fromhex("83 ec"), entry.hex()
+        size = entry[7]
+    assert size <= 320, (marker, size)
+
+
 def check_saved_streams(call, dump, disabled):
     markers = [b"T2:EGCL-STREAMS::%WRITE-CHAR\0",
                b"T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING\0"]
@@ -98,6 +114,16 @@ def check_saved_streams(call, dump, disabled):
             output(64)
             time.sleep(.02)
     assert installed(dump, markers[1]) != disabled
+    for marker in markers:
+        check_stream_frame(dump, marker.replace(b"T2:", b"T1:"))
+        if not disabled:
+            check_stream_frame(dump, marker)
+    # Survive buffer growth and a collection with earlier chunks live.
+    assert call(r'(let ((s (make-string-output-stream)) (expected (make-string 4097))) '
+                r'(dotimes (i 4097) (let ((c (if (evenp i) #\λ #\x))) '
+                r'(setf (char expected i) c) (write-char c s)) '
+                r'(when (= i 2048) (egcl-ext:gc :full t))) '
+                r'(string= expected (get-output-stream-string s)))') == "T"
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\λ s) '
                 r'(write-string "ab" s) (egcl-ext:gc :full t) (write-char #\😀 s) '
                 r'(list (get-output-stream-string s) (get-output-stream-string s) '
