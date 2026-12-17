@@ -389,7 +389,7 @@
              (walk (x)
                (cond ((gethash x source) x)
                      ((member x '(block return-from tagbody go when unless macrolet
-                                  gethash length aref funcall copy-list last)) (op x))
+                                  gethash length aref funcall copy-list last min max)) (op x))
                      ((atom x) x)
                      ((eq (car x) 'setq)
                       `(progn ,@(loop for (var value) on (cdr x) by #'cddr
