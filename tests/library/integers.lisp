@@ -62,3 +62,4 @@
 (list (ldb (byte 0 3) -1) (ldb (byte 8 8) -257) (ldb (byte 70 63) -1) (ldb (byte 8 100) (ash 129 100)))
 (let ((x 0)) (list (ldb (byte (incf x) (incf x)) (incf x)) x))
 (let ((x 0)) (list (ldb (byte 8 0) (progn (incf x) 257)) x))
+(list (ldb (byte 0 0) -1) (ldb (byte 62 0) -1) (ldb (byte 63 0) -1) (ldb (byte 8 0) (+ (ash 1 100) 257)) (funcall #'ldb (byte 8 0) -2))

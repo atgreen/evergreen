@@ -934,8 +934,21 @@
              (= (length spec) 3)
              (typep (second spec) '(unsigned-byte 62))
              (typep (third spec) '(unsigned-byte 62)))
-        (list (standard-name s "LDB") (list 'quote (cons (second spec) (third spec)))
-              (second args))
+        (let ((width (second spec)) (pos (third spec))
+              (mask-op (standard-name s "LOGAND"))
+              (field (list 'quote (cons (second spec) (third spec)))))
+          ;; Evaluate the operand once. The original LDB handles bignums
+          ;; and preserves the condition signalled for non-integers.
+          (if (and (zerop pos) (<= width 62)
+                   (not (member mask-op (environment-shadowed env)))
+                   (not (member mask-op (environment-notinline env)))
+                   (not (assoc mask-op (environment-macros env))))
+              (let ((value (gensym)))
+                `(let ((,value ,(second args)))
+                   (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                       (,mask-op ,value ,(ash 4611686018427387903 (- width 62)))
+                       (,(standard-name s "LDB") ,field ,value))))
+              (list (standard-name s "LDB") field (second args))))
         form)))
 
 (defun transform-binary-number (form env)
