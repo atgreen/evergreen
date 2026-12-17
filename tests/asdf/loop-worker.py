@@ -1061,15 +1061,19 @@ def check_strided_reads(call, work):
             time.sleep(.02)
         body = list(installed((work / "profile.dump").read_bytes(),
                               "COMMON-LISP-USER::" + name.upper()))[-1]
-        ops = [text for _, text in decode(body, work)]
+        rows = decode(body, work)
+        ops = [text for _, text in rows]
         read = next(i for i, text in enumerate(ops) if "0x9(%" in text and ",%" in text
                     and (",4)" in text if op == "svref" else "movzbl" in text))
-        test = max(i for i in range(read) if ops[i].startswith("jge"))
-        assert not any(text.startswith("j") for text in ops[test + 1:read]), ops[test:read+1]
-        poll = max(i for i in range(test) if "0x157(%r15)" in ops[i])
-        back = next(i for i in range(read, len(ops)) if ops[i].startswith("jmp"))
-        loop = ops[poll:back]
-        assert not any("mov" in text for text in ops[poll:test]), ops[poll:test]
+        poll = next(i for i in range(read, len(ops)) if "0x157(%r15)" in ops[i])
+        back = poll + 3
+        assert ops[poll + 1].startswith("jne ") and ops[poll + 2].startswith("cmp "), ops[poll:back]
+        assert ops[back].startswith("jl ") and body[rows[back][0]] == 0x7c, ops[back]
+        start = next(i for i, (pc, _) in enumerate(rows) if pc == int(ops[back].split()[1], 16))
+        assert start <= read and ops[start-1].startswith("jmp "), ops[start-1:read+1]
+        assert int(ops[start-1].split()[1], 16) == rows[poll][0]
+        loop = ops[start:back]
+        assert not any(text.startswith("jmp") for text in loop), loop
         assert not any(text.startswith("call") or "(%rbp)" in text for text in loop), loop
         assert sum(text.startswith("jo ") for text in loop) == 1, loop
         step = next(i for i, text in enumerate(loop) if text.startswith("add") and "$0x4," in text)

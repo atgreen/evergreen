@@ -2592,6 +2592,16 @@ a poll, moves its stack map to another instruction, or changes the SSA
 graph. Keep the original layout for a redirected latch, incompatible
 scheduled moves, or OSR entry code.
 
+An ordered real comparison can use the same layout once T2 has
+assigned a signed comparison and proved both fixnum tags. Move
+the original poll, optional index copy and test together. The
+initial jump skips the body. The backward JL enters the body
+on success, and the exit jumps to its original target, including
+any edge moves. TAGBODY may leave an unreachable BIND-VALUES
+after the latch. Neither path falls through to it. An unproved
+comparison keeps the generic real-number helper and original
+control flow.
+
 When the rotated body starts at most 126 bytes before the conditional
 branch, encode the displacement from the end of the two-byte Jcc
 directly. Both addresses move together at installation. Larger bodies
