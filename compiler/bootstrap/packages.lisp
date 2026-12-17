@@ -17,8 +17,11 @@
       (values (registered-package w (string designator)))))
 
 (defun required-target-package (w name)
+  ;; A package designator that names no package is a PACKAGE-ERROR (#375),
+  ;; NIL included: it designates the package named "NIL".
   (let ((pkg (target-find-package w name)))
-    (unless (and pkg (public-package-name w pkg)) (error "Unknown target package ~S" name))
+    (unless (and pkg (public-package-name w pkg))
+      (error 'package-error :package name))
     pkg))
 
 (defun target-find-symbol (w name package)
