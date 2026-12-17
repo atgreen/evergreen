@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_shared_pair(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
+            check_indirect_order(call)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -2110,6 +2111,16 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_indirect_order(call):
+    # Take a callable as SORT does, bypassing direct comparison lowering.
+    call("(defun count-order (predicate n) (let ((count 0)) (dotimes (i n count) "
+         "(when (funcall predicate i n) (incf count)))))")
+    for op in ("<", ">", "<=", ">="):
+        expected = 1024 if op.startswith("<") else 0
+        assert call(f"(let* ((start (egcl-prim:clock 5)) (count (count-order #'{op} 1024))) "
+                    f"(list count (- (egcl-prim:clock 5) start)))") == f"({expected} 0)"
 
 
 def check_masked_arithmetic(call):

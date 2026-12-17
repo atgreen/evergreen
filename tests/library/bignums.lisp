@@ -49,3 +49,9 @@
 (reduce #'+ (loop for i below 1000 collect (expt 2 (+ 60 (mod i 10)))))
 (list (1+ most-positive-fixnum) (1- most-negative-fixnum) (incf *b*) (decf *b* 2))
 (list (evenp (expt 2 70)) (oddp (1+ (expt 2 70))) (logtest (expt 2 70) (expt 2 70)) (boole boole-and (expt 2 70) -1))
+
+;;; Exercise the callable entries independently of direct comparison lowering.
+(defun test-order (f) (list (funcall f 1) (funcall f 1 2) (funcall f 2 1) (funcall f 2 2) (funcall f 1/2 1 2d0 *b*) (funcall f *b* 2d0 1 1/2) (funcall f 1 2 1) (funcall f 2 1 2) (apply f '(2 2 2))))
+(mapcar #'test-order (list #'< #'> #'<= #'>=))
+(defun bad-order (f args) (handler-case (apply f args) (type-error () :bad)))
+(loop for f in (list #'< #'> #'<= #'>=) collect (list (bad-order f '(nil)) (bad-order f '(1 nil)) (bad-order f '(nil 2))))

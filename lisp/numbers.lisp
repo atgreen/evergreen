@@ -91,7 +91,6 @@
     (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
 
 (defun %ordered (relation first more)
-  (unless more (%real-compare first first))
   (loop for next in more do
     (let ((order (%real-compare first next)))
       (unless (cond ((eq order 0) (not (or (eq relation :<) (eq relation :>))))
@@ -101,10 +100,28 @@
     (setf first next))
   t)
 
-(defun %< (x &rest xs) (%ordered :< x xs))
-(defun %> (x &rest xs) (%ordered :> x xs))
-(defun %<= (x &rest xs) (%ordered :<= x xs))
-(defun %>= (x &rest xs) (%ordered :>= x xs))
+;;; Indirect calls (for example SORT predicates) also need a binary
+;;; entry without a rest cons. Unary calls still validate the operand.
+(defun %< (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (eq (%real-compare x y) -1) (or (null more) (%ordered :< y more)))
+      (progn (%real-compare x x) t)))
+
+(defun %> (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (eq (%real-compare x y) 1) (or (null more) (%ordered :> y more)))
+      (progn (%real-compare x x) t)))
+
+(defun %<= (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (not (eq (%real-compare x y) 1)) (or (null more) (%ordered :<= y more)))
+      (progn (%real-compare x x) t)))
+
+(defun %>= (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (not (eq (%real-compare x y) -1)) (or (null more) (%ordered :>= y more)))
+      (progn (%real-compare x x) t)))
+
 ;;; Equality accepts complex numbers, unlike ordered comparisons.
 (defun %number-equal (x y)
   (when (and (typep x 'fixnum) (typep y 'fixnum))
