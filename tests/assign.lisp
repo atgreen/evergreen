@@ -4,6 +4,30 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; The value passed down the copy chain is overwritten before use.
+;; A discarded checked sum, on the other hand, can still overflow.
+(flet ((compile-ops (ops)
+         (let ((m (build-assigned-machine (test-core 2 5 ops) 1 1
+                                          :target :x64 :guard-fixnums t)))
+           (emit-assigned-x64 m)
+           m)))
+  (let ((m (compile-ops '((1 :copy 2 0) (2 :copy 3 2) (3 :copy 4 3)
+                          (4 :constant 4 7) (5 :return 4)))))
+    (dolist (id '(1 2 3))
+      (let ((op (live-site m id)))
+        (assert (and (eq :dead (machine-op-opcode op))
+                     (not (machine-op-inputs op)) (not (machine-op-outputs op)))))))
+  (let ((m (compile-ops '((1 :copy 2 0) (2 :add 3 2 1) (3 :return 0)))))
+    (assert (eq :copy (machine-op-opcode (live-site m 1))))
+    (assert (eq :guard-add (machine-op-opcode (live-site m 2)))))
+  (dolist (read '((1 :car 2 0) (1 :cdr 2 0) (1 :svref 2 0 1)))
+    (let* ((m (compile-ops (list read '(2 :return 0))))
+           (op (live-site m 1)))
+      (assert (and (eq :leaf (machine-op-opcode op))
+                   (machine-op-inputs op) (null (machine-op-outputs op))))
+      (assert (null (assigned-leaf-output (gethash 1 (move-schedule-leaves
+                                                     (schedule-assignment m)))))))))
+
 ;; Keep the original result live at the join. The second expression
 ;; reverses ADD operands and consumes a copy of the original argument.
 (flet ((selected (ops id &optional (guards t))
@@ -1675,6 +1699,9 @@
          (m (build-assigned-machine (test-core 1 7 twice) 954 1
                                     :target :x64 :guard-fixnums :helper)))
     (assert (eq :vector-read (machine-op-opcode (live-site m 8))))
+    (assert (null (machine-op-outputs (live-site m 8))))
+    (assert (machine-op-outputs (live-site m 9)))
+    (emit-assigned-x64 m)
     (assert (zerop (hash-table-count (x64-vector-forwards m (schedule-assignment m) twice)))))
   (let ((egcl.abi::*machine-target* :x64))
     (egcl.abi::save-test "MIXED-BASE" 1 1 1 7 ops)

@@ -328,6 +328,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_wrappers(call, work)
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
+            check_discarded_results(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -1040,6 +1041,23 @@ def check_repeated_vector(call, work):
     # never took the write path. Each second read must see the new value.
     assert call("(let ((v (vector 1 2 3 4))) (maybe-write v 4 v))") == "24"
     assert call("(let ((v (vector 1 2 3 4))) (maybe-write v 4 (copy-seq v)))") == "20"
+
+
+def check_discarded_results(call, work):
+    for kind, form, good, bad in (("car", "(car v)", "'(1)", "42"),
+                                  ("cdr", "(cdr v)", "'(1)", "42"),
+                                  ("svref", "(svref v 1)", "#(5 6)", "#(5)"),
+                                  ("add", "(+ v i)", "11", ":bad")):
+        name = "discard-" + kind
+        call(f"(defun {name} (n v) (dotimes (i n 37) {form}))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} 20000 {good})") == "37"
+            time.sleep(.02)
+        assert call(f"({name} 0 {bad})") == "37"
+        assert call(f"({name} 4 {good})") == "37"
+        assert call(f"(handler-case ({name} 1 {bad}) (type-error () :caught))") == ":CAUGHT"
 
 
 def check_inline_closures(call, work):

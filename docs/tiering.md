@@ -2444,6 +2444,40 @@ result through intervening blocks. An intervening call can preserve
 a proven fixnum expression if its inputs and result still reach
 the use. See the repeated sum in [the benchmarks](../bench/arithmetic/README.md).
 
+### Dead results before register allocation
+
+Assigned x86-64 T2 walks each block backward after value numbering.
+Outgoing edge arguments and recovery snapshots count as uses, even
+when the normal continuation never reads a value. The sweep drops
+unused copies, literal materializations and proven integer operations.
+A dead operation keeps its site number so emission and recovery agree,
+but requests no registers, inputs or destination. Dropping the last
+use can remove an entire chain of copies.
+
+CAR, CDR and SVREF must still reject bad inputs. Their leaf operations
+retain the checks and omit the final field load and result store.
+If a vector guard has already moved to entry and the loop proves the
+bounds, no per-iteration load remains. The pass keeps generic arithmetic,
+overflow guards, calls, multiple-value effects and heap writes. It
+skips grouped and OSR graphs, and does not prune edge parameters.
+
+For example, in a plain worker-enabled session run the following
+function until its tier reaches 2.
+
+```lisp
+(defun walk (n x)
+  (dotimes (i n x)
+    (let* ((a x) (b a) (c b))
+      (declare (ignore c))
+      (incf x i))))
+(walk 20000 0)
+```
+
+Compared to c34fe535, the installed body shrank from 396 to 383
+bytes. The loop no longer emitted `mov %rsi,%rdx` followed by
+`mov %rdx,-0x40(%rbp)`. Its type and overflow checks remained.
+This is a code-size observation only.
+
 ### Reusing successful arithmetic guards in assigned T2
 
 After instruction selection and entry guard placement, [live.lisp](../compiler/live.lisp)
