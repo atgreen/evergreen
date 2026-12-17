@@ -216,7 +216,8 @@
                                     (assoc site (core-function-operations core))))
                          (target (and call (gethash callee *loaded-core*)))
                          (candidate
-                           (cond ((and (eq (second call) :call) (dominant-profile-p hits samples))
+                           (cond ((and (member (second call) '(:call :save-call))
+                                       (dominant-profile-p hits samples))
                                   (let ((choice (named-inline-candidate core (aref (cdr record) 0)
                                                                         call target definition callee)))
                                     (when choice (push (cons (fourth call) callee) pins))

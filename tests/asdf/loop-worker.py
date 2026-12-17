@@ -324,6 +324,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_closure_code(call, work)
             check_inline_closures(call, work)
             check_inline_globals(call, work)
+            check_inline_values(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -901,6 +902,53 @@ def check_inline_globals(call, work):
             assert call("*global-effects*") == "15"
         call(f"(fmakunbound '{step})")
         assert call(f"(handler-case ({walk} 1 10) (undefined-function () :gone))") == ":GONE"
+
+
+def check_inline_values(call, work):
+    for source in ("live", "file"):
+        step, walk = source + "-values-step", source + "-values-walk"
+        forms = [f"(defun {step} (x i) (values (+ i 1) (+ x i)))",
+                 f"(defun {walk} (n x) (dotimes (i n x) "
+                 f"(multiple-value-bind (a b) ({step} x i) (setf x (+ a b)))))"]
+        if source == "file":
+            (work / "results.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "results.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{walk})") != "2":
+            assert time.monotonic() < deadline, walk
+            assert call(f"({walk} 20000 0)") == "400000000"
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + walk.upper()))[-1]
+        assert bytes.fromhex("4d899f18010000") in code, walk
+        assert bytes.fromhex("ff5005") not in code, walk
+        # A known result list needs no packet reservation, push or pop.
+        for offset in (128, 136, 144):
+            assert b"\x41\xff\x97" + struct.pack("<I", offset) not in code, walk
+        call("(egcl-ext:gc :full t)")
+        assert call(f"({walk} 4 0.5d0)") == "16.5d0"
+        # The first result is ready when the second operation overflows.
+        assert call(f"({walk} 4 (- most-positive-fixnum 1))") == str(2**62 + 14)
+        call("(defparameter *result-effects* 0)")
+        call(f"(defun {step} (x i) (incf *result-effects*) (values 1 (+ x i) 99))")
+        assert call(f"(list ({walk} 4 0) *result-effects*)") == "(10 4)"
+
+    # Different return paths bind different numbers of results. The
+    # fourth iteration must clear B, and other iterations discard I.
+    call("(defun choose-pair (x i) (if (eq i 3) (values 5) (values i (+ x i) i)))")
+    call("(defun fold-pair (n x) (dotimes (i n x) (multiple-value-bind (a b) "
+         "(choose-pair x i) (setf x (if b (+ a b) a)))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'fold-pair)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(fold-pair 20000 0)") == str(20000 * 19999 - 7)
+        time.sleep(.02)
+    code = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::FOLD-PAIR"))[-1]
+    assert bytes.fromhex("4d899f18010000") in code and bytes.fromhex("ff5005") not in code
+    assert call("(list (fold-pair 3 0) (fold-pair 4 0) (fold-pair 5 0))") == "(6 5 13)"
 
 
 def check_inline_closures(call, work):

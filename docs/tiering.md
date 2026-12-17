@@ -999,10 +999,10 @@ direct primary methods.
 ### Named calls in the x86-64 background worker
 
 For live REPL and FASL definitions with a jump, T1 can also sample
-primary-value CALL sites with the same bounded counter and NOTINLINE
+CALL and SAVE-CALL sites with the same bounded counter and NOTINLINE
 exclusion. A sample records the version of the callable loaded from
 the binding slot. Recovery skips the sampler and uses the original
-mapped CALL instruction. The verifier checks the entire sequence for
+mapped call instruction. The verifier checks the entire sequence for
 both the full and bounded encodings.
 
 The owner selects a single named or indirect target per job. A named
@@ -1020,6 +1020,15 @@ six arguments each. The child budget is one quarter of the caller's
 operation count, clamped to 16 through 64 operations. Both complete
 recovery frames must fit. Child calls, heap reads needing imported
 pools, dynamic bindings and unsupported control effects are excluded.
+
+When SAVE-CALL immediately precedes BIND-VALUES, each inlined return
+copies its results directly into the caller's binding homes before
+the join. A short return fills missing bindings with NIL. Extra values
+stay live through the return for recovery. The child's homes are
+disjoint from the caller's, so these copies cannot overwrite another
+source. The fast path skips the original binder and needs no runtime
+values packet. On a miss, T1 still executes the original binding
+sequence with its normal multiple-value convention.
 
 The hot path checks the live binding before entering the child. A
 binding miss resumes T1 before the original call. A failed arithmetic
