@@ -778,8 +778,18 @@ fn eligible_library(name: &str, heat: u32) -> bool {
     (heat >= 65_536 && name.starts_with("EGCL-MOP::"))
         || (heat >= 1_048_576
             && (name.starts_with("EGCL-HASH::")
+                || name.starts_with("EGCL-SEQUENCE::")
                 || name.starts_with("EGCL-STREAMS::")
                 || name.starts_with("EGCL-PACKAGES::")))
+}
+
+#[test]
+fn saved_list_scans_need_sustained_heat() {
+    let scan = "EGCL-SEQUENCE::%RASSOC-EQ";
+    assert!(!eligible_library(scan, 1_048_575));
+    assert!(eligible_library(scan, 1_048_576));
+    assert!(!eligible_library("EGCL-SEQUENCE-TEST::F", u32::MAX));
+    assert!(!eligible_saved(scan, u32::MAX, true));
 }
 
 #[test]

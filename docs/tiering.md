@@ -275,6 +275,10 @@ ordinary bundle also retains Core and entry and backedge counters
 for selected library helpers. The builder selects small structure
 accessors, dispatch and table operations, stream functions with a
 character store and package functions that read a symbol value cell.
+Small fixed-arity sequence helpers with a CDR, an identity branch
+and a jump are also eligible, up to 64 Core operations. This includes
+the default RASSOC scan for characters, fixnums and other nonnumeric
+objects. A non-NIL key or a supplied test retains the general path.
 Each selected body has at most 192 Core operations.
 A saved CLOS helper needs at least 65,536 events at one site. Other
 saved helpers need 1,048,576 to avoid starting the worker for routine

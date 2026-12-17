@@ -131,6 +131,37 @@ def check_saved_streams(call, dump, disabled):
                 r'(stream-error () :closed)))))') == '("λab😀" "" :CLOSED)'
 
 
+def check_saved_list_scan(call, dump, disabled):
+    marker = b"T2:EGCL-SEQUENCE::%RASSOC-EQ\0"
+    call(r"(defparameter *pairs* (list nil (cons :first #\x) (cons :last #\a)))")
+    call(r"(defun pair-hits (n) (loop repeat n count (rassoc #\a *pairs*)))")
+    assert call("(pair-hits 1024)") == "1024"
+    assert not installed(dump, marker)
+    assert call("(pair-hits 4000000)") == "4000000"
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not installed(dump, marker):
+            assert time.monotonic() < deadline, marker
+            assert call("(pair-hits 100000)") == "100000"
+            time.sleep(.02)
+    assert installed(dump, marker) != disabled
+    # Mutating a field changes the first match even after a moving GC.
+    call(r"(setf (cdr (second *pairs*)) #\a)")
+    call("(egcl-ext:gc :full t)")
+    assert call(r"(eq (second *pairs*) (rassoc #\a *pairs*))") == "T"
+    assert call(r"(rassoc #\x *pairs*)") == "NIL"
+    assert call("(eq (second *pairs*) (rassoc 97 *pairs*))") == "NIL"
+    assert call("(eq (second *pairs*) (rassoc 97 *pairs* :key #'char-code))") == "T"
+    # A user's comparison must see every visited non-NIL entry.
+    assert call(r"(let ((n 0)) (list (rassoc #\a *pairs* :test "
+                "(lambda (x y) (incf n) (not (eql x y)))) n))") == "(NIL 2)"
+    call("(defun pair-test (x y) (eql x y))")
+    call(r"(defun custom-pair () (rassoc #\a *pairs* :test #'pair-test))")
+    assert call("(eq (second *pairs*) (custom-pair))") == "T"
+    call("(defun pair-test (x y) (not (eql x y)))")
+    assert call("(custom-pair)") == "NIL"
+
+
 def check_saved_hash(call, dump, disabled):
     markers = [b"T2:EGCL-HASH::%EQUAL-HASH\0", b"T2:EGCL-HASH::%GETHASH-UNLOCKED\0"]
     call("(defparameter *table* (make-hash-table :test 'equal))")
@@ -361,6 +392,7 @@ def check(work, disabled, dump=None):
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
                 check_saved_cells(call, dump, disabled)
+                check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled)
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)

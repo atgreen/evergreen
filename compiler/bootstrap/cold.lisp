@@ -91,6 +91,14 @@
              (and (<= (length ops) 192)
                   (loop for op in ops
                         thereis (and (eq (second op) :symbol-cell) (eql (fourth op) 0)))))
+            ((eq package (world-sequence-package world))
+             ;; Small fixed-arity list scans with an identity test.
+             (and (not (core-function-rest-p core))
+                  (null (core-function-minimum core))
+                  (<= (length ops) 64)
+                  (find :cdr ops :key #'second)
+                  (find :branch-eq ops :key #'second)
+                  (find :jump ops :key #'second)))
             ((eq package (world-stream-package world))
              (and (<= (length ops) 192)
                   (find :char-store ops :key #'second)))
