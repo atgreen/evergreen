@@ -269,13 +269,15 @@
   ;; Integers denote original caller homes, never immediate Lisp values.
   (when (and (= count (core-function-arity reader))
              (not (core-function-minimum reader)) (not (core-function-rest-p reader))
-             (<= (length (core-function-operations reader)) 64))
+             ;; SETF emits cold type-error arms. Bound the entire scan
+             ;; separately from the 64 operations we actually interpret.
+             (null (nthcdr 128 (core-function-operations reader))))
     (let ((homes (make-array (core-function-homes reader) :initial-element nil))
           (head (first fields)) (tail (second fields))
           (ops (core-function-operations reader)))
       (dotimes (i count)
         (setf (aref homes i) (if actuals (nth i actuals) :pair)))
-      (loop while ops for op = (pop ops) for dst = (third op) for src = (fourth op) do
+      (loop repeat 64 while ops for op = (pop ops) for dst = (third op) for src = (fourth op) do
         (case (second op)
           (:copy (setf (aref homes dst) (aref homes src)))
           ((:car :cdr)

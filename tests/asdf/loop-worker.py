@@ -2412,8 +2412,10 @@ def check_pair_identity(call, work):
             ("literals", "(setf (car q) -77) (values (car p) #\\Z 42)", "(-77 #\\Z 42)"),
             ("limits", "(values -4611686018427387904 4611686018427387903 (eq p v))",
                        "(-4611686018427387904 4611686018427387903 NIL)"),
+            ("two-writes", "(if (eq p q) (progn (setf (cdr p) (eq p q)) (setf (car q) (car p)) "
+                           "(values (cdr q) (car p) (eq p v))) (values q p v))", "(T 1 NIL)"),
             ("nonnull", "(if p (values (car q) v) p)", "(1 3)")):
-        fn = promote(name, "p v q", body, "p v p", file=name in ("disjoint", "clear"))
+        fn = promote(name, "p v q", body, "p v p", file=name in ("disjoint", "clear", "two-writes"))
         assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
         assert allocated(fn) == "0", name
         code = list(installed((work / "profile.dump").read_bytes(),
@@ -2424,6 +2426,15 @@ def check_pair_identity(call, work):
     call("(defun inspect-clear (p v q) (values p v q))")
     assert call("(multiple-value-bind (a v b) (construct-clear 4 5 6) "
                 "(list (eq a b) v a))") == "(T 6 (4 . 5))"
+    # Four writes exceed the path budget. Six writes in a dead arm
+    # exceed the scan budget even when the proven path is short.
+    for name, body in (
+            ("long-path", "(setf (car p) (eq p q)) " * 4 + "(car q)"),
+            ("large-body", "(if (eq p q) (progn (setf (car p) t) (car q)) (progn "
+                           + "(setf (cdr p) v) " * 6 + "p))")):
+        fn = promote(name, "p v q", body, "p v p")
+        assert call(f"({fn} 1 2 3)") == "T"
+        assert allocated(fn) == "16", name
     # When the proven arm itself escapes, the reader needs a heap pair.
     fn = promote("escape", "p v q", "(if (eq p q) q v)", "p v p")
     assert allocated(fn) == "16"
