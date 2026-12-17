@@ -4,6 +4,27 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; A modular chain must have no observable intermediate. Test the
+;; selector separately from register assignment and the entry fast path.
+(flet ((sites (&key poll escape unknown (mask 255) (op :add))
+         (let* ((ops (append (unless unknown '((1 :constant 0 4294967295)))
+                             `((2 :constant 1 4294967293) (3 :constant 2 ,mask)
+                               (4 :rational-product 3 0 1))
+                             (when poll '((5 :poll)))
+                             `((6 ,op 4 3 1) (7 :logand 5 2 4)
+                               (8 :return 5 ,@(when escape (list escape))))))
+                (cfg (build-loop-ssa (test-core 1 6 ops) 1 1)))
+           (masked-arithmetic-sites cfg (analyze-ranges cfg)))))
+  (let ((plan (sites :op :sub)))
+    (assert (= 3 (hash-table-count plan)))
+    (assert (loop for op being the hash-values of plan
+                  thereis (eq (machine-op-opcode op) :low-product))))
+  (assert (null (sites :poll t)))
+  (assert (null (sites :escape 3)))
+  (assert (null (sites :escape 4)))
+  (assert (null (sites :unknown t)))
+  (assert (null (sites :mask -1))))
+
 ;; The value passed down the copy chain is overwritten before use.
 ;; A discarded checked sum, on the other hand, can still overflow.
 (flet ((compile-ops (ops)

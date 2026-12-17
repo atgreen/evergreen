@@ -165,7 +165,10 @@
          (inputs (loop for name in (machine-op-inputs op)
                        collect (assigned-location plan name point)))
          (lhs (or forward (first inputs))) (rhs (second inputs))
-         (code (machine-op-opcode op)) (imm (machine-op-immediate op))
+         (code (case (machine-op-opcode op)
+                 (:low-add :add) (:low-sub :sub) (:low-and :logand)
+                 (otherwise (machine-op-opcode op))))
+         (imm (machine-op-immediate op))
          ;; A noncommutative operation can reuse the dying RHS register
          ;; only after its value has been consumed. Use RAX in that case.
          (result (if (and (x64-assigned-register dst)
@@ -205,7 +208,16 @@
         (progn
           (assert (eql 0 (machine-op-tie op)))
           (encode-assigned-move c homes load store result lhs)
-          (cond (imm (x64-arithmetic-immediate c code r imm))
+          (cond ((eq code :low-product)
+                 ;; Keep the product tagged. Preserve an aliased RHS
+                 ;; before shifting the destination in place.
+                 (let ((b (if (equal result rhs) 11 (or (x64-assigned-register rhs) 11))))
+                   (when (= b 11)
+                     (encode-assigned-move c homes load store '(:reg 11) rhs))
+                   (egcl.abi::octets c (if (> r 7) #x49 #x48) #xd1 (+ #xf8 (mod r 8))
+                                     (+ #x48 (if (> r 7) 4 0) (if (> b 7) 1 0))
+                                     #x0f #xaf (+ #xc0 (* 8 (mod r 8)) (mod b 8)))))
+                (imm (x64-arithmetic-immediate c code r imm))
                 ((x64-assigned-register rhs)
                  (x64-rr c (ecase code (:add #x01) (:sub #x29) (:logand #x21))
                          r (second rhs)))

@@ -262,14 +262,72 @@
       (finish))
     (nreverse runs)))
 
-(defun select-machine-function (cfg regions analysis target &optional guard-fixnums)
+;; A nonnegative fixnum mask cannot distinguish an exact integer from
+;; its low 63 bits. Follow only consecutive checked operations with one
+;; normal successor. Every intermediate must die at the very next use.
+;; The normal helper has no OSR entry or forced exit inside this region.
+(defun masked-arithmetic-sites (cfg analysis)
+  (let ((facts (range-analysis-inputs analysis)) sites)
+    (labels ((chain (block product)
+               (let ((ranges (gethash product facts)))
+                 (unless (and (integer-fact-p (first ranges)) (integer-fact-p (second ranges)))
+                   (return-from chain nil)))
+               (let ((path (list product)) (producer product))
+                 (loop
+                   (let* ((out (bb-outgoing block)) (edge (find :next out :key #'arc-kind))
+                          (next (and edge (arc-to edge)))
+                          (inst (and next (first (bb-instructions next))))
+                          (op (and inst (instruction-op inst)))
+                          (home (first (instruction-writes producer))))
+                     ;; Checked operations terminate their blocks. Reject
+                     ;; joins and even transparent copies to keep the
+                     ;; proof independent of phi and snapshot rewriting.
+                     (unless (and (member op '(:add :sub :logand))
+                                  ;; Proven integer operations cannot take
+                                  ;; the generic numeric error transfer.
+                                  (every (lambda (e) (or (eq e edge) (eq (arc-kind e) :transfer))) out)
+                                  (null (rest (bb-incoming next)))
+                                  (or (member home (instruction-writes inst))
+                                      (not (mask-member-p home (instruction-live-after inst)))))
+                       (return nil))
+                     (let* ((args (instruction-reads inst))
+                            (pos (position home args))
+                            (other (and pos (nth (- 1 pos) (gethash inst facts)))))
+                       (unless (and pos (= 1 (count home args)) (integer-fact-p other))
+                         (return nil))
+                       (push inst path)
+                       (when (eq op :logand)
+                         (return (and (>= (car other) 0) path))))
+                     (setf producer inst block next))))))
+      (dolist (block (cfg-blocks cfg))
+        (let ((last (car (last (bb-instructions block)))))
+          (when (and last (eq (instruction-op last) :rational-product))
+            (dolist (inst (chain block last))
+              (unless sites (setf sites (make-hash-table)))
+              (let* ((inputs (tagged-operands (instruction-inputs inst)))
+                     (op (instruction-op inst))
+                     (code (ecase op
+                             (:rational-product :low-product) (:add :low-add)
+                             (:sub :low-sub) (:logand :low-and))))
+                ;; Tie a commutative consumer to the dying intermediate
+                ;; rather than overwriting a loop-invariant mask or addend.
+                (when (and (member op '(:add :logand))
+                           (integer-fact-p (first (gethash inst facts))))
+                  (setf inputs (reverse inputs)))
+                (setf (gethash inst sites)
+                      (make-machine-op :source inst :opcode code :tie 0 :clobbers '(:flags)
+                                       :inputs inputs :outputs (tagged-operands (instruction-results inst))))))))))
+    sites))
+
+(defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
   (check-type target (member :x64 :arm64 :s390x :aarch64))
   (let* ((sites (make-hash-table)) singles
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
       (setf (aref blocks (bb-index block))
             (loop for inst in (bb-instructions block)
-                  for selected = (select-operation inst target analysis guard-fixnums)
+                  for selected = (or (and low-sites (gethash inst low-sites))
+                                     (select-operation inst target analysis guard-fixnums))
                   when (member :single-scratch (machine-op-clobbers selected))
                     do (unless singles (setf singles (make-hash-table)))
                        (setf (gethash (instruction-id inst) singles) selected)

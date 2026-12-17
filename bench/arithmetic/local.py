@@ -117,6 +117,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
     callees = ["uiop/launch-program::%signal-to-exit-code"] if image_call else names
 
     def ready():
+        if names == ["mix-loop"]:
+            return sbcl or call("(egcl-ext:function-tier 'mix-loop)") == required
         if observe_helper:
             # The old caller can retire to T1 or keep a generic T2 body.
             # Record both outcomes and require a hot driver in either case.
@@ -133,9 +135,10 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         if cpu:
             before = time.clock_gettime_ns(clock)
         start = time.monotonic_ns()
-        value = call(f"(many-{key} {n}{argument})")
+        value = (call(f"(mix-loop {n} #xffffffff #xfffffffd #xfffffffb)") if key == "mix-loop"
+                 else call(f"(many-{key} {n}{argument})"))
         elapsed = time.monotonic_ns() - start
-        if key == "mix-word":
+        if key in ("mix-word", "mix-loop"):
             assert int(value) == masked_recurrence(n), value
         elif mixed or isinstance(expected, float):
             assert float(value.lower().replace("d", "e")) == expected, value
@@ -219,6 +222,8 @@ def main():
     mode.add_argument("--double-helper", choices=("double", "integers"))
     mode.add_argument("--masked-word", action="store_true",
                       help="iterate a declared unsigned 32-bit affine recurrence")
+    mode.add_argument("--masked-loop", action="store_true",
+                      help="run the masked recurrence inside a single function")
     parser.add_argument("--sbcl-inline", action="store_true")
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
@@ -264,7 +269,13 @@ def main():
         parser.error("--sbcl-inline needs --double-helper or --masked-word and an SBCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.masked_word:
+    if args.masked_loop:
+        names, expected = ["mix-loop"], None
+        sources = ["""(defun mix-loop (n x y z)
+                        (declare (type (unsigned-byte 32) x y z) (type fixnum n)
+                                 (optimize (speed 3) (safety 1)))
+                        (dotimes (i n x) (setq x (logand #xffffffff (+ (* x y) z)))))"""]
+    elif args.masked_word:
         names, expected = ["mix-word"], None
         sources = ["""(defun mix-word (x y z)
                         (declare (type (unsigned-byte 32) x y z) (optimize (speed 3) (safety 1)))
