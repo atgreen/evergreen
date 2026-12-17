@@ -193,6 +193,7 @@ def main():
     mode.add_argument("--image-call", action="store_true", help="call a preloaded UIOP function by name")
     mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
     mode.add_argument("--sum-octets", action="store_true", help="sum 100 bytes with AREF")
+    mode.add_argument("--stride", choices=("vector", "octets"), help="sum the 256 odd-indexed elements")
     parser.add_argument("--equality-limit", choices=("fixed", "length"),
                         help="sum octets with recursive LABELS until the index equals 100 or LENGTH")
     parser.add_argument("--fixnum-sum", action="store_true", help="also declare the octet accumulator")
@@ -225,6 +226,26 @@ def main():
                         (let ((x 0))
                           (dotimes (i n x)
                             (setq x (uiop/launch-program::%signal-to-exit-code x)))))"""]
+    elif args.stride:
+        names, expected = ["stride"], 512
+        vector = args.stride == "vector"
+        kind = "t" if vector else "'(unsigned-byte 8)"
+        layout = "simple-vector" if vector else "(simple-array (unsigned-byte 8) (*))"
+        decl = f"(declare (type {layout} v))" if args.typed else ""
+        counters = "(declare (fixnum i sum))" if args.typed else ""
+        item = "(svref v i)" if vector else "(aref v i)"
+        if args.typed and vector:
+            item = f"(the fixnum {item})"
+        sources = [
+            f"(defparameter *xs* (make-array 513 :element-type {kind} :initial-element 2))",
+            f"""(defun stride (v) {decl}
+                  (let ((n (length v)) (i 1) (sum 0)) {counters}
+                    (tagbody again
+                      (if (< i n) (progn (incf sum {item}) (incf i 2) (go again)) nil))
+                    sum))""",
+            """(defun many-stride (n)
+                 (let ((s 0)) (dotimes (i n s) (incf s (stride *xs*)))))""",
+        ]
     elif args.sum_list:
         names, expected = ["walk-list"], sum(range(-40, 60))
         sources = [

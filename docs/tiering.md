@@ -1456,16 +1456,19 @@ owner's tagged extent. The linker also resolves the operation against
 that owner's actual resume table.
 
 Assigned x86-64 SVREF can also use the relationship between a loop
-index and the length of the vector. This proof is separate from the
-index tag proof. The owner must be the same SSA entry argument through
+index and the length of the vector. Under a successful layout check,
+that relationship proves both the index tag and its bounds. The owner
+must be the same SSA entry argument through
 copies. At a length join every incoming edge must supply that owner's
 size or be dominated by the successful LIST test of that same owner.
 The latter path cannot pass the simple-vector layout check, which
 must dominate the read. No assumption about a mutable fill
 pointer, displaced array, or initial contents is needed.
 
-The induction variable starts at zero and increases by one on its
-single backedge. The continuing edge of the signed comparison must
+The induction variable starts at a nonnegative constant and increases
+by a positive constant on its single backedge. The seed and step must
+both fit 30 unsigned bits. An equality exit additionally requires a
+zero start and unit step. The continuing edge of the comparison must
 dominate both the read and the latch. Consequently each read has
 0 <= index < length, and even the last increment fits in a fixnum.
 The allocator verifier checks the claimed proof before the emitter
@@ -2709,7 +2712,14 @@ with fill pointers, still use the original physical AREF semantics.
 
 For an ordinary fixed-arity x86-64 helper, T2 can move the byte guard
 to function entry. The owner must trace through copies to an argument.
-The index starts at zero and increments by one on the only backedge.
+For an ordered exit the index may start at a nonnegative literal and
+advance by any positive literal step on the only backedge. Both literals
+are capped at 2^30 − 1. Even adding the step to the last possible
+physical vector index fits a fixnum. The loop may overshoot its limit
+because the next comparison runs before another access. For an equality
+exit require a zero start and unit step. The same induction proof applies
+to SVREF under its simple-vector guard, even when generic LENGTH loses
+the index tag fact at a join. It never proves the accumulator's type.
 The continuing arm of the loop test must dominate the read and the
 latch. T2 accepts an exit on greater-than-or-equal or equality, with
 either operand order for equality. The compiler accepts two limits.

@@ -330,6 +330,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_repeated_vector(call, work)
             check_discarded_results(call, work)
             check_store_results(call)
+            check_strided_reads(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -1042,6 +1043,36 @@ def check_repeated_vector(call, work):
     # never took the write path. Each second read must see the new value.
     assert call("(let ((v (vector 1 2 3 4))) (maybe-write v 4 v))") == "24"
     assert call("(let ((v (vector 1 2 3 4))) (maybe-write v 4 (copy-seq v)))") == "20"
+
+
+def check_strided_reads(call, work):
+    for name, op, kind in (("stride-vector", "svref", "t"),
+                           ("stride-octets", "aref", "'(unsigned-byte 8)")):
+        call(f"(defparameter *steps* (make-array 20001 :element-type {kind} :initial-element 2))")
+        call(f"(defun {name} (v) (let ((n (length v)) (i 1) (sum 0)) "
+             f"(tagbody again (if (< i n) (progn (incf sum ({op} v i)) "
+             "(incf i 2) (go again)) nil)) sum))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} *steps*)") == "20000"
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + name.upper()))[-1]
+        ops = [text for _, text in decode(body, work)]
+        read = next(i for i, text in enumerate(ops) if "0x9(%" in text and ",%" in text
+                    and (",4)" in text if op == "svref" else "movzbl" in text))
+        test = max(i for i in range(read) if ops[i].startswith("jge"))
+        assert not any(text.startswith("j") for text in ops[test + 1:read]), ops[test:read+1]
+        for n, result in ((0, 0), (1, 0), (2, 2), (7, 6), (8, 8)):
+            assert call(f"({name} (make-array {n} :element-type {kind} :initial-element 2))") == str(result)
+        assert call(f"(progn (setf (aref *steps* 3) 7) (egcl-ext:gc :full t) ({name} *steps*))") == "20005"
+        # An entry miss must preserve zero trips and the original access semantics.
+        assert call(f"({name} nil)") == "0"
+        if op == "aref":
+            assert call(f"({name} #(0 10 0 20))") == "30"
+        else:
+            assert call(f"({name} #(0 4611686018427387903 0 1))") == "4611686018427387904"
 
 
 def check_discarded_results(call, work):
