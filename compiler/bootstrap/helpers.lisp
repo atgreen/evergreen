@@ -1051,7 +1051,8 @@
                         (intern "%MD-STORAGE" vector))
                   (world-sequence-package w)))
         ;; The printer writes arrays of rank other than one.
-        (import (list (intern "%ARRAY-P" (world-vector-package w)) (intern "%MD-ROWS" (world-vector-package w)))
+        (import (list (intern "%ARRAY-P" (world-vector-package w)) (intern "%MD-ROWS" (world-vector-package w))
+                      (intern "%MD-STORAGE" (world-vector-package w)) (intern "%MD-DIMENSIONS" (world-vector-package w)))
                 (world-stream-package w))
         ;; Gray stream dispatch belongs to the package library.
         (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-input-package w))
