@@ -9,3 +9,4 @@
 (handler-case (read-from-string ":") (error () :error))
 (handler-case (read-from-string "cl-user::") (error () :error))
 (handler-case (read-from-string "|foo|:") (error () :error))
+(let ((sym (intern "" :keyword))) (list (keywordp sym) (keywordp (copy-symbol sym)) (keywordp (make-symbol (symbol-name sym))) (keywordp 'car) (keywordp nil) (keywordp t) (keywordp "") (keywordp (find-package "KEYWORD")) (eq (symbol-package sym) (find-package "KEYWORD"))))

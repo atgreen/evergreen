@@ -315,7 +315,8 @@
   canonical aliases uses index shadows users)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
-  names home-index packages docs pending macro-query standard-macros adopted-keyword-p)
+  names home-index packages docs pending macro-query standard-macros adopted-keyword-p
+  keyword-package)
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -400,7 +401,11 @@
               (push parent parents)
               (push pkg (%package-users parent))))
           (setf (%package-uses pkg) parents)))
-      (%new-registry table homes packages docs pending))))
+      (let ((registry (%new-registry table homes packages docs pending)))
+        ;; %REGISTER and %DELETE-PACKAGE reject changes to KEYWORD.
+        ;; Cache its identity per registry. Symbol homes can still change.
+        (setf (%registry-keyword-package registry) (gethash "KEYWORD" table))
+        registry))))
 
 ;;; Evergreen lib/boot.lisp uses one EQUAL table for all documentation
 ;;; kinds. Scope it to this registry and release keys on removal.
@@ -459,7 +464,9 @@
   (string symbol))
 
 (defun %keywordp (object)
-  (and (symbolp object) (eq (symbol-package object) (find-package "KEYWORD"))))
+  (and (symbolp object)
+       (eq (symbol-package object)
+           (or (%registry-keyword-package *registry*) (find-package "KEYWORD")))))
 
 (defun %copy-name (name)
   (%require (stringp name))
