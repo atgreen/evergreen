@@ -383,9 +383,13 @@
 
 (declaim (special *print-circle* *print-level* *print-length* *print-array*))
 
+;;; Arrays of rank other than one need the vector library, so the printer
+;;; reaches its accessors through their symbols: a unit linked without it
+;;; has no such arrays.
+
 ;;; Objects that *PRINT-CIRCLE* can label when they are reached twice.
 (defun %labellable-p (v)
-  (or (consp v) (vectorp v) (and (symbolp v) (null (symbol-package v)))))
+  (or (consp v) (vectorp v) (%array-p v) (and (symbolp v) (null (symbol-package v)))))
 
 (defun %container-vector-p (v)
   (and (vectorp v) (not (stringp v)) (not (bit-vector-p v))))
@@ -402,7 +406,11 @@
             (when (eq n 0)
               (cond ((consp v) (push (cdr v) stack) (push (car v) stack))
                     ((%container-vector-p v)
-                     (dotimes (i (length v)) (push (aref v i) stack)))))))))
+                     (dotimes (i (length v)) (push (aref v i) stack)))
+                    ;; Library code sees only rank-one arrays: use the storage.
+                    ((%array-p v)
+                     (let ((storage (funcall '%md-storage v)))
+                       (dotimes (i (length storage)) (push (aref storage i) stack))))))))))
     counts))
 
 ;;; Print conses and vectors with an explicit stack, so deep nesting
@@ -413,7 +421,10 @@
 ;;; A container at depth *PRINT-LEVEL* or deeper prints as #, and only
 ;;; the first *PRINT-LENGTH* elements of each one print, then "...".
 ;;; Steps are (KIND OBJECT DEPTH COUNT): DEPTH is the nesting of OBJECT's
-;;; container and COUNT the elements already printed from it.
+;;; container and COUNT the elements already printed from it. An array of
+;;; rank other than one prints as #nA with one (:ROW STORAGE DEPTH COUNT AXIS
+;;; START DIMENSIONS) step per row over its row-major storage; the array and
+;;; its first row share a level, as in SBCL, and each further row adds one.
 (defun %object-text (value escape base control &optional radix)
   (let* ((counts (and *print-circle* (%reference-counts value)))
          (level (and (not *print-readably*) *print-level*))
@@ -448,6 +459,26 @@
                    (t (%send out " . ")
                       (push (list :text ")" 0 0) stack)
                       (push (list :value v depth 0) stack))))
+            (:row
+             (let* ((axis (fifth step)) (start (sixth step)) (dims (seventh step))
+                    (inner (nthcdr (1+ axis) dims)))
+               (cond ((eq n (nth axis dims)) (%send out ")"))
+                     (t
+                      (unless (eq n 0) (%send out " "))
+                      (if (full-p n)
+                          (%send out "...)")
+                          (progn
+                            (push (list :row v depth (1+ n) axis start dims) stack)
+                            (if (null inner)
+                                (push (list :value (aref v (+ start n)) depth 0) stack)
+                                (let ((stride 1))
+                                  (dolist (d inner) (setf stride (* stride d)))
+                                  (if (and level (>= depth level))
+                                      (%send out "#")
+                                      (progn
+                                        (%send out "(")
+                                        (push (list :row v (1+ depth) 0 (1+ axis) (+ start (* n stride)) dims)
+                                              stack)))))))))))
             (:element
              (cond ((eq n (length v)) (%send out ")"))
                    (t
@@ -459,7 +490,7 @@
                           (push (list :value (aref v n) depth 0) stack))))))
             (otherwise
              (let ((label (gethash v assigned))
-                   (container (or (consp v) (%container-vector-p v))))
+                   (container (or (consp v) (%container-vector-p v) (%array-p v))))
                (cond
                  (label (%send out "#") (%send out (%integer-text label 10)) (%send out "#"))
                  (t
@@ -469,7 +500,7 @@
                     (setf (gethash v assigned) next)
                     (%send out "#") (%send out (%integer-text next 10)) (%send out "="))
                   (cond ((and container level (>= depth level)) (%send out "#"))
-                        ((and (%container-vector-p v) (not *print-array*) (not *print-readably*))
+                        ((and (or (%container-vector-p v) (%array-p v)) (not *print-array*) (not *print-readably*))
                          (%send out (%unreadable-array-text v)))
                         ((consp v)
                          (enter v)
@@ -483,6 +514,17 @@
                          (enter v)
                          (%send out "#(")
                          (push (list :element v (1+ depth) 0) stack))
+                        ((%array-p v)
+                         (enter v)
+                         (let ((dims (funcall '%md-dimensions v)) (storage (funcall '%md-storage v)))
+                           (%send out "#")
+                           (%send out (%integer-text (length dims) 10))
+                           (%send out "A")
+                           (if (null dims)
+                               (push (list :value (aref storage 0) (1+ depth) 0) stack)
+                               (progn
+                                 (%send out "(")
+                                 (push (list :row storage (1+ depth) 0 0 0 dims) stack)))))
                         (t (%send out (%atom-text v escape base control radix))))))))))))
     (%get-output-stream-string out)))
 

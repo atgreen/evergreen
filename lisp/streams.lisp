@@ -225,17 +225,16 @@
 ;;; Pretty printer interface. Output is never pretty printed, so there
 ;;; is no logical block and the layout directives have no effect.
 (defun %pprint-list (stream list colon-p)
+  ;; The ordinary printer handles *PRINT-CIRCLE*, *PRINT-LENGTH*, dotted
+  ;; tails and cycles. Without COLON-P the outer parentheses are omitted.
   (let ((dest (%print-destination stream)))
-    (if (listp list)
-        (progn
-          (when colon-p (%format dest "("))
-          (let ((first t))
-            (dolist (x list)
-              (unless first (%format dest " "))
-              (setf first nil)
-              (%format dest "~S" x)))
-          (when colon-p (%format dest ")")))
-        (%format dest "~S" list))
+    (if (or colon-p (not (consp list)))
+        (%format dest "~S" list)
+        (let ((text (%format nil "~S" list)))
+          (if (and (> (length text) 1) (eql (char text 0) #\()
+                   (eql (char text (1- (length text))) #\)))
+              (%format dest "~A" (subseq text 1 (1- (length text))))
+              (%format dest "~A" text))))
     nil))
 
 (defun %pprint-fill (stream list &optional (colon-p t) at-sign-p)
