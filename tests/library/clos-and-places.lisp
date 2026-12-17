@@ -59,3 +59,12 @@
 (let ((resume (lib-retain 3 :saved)))
   (list (multiple-value-list (funcall resume nil))
         (multiple-value-list (funcall resume 4))))
+
+;; One required argument with optional data still orders EQL, classes
+;; and T. Replacing the argument must recompute the applicable methods.
+(progn (defgeneric lib-unary (x &optional y)) t)
+(progn (defmethod lib-unary (x &optional y) (list :any y)) t)
+(progn (defmethod lib-unary ((x number) &optional y) (cons :number (call-next-method))) t)
+(progn (defmethod lib-unary ((x integer) &optional y) (cons :integer (call-next-method))) t)
+(progn (defmethod lib-unary ((x (eql 7)) &optional y) (cons :seven (call-next-method x :new))) t)
+(list (lib-unary 7 :old) (lib-unary 8 :other) (lib-unary 1.5) (lib-unary nil :nil))

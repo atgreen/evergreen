@@ -530,14 +530,16 @@
                                 ((complexp object) '(complex number))
                                 (t (%structure-lineage object))))))))))
 
+(defun %class-member-p (spec classes)
+  (loop while classes do
+    (if (eq spec (car classes)) (return-from %class-member-p t)
+        (setf classes (cdr classes))))
+  nil)
+
 (defun %matches (spec object)
-  (if (eq spec t) t
-      (if (consp spec) (eql object (car (cdr spec)))
-          (let ((classes (%classes object)))
-            (loop while classes do
-              (if (eq spec (car classes)) (return-from %matches t)
-                  (setf classes (cdr classes))))
-            nil))))
+  (cond ((eq spec t) t)
+        ((consp spec) (eql object (second spec)))
+        (t (%class-member-p spec (%classes object)))))
 
 (defun %applicable (method args)
   (let ((specs (third method)))
@@ -549,7 +551,7 @@
         (setf args (cdr args))))
     t))
 
-(defun %earlier (left right args order)
+(defun %earlier (left right args order unary-classes)
   ;; Both methods apply. Compare the first differing specializers in
   ;; argument precedence order, using the actual object's class order.
   (loop while order do
@@ -558,7 +560,7 @@
           (if (consp a)
               (if (not (consp b)) (return-from %earlier t))
               (if (consp b) (return-from %earlier nil)
-                  (let ((classes (%classes (%at args i))))
+                  (let ((classes (or unary-classes (%classes (%at args i)))))
                     (loop while classes do
                       (progn
                         (if (eq (car classes) a) (return-from %earlier t))
@@ -567,11 +569,11 @@
       (setf order (cdr order))))
   nil)
 
-(defun %insert (method sorted args order)
+(defun %insert (method sorted args order unary-classes)
   (if sorted
-      (if (%earlier method (car sorted) args order)
+      (if (%earlier method (car sorted) args order unary-classes)
           (cons method sorted)
-          (cons (car sorted) (%insert method (cdr sorted) args order)))
+          (cons (car sorted) (%insert method (cdr sorted) args order unary-classes)))
       (list method)))
 
 (defun %check-arguments (signature sorted tail)
@@ -599,14 +601,26 @@
           (error "Unknown method keyword ~S" (car unknown)))))))
 
 (defun %applicable-methods (methods args descriptor)
-  (let ((sorted nil) (order (cdr descriptor)))
+  ;; With one required argument, every class test and ordering comparison
+  ;; uses the same precedence list. Compute it lazily so EQL and T alone
+  ;; never need a lookup. Do not retain it across calls or replacements.
+  (let* ((sorted nil) (order (cdr descriptor))
+         (unary (and args order (null (cdr order))))
+         (known nil) (classes nil))
     (loop while methods do
       (progn
-        (when (%applicable (car methods) args)
+        (when (if unary
+                  (let ((spec (car (third (car methods)))))
+                    (cond ((eq spec t) t)
+                          ((consp spec) (eql (car args) (second spec)))
+                          (t (unless known
+                               (setf classes (%classes (car args)) known t))
+                             (%class-member-p spec classes))))
+                  (%applicable (car methods) args))
           ;; The last row is already a singleton list. Consumers only
           ;; traverse the result, so it can share the method list's tail.
           (setf sorted (if (or sorted (cdr methods))
-                           (%insert (car methods) sorted args order)
+                           (%insert (car methods) sorted args order classes)
                            methods)))
         (setf methods (cdr methods))))
     (when sorted (%check-arguments (car descriptor) sorted (nthcdr (length order) args)))

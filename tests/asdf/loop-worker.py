@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_shared_pair(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
+            check_unary_precedence(call)
             check_primary_chain(call)
             check_float_format(call)
             check_rassoc(call)
@@ -2114,6 +2115,24 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_unary_precedence(call):
+    # A string stream needs a fresh precedence list. Adding inapplicable
+    # specializers must not allocate that list again for each method.
+    call("(defgeneric stream-cost (x &optional y))")
+    call("(defmethod stream-cost (x &optional y) 1)")
+    call("(defmethod stream-cost ((x stream) &optional y) 2)")
+    call("(defvar *probe-stream* (make-string-output-stream))")
+    call("(defun stream-test () (let ((n (egcl-prim:clock 5))) "
+         "(dotimes (i 100) (stream-cost *probe-stream* 2)) (- (egcl-prim:clock 5) n)))")
+    assert call("(stream-cost *probe-stream* 2)") == "2"
+    before = call("(stream-test)")
+    for spec in ("string", "character", "integer"):
+        call(f"(defmethod stream-cost ((x {spec}) &optional y) 3)")
+    assert call("(stream-cost *probe-stream* 2)") == "2"
+    after = call("(stream-test)")
+    assert before == after, (before, after)
 
 
 def check_primary_chain(call):
