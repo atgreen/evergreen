@@ -259,6 +259,11 @@
         (when op (list site slot op :linked-double))))))
 
 #+egcl
+(defun pair-result-p (value)
+  ;; Neither an unknown home nor the private pair can escape.
+  (and value (not (eq value :pair))))
+
+#+egcl
 (defun pair-result-homes (reader symbols fields count actuals)
   ;; Evaluate a bounded, effect-free path with a private mutable pair.
   ;; Integers denote original caller homes, never immediate Lisp values.
@@ -277,6 +282,7 @@
            (unless (eq (aref homes src) :pair) (return nil))
            (setf (aref homes dst) (if (eq (second op) :car) head tail)))
           (:nil (setf (aref homes dst) :false))
+          ((:constant :character) (setf (aref homes dst) (list (second op) src)))
           ;; SETF checks CONSP and branches to a type error on failure.
           (:symbol
            (unless (eq (aref symbols src) t) (return nil))
@@ -295,7 +301,7 @@
                       (case (aref homes dst)
                         (:false src)
                         ((:true :pair) nil)
-                        (otherwise (return nil))))
+                        (otherwise (unless (consp (aref homes dst)) (return nil)))))
                      (:branch-eq
                       (let ((a (aref homes dst)) (b (aref homes src)))
                         (cond ((or (null a) (null b)) (return nil))
@@ -313,13 +319,34 @@
            (unless (and (= (length op) 6) (member src '(6 7))
                         (eq (aref homes (fifth op)) :pair)) (return nil))
            (let ((value (aref homes (sixth op))))
-             (unless (integerp value) (return nil))
+             (unless (pair-result-p value) (return nil))
              (if (= src 6) (setf head value) (setf tail value))
              (setf (aref homes dst) value)))
           (:return
            (let ((results (mapcar (lambda (h) (aref homes h)) (cddr op))))
-             (return (and (<= 1 (length results) 3) (every #'integerp results) results))))
+             (return (and (<= 1 (length results) 3) (every #'pair-result-p results) results))))
           (otherwise (return nil)))))))
+
+#+egcl
+(defun pair-result-operands (fn record results)
+  ;; A proven T needs a traced symbol relocation in the caller. Extend
+  ;; only its retained pools, preserving every existing index and the
+  ;; original FASL body. Publication reads these pools again on the owner.
+  (let* ((pools (aref (cdr record) 0)) (symbols (aref pools 1))
+         (needs-t (member :true results))
+         (index (and needs-t (position t symbols))))
+    (when (and needs-t (null index))
+      (let ((body (copy-seq (cdr record))) (extended (copy-seq pools)))
+        (setf index (length symbols)
+              (aref extended 1) (concatenate 'simple-vector symbols (vector t))
+              (aref body 0) extended)
+        (retain-loaded-core fn (car record) body)))
+    (mapcar (lambda (value)
+              (case value
+                (:true (list :symbol index))
+                (:false (list :nil))
+                (otherwise value)))
+            results)))
 
 #+egcl
 (defun helper-pair-candidate (core pools)
@@ -403,6 +430,8 @@
                                   (or (linked-double-candidate core (aref (cdr record) 0))
                                       (multiple-value-bind (pair pin)
                                           (helper-pair-candidate core (aref (cdr record) 0))
+                                        (when (third pair)
+                                          (setf (third pair) (pair-result-operands fn record (third pair))))
                                         (when pin (push pin pins))
                                         pair))))))
                     (values (coerce (encode-metadata (session-world (resident-session))

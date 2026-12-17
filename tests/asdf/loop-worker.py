@@ -2307,7 +2307,7 @@ def check_shared_pair(call, work):
         fn = f"lend-{source}"
         decl = "(declare (dynamic-extent p))" if source == "file" else ""
         forms = [f"(defun {reader} (p q) (values (eq p q) (car q)))",
-                 f"(defun {fn} (x) (let ((p (cons x nil))) "
+                 f"(defun {fn} (x) (declare (notinline {reader})) (let ((p (cons x nil))) "
                  f"{decl} ({reader} p p)))"]
         if source == "file":
             (work / "lend.lisp").write_text("\n".join(forms))
@@ -2334,7 +2334,8 @@ def check_shared_pair(call, work):
             assert call(f"(multiple-value-list ({fn} 7))") == "(7 NIL)"
 
     call("(defun mixed-reader (p v q) (values (eq p q) v (car q)))")
-    call("(defun mixed-lend (x y) (let ((p (cons x nil))) (mixed-reader p y p)))")
+    call("(defun mixed-lend (x y) (declare (notinline mixed-reader)) "
+         "(let ((p (cons x nil))) (mixed-reader p y p)))")
     deadline = time.monotonic() + 30
     while call("(egcl-ext:function-tier 'mixed-lend)") != "2":
         assert time.monotonic() < deadline
@@ -2407,13 +2408,22 @@ def check_pair_identity(call, work):
                         "(values p q))", "(1 3)"),
             ("disjoint", "(let ((a (if (eq v q) p (cdr p)))) (values v a))", "(3 2)"),
             ("copied", "(let ((same (eq p v))) (if same p (car q)))", "(1)"),
+            ("clear", "(setf (cdr p) nil) (values (eq p q) (car q) (cdr q))", "(T 1 NIL)"),
+            ("literals", "(setf (car q) -77) (values (car p) #\\Z 42)", "(-77 #\\Z 42)"),
+            ("limits", "(values -4611686018427387904 4611686018427387903 (eq p v))",
+                       "(-4611686018427387904 4611686018427387903 NIL)"),
             ("nonnull", "(if p (values (car q) v) p)", "(1 3)")):
-        fn = promote(name, "p v q", body, "p v p", file=name == "disjoint")
+        fn = promote(name, "p v q", body, "p v p", file=name in ("disjoint", "clear"))
         assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
         assert allocated(fn) == "0", name
         code = list(installed((work / "profile.dump").read_bytes(),
                               "COMMON-LISP-USER::" + fn.upper()))[-1]
         assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+    assert call("(let ((x (list 8))) (egcl-ext:gc :full t) "
+                "(multiple-value-list (construct-clear x 2 3)))") == "(T (8) NIL)"
+    call("(defun inspect-clear (p v q) (values p v q))")
+    assert call("(multiple-value-bind (a v b) (construct-clear 4 5 6) "
+                "(list (eq a b) v a))") == "(T 6 (4 . 5))"
     # When the proven arm itself escapes, the reader needs a heap pair.
     fn = promote("escape", "p v q", "(if (eq p q) q v)", "p v p")
     assert allocated(fn) == "16"

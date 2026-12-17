@@ -2712,6 +2712,20 @@
   (egcl.abi::octets c #x0f #x85)
   (egcl.abi::reference c 0 miss))
 
+(defun pair-result-operations (body id results)
+  ;; Materialize constants after the guard in fresh homes. The miss
+  ;; recipe still sees the original constructor inputs.
+  (let ((ops nil) (homes nil))
+    (dolist (value results)
+      (if (integerp value)
+          (push value homes)
+          (let ((h (core-function-homes body)))
+            (incf (core-function-homes body))
+            (push (list* id (car value) h (cdr value)) ops)
+            (incf id)
+            (push h homes))))
+    (nreverse (cons (list* id :return (nreverse homes)) ops))))
+
 (defun emit-aggregate-reader (core definition allocation call fields collecting shape &optional helper results)
   (let* ((site (first allocation)) (slot (fourth call))
          (capture (and (consp shape) (eq (first shape) :capture)))
@@ -2726,16 +2740,16 @@
     ;; No original call arguments or effects occur between allocation
     ;; and dispatch. A miss can safely resume T1 at the constructor.
     (when borrow
-      (incf (core-function-homes body) (if capture 2 1))
-      (when (> (core-function-homes body) egcl.abi::+home-limit+)
-        (return-from emit-aggregate-reader nil)))
+      (incf (core-function-homes body) (if capture 2 1)))
     (setf (core-function-operations body)
           (append (ldiff (core-function-operations core)
                          (member allocation (core-function-operations core)))
-                  (list (list* site :inline-guard slot (if mixed (append inputs actuals) inputs))
-                        (cond (borrow (list* (first call) :forward-call nil slot actuals))
-                              (results (list* (first call) :return results))
-                              (t (list (first call) :return (nth (first fields) inputs)))))))
+                  (list (list* site :inline-guard slot (if mixed (append inputs actuals) inputs)))
+                  (cond (borrow (list (list* (first call) :forward-call nil slot actuals)))
+                        (results (pair-result-operations body (first call) results))
+                        (t (list (list (first call) :return (nth (first fields) inputs)))))))
+    (when (> (core-function-homes body) egcl.abi::+home-limit+)
+      (return-from emit-aggregate-reader nil))
     (let* ((machine (build-assigned-machine body definition 1 :target :x64))
            (recipes (assignment-recipes (machine-function-assignment machine)))
            (recipe (gethash (list definition 1 site :before) recipes)))
@@ -3348,6 +3362,17 @@
       (when allocation
         (specialize-aggregate-call core definition allocation op shape resolve)))))
 
+(defun pair-result-operand-p (value fields actuals)
+  (if (integerp value)
+      (or (member value fields) (member value actuals))
+      (and (consp value)
+           (case (first value)
+             (:nil (null (cdr value)))
+             (:symbol (and (= (length value) 2) (typep (second value) '(unsigned-byte 32))))
+             (:constant (and (= (length value) 2) (typep (second value) '(signed-byte 63))))
+             (:character (and (= (length value) 2) (typep (second value) '(integer 0 #x10ffff))
+                              (not (<= #xd800 (second value) #xdfff))))))))
+
 (defun emit-helper-pair (core slot results)
   (multiple-value-bind (allocation op shape actuals) (aggregate-call-site core nil)
     (declare (ignore shape))
@@ -3355,7 +3380,8 @@
                (eql (fourth op) slot)
                (or (null results)
                    (and (not (member (first op) (core-function-notinline core)))
-                        (every (lambda (h) (or (member h (cdddr allocation)) (member h actuals)))
+                        (<= 1 (length results) 3)
+                        (every (lambda (h) (pair-result-operand-p h (cdddr allocation) actuals))
                                results))))
       (emit-aggregate-reader core 1 allocation op nil (null results)
                              (list :rooted-cons (length (cddddr op)) actuals) t results))))
