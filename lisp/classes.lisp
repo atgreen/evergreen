@@ -13,6 +13,8 @@
   (let ((table (make-hash-table :test 'eq))
         (specs '((standard-class standard-class class)
                  (built-in-class standard-class class)
+                 (structure-class standard-class class)
+                 (structure-object structure-class t)
                  (class standard-class standard-object)
                  (standard-object standard-class t)
                  (method standard-class standard-object)
@@ -43,6 +45,8 @@
                  (hash-table built-in-class t)
                  (readtable built-in-class t)
                  (pathname built-in-class t)
+                 (logical-pathname built-in-class pathname)
+                 (random-state built-in-class t)
                  (stream built-in-class t)
                  (function built-in-class t))))
     ;; STANDARD-CLASS is its own metaclass. Allocate every identity
@@ -80,7 +84,10 @@
         ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
         #+egcl
         ((and (functionp object) (%generic-state object))
-         (%inherits-name (find-class 'standard-generic-function) name))))
+         (%inherits-name (find-class 'standard-generic-function) name))
+        ;; A DEFSTRUCT instance, once its STRUCTURE-CLASS exists.
+        #+egcl
+        ((%structure-lineage object) (not (null (member name (%structure-lineage object)))))))
 
 (defun %class-name (class) (%meta-name class))
 

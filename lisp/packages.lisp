@@ -1111,6 +1111,7 @@
         ((vectorp x) 'vector)
         ((hash-table-p x) 'hash-table)
         ((packagep x) 'package)
+        ((random-state-p x) 'random-state)
         ;; Standard instances name their class, registered structures
         ;; their most specific type.
         ((%array-p x) (list 'simple-array (array-element-type x) (array-dimensions x)))
