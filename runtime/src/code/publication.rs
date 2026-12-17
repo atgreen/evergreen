@@ -46,11 +46,9 @@ pub struct Compilation {
     pub(super) owner: usize,
     generation: u64,
     bindings: BTreeMap<u32, (usize, u64)>,
-    // Local import to pinned reader identity. Never sent to the worker.
-    pub(super) readers: BTreeMap<u32, usize>,
-    // A wrapper's import belongs to its own pools. Resolve the symbol
-    // on the owner before GC, then retain only its arena slot number.
-    pub(super) nested_slot: Option<u32>,
+    // A pinned reader can belong to the caller's imports or a wrapper's
+    // private arena slot. Neither identity crosses to the worker.
+    pub(super) readers: BTreeMap<u32, (usize, Option<u32>)>,
 }
 
 impl Window {
@@ -118,7 +116,6 @@ impl Window {
             generation: body.version.generation.get(),
             bindings: BTreeMap::new(),
             readers: BTreeMap::new(),
-            nested_slot: None,
         })
     }
 

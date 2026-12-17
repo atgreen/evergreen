@@ -240,7 +240,7 @@ impl Window {
                     let (pair, rest) = self.conses.fields(list).ok_or(LoadError::Format)?;
                     let (slot, pin) = self.conses.fields(pair).ok_or(LoadError::Format)?;
                     let index = u32::try_from(slot >> 1).map_err(|_| LoadError::Bounds)?;
-                    let reader = if index == NESTED_HELPER_IMPORT {
+                    let (reader, nested_slot) = if index == NESTED_HELPER_IMPORT {
                         let (symbol, body) = self.conses.fields(pin).ok_or(LoadError::Format)?;
                         let key = self
                             .conses
@@ -248,22 +248,17 @@ impl Window {
                             .symbol_link_key(symbol)
                             .unwrap_or(symbol);
                         let arena = self.helpers.as_ref().ok_or(LoadError::Format)?;
-                        ticket.nested_slot = Some(
-                            *arena
-                                .named_slots
-                                .get(&(key, false))
-                                .ok_or(LoadError::Stale)?,
-                        );
-                        body
+                        let slot = arena.named_slots.get(&(key, false)).ok_or(LoadError::Stale)?;
+                        (body, Some(*slot))
                     } else {
-                        pin
+                        (pin, None)
                     };
                     // SAFETY: the trusted exporter returns actual Lisp
                     // values. Only pinned bodies outlive this invocation.
                     if slot & 1 != 0 || unsafe { pinned_body_version(reader) }.is_none() {
                         return Err(LoadError::Format);
                     }
-                    ticket.readers.insert(index, reader);
+                    ticket.readers.insert(index, (reader, nested_slot));
                     list = rest;
                 }
                 Ok(*value)
@@ -339,9 +334,9 @@ impl Window {
         index: u32,
         ticket: &Compilation,
     ) -> Option<(u32, usize, usize)> {
-        let expected = *ticket.readers.get(&index)?;
+        let (expected, nested_slot) = *ticket.readers.get(&index)?;
         if index == NESTED_HELPER_IMPORT {
-            let cell = self.helpers.as_ref()?.code.slot(ticket.nested_slot?).ok()?;
+            let cell = self.helpers.as_ref()?.code.slot(nested_slot?).ok()?;
             return (cell.load(Ordering::Acquire) == expected).then_some((
                 0,
                 cell.as_ptr().addr(),
@@ -1073,14 +1068,14 @@ mod tests {
         arena.code.slot(0).unwrap().store(original, Ordering::Release);
         let mut ticket = w.begin_helper(1).unwrap();
         assert_eq!(w.reader_import(pools, 0, &ticket), None);
-        ticket.readers.insert(0, original);
+        ticket.readers.insert(0, (original, None));
         let (_, address, pinned) = w.reader_import(pools, 0, &ticket).unwrap();
         assert_eq!(pinned, original);
         let cell = w.helpers.as_ref().unwrap().code.slot(0).unwrap();
         assert_eq!(address, cell.as_ptr().addr());
-        ticket.readers.insert(NESTED_HELPER_IMPORT, original);
+        ticket.readers.insert(NESTED_HELPER_IMPORT, (original, None));
         assert_eq!(w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket), None);
-        ticket.nested_slot = Some(0);
+        ticket.readers.insert(NESTED_HELPER_IMPORT, (original, Some(0)));
         assert_eq!(
             w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket),
             Some((0, address, original))
