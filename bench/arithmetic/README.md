@@ -4342,3 +4342,37 @@ For its running sum the selective version drops the accumulator tag
 test, retaining the element tag test, ADD and JO. After both inputs
 change, the final generic retry checks both tags. SBCL's disassembly
 includes two GENERIC-+ call sites in the loop.
+
+### Automatic binary64 vector reductions
+
+A REPL DEFUN retained an unused BLOCK landing beyond the return, so
+even a typed dot product missed the existing T2 reduction. In addition
+to admitting that suffix, T2 now recognizes a single read feeding the
+accumulator. The sum loop uses a memory operand on ADDSD. The dot loop
+uses MOVSD, MULSD and ADDSD. Both advance the tagged index and compare
+it with the chunk limit. SBCL also emits separate scalar operations.
+The input length 513 crosses two poll boundaries.
+
+On a Core Ultra 7 255H, with OLD built from f4f229d7 and NEW the
+candidate, repeat for sum with 24000 old iterations. Use 1300000
+baseline iterations for SBCL 2.6.10 in both cases. Both implementations
+use declared double arrays, a double accumulator, speed 3, safety 1.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py OLD NEW --double-reduction dot \
+  --cpu --pairs 11 --default-promotion --iterations 1500000 --baseline-iterations 12000
+```
+
+Median process CPU ns per call and 95% paired intervals, after checking
+automatic promotion of the driver and callee. Each call returns the sum
+or dot product of 1.5d0 elements. The dot driver passes the same array twice.
+
+| Loop | Old | New | New/old | SBCL | New/SBCL |
+|---|---:|---:|---:|---:|---:|
+| Dot | 26965.83 | 215.48 | 0.0080 [0.0077, 0.0082] | 205.22 | 1.0492 [1.0278, 1.0524] |
+| Sum | 12685.63 | 210.44 | 0.0166 [0.0165, 0.0167] | 180.23 | 1.1692 [1.1680, 1.1705] |
+
+The allocation counter around ten calls on an existing vector fell from
+328480 bytes for dot and 164320 for sum to 160 each. This measures
+the recognized loop shapes. It does not cover general floating-point
+control flow or arbitrary array access.

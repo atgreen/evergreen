@@ -312,6 +312,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_integer_assertions(call)
             check_backoff(call)
             check_phase_sites(call)
+            check_double_reductions(call)
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
@@ -556,6 +557,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert b"\x48\xa1" + struct.pack("<Q", cell) + b"\xff\x50\x05" in live
     [subtract] = installed(dump, "COMMON-LISP-USER::PAIR-SUBTRACT")
     assert sum("0x9(%" in op and ",4)" in op for _, op in decode(subtract, work)) == 2
+    for suffix, expected in (("SUM", ["addsd"]), ("SUB", ["subsd"]), ("DOT", ["mulsd", "addsd"])):
+        [body] = installed(dump, "COMMON-LISP-USER::CHUNK-" + suffix)
+        assert [op.split()[0] for _, op in decode(body, work)
+                if op.startswith(("addsd", "subsd", "mulsd"))] == expected
     assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
     for candidate, checks in ((first, 1), (retry, 2)):
@@ -1803,6 +1808,44 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_double_reductions(call):
+    def array(n):
+        return f"(make-array {n} :element-type 'double-float :initial-element 1.5d0)"
+
+    assert call(f"(defparameter *reduce-data* {array(513)})") == "*REDUCE-DATA*"
+    for name, args, expr, step, factor in (
+            ("dot", "a b", "(* (aref a i) (aref b i))", "incf", 2.25),
+            ("sum", "a", "(aref a i)", "incf", 1.5),
+            ("sub", "a", "(aref a i)", "decf", -1.5)):
+        fn = "chunk-" + name
+        assert call(f"(defun {fn} ({args}) "
+                    f"(declare (type (simple-array double-float (*)) {args}) "
+                    "(optimize (speed 3) (safety 1))) "
+                    "(let ((s 0d0)) (declare (type double-float s)) "
+                    f"(dotimes (i (length a) s) ({step} s {expr}))))") == fn.upper()
+        invoke = f"({fn} v{' v' if name == 'dot' else ''})"
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(let ((v *reduce-data*)) (dotimes (i 60) {invoke}))") == "NIL"
+            time.sleep(.02)
+        for n in (0, 1, 255, 256, 257, 513):
+            assert call(f"(let ((v {array(n)})) (= {invoke} {n * factor}d0))") == "T"
+        assert call(f"(let ((v *reduce-data*) (n (egcl-prim:clock 5))) "
+                    f"(dotimes (i 10) {invoke}) (- (egcl-prim:clock 5) n))") == "160"
+
+    # Recover in the second chunk with the old accumulator and failing index.
+    assert call(f"(let ((v {array(300)})) "
+                "(setf (aref v 257) 1d308 (aref v 258) 1d308) "
+                "(list (handler-case (chunk-sum v) (floating-point-overflow (c) "
+                "(list (arithmetic-error-operation c) "
+                "(equal (arithmetic-error-operands c) '(1d308 1d308))))) "
+                "(handler-case (chunk-dot v v) (floating-point-overflow (c) "
+                "(arithmetic-error-operation c)))))") == "((+ T) *)"
+    assert call(f"(handler-case (chunk-dot *reduce-data* {array(512)}) "
+                "(error () :short))") == ":SHORT"
 
 
 def check_phase_sites(call):

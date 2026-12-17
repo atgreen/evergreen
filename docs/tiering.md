@@ -2670,8 +2670,11 @@ FASLs. AREF boxes the word for general Lisp use and SETF checks for a
 double before writing its payload. Displaced vectors share this storage.
 
 The x86-64 T2 compiler recognizes a counted reduction initialized with
-a double constant and accumulating the product of two declared array
-reads with + or -. For example,
+a double constant and adding or subtracting either one array element
+or the product of two elements. A resident DEFUN can retain the
+implicit BLOCK landing after RETURN. Accept that exact suffix only
+if no earlier instruction mentions the landing label. Keep the original
+checked loop and landing for recovery. For example,
 
 ```lisp
 (defun dot (a b)
@@ -2681,10 +2684,12 @@ reads with + or -. For example,
       (incf sum (* (aref a i) (aref b i))))))
 ```
 
-Each chunk checks both simple storage layouts and lengths, then runs
+Each chunk checks the input storage layouts and lengths, then runs
 up to 256 elements between polls. T2 sets the execution's trap mask
 once per chunk. The inner loop is MOVSD, MULSD, ADDSD, ADD, CMP, JB.
-MULSD and ADDSD round separately. A fault leaves the destination
+MULSD and ADDSD round separately. A one-input sum or difference
+uses ADDSD or SUBSD with a memory operand directly. No extra multiply
+is introduced. A fault leaves the destination
 unchanged, so XMM0 still holds the previous sum and RDX the failing
 index for either instruction. The recovery exit restores MXCSR and
 runs the original checked loop from that index. It takes the same exit
