@@ -49,6 +49,18 @@
                  ((and (eql c #\;) (not (constituent-override-p w c))) (read-line stream nil nil))
                  (t (return c)))))
 
+(defun read-string-literal (stream)
+  ;; The opening quote is consumed. Keep the decoded prefix in a single
+  ;; buffer so a long literal doesn't allocate a stream chunk per character.
+  (let ((buffer (make-string 16)) (used 0))
+    (loop for c = (read-char stream) do
+      (when (eql c #\")
+        (return (if (= used (length buffer)) buffer (subseq buffer 0 used))))
+      (when (= used (length buffer))
+        (setf buffer (replace (make-string (+ used used)) buffer)))
+      (setf (char buffer used) (if (eql c #\\) (read-char stream) c))
+      (incf used))))
+
 (defun character-token (stream)
   ;; The first character is literal, even when it terminates other tokens.
   (let* ((first (read-char stream))
@@ -442,10 +454,7 @@
                         form)))
                (#\) (error "Unmatched close"))
                (#\' (read-char stream) (list 'quote (required)))
-               (#\" (read-char stream)
-                    (with-output-to-string (out)
-                      (loop for c = (read-char stream) until (eql c #\")
-                            do (write-char (if (eql c #\\) (read-char stream) c) out))))
+               (#\" (read-char stream) (read-string-literal stream))
                (#\` (read-char stream)
                     (let ((*depth* (1+ *depth*)))
                       (lower-backquote (required))))
