@@ -3279,6 +3279,35 @@ def check_immediate_mask(call, work):
     assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
 
 
+def check_power_mod(call, work):
+    call("(defun power-mod (x) (mod x 1024))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'power-mod)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (power-mod i))") == "NIL"
+        time.sleep(.01)
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::POWER-MOD")
+    ops = [op for _, op in decode(code, work)]
+    assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
+    for x in (-1025, -1, 0, 1024, -(1 << 62), (1 << 62) - 1, (1 << 90) + 3, -(1 << 90) - 3):
+        assert call(f"(power-mod {x})") == str(x % 1024)
+    assert call("(power-mod -3/2)") == "2045/2"
+    assert call("(= (power-mod -2.5d0) 1021.5d0)") == "T"
+    assert call("(handler-case (power-mod :bad) (type-error (c) (type-error-datum c)))") == ":BAD"
+    assert call("(power-mod -1)") == "1023"
+
+    # Overflow before MOD must preserve the exact dividend across recovery.
+    (work / "wrap.lisp").write_text("(defun wrap-next (x) (mod (1+ x) 1024))")
+    assert call('(load (compile-file "wrap.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'wrap-next)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (wrap-next i))") == "NIL"
+        time.sleep(.01)
+    assert call("(wrap-next most-positive-fixnum)") == "0"
+    assert call("(wrap-next -2)") == "1023"
+
+
 def check_masked_index(call, work):
     call("(defun masked-index (v x) (svref v (logand x 7)))")
     call("(defparameter *octet-ids* #(0 1 2 3 4 5 6 7))")
@@ -3381,6 +3410,7 @@ def check_linked_reader(work):
             check_forwarders(call, work)
             check_immediate_shifts(call, work)
             check_immediate_mask(call, work)
+            check_power_mod(call, work)
             check_masked_index(call, work)
             check_call_prefix(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)

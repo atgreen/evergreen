@@ -920,6 +920,30 @@
         (list *ash-right* (first args) (- (second args)))
         form)))
 
+(defun mask-fixnum (env operand mask fallback)
+  ;; Bind once so neither the test nor the fallback repeats side effects.
+  (let ((op (standard-name (environment-session env) "LOGAND")) (value (gensym)))
+    (unless (or (member op (environment-shadowed env))
+                (member op (environment-notinline env))
+                (assoc op (environment-macros env)))
+      `(let ((,value ,operand))
+         (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+             (,op ,value ,mask)
+             ,(funcall fallback value))))))
+
+(defun transform-mod (form env)
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (divisor (second args)))
+    ;; MOD rounds down, so masking also works for negative dividends.
+    ;; Quote the divisor in the generic call to prevent re-expansion.
+    (or (and (world-number-package (session-world s)) (= (length args) 2)
+             (typep divisor '(integer 1 4611686018427387903))
+             (zerop (logand divisor (1- divisor)))
+             (mask-fixnum env (first args) (1- divisor)
+                          (lambda (value) (list (standard-name s "MOD") value (list 'quote divisor)))))
+        form)))
+
 (defun transform-ldb (form env)
   ;; Target BYTE returns (size . position). Only LDB sees the literal
   ;; and never mutates it. Leave dynamic or invalid fields to BYTE.
@@ -935,19 +959,10 @@
              (typep (second spec) '(unsigned-byte 62))
              (typep (third spec) '(unsigned-byte 62)))
         (let ((width (second spec)) (pos (third spec))
-              (mask-op (standard-name s "LOGAND"))
               (field (list 'quote (cons (second spec) (third spec)))))
-          ;; Evaluate the operand once. The original LDB handles bignums
-          ;; and preserves the condition signalled for non-integers.
-          (if (and (zerop pos) (<= width 62)
-                   (not (member mask-op (environment-shadowed env)))
-                   (not (member mask-op (environment-notinline env)))
-                   (not (assoc mask-op (environment-macros env))))
-              (let ((value (gensym)))
-                `(let ((,value ,(second args)))
-                   (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
-                       (,mask-op ,value ,(ash 4611686018427387903 (- width 62)))
-                       (,(standard-name s "LDB") ,field ,value))))
+          (or (and (zerop pos) (<= width 62)
+                   (mask-fixnum env (second args) (ash 4611686018427387903 (- width 62))
+                                (lambda (value) (list (standard-name s "LDB") field value))))
               (list (standard-name s "LDB") field (second args))))
         form)))
 
@@ -1184,6 +1199,7 @@
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
+  (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
   (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
   (dolist (op '(< > <= >=))
     (setf (gethash op (session-compiler-macros s)) #'transform-ordered-triple))

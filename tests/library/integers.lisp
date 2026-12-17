@@ -77,3 +77,10 @@
   #+sbcl (declare (notinline logxor))
   (handler-case (logxor bad 3 (incf n))
     (type-error (c) (list (type-error-datum c) n))))
+
+;;; A low-bit mask agrees with MOD for negative integers as well.
+(defun power-mod (x) (list (mod x 1) (funcall #'mod x 8) (mod x 2147483648) (mod x 2305843009213693952)))
+(mapcar #'power-mod (list most-negative-fixnum -9 -8 -1 0 1 8 9 most-positive-fixnum (expt 3 80) (- (expt 3 80)) -3/2 9/2))
+(let ((n 0)) (list (mod (progn (incf n) -9) 8) (mod (progn (incf n) -9/2) 8) n))
+(handler-case (power-mod :bad) (type-error (c) (type-error-datum c)))
+(list (= (mod -2.5d0 8) 5.5d0) (= (mod 1.5 1) 0.5))
