@@ -155,6 +155,16 @@
   (case kind
     (1 (error 'type-error :datum datum :expected-type 'sequence))
     (2 (error 'type-error :datum datum :expected-type '(integer 0 4294967293)))
+    (3 (error 'type-error :datum datum :expected-type 'integer))
+    ;; 16 + a pending runtime code that reached a frame with handlers.
+    (18 (let ((condition (make-condition 'type-error :datum nil :expected-type t)))
+          (setf (%condition-report condition) "A value had the wrong type")
+          (error condition)))
+    (19 (error 'storage-condition))
+    (20 (error 'arithmetic-error))
+    (21 (error 'control-error))
+    (23 (error 'unbound-variable :name nil))
+    (25 (error 'undefined-function :name nil))
     (t (let ((condition (make-condition 'program-error)))
          (setf (%condition-report condition) "Invalid number of arguments")
          (error condition)))))

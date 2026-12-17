@@ -3354,7 +3354,9 @@ fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
     }
     for key in ["LOOP-PLAIN", "LOOP-PADDED"] {
         let body = w.install(verify(&files[key]).unwrap()).unwrap();
-        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+        // The header poll, and the poll-shaped site that reports a limit
+        // that is not an integer.
+        assert_eq!(w.metadata(body).unwrap().polls.len(), 2);
         for n in [-1isize, 0, 1, 127] {
             // The loop polls before each signed comparison with the tagged limit.
             let result = unsafe { w.invoke(body, &[0, (2 * n) as usize]) }.unwrap();

@@ -132,7 +132,8 @@ for module in core emitter destructure library output strings input-stream integ
                     echo "Accepted $expr in $tier" >&2
                     exit 1
                 fi
-                grep -q 'type error' "$out/error" || { cat "$out/error" >&2; exit 1; }
+                # Library checks signal a TYPE-ERROR; inline ones report the code.
+                grep -Eq 'type error|TYPE-ERROR' "$out/error" || { cat "$out/error" >&2; exit 1; }
             done
         fi
         if [[ $module == binary64 ]]; then

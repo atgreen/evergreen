@@ -968,9 +968,10 @@ unsafe fn run_handshake(
     escaping
 }
 
-/// The poll-shaped site of a T1 type-error stub: FP and PC are the frame
-/// and this site, KIND tells %SIGNAL-RUNTIME-ERROR which error, DATUM the
-/// object. Always reports a transfer: the handler's, or the type error.
+/// The poll-shaped site of a T1 type-error stub or pending-code
+/// conversion: FP and PC are the frame and this site, KIND tells
+/// %SIGNAL-RUNTIME-ERROR which error, DATUM the object. Returns 1 when a
+/// handler's transfer is pending, else 0 with the error code pending.
 unsafe extern "C" fn runtime_error(
     exec: *mut Execution,
     fp: usize,
@@ -979,9 +980,12 @@ unsafe extern "C" fn runtime_error(
     datum: usize,
 ) -> usize {
     let exec = unsafe { &mut *exec };
-    let code = exec.type_error;
-    unsafe { signal_runtime_error(exec, fp, pc, &[kind, datum], code, false) };
-    1
+    // Kinds from 16 convert a pending code; smaller ones are type checks.
+    let code = match kind >> 1 {
+        k if k >= 16 => k - 16,
+        _ => exec.type_error,
+    };
+    usize::from(unsafe { signal_runtime_error(exec, fp, pc, &[kind, datum], code, false) })
 }
 
 /// Signal an error found by compiled code as a Lisp condition, nested at
@@ -997,17 +1001,19 @@ unsafe fn signal_runtime_error(
     args: &[usize],
     code: usize,
     at_call: bool,
-) {
+) -> bool {
     exec.pending = code;
     let busy = unsafe { exec.team.cast::<team::Team>().as_ref() }.is_some_and(|t| t.busy());
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
     let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64") && !busy) else {
-        return;
+        return false;
     };
     exec.pending = 0;
-    if !unsafe { run_handshake(exec, fp, pc, callable, at_call, args) } {
+    let escaping = unsafe { run_handshake(exec, fp, pc, callable, at_call, args) };
+    if !escaping {
         exec.pending = code;
     }
+    escaping
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
