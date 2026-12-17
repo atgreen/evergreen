@@ -380,6 +380,7 @@
 
 (defun seed-conditions (s)
   (dolist (spec '(("CONDITION") ("SERIOUS-CONDITION" "CONDITION")
+                  ("STORAGE-CONDITION" "SERIOUS-CONDITION")
                   ("ERROR" "SERIOUS-CONDITION") ("CONTROL-ERROR" "ERROR") ("WARNING") ("STYLE-WARNING" "WARNING")
                   ("ARITHMETIC-ERROR" "ERROR") ("DIVISION-BY-ZERO" "ARITHMETIC-ERROR")
                   ("FLOATING-POINT-OVERFLOW" "ARITHMETIC-ERROR")
@@ -465,9 +466,12 @@
             ,(if (and report (symbolp report)) (list 'function report) report)))))))
 
 (defun emit-condition-constructors (s)
-  (let ((type (gensym)) (args (gensym)) (def (standard-name s "DEFUN"))
+  (let* ((type (gensym)) (args (gensym)) (def (standard-name s "DEFUN"))
         (plans (world-condition-plans (session-world s)))
-        (dispatch (list (condition-symbol s "%REQUIRE") nil)))
+        ;; Not a condition type: a TYPE-ERROR the caller can handle,
+        ;; not an unhandled runtime failure. TYPE-ERROR is in PLANS.
+        (dispatch `(,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+                    :datum ,type :expected-type ',(standard-name s "CONDITION"))))
     (loop for (name) in (reverse plans)
           for index from 0
           for ctor = (condition-symbol s (format nil "%CONDITION-~D" index))
