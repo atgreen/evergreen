@@ -192,6 +192,8 @@ def main():
     mode.add_argument("--image-call", action="store_true", help="call a preloaded UIOP function by name")
     mode.add_argument("--sum-vector", action="store_true", help="sum a simple vector with SVREF")
     mode.add_argument("--sum-octets", action="store_true", help="sum 100 bytes with AREF")
+    parser.add_argument("--equality-limit", choices=("fixed", "length"),
+                        help="sum octets with recursive LABELS until the index equals 100 or LENGTH")
     parser.add_argument("--fixnum-sum", action="store_true", help="also declare the octet accumulator")
     mode.add_argument("--generic-length", choices=("vector", "list"), help="DOTIMES over an undeclared sequence")
     mode.add_argument("--sum-index", action="store_true", help="sum DOTIMES indices")
@@ -202,6 +204,8 @@ def main():
                         help="compile the vector driver before defining its callee")
     parser.add_argument("--length", type=int, help="number of elements for --sum-vector (default 100)")
     args = parser.parse_args()
+    if args.equality_limit and not args.sum_octets:
+        parser.error("--equality-limit needs --sum-octets")
     if args.fixnum_sum and not (args.sum_octets and args.typed):
         parser.error("--fixnum-sum needs --sum-octets --typed")
     if args.length is not None and (not args.sum_vector or args.length < 1):
@@ -242,9 +246,17 @@ def main():
         names, expected = ["read-octet"], 4900
         decl = "(declare (type (simple-array (unsigned-byte 8) (*)) v))" if args.typed else ""
         accumulator = "(declare (type fixnum s))" if args.fixnum_sum else ""
+        if args.equality_limit:
+            limit = "100" if args.equality_limit == "fixed" else "(length v)"
+            types = "(declare (type fixnum i s))" if args.fixnum_sum else ""
+            body = f"""(let ((limit {limit}))
+                        (labels ((walk (i s) {types}
+                                   (if (eq i limit) s (walk (1+ i) (+ s (aref v i))))))
+                          (walk 0 0)))"""
+        else:
+            body = f"(let ((s 0)) {accumulator} (dotimes (i 100 s) (incf s (aref v i))))"
         sources = [
-            f"""(defun read-octet (v) {decl}
-                 (let ((s 0)) {accumulator} (dotimes (i 100 s) (incf s (aref v i)))))""",
+            f"(defun read-octet (v) {decl} {body})",
             """(defun many-read-octet (n)
                  (let ((v (make-array 100 :element-type '(unsigned-byte 8) :initial-element 49))
                        (s 0))

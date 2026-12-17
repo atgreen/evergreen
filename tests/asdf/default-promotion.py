@@ -190,6 +190,21 @@ def check(work, disabled):
                 assert call("(list (sized-sum *bytes*) (sized-sum nil) (sized-sum *slice*) "
                             "(sized-sum *short*) (sized-sum (make-array 0 :element-type "
                             "'(unsigned-byte 8))))") == "(422 0 355 99 0)"
+                # Equality stops the recursive walk even when LENGTH is zero.
+                # Replacing the function must also replace its guarded body.
+                for op, expected in (("+", "422"), ("-", "-422")):
+                    assert call("(defun eq-sum (v) (let ((limit (length v))) "
+                                "(labels ((walk (i s) (if (eq i limit) s "
+                                f"(walk (1+ i) ({op} s (aref v i)))))) "
+                                "(walk 0 0))))") == "EQ-SUM"
+                    assert call("(eq-sum *bytes*)") == expected
+                    assert call("(dotimes (i 20000) (eq-sum *bytes*))") == "NIL"
+                    promoted("eq-sum")
+                    assert call("(eq-sum *bytes*)") == expected
+                    if op == "+":
+                        assert call("(list (eq-sum *short*) (eq-sum *slice*) (eq-sum nil) "
+                                    "(eq-sum (make-array 0 :element-type '(unsigned-byte 8))) "
+                                    "(eq-sum #(1 2.5 3)))") == "(99 355 0 0 6.5)"
                 # An entry miss can precede a skipped read. A shared
                 # check must cover the largest of the loop bounds.
                 assert call("(defun two-reads (v more) (let ((s 0)) "

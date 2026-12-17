@@ -397,6 +397,31 @@
                      always (or (size-p (nth i (arc-arguments edge)))
                                 (list-only-path-p (arc-from edge) owner))))))))
 
+(defun vector-exit-minimum (edge index owner preheader latch block)
+  ;; Equality alone says nothing about order. The caller has proved a
+  ;; zero seed and a single +1 latch. A nonnegative invariant limit must
+  ;; therefore be reached before the counter can pass it.
+  (let* ((from (arc-from edge))
+         (test (car (last (bb-instructions from))))
+         (next (find :next (bb-outgoing from) :key #'arc-kind)))
+    (when (and test next (null (rest (bb-incoming (arc-to next))))
+               (dominates-block-p (arc-to next) block)
+               (dominates-block-p (arc-to next) (arc-from latch))
+               (or (and (eq (arc-kind edge) :exit) (eq (instruction-op test) :exit-ge))
+                   (and (eq (arc-kind edge) :eq) (eq (instruction-op test) :branch-eq))))
+      (let* ((args (instruction-inputs test))
+             (x (copy-source (first args))) (y (copy-source (second args)))
+             (bound (cond ((eq x index) y)
+                          ((and (eq (arc-kind edge) :eq) (eq y index)) x))))
+        (when bound
+          (let ((size (literal-step bound)))
+            ;; A literal can be loaded inside the loop. A computed
+            ;; length must already be available at the preheader.
+            (cond ((typep size '(integer 1 #x3fffffff)) size)
+                  ((and (dominates-block-p (ssa-name-block bound) preheader)
+                        (vector-length-bound-p bound owner))
+                   0))))))))
+
 (defun vector-loop-minimum (machine block op)
   ;; Restrict identity to an entry argument. Independent OSR imports
   ;; could bypass both the original length and the induction seed.
@@ -409,25 +434,16 @@
          (eq (ssa-name-origin index) :phi)
          (let* ((head (ssa-name-block index))
                 (region (find head (machine-function-regions machine) :key #'natural-loop-header))
-                (iv (and region (counted-induction region))))
-           (when (and iv (eq index (induction-counter iv)) (= 1 (induction-stride iv)))
-             (let* ((entry (first (bb-outgoing (natural-loop-preheader region))))
-                    (seed (nth (position index (bb-parameters head)) (arc-arguments entry)))
-                    (exit (find (induction-test iv) (natural-loop-exits region)
-                                :key (lambda (edge) (car (last (bb-instructions (arc-from edge)))))))
-                    (next (find :next (bb-outgoing (arc-from exit)) :key #'arc-kind)))
-               (and (eql (literal-step seed) 0)
-                    next (null (rest (bb-incoming (arc-to next))))
-                    (dominates-block-p (arc-to next) block)
-                    (dominates-block-p (arc-to next) (arc-from (induction-latch iv)))
-                    ;; Zero means the loop already stops at this owner's
-                    ;; length. A fixed trip count requires an entry check
-                    ;; of the tagged minimum, encoded as a signed imm32.
-                    (let ((bound (induction-bound iv)))
-                      (if (vector-length-bound-p bound owner)
-                          0
-                          (let ((size (literal-step bound)))
-                            (when (typep size '(integer 1 #x3fffffff)) size)))))))))))
+                (backs (and region (natural-loop-backedges region)))
+                (slot (position index (bb-parameters head))))
+           (when (and slot backs (null (rest backs)))
+             (let* ((pre (natural-loop-preheader region))
+                    (entry (first (bb-outgoing pre)))
+                    (latch (first backs)))
+               (and (eql 0 (literal-step (nth slot (arc-arguments entry))))
+                    (eql 1 (latch-stride index (nth slot (arc-arguments latch))))
+                    (loop for edge in (natural-loop-exits region)
+                          thereis (vector-exit-minimum edge index owner pre latch block)))))))))
 
 (defun svref-bounds-proved-p (machine block op)
   (eql 0 (vector-loop-minimum machine block op)))
@@ -491,8 +507,7 @@
     (dolist (block (cfg-blocks cfg))
       (dolist (op (aref blocks (bb-index block)))
         (when (and (eq (machine-op-opcode op) :guard-aref)
-                   (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
-                   (= 2 (machine-op-fixnum-mask op)))
+                   (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
           (let* ((size (vector-loop-minimum machine block op))
                  (owner (copy-source (first (machine-op-inputs op))))
                  (home (ssa-name-variable owner)))
