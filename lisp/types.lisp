@@ -123,6 +123,8 @@
        (%ctype-array (if args (car args) '*) (if (cdr args) (cadr args) '*) (eq head 'simple-array)))
       (vector (%ctype-array (if args (car args) '*) (list (if (cdr args) (cadr args) '*)) nil))
       (simple-vector (%ctype-array t (list (if args (car args) '*)) t))
+      ;; Every EGCL function is compiled (#801).
+      (compiled-function (%ctype 'function))
       ((string base-string) (%ctype-array 'character (list (if args (car args) '*)) nil))
       ((simple-string simple-base-string)
        (%ctype-array 'character (list (if args (car args) '*)) t))

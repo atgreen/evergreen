@@ -50,6 +50,7 @@
                  (pathname built-in-class t)
                  (logical-pathname built-in-class pathname)
                  (random-state built-in-class t)
+                 (restart built-in-class t)
                  (stream built-in-class t)
                  (file-stream built-in-class stream)
                  (string-stream built-in-class stream)

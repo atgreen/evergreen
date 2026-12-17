@@ -47,6 +47,12 @@
     (when row
       (cons (car row) (mapcar (lambda (slot) (funcall (second slot) object)) (fifth row))))))
 
+;;; (SETF CLASS-NAME): the class's own name. FIND-CLASS is unchanged
+;;; (CLHS CLASS-NAME, AMOP REINITIALIZE-INSTANCE :NAME).
+(defun %set-class-name (class name)
+  (unless (%meta-p class) (error 'type-error :datum class :expected-type 'class))
+  (setf (%meta-name class) name))
+
 ;;; #S(NAME slot value ...): call NAME's keyword constructor with each
 ;;; slot name as a keyword (CLHS 2.4.8.13).
 (defun %read-structure (name plist)
@@ -658,6 +664,8 @@
   ;; Arrays of rank other than one.
   (when (arrayp object) (return-from %classes '(array)))
   (when (random-state-p object) (return-from %classes '(random-state)))
+  ;; RESTART objects, so methods can specialize on them (#917).
+  (when (%restart-p object) (return-from %classes '(restart)))
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
@@ -689,7 +697,7 @@
   (let ((specs (third method)))
     (loop while specs do
       (progn
-        (if (not args) (error "Too few method arguments"))
+        (if (not args) (%program-error "Too few method arguments"))
         (if (not (%matches (car specs) (car args))) (return-from %applicable nil))
         (setf specs (cdr specs))
         (setf args (cdr args))))
@@ -723,7 +731,7 @@
 (defun %check-arguments (signature sorted tail)
   (dotimes (i (first signature)) (setf tail (cdr tail)))
   (when tail
-    (unless (second signature) (error "Too many method arguments"))
+    (unless (second signature) (%program-error "Too many method arguments"))
     (let ((keywords (not (eq (second signature) :rest)))
           (allow (eq (second signature) :allow))
           (override nil) (unknown nil))
@@ -733,7 +741,7 @@
           (:allow (setf keywords t allow t))))
       (when keywords
         (loop while tail do
-          (unless (cdr tail) (error "Missing method keyword value"))
+          (unless (cdr tail) (%program-error "Missing method keyword value"))
           (let ((key (car tail)))
             (cond ((eq key :allow-other-keys)
                    (unless override (setf override (cdr tail))))
@@ -742,7 +750,7 @@
                    (setf unknown tail))))
           (setf tail (cddr tail)))
         (when (and unknown (not (car override)))
-          (error "Unknown method keyword ~S" (car unknown)))))))
+          (%program-error (format nil "Unknown method keyword ~S" (car unknown))))))))
 
 (defun %applicable-methods (methods args descriptor)
   (let ((sorted nil) (order (cdr descriptor)))
