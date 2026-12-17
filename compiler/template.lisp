@@ -146,7 +146,7 @@
   ;; R11 points into a non-executable page. Aligned load/add/store
   ;; deliberately permits lost increments, never wrap a saturated counter.
   (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+)
-                    (= kind +profile-layout+) (= kind +profile-trips+))))
+                    (= kind +profile-layout+) (= kind +profile-trips+) (= kind +profile-invoke+))))
     (octets c #x4c #x8d #x1d)
     (reference c kind site)
     (if (bounded-operand-profile-p kind)
@@ -185,7 +185,7 @@
             (octets c #x41 #x8b #x1b #x83 #xc3 1 #x41 #x89 #x1b
                     #x41 #x3b #x5b 4 #x73 1 #xc3))
           (cond
-            ((= kind +profile-call+)
+            ((or (= kind +profile-call+) (= kind +profile-invoke+))
              (octets c #x4c #x8b #x60 (- +callable-version-offset+ +callable-tag+)))
             ((= kind +profile-layout+)
              ;; Token one denotes a non-heap operand. Read only the low
@@ -2010,13 +2010,16 @@
                ;; immutable even after the argument homes are reused.
                (octets c #x48 #x83 #x3c #x24 (1- arity))
                (branch condition target))
-             (invoke (target cleanup &optional tail)
+             (invoke (target cleanup &optional tail site)
                ;; R11 is scratch even with all six argument registers live.
                (load-home 0 target)
                (let ((miss (fresh-label)) (entry (fresh-label)))
                  (check-rax-tag c +callable-tag+ miss +invoke-guard+)
                  (push (cons miss entry) symbol-calls)
                  (mark-label c entry)
+                 ;; The symbol resolver also rejoins here with a callable.
+                 ;; Only the pinned body's numeric version enters the sample.
+                 (when site (emit-profile c +profile-invoke+ site))
                  (when tail (emit-tail-invoke c minimum))
                  (unless (and tail (not minimum))
                    (emit-callable-dispatch c transfer cleanup))))
@@ -2498,7 +2501,8 @@
                         (assert (eq op :forward-call))
                         (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
                         (invoke (car borrow-aggregate) frame))
-                       ((member op '(:invoke :save-invoke)) (invoke slot cleanup tail-invoke))
+                       ((member op '(:invoke :save-invoke))
+                        (invoke slot cleanup tail-invoke (and (eq t *profile-t1*) id)))
                        ((and self-dispatch (not guard) (eq op :call) (not cleanup)
                              (= arity (length inputs))
                              (funcall self-dispatch c id slot transfer prefix)))

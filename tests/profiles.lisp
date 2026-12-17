@@ -10,6 +10,21 @@
   (assert (eq :checkpoint (getf row :declined)))
   (assert (= 1 (getf row :site))))
 
+(let* ((core (test-core 2 3 '((1 :invoke 2 0 1) (2 :return 2))))
+       (cfg (build-pruned-ssa core 1 1))
+       (snapshot (merge-profile-epoch
+                  (make-profile-snapshot)
+                  `((:egcl-profile 1 (1 1 1 ,egcl.abi::+profile-invoke+ 9000 0
+                                        (,(+ (ash 2 32) 3) 300))))
+                  (constantly t))))
+  (dolist (live '(t nil))
+    (flet ((resolve (def rev) (and live (= def 2) (= rev 3) core)))
+      (let ((row (first (plan-profiled-calls cfg snapshot #'resolve))))
+        (assert (= 300 (getf row :samples)))
+        (assert (eq (if live :indirect :stale) (getf row :reason)))
+        (assert (null (getf row :targets)))
+        (assert (zerop (getf row :charge)))))))
+
 (defun test-batch (operation other bins &optional (revision 1))
   (list :egcl-profile 1 (list* 1 revision operation egcl.abi::+profile-call+
                                (+ other (reduce #'+ bins :key #'second :initial-value 0))

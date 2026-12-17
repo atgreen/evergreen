@@ -952,6 +952,26 @@ that operation. Cold, mixed below threshold and mismatched revision sites
 keep the generic template. In the example, ADD gets a guard at site 1
 while MAIN's loop increment has a static proof at site 12.
 
+For an indirect call example on Linux x86-64 run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-indirect.lisp 20000
+```
+
+The result is 200010000. In full T1 profiling mode, INVOKE and
+SAVE-INVOKE sample the resolved callable after the tag check. A symbol
+lookup rejoins before sampling. Relocation kind 29 records the pinned
+body's definition and revision in the same four-bin format as a named
+call. The example reports token 12884901889 (definition 3, revision 1).
+Closures sharing code contribute to one bin even when their environments
+differ. No managed address enters the histogram. The decoder requires
+the sampler between the invoke guard and the original dispatch.
+
+The planner reports `:INDIRECT` for stable live candidates and `:STALE`
+for an unresolved revision. Neither consumes the named inline budget.
+An eventual inline hit must still supply the actual environment.
+The default REPL worker does not request indirect samples yet.
+
 For a named call example run
 
 ```sh

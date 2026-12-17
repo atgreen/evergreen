@@ -1273,6 +1273,13 @@
   (assert (not (intersection inputs '((:reg 2) (:reg 6) (:reg 7)) :test #'equal))))
 
 (load "../tests/closures.lisp")
+(loop for revision from 2 to 6 do
+  (egcl.abi::save-test (format nil "CAPTURE-REV-~D" revision) 541 revision 1 2
+                       '((1 :environment 1) (2 :return 1 0))))
+(let ((egcl.abi::*profile-t1* t))
+  (egcl.abi::save-test "SAMPLE-SAVED" 560 1 2 2 '((1 :save-invoke nil 0 1) (2 :return-saved)))
+  (egcl.abi::save-test "SAMPLE-PRIMARY" 561 1 2 3 '((1 :invoke 2 0 1) (2 :return 2))))
+
 (closure-probes
  (lambda (id arity homes ops t1 &optional rest-p)
    (let ((name (format nil "CLOSURE-~D" id)) (minimum (and rest-p 0)))
