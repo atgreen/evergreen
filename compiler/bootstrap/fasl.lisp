@@ -301,9 +301,7 @@
                      (cond ((or (null a) (null b)) (return nil))
                            ((eql a b) (fifth op))
                            ((or (eq a :pair) (eq b :pair)) nil)
-                           ((and (integerp a) (integerp b))
-                            (setf test (list :branch-eq a b)) (fifth op))
-                           (t (return nil))))))))
+                           (t (setf test (list :branch-eq a b)) (fifth op))))))))
          (when target
            (let ((fallthrough ops))
              (loop while ops until (and (eq (second (car ops)) :label)
@@ -348,7 +346,9 @@
 #+egcl
 (defun pair-result-uses-t-p (results)
   (if (eq (first results) :if)
-      (or (pair-result-uses-t-p (third results)) (pair-result-uses-t-p (fourth results)))
+      (or (member :true (second results))
+          (pair-result-uses-t-p (third results))
+          (pair-result-uses-t-p (fourth results)))
       (member :true results)))
 
 #+egcl

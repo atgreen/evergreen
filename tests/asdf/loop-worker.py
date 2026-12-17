@@ -2441,6 +2441,8 @@ def check_pair_identity(call, work):
             ("select", "(if v (values (eq p q) (car q)) (values nil (cdr p)))", "(T 1)", "(NIL 2)"),
             ("mutate", "(if v (setf (car p) 7) (setf (cdr q) 8)) (values (car q) (cdr p))",
              "(7 2)", "(1 8)"),
+            ("literal-eq", "(setf (car p) 1) (if (eq v (car q)) (cdr p) v)", "(2)", "(NIL)"),
+            ("truth-eq", "(if (eq v t) (cdr p) v)", "(1)", "(NIL)"),
             ("same", "(if (eq v (car p)) (values v (cdr p)) (car q))", "(1 2)", "(1)"),
             ("nested", "(if v (if (eq v (car q)) 42 43) (cdr p))", "(42)", "(2)")):
         fn = promote(name, "p v q", body, "p v p", file=name == "select")
@@ -2450,6 +2452,7 @@ def check_pair_identity(call, work):
         code = list(installed((work / "profile.dump").read_bytes(),
                               "COMMON-LISP-USER::" + fn.upper()))[-1]
         assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work)), name
+    assert call("(progn (egcl-ext:gc :full t) (construct-truth-eq 1 2 t))") == "2"
     assert call("(construct-nested 1 2 3)") == "43"
     assert call("(let ((y (list 9))) (egcl-ext:gc :full t) "
                 "(eq y (nth-value 1 (construct-select 1 y nil))))") == "T"
