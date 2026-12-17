@@ -82,6 +82,11 @@
   (append-octets code bytes))
 
 ;; Reserve once and publish the new PC only after the complete write.
+(defun octets-1 (code a)
+  (let* ((at (pc code)) (end (1+ at)) (out (reserve-code code end)))
+    (setf (aref out at) a (body-code-cursor code) end)
+    nil))
+
 (defun octets-2 (code a b)
   (let* ((at (pc code)) (end (+ at 2)) (out (reserve-code code end)))
     (setf (aref out at) a (aref out (1+ at)) b
@@ -104,6 +109,22 @@
           (aref out (+ at 2)) c (aref out (+ at 3)) d
           (aref out (+ at 4)) x (body-code-cursor code) end)
     nil))
+
+;; Avoid building a rest list for common fixed-width template fragments.
+;; Leave larger writes intact so every operand runs before the first store.
+(define-compiler-macro octets (&whole form code &rest bytes)
+  (let* ((two (cdr bytes))
+         (three (cdr two))
+         (four (cdr three))
+         (five (cdr four)))
+    (if (cdr five) form
+        (if bytes
+            (cons (if five 'octets-5
+                      (if four 'octets-4
+                          (if three 'octets-3
+                              (if two 'octets-2 'octets-1))))
+                  (cons code bytes))
+            form))))
 
 (defun little (code value width)
   ;; Arithmetic shift sign-extends negative displacements. Stop shifting
