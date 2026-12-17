@@ -314,6 +314,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_phase_sites(call)
             check_double_reductions(call)
             check_scalar_chunks(call)
+            check_double_join(call)
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
@@ -568,6 +569,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
         assert [op.split()[0] for op in ops[start:start + 4]] == [opcode, "add", "cmp", "jb"]
         assert "%xmm1,%xmm0" in ops[start]
+    [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
+    ops = [op.split()[0] for _, op in decode(joined, work)]
+    assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
+    [integer] = installed(dump, "COMMON-LISP-USER::INTEGER-CHOICE")
+    assert not any("addsd" in op for _, op in decode(integer, work))
     assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
     for candidate, checks in ((first, 1), (retry, 2)):
@@ -1815,6 +1821,38 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_double_join(call):
+    for fn, args, expr, inputs in (
+            ("either-add", "flag x y", "(+ (if flag (+ x y) (- x y)) y)", "t 1.5d0 2d0"),
+            ("integer-choice", "flag x y", "(+ (if flag (+ x y) (- x y)) y)", "t 1 2"),
+            ("distinct-add", "flag x y z", "(+ (if flag (+ x y) (- x z)) y)", "t 1d0 2d0 3d0")):
+        assert call(f"(defun {fn} ({args}) {expr})") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            assert call(f"(dotimes (i 3000) ({fn} {inputs}))") == "NIL"
+            time.sleep(.02)
+    for flag, answer in (("t", "5.5d0"), ("nil", "1.5d0")):
+        assert call(f"(either-add {flag} 1.5d0 2d0)") == answer
+        assert call(f"(let ((x 1.5d0) (y 2d0) (n (egcl-prim:clock 5))) "
+                    f"(dotimes (i 10) (either-add {flag} x y)) (- (egcl-prim:clock 5) n))") == "160"
+    assert call("(integer-choice nil 5 3)") == "5"
+    assert call("(integer-choice t 1.5d0 2d0)") == "5.5d0"
+    assert call("(either-add t 1 2)") == "5"
+    assert call("(either-add nil 5 3)") == "5"
+    assert call("(distinct-add t 1d0 2d0 :unused)") == "5.0d0"
+    assert call("(distinct-add nil 1d0 2d0 3d0)") == "0.0d0"
+    # Y is checked in the first arm only and needed after the join.
+    assert call("(handler-case (distinct-add nil 1d0 :bad 2d0) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    # The inactive addition would overflow. Only the subtraction may run.
+    assert call("(= (either-add nil 1d308 1d308) 1d308)") == "T"
+    assert call("(handler-case (either-add t 1d308 1d308) "
+                "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "+"
+    assert call("(handler-case (either-add nil 1d308 -1d308) "
+                "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "-"
 
 
 def check_scalar_chunks(call):

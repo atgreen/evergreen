@@ -192,6 +192,7 @@ def main():
     parser.add_argument("--cpu", action="store_true", help="also measure Linux child process CPU time")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--double-reduction", choices=("sum", "dot", "scalar"))
+    mode.add_argument("--double-choice", choices=("then", "else", "integers"))
     mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
     parser.add_argument("--fallback-baseline", action="store_true",
@@ -234,7 +235,23 @@ def main():
         parser.error("--fallback-baseline needs --mixed-vector and an EGCL baseline")
     if args.mixed_vector and args.t1:
         parser.error("--mixed-vector needs automatic promotion")
-    if args.double_reduction == "scalar":
+    if args.double_choice:
+        names = ["either-add"]
+        integer = args.double_choice == "integers"
+        if integer and args.typed:
+            parser.error("the integer control uses undeclared operands")
+        flag = "nil" if args.double_choice == "else" else "t"
+        expected = 5.0 if integer else (5.5 if flag == "t" else 1.5)
+        values = "(x 1) (y 2) (r 0)" if integer else "(x 1.5d0) (y 2d0) (r 0d0)"
+        types = "(type double-float x y)" if args.typed else ""
+        sources = [
+            f"""(defun either-add (flag x y)
+                  (declare {types} (optimize (speed 3) (safety 1)))
+                  (+ (if flag (+ x y) (- x y)) y))""",
+            f"""(defun many-either-add (n)
+                  (let ({values})
+                    (dotimes (i n r) (setq r (either-add {flag} x y)))))"""]
+    elif args.double_reduction == "scalar":
         length = args.length or 513
         names = ["repeat-add"]
         expected = 1.5 + 2.0 * length

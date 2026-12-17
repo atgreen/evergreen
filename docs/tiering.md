@@ -2309,6 +2309,26 @@ An ordinary Lisp argument or return value still needs a box. The first
 such use creates it and later aliases copy it. COMBINE returns three
 values in two boxes. No raw bits appear in a GC map or change the ABI.
 
+A resident helper can keep a double across a leading IF with one
+arithmetic operation per arm, a shared arithmetic use and a direct
+return. For example,
+
+```lisp
+(defun either-add (flag x y)
+  (+ (if flag (+ x y) (- x y)) y))
+```
+
+T1 samples operand tags at the first shared ADD or SUB. T2 needs at
+least 32 samples with at least 95% heap pairs to try the double path.
+This local fallback can qualify before the 256th sample. Two heap tags
+also match bignums, so the emitted code checks the actual double layouts.
+The two arms write the same XMM register. Only the selected arm executes.
+Identical operands can be loaded before the branch. For different inputs
+the emitter keeps only layout checks and scratch-register contents valid
+on both edges. A miss or hardware trap restores the floating-point state
+and runs the original pure prefix. The integer-only case retains normal
+T2 selection. [Benchmark and controls](../bench/arithmetic/README.md).
+
 A counted DOTIMES loop with one argument accumulator, an invariant
 argument operand and a single arithmetic update uses the same 256-step
 chunks as vector reductions. For example,
@@ -2731,11 +2751,11 @@ sampling call. This bounds writes, not the number of checks. Early
 observations may become stale if the input changes, so mispredictions
 must still recover through T1. Linked code retains continuous sampling.
 
-At promotion the mutator copies four fields per helper site from
+At promotion the mutator copies five fields per helper site from
 the helper's code arena and revision. These are the Core operation ID,
-eligible hits, total samples, and mixed fixnum/single-float pairs in
-either order. AREF counts exact plain octet layouts as eligible and
-has zero mixed pairs. Arithmetic counts fixnum pairs as eligible.
+eligible hits, total samples, mixed fixnum/single-float pairs in
+either order, and pairs with two heap tags. AREF counts exact plain
+octet layouts as eligible and has zero mixed and heap pairs. Arithmetic counts fixnum pairs as eligible.
 Linked bodies still use the first three fields for arithmetic.
 The worker reconstructs a Lisp vector in its own heap.
 It discards observations if double reduction lowering replaces the

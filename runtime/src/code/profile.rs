@@ -286,8 +286,8 @@ impl Window {
         self.operand_rows(definition, revision, None)
     }
 
-    // Helper requests include a fourth field for mixed fixnum/single
-    // pairs. Filter failed sites independently of fresh sample counts.
+    // Helper requests include mixed fixnum/single and heap-pair counts.
+    // Filter failed sites independently of fresh sample counts.
     pub(super) fn operand_rows(
         &self,
         definition: u32,
@@ -305,6 +305,7 @@ impl Window {
             let mut total = counts.other as usize;
             let mut eligible = 0;
             let mut mixed = 0;
+            let mut heap_pairs = 0;
             for (&key, hits) in counts.keys.iter().zip(counts.hits) {
                 let hits = hits as usize;
                 // Each operation has one opcode. The same row carries
@@ -319,12 +320,16 @@ impl Window {
                     || key == 1 + (u64::from(SINGLE_TAG) << 4)
                 {
                     mixed += hits;
+                } else if !suppress && key == 1 + 17 * u64::from(HEAP_TAG) {
+                    // Both nibbles name heap objects. Only the emitted
+                    // layout checks can prove these are doubles.
+                    heap_pairs += hits;
                 }
                 total += hits;
             }
             rows.extend([site.operation as usize, eligible, total]);
             if helper.is_some() {
-                rows.push(mixed);
+                rows.extend([mixed, heap_pairs]);
             }
         }
         rows
