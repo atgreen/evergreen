@@ -726,9 +726,16 @@ impl Eden {
         if blocks > EDEN_OBJECT_BLOCKS {
             return None;
         }
-        self.ensure(capacity);
         let start = self.next;
-        let end = start.checked_add(blocks).filter(|&end| end <= self.space.len())?;
+        let end = start.checked_add(blocks)?;
+        if end > self.space.len() {
+            // Only the first allocation can grow eden. An exhausted
+            // nursery keeps its stable address until collection.
+            self.ensure(capacity);
+            if end > self.space.len() {
+                return None;
+            }
+        }
         self.next = end;
         Some(&mut self.space[start..end])
     }
@@ -867,6 +874,7 @@ impl Source<'_> {
 }
 
 impl Place for Objects {
+    #[inline(always)]
     fn place(&mut self, blocks: usize, tag: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
         let capacity = self.eden_capacity();
         let words = self.eden.alloc(blocks, capacity)?;
@@ -922,10 +930,13 @@ impl Objects {
         Some(value)
     }
 
+    #[inline]
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
-        if let Some(value) = place_double(self, bits) {
-            return Some(value);
-        }
+        place_double(self, bits).or_else(|| self.double_outside_eden(bits))
+    }
+
+    #[cold]
+    fn double_outside_eden(&mut self, bits: u64) -> Option<usize> {
         self.insert(Self::boxed_double(bits)?)
     }
 
@@ -2316,6 +2327,27 @@ mod tests {
         assert_eq!(fixnum, Some(((1usize << 62) - 1) << 1));
         let big = crate::data::integer_value(&mut heap.objects, &Int::from_i128(1 << 62)).unwrap();
         assert_eq!(unsafe { crate::data::integer(big) }, Some(Int::from_i128(1 << 62)));
+    }
+
+    #[test]
+    fn doubles_fill_eden_then_box_without_moving_the_buffer() {
+        let mut heap = ConsSpace::new(4);
+        let eden = &mut heap.objects.eden;
+        assert!(eden.space.is_empty());
+        eden.ensure(1);
+        let base = eden.base();
+        let bits = [0x8000_0000_0000_0000, 0x7ff8_0000_0000_0123];
+        let mut roots = bits.map(|word| heap.objects.double(word).unwrap());
+        assert!(heap.objects.eden.contains(roots[0]));
+        assert!(!heap.objects.eden.contains(roots[1]));
+        assert_eq!(heap.objects.eden.base(), base);
+        assert_eq!(heap.objects.eden.next, 1);
+        assert_eq!(heap.objects.allocated, 32);
+        heap.collect(&mut roots, false).unwrap();
+        for (root, word) in roots.into_iter().zip(bits) {
+            assert_eq!(unsafe { crate::data::double_bits(root) }, Some(word));
+        }
+        assert_eq!(heap.objects.double(0).unwrap(), base + super::HEAP_TAG as usize);
     }
 
     #[test]

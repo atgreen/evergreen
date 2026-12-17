@@ -4460,3 +4460,33 @@ A temporary build inserted 16 NOPs before the floating-point region
 and shifted the first ADDSD from 0xdf to 0xef. Comparing shifted to
 normal on the addition arm, 32000000 iterations each, gave a paired
 CPU ratio of 0.9966 [0.9963, 1.0075]. This includes the padding cost.
+
+### Boxing the final double (eg2-ewx3q.3)
+
+On the same EITHER-ADD workload, perf samples in the original constructor,
+Eden::ensure and Objects::double together accounted for about 19% of cycles.
+The old instance helper reserved 328 bytes of stack even for a double.
+The new dispatcher compares the layout and tail-jumps to a dedicated
+constructor. Its usual path checks the nursery cursor inline and writes
+the header and payload. It still allocates 16 bytes per returned double.
+The generated Lisp body and floating-point exception handling are unchanged.
+
+Compare a release build of 62859f1cf with this runtime on Linux x86-64
+(Core Ultra 7 255H). Repeat with `else`. For the integer control select
+`integers`, omit `--typed` and use 250000000 iterations.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py BEFORE AFTER --double-choice then \
+  --typed --default-promotion --iterations 40000000 --cpu --pairs 21
+```
+
+| Arm | Before (CPU ns/call) | After | Paired ratio (95% interval) |
+|---|---:|---:|---:|
+| Addition | 10.10 | 8.98 | 0.8875 [0.8821, 0.8939] |
+| Subtraction | 9.97 | 8.88 | 0.8869 [0.8829, 0.8903] |
+| Integers | 1.41 | 1.41 | 1.0005 [0.9978, 1.0034] |
+
+An earlier 11-pair run had a noisy integer interval [0.9493, 1.2567],
+so all three comparisons were repeated above. Inserting the same 16 NOPs
+before the FP region in both builds gave 0.9059 [0.8907, 0.9101] for
+addition in 11 pairs. These timings cover the entire short call.
