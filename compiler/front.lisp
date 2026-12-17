@@ -151,7 +151,7 @@ slots. Assign each ID before following any edge, including backedges."
   (let* ((base (if (consp name) (second name) name))
          (pkg (and (symbolp base) (symbol-package base)))
          (home (and pkg (public-package-name (session-world s) pkg))))
-    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2")
+    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2" "EGCL-MOP")
                            :test #'equal)))))
 
 (defun library-binding (s name)
@@ -193,6 +193,11 @@ slots. Assign each ID before following any edge, including backedges."
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
       (return-from library-binding (intern "%HASH-TABLE-WEAKNESS" (world-hash-package w))))
+    ;; The MOP's functions are %-named in the MOP library.
+    (when (and (symbolp name) (world-mop-package w)
+               (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w))))
+      (return-from library-binding
+        (intern (concatenate 'string "%" (symbol-name name)) (world-mop-package w))))
     (when (and (symbolp name) (world-mop-package w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (member (symbol-name name) (quote ("FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION")) :test (function equal)))

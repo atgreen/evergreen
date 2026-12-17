@@ -303,7 +303,7 @@ one arithmetic site has 256 samples or the triggering counter reaches
 observations guide selection but do not prove operand types.
 Only package-qualified names from the saved unit are eligible.
 Names beginning with `EGCL-` or `EGCL.` normally stay in T1. The background
-worker may select a saved `EGCL-MOP::` function at an owner boundary once
+worker may select a saved `EGCL-CLOS::` function at an owner boundary once
 one entry or backedge reaches 65,536 hits. This keeps brief library loads
 from competing for the worker. Synchronous and live checkpoint selection
 retain the exclusion. A failed attempt leaves T1 active and is not retried

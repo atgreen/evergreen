@@ -620,17 +620,17 @@ fn eligible(name: &str) -> bool {
 // spending a worker slot on a saved helper. Keep compiler code and
 // synchronous promotion on the existing application-only policy.
 fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
-    eligible(name) || (background && heat >= 65_536 && name.starts_with("EGCL-MOP::"))
+    eligible(name) || (background && heat >= 65_536 && name.starts_with("EGCL-CLOS::"))
 }
 
 #[test]
 fn saved_mop_requires_sustained_background_heat() {
-    let mop = "EGCL-MOP::%DISPATCH-ONE";
+    let mop = "EGCL-CLOS::%DISPATCH-ONE";
     assert!(!eligible_saved(mop, 65_535, true));
     assert!(eligible_saved(mop, 65_536, true));
     assert!(!eligible_saved(mop, u32::MAX, false));
     assert!(!eligible(mop));
-    for excluded in ["EGCL-MOP-TEST::F", "EGCL.XC::F", "EGCL-ARRAY::F", "F"] {
+    for excluded in ["EGCL-CLOS-TEST::F", "EGCL-MOP::F", "EGCL.XC::F", "EGCL-ARRAY::F", "F"] {
         assert!(!eligible_saved(excluded, u32::MAX, true));
     }
     assert!(eligible_saved("APP::F", 1024, false));

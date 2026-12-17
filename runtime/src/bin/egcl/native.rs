@@ -255,7 +255,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
                 "\n",
                 include_str!("../../../../lisp/types.lisp"),
                 "\n",
-                include_str!("../../../../lisp/mop.lisp")
+                include_str!("../../../../lisp/mop.lisp"),
+                "\n",
+                include_str!("../../../../lisp/mop-api.lisp")
             ),
         ),
         ("reader", include_str!("../../../../lisp/reader.lisp")),

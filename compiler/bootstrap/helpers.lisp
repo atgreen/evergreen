@@ -331,7 +331,7 @@
 (defun cold-session ()
   (let* ((world (%world)) (cl (find-package "CL"))
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
-         (cltl2 (find-package "EGCL-CLTL2")))
+         (cltl2 (find-package "EGCL-CLTL2")) (mop (find-package "EGCL-MOP")))
     (setf (world-features world)
           (append '(:egcl :common-lisp :unix :linux)
                   (when (eq egcl.abi::*target-os* :android) '(:android))
@@ -365,6 +365,8 @@
           (gethash (find-package "EGCL-EXT") (world-names world)) "EGCL-EXT"
           (gethash "EGCL-CLTL2" (world-packages world)) cltl2
           (gethash cltl2 (world-names world)) "EGCL-CLTL2"
+          (gethash "EGCL-MOP" (world-packages world)) mop
+          (gethash mop (world-names world)) "EGCL-MOP"
           (world-current world) user)
     (let ((session (new-session world)))
       (setf (session-helper-installer session) #'install-cold-helper
@@ -1007,7 +1009,7 @@
                (remhash name (world-packages w))
                pkg)))
       (setf (world-package-library w) (private "EGCL-PACKAGES")
-            (world-mop-package w) (private "EGCL-MOP")
+            (world-mop-package w) (private "EGCL-CLOS")
             (world-reader-package w) (private "EGCL-READER")
             (world-input-package w) (private "EGCL-INPUT")
             (world-number-package w) (private "EGCL-NUMBERS")

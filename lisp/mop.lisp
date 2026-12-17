@@ -203,10 +203,33 @@
         (%install-class table 'standard-class 'egcl-ext:funcallable-standard-class
                         '(standard-class)
                         '(egcl-ext:funcallable-standard-class standard-class class standard-object t) nil)
+        ;; The AMOP metaobject classes the MOP readers return instances of.
+        (dolist (row '((egcl-mop:metaobject standard-object)
+                       (egcl-mop:specializer egcl-mop:metaobject)
+                       (egcl-mop:eql-specializer egcl-mop:specializer)
+                       (egcl-mop:slot-definition egcl-mop:metaobject)
+                       (egcl-mop:direct-slot-definition egcl-mop:slot-definition)
+                       (egcl-mop:effective-slot-definition egcl-mop:slot-definition)
+                       (egcl-mop:standard-slot-definition egcl-mop:slot-definition)
+                       (egcl-mop:standard-direct-slot-definition
+                        egcl-mop:standard-slot-definition egcl-mop:direct-slot-definition)
+                       (egcl-mop:standard-effective-slot-definition
+                        egcl-mop:standard-slot-definition egcl-mop:effective-slot-definition)))
+          (let ((order (%mop-bootstrap-order table (cdr row))))
+            (%install-class table 'standard-class (car row) (cdr row) (cons (car row) order) nil)))
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(t))
                           (third row) nil))
         (setf *class-table* table))))
+
+;;; The precedence below a new bootstrap class: its superclasses' orders
+;;; merged left to right, each class once, the last occurrence winning.
+(defun %mop-bootstrap-order (table bases)
+  (let ((all nil))
+    (dolist (base bases)
+      (dolist (name (or (%meta-precedence (gethash base table)) (list base 't)))
+        (setf all (append (remove name all) (list name)))))
+    all))
 
 (defun %find-class (name &optional (errorp t) environment)
   (%require (and (symbolp name) (null environment)))
