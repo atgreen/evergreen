@@ -458,3 +458,31 @@
   (when generic-function-class
     (%set-generic-function-class name generic-function-class))
   (fdefinition name))
+
+;;; MAKE-LOAD-FORM objects in compiled files (CLHS 3.2.4.4, #769). For each
+;;; object, COMPILE-FILE emits a DEFINE-LOAD-FORM-OBJECT with its creation
+;;; and initialization forms as functions, then references it through
+;;; LOAD-FORM-OBJECT. The first reference creates the object, records it,
+;;; and then initializes it; references the initialization makes to other
+;;; objects create and initialize those first.
+(defvar *%load-form-objects* nil)
+
+(defun %load-form-table ()
+  (or (%read-cell '*%load-form-objects* nil)
+      (setf *%load-form-objects* (make-hash-table :test 'equal))))
+
+(defun %define-load-form-object (id create initialize &optional needs)
+  (unless (gethash id (%load-form-table))
+    (setf (gethash id (%load-form-table)) (vector create initialize nil nil needs)))
+  id)
+
+(defun %load-form-object (id)
+  (let ((entry (or (gethash id (%load-form-table))
+                   (error "No load form for object ~S" id))))
+    (unless (svref entry 2)
+      (setf (svref entry 3) (funcall (svref entry 0))
+            (svref entry 2) t)
+      ;; The objects the initialization form refers to come first.
+      (dolist (need (svref entry 4)) (%load-form-object need))
+      (when (svref entry 1) (funcall (svref entry 1))))
+    (svref entry 3)))
