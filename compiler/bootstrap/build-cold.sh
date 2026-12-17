@@ -71,7 +71,7 @@ if [[ $# == 0 || $bundle == 1 ]]; then
     work=$(mktemp -d "$root/target/release/.asdf-repl.XXXXXXXX")
     trap 'rm -rf -- "$out" "$work"' EXIT
     if (( !heat && !release )) && [[ $(uname -sm) == "Linux x86_64" ]]; then
-        heat=mop
+        heat=sparse
     fi
     {
         cat lisp/asdf.lisp lisp/gray-streams.lisp lisp/ffi.lisp lisp/sockets.lisp lisp/port-extensions.lisp

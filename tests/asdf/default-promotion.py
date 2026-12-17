@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Check the plain Linux x86-64 bundle with selective saved CLOS promotion."""
+"""Check the plain Linux x86-64 bundle with selective saved library promotion."""
 from pathlib import Path
 import mmap
 import select
@@ -70,6 +70,30 @@ def check_primary_inlining(work, call, promoted):
         assert int(call(count)) - before == entries, target
 
 
+def installed(dump, marker):
+    with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        return data.find(marker) >= 0
+
+
+def check_saved_hash(call, dump, disabled):
+    markers = [b"T2:EGCL-HASH::%EQUAL-HASH\0", b"T2:EGCL-HASH::%GETHASH-UNLOCKED\0"]
+    call("(defparameter *table* (make-hash-table :test 'equal))")
+    call('(setf (gethash (copy-seq "name") *table*) 7)')
+    assert call('(loop repeat 10000 sum (gethash "name" *table*))') == "70000"
+    assert not any(installed(dump, m) for m in markers)
+    assert call('(loop repeat 4000000 sum (gethash "name" *table*))') == "28000000"
+    for marker in markers:
+        assert installed(dump, marker) != disabled, marker
+    # Retain the two return values on hits, misses and stored NIL. Exercise
+    # recursive hashing and table growth after the string path is hot.
+    call("(setf (gethash (list 1 2) *table*) nil)")
+    call("(dotimes (i 256) (setf (gethash i *table*) i))")
+    call("(egcl-ext:gc :full t)")
+    for key, result in [('(copy-seq "name")', "(7 T)"), ("255", "(255 T)"),
+                        ("(list 1 2)", "(NIL T)"), ('"missing"', "(:ABSENT NIL)")]:
+        assert call(f"(multiple-value-list (gethash {key} *table* :absent))") == result
+
+
 def check_saved_dispatch(call, dump, disabled):
     # The private MOP package isn't exposed to a REPL. Check the installed
     # code record while driving its secondary cache through ordinary Lisp.
@@ -83,22 +107,18 @@ def check_saved_dispatch(call, dump, disabled):
         assert call(f"(dotimes (i 40) (pick *owner* *item-{i}*))") == "NIL"
     marker = b"T2:EGCL-MOP::%SECONDARY-MISS\0"
 
-    def installed():
-        with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            return data.find(marker) >= 0
-
-    assert not installed()
+    assert not installed(dump, marker)
     # Cancel a cold worker inside the input, then give its replacement
     # enough calls to compile and install before the next REPL boundary.
     assert call('(progn (dotimes (i 80000) (pick *owner* *item-2*)) '
                 '(egcl-ext:setenv "EGCL_TEST" "ok") '
                 '(loop repeat 6000000 sum (pick *owner* *item-2*)))') == "12000000"
-    assert installed() != disabled
+    assert installed(dump, marker) != disabled
     call("(egcl-ext:gc :full t)")
     assert call("(pick *owner* *item-2*)") == "2"
     call("(defmethod pick ((a owner) (b item-2)) 42)")
     assert call("(pick *owner* *item-2*)") == "42"
-    assert installed() != disabled
+    assert installed(dump, marker) != disabled
 
 
 def check(work, disabled, dump=None):
@@ -129,6 +149,7 @@ def check(work, disabled, dump=None):
         try:
             if dump:
                 check_saved_dispatch(call, dump, disabled)
+                check_saved_hash(call, dump, disabled)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

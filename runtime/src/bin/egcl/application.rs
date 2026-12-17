@@ -570,7 +570,7 @@ impl LiveWorker for AutomaticHelpers {
         let key = (request.definition, Origin::Saved);
         if request.operation.is_some()
             || self.pending.is_some()
-            || !eligible_saved(name, heat, true)
+            || !eligible_library(name, heat)
             || self.attempted.contains(&key)
         {
             return None;
@@ -657,7 +657,7 @@ impl AutomaticHelpers {
                 .get(site.definition.checked_sub(1)? as usize)?
                 .as_str();
             (!self.attempted.contains(&(site.definition, Origin::Saved))
-                && eligible_saved(name, heat, true))
+                && eligible_library(name, heat))
             .then_some((Origin::Saved, site, heat, name))
         });
         let rows = w.named_helper_counts().filter_map(|(site, heat, name)| {
@@ -729,6 +729,23 @@ fn eligible(name: &str) -> bool {
 // synchronous promotion on the existing application-only policy.
 fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
     eligible(name) || (background && heat >= 65_536 && name.starts_with("EGCL-MOP::"))
+}
+
+// Hash probes also run while loading FASLs and resolving symbols. Give
+// these sites a larger warmup budget than ordinary dispatch helpers.
+fn eligible_library(name: &str, heat: u32) -> bool {
+    (heat >= 65_536 && name.starts_with("EGCL-MOP::"))
+        || (heat >= 1_048_576 && name.starts_with("EGCL-HASH::"))
+}
+
+#[test]
+fn saved_table_probes_need_sustained_heat() {
+    let hash = "EGCL-HASH::%EQUAL-HASH";
+    assert!(!eligible_library(hash, 1_048_575));
+    assert!(eligible_library(hash, 1_048_576));
+    assert!(!eligible_library("EGCL-HASH-TEST::F", u32::MAX));
+    assert!(!eligible_library("EGCL.XC::F", u32::MAX));
+    assert!(!eligible_saved(hash, u32::MAX, true));
 }
 
 #[test]

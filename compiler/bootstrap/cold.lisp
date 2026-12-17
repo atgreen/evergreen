@@ -77,23 +77,27 @@
              id (core-function-homes core) spills))
     (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core))))
 
-(defun profile-dispatch-helper-p (world name core)
-  ;; Bound the ordinary image's retained Core. Include short structure
-  ;; accessors and dispatch code that probes vectors or invokes a method.
-  ;; Actual entry and backedge heat decide whether to compile a body.
-  (and (symbolp name) (eq (symbol-package name) (world-mop-package world))
-       (let* ((ops (core-function-operations core)) (size (length ops)))
-         (and (<= size 192)
-              (or (and (<= size 4) (find :structure ops :key #'second))
-                  (find :svref ops :key #'second)
-                  (find :save-invoke ops :key #'second))))))
+(defun profile-library-helper-p (world name core)
+  ;; Keep Core only for bounded dispatch and table operations. Heat
+  ;; decides which of these helpers justify compilation at run time.
+  (when (symbolp name)
+    (let ((package (symbol-package name)) (ops (core-function-operations core)))
+      (cond ((eq package (world-mop-package world))
+             (and (<= (length ops) 192)
+                  (or (and (<= (length ops) 4) (find :structure ops :key #'second))
+                      (find :svref ops :key #'second)
+                      (find :save-invoke ops :key #'second))))
+            ((eq package (world-hash-package world))
+             (and (<= (length ops) 192)
+                  (or (find :logand ops :key #'second)
+                      (find :svref ops :key #'second))))))))
 
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
         (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
-        (mop-heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "mop") #-egcl nil)
+        (sparse-heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "sparse") #-egcl nil)
         (release #+egcl (equal (egcl-ext:getenv "EGCL_IMAGE_T2") "1") #-egcl nil)
         (archive nil)
         (names (make-array 8 :adjustable t :fill-pointer 0))
@@ -250,7 +254,7 @@
                                             (list (standard-name s "SETF")
                                                   (intern "*LINKED-SPECIALS*" (lookup-package world "EGCL.XC"))
                                                   (list 'quote specials)) nil)))
-                                 (when (or heat (and mop-heat (gethash repl slots)))
+                                 (when (or heat (and sparse-heat (gethash repl slots)))
                                    (setf archive (vector (if heat 1 2) nil))
                                    (define (initializer
                                             (list (standard-name s "SETF")
@@ -391,7 +395,7 @@
           (let* ((core (aref bodies i)) (name (aref names i))
                  (egcl.abi::*profile-t1*
                    (cond (heat :arithmetic)
-                         ((and archive (profile-dispatch-helper-p world name core)) :heat))))
+                         ((and archive (profile-library-helper-p world name core)) :heat))))
             (setf (aref objects i)
                   (coerce (if release
                               (emit-release-body core (1+ i))
