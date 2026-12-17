@@ -4537,3 +4537,61 @@ iterations on both sides. In a separate placement check, 16 NOPs
 before FP setup shifted the first ADDSD from 0xed to 0xfd in the new
 caller. Comparing padded to normal at 40000000 iterations each gave
 1.0222 [1.0183, 1.0299] including padding cost.
+
+### Masked integer arithmetic (eg2-ewx3q.5)
+
+```lisp
+(defun mix-word (x y z)
+  (declare (type (unsigned-byte 32) x y z) (optimize (speed 3) (safety 1)))
+  (logand #xffffffff (+ (* x y) z)))
+```
+
+Each iteration feeds its result to the next. The benchmark checks the
+final value independently by exponentiating the affine transformation.
+Both systems get the same declarations and the same initial values.
+Run the default release bundles on one CPU (Core Ultra 7 255H here).
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py sbcl AFTER --masked-word \
+  --cpu --default-promotion --pairs 15 --iterations 250000000
+```
+
+For the INLINE row add `--sbcl-inline --baseline-iterations 400000000`.
+For the old EGCL row replace sbcl with the ae11698de build and use
+`--pairs 11 --baseline-iterations 4000000`. CPU medians are ns per step.
+Ratios are paired, candidate divided by baseline.
+
+| Baseline | Baseline ns | New ns | CPU ratio (95% interval) |
+|---|---:|---:|---:|
+| Previous automatic T2 | 187.26 | 1.31 | 0.0070 [0.0069, 0.0071] |
+| SBCL | 1.68 | 1.31 | 0.7796 [0.7786, 0.9043] |
+| SBCL with explicit INLINE | 1.05 | 1.32 | 1.2551 [1.2529, 1.2569] |
+
+The previous T2 called the standard multiplication function and used
+generic arithmetic on overflow. For the fixed inputs #xffffffff,
+#xfffffffd and #xfffffffb it allocated 64000 bytes per 1000 calls.
+The new result was zero. T1 grew from 1092 to 1210 bytes and T2 from
+848 to 1041 bytes including the checked fallback.
+
+On x86-64 the new framed path combines the argument tags and range
+checks with OR. A miss preserves all three arguments. R11 already
+contains the tagged upper bound, also the required mask. The hot
+arithmetic after those checks is
+
+```asm
+mov  %rdi,%rax
+sar  $1,%rax
+imul %rsi,%rax
+add  %rdx,%rax
+and  %r11,%rax
+```
+
+The shift removes one of the two tag factors before multiplication.
+No intermediate escapes before the mask. SBCL uses SAR, IMUL, LEA
+and AND. These are whole-loop measurements including caller overhead.
+
+In a placement control 16 extra NOPs shifted IMUL from 0x3f to 0x4f.
+The padded build cost 1.52 ns against 1.31 ns unpadded, ratio 1.1578
+[1.1552, 1.1638], including the padding. Against SBCL it measured
+0.9046 [0.9009, 0.9062]. This control preceded the named-type extension.
+The unpadded MIX-WORD T2 bytes were identical after that extension.

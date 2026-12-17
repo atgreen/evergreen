@@ -316,6 +316,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_scalar_chunks(call)
             check_double_join(call)
             check_double_inline(call)
+            check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
             check_optional_rest(call)
@@ -570,6 +571,17 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
         assert [op.split()[0] for op in ops[start:start + 4]] == [opcode, "add", "cmp", "jb"]
         assert "%xmm1,%xmm0" in ops[start]
+    [masked] = installed(dump, "COMMON-LISP-USER::MIX-WORD")
+    ops = [op.split()[0] for _, op in decode(masked, work)]
+    hot = ops[:ops.index("ret")]
+    mul = hot.index("imul")
+    assert hot[mul - 1:mul + 3] == ["sar", "imul", "add", "and"]
+    assert not any(op.startswith("call") for op in hot)
+    [signed] = installed(dump, "COMMON-LISP-USER::SIGNED-WORD")
+    signed_ops = [op.split()[0] for _, op in decode(signed, work)]
+    assert "imul" in signed_ops[:signed_ops.index("ret")]
+    [opaque] = installed(dump, "COMMON-LISP-USER::OPAQUE-WORD")
+    assert not any(op.startswith("imul") for _, op in decode(opaque, work))
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
@@ -1829,6 +1841,36 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_masked_arithmetic(call):
+    def promote(name, decl, body):
+        assert call(f"(defun {name} (x y z) (declare {decl}) {body})") == name.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"(dotimes (i 3000) ({name} 3 5 7))") == "NIL"
+            time.sleep(.02)
+
+    typed = "(type (unsigned-byte 32) x y z)"
+    mix = "(logand #xffffffff (+ (* x y) z))"
+    promote("mix-word", typed, mix)
+    promote("opaque-word", typed + " (notinline *)", mix)
+    promote("signed-word", "(fixnum x y z)", "(logand (- (+ z (* x y)) 17) #x55555555)")
+    promote("keep-product", typed, "(let ((p (* x y))) (values (logand 255 (+ p z)) p))")
+    m = (1 << 32) - 1
+    for x, y, z in ((m, m, 5), (m, m - 2, m - 4), (0, m, m), (1 << 31, 1 << 31, 0)):
+        for name in ("mix-word", "opaque-word"):
+            assert int(call(f"({name} {x} {y} {z})")) == (x * y + z) & m
+        assert call(f"(multiple-value-list (keep-product {x} {y} {z}))") == (
+            f"({(x * y + z) & 255} {x * y})")
+    for x in (-1, -(1 << 62), (1 << 62) - 1):
+        assert int(call(f"(signed-word {x} -37 9)")) == (x * -37 + 9 - 17) & 0x55555555
+    for args, bad in (("-1 2 3", "-1"), ("1 4294967296 3", "4294967296"), ("1 2 :bad", ":BAD")):
+        assert call(f"(handler-case (mix-word {args}) (type-error (c) (type-error-datum c)))") == bad
+    assert call("(let ((n (egcl-prim:clock 5))) "
+                "(dotimes (i 100) (mix-word #xffffffff #xfffffffd #xfffffffb)) "
+                "(- (egcl-prim:clock 5) n))") == "0"
 
 
 def check_double_inline(call):
