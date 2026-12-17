@@ -2517,7 +2517,7 @@
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
                (let* ((cleanup (and (> (length inputs) 6) frame))
-                      (guard (and reader-guard (member op '(:call :save-call :forward-call :invoke))
+                      (guard (and reader-guard (member op '(:call :save-call :forward-call :invoke :save-invoke))
                                   (funcall reader-guard c id slot (length inputs))))
                       ;; A delayed hit joins after the verified result
                       ;; publication and the miss-only reload.
@@ -2545,7 +2545,7 @@
                         ;; both paths use one return PC and one root map.
                         (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)
                                              (and (/= 1 (length inputs)) guard))))
-                 (when (and guard (or (eq op :invoke) (= 1 (length inputs))) (not delayed))
+                 (when (and guard (or (member op '(:invoke :save-invoke)) (= 1 (length inputs))) (not delayed))
                    (mark-label c guard)))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))

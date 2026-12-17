@@ -134,6 +134,25 @@
     (values readers pins)))
 
 #+egcl
+(defun primary-inline-fields (fn name callee)
+  ;; Resolve the sampled callable on the owner. Only a direct, current
+  ;; receiver line can authorize exporting its method's Core.
+  (let* ((s (resident-session))
+         (state (funcall (gethash (mop-symbol s "%GENERIC-STATE")
+                                  (session-helpers s)) fn)))
+    (when state
+      (dolist (entry (egcl-ext:generic-method-profile name))
+        (let ((row (nth (fourth entry) (car state))))
+          (when (and (eq callee (second row))
+                     (dominant-profile-p (fifth entry)
+                                         (egcl-ext:generic-receiver-profile-count name)))
+            (return (or (seventh row)
+                        ;; Native FASLs retain their packed bodies separately.
+                        (let ((core (loaded-core callee)))
+                          (when (and core (<= (length (core-function-operations core)) 5))
+                            (packed-core-fields core)))))))))))
+
+#+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
@@ -152,17 +171,24 @@
                 (multiple-value-bind (readers pins)
                     (when (eq egcl.abi::*machine-target* :x64)
                       (helper-reader-imports core (aref (cdr record) 0)))
-                  (let* ((target (and callee (dominant-profile-p hits samples)
-                                      (gethash callee *loaded-core*)))
-                         (call (and target (assoc site (core-function-operations core))))
+                  (let* ((call (and callee
+                                    (> definition egcl.abi::+helper-definition-bit+)
+                                    (not (member site (core-function-notinline core)))
+                                    (assoc site (core-function-operations core))))
+                         (target (and call (gethash callee *loaded-core*)))
                          (candidate
-                           (when (and (eq (second call) :invoke)
-                                      (consp (car target)) (eq :local (caar target))
-                                      (> definition egcl.abi::+helper-definition-bit+)
-                                      (not (member site (core-function-notinline core))))
-                             (let ((body (unpack-fasl-body (car target) (cdr target))))
-                               (when (<= (length (core-function-operations body)) 5)
-                                 (list site definition (packed-core-fields body)))))))
+                           (cond ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
+                                       (consp (car target)) (eq :local (caar target)))
+                                  (let ((body (unpack-fasl-body (car target) (cdr target))))
+                                    (when (<= (length (core-function-operations body)) 5)
+                                      (list site definition (packed-core-fields body)))))
+                                 ;; Dispatch counts every receiver. Use that full
+                                 ;; population for the usual 256/95% gate and
+                                 ;; corroborate the selected callable at this site.
+                                 ((and (eq (second call) :save-invoke)
+                                       (>= hits 16) (>= (* hits 100) (* samples 95)))
+                                  (let ((fields (primary-inline-fields fn name callee)))
+                                    (when fields (list site definition fields :primary)))))))
                     (values (coerce (encode-metadata (session-world (resident-session))
                                                      (list* (packed-core-fields core) candidate readers))
                                     'simple-vector)
