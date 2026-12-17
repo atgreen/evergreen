@@ -282,7 +282,10 @@
              (original (unpack-core-fields 'helper fields))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (or (funcall 'lower-double-reduction original)
-                                (funcall 'lower-double-accumulator original)))
+                                (funcall 'lower-double-accumulator original)
+                                (and observations
+                                     (profiled-double-choice-p original observations)
+                                     (funcall 'lower-double-run original t))))
                        original)))
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))

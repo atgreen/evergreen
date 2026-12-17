@@ -4420,3 +4420,43 @@ scalar loop label in a temporary build. Disassembly confirmed the
 loop moved from 0x172 to 0x182. The 11-pair shifted/unshifted CPU
 ratio was 1.0123 [1.0100, 1.0144]. The padding executes once per
 chunk, so this includes its cost. The shipped loop has no padding.
+
+### Carrying a double result through IF
+
+Compare 41f02f2da with the profile-guided candidate, then repeat with
+`--double-choice else`. The input is `(+ (if flag (+ x y) (- x y)) y)`
+with two declared double arguments. Reuse boxed 1.5d0 and 2d0 inputs.
+For SBCL 2.6.10 at speed 3, safety 1, use 90000000 baseline iterations.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py OLD NEW --double-choice then \
+  --typed --cpu --pairs 11 --default-promotion --iterations 32000000 --baseline-iterations 7500000
+```
+
+Median CPU ns per call on the Core Ultra 7 255H, with paired 95%
+intervals. Both arms return one boxed double. The caller checks the
+result and both EGCL tiers outside the timed batches.
+
+| Arm | Old | New | New/old | SBCL | New/SBCL |
+|---|---:|---:|---:|---:|---:|
+| Addition | 48.03 | 10.27 | 0.2121 [0.1777, 0.2546] | 4.05 | 2.5038 [2.3928, 2.5933] |
+| Subtraction | 48.14 | 10.16 | 0.2108 [0.2095, 0.2131] | 3.93 | 2.5688 [2.5281, 2.6463] |
+
+EGCL now loads the two doubles once into XMM0 and XMM7. The selected
+ADDSD or SUBSD writes XMM0, which feeds the final ADDSD. SBCL also
+executes only one arm and has a shared ADDSD. EGCL still enters a
+floating-point region, checks layouts and materializes the final
+result. Allocation over ten calls dropped from 320 to 160 bytes.
+Installed code grew from 539 to 977 bytes including fallback.
+
+With `--double-choice integers`, omit `--typed` and use 250000000
+iterations for both. An initial unconditional double path made this
+control 4.72 times slower. Training on integers now gives identical
+539-byte T2 bodies. The driver measured a CPU ratio of 1.0206
+[1.0138, 1.0270]. T1 gained a bounded sample site, increasing this
+function from 697 to 1042 bytes.
+
+A temporary build inserted 16 NOPs before the floating-point region
+and shifted the first ADDSD from 0xdf to 0xef. Comparing shifted to
+normal on the addition arm, 32000000 iterations each, gave a paired
+CPU ratio of 0.9966 [0.9963, 1.0075]. This includes the padding cost.

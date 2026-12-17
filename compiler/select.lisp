@@ -12,12 +12,25 @@
 (defun dominant-profile-p (hits samples)
   (and (>= samples +minimum-profile-samples+) (>= (* 100 hits) (* 95 samples))))
 
+(defconstant +helper-sample-width+ 5)
+
+#+egcl
+(defun profiled-double-choice-p (core observations)
+  (let ((site (double-choice-site (core-function-operations core))))
+    (and site
+         (loop for i from 0 below (length observations) by +helper-sample-width+
+               for samples = (aref observations (+ i 2))
+               ;; Like mixed arithmetic this has a local fallback. A
+               ;; typical first promotion precedes the 256th sample.
+               thereis (and (eql (aref observations i) site) (>= samples 32)
+                            (>= (* 100 (aref observations (+ i 4))) (* 95 samples)))))))
+
 (defun apply-operand-observations (cfg observations &optional helper)
   ;; IDs refer to one unchanged Core body. The opcode determines
   ;; whether the eligible count means octet layouts or fixnum pairs.
   (when observations
     (let ((sites (make-hash-table)))
-      (loop for i from 0 below (length observations) by (if helper 4 3)
+      (loop for i from 0 below (length observations) by (if helper +helper-sample-width+ 3)
             for samples = (aref observations (+ i 2))
             for site = (aref observations i)
             do (cond ((dominant-profile-p (aref observations (1+ i)) samples)

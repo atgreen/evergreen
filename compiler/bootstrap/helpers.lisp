@@ -118,6 +118,17 @@
 (defvar *sample-helper-operands* nil)
 
 #+egcl
+(defun double-choice-site (ops)
+  ;; A leading IF with two arithmetic arms and a shared use. The
+  ;; lowering pass checks the actual value flow before emitting code.
+  (when (and (eq (second (first ops)) :branch-nil)
+             (member (second (second ops)) '(:add :sub :rational-product :rational-divide))
+             (eq (second (third ops)) :copy) (eq (second (fourth ops)) :jump)
+             (eq (second (nth 7 ops)) :label)
+             (member (second (nth 8 ops)) '(:add :sub)))
+    (first (nth 8 ops))))
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
@@ -130,11 +141,12 @@
                       (named-inline-core core nil)))
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
-             (loop with named = (and (or (find :call ops :key #'second)
+             (loop with choice = (double-choice-site ops)
+                   with named = (and (or (find :call ops :key #'second)
                                          (find :save-call ops :key #'second))
                                      (named-inline-core core nil))
                    for (read next) on ops
-                   when (or (eq (second read) :aref)
+                   when (or (eql choice (first read)) (eq (second read) :aref)
                             (and (or (and named (member (second read) '(:call :save-call)))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
