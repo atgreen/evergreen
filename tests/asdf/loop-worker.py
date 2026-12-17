@@ -2513,6 +2513,25 @@ def check_pair_identity(call, work):
         assert not any("*0x5(%rax)" in op for op in ops)
         assert ops.index("ret") < next(i for i, op in enumerate(ops) if "0x28(%r15)" in op)
 
+    # Only the cons itself has a known tag. A field may be any object.
+    for name, body, expected in (
+            ("list-guard", "(if (listp p) (if (atom q) p (car p)) q)", "(1)"),
+            ("null-guard", "(if (null p) q (values (atom p) (listp q) (null q)))",
+             "(NIL T NIL)"),
+            ("copied-tag", "(let ((a p)) (if (atom a) q (cdr a)))", "(2)")):
+        fn = promote(name, "p v q", body, "p v p", file=name == "null-guard")
+        assert allocated(fn) == "0", name
+        assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+    fn = promote("unknown-tag", "p v q", "(if (atom (car p)) p (cdr q))", "p v p")
+    assert call(f"({fn} 1 2 3)") == "(1 . 2)"
+    assert call(f"({fn} '(1) 2 3)") == "2"
+    call("(defun inspect-list-guard (p v q) (values p q))")
+    assert call("(multiple-value-bind (a b) (construct-list-guard 4 5 nil) "
+                "(egcl-ext:gc :full t) (list (eq a b) a))") == "(T (4 . 5))"
+
     # A self-link can be followed privately or broken before publication.
     for field, other, value in (("cdr", "car", 1), ("car", "cdr", 2)):
         fn = promote("ring-" + field, "p v q",

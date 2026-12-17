@@ -277,9 +277,15 @@
        (unless (eq (aref symbols src) t) (return nil))
        (setf (aref homes dst) :true))
       (:tag-test
-       (unless (and (eq (sixth op) :cons) (eq (aref homes src) :pair)
+       ;; Only the fresh object and its aliases are known non-NIL conses.
+       ;; Its fields still have the caller's unknown tags.
+       (unless (and (eq (aref homes src) :pair)
                     (eq (aref homes (fifth op)) :true)) (return nil))
-       (setf (aref homes dst) :true))
+       (setf (aref homes dst)
+             (case (sixth op)
+               ((:cons :list) :true)
+               ((:atom :null) :false)
+               (otherwise (return nil)))))
       ((:branch-nil :branch-eq :jump)
        (let* ((test nil)
               (target
