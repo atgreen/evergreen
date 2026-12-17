@@ -307,6 +307,8 @@
      (hash-table (hash-table-p x)) (package (packagep x)) (pathname (pathnamep x))
      (logical-pathname (and (pathnamep x) (stringp (pathname-host x))))
      (stream (streamp x)) (readtable (readtablep x)) (random-state (random-state-p x))
+     ;; Instances of DEFSTRUCT types without :TYPE.
+     (structure-object (if (%structure-lineage x) t nil))
      (otherwise (return-from %atomic-typep (values nil nil))))
    t))
 
@@ -385,7 +387,23 @@
         ((typep object 'double-float) (find-class 'double-float))
         ((typep object 'complex) (find-class 'complex))
         (t (let ((names (%classes object)))
-             (if names (find-class (car names)) (error "No bootstrap class for object"))))))
+             (cond ((null names) (error "No bootstrap class for object"))
+                   ;; A structure's lineage ends in STRUCTURE-OBJECT.
+                   ((and (cdr names) (eq (car (last names)) 'structure-object))
+                    (%structure-class names))
+                   (t (find-class (car names))))))))
+
+;;; The STRUCTURE-CLASS of a DEFSTRUCT type, created when first needed,
+;;; with its included structures as superclasses. LINEAGE runs from the
+;;; type to STRUCTURE-OBJECT.
+(defun %structure-class (lineage)
+  (or (find-class (car lineage) nil)
+      (let ((table (%classes-table)))
+        (unless (eq (cadr lineage) 'structure-object)
+          (%structure-class (cdr lineage)))
+        (%install-class table 'structure-class (car lineage) (list (cadr lineage))
+                        (append lineage '(t)) nil)
+        (find-class (car lineage)))))
 
 ;;; Bootstrap standard method combination. Method rows are immutable
 ;;; (qualifier function-name specializers signature) in declaration argument order.
@@ -409,6 +427,10 @@
             ((simple-vector-p object) '(simple-vector vector array sequence))
             (t '(vector array sequence)))))
   (when (streamp object) (return-from %classes '(stream)))
+  (when (packagep object) (return-from %classes '(package)))
+  ;; Arrays of rank other than one.
+  (when (arrayp object) (return-from %classes '(array)))
+  (when (random-state-p object) (return-from %classes '(random-state)))
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
