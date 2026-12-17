@@ -213,19 +213,23 @@
              (octets c #x44 #x8b #x60 (ldb (byte 8 0) (- +heap-tag+))
                      #x49 #xff #xc4))
             ((= kind +profile-trips+)
-             ;; All thresholds fit fixnums. A positive counter that
-             ;; overflowed to a bignum has crossed the last one.
+             ;; A monotone counter starting in fixnum range must cross
+             ;; every representable threshold before becoming a bignum.
              (octets c #x41 #xbc 4 0 0 0 #xa8 1)
              (jump #x85 record)
              (dolist (threshold key)
                (let ((tagged (* 2 threshold)))
-                 (cond ((< tagged 128) (octets c #x48 #x83 #xf8 tagged))
-                       ((< tagged #x80000000)
+                 (cond ((typep tagged '(signed-byte 8))
+                        (octets c #x48 #x83 #xf8 (ldb (byte 8 0) tagged)))
+                       ((typep tagged '(signed-byte 32))
                         (octets c #x48 #x3d) (little c tagged 4))
                        (t
                         (octets c #x49 #xbd) (little c tagged 8)
                         (octets c #x4c #x39 #xe8)))) ; cmp rax,r13
-               (octets c #x41 #x83 #xdc 0))) ; sbb r12d,0
+               ;; Subtract one for each threshold still ahead. R12
+               ;; stays in [1,4], so only the low byte needs updating.
+               (octets c #x41 #x0f (if (> (first key) (second key)) #x9f #x9c)
+                       #xc5 #x45 #x28 #xec))) ; setg/setl r13b; sub r12b,r13b
             ((= kind +profile-tags+)
              ;; Normalize every even low nibble to fixnum tag zero.
              (octets c #x41 #x89 #xc4 #x41 #x83 #xe4 +tag-mask+

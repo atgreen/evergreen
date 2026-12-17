@@ -1215,12 +1215,13 @@ sample, so retain independent branch and side-exit evidence.
 
 Full x86-64 profiling also recognizes DO, LOOP and TAGBODY loops when
 the first decision after the header poll exits on >= or EQ. The compiler
-follows copies in SSA to prove a nonnegative constant seed and one
-backedge that adds a positive constant step. It skips alternate entries,
+follows copies in SSA to prove a constant fixnum seed and one
+backedge with a nonzero constant integer step. It skips alternate entries,
 unproven updates and thresholds outside the fixnum range. On the taken
 exit T1 reloads the counter from its frame because a generic comparison
 can leave an ordering in the result register. Only the sampled exit
 compares the counter against `seed + step * n` for n equal to 1, 4 and 16.
+Signed comparisons count thresholds reached in the direction of the step.
 A bignum counter has passed all three thresholds. Sites with the same
 thresholds in a function share the sampling code. Inlined copies
 inherit both branch and completion observations from the original site.

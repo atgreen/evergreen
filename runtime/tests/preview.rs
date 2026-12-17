@@ -2090,7 +2090,9 @@ fn profile_source_loop_completions() {
         &["--profile", "--script", script],
         Ok(concat!(
             "4\n16\n4\n6\n8\n10\n7\n3\n8192\n7\n4611686018427387867\n51200\n",
-            "4611686018427387906\n4611686018427387900\n163\n"
+            "4611686018427387906\n4611686018427387900\n163\n",
+            "3\n-1\n-3\n-60\n-140\n-4611686018427387868\n",
+            "-4611686018427387907\n-4611686018427387900\n"
         )),
     );
     let batch = log
@@ -2111,8 +2113,15 @@ fn profile_source_loop_completions() {
         "(13 1 8 25 1 0 (4 1))", // bignum exit
         "(15 1 8 25 1 0 (2 1))", // two threshold sets in one body
         "(15 1 38 25 1 0 (4 1))",
-        "(16 1 37 25 1 0 (4 1))",
-        "(16 1 63 25 1 0 (4 1))",
+        "(16 1 8 25 1 0 (3 1))", // increasing through zero
+        "(17 1 8 25 1 0 (1 1))", // negative seed, zero trips
+        "(18 1 8 25 1 0 (2 1))", // descending through zero
+        "(19 1 8 25 1 0 (4 1))", // exactly sixteen decrements
+        "(20 1 6 25 1 0 (3 1))", // reversed equality, negative thresholds
+        "(21 1 8 25 1 0 (3 1))", // last threshold is the minimum fixnum
+        "(22 1 8 25 1 0 (4 1))", // negative bignum exit
+        "(24 1 37 25 1 0 (4 1))",
+        "(24 1 63 25 1 0 (4 1))",
     ] {
         assert!(batch.contains(row), "{batch}");
     }
@@ -2122,14 +2131,14 @@ fn profile_source_loop_completions() {
         assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
         assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
     }
-    // Mutation, alternate entry and an unrepresentable threshold
+    // Mutation, alternate entry and out-of-range thresholds
     // must not introduce sites even with zero heat.
     assert_eq!(
         batch
             .split(" (")
             .filter(|row| row.split_whitespace().nth(3) == Some("25"))
             .count(),
-        15,
+        22,
         "{batch}"
     );
 }

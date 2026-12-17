@@ -256,10 +256,10 @@ An unobserved edge remains possible even when its sample count is zero."
               when (and slot (eq :phi (ssa-name-origin counter))) do
                 (let ((seed (literal-step (nth slot (arc-arguments entry))))
                       (step (latch-stride counter (nth slot (arc-arguments (first backs))))))
-                  (when (and (typep seed '(integer 0 *)) (typep step '(integer 1 *)))
+                  (when (and (integerp seed) (<= +fix-low+ seed +fix-high+) (integerp step))
                     (let ((limits (loop for n in (egcl.abi::trip-thresholds)
                                         collect (+ seed (* step n)))))
-                      (when (<= (car (last limits)) +fix-high+)
+                      (when (every (lambda (x) (<= +fix-low+ x +fix-high+)) limits)
                         (return (values (cons home limits) (instruction-id test))))))))))))
 
 (defun add-completed-trip-sites (core sites)
