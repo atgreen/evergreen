@@ -4,7 +4,10 @@
 ;;; A cursor holds the string itself or a window-local octet file handle.
 ;;; Public string positions are relative to START.
 (defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))
-  source start cursor end closed standard (direction :input) binary mid-line)
+  source start cursor end closed standard (direction :input) binary mid-line
+  ;; Output files only: what CLOSE completes, or undoes on :ABORT T.
+  ;; (:CREATED name), (:REPLACE final temp) or (:RENAME final temp).
+  commit)
 
 (defun %standard-input ()
   (let ((in (%input "" 0 0 0)))
@@ -217,18 +220,32 @@
                  (if input (member if-does-not-exist '(nil :error))
                      (and (member direction '(:output :io))
                           (eq if-does-not-exist :create)
-                          (member if-exists '(nil :error :append :supersede :overwrite)))))
+                          (member if-exists '(nil :error :append :supersede :overwrite
+                                              :rename :rename-and-delete :new-version)))))
       (error 'file-error :pathname path))
     (when (and (not input) (%embedded-entry name)) (error 'file-error :pathname path))
-    (let ((handle (if input (%open-input (or (second (%embedded-entry name)) name))
-                      (%open-output name
-                         (case if-exists (:append 1) (:supersede 2) (:overwrite 3) (t 0))
-                         (if (eq direction :io) 1 0)))))
+    ;; CLOSE :ABORT T must leave the file system as it was (CLHS CLOSE):
+    ;; a file the stream created is deleted, and a file it would replace
+    ;; survives. So a replacing output goes to a temporary file in the same
+    ;; directory, renamed over the target only when the stream closes
+    ;; normally. :APPEND and :OVERWRITE change the file in place.
+    (let* ((existed (and (not input) (probe-file path) t))
+           (replace (and existed (member if-exists '(:supersede :rename :rename-and-delete :new-version))))
+           (temp (and replace (format nil "~A.egcl-~D-~D" name (get-universal-time) (random 1000000000))))
+           (handle (if input (%open-input (or (second (%embedded-entry name)) name))
+                       (%open-output (or temp name)
+                          (cond (replace 2)
+                                (t (case if-exists (:append 1) (:supersede 2) (:overwrite 3) (t 0))))
+                          (if (eq direction :io) 1 0)))))
       (when (and (eql handle -1) (null (if input if-does-not-exist if-exists)))
         (return-from %open nil))
       (when (or (null handle) (eql handle -1)) (error 'file-error :pathname path))
       (let ((stream (%input handle 0 0 nil)))
-        (setf (%input-direction stream) direction (%input-binary stream) binary)
+        (setf (%input-direction stream) direction (%input-binary stream) binary
+              (%input-commit stream)
+              (cond (input nil)
+                    (replace (list (if (eq if-exists :rename) :rename :replace) name temp))
+                    ((not existed) (list :created name))))
         stream))))
 
 (defun %send-file (stream data binary)
@@ -250,14 +267,31 @@
   byte)
 
 (defun %close (stream &key abort)
-  (declare (ignore abort))
   (unless (%input-p stream) (return-from %close (%close-wrapper stream)))
   (unless (%input-closed stream)
-    (let ((source (%input-source stream)))
+    (let ((source (%input-source stream)) (commit (%input-commit stream)))
       (when (integerp source)
-        (unless (%release-input source) (error 'stream-error :stream stream))))
-    (%close-input stream))
+        (unless (%release-input source) (error 'stream-error :stream stream)))
+      (%close-input stream)
+      (setf (%input-commit stream) nil)
+      (%finish-output-file commit abort)))
   t)
+
+;;; Complete or undo what opening an output file began. The file
+;;; operations are called through their symbols: units built without the
+;;; pathname library link this stream code but never open output files.
+;;; A normal close
+;;; renames a replacement into place, keeping the old file as NAME.bak
+;;; for :RENAME; an abort removes whatever the stream created.
+(defun %finish-output-file (commit abort)
+  (let ((kind (first commit)) (name (second commit)) (temp (third commit)))
+    (cond ((null commit))
+          (abort (funcall '%unlink-physical (if (eq kind :created) name temp)))
+          ((eq kind :replace)
+           (unless (funcall '%rename-physical temp name) (error 'file-error :pathname name)))
+          ((eq kind :rename)
+           (funcall '%rename-physical name (concatenate 'string name ".bak"))
+           (unless (funcall '%rename-physical temp name) (error 'file-error :pathname name))))))
 
 (defun %read-byte (stream &optional (errorp t) value)
   (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
