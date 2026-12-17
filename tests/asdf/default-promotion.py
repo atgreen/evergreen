@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Check the plain Linux x86-64 bundle without a saved-unit profile."""
+"""Check the plain Linux x86-64 bundle with selective saved CLOS promotion."""
 from pathlib import Path
+import mmap
 import select
 import subprocess
 import tempfile
@@ -69,8 +70,42 @@ def check_primary_inlining(work, call, promoted):
         assert int(call(count)) - before == entries, target
 
 
-def check(work, disabled):
+def check_saved_dispatch(call, dump, disabled):
+    # The private MOP package isn't exposed to a REPL. Check the installed
+    # code record while driving its secondary cache through ordinary Lisp.
+    call("(defclass owner () ())")
+    call("(defparameter *owner* (make-instance 'owner))")
+    for i in range(3):
+        call(f"(defclass item-{i} () ())")
+        call(f"(defmethod pick ((a owner) (b item-{i})) {i})")
+        call(f"(defparameter *item-{i}* (make-instance 'item-{i}))")
+    for i in range(3):
+        assert call(f"(dotimes (i 40) (pick *owner* *item-{i}*))") == "NIL"
+    marker = b"T2:EGCL-MOP::%SECONDARY-MISS\0"
+
+    def installed():
+        with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return data.find(marker) >= 0
+
+    assert not installed()
+    deadline = time.monotonic() + 20
+    while True:
+        assert call("(loop repeat 70000 sum (pick *owner* *item-2*))") == "140000"
+        if disabled or installed():
+            break
+        assert time.monotonic() < deadline
+        time.sleep(.02)
+    call("(egcl-ext:gc :full t)")
+    assert call("(pick *owner* *item-2*)") == "2"
+    call("(defmethod pick ((a owner) (b item-2)) 42)")
+    assert call("(pick *owner* *item-2*)") == "42"
+    assert installed() != disabled
+
+
+def check(work, disabled, dump=None):
     env = dict(HOME=str(work), PATH="/nonexistent")
+    if dump:
+        env["EGCL_PERF_JITDUMP"] = str(dump)
     if disabled:
         env["EGCL_AUTO_T2"] = "0"
     with subprocess.Popen([binary], text=True, cwd=work, env=env, stdin=-1,
@@ -93,6 +128,11 @@ def check(work, disabled):
                 time.sleep(.02)
 
         try:
+            if dump:
+                check_saved_dispatch(call, dump, disabled)
+                out, err = proc.communicate(timeout=15)
+                assert (proc.returncode, out, err) == (0, "", ""), (out, err)
+                return
             assert call("(defun probe (x) (+ x 1))") == "PROBE"
             assert call("(dotimes (i 1023) (probe i))") == "NIL"
             assert call("(egcl-ext:function-invoke-count 'probe)") == "1023"
@@ -305,6 +345,7 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
     for disabled in (False, True):
         check(work, disabled)
+        check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
     # Worker creation can fail. Keep calling T1 without losing state.
     failed = subprocess.run([binary], cwd=work, text=True, capture_output=True,
                             env=dict(HOME=directory, PATH="/nonexistent", EGCL_WORKER_START="invalid"),

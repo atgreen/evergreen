@@ -110,6 +110,7 @@ fn native_pipeline() {
     check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
+    check_mixed_packing(&files);
     check_profile(&files);
     check_pruned_ssa(&files);
     check_assigned(&files);
@@ -679,6 +680,42 @@ fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
     let closure = unsafe { w.invoke_values(make, &[24], None) }.unwrap()[0];
     let result = unsafe { w.invoke_values(invoke, &[closure, 36], Some(&mut [])) }.unwrap();
     assert_eq!(result, [24, 36, 2, 0]);
+}
+
+fn check_mixed_packing(files: &HashMap<String, Vec<u8>>) {
+    // Give these fixtures consecutive definition numbers in the unit.
+    let objects: Vec<_> = ["add1", "caller", "PROFILE", "add1", "caller"]
+        .iter()
+        .enumerate()
+        .map(|(slot, key)| {
+            let mut bytes = files[*key].clone();
+            bytes[28..32].copy_from_slice(&(slot as u32 + 1).to_le_bytes());
+            bytes
+        })
+        .collect();
+    let bodies = objects.iter().map(|obj| verify(obj).unwrap()).collect();
+    let mut w = Window::link_compiler(bodies, 0, &[], 0, &[]).unwrap();
+    for slot in [0, 3] {
+        let first = w.entry(slot).unwrap();
+        assert_eq!(first % 4096, 0);
+        assert_eq!(
+            w.entry(slot + 1).unwrap() - first,
+            w.text(slot).unwrap().len().next_multiple_of(16)
+        );
+        assert!(!w.has_entry_profile(slot));
+        check_rx(first);
+    }
+    assert!(w.has_entry_profile(2));
+    check_rx(w.entry(2).unwrap());
+    // SAFETY: Both callers use the verified fixnum leaf in slot zero.
+    unsafe {
+        assert_eq!(w.invoke(2, &[0, 20]).unwrap()[..3], [2, 20, 20]);
+        assert_eq!(w.invoke(4, &[80]), Ok([3, 84, 82, 80]));
+    }
+    assert!(w.hot_sites().is_empty());
+    assert!(w.drain_profiles().iter().any(|(site, counts)| {
+        site.definition == 3 && site.kind == egcl_runtime::abi::PROFILE_ENTRY && counts.heat == 1
+    }));
 }
 
 fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact: bool) {

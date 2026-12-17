@@ -265,13 +265,20 @@ cross multiplication, preserving exact priority and stable tie order.
 
 ### Default REPL promotion
 
-On Linux x86-64, plain `make` keeps the saved image in T1. Named
-functions defined in the REPL or loaded from FASLs already have
+On Linux x86-64, plain `make` starts the saved image in T1. Named
+functions defined in the REPL or loaded from FASLs have
 entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner
 feeds those counters to the [adaptive scheduler](#experimental-adaptive-scheduling)
 between inputs. Its unscaled thresholds are 1,024 calls, 16,384 total
 backedges, or at least 128 calls with 16,384 combined events. The
-ordinary build has no saved-unit profiles or live OSR checkpoints.
+ordinary bundle also retains Core and entry and backedge counters
+for selected CLOS helpers. The builder selects small structure accessors
+and bounded dispatch functions that read simple vectors or invoke
+methods. A saved helper needs at least 65,536 events at one site to
+compete for the worker. Unselected definitions retain their original
+slot numbers and share packed executable pages between instrumented
+bodies. Only the full profile build adds saved arithmetic observations
+and live OSR checkpoints.
 Use `EGCL_AUTO_T2=0` for a T1 control.
 
 The first eligible job starts a single worker. Publication is quiet

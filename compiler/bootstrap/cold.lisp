@@ -77,11 +77,23 @@
              id (core-function-homes core) spills))
     (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core))))
 
+(defun profile-dispatch-helper-p (world name core)
+  ;; Bound the ordinary image's retained Core. Include short structure
+  ;; accessors and dispatch code that probes vectors or invokes a method.
+  ;; Actual entry and backedge heat decide whether to compile a body.
+  (and (symbolp name) (eq (symbol-package name) (world-mop-package world))
+       (let* ((ops (core-function-operations core)) (size (length ops)))
+         (and (<= size 192)
+              (or (and (<= size 4) (find :structure ops :key #'second))
+                  (find :svref ops :key #'second)
+                  (find :save-invoke ops :key #'second))))))
+
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
         (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
+        (mop-heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "mop") #-egcl nil)
         (release #+egcl (equal (egcl-ext:getenv "EGCL_IMAGE_T2") "1") #-egcl nil)
         (archive nil)
         (names (make-array 8 :adjustable t :fill-pointer 0))
@@ -238,8 +250,8 @@
                                             (list (standard-name s "SETF")
                                                   (intern "*LINKED-SPECIALS*" (lookup-package world "EGCL.XC"))
                                                   (list 'quote specials)) nil)))
-                                 (when heat
-                                   (setf archive (vector 1 nil))
+                                 (when (or heat (and mop-heat (gethash repl slots)))
+                                   (setf archive (vector (if heat 1 2) nil))
                                    (define (initializer
                                             (list (standard-name s "SETF")
                                                   (intern "*LINKED-CORE*" (lookup-package world "EGCL.XC"))
@@ -372,17 +384,21 @@
                   (error "Undefined function ~S" name)))))
         (link-structures s bodies (lambda (name) (cdr (gethash name slots))))
         ;; Count only the linked unit. Transient helpers reuse definition 1.
-        (when archive (setf (aref archive 1) (make-array (length names))))
-        (let ((egcl.abi::*profile-t1* (when heat :arithmetic)))
-          (dotimes (i (length names))
-            (let ((core (aref bodies i)))
-              (setf (aref objects i)
-                    (coerce (if release
-                                (emit-release-body core (1+ i))
-                                (emit-seed core (1+ i) 1))
-                            'simple-vector)))
-            (when archive
-              (setf (aref (aref archive 1) i) (pack-linked-core (aref bodies i))))
+        ;; A sparse archive uses the same definition numbers as the
+        ;; complete unit. Unselected definitions have no counters or Core.
+        (when archive (setf (aref archive 1) (make-array (length names) :initial-element nil)))
+        (dotimes (i (length names))
+          (let* ((core (aref bodies i)) (name (aref names i))
+                 (egcl.abi::*profile-t1*
+                   (cond (heat :arithmetic)
+                         ((and archive (profile-dispatch-helper-p world name core)) :heat))))
+            (setf (aref objects i)
+                  (coerce (if release
+                              (emit-release-body core (1+ i))
+                              (emit-seed core (1+ i) 1))
+                          'simple-vector))
+            (when (and archive egcl.abi::*profile-t1*)
+              (setf (aref (aref archive 1) i) (pack-linked-core core)))
             (setf (aref bodies i) nil)))
         ;; Direct references can call a signaling stub, but a stub does
         ;; not establish a global function binding.

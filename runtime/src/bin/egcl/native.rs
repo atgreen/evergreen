@@ -1136,15 +1136,17 @@ fn execute(
     let mut resident_tiering = None;
     let mut automatic_helpers = None;
     let mut training_input = None;
+    let mut full_profile = false;
     let entry = if let Some(app) = &mut application {
         let start = app.restore(w, count)?;
+        full_profile = w.has_entry_profile(start);
         if let Some(worker) = app.worker.take() {
             return worker.run(w, &names);
         }
         if cfg!(all(target_os = "linux", target_arch = "x86_64"))
             && app.repl
             && mode.is_none()
-            && !w.has_profiles()
+            && !full_profile
             && env::var_os("EGCL_FORCE_T2").is_none()
             && env::var_os("EGCL_PROFILE_WORKLOAD").is_none()
         {
@@ -1153,7 +1155,7 @@ fn execute(
         if app.repl
             && let Ok(value) = env::var("EGCL_PROFILE_WORKLOAD")
         {
-            if !w.has_profiles()
+            if !full_profile
                 || background
                 || mode.as_deref() == Some("1")
                 || env::var_os("EGCL_FORCE_T2").is_some()
@@ -1171,8 +1173,10 @@ fn execute(
             if env::var_os("EGCL_FORCE_T2").is_some() {
                 return Err("choose either EGCL_AUTO_T2 or EGCL_FORCE_T2".into());
             }
+            if !full_profile {
+                return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
+            }
             resident_tiering = Some(application::ResidentTiering::new(
-                w,
                 &names,
                 background,
                 mode.as_deref() == Some("adaptive"),
@@ -1349,7 +1353,7 @@ fn execute(
             repl_step = 2;
             continue;
         }
-        if application.is_some() {
+        if full_profile {
             use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
             if let Ok(target) = env::var("EGCL_PROFILE_TAGS") {
                 for (slot, name) in names

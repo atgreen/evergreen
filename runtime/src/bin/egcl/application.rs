@@ -436,7 +436,7 @@ impl Background {
                     if w.arithmetic_heat(definition, revision) == heat {
                         return true;
                     }
-                    if w.demote(candidate).is_ok() {
+                    if w.demote(candidate).is_ok() && report {
                         let name = &names[definition as usize - 1];
                         eprintln!("T2-backoff\t{definition}\t{revision}\t{name:?}");
                     }
@@ -493,11 +493,18 @@ impl Background {
                         revision,
                         w.arithmetic_heat(definition, revision),
                     ));
-                    eprintln!("T2-guards\t{definition}\t{revision}\t{exits}\t{name:?}");
+                    if report {
+                        eprintln!("T2-guards\t{definition}\t{revision}\t{exits}\t{name:?}");
+                    }
                 }
-                eprintln!("T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}")
+                if report {
+                    eprintln!(
+                        "T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}"
+                    )
+                }
             }
-            Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            Err(reason) if report => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            Err(_) => (),
         }
         false
     }
@@ -513,8 +520,8 @@ impl Drop for Background {
     }
 }
 
-/// Ordinary bundles already count named REPL and FASL definitions. They
-/// don't archive the saved unit's Core or need its profiling tables.
+/// Ordinary bundles count named REPL and FASL definitions and a
+/// subset of saved library helpers. Both use the same lazy worker.
 pub(super) struct AutomaticHelpers {
     policy: Policy,
     input: usize,
@@ -563,11 +570,22 @@ impl AutomaticHelpers {
         if !busy {
             self.pending = None;
         }
+        let saved = w.tiering_counts().filter_map(|(site, heat)| {
+            let name = names
+                .get(site.definition.checked_sub(1)? as usize)?
+                .as_str();
+            (!self.attempted.contains(&(site.definition, Origin::Saved))
+                && eligible_saved(name, heat, true))
+            .then_some((Origin::Saved, site, heat, name))
+        });
         let rows = w.named_helper_counts().filter_map(|(site, heat, name)| {
             let key = helper_attempt(w, site.definition);
             (!self.attempted.contains(&key)).then_some((key.1, site, heat, name))
         });
-        let Some(choice) = self.policy.choose(Instant::now(), busy, rows, |_| true) else {
+        let Some(choice) = self
+            .policy
+            .choose(Instant::now(), busy, saved.chain(rows), |_| true)
+        else {
             return;
         };
         let key = (choice.site.definition, choice.origin);
@@ -575,18 +593,26 @@ impl AutomaticHelpers {
         if slot.is_none() {
             *slot = Background::start().ok();
         }
-        if let Some(bg) = slot.as_mut()
-            && bg
-                .submit_helper(
-                    w,
-                    self.input,
-                    choice.site,
-                    choice.heat,
-                    choice.trigger,
-                    choice.name.to_owned(),
-                )
-                .is_ok()
-        {
+        let Some(bg) = slot.as_mut() else {
+            return;
+        };
+        let result = match choice.origin {
+            Origin::Saved => bg.submit(
+                w,
+                choice.site.definition as usize - 1,
+                choice.trigger,
+                choice.heat,
+            ),
+            _ => bg.submit_helper(
+                w,
+                self.input,
+                choice.site,
+                choice.heat,
+                choice.trigger,
+                choice.name.to_owned(),
+            ),
+        };
+        if result.is_ok() {
             self.pending = Some(key);
         }
     }
@@ -933,15 +959,7 @@ impl ResidentTiering {
         self.adaptive.is_some()
     }
 
-    pub(super) fn new(
-        w: &Window,
-        names: &[String],
-        background: bool,
-        adaptive: bool,
-    ) -> Result<Self, String> {
-        if !w.has_profiles() {
-            return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
-        }
+    pub(super) fn new(names: &[String], background: bool, adaptive: bool) -> Result<Self, String> {
         Ok(Self {
             compiler: compiler_slot(names)?,
             internal: Default::default(),

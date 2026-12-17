@@ -1928,39 +1928,51 @@ impl Window {
             0,
             compiler,
         )?;
-        // Only a fresh, unpublished unit can share one W^X transition.
-        // Instrumented T1 bodies need interleaved writable counter pages.
-        let first = w.next;
-        let mode = if compiler
-            && cfg!(target_arch = "x86_64")
-            && objects.iter().all(|obj| {
-                obj.patches
-                    .iter()
-                    .all(|(_, d)| !matches!(d, Destination::Profile { .. }))
-            }) {
-            let end = objects
-                .iter()
-                .try_fold(first, |at, obj| {
-                    at.checked_add(obj.text.len().next_multiple_of(16))
+        // Pack each uninterrupted run in this unpublished unit. Instrumented
+        // bodies keep their own text and writable counter pages in slot order.
+        let pack = compiler && cfg!(target_arch = "x86_64");
+        let mut pending = objects.into_iter();
+        let mut slot = 0;
+        while !pending.as_slice().is_empty() {
+            let first = w.next;
+            let mut end = first;
+            let mut count = 0;
+            if pack {
+                for obj in pending.as_slice() {
+                    if obj
+                        .patches
+                        .iter()
+                        .any(|(_, d)| matches!(d, Destination::Profile { .. }))
+                    {
+                        break;
+                    }
+                    end = end
+                        .checked_add(obj.text.len().next_multiple_of(16))
                         .filter(|&end| end <= WINDOW)
-                        .ok_or(LoadError::Memory)
-                })?
-                .next_multiple_of(PAGE);
-            w.protect(first, end - first, RW)?;
-            LinkMode::Packed { end }
-        } else {
-            LinkMode::Unit
-        };
-        for (slot, obj) in objects.into_iter().enumerate() {
-            if obj.metadata.definition as usize != slot + 1 {
-                return Err(LoadError::Format);
+                        .ok_or(LoadError::Memory)?;
+                    count += 1;
+                }
             }
-            let id = w.install_body(obj, None, &[], mode, 0)?;
-            w.bind(slot as u32, id)?;
-        }
-        if let LinkMode::Packed { end } = mode {
-            w.protect(first, end - first, RX)?;
-            w.next = end;
+            let mode = if count == 0 {
+                count = 1;
+                LinkMode::Unit
+            } else {
+                end = end.next_multiple_of(PAGE);
+                w.protect(first, end - first, RW)?;
+                LinkMode::Packed { end }
+            };
+            for obj in pending.by_ref().take(count) {
+                if obj.metadata.definition as usize != slot + 1 {
+                    return Err(LoadError::Format);
+                }
+                let id = w.install_body(obj, None, &[], mode, 0)?;
+                w.bind(slot as u32, id)?;
+                slot += 1;
+            }
+            if let LinkMode::Packed { end } = mode {
+                w.protect(first, end - first, RX)?;
+                w.next = end;
+            }
         }
         Ok(w)
     }

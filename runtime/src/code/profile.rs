@@ -148,8 +148,17 @@ impl Window {
             .collect()
     }
 
-    pub fn has_profiles(&self) -> bool {
-        !self.profiles.is_empty()
+    /// Full instrumentation covers the saved entry itself. A sparse
+    /// archive instruments library helpers only.
+    pub fn has_entry_profile(&self, slot: usize) -> bool {
+        self.metadata(slot).is_some_and(|meta| {
+            self.profiles.contains_key(&Site {
+                definition: meta.definition,
+                revision: meta.revision,
+                operation: 0,
+                kind: PROFILE_ENTRY,
+            })
+        })
     }
 
     // Each loader checks site uniqueness within the object. Reinstalling
