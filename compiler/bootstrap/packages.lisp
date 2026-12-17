@@ -253,7 +253,7 @@
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
         (cons (world-mop-package w) '("%FUNCALLABLE-INSTANCE-FUNCTION" "%SET-FUNCALLABLE-INSTANCE-FUNCTION" "%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT" "%DEFINE-METHOD-COMBINATION" "%SHORT-COMBINATION" "%GROUP-METHODS" "%EFFECTIVE-ARGUMENTS"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
-        (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
+        (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING" "%PP-LOGICAL-BLOCK" "%PP-POP" "%PP-EXHAUSTED-P"))
         (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
         (cons (world-sequence-package w) '("%SET-ELT"))
         (cons (world-hash-package w) '("%HASH-TABLE-WEAKNESS" "%PUT" "%TABLE-VALUES"))

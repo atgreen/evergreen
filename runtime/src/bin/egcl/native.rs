@@ -270,7 +270,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
                 include_str!("../../../../lisp/streams.lisp"),
                 include_str!("../../../../lisp/format.lisp"),
                 "\n",
-                include_str!("../../../../lisp/directives.lisp")
+                include_str!("../../../../lisp/directives.lisp"),
+                "\n",
+                include_str!("../../../../lisp/pprint.lisp")
             ),
         ),
         (
