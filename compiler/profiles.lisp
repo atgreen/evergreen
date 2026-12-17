@@ -228,6 +228,48 @@ An unobserved edge remains possible even when its sample count is zero."
                   decisions)))))
     (sort decisions #'< :key #'first)))
 
+(defun completed-trip-home (region edge)
+  ;; A taken header test ends one activation of this loop. Follow copies
+  ;; back to a phi with a zero seed and exactly one unit-stride latch.
+  (let* ((head (natural-loop-header region))
+         (backs (natural-loop-backedges region))
+         (block (arc-from edge))
+         (incoming (bb-incoming block))
+         (forms (bb-instructions block))
+         (test (car (last forms))))
+    (when (and (member (arc-kind edge) '(:exit :eq))
+               (member (instruction-op test) '(:branch-real-ge :branch-eq))
+               ;; Only the first decision after the header poll measures
+               ;; exhaustion. A later RETURN can also dominate the latch.
+               (null (rest incoming)) (eq (arc-from (first incoming)) head)
+               (equal (mapcar #'instruction-op (bb-instructions head)) '(:label :poll))
+               (loop for inst in forms until (eq inst test)
+                     always (member (instruction-op inst) '(:copy :constant)))
+               (null (rest backs))
+               (dominates-block-p block (arc-from (first backs))))
+      (let* ((counter (copy-source (first (instruction-inputs test))))
+             (slot (position counter (bb-parameters head)))
+             (entry (first (bb-outgoing (natural-loop-preheader region)))))
+        (when (and slot (eq :phi (ssa-name-origin counter))
+                   (eql 0 (literal-step (nth slot (arc-arguments entry))))
+                   (eql 1 (latch-stride counter (nth slot (arc-arguments (first backs))))))
+          (values (first (instruction-reads test)) (instruction-id test)))))))
+
+(defun add-completed-trip-sites (core sites)
+  ;; Only the full profiling driver loads the graph builder. Ordinary
+  ;; T1 compilation and bounded operand sampling never construct SSA.
+  (when (and (find :jump (core-function-operations core) :key #'second)
+             (some (lambda (op) (member (second op) '(:branch-real-ge :branch-eq)))
+                   (core-function-operations core)))
+    (handler-case
+        (multiple-value-bind (cfg loops) (build-loop-ssa core 1 1)
+          (declare (ignore cfg))
+          (dolist (region loops)
+            (dolist (edge (natural-loop-exits region))
+              (multiple-value-bind (home site) (completed-trip-home region edge)
+                (when home (setf (gethash site sites) home))))))
+      (t2-decline () nil))))
+
 (defun mostly-long-loops-p (snapshot cfg test)
   ;; Branch samples are weighted by iterations. Require independent
   ;; evidence that a majority of completed invocations also ran long.
@@ -331,8 +373,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                       (setf (gethash (list definition 1 id kind) (profile-snapshot-sites view))
                             site)))))
            (case op
-             ((:branch-eq :branch-nil) (transfer egcl.abi::+profile-branch+))
-             ((:exit-ge :exit-lt)
+             (:branch-nil (transfer egcl.abi::+profile-branch+))
+             ((:exit-ge :exit-lt :branch-eq :branch-real-ge)
               (transfer egcl.abi::+profile-branch+)
               (transfer egcl.abi::+profile-trips+))
              (:aref (transfer egcl.abi::+profile-layout+))

@@ -39,7 +39,7 @@
   "When set, the specialized T2 compiler for another target. It takes SPECIALIZE's arguments.")
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
-(defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
+(defvar *profile-trip-tests* nil "Trip sites map to a counter home or T for the counter already in RAX.")
 (defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, :ARITHMETIC adds operand tags, a list selects helper arithmetic site IDs, T samples all sites.")
 
 (defun pc (code) (body-code-cursor code))
@@ -2319,14 +2319,17 @@
                  (if step (emit-loop-backedge c #x85 step) (decision #x84 target id))))
              (decision (cc target id)
                (if (eq t *profile-t1*)
-                   (progn
+                   (let ((home (and *profile-trip-tests* (gethash id *profile-trip-tests*))))
                      ;; Encode false/true as nonzero histogram keys 1/2 in R12.
                      (emit #x41 #x0f (+ cc 16) #xc4 #x45 #x0f #xb6 #xe4 #x41 #xff #xc4)
                      (emit-profile c +profile-branch+ id)
                      (emit #x41 #x83 #xfc 2)
-                     (if (and *profile-trip-tests* (gethash id *profile-trip-tests*))
+                     (if home
                          (let ((body (fresh-label)))
                            (branch #x85 body)
+                           ;; A generic real comparison may leave a tagged
+                           ;; ordering in RAX. Read the actual tested value.
+                           (unless (eq home t) (load-home 0 home))
                            (emit-profile c +profile-trips+ id)
                            (branch nil target)
                            (mark-label c body))

@@ -2941,10 +2941,13 @@ slots. Assign each ID before following any edge, including backedges."
                    (setf (cdr (nthcdr (length roles) op)) (list slot))))))))))))
 
 (defun trip-profile-sites (core)
-  (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))
+  (when (eq egcl.abi::*profile-t1* t)
     (let ((sites (make-hash-table)))
-      (dolist (test (core-function-trip-tests core) sites)
-        (setf (gethash test sites) t)))))
+      (when (and (eq egcl.abi::*machine-target* :x64) (fboundp 'add-completed-trip-sites))
+        (funcall 'add-completed-trip-sites core sites))
+      (dolist (test (core-function-trip-tests core))
+        (setf (gethash test sites) t))
+      (and (plusp (hash-table-count sites)) sites))))
 
 (defun profiled-loop-headers (core)
   ;; A fixed frame without saved packets has a known import depth even

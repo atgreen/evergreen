@@ -1180,7 +1180,7 @@ visited branch can still leave the first compilation undersampled.
 Individual samples can miss rare behavior. A zero edge count never
 proves that an edge is unreachable.
 
-For DOTIMES and counted LOOP, the front end marks an exhaustion test
+For DOTIMES and LOOP forms lowered to DOTIMES, the front end marks a test
 only when the body leaves its zero-based counter alone. A nested write
 to the same home disqualifies the outer test. The x86-64 and standalone
 AArch64 T1 samplers use the frame's tagged counter at the taken exit.
@@ -1189,6 +1189,15 @@ normal completion. Sample keys 1 through 4 represent zero, 1–3, 4–15
 and at least 16 completed iterations. Recursion and suspended callers
 need no shared current count. Early transfers supply no exhaustion
 sample, so retain independent branch and side-exit evidence.
+
+Full x86-64 profiling also recognizes DO, LOOP and TAGBODY loops when
+the first decision after the header poll exits on >= or EQ. The compiler
+follows copies in SSA to prove a zero seed and one backedge that adds
+exactly one. It skips alternate entries and unproven updates. On the
+taken exit T1 reloads the tested counter from its frame because a generic
+comparison can leave an ordering in the result register. Inlined copies
+inherit both branch and completion observations from the original site.
+Ordinary T1 and bounded sampling skip this graph analysis.
 
 The window drains its non-executable counters between invocations.
 The [Lisp policy](../compiler/profiles.lisp) halves the prior epoch once,

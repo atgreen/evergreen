@@ -2079,6 +2079,49 @@ fn packed_octets() {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn profile_source_loop_completions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-source-trips.lisp"
+    );
+    let log = run(
+        &["--profile", "--script", script],
+        Ok("4\n16\n4\n6\n8\n10\n7\n3\n8192\n"),
+    );
+    let batch = log
+        .lines()
+        .find(|s| s.starts_with("(:egcl-profile"))
+        .unwrap();
+    // DO uses a floating bound. Its slow comparison returns an ordering,
+    // not the four iterations completed by the induction variable.
+    for row in [
+        "(1 1 8 25 1 0 (3 1))",
+        "(2 1 9 25 1 0 (4 1))",
+        "(3 1 6 25 1 0 (3 1))",
+    ] {
+        assert!(batch.contains(row), "{batch}");
+    }
+    let nested = batch.split_once("(8 1 8 25 1024 0 ").unwrap().1;
+    let bins = nested.split_once("))").unwrap().0;
+    assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
+    assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
+    // Early return bypassed the exhaustion test. The only other site
+    // belongs to MAIN's DOTIMES. Nonzero seed, stride two, mutation and
+    // alternate entry must not introduce sites even with zero heat.
+    assert!(batch.contains("(9 1 8 25 0 0)"), "{batch}");
+    assert!(batch.contains("(10 1 37 25 1 0 (4 1))"), "{batch}");
+    assert_eq!(
+        batch
+            .split(" (")
+            .filter(|row| row.split_whitespace().nth(3) == Some("25"))
+            .count(),
+        6,
+        "{batch}"
+    );
+}
+
 #[test]
 fn profile_completed_loops() {
     let script = concat!(
