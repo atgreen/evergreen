@@ -152,18 +152,17 @@
              (or (find :jump ops :key #'second)
                  ;; Small wrappers supply the second edge of an inline path.
                  (and (<= (length ops) 16)
-                      (= 1 (count-if (lambda (op) (member (second op) '(:call :save-call))) ops))
+                      (= 1 (count-if #'named-inline-call-p ops))
                       (named-inline-core core nil)))
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop with choice = (double-choice-site ops)
-                   with named = (and (or (find :call ops :key #'second)
-                                         (find :save-call ops :key #'second))
+                   with named = (and (some #'named-inline-call-p ops)
                                      (named-inline-core core nil t))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (eq (second read) :aref)
-                            (and (or (and named (member (second read) '(:call :save-call)))
+                            (and (or (and named (named-inline-call-p read))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
                      collect (first read)

@@ -12,7 +12,11 @@
   (let ((depth 0))
     (loop for (frame child) on frames
           for inst = (inline-frame-instruction frame)
-          for state = (if child (instruction-after inst) (instruction-before inst)) do
+          for forward = (and child (eq (instruction-op inst) :forward-call))
+          for state = (if (and child (not forward)) (instruction-after inst) (instruction-before inst))
+          ;; A forwarding parent has no continuation homes or packet.
+          when forward do (assert (zerop (resume-state-depth state)))
+          else do
             (incf depth (resume-state-depth state))
             (when (and child (eq (inline-frame-packet frame) :direct))
               (decf depth))
@@ -61,7 +65,8 @@
                    (flet ((home (n) (+ base n))
                           (rename (key)
                             (or (gethash key labels) (setf (gethash key labels) (gensym)))))
-                     (assert (eq :return (second (car (last (core-function-operations core))))))
+                     (assert (member (second (car (last (core-function-operations core))))
+                                     '(:return :forward-call)))
                      (loop for ((id op . args) . remaining) on (core-function-operations core)
                            for contract = (egcl.abi::core-contract op)
                            for frame = (make-inline-frame :definition definition :core core
@@ -71,13 +76,14 @@
                            when (and (inline-frame-instruction frame) (not (eql id (first binder)))) do
                        ;; A local dynamic record would have a different owner
                        ;; after recovery. Keep such callees out of this path.
-                       (assert (inline-operation-p op))
+                       (assert (or (inline-operation-p op)
+                                   (and (eq op :forward-call) (eql id site) (null remaining))))
                        (multiple-value-bind (reads dst outputs immediate)
                            (egcl.abi::decode-operands contract args (core-function-homes core))
                          (let ((inputs (mapcar #'home reads)))
                            (cond
                              ((eql id site)
-                              (assert (and (not found) (member op '(:call :save-call))
+                              (assert (and (not found) (member op '(:call :save-call :forward-call))
                                            (not (member id (core-function-notinline core)))))
                               (setf found t)
                               (let ((child (second (second tail))))
@@ -93,7 +99,9 @@
                                       (emit stack :save-values)))
                                 (loop for src in inputs for dest from words
                                       do (emit stack :copy dest src))
-                                (expand (rest tail) stack
+                                (if (eq op :forward-call)
+                                    (expand (rest tail) stack consume)
+                                    (expand (rest tail) stack
                                         (lambda (results)
                                           ;; A miss still resumes the original child,
                                           ;; which reads every result at RETURN.
@@ -114,7 +122,7 @@
                                                 ((eq op :save-call)
                                                  (apply #'emit stack :inline-publish results))
                                                 (results (emit stack :copy (home dst) (first results)))
-                                                (t (emit stack :nil (home dst))))))))
+                                                (t (emit stack :nil (home dst)))))))))
                              ((eq op :return)
                               (if consume
                                   (progn

@@ -2105,7 +2105,7 @@ impl Window {
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     if label.primary_register.is_some()
-                        || label.live_results
+                        || (label.live_results && !t.descend)
                         || label.packet != t.packet
                         || label.direct_bind != t.direct_bind
                     {

@@ -337,6 +337,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_globals(call, work)
             check_inline_values(call, work)
             check_inline_wrappers(call, work)
+            check_forward_values(call, work)
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
             check_discarded_results(call, work)
@@ -551,11 +552,17 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     # their machine code and retained pools are independent.
     def slot(caller, tier="T2"):
         [(pc, body)] = installed(dump, "COMMON-LISP-USER::" + caller, tier, addresses=True)
-        [load] = [i for i, op in decode(body, work)
-                  if body[i:i + 3] == b"\x48\x8b\x05" and body[i+7:i+10] == b"\xff\x50\x05"]
-        return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
+        if tier == "T1":
+            # The bounded sample runs between the binding load and CALL.
+            [load] = [i for i, _ in decode(body, work) if body[i:i+3] == b"\x48\x8b\x05"]
+            assert body[load+28:load+31] == b"\xff\x50\x05"
+            return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
+        # Inlined T2 guards load the live cell by absolute address.
+        [load] = [i for i, _ in decode(body, work) if body[i:i+2] == b"\x48\xa1"]
+        assert b"\xff\x50\x05" not in body
+        return struct.unpack_from("<Q", body, load + 2)[0]
 
-    assert slot("READ-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
+    assert slot("READ-LINK", "T1") == slot("OTHER-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
     # The resident caller reads the same mutable cell as the preloaded
     # SIGNAL-LOOP, even when the two code windows are over 2 GiB apart.
     [(pc, saved)] = installed(dump, "LOOP-WORKER::SIGNAL-LOOP", addresses=True)
@@ -1080,6 +1087,43 @@ def check_inline_values(call, work):
     code = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::FOLD-PAIR"))[-1]
     assert bytes.fromhex("4d899f18010000") in code and bytes.fromhex("ff5005") not in code
     assert call("(list (fold-pair 3 0) (fold-pair 4 0) (fold-pair 5 0))") == "(6 5 13)"
+
+
+def check_forward_values(call, work):
+    for source in ("live", "file", "opaque"):
+        leaf, wrap, walk = (source + "-forward-" + name for name in ("leaf", "wrap", "walk"))
+        decl = f"(declare (notinline {leaf}))" if source == "opaque" else ""
+        forms = [f"(defun {leaf} (x i) (values (+ i 1) (+ x i)))",
+                 f"(defun {wrap} (x i) {decl} ({leaf} x i))",
+                 f"(defun {walk} (n x) (dotimes (i n x) "
+                 f"(multiple-value-bind (a b) ({wrap} x i) (setf x (+ a b)))))"]
+        if source == "file":
+            (work / "forward.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "forward.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        for name, warm, expected in ((wrap, f"(dotimes (i 20000) ({wrap} i i))", "NIL"),
+                                     (walk, f"({walk} 20000 0)", "400000000")):
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{name})") != "2":
+                assert time.monotonic() < deadline, name
+                assert call(warm) == expected
+                time.sleep(.02)
+            code = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + name.upper()))[-1]
+            assert (bytes.fromhex("ff5005") in code) == (source == "opaque"), name
+            if source != "opaque":
+                assert code.count(bytes.fromhex("4d899f18010000")) >= (2 if name == walk else 1), name
+        call("(egcl-ext:gc :full t)")
+        # Leaf overflow preserves both results through the forwarding frame.
+        assert call(f"(multiple-value-list ({wrap} most-positive-fixnum 1))") == f"(2 {2**62})"
+        assert call(f"({walk} 4 (- most-positive-fixnum 1))") == str(2**62 + 14)
+        assert call(f"({walk} 4 0.5d0)") == "16.5d0"
+        call("(defparameter *forward-effects* 0)")
+        call(f"(defun {leaf} (x i) (incf *forward-effects*) (values x i :extra))")
+        assert call(f"(multiple-value-list ({wrap} 7 2))") == "(7 2 :EXTRA)"
+        assert call(f"(list ({walk} 4 0) *forward-effects*)") == "(6 5)"
 
 
 def check_inline_wrappers(call, work):

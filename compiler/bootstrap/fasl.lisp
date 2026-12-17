@@ -169,18 +169,23 @@
     core))
 
 #+egcl
+(defun named-inline-call-p (op)
+  (member (second op) '(:call :save-call :forward-call)))
+
+#+egcl
 (defun named-inline-core (original child &optional keep-pools)
   (let* ((core (without-block-landing original))
          (ops (and core (core-function-operations core))))
-    (when (and (eq (second (car (last ops))) :return)
+    (when (and (member (second (car (last ops))) '(:return :forward-call))
                (not (core-function-minimum core)) (not (core-function-rest-p core))
                (<= (core-function-arity core) 6)
                (loop for op in ops always
                  (and (or (inline-operation-p (second op))
+                          (and (eq (second op) :forward-call) (eq op (car (last ops))))
                           (and keep-pools (member (second op) '(:symbol :tag-test))))
                       ;; Do not interpret a child's local pool in the parent.
                       (not (member (second op) '(:aref :read-special :write-special)))
-                      (not (and child (member (second op) '(:call :save-call)))))))
+                      (not (and child (named-inline-call-p op))))))
       core)))
 
 #+egcl
@@ -209,9 +214,9 @@
           (let* ((site (aref nested 3)) (edge (assoc site ops))
                  (leaf (aref nested 5)) (imports (aref (cdr target) 0)))
             (unless (and (dominant-profile-p (aref nested 2) (aref nested 1))
-                         (member (second edge) '(:call :save-call))
+                         (named-inline-call-p edge)
                          (not (member site (core-function-notinline body)))
-                         (= 1 (count-if (lambda (op) (member (second op) '(:call :save-call))) ops)))
+                         (= 1 (count-if #'named-inline-call-p ops)))
               (return-from named-inline-candidate nil))
             (setf extra (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
                                                 (aref nested 4) leaf nil nil))
@@ -344,7 +349,7 @@
                                     (assoc site (core-function-operations core))))
                          (target (and call (gethash callee *loaded-core*)))
                          (candidate
-                           (cond ((and (member (second call) '(:call :save-call))
+                           (cond ((and (named-inline-call-p call)
                                        (or (dominant-profile-p hits samples)
                                            ;; Early evidence only buys a local double fast path.
                                            ;; Keep the general inline threshold unchanged.

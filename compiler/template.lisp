@@ -2782,7 +2782,13 @@
                  (when (and guard (or (member op '(:invoke :save-invoke)) (= 1 (length inputs))) (not delayed))
                    (mark-label c guard)))
                (ecase op
-                 (:forward-call (assert (null dst)) (epilogue #xf8))
+                 (:forward-call
+                  (assert (null dst))
+                  ;; A rebuilt inline parent replays CALL and returns the
+                  ;; child's registers unchanged. Name its verified epilogue.
+                  (when (and (consp *profile-t1*) (member id *profile-t1*))
+                    (resume id 32))
+                  (epilogue #xf8))
                  ((:save-call :save-invoke)
                   (emit-call-capture c register-bind #'capture))
                  ((:call :invoke)

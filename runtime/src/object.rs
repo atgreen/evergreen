@@ -1245,7 +1245,11 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 .map_or(call - 3, |i| sampled_calls[i].1);
             if let [.., 0xb9, a, b, c, d, 0x48, 0x8b, 0x05, _, _, _, _] = &text[..slot_end as usize]
             {
-                direct_call = Some((call - 3, u32::from_le_bytes([*a, *b, *c, *d])));
+                // Only a terminal forwarding parent can recover with live
+                // results. Other register consumers require their own state.
+                if !live_results || terminal(call) {
+                    direct_call = Some((call - 3, u32::from_le_bytes([*a, *b, *c, *d])));
+                }
             }
             // After JC rel32 the entire primary move or packet
             // publication must complete before an after-call resume.
