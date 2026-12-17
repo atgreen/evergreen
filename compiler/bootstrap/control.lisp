@@ -496,6 +496,17 @@
         (lambda (form env) (declare (ignore env)) (standard-io-form s (cdr form))))
   (setf (gethash (standard-name s "DEFINE-METHOD-COMBINATION") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-define-method-combination s form)))
+  ;; FORMATTER (CLHS 22.4): a function of a stream and arguments that
+  ;; returns the arguments the control string did not use.
+  (setf (gethash (standard-name s "FORMATTER") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op control) form
+            (declare (ignore op))
+            (let ((stream (gensym "STREAM")) (args (gensym "ARGS")))
+              `(lambda (,stream &rest ,args)
+                 (,(intern "%FORMATTER-RUN" (world-stream-package (session-world s)))
+                  ,stream ,control ,args))))))
   (setf (gethash (standard-name s "PPRINT-LOGICAL-BLOCK") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-logical-block s form)))
   (setf (gethash (standard-name s "PRINT-UNREADABLE-OBJECT") (session-macros s))
