@@ -167,14 +167,17 @@
   object)
 
 (defun %pprint (object &optional stream)
-  (%format (%print-destination stream) "~%~S" object)
+  (let ((*print-pretty* t) (*print-escape* t))
+    (%format (%print-destination stream) "~%~S" object))
   (values))
 
 (defun %prin1-to-string (object) (%format nil "~S" object))
 (defun %princ-to-string (object) (%format nil "~A" object))
 
 (declaim (special *print-circle* *print-readably* *print-base* *print-radix*
-                  *print-length* *print-level* *print-array* *print-case* *print-gensym*))
+                  *print-length* *print-level* *print-array* *print-case* *print-gensym*
+                  *print-pretty* *print-right-margin* *print-lines* *print-miser-width*
+                  *print-pprint-dispatch*))
 
 ;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
 ;;; The pretty-printer keywords are accepted and ignored.
@@ -182,10 +185,15 @@
                       (readably *print-readably*) (base *print-base*) (radix *print-radix*)
                       (length *print-length*) (level *print-level*) (array *print-array*)
                       (case *print-case*) (gensym *print-gensym*)
+                      (pretty *print-pretty*) (right-margin *print-right-margin*)
+                      (lines *print-lines*) (miser-width *print-miser-width*)
+                      (pprint-dispatch *print-pprint-dispatch*)
                       &allow-other-keys)
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
-        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
+        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
+        (*print-pretty* pretty) (*print-right-margin* right-margin) (*print-lines* lines)
+        (*print-miser-width* miser-width) (*print-pprint-dispatch* pprint-dispatch))
     (%format (%print-destination stream) (if (or escape readably) "~S" "~A") object))
   object)
 
@@ -193,10 +201,15 @@
                                 (readably *print-readably*) (base *print-base*)
                                 (radix *print-radix*) (length *print-length*)
                                 (level *print-level*) (array *print-array*)
-                                (case *print-case*) (gensym *print-gensym*) &allow-other-keys)
+                                (case *print-case*) (gensym *print-gensym*)
+                                (pretty *print-pretty*) (right-margin *print-right-margin*)
+                                (lines *print-lines*) (miser-width *print-miser-width*)
+                                (pprint-dispatch *print-pprint-dispatch*) &allow-other-keys)
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
-        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
+        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
+        (*print-pretty* pretty) (*print-right-margin* right-margin) (*print-lines* lines)
+        (*print-miser-width* miser-width) (*print-pprint-dispatch* pprint-dispatch))
     (%format nil (if (or escape readably) "~S" "~A") object)))
 
 ;;; Output is unbuffered, so there is nothing to discard.
@@ -259,6 +272,10 @@
       (when (and (typep object (car entry))
                  (or (null best) (> (cddr entry) (cddr best))))
         (setf best entry)))
-    (if best
-        (values (cadr best) t)
-        (values #'%default-pprint nil))))
+    (cond (best (values (cadr best) t))
+          ;; The standard table's entries: every cons has a layout.
+          ((consp object) (values #'%pp-standard-cons t))
+          ((and (vectorp object) (not (stringp object)) (not (bit-vector-p object))
+                *print-array* (not *print-circle*))
+           (values #'%pp-vector t))
+          (t (values #'%default-pprint nil)))))

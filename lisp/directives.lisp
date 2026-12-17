@@ -131,7 +131,8 @@
 ;;; A pretty stream FORMAT writes into directly.
 (defun %fmt-pretty-p (out) (and (not (stringp out)) (%pretty-stream-p out)))
 
-(declaim (special *print-base* *print-escape* *read-default-float-format*))
+(declaim (special *print-base* *print-escape* *read-default-float-format* *print-pretty*
+                  *%pp-start-column*))
 ;;; The argument source of the innermost ~:{ while its body runs.
 (declaim (special *fmt-sublists*))
 
@@ -442,11 +443,14 @@
          (symbol-name (string-upcase (subseq name (if colon (+ (or (position #\: name :from-end t) colon) 1) 0))))
          (symbol (and package (find-symbol symbol-name package)))
          (arg (%fmt-next args control))
-         (params (loop for k below (length (%fd-params fd)) collect (%fmt-param fd k nil args control)))
-         (stream (make-string-output-stream)))
+         (params (loop for k below (length (%fd-params fd)) collect (%fmt-param fd k nil args control))))
     (unless symbol (%invalid-format control))
-    (apply symbol stream arg (%fd-colon fd) (%fd-at fd) params)
-    (%fmt-write out (get-output-stream-string stream))))
+    (if (stringp out)
+        (let ((stream (make-string-output-stream)) (*%pp-start-column* (%fmt-column out)))
+          (apply symbol stream arg (%fd-colon fd) (%fd-at fd) params)
+          (%fmt-write out (get-output-stream-string stream)))
+        ;; Into a pretty stream directly, so its blocks nest in ours.
+        (apply symbol out arg (%fd-colon fd) (%fd-at fd) params))))
 
 ;;; Run ITEMS. ~^ throws %FORMAT-UP to the innermost iteration or the
 ;;; whole control. FRESH is the destination's line state for ~& before
@@ -462,14 +466,24 @@
     (case c
       ((#\A #\S #\W)
        (let* ((arg (%fmt-next args control))
-              (escape (not (eql c #\A)))
-              (text (if (and (null arg) (%fd-colon fd) (eql c #\A)) "()"
-                        (%object-text arg escape *print-base* control *print-radix*))))
-         (if (eql c #\W)
-             (%fmt-write out text)
-             (%fmt-pad out text (%fmt-param fd 0 0 args control) (%fmt-param fd 1 1 args control)
-                       (%fmt-param fd 2 0 args control) (%fmt-param fd 3 #\Space args control)
-                       (%fd-at fd)))))
+              (escape (if (eql c #\W) *print-escape* (not (eql c #\A))))
+              (plain (and (eql c #\W) (not (%fd-colon fd)) (not (%fd-at fd))))
+              (text (cond ((and (null arg) (%fd-colon fd) (eql c #\A)) "()")
+                          ;; Pretty printing: straight into OUT when nothing pads it.
+                          ((and (or plain (null (%fd-params fd)))
+                                (%pp-dispatch-into out arg escape (%fmt-column out)))
+                           nil)
+                          ((and *print-pretty* (%pp-dispatch-function arg))
+                           (let ((buffer (%fmt-buffer)))
+                             (%pp-dispatch-into buffer arg escape (%fmt-column out))
+                             (coerce buffer 'simple-string)))
+                          (t (%object-text arg escape *print-base* control *print-radix*)))))
+         (cond ((null text))
+               ((eql c #\W)
+              (%fmt-write out text))
+               (t (%fmt-pad out text (%fmt-param fd 0 0 args control) (%fmt-param fd 1 1 args control)
+                            (%fmt-param fd 2 0 args control) (%fmt-param fd 3 #\Space args control)
+                            (%fd-at fd))))))
       (#\D (%fmt-integer out fd args control 10 0))
       (#\B (%fmt-integer out fd args control 2 0))
       (#\O (%fmt-integer out fd args control 8 0))
