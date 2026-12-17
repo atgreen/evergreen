@@ -4315,3 +4315,30 @@ A separate jitdump of the loop with a variable trip count showed one
 indexed load in place of two. The worker test warms a conditional
 write on the no-write path and then passes the same vector as both
 arguments to verify that the second read sees the store.
+
+### Changing one of two accumulator types
+
+On an Intel Core Ultra 7 255H, compare b8c70f93e with selective retry.
+Train two sums of 100 elements on fixnums. Replace the last element
+in just the first input with a single float and wait for a fresh T2
+body. The driver checks the two sums total 301.5 and verifies both
+tiers outside each timed sample.
+
+```sh
+taskset -c 4 python3 bench/arithmetic/local.py OLD NEW --mixed-vector sites \
+  --default-promotion --cpu --pairs 21 --iterations 3500000
+```
+
+Median CPU ns per call dropped from 117.53 to 111.19. The paired ratio
+was 0.9458 [0.9445, 0.9473] at 95%. An earlier 11-pair run at three
+million calls was noisy, 0.9468 [0.9452, 1.2491]. With SBCL 2.6.10 as
+OLD, speed 3, safety 1, debug 0 and 11 pairs at 3.5 million calls, the
+same undeclared source took 143.60 vs 111.16 ns, ratio 0.7756
+[0.7309, 0.7825]. This excludes adaptation time and measures one
+input distribution. No declared SBCL comparison was made here.
+
+The installed x86-64 loop still checks the second vector and index.
+For its running sum the selective version drops the accumulator tag
+test, retaining the element tag test, ADD and JO. After both inputs
+change, the final generic retry checks both tags. SBCL's disassembly
+includes two GENERIC-+ call sites in the loop.

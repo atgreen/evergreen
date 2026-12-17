@@ -2834,18 +2834,27 @@ Successful calls do not replenish the budget, so even rare misses can
 eventually cause demotion. An entry or other unsampled miss keeps the
 demoted function in T1. Redefinition starts with a fresh budget.
 
-When every miss identifies a site with a T1 tag or layout counter
-in the exact owner and revision, the worker can make one generic retry.
-Successful demotion retires just this owner's entry and backedge heat,
-preserving lifetime counts. Require fresh heat under the same background
-or adaptive thresholds. The adaptive scheduler tracks the retry separately
-so the first compilation's rate cannot make a cold retry eligible.
-Demotion also restarts the operand sampling window. The worker receives
-the original Core with fresh observations and zero eligible hits.
-This preserves the SVREF entry guard and index proof while suppressing
-both fixnum-pair and octet speculation. The binding and generation are checked
-again before publication. Failure or demotion of this retry does not
-enqueue a third compilation.
+The first exit lazily allocates space for eight operation IDs on the
+installed version. Zero records a miss without a matching T1 tag or
+layout counter in this owner and revision. Such misses prevent retry.
+Late exits from an exhausted version cannot change the owner's policy.
+
+After a successful sampled demotion the owner retains the failed IDs.
+The first retry suppresses eligible fixnum and octet hits only for
+these operations. For instance, one changing accumulator can use
+generic arithmetic while a second retains its guarded integer path.
+Other sites must still qualify from fresh observations. Mixed single
+counts remain available for the non-exiting numeric fast path.
+If this version also exhausts the budget with sampled failures, one
+final retry suppresses all eligible fixnum and octet hits. The SVREF
+entry guard and index proof remain independent. At most three T2
+versions are requested per helper, including its initial promotion.
+
+Each retry resets just this owner's entry and backedge heat and
+operand window, preserving lifetime counts. Both schedulers track the
+attempts separately. A previous rate cannot qualify a cold retry.
+The worker receives the original Core and filtered observations.
+The binding and generation are checked again before publication.
 
 ### Generic LOGAND on x86-64
 

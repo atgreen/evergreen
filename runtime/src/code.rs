@@ -15,6 +15,7 @@ mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
 mod helpers;
+pub use helpers::HelperRetry;
 mod inflate;
 mod image;
 mod live;

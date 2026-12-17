@@ -98,6 +98,8 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         return proc.stdout.readline().strip()
 
     argument = " #(1 2 4)" if mixed else ""
+    if mixed == "sites":
+        argument = " #(" + "1 " * 100 + ") #(" + "2 " * 100 + ")"
     required = "1" if t1 else "2"
 
     callees = ["uiop/launch-program::%signal-to-exit-code"] if image_call else names
@@ -138,6 +140,9 @@ def prepare(stack, binary, t1, names, sources, expected, cpu, mixed=None, fallba
         switched = time.monotonic()
         argument, expected = ((" #(1 2.5 4)", 7.5) if mixed != "long" else
                               (" #(" + "1 " * 99 + "2.5)", 101.5))
+        if mixed == "sites":
+            argument = " #(" + "1 " * 99 + "2.5) #(" + "2 " * 100 + ")"
+            expected = 301.5
         sample(names[0], 32)
         required = "1"
         assert ready(), "expected T1 fallback with T2 driver"
@@ -184,7 +189,7 @@ def main():
                         help="use automatic promotion in the ordinary bundle")
     parser.add_argument("--cpu", action="store_true", help="also measure Linux child process CPU time")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers"),
+    mode.add_argument("--mixed-vector", choices=("short", "long", "first", "last", "integers", "sites"),
                       help="switch a promoted fixnum reduction to mixed operands")
     parser.add_argument("--fallback-baseline", action="store_true",
                         help="expect the old EGCL baseline to stay in T1 after the switch")
@@ -334,6 +339,16 @@ def main():
             sources[1] = """(defun many-walk-array (n v)
                             (let ((r 0))
                               (dotimes (i n r) (setq r (walk-array v)))))"""
+        if args.mixed_vector == "sites":
+            expected = 300
+            sources = [
+                """(defun walk-array (a b)
+                     (let ((s 0) (r 0))
+                       (dotimes (i (length a) (+ s r))
+                         (incf s (svref a i)) (incf r (svref b i)))))""",
+                """(defun many-walk-array (n a b)
+                     (let ((r 0))
+                       (dotimes (i n r) (setq r (walk-array a b)))))"""]
     elif args.dotimes or args.sum_index or args.generic_length:
         if args.typed:
             parser.error("this mode measures an inferred index, omit --typed")
