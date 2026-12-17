@@ -135,6 +135,19 @@ with tempfile.TemporaryDirectory() as directory:
     # Check the interactive and FASL paths, including zero values,
     # a dynamically redirected report, and an allocation across a GC.
     report = r"(\d+) us elapsed, (\d+) us CPU, (\d+) us GC, (\d+) bytes allocated"
+    # Grow past several buffer boundaries and end on an escaped quote.
+    rows = run(r"""
+(defun read-long-string (n)
+  (let* ((prefix (make-string n :initial-element #\λ))
+         (source (concatenate 'string "\"" prefix "\\\"\"!")))
+    (multiple-value-bind (s end) (read-from-string source)
+      (and (string= prefix s :end2 n) (eql (char s n) #\")
+           (eql (char source end) #\!)))))
+(read-long-string 16)
+(read-long-string 4097)
+(handler-case (read-from-string "\"abc\\") (end-of-file () :eof))
+""")
+    assert rows[1:] == ["T", "T", ":EOF"], rows
     rows = run("""
 (defun peel (x y) (cdr (car (cons (cons x y) nil))))
 (defun peel-many (n) (let ((s 0)) (dotimes (i n s) (incf s (peel 0 i)))))
