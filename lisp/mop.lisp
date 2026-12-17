@@ -141,8 +141,11 @@
 (defun %method-qualifiers (method)
   (unless (%class-instance-p method 'standard-method)
     (error 'type-error :datum method :expected-type 'standard-method))
+  ;; Several qualifiers are stored as a list, a single one as itself.
   (let ((qualifier (svref (%instance-fields method) 0)))
-    (unless (eq qualifier :primary) (list qualifier))))
+    (cond ((eq qualifier :primary) nil)
+          ((consp qualifier) qualifier)
+          (t (list qualifier)))))
 
 (defun %find-method (generic qualifiers specializers &optional (errorp t))
   (let ((state (%generic-state generic)))
@@ -477,14 +480,20 @@
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
+  ;; Built-in objects list their class precedence (CLHS 4.3.7), so a
+  ;; method on NUMBER or SEQUENCE applies to them.
   (if (%condition-p object) (%condition-classes object)
-      (if (null object) '(null symbol list)
+      (if (null object) '(null symbol list sequence)
           (if (symbolp object) '(symbol)
-              (if (consp object) '(cons list)
+              (if (consp object) '(cons list sequence)
                   (if (characterp object) '(character)
                       (if (functionp object) '(function)
-                          (if (typep object 'integer) '(integer)
-                              (%structure-lineage object)))))))))
+                          (cond ((typep object 'integer) '(integer rational real number))
+                                ((typep object 'ratio) '(ratio rational real number))
+                                ((typep object 'single-float) '(single-float float real number))
+                                ((typep object 'double-float) '(double-float float real number))
+                                ((complexp object) '(complex number))
+                                (t (%structure-lineage object))))))))))
 
 (defun %matches (spec object)
   (if (eq spec t) t
@@ -817,6 +826,8 @@
                        nil methods)))))
 
 (defun %dispatch (name state args profile)
+  (when (consp (fourth (car (cdr state))))
+    (return-from %dispatch (%combined-dispatch name state args)))
   (let* ((methods (car state)) (descriptor (cdr state))
          (index (when (and args name)
                   (%observe-receiver (or profile (%ensure-receiver-profile name))
@@ -889,6 +900,8 @@
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.
 ;; Check method identity again before trusting any cached offset.
 (defun %dispatch-one (name state a profile &optional (class (%receiver-class a)))
+  (when (consp (fourth (car (cdr state))))
+    (return-from %dispatch-one (%combined-dispatch name state (list a))))
   (let* ((methods (car state)) (history (svref profile 15))
          (offset (and history class (eq methods (svref profile 0))
                       (%lookup-class-entry class history))))
@@ -904,6 +917,8 @@
     (%select-unary name state a profile methods)))
 
 (defun %dispatch-two (name state a b profile)
+  (when (consp (fourth (car (cdr state))))
+    (return-from %dispatch-two (%combined-dispatch name state (list a b))))
   (let ((methods (car state)))
     (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
                (%matches (car (third (car methods))) a)
@@ -913,3 +928,176 @@
           (%cache-selected-primary name methods (cdr state) profile index methods a b)))
       (return-from %dispatch-two (funcall (second (car methods)) nil a b)))
     (%dispatch name state (list a b) profile)))
+;;; Method combinations other than STANDARD (CLHS 7.6.6). A generic
+;;; function's signature names its combination as
+;;; (:COMBINATION NAME . OPTIONS). The combination's function takes the
+;;; generic function, its applicable methods most specific first and the
+;;; options, and returns the effective method form. CALL-METHOD and
+;;; MAKE-METHOD in that form are replaced by calls through a vector of
+;;; method functions; the form is evaluated once into a function and
+;;; cached per generic function for that exact list of methods.
+(declaim (special *method-combinations* *effective-methods*))
+
+(defun %define-method-combination (name function)
+  (unless (%read-cell '*method-combinations* nil)
+    (setf *method-combinations* (make-hash-table :test 'eq)))
+  (setf (gethash name *method-combinations*) function)
+  ;; Effective methods built by an older definition are stale.
+  (setf *effective-methods* nil)
+  name)
+
+(defun %find-method-combination (name)
+  (let ((table (%read-cell '*method-combinations* nil)))
+    (or (and table (gethash name table))
+        (when (member name '(+ and append list max min nconc or progn))
+          (let ((function (%short-combination name name (not (eq name 'list)))))
+            (%define-method-combination name function)
+            function))
+        (error "Undefined method combination ~S" name))))
+
+;;; The short form (CLHS DEFINE-METHOD-COMBINATION): :AROUND methods, then
+;;; the primary methods qualified with NAME, combined by OPERATOR.
+(defun %call-method-forms (methods)
+  (let ((forms nil))
+    (loop while methods do
+      (setf forms (cons (list 'call-method (car methods)) forms) methods (cdr methods)))
+    (nreverse forms)))
+
+(defun %short-combination (name operator single-identity)
+  (lambda (generic methods options)
+    (declare (ignore generic))
+    (let ((order (if options (car options) :most-specific-first))
+          (around nil) (primary nil))
+      (when (or (cdr options) (not (member order '(:most-specific-first :most-specific-last))))
+        (error "Invalid options ~S for method combination ~S" options name))
+      (dolist (method methods)
+        (let ((qualifiers (method-qualifiers method)))
+          (cond ((equal qualifiers '(:around)) (push method around))
+                ((equal qualifiers (list name)) (push method primary))
+                (t (invalid-method-error method "Qualifiers ~S are not valid for the ~S method combination"
+                                         qualifiers name)))))
+      (setf around (nreverse around))
+      (when (eq order :most-specific-first) (setf primary (nreverse primary)))
+      (unless primary (error "No primary method for the ~S method combination" name))
+      (let ((form (if (and single-identity (null (cdr primary)))
+                      (list 'call-method (car primary))
+                      (cons operator (%call-method-forms primary)))))
+        (if around
+            (list 'call-method (car around) (append (cdr around) (list (list 'make-method form))))
+            form)))))
+
+;;; Divide METHODS, most specific first, among the long form's groups.
+;;; Each group is (PATTERNS PREDICATE ORDER REQUIRED NAME); a method joins
+;;; the first group it matches. Returns the lists in group order.
+(defun %qualifiers-match (qualifiers pattern)
+  (cond ((eq pattern '*) t)
+        ((null pattern) (null qualifiers))
+        ((atom pattern) nil)
+        ((atom qualifiers) nil)
+        ((or (eq (car pattern) '*) (equal (car pattern) (car qualifiers)))
+         (%qualifiers-match (cdr qualifiers) (cdr pattern)))))
+
+(defun %group-methods (methods groups)
+  (let ((lists (mapcar (lambda (group) (declare (ignore group)) nil) groups)))
+    (dolist (method methods)
+      (let ((qualifiers (method-qualifiers method)) (placed nil))
+        (do ((g groups (cdr g)) (cell lists (cdr cell))) ((or placed (null g)))
+          (let ((group (car g)))
+            (when (if (second group)
+                      (funcall (second group) qualifiers)
+                      (dolist (pattern (first group))
+                        (when (%qualifiers-match qualifiers pattern) (return t))))
+              (setf (car cell) (cons method (car cell)))
+              (setf placed t))))
+        (unless placed
+          (invalid-method-error method "Qualifiers ~S match no method group" qualifiers))))
+    (do ((g groups (cdr g)) (cell lists (cdr cell))) ((null g))
+      (let ((group (car g)))
+        (when (and (fourth group) (null (car cell)))
+          (error "No applicable method in the required method group ~S" (fifth group)))
+        ;; Each list was built in reverse: most specific last.
+        (unless (eq (third group) :most-specific-last)
+          (setf (car cell) (nreverse (car cell))))))
+    lists))
+
+;;; The variable that holds the generic function's arguments in an
+;;; effective method. :ARGUMENTS forms name it through this function.
+(defun %effective-arguments () '%em-args)
+
+(defun %row-method (row)
+  (or (fifth row) (%method-object (first row) (second row) (third row) (fourth row))))
+
+(defun %effective-next (nexts args)
+  (when nexts
+    (lambda (replacement)
+      (%effective-call (car nexts) (cdr nexts) (or replacement args)))))
+
+;;; A callable is (:METHOD . BODY) or (:MADE . FUNCTION-OF-ARGUMENTS).
+(defun %effective-call (callable nexts args)
+  (if (eq (car callable) :made)
+      (funcall (cdr callable) args)
+      (apply (cdr callable) (%effective-next nexts args) args)))
+
+;;; Replace CALL-METHOD and MAKE-METHOD in FORM. FNS collects the method
+;;; bodies in reverse; slot 0 of the final vector is %EFFECTIVE-CALL.
+(defun %effective-form (form fns-cell)
+  (labels ((callable (m)
+             (cond ((and (consp m) (eq (car m) 'make-method))
+                    (list 'cons :made (list 'lambda '(%em-args) '(declare (ignorable %em-args))
+                                            (walk (second m)))))
+                   ((%class-instance-p m 'standard-method)
+                    (let ((index (length (car fns-cell))))
+                      (setf (car fns-cell) (cons (cons :method (svref (%instance-fields m) 1)) (car fns-cell)))
+                      (list 'svref '%em-fns (1+ index))))
+                   (t (error "Invalid method ~S in CALL-METHOD" m))))
+           (walk (x)
+             (cond ((atom x) x)
+                   ((eq (car x) 'quote) x)
+                   ((eq (car x) 'call-method)
+                    (list 'funcall '(svref %em-fns 0) (callable (second x))
+                          (cons 'list (mapcar #'callable (third x))) '%em-args))
+                   ((eq (car x) 'make-method)
+                    (list 'funcall (list 'cdr (callable x)) '%em-args))
+                   (t (let ((out nil))
+                        (loop while (consp x) do (push (walk (car x)) out) (setf x (cdr x)))
+                        (let ((result x))
+                          (dolist (item out) (setf result (cons item result)))
+                          result))))))
+    (walk form)))
+
+(defun %effective-method (name state sorted)
+  (let* ((combination (fourth (car (cdr state))))
+         (function (%find-method-combination (second combination)))
+         (generic (and (fboundp name) (fdefinition name)))
+         (form (funcall function generic (mapcar #'%row-method sorted) (cddr combination)))
+         (fns-cell (list nil))
+         (body (%effective-form form fns-cell))
+         (code (funcall 'eval (list 'lambda '(%em-fns %em-args)
+                                    '(declare (ignorable %em-fns %em-args)) body)))
+         (fns (coerce (cons #'%effective-call (reverse (car fns-cell))) 'simple-vector)))
+    (lambda (args) (funcall code fns args))))
+
+(defun %same-rows-p (a b)
+  (loop (cond ((and (null a) (null b)) (return t))
+              ((or (null a) (null b) (not (eq (car a) (car b)))) (return nil)))
+        (setf a (cdr a) b (cdr b))))
+
+(defun %cached-effective-method (entries sorted)
+  (loop while entries do
+    (when (%same-rows-p (car (car entries)) sorted) (return (cdr (car entries))))
+    (setf entries (cdr entries))))
+
+(defun %combined-dispatch (name state args)
+  (let ((sorted (%applicable-methods (car state) args (cdr state))))
+    (unless sorted (error "No applicable method for ~A" name))
+    (unless (%read-cell '*effective-methods* nil)
+      (setf *effective-methods* (make-hash-table :test 'equal)))
+    (let* ((table *effective-methods*)
+           (entries (gethash name table))
+           (hit (%cached-effective-method entries sorted)))
+      (unless hit
+        (setf hit (%effective-method name state sorted))
+        ;; Keep a bounded number of method sets per generic function.
+        (setf (gethash name table)
+              (cons (cons sorted hit) (if (< (length entries) 32) entries nil))))
+      (funcall hit args))))

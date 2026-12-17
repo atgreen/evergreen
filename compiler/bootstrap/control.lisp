@@ -463,6 +463,8 @@
         (lambda (form env) (declare (ignore env)) (compilation-unit-form s form)))
   (setf (gethash (standard-name s "WITH-STANDARD-IO-SYNTAX") (session-macros s))
         (lambda (form env) (declare (ignore env)) (standard-io-form s (cdr form))))
+  (setf (gethash (standard-name s "DEFINE-METHOD-COMBINATION") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-define-method-combination s form)))
   (setf (gethash (standard-name s "PRINT-UNREADABLE-OBJECT") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-unreadable s form)))
   (dolist (op '("DO" "DO*"))
