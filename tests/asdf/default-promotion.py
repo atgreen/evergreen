@@ -561,6 +561,13 @@ def check(work, disabled, dump=None):
                 if not disabled:
                     check_live_closures(work, call, dump)
                     check_primary_inlining(work, call, promoted, during_input=True)
+                    for name in ("LIVE-PRIMARY", "FILE-PRIMARY"):
+                        code = installed_body(dump, name)
+                        # Check the profile and both cache lines. The non-NIL
+                        # line already proved the layout for SVREF 1.
+                        hit = code.index(bytes.fromhex("48 89 39 e9"))  # store hit count
+                        function = code.index(bytes.fromhex("41 83 fb 03"), hit)
+                        assert bytes.fromhex("83 78 f9 03") not in code[hit:function], name
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)

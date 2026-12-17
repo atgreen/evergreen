@@ -711,6 +711,18 @@
                (incoming b name)))
       (incoming block owner))))
 
+(defun primary-line-hit-p (block owner)
+  ;; EMIT-PRIMARY-LINE returns NIL or a checked four-element simple
+  ;; vector. Only the fallthrough of a test on this SSA value proves
+  ;; the latter. A join or a different test must keep the normal checks.
+  (let ((probe (ssa-name-origin owner)) (edge (first (bb-incoming block))))
+    (and (instruction-p probe) (eq :structure (instruction-op probe))
+         (eq :primary-line (car (instruction-immediate probe)))
+         edge (null (rest (bb-incoming block))) (eq :next (arc-kind edge))
+         (let ((test (car (last (bb-instructions (arc-from edge))))))
+           (and test (eq :branch-nil (instruction-op test))
+                (eq owner (copy-source (first (instruction-inputs test)))))))))
+
 (defun x64-access-proofs (machine schedule)
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
@@ -741,6 +753,8 @@
                    (path (gethash owner known)))
               (loop while (and path (not (dominates-block-p (caar path) block)))
                     do (pop path))
+              (when (and (not path) (primary-line-hit-p block owner))
+                (push (cons block 3) path))
               (when (and (not path) (svref-leaf-p op) (cdr (bb-incoming block)))
                 (let ((high (x64-joined-vector-high blocks block owner)))
                   (when high (push (cons block high) path))))

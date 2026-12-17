@@ -800,6 +800,22 @@
   (assert (not (last-check '((1 :branch-nil 1 join) (2 :car 2 0) (3 :label join)
                              (4 :cdr 4 0) (5 :return 4))))))
 
+;; The cache lookup can return NIL. Only its own non-NIL edge
+;; establishes a four-element vector, including through a copy.
+(flet ((line-read (index &optional (test 4) miss)
+         (let* ((ops `((1 :structure 3 (:primary-line nil ((82 nil))) 0 1 2)
+                       (2 :copy 4 3) (3 :branch-nil ,test other)
+                       ,@(when miss '((4 :return 0) (5 :label other)))
+                       (6 :constant 5 ,index) (7 :svref 6 3 5) (8 :return 6)
+                       ,@(unless miss '((9 :label other) (10 :return 0)))))
+                (machine (build-assigned-machine (test-core 3 7 ops) 929 1 :target :x64))
+                (proofs (x64-access-proofs machine (schedule-assignment machine))))
+           (and proofs (gethash 7 proofs)))))
+  (assert (eql 3 (line-read 3)))
+  (assert (eq :layout (line-read 4)))
+  (assert (not (line-read 1 0)))
+  (assert (not (line-read 1 4 t))))
+
 ;; Both arms must establish the layout of the exact vector selected at
 ;; the join. The shorter arm determines which indices need no check.
 (flet ((joined (index right &optional (selected 1) (distance 0))
