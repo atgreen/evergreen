@@ -1,0 +1,31 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; The metaobject protocol's generic functions (AMOP 5.5). The readers
+;;; are in the MOP library; these are generic so a metaclass can
+;;; specialize them. The library calls them for classes whose metaclass
+;;; is a user class.
+(defpackage :egcl-mop-protocol (:use :common-lisp))
+(in-package :egcl-mop-protocol)
+
+;;; The class of the slot definitions DEFCLASS makes for CLASS.
+(defgeneric egcl-mop:direct-slot-definition-class (class &rest initargs))
+(defmethod egcl-mop:direct-slot-definition-class ((class class) &rest initargs)
+  (declare (ignore initargs))
+  (find-class 'egcl-mop:standard-direct-slot-definition))
+
+(defgeneric egcl-mop:effective-slot-definition-class (class &rest initargs))
+(defmethod egcl-mop:effective-slot-definition-class ((class class) &rest initargs)
+  (declare (ignore initargs))
+  (find-class 'egcl-mop:standard-effective-slot-definition))
+
+;;; Whether SUPERCLASS may be a direct superclass of CLASS. By default, T
+;;; may; otherwise the two must have the same metaclass, or be standard
+;;; and funcallable standard classes.
+(defgeneric egcl-mop:validate-superclass (class superclass))
+(defmethod egcl-mop:validate-superclass ((class class) (superclass class))
+  (let ((a (class-of class)) (b (class-of superclass)))
+    (or (eq superclass (find-class t))
+        (eq a b)
+        (and (member (class-name a) '(standard-class egcl-ext:funcallable-standard-class))
+             (member (class-name b) '(standard-class egcl-ext:funcallable-standard-class))))))

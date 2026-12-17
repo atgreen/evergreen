@@ -553,7 +553,11 @@
            (root (standard-name s "STANDARD-OBJECT"))
            (bases (or parents (list root)))
            (prior (assoc name (world-class-plans w)))
-           (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil) (metaclass nil))
+           (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil) (metaclass nil)
+           (standard-metaclasses (list (standard-name s "STANDARD-CLASS")
+                                       (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS")))
+           ;; Options a user metaclass gives meaning to (AMOP 5.4.2).
+           (class-options nil) (user-metaclass nil))
       (unless (and name (symbolp name)
                    (or (not prior) (and (world-resident w) (equal bases (cdr prior))))
                    (= (length bases) (length (remove-duplicates bases))))
@@ -562,12 +566,12 @@
         (case (car option)
           (:documentation)
           (:metaclass
-           (unless (and (= (length option) 2) (not metaclass)
-                        (member (second option)
-                                (list (standard-name s "STANDARD-CLASS")
-                                      (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS"))))
+           ;; A running image can use a user metaclass; it checks the class.
+           (unless (and (= (length option) 2) (not metaclass) (symbolp (second option))
+                        (or (member (second option) standard-metaclasses) (world-resident w)))
              (error "Unsupported class option ~S" option))
-           (setf metaclass (second option)))
+           (setf metaclass (second option)
+                 user-metaclass (not (member (second option) standard-metaclasses))))
           (:default-initargs
            (loop for tail on (cdr option) by #'cddr
                  for key = (first tail) do
@@ -575,12 +579,18 @@
                (error 'program-error))
              (push key default-keys)
              (push `(cons ',key (function (lambda () ,(second tail)))) defaults)))
-          (otherwise (error "Unsupported class option ~S" option))))
+          (otherwise
+           (unless (and (consp option) (keywordp (car option)) (not (assoc (car option) class-options)))
+             (error "Unsupported class option ~S" option))
+           (push option class-options))))
+      (when (and class-options (not user-metaclass))
+        (error "Unsupported class option ~S" (first class-options)))
       (dolist (slot slots)
         (let* ((field (if (consp slot) (car slot) slot))
                (attrs (and (consp slot) (cdr slot)))
                (keys nil) (init nil) (allocation nil)
-               (initform nil) (type t) (readers nil) (writers nil) (documentation nil))
+               (initform nil) (type t) (readers nil) (writers nil) (documentation nil)
+               (extra nil))
           (unless (and (symbolp field) (not (member field seen)) (evenp (length attrs)))
             (error "Invalid slot ~S" slot))
           (push field seen)
@@ -608,12 +618,15 @@
                (setf allocation value))
               (:documentation (setf documentation value))
               (:type (setf type value))
-              (otherwise (error "Unsupported slot option ~S" key))))
+              (otherwise
+               ;; A user metaclass's slot definitions take other options.
+               (unless (and user-metaclass (keywordp key)) (error "Unsupported slot option ~S" key))
+               (setf extra (append extra (list key value))))))
           ;; The fifth element is what the MOP's slot definitions report.
           (push `(list ',field ',(nreverse keys) ,init ,(eq allocation :class)
                        '(:initform ,initform :type ,type :allocation ,(or allocation :instance)
                          :readers ,(nreverse readers) :writers ,(nreverse writers)
-                         :documentation ,documentation))
+                         :documentation ,documentation :extra ,extra))
                 rows)))
       (let* ((forward nil)
              (order (class-precedence name bases
@@ -632,10 +645,16 @@
                          (intern "RESOLVE-CLASS-ORDER" (lookup-package w "EGCL.XC"))))
              (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',(unless forward order)
                         (list ,@(nreverse rows))
-                        ,@(when (or defaults metaclass resolver) (list `(list ,@(nreverse defaults))))
-                        ,@(when (or metaclass resolver)
+                        ,@(when (or defaults metaclass resolver class-options)
+                            (list `(list ,@(nreverse defaults))))
+                        ,@(when (or metaclass resolver class-options)
                             (list `',(or metaclass (standard-name s "STANDARD-CLASS"))))
-                        ,@(when resolver (list (list 'function resolver))))))
+                        ,@(when (or resolver class-options)
+                            (list (and resolver (list 'function resolver))))
+                        ;; Class options as initargs: (:NOTE A B) gives :NOTE (A B).
+                        ,@(when class-options
+                            (list `',(loop for (key . values) in (reverse class-options)
+                                           append (list key values)))))))
         (unless prior (push (cons name bases) (world-class-plans w)))
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))

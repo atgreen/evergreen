@@ -195,7 +195,8 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (intern "%HASH-TABLE-WEAKNESS" (world-hash-package w))))
     ;; The MOP's functions are %-named in the MOP library.
     (when (and (symbolp name) (world-mop-package w)
-               (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w))))
+               (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w)))
+               (member (symbol-name name) *mop-library-functions* :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-mop-package w))))
     (when (and (symbolp name) (world-mop-package w)
