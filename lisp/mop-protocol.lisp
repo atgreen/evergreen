@@ -48,3 +48,19 @@
 (defgeneric egcl-mop:slot-makunbound-using-class (class object slot))
 (defmethod egcl-mop:slot-makunbound-using-class ((class standard-class) object slot)
   (egcl-mop::standard-slot-makunbound object slot))
+
+;;; Finalization's customization points (AMOP 5.5). For a class whose
+;;; metaclass is a user class, CLASS-SLOTS comes from COMPUTE-SLOTS and
+;;; MAKE-INSTANCE's defaults from COMPUTE-DEFAULT-INITARGS. The instance
+;;; layout is still the one DEFCLASS computed.
+(defgeneric egcl-mop:compute-slots (class))
+(defmethod egcl-mop:compute-slots ((class standard-class))
+  (egcl-mop::standard-compute-slots class))
+
+(defgeneric egcl-mop:compute-effective-slot-definition (class name direct-slot-definitions))
+(defmethod egcl-mop:compute-effective-slot-definition ((class standard-class) name direct-slots)
+  (egcl-mop::standard-effective-slot class name direct-slots))
+
+(defgeneric egcl-mop:compute-default-initargs (class))
+(defmethod egcl-mop:compute-default-initargs ((class standard-class))
+  (egcl-mop::standard-compute-default-initargs class))

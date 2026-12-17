@@ -175,21 +175,49 @@
     (copy-list
      (%cached-slots class 1 slots
                     (lambda ()
-                      (let ((index 0))
-                        (mapcar (lambda (row)
-                                  (let ((info (%effective-slot-info class (first row))))
-                                    (%slot-definition
-                                     'egcl-mop:standard-effective-slot-definition
-                                     (first row) (second row) (third row)
-                                     (list :initform (getf info :initform)
-                                           :type (getf info :type t)
-                                           :allocation (if (fourth row) :class :instance)
-                                           :documentation (getf info :documentation))
-                                     (if (fourth row)
-                                         (fourth row)
-                                         (prog1 index (setf index (+ index 1))))
-                                     class)))
-                                slots)))))))
+                      ;; A user metaclass computes them (AMOP COMPUTE-SLOTS).
+                      (if (and (%user-metaclass-p (%meta-metaclass class))
+                               (fboundp 'egcl-mop:compute-slots))
+                          (funcall 'egcl-mop:compute-slots class)
+                          (%standard-compute-slots class t)))))))
+
+;;; The standard effective slot definitions, in layout order. With
+;;; DIRECT, each is the standard one; otherwise each comes from
+;;; COMPUTE-EFFECTIVE-SLOT-DEFINITION with the slot's direct definitions,
+;;; most specific first.
+(defun %standard-compute-slots (class &optional direct)
+  (mapcar (lambda (row)
+            (if (or direct (not (fboundp 'egcl-mop:compute-effective-slot-definition)))
+                (%standard-effective-slot class (first row) nil)
+                (funcall 'egcl-mop:compute-effective-slot-definition class (first row)
+                         (%direct-slots-named class (first row)))))
+          (%meta-slots class)))
+
+(defun %direct-slots-named (class name)
+  (let ((out nil))
+    (dolist (c (%class-precedence-list class) (nreverse out))
+      (when (%meta-p c)
+        (let ((slot (find name (%class-direct-slots c) :key #'%slot-definition-name)))
+          (when slot (push slot out)))))))
+
+;;; The standard effective slot definition for NAME: what the class's
+;;; layout holds, with the initform, type and documentation it inherits.
+(defun %standard-effective-slot (class name direct-slots)
+  (declare (ignore direct-slots))
+  (let ((index 0))
+    (dolist (row (%meta-slots class) (error "~S has no slot ~S" (%meta-name class) name))
+      (when (eq (first row) name)
+        (let ((info (%effective-slot-info class name)))
+          (return (%slot-definition
+                   'egcl-mop:standard-effective-slot-definition
+                   name (second row) (third row)
+                   (list :initform (getf info :initform)
+                         :type (getf info :type t)
+                         :allocation (if (fourth row) :class :instance)
+                         :documentation (getf info :documentation))
+                   (or (fourth row) index)
+                   class))))
+      (unless (fourth row) (setf index (+ index 1))))))
 
 ;;; The initform and documentation of the most specific direct slot that
 ;;; has one, and the type of the most specific slot that names one.
@@ -381,3 +409,16 @@
   (%raw-slot-boundp object (%slot-definition-name slotd)))
 (defun %standard-slot-makunbound (object slotd)
   (%raw-slot-makunbound object (%slot-definition-name slotd)))
+
+;;; COMPUTE-DEFAULT-INITARGS's standard method, and MAKE-INSTANCE's use of
+;;; it for a class with a user metaclass: (INITARG FORM FUNCTION) rows.
+(defun %standard-compute-default-initargs (class)
+  (%class-default-initargs class))
+
+(defun %protocol-default-initargs (class args)
+  (let ((missing nil))
+    (dolist (row (funcall 'egcl-mop:compute-default-initargs class))
+      (unless (or (assoc (first row) missing)
+                  (loop for tail on args by #'cddr thereis (eq (car tail) (first row))))
+        (push row missing)))
+    (append args (loop for row in (nreverse missing) append (list (first row) (funcall (third row)))))))
