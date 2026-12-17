@@ -2380,6 +2380,10 @@ def check_double_map(call, work):
     for fn, form, args, opcode in (
             ("map-add", "(out a b n) (dotimes (i n out) (setf (aref out i) (+ (aref a i) (aref b i))))",
              "*map-out* *map-a* *map-b*", "addpd"),
+            ("map-typed", "(out a b n) (declare (optimize (speed 3) (safety 1)) "
+             "(type (simple-array double-float (*)) out a b) (type fixnum n)) "
+             "(dotimes (i n out) (setf (aref out i) (+ (aref a i) (aref b i))))",
+             "*map-out* *map-a* *map-b*", "addpd"),
             ("map-sub", "(a b n) (dotimes (i n a) (decf (aref a i) (aref b i)))",
              "*map-out* *map-b*", "subpd")):
         assert call(f"(defun {fn} {form})") == fn.upper()
@@ -2402,6 +2406,12 @@ def check_double_map(call, work):
                       f"(loop for i below 514 always (= (aref v i) (if (< i {n}) 3d0 1d0))) "
                       f"(eq v (map-sub v *map-b* {n})) (every (lambda (x) (= x 1d0)) v)))")
         assert result == "T", (n, result)
+    # The declaration still checks N before a single store can occur.
+    assert call("(let ((v *map-out*)) (setf (aref v 0) 17d0) "
+                "(handler-case (map-typed v *map-a* *map-b* 2.5d0) "
+                "(type-error (c) (list (type-error-datum c) (aref v 0)))))") == "(2.5d0 17.0d0)"
+    assert call("(let ((v (map-typed *map-out* *map-a* *map-b* 513))) "
+                "(list (eq v *map-out*) (aref v 0) (aref v 512)))") == "(T 3.5d0 3.5d0)"
     assert call("(map-add :keep nil nil -1)") == ":KEEP"
     assert call("(map-add (vector nil nil nil) #(1 2 3) #(2 4 6) 3)") == "#(3 6 9)"
     # A displaced write feeds the next read and must execute in order.

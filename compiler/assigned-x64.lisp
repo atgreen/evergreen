@@ -1837,11 +1837,12 @@
 
 #+egcl
 (defun lower-double-map (core observations)
-  ;; Follow copies introduced by SETF and INCF. Only fresh temporaries
-  ;; may be written between the loop test and the induction step.
-  (let* ((ops (core-function-operations core)) (tail ops)
+  ;; Keep declaration checks before the loop. Track the current value of
+  ;; each temporary because the frontend may reuse a dead home for STORE
+  ;; or the induction step. Never allow a write to an argument or bound.
+  (let* ((ops (core-function-operations core)) (tail (integer-entry-checks core))
          (arity (core-function-arity core)) (id 0) (chunk (gensym))
-         (limit (third (first ops))) (i (third (second ops))) defs)
+         limit i defs)
     (labels ((check (ok) (unless ok (return-from lower-double-map nil)))
              (take (op)
                (let ((row (pop tail))) (check (eq (second row) op)) row))
@@ -1849,8 +1850,7 @@
                (if (or (< home arity) (eql home i)) home
                    (cdr (assoc home defs))))
              (bind (dst value)
-               (check (and value (>= dst arity) (/= dst limit) (/= dst i)
-                           (not (assoc dst defs))))
+               (check (and value (>= dst arity) (/= dst limit) (/= dst i)))
                (push (cons dst value) defs))
              (copies ()
                (loop while (eq (second (car tail)) :copy) for row = (pop tail)
@@ -1861,11 +1861,12 @@
                              (eql (source (fifth row)) i)))
                  array))
              (new (op &rest args) (list* (incf id) op args)))
-      (check (and (eq (second (first ops)) :copy) (< (fourth (first ops)) arity)
-                  (eq (second (second ops)) :constant) (eql (fourth (second ops)) 0)
-                  (>= limit arity) (>= i arity) (/= limit i)
-                  (not (core-function-minimum core)) (not (core-function-rest-p core))))
-      (let* ((original (cddr ops)) (head (progn (setf tail original) (take :label)))
+      (let* ((bound (take :copy)) (zero (take :constant)))
+        (setf limit (third bound) i (third zero))
+        (check (and (< (fourth bound) arity) (eql (fourth zero) 0)
+                    (>= limit arity) (>= i arity) (/= limit i)
+                    (not (core-function-minimum core)) (not (core-function-rest-p core)))))
+      (let* ((original tail) (head (take :label))
              (poll (take :poll)) (test (take :exit-ge))
              (left (progn (copies) (take :aref))) (a (array-input left))
              (right (progn (bind (third left) :left) (take :aref))) (b (array-input right))
@@ -1890,11 +1891,13 @@
                       (equal (cdr ret) (list :return out))))
           (dolist (row ops) (setf id (max id (first row))))
           (setf (core-function-operations body)
-                (list* (first ops) (second ops) (new :label chunk) (new :poll)
-                       (new :double-map (second op) (list flag i) out a b i limit)
-                       (new :branch-nil flag (third head))
-                       (new :branch-eq i limit (third end))
-                       (new :jump chunk) original))
+                (append (ldiff ops original)
+                        (list (new :label chunk) (new :poll)
+                              (new :double-map (second op) (list flag i) out a b i limit)
+                              (new :branch-nil flag (third head))
+                              (new :branch-eq i limit (third end))
+                              (new :jump chunk))
+                        original))
           body)))))
 
 (defun emit-octet-sum (c operands load store)
