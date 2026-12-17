@@ -76,35 +76,6 @@
     (%write-char #\" out)
     (%get-output-stream-string out)))
 
-;;; Convert M*2^E to decimal integer digits with an implicit scale of
-;;; min(E,0). Binary64 needs at most 770 digits including midpoint bits.
-(defun %scaled-digits (m e)
-  (let ((words (make-array 100 :initial-element 0)) (used 0)
-        (power (abs e)) (base (if (minusp e) 5 2)))
-    (loop while (plusp m) do
-      (multiple-value-bind (q r) (ceiling (- m) 100000000)
-        (setf (aref words used) (- r) m (- q))
-        (incf used)))
-    (loop while (plusp power) do
-      ;; Multiply at most eight decimal digits by another eight.
-      (let* ((step (min power (if (minusp e) 11 26)))
-             (factor (expt base step)) (carry 0))
-        (decf power step)
-        (dotimes (i used)
-          (let ((x (+ carry (* factor (aref words i)))))
-            (multiple-value-bind (q r) (ceiling (- x) 100000000)
-              (setf (aref words i) (- r) carry (- q)))))
-        (when (plusp carry)
-          (setf (aref words used) carry)
-          (incf used))))
-    (let ((out (%open)))
-      (loop for i downfrom (1- used) to 0 do
-        (let ((text (%integer-text (aref words i) 10)))
-          (when (< i (1- used))
-            (dotimes (j (- 8 (length text))) (%write-char #\0 out)))
-          (%send out text)))
-      (%get-output-stream-string out))))
-
 (defun %float-prefix (text drop)
   ;; Return the integer part, residual sign and comparison with half.
   (let ((end (- (length text) drop)) (q 0) (tail nil))
@@ -121,9 +92,13 @@
   ;; Search from one digit up for a decimal in the rounding interval.
   ;; At a normal power of two the predecessor can be half as far away.
   (let* ((center (* 4 m)) (power (- e 2)) (even (evenp m))
-         (digits (%scaled-digits center power))
-         (low (%scaled-digits (- center (if narrower 1 2)) power))
-         (high (%scaled-digits (+ center 2) power)))
+         ;; All three endpoints have the same binary scale. For negative
+         ;; powers, 2^-k = 5^k * 10^-k. Keep the decimal scale implicit
+         ;; and let exact integer multiplication and printing handle the limbs.
+         (factor (if (minusp power) (expt 5 (- power)) (ash 1 power)))
+         (digits (%integer-text (* center factor) 10))
+         (low (%integer-text (* (- center (if narrower 1 2)) factor) 10))
+         (high (%integer-text (* (+ center 2) factor) 10)))
     (loop for drop downfrom (1- (length digits)) to 0 do
       (multiple-value-bind (a rem) (%float-prefix low drop)
         (multiple-value-bind (b more) (%float-prefix high drop)

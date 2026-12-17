@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_shared_pair(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
+            check_float_format(call)
             check_rassoc(call)
             check_indirect_order(call, work)
             check_masked_arithmetic(call)
@@ -2112,6 +2113,19 @@ def check_integer_assertions(call):
     assert call("(catch 'done (the fixnum (throw 'done :ok)))") == ":OK"
     assert call("(let ((x 0)) (multiple-value-list "
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
+
+
+def check_float_format(call):
+    # Zero skips significand conversion. The extra cost for a nonzero
+    # score must stay below the three former 100-word scratch vectors.
+    call('(defun print-score (x) (format nil "~F" x))')
+    assert call("(print-score 15.3d0)") == '"15.3"'
+
+    def allocated(value):
+        return int(call(f"(let ((x {value}) (start (egcl-prim:clock 5))) "
+                        "(dotimes (i 100) (print-score x)) (- (egcl-prim:clock 5) start))"))
+
+    assert allocated("15.3d0") - allocated("0d0") < 100 * 2400
 
 
 def check_rassoc(call):
