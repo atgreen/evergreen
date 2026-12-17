@@ -345,6 +345,16 @@ impl Window {
         // never sees addresses. MOV RAX,moffs64 reads the current binding,
         // including replacements and the unbound-function trampoline.
         let mut linked = None;
+        let mut children = Vec::new();
+        let staging = obj
+            .patches
+            .iter()
+            .filter_map(|(_, dest)| match dest {
+                Destination::Inline(t) => Some(t.total as usize),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
         if obj.target == Target::LinuxX64 {
             // X64-GUARD-BINDING pads the verified load/compare pair for
             // helper code. Re-resolve the local import on the owner. Load
@@ -370,6 +380,22 @@ impl Window {
                 .ok_or(LoadError::Stale)?;
                 if original != *def || index != slot || load + 7 != *cmp {
                     return Err(LoadError::Stale);
+                }
+                if staging != 0 && *def == 0 {
+                    // The owner just validated both the slot and ticket.
+                    // Baseline object numbers are local, so check the full
+                    // pinned identity before admitting a recovery target.
+                    // SAFETY: reader_import matched a pinned ticket value.
+                    let version =
+                        unsafe { pinned_body_version(callable) }.ok_or(LoadError::Stale)?;
+                    let id = ((version >> 32) as u32)
+                        .checked_sub(HELPER_DEFINITION_BIT + 1)
+                        .ok_or(LoadError::Stale)? as usize;
+                    let code = &self.helpers.as_ref().ok_or(LoadError::Stale)?.code;
+                    if id == ticket.owner || code.callable(id)? != callable {
+                        return Err(LoadError::Stale);
+                    }
+                    children.push(id);
                 }
                 let text = linked.get_or_insert_with(|| obj.text.to_vec());
                 let end = *cmp as usize + 4;
@@ -422,7 +448,20 @@ impl Window {
         {
             return Err(LoadError::Resume);
         }
-        let id = arena.link_body(obj, Some((&self.conses, pools)), Some(ticket.owner))?;
+        // Helper code executes with the application's Execution record.
+        // Reserve its staging area between invocations, before publication.
+        if staging > self.inline_data.len() {
+            self.inline_data
+                .try_reserve(staging - self.inline_data.len())
+                .map_err(|_| LoadError::Memory)?;
+            self.inline_data.resize(staging, 0);
+        }
+        let id = arena.link_observed(
+            obj,
+            Some((&self.conses, pools)),
+            Some(ticket.owner),
+            &children,
+        )?;
         arena.code.promote(ticket, id)
     }
 
@@ -678,9 +717,19 @@ impl Arena {
 
     fn link_body(
         &mut self,
+        obj: Verified<'_>,
+        source: Option<(&ConsSpace, usize)>,
+        baseline: Option<usize>,
+    ) -> Result<usize, LoadError> {
+        self.link_observed(obj, source, baseline, &[])
+    }
+
+    fn link_observed(
+        &mut self,
         mut obj: Verified<'_>,
         source: Option<(&ConsSpace, usize)>,
         baseline: Option<usize>,
+        children: &[usize],
     ) -> Result<usize, LoadError> {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
@@ -691,6 +740,7 @@ impl Arena {
         for (_, patch) in &mut obj.patches {
             let key = match *patch {
                 Destination::Local(_) | Destination::Profile { .. } => continue,
+                Destination::Inline(_) if baseline.is_some() && !children.is_empty() => continue,
                 // A checked increment resumes the original helper before
                 // ADD. Match the restored frame to its actual T1 owner.
                 Destination::Resume(_, Phase::Before, Some(bytes))
@@ -748,7 +798,7 @@ impl Arena {
         // unresolved named call. Publish only after verification and W^X.
         let id = self
             .code
-            .install_body(obj, baseline, &[], super::LinkMode::Helper, 0)?;
+            .install_body(obj, baseline, children, super::LinkMode::Helper, 0)?;
         self.named_slots.extend(pending);
         self.used = next;
         Ok(id)

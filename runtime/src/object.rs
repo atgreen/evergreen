@@ -766,7 +766,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 &mut next_inline,
             )?),
             PROFILE_SLOT if before.ends_with(&[0x48, 0x8b, 0x05]) => {
-                let call = end.checked_add(32).ok_or(LoadError::Fixup)?;
+                // The verified profile relocation below must match this
+                // exact slot load. Bounded helper sampling has a shorter
+                // counter sequence than full profiling.
+                let bounded = text[end as usize..]
+                    .get(7..)
+                    .is_some_and(|tail| tail.starts_with(&[0x41, 0x81, 0x3b]));
+                let call = end
+                    .checked_add(if bounded { 21 } else { 32 })
+                    .ok_or(LoadError::Fixup)?;
                 let pc = call.checked_add(3).ok_or(LoadError::Fixup)?;
                 if text.get(call as usize..pc as usize)
                     != Some(&[0xff, 0x50, (ENTRY_OFFSET - CALLABLE_TAG) as u8])
@@ -802,8 +810,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 }
                 // Bounded helper operand sampling skips exactly one CALL
                 // after 16384 visits. Require its own local relocation.
-                if matches!(kind, PROFILE_TAGS | PROFILE_LAYOUT | PROFILE_INVOKE)
-                    && tail.starts_with(&[0x41, 0x81, 0x3b, 0, 0x40, 0, 0, 0x73, 5, 0xe8])
+                if matches!(
+                    kind,
+                    PROFILE_TAGS | PROFILE_LAYOUT | PROFILE_INVOKE | PROFILE_CALL
+                ) && tail.starts_with(&[0x41, 0x81, 0x3b, 0, 0x40, 0, 0, 0x73, 5, 0xe8])
                 {
                     required_patch = Some((end + 10, PROFILE_SAMPLE));
                 } else {

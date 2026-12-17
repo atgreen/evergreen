@@ -1904,7 +1904,14 @@ impl Window {
             return Err(LoadError::Resume);
         }
         let mut dependencies = std::collections::BTreeSet::new();
-        let guard_bytes = observed
+        // Helper guards are already patched into the code by the owner.
+        // Their observed children need recovery targets but no data page.
+        let expected = if matches!(mode, LinkMode::Helper) {
+            &[][..]
+        } else {
+            observed
+        };
+        let guard_bytes = expected
             .len()
             .checked_add(usize::from(revocable))
             .ok_or(LoadError::Bounds)?
@@ -1914,7 +1921,7 @@ impl Window {
         if n > WINDOW - page || guard_bytes > WINDOW - page - n {
             return Err(LoadError::Memory);
         }
-        let guards = observed
+        let guards = expected
             .iter()
             .map(|&id| self.callable(id))
             .collect::<Result<Vec<_>, _>>()?;
@@ -1958,6 +1965,17 @@ impl Window {
                 }
                 Destination::Local(off) => start + off as usize,
                 Destination::Inline(t) => {
+                    // A helper child is identified by its arena version.
+                    // The root still uses the compilation unit's definition.
+                    let matches_target = |body: &Body| {
+                        if t.base != 0 && matches!(mode, LinkMode::Helper) {
+                            body.callable.version
+                                == (u64::from(t.definition) << 32 | u64::from(t.revision))
+                        } else {
+                            body.metadata.definition == t.definition
+                                && body.metadata.revision == t.revision
+                        }
+                    };
                     let id = if t.base == 0 {
                         baseline.ok_or(LoadError::Resume)?
                     } else {
@@ -1966,17 +1984,13 @@ impl Window {
                         }
                         *observed
                             .iter()
-                            .find(|&&id| {
-                                let m = &self.bodies[id].metadata;
-                                m.definition == t.definition && m.revision == t.revision
-                            })
+                            .find(|&&id| matches_target(&self.bodies[id]))
                             .ok_or(LoadError::Resume)?
                     };
                     let body = &self.bodies[id];
                     let m = &body.metadata;
                     if body.specialized
-                        || m.definition != t.definition
-                        || m.revision != t.revision
+                        || !matches_target(body)
                         || m.frame.tagged_end != t.homes * WORD
                         || m.arity != (t.arity..=t.arity)
                         || m.rest_start.is_some()
@@ -2010,7 +2024,7 @@ impl Window {
                     };
                     body.start + pc as usize
                 }
-                Destination::ReturnBarrier(_) => page + n + observed.len() * 8,
+                Destination::ReturnBarrier(_) => page + n + expected.len() * 8,
                 Destination::Resume(op, phase, _) => {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
                     let label = body
@@ -2047,14 +2061,14 @@ impl Window {
                     body.start + pc as usize
                 }
                 Destination::Expected(def, slot) => {
-                    let i = observed
+                    let i = expected
                         .iter()
                         .position(|&id| {
                             let m = &self.bodies[id].metadata;
                             m.definition == def && m.revision == 1
                         })
                         .ok_or(LoadError::Fixup)?;
-                    guard_slots.push((slot, Some(observed[i])));
+                    guard_slots.push((slot, Some(expected[i])));
                     page + n + i * 8
                 }
                 Destination::Literal(i) => {
@@ -2121,7 +2135,7 @@ impl Window {
             // Guard words are naturally aligned and disjoint from identities.
             let ptr = unsafe {
                 self.base
-                    .add(page + n + observed.len() * 8)
+                    .add(page + n + expected.len() * 8)
                     .cast::<AtomicUsize>()
             };
             unsafe { ptr.write(AtomicUsize::new(0)) };

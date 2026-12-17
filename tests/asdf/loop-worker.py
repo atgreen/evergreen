@@ -323,6 +323,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_order(call)
             check_closure_code(call, work)
             check_inline_closures(call, work)
+            check_inline_globals(call, work)
             check_image_link(call, target)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -858,6 +859,48 @@ def check_repeated_reads(call):
                         ("(read-join :wrong nil)", ":WRONG"), ("(read-join #(1) nil)", "1"),
                         ("(read-new #(1 2 3) :other)", ":OTHER"), ("(read-new #(1 2 3) #())", "1")):
         assert call(f"(handler-case {form} (type-error (c) (type-error-datum c)))") == datum, form
+
+
+def check_inline_globals(call, work):
+    for source in ("repl", "file", "opaque"):
+        step, walk = source + "-step-global", source + "-walk-global"
+        decl = f"(declare (notinline {step}))" if source == "opaque" else ""
+        forms = [f"(defun {step} (x) (if (eq x 3) (- x 1) (+ x 3)))",
+                 f"(defun {walk} (n x) {decl} (dotimes (i n x) (setf x ({step} x))))"]
+        if source == "file":
+            (work / "global.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "global.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{walk})") != "2":
+            assert time.monotonic() < deadline, walk
+            assert call(f"({walk} 20000 0)") == "59996"
+            time.sleep(.02)
+        # A promoted callee can stop updating its entry counter. Check the
+        # installed caller itself for a binding guard and nested T1 exits.
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + walk.upper()))[-1]
+        direct = bytes.fromhex("ff5005") in code
+        nested = bytes.fromhex("4d899f18010000") in code
+        assert direct == (source == "opaque"), walk
+        assert nested == (source != "opaque"), walk
+        assert call(f"({walk} 4 0)") == "8"
+        call("(egcl-ext:gc :full t)")
+        assert call(f"({walk} 4 0.5d0)") == "12.5d0"
+        # Overflow after two successful iterations resumes inside the
+        # selected child and returns to the original mapped parent call.
+        assert call(f"({walk} 5 (- most-positive-fixnum 6))") == str(2**62 + 8)
+        call("(defparameter *global-effects* 0)")
+        call(f"(defun {step} (x) (incf *global-effects*) (values (+ x 4) :second))")
+        assert call(f"(list ({walk} 7 1) *global-effects*)") == "(29 7)"
+        if source != "opaque":
+            assert call(f"(dotimes (i 8) ({walk} 1 0))") == "NIL"
+            assert call(f"(egcl-ext:function-tier '{walk})") == "1"
+            assert call("*global-effects*") == "15"
+        call(f"(fmakunbound '{step})")
+        assert call(f"(handler-case ({walk} 1 10) (undefined-function () :gone))") == ":GONE"
 
 
 def check_inline_closures(call, work):

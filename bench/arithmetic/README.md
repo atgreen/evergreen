@@ -4080,3 +4080,65 @@ jo   miss
 clc
 jmp  result
 ```
+
+### Automatic inlining of named globals (eg2-dik.7.3)
+
+```lisp
+(defun bench-add (x i) (+ x i))
+(defun bench-method (n x)
+  (dotimes (i n x) (setf x (bench-add x i))))
+```
+
+The second argument changes on every iteration. Start X at zero,
+check N(N-1)/2 for every sample and wait for both definitions to reach
+the requested tier. Compare plain builds at 80cc28600 (BASE) and
+with automatic named inlining (NEW). Run in Bash from the repo root.
+
+```bash
+run_global_pairs() {
+    taskset -c 2 python3 bench/arithmetic/dispatch.py "$1" "$NEW" \
+      --named --default-promotion --warm-batches 3 --pairs 11 \
+      --iterations "$2" --baseline-iterations 350000000 \
+      --sbcl-iterations "$3" "${@:4}"
+}
+run_global_pairs "$BASE" 700000000 350000000
+run_global_pairs sbcl 700000000 350000000
+run_global_pairs sbcl 700000000 1800000000 --sbcl-inline
+run_global_pairs "$BASE" 240000000 350000000 --t1
+```
+
+Intel Core Ultra 7 255H, Linux x86-64, SBCL 2.6.10 speed 3 safety 1
+debug 0. Times are median process CPU nanoseconds per iteration.
+Ratios are medians of randomized pairs, with 95% bootstrap intervals.
+
+| Baseline | Baseline ns | New ns | New / baseline |
+|---|---:|---:|---:|
+| Parent automatic | 0.981 | 0.419 | 0.4285 [0.4261, 0.4324] |
+| SBCL same source | 1.890 | 0.419 | 0.2219 [0.2215, 0.2235] |
+| SBCL with explicit INLINE and FIXNUM | 0.209 | 0.419 | 2.0042 [2.0029, 2.0050] |
+| Parent T1 vs new T1, worker disabled | 1.929 | 2.151 | 1.0221 [0.9370, 1.1888] |
+
+The third row gives only SBCL the extra declarations. It eliminates
+the call and retains ADD and JO. On the undeclared code its disassembly
+shows a call to BENCH-ADD and generic loop arithmetic. The 610-byte
+EGCL T2 body in the installed jitdump retains the backedge poll, loop
+limit comparison and the following instructions on the hot path.
+Absolute addresses and branch destinations are named for readability.
+
+```asm
+movabs binding,%rax
+movabs $expected,%r11
+cmp    %r11,%rax
+jne    resume_parent
+mov    %rbx,%rdx
+test   $1,%sil
+jne    resume_child
+add    %rdx,%rsi
+jo     repair_and_resume_child
+add    $2,%rbx
+jmp    poll
+```
+
+These are stable-target runs at one placement per process. The T1
+interval is wide and excludes any warmup instrumentation cost because
+the worker was off. Application throughput and short runs can differ.

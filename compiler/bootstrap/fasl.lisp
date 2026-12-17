@@ -153,6 +153,45 @@
                             (packed-core-fields core)))))))))))
 
 #+egcl
+(defun named-inline-core (original child)
+  ;; A resident DEFUN ends with an implicit BLOCK landing. Only strip
+  ;; an unreachable suffix. The retained T1 operation numbers stay fixed.
+  (let* ((core (copy-core-function original))
+         (ops (core-function-operations core))
+         (tail (reverse ops)))
+    (when (eq :return-saved (second (car tail)))
+      (pop tail)
+      (loop while (eq :label (second (car tail))) do
+        (let ((label (third (pop tail))))
+          (when (some (lambda (op) (member label (cddr op))) tail)
+            (return-from named-inline-core nil))))
+      (setf ops (nreverse tail) (core-function-operations core) ops))
+    (when (and (eq (second (car (last ops))) :return)
+               (not (core-function-minimum core)) (not (core-function-rest-p core))
+               (<= (core-function-arity core) 6)
+               (loop for op in ops always
+                 (and (inline-operation-p (second op))
+                      ;; Do not interpret a child's local pool in the parent.
+                      (not (member (second op) '(:aref :read-special :write-special)))
+                      (not (and child (member (second op) '(:call :save-call)))))))
+      core)))
+
+#+egcl
+(defun named-inline-candidate (core pools call target definition callee)
+  (let* ((slot (fourth call)) (link (aref (aref pools 0) slot)))
+    (when (and target (symbolp (car target)) (vectorp link)
+               (null (aref link 1))
+               (eq callee (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
+               (named-inline-core core nil))
+      (let ((body (named-inline-core (unpack-fasl-body (car target) (cdr target)) t)))
+        (when (and body (= (length (cddddr call)) (core-function-arity body))
+                   (<= (length (core-function-operations body))
+                       (min 64 (max 16 (floor (length (core-function-operations core)) 4))))
+                   (<= (+ (inline-frame-words core) (inline-frame-words body))
+                       egcl.abi::+home-limit+))
+          (list (first call) definition (packed-core-fields body) :named))))))
+
+#+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
@@ -177,7 +216,12 @@
                                     (assoc site (core-function-operations core))))
                          (target (and call (gethash callee *loaded-core*)))
                          (candidate
-                           (cond ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
+                           (cond ((and (eq (second call) :call) (dominant-profile-p hits samples))
+                                  (let ((choice (named-inline-candidate core (aref (cdr record) 0)
+                                                                        call target definition callee)))
+                                    (when choice (push (cons (fourth call) callee) pins))
+                                    choice))
+                                 ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
                                        (consp (car target)) (eq :local (caar target)))
                                   (let ((body (unpack-fasl-body (car target) (cdr target))))
                                     (when (<= (length (core-function-operations body)) 5)
@@ -211,16 +255,26 @@
              (core (or (and (eq egcl.abi::*machine-target* :x64)
                             (funcall 'lower-double-reduction original))
                        original)))
-        (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
-               (machine (build-helper-machine core (and (eq core original) observations))))
+        (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
-          (coerce (if (eq egcl.abi::*target-architecture* :s390x)
-                      (funcall 'emit-assigned-s390x machine)
-                      (if (or imports readers indirect)
-                          (funcall 'emit-reader-t2 machine (or imports #()) readers
-                                   (and (eq core original) indirect))
-                          (funcall 'emit-assigned-x64 machine :helper-backoff t)))
-                  'simple-vector)))
+          (when (and (eq core original) (eq :named (fourth indirect)))
+            (let ((result (handler-case
+                              (emit-inline-job
+                               (prepare-inline-job
+                                (list (list 1 (named-inline-core core nil) (first indirect))
+                                      (list (second indirect) (unpack-core-fields 'callee (third indirect)) nil))
+                                :x64 (register-bank :x64)) t)
+                            (error () nil))))
+              (when result (return-from compile-helper-t2 (coerce result 'simple-vector)))
+              (setf indirect nil)))
+          (let ((machine (build-helper-machine core (and (eq core original) observations))))
+            (coerce (cond ((eq egcl.abi::*target-architecture* :s390x)
+                           (funcall 'emit-assigned-s390x machine))
+                          ((or imports readers indirect)
+                           (funcall 'emit-reader-t2 machine (or imports #()) readers
+                                    (and (eq core original) indirect)))
+                          (t (funcall 'emit-assigned-x64 machine :helper-backoff t)))
+                    'simple-vector))))
     (error () nil)))
 
 (defun fasl-header ()

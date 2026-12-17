@@ -126,9 +126,12 @@
              (find :jump ops :key #'second)
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
-             (loop for (read next) on ops
+             (loop with named = (and (find :call ops :key #'second)
+                                     (named-inline-core core nil))
+                   for (read next) on ops
                    when (or (eq (second read) :aref)
-                            (and (eq (second read) :invoke) (null (nthcdr 5 read))
+                            (and (or (and named (eq (second read) :call))
+                                     (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
                      collect (first read)
                    when (and (member (second read) '(:svref :aref))

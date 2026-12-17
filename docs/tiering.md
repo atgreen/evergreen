@@ -992,7 +992,43 @@ The hit checks for a five-word callable of the expected identity and
 reads the current environment and cell. On a miss the original mapped
 call still owns argument checking, allocation, errors and multiple
 values. The inline prefix has no observable effects or safepoints.
-SAVE-INVOKE, larger bodies and calls with arbitrary effects stay generic.
+Larger closures and calls with arbitrary effects stay generic. The
+[CLOS dispatcher](runtime-tools.md) also samples SAVE-INVOKE for
+direct primary methods.
+
+### Named calls in the x86-64 background worker
+
+For live REPL and FASL definitions with a jump, T1 can also sample
+primary-value CALL sites with the same bounded counter and NOTINLINE
+exclusion. A sample records the version of the callable loaded from
+the binding slot. Recovery skips the sampler and uses the original
+mapped CALL instruction. The verifier checks the entire sequence for
+both the full and bounded encodings.
+
+The owner selects a single named or indirect target per job. A named
+candidate needs at least 256 samples and 95% dominance, including
+overflow. The owner checks that the current named binding still points
+to that pinned version. Only the caller's local slot, the numeric
+version and Core cross to the worker. Publication checks the binding
+again before patching the guard. A stale job can never silently attach
+its compiled arithmetic to a different definition.
+
+The worker uses the shared SSA inliner. It renames homes and labels,
+joins returns and assigns registers across the combined graph. The
+initial scope is a fixed-arity caller and one fixed-arity leaf, up to
+six arguments each. The child budget is one quarter of the caller's
+operation count, clamped to 16 through 64 operations. Both complete
+recovery frames must fit. Child calls, heap reads needing imported
+pools, dynamic bindings and unsupported control effects are excluded.
+
+The hot path checks the live binding before entering the child. A
+binding miss resumes T1 before the original call. A failed arithmetic
+guard inside the child reconstructs both T1 frames, including the real
+parent return PC, and resumes at the failing child operation. Recovery
+uses the pinned arena version for child lookups because two independent
+objects can share definition 1. The executing window owns the staging
+buffer. Eight misses retire the speculative entry. These exits have
+no caller-local arithmetic profile for a generic retry.
 
 For a named call example run
 
