@@ -555,6 +555,42 @@
                    (eq (second bind) :bind-values) (null (cddr bind)))
           (cons (first take) (first bind)))))))
 
+(defun rest-entry-plan (ops minimum count drain site shuffle c load store)
+  ;; T2 must prove the join uses canonical homes. In T1 the frontend's
+  ;; private drain temporaries are dead after the initial BIND-VALUES.
+  (let* ((stores (when shuffle
+                   (funcall shuffle :exact-rest nil c load store (list ops count drain))))
+         (root (third (first ops))))
+    (cond ((and site (= minimum count) (< count 6)
+                (eq (second (first ops)) :nil)
+                (eql (first (third ops)) (car drain))
+                (eql (first (fifth ops)) site)
+                (or (not shuffle) (equal stores (list (list root :nil nil)))))
+           (list (fresh-label) :stack root))
+          (stores (cons (fresh-label) stores)))))
+
+(defun emit-register-rest (c plan count homes registers store)
+  ;; All required arguments have been saved. Build the same aligned list
+  ;; as EMIT-REST-CONS in the reserved, densely traced frame extension.
+  ;; No helper or poll can see a partial list. Never read an omitted arg.
+  (let ((normal (fresh-label)))
+    (octets c #x48 #x83 #xf9 6 #x0f #x87)
+    (reference c 0 normal)
+    (octets c #x49 #x8b #x47 +exec-nil+)
+    (loop for i downfrom 5 to count for cell = (- homes 1 (* 2 (- i count))) do
+      (let ((skip (fresh-label)))
+        (octets c #x48 #x83 #xf9 i #x0f #x86)
+        (reference c 0 skip)
+        (funcall store cell (aref registers i))
+        (funcall store (1- cell) 0)
+        (octets c #x48 #x8d #x85)
+        (little c (- +list-tag+ (* (1+ cell) +word+)) 4)
+        (mark-label c skip)))
+    (funcall store (third plan) 0)
+    (octets c #xe9)
+    (reference c 0 (car plan))
+    (mark-label c normal)))
+
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
                           &optional environment empty-rest exact-rest sparse)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
@@ -587,7 +623,7 @@
                 (if (< reg 8) #x48 #x49) #x0f #x47 (+ #xc0 (mod reg 8))) ; cmova rax, reg
         (funcall store minimum 0))
       (return-from emit-ranged-entry nil))
-    (when exact-rest
+    (when (and exact-rest (not (eq (second exact-rest) :stack)))
       ;; The equality guard proves every argument register is supplied.
       ;; A miss still has the original registers and zero in RAX.
       (let ((normal (fresh-label)) loaded)
@@ -624,6 +660,8 @@
                (funcall store i 0))))
       (mark-label c done))
     (when rest-p
+      (when (eq (second exact-rest) :stack)
+        (emit-register-rest c exact-rest maximum homes registers store))
       (when empty-rest (compare-count maximum #x86 empty-rest))
       ;; Spill the register prefix below the frame, in source order.
       ;; The helper reads only supplied positions and cannot poll.
@@ -2154,10 +2192,9 @@
               (assert (= end (pc c))))))
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
-        (when (and drain shuffle (not *profile-t1*) (not environment) (<= arity 7))
-          (let ((stores (funcall shuffle :exact-rest nil c #'load-home #'store-home
-                                 (list operations (1- arity) drain))))
-            (when stores (setf exact-rest (cons (fresh-label) stores)))))
+        (when (and drain (not *profile-t1*) (not environment) (<= arity 7))
+          (setf exact-rest (rest-entry-plan operations minimum (1- arity) drain
+                                            stack-rest-site shuffle c #'load-home #'store-home)))
         (if minimum
             (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment
                                (when drain (fresh-label)) exact-rest return-roots)
