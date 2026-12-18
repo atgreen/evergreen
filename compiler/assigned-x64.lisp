@@ -4031,6 +4031,18 @@
   ;; Only single-result leaves. A miss can replay the whole call because
   ;; no operation in this prefix has a visible effect.
   (cond ((and (zerop count) (captured-value-reader-p core)) :read)
+        ;; The checked primitive has a failure slot and a separate return.
+        ;; The original invoke handles non-fixnums and overflow on a miss.
+        ((and (= count 1) (fixed-core-p core 1)
+              (= 6 (length (core-function-operations core)))
+              (null (core-function-notinline core))
+              (member (mapcar #'cdr (core-function-operations core))
+                      '(((:environment 1) (:car 3 1) (:copy 2 0) (:car 4 3)
+                         (:rational-product 5 2 4 0) (:return 5))
+                        ((:environment 1) (:car 2 1) (:car 3 2) (:copy 4 3)
+                         (:rational-product 5 4 0 0) (:return 5)))
+                      :test #'equal))
+         :rational-product)
         ((and (= count 1) (fixed-core-p core 1)
               (= 5 (length (core-function-operations core))))
          ;; The fixed * helper is a tail call. Its first argument is

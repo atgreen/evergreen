@@ -1013,8 +1013,23 @@
             (list 'let (mapcar #'list temps args)
                   (reduce (lambda (lhs rhs) (list helper lhs rhs)) temps)))))))
 
+(defun transform-fixed-arithmetic (form env)
+  (let* ((s (environment-session env))
+         (numbers (world-number-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (op (call-name s form)))
+    (cond ((or (not numbers) (/= 2 (length args))) form)
+          ((eq op (standard-name s "*")) (cons (intern "%PRODUCT" numbers) args))
+          ;; Keep the first argument on ties, including mixed representations.
+          ((or (member '< (environment-shadowed env))
+               (member '< (environment-notinline env))) form)
+          (t (let ((x (gensym)) (y (gensym)))
+               `(let ((,x ,(first args)) (,y ,(second args)))
+                  (if ,(if (eq op (standard-name s "MIN")) `(< ,y ,x) `(< ,x ,y))
+                      ,y ,x)))))))
+
 (defparameter *character-orders*
-  '(("CHAR=" eq) ("CHAR<" <) ("CHAR>" >) ("CHAR<=" <=) ("CHAR>=" >=)
+  '(("CHAR/=" eq nil t) ("CHAR-NOT-EQUAL" eq t t) ("CHAR=" eq) ("CHAR<" <) ("CHAR>" >) ("CHAR<=" <=) ("CHAR>=" >=)
     ("CHAR-EQUAL" eq t) ("CHAR-LESSP" < t) ("CHAR-GREATERP" > t)
     ("CHAR-NOT-GREATERP" <= t) ("CHAR-NOT-LESSP" >= t)))
 
@@ -1024,7 +1039,7 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
          (rule (assoc (symbol-name (call-name s form)) *character-orders* :test #'string=))
          (op (second rule)) (code (standard-name s "CHAR-CODE")))
-    (unless (and sequences (<= 2 (length args) 3)
+    (unless (and sequences (<= 2 (length args) (if (fourth rule) 2 3))
                  (not (member code (environment-shadowed env)))
                  (not (member op (environment-shadowed env))))
       (return-from transform-character-order form))
@@ -1039,7 +1054,7 @@
            (let ((,left ,(key a)) (,middle ,(key b)))
              ,(if (cddr args)
                   `(if (,op ,left ,middle) (,op ,middle ,(key c)) nil)
-                  `(,op ,left ,middle))))))))
+                  (if (fourth rule) `(if (,op ,left ,middle) nil t) `(,op ,left ,middle)))))))))
 
 (defun transform-ordered-triple (form env)
   (let* ((s (environment-session env))
@@ -1271,6 +1286,8 @@
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
   (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
   (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
+  (dolist (name '("*" "MIN" "MAX"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-fixed-arithmetic))
   (dolist (rule *character-orders*)
     (setf (gethash (standard-name s (first rule)) (session-compiler-macros s))
           #'transform-character-order))

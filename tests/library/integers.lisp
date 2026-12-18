@@ -84,3 +84,7 @@
 (let ((n 0)) (list (mod (progn (incf n) -9) 8) (mod (progn (incf n) -9/2) 8) n))
 (handler-case (power-mod :bad) (type-error (c) (type-error-datum c)))
 (list (= (mod -2.5d0 8) 5.5d0) (= (mod 1.5 1) 0.5))
+(defun binary-numbers (a b) (list (* a b) (min a b) (funcall #'max a b)))
+(list (binary-numbers -3 2/3) (binary-numbers most-negative-fixnum -1) (binary-numbers 2.5 3))
+(let ((i 0)) (list (min (incf i) (incf i)) (max (incf i) (incf i)) (* (incf i) (incf i)) i))
+(let ((i 0)) (list (handler-case (min nil (incf i)) (type-error () :bad)) (handler-case (max (incf i) nil) (type-error () :bad)) i))

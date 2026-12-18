@@ -40,3 +40,6 @@
 (loop for n in '(0 1 4095 4096 4097) collect (let* ((s (make-string (+ n 2) :initial-element #\水)) (view (make-array n :element-type 'character :displaced-to s :displaced-index-offset 1)) (flat (subseq s 1 (1+ n))) (table (make-hash-table :test 'equal))) (setf (gethash view table) :ok) (list (gethash flat table) (= (sxhash view) (sxhash flat)))))
 (loop for n in '(0 1 4096 4097) collect (let* ((a (make-string (+ n 3) :initial-element #\水)) (b (copy-seq a))) (setf (char b n) #\x) (list (string= a b :start1 2 :end1 (+ 2 n) :start2 1 :end2 (+ 1 n)) (string= a b :end1 n :end2 n))))
 (list (string= "é" (copy-seq "é")) (string= :test "xTEST" :start2 1) (string= #\a "ab" :end2 1))
+(defun distinct-pair (x y) (list (char/= x y) (funcall #'char-not-equal x y)))
+(list (distinct-pair #\a #\A) (distinct-pair #\a #\a) (distinct-pair #\a #\b))
+(let ((i 0)) (list (handler-case (char/= nil (progn (incf i) #\a)) (type-error () :bad)) i))

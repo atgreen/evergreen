@@ -512,7 +512,7 @@
                                  ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
                                        (consp (car target)) (eq :local (caar target)))
                                   (let ((body (unpack-fasl-body (car target) (cdr target))))
-                                    (when (<= (length (core-function-operations body)) 5)
+                                    (when (<= (length (core-function-operations body)) 6)
                                       (list site definition (packed-core-fields body) :capture
                                             (fixed-product-import-p (aref (cdr target) 0))))))
                                  ;; Dispatch counts every receiver. Use that full
