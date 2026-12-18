@@ -10,3 +10,7 @@
 (handler-case (read-from-string "cl-user::") (error () :error))
 (handler-case (read-from-string "|foo|:") (error () :error))
 (let ((sym (intern "" :keyword))) (list (keywordp sym) (keywordp (copy-symbol sym)) (keywordp (make-symbol (symbol-name sym))) (keywordp 'car) (keywordp nil) (keywordp t) (keywordp "") (keywordp (find-package "KEYWORD")) (eq (symbol-package sym) (find-package "KEYWORD"))))
+
+;; Check both name readers and escaped printing for a fresh Unicode symbol.
+(let ((sym (make-symbol "Σ-name"))) (list (symbol-name sym) (string sym) (prin1-to-string sym)))
+(let* ((source (copy-seq "FRESH-NAME")) (pkg (make-package "NAME-TEST" :use nil)) (sym (intern source pkg))) (prog1 (list (symbol-name sym) (eq (find-symbol "FRESH-NAME" pkg) sym) (string (copy-symbol sym))) (delete-package pkg)))
