@@ -24,9 +24,10 @@ done
 # nursery conses; a compare-and-swap of a fixnum into an old vector
 # (access-43/0x4); APPLY spreading a list (EXTEND-VALUES, which no longer
 # locks at all); and FBOUNDP and SYMBOL-FUNCTION of image functions
-# (symbol-9, READ-FUNCTION); and hashing, comparing and copying the
-# characters of strings (INSTALL-CODE modes 4-6, once all behind the lock
-# as locked_install). EGCL_LOCK_TRACE counts the locked fallbacks.
+# (symbol-9, READ-FUNCTION); bignum kernels and printed digits
+# (locked_key); and hashing, comparing and copying the characters of
+# strings (INSTALL-CODE modes 4-6, once all behind the lock as
+# locked_install). EGCL_LOCK_TRACE counts the locked fallbacks.
 trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector 0)))
   (egcl-ext:gc :full t)
   (mapc (function egcl-thread:join-thread)
@@ -38,6 +39,8 @@ trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector
                 (setf (gethash name h) 1)
                 (dotimes (i 300000 s)
                   (incf s (gethash name h))
+                  (incf s (logcount (logxor (expt 2 70) i)))
+                  (incf s (length (format nil "~D" (+ (expt 2 70) i))))
                   (when (string= (replace copy name) name)
                     (incf s))
                   (incf s (mod i 7))
