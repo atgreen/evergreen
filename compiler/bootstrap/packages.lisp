@@ -17,6 +17,10 @@
       (values (registered-package w (string designator)))))
 
 (defun required-target-package (w name)
+  ;; KEYWORD cannot be renamed or deleted. Its identity is enough
+  ;; to validate the package, but names still need a world lookup.
+  (when (and name (eq name (world-keyword-package w)))
+    (return-from required-target-package name))
   ;; An object must still belong to this world. TARGET-FIND-PACKAGE
   ;; also accepts deleted objects, so check the live mapping directly.
   (let ((pkg (if (packagep name) name (registered-package w (string name)))))
