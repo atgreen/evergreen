@@ -7,6 +7,8 @@ mod clock;
 mod control;
 mod embedded;
 mod ffi;
+#[cfg(unix)]
+mod posix;
 mod sockets;
 mod crypto;
 mod environment;

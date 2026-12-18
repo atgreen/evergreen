@@ -171,6 +171,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     };
     let truth = |exec: &Execution, b: bool| if b { 2 } else { exec.nil };
     match (fixnum(op), args) {
+        // EGCL-POSIX: Unix calls that report their own errno.
+        #[cfg(unix)]
+        (Some(20), args) => unsafe { super::posix::operation(exec, args) },
         (Some(0), &[bytes]) => {
             let Some(bytes) = fixnum(bytes).and_then(|n| usize::try_from(n).ok()) else {
                 exec.pending = exec.type_error;
