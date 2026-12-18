@@ -232,6 +232,26 @@ def check_saved_streams(call, dump, disabled):
                 r'(stream-error () :closed)))))') == '("λab😀" "" :CLOSED)'
 
 
+def check_initializer(work, call, dump, disabled):
+    marker = b"T2:COMMON-LISP-USER::*INITIAL-SUM*/LOCAL-0\0"
+    (work / "initial.lisp").write_text(
+        "(defparameter *initial-sum* (let ((base 7)) "
+        "(lambda (n) (let ((x base)) (dotimes (i n x) (incf x))))))")
+    assert call('(load (compile-file "initial.lisp" :verbose nil))') == "T"
+    assert installed(dump, marker.replace(b"T2:", b"T1:"))
+    assert not installed(dump, marker)
+    assert call("(funcall *initial-sum* 1200000)") == "1200007"
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not installed(dump, marker):
+            assert time.monotonic() < deadline, marker
+            assert call("(funcall *initial-sum* 256)") == "263"
+            time.sleep(.02)
+    assert installed(dump, marker) != disabled
+    assert call("(let ((old *initial-sum*)) (setq *initial-sum* #'1+) "
+                "(egcl-ext:gc :full t) (list (funcall old 3) (funcall *initial-sum* 3)))") == "(10 4)"
+
+
 def check_saved_numbers(call, dump, disabled):
     marker = b"T2:EGCL-NUMBERS::%ASH\0"
 
@@ -979,6 +999,7 @@ def check(work, disabled, dump=None):
                 check_saved_streams(call, dump, disabled)
                 check_saved_input(call, dump, disabled)
                 check_saved_numbers(call, dump, disabled)
+                check_initializer(work, call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)

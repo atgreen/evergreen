@@ -1091,7 +1091,7 @@
            (fn (if bytes (egcl-prim:install-code bytes input 0 (length bytes))
                    (egcl-prim:install-code data input (car span) (cdr span)))))
       (setf (aref installed i) fn)
-      (if localp (retain-local-core fn name i body)
+      (if localp (retain-local-core fn (or name :initializer) i body)
           (retain-loaded-core fn name body)))))
 
 (defun apply-fasl-action (s root objects data)
@@ -1108,8 +1108,14 @@
                ;; Nested bodies are emitted before the defining function.
                (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i
                               (and (< (1+ i) (length bodies))
-                                   (= (aref code (1- (length code)))
-                                      (+ 64 (position :function (fasl-effects))))))
+                                   ;; Initializers can publish closures too.
+                                   ;; Only their nested bodies lack a global
+                                   ;; binding. Use the pinned callable as key.
+                                   (let ((effect (- (aref code (1- (length code))) 64)))
+                                     (or (= effect (position :function (fasl-effects)))
+                                         (= effect (position :special (fasl-effects)))
+                                         (= effect (position :constant-init (fasl-effects)))
+                                         (= effect (position :execute (fasl-effects)))))))
                (incf i))
               (t (return-from apply-fasl-action
                    (apply-fasl-effect s (aref (fasl-effects) (- op 64))
