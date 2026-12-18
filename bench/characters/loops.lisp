@@ -33,6 +33,7 @@
 
 (define-reader scan-read (char-code (read-char in)))
 (define-reader scan-peek (progn (peek-char nil in) (char-code (read-char in))))
+(define-reader scan-skip (progn (peek-char t in) (char-code (read-char in))))
 (define-reader scan-handler (count-character (read-char in)))
 (define-reader scan-funcall (funcall *on-character* (read-char in)))
 
@@ -51,7 +52,7 @@
         (setf (char s i) c)
         (incf checksum (char-code c))))
     (dolist (name '(scan-direct scan-call scan-special scan-outer scan-bind
-                    scan-read scan-peek scan-handler scan-funcall))
+                    scan-read scan-peek scan-skip scan-handler scan-funcall))
       (let ((fn (symbol-function name)))
         (run-scans fn s calls checksum)
         (dotimes (k samples)

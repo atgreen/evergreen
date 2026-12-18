@@ -8,17 +8,17 @@ from pathlib import Path
 import statistics
 import subprocess
 
-NAMES = "direct call special outer bind read peek handler funcall".split()
-FUNCTIONS = ["scan-" + n for n in NAMES] + ["fetch-character", "count-character"]
+NAMES = "direct call special outer bind read peek skip handler funcall".split()
+FUNCTIONS = ["scan-" + n for n in NAMES] + ["fetch-character", "count-character", "read-char", "peek-char"]
 SHAPES = [(64, 4096), (1024, 4096), (1024, 256)]
 OUT = Path("build/characters")
 
 
-def run(mode, inspect):
+def run(mode, inspect, egcl):
     env = os.environ.copy()
     env.pop("EGCL_AUTO_T2", None)
     env.pop("EGCL_PERF_JITDUMP", None)
-    command = ["target/release/egcl"]
+    command = [egcl]
     forms = ['(load "bench/characters/loops.lisp")']
     if mode == "sbcl":
         command = ["sbcl", "--noinform", "--no-sysinit", "--no-userinit",
@@ -65,7 +65,8 @@ def run(mode, inspect):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--inspect", action="store_true", help="collect code separately")
+    parser.add_argument("--egcl", default="target/release/egcl", help="EGCL executable")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     for implementation in ("auto", "t1", "sbcl"):
-        run(implementation, args.inspect)
+        run(implementation, args.inspect, args.egcl)
