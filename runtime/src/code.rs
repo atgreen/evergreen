@@ -923,6 +923,12 @@ enum PollMode {
 
 // Both installed closures and FMAKUNBOUND signaling closures can move.
 // Only a signaling closure retains a displaced definition (otherwise NIL).
+/// Closure bindings that retain a displaced definition, ever made in
+/// this process: by FMAKUNBOUND, or restored from an image. Counted
+/// before the binding is published. While there are none, READ-FUNCTION
+/// of a static slot is the slot's value and needs no heap lock.
+static DISPLACED: AtomicUsize = AtomicUsize::new(0);
+
 struct ClosureBinding {
     original: usize,
     epoch: u64,
