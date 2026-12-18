@@ -2951,10 +2951,10 @@
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
                (when (eq op :read-special) (store-home home 0))))
-            ((:bind-symbol :bind-progv)
-             (if (eq op :bind-symbol)
-                 ;; RCX carries the relocated symbol instead of an index.
-                 (emit-control-call c +ctrl-bind-symbol+ nil
+            ((:bind-symbol :bind-lists :bind-progv)
+             (if (not (eq op :bind-progv))
+                 ;; RCX carries a symbol or the PROGV value list.
+                 (emit-control-call c (if (eq op :bind-symbol) +ctrl-bind-symbol+ +ctrl-progv-lists+) nil
                                     (lambda ()
                                       (load-home 1 (first operands))
                                       (load-home 8 (second operands))))
@@ -3123,6 +3123,7 @@
       ;; on transfer. Landing numbers never escape their owning body.
       (when (or landings (find :bind-special operations :key #'second)
                 (find :bind-symbol operations :key #'second)
+                (find :bind-lists operations :key #'second)
                 (find :bind-progv operations :key #'second))
         (emit-pending-conversion c #'branch transfer)
         (control +ctrl-unwind+)

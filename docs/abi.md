@@ -1055,6 +1055,16 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 75 adds CTRL_PROGV_LISTS (18) on x86-64.
+RCX holds the values and R8 holds the validated symbol list or a
+vector packet. The runtime publishes the inline cons cursor and
+copies at most 32 names and their supplied values to stack storage
+under the same heap lock as CTRL_PROGV. No poll or Lisp call occurs
+before installation. A missing value uses the unbound marker.
+Longer scopes and other targets retain the vector packet. Both
+paths share the scope marker, undo records and CTRL_END_PROGV.
+Rebuild images and FASLs.
+
 Primitive version 74 adds mode 13 to the integer operation helper.
 It divides two signed fixnums with truncation toward zero and returns
 the quotient, promoting the most negative fixnum divided by minus one

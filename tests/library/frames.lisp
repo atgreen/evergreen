@@ -30,3 +30,9 @@
 
 ;; Missing values unbind, supplied NIL binds, and later duplicates shadow.
 (let ((x (make-symbol "X")) (y (make-symbol "Y"))) (set x 8) (list (progv (list x y) '(nil) (list (boundp x) (symbol-value x) (boundp y))) (progv (list x x) '(1 2 3) (symbol-value x)) (progv (list x) nil (boundp x)) (symbol-value x)))
+
+;; The two sides of the direct-list limit must install and undo identically.
+(loop for n in '(1 2 31 32 33 64) collect (let ((names (loop repeat n collect (make-symbol "LOCAL")))) (list (progv names (loop for i below n collect i) (mapcar #'symbol-value names)) (some #'boundp names))))
+(let ((x (make-symbol "X"))) (set x 3) (list (catch 'out (progv (list x x) '(4 5) (throw 'out (symbol-value x)))) (symbol-value x)))
+(let ((x (make-symbol "X")) (y (make-symbol "Y"))) (set y 3) (list (progv (list x y) '(nil) (list (boundp x) (symbol-value x) (boundp y))) (boundp x) (symbol-value y)))
+(let ((x (make-symbol "X")) (n 0)) (list (progv (progn (incf n) (list x)) (list (incf n) 100) (symbol-value x)) n))

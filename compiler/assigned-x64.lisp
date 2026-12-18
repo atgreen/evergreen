@@ -2279,7 +2279,7 @@
   (if (or (> (or (core-function-minimum core) (core-function-arity core)) 6)
           (loop for op in ops
                 thereis (member (second op)
-                                '(:bind-special :bind-symbol :bind-progv :push-block :push-tags
+                                '(:bind-special :bind-symbol :bind-lists :bind-progv :push-block :push-tags
                                   :push-catch :push-cleanup))))
       t
       :tail))

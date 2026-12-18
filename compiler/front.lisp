@@ -357,7 +357,7 @@ slots. Assign each ID before following any edge, including backedges."
             ((:push-cleanup :push-catch)
              (push nil stack)
              (edge (if (eq kind :push-cleanup) arg (fourth op)) (and depth (1+ depth))))
-            ((:bind-special :bind-symbol :bind-progv) (push nil stack))
+            ((:bind-special :bind-symbol :bind-lists :bind-progv) (push nil stack))
             ((:pop-catch :end-cleanup :unbind-special :end-progv) (pop stack))
             (:cons
              (let ((frame (owner (fourth op))))
@@ -2540,8 +2540,13 @@ slots. Assign each ID before following any edge, including backedges."
                       (emit :throw key))))
                  ((eq op (standard-name s "PROGV"))
                   (destructuring-bind (symbols values &rest body) (cdr x)
-                    (emit :bind-progv
-                          (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))
+                    (let ((slot (and (eq egcl.abi::*target-architecture* :x86-64)
+                                     (slot-for (list (intern "%PROGV-NAMES" packages))))))
+                      (if slot
+                          (destructuring-bind (names vals) (inputs (list symbols values) vars)
+                            (emit :bind-lists vals (new :call (cdr slot) names vals)))
+                          (emit :bind-progv
+                                (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))))
                     (save-forms body vars)
                     (emit :end-progv)))
                  ((eq op (standard-name s "UNWIND-PROTECT"))

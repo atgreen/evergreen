@@ -525,6 +525,17 @@
     (setf (aref packet 0) supplied)
     packet))
 
+;;; Short scopes can use the original lists. Validate before the first
+;;; binding and bound the runtime traversal between safepoints.
+(defun %progv-names (symbols values)
+  (%require (and (listp symbols) (listp values)))
+  (let ((n 0))
+    (dolist (symbol symbols)
+      (when (eq n 32) (return-from %progv-names (%progv-bindings symbols values)))
+      (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+      (incf n)))
+  symbols)
+
 (defun %current-value (symbol)
   (%require (symbolp symbol))
   ;; Ordinary reads must observe the current dynamic binding. A fresh
