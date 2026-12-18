@@ -503,6 +503,9 @@
 ;;; values distinguishes missing entries from an explicit NIL.
 (defun %progv-bindings (symbols values)
   (%require (and (listp symbols) (listp values)))
+  ;; The runtime only reads the packet. With no symbols its sole
+  ;; element is the supplied count, even when extra values were given.
+  (unless symbols (return-from %progv-bindings #(0)))
   (let* ((n (length symbols))
          (packet (make-array (+ 1 (+ n n))))
          (i 1) (supplied 0))
