@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     result = subprocess.run([binary, "--cold-file", image, "driver.lisp"], cwd=root,
                             capture_output=True, text=True, timeout=240, env={"PATH": "/nonexistent"})
-    expected = f"Loading {root.resolve()}/outer.lisp\n"
-    expected += f"Loading {root.resolve()}/inner.lisp\n"
+    expected = f"; Loading {root.resolve()}/outer.lisp\n"
+    expected += f"; Loading {root.resolve()}/inner.lisp\n"
     assert (result.returncode, result.stdout, result.stderr) == (0, expected + '(:STREAM 3 "λ🌱" 42)\n', ""), result
 print("Native LOAD shares functions, macros and specials and restores nested bindings.")
