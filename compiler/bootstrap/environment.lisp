@@ -922,9 +922,20 @@
   ;; before negating counts outside its range, including MIN-FIXNUM.
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
-    (if (and (= 2 (length args)) (typep (second args) '(integer -62 -1)))
-        (list *ash-right* (first args) (- (second args)))
-        form)))
+    (unless (= 2 (length args)) (return-from transform-ash form))
+    (let ((count (second args)) (numbers (world-number-package (session-world s))))
+      (cond ((typep count '(integer -62 -1))
+             (list *ash-right* (first args) (- count)))
+            ;; The checked product promotes overflow. Keep ASH's integer
+            ;; contract for other operands and quote the count on fallback
+            ;; so that this transform does not expand its own call.
+            ((and numbers (typep count '(integer 1 61)))
+             (let ((value (gensym)))
+               `(let ((,value ,(first args)))
+                  (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                      (,(intern "%PRODUCT" numbers) ,value ,(ash 1 count))
+                      (,(standard-name s "ASH") ,value ',count)))))
+            (t form)))))
 
 (defun mask-fixnum (env operand mask fallback)
   ;; Bind once so neither the test nor the fallback repeats side effects.
