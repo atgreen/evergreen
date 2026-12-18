@@ -163,7 +163,7 @@
     (unless end
       (%check-character-input stream)
       (return-from %read-char (%file-char stream nil errorp value)))
-    (%check-open stream)
+    (when (%input-closed stream) (error 'stream-error :stream stream))
     (let ((i (%input-cursor stream)))
       (when (eq i end)
         (unless (%available stream) (return-from %read-char (%eof stream errorp value)))
@@ -190,7 +190,7 @@
         (return-from %peek-char (%gray-peek stream kind errorp value)))
       (return-from %peek-char (%joined-element stream :peek kind errorp value))))
   (let ((end (%input-end stream)))
-    (if end (%check-open stream) (%check-character-input stream))
+    (if end (when (%input-closed stream) (error 'stream-error :stream stream)) (%check-character-input stream))
     (%require (or (null kind) (eq kind t) (characterp kind)))
     (unless end
       (return-from %peek-char (%peek-file-char stream kind errorp value)))
