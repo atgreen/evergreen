@@ -76,42 +76,40 @@
     (%write-char #\" out)
     (%get-output-stream-string out)))
 
-(defun %float-prefix (text drop)
-  ;; Return the integer part, residual sign and comparison with half.
-  (let ((end (- (length text) drop)) (q 0) (tail nil))
-    (dotimes (i end) (setf q (+ (* q 10) (digit-char-p (char text i)))))
-    (if (zerop drop)
-        (values q nil -1)
-        (let ((first (digit-char-p (char text end))))
-          (loop for i from (1+ end) below (length text) do
-            (unless (eql #\0 (char text i)) (setf tail t) (return)))
-          (values q (or (plusp first) tail)
-                  (cond ((< first 5) -1) ((or (> first 5) tail) 1) (t 0)))))))
-
 (defun %float-significand (m e narrower)
-  ;; Search from one digit up for a decimal in the rounding interval.
-  ;; At a normal power of two the predecessor can be half as far away.
-  (let* ((center (* 4 m)) (power (- e 2)) (even (evenp m))
-         ;; All three endpoints have the same binary scale. For negative
-         ;; powers, 2^-k = 5^k * 10^-k. Keep the decimal scale implicit
-         ;; and let exact integer multiplication and printing handle the limbs.
-         (factor (if (minusp power) (expt 5 (- power)) (ash 1 power)))
-         (digits (%integer-text (* center factor) 10))
-         (low (%integer-text (* (- center (if narrower 1 2)) factor) 10))
-         (high (%integer-text (* (+ center 2) factor) 10)))
-    (loop for drop downfrom (1- (length digits)) to 0 do
-      (multiple-value-bind (a rem) (%float-prefix low drop)
-        (multiple-value-bind (b more) (%float-prefix high drop)
-          (let ((lo (if (or rem (not even)) (1+ a) a))
-                (hi (if (or more even) b (1- b))))
-            (when (<= lo hi)
-              (multiple-value-bind (q rest half) (%float-prefix digits drop)
-                (declare (ignore rest))
-                (when (or (plusp half) (and (zerop half) (oddp q))) (incf q))
-                (let ((n (min hi (max lo q))) (scale (+ drop (min 0 power))))
-                  (when (and (= n 10) (= drop (1- (length digits))))
-                    (setf n 1) (incf scale))
-                  (return-from %float-significand (values (%integer-text n 10) scale)))))))))))
+  ;; Search for the shortest decimal that rounds back to M * 2^E.
+  ;; Work in quarter ulps. A normal power of two has half the usual
+  ;; distance to its predecessor. Even mantissas own both midpoints.
+  (let* ((even (evenp m))
+         (power (- e 2))
+         ;; Estimate the decimal position from an upper binary exponent
+         ;; using log10(2) approximated by 78913 / 2^18. For fractional
+         ;; spacing we can take all integer digits in one division.
+         (scale (if (and (minusp e) (>= power -61)) 0
+                    (ash (* (+ e (integer-length m)) 78913) -18)))
+         (unit (ash (if (minusp scale) (expt 10 (- scale)) 1) (max 0 power)))
+         (den (ash (if (plusp scale) (expt 10 scale) 1) (max 0 (- power))))
+         (num (* (* 4 m) unit))
+         (lower (if narrower unit (* 2 unit)))
+         (upper (* 2 unit))
+         (prefix 0))
+    (loop
+      (multiple-value-bind (q r) (truncate num den)
+        (let* ((next (- den r))
+               (down (or (< r lower) (and even (= r lower))))
+               (up (or (< next upper) (and even (= next upper)))))
+          (setf prefix (+ (* prefix 10) q))
+          (when (or down up)
+            ;; Both candidates fit at a decimal tie. Prefer even.
+            (when (and up (or (not down) (< next r) (and (= r next) (oddp prefix))))
+              (incf prefix))
+            (let* ((digits (%integer-text prefix 10)) (end (length digits)))
+              (loop while (and (> end 1) (eql (char digits (1- end)) #\0))
+                    do (decf end) (incf scale))
+              (return-from %float-significand
+                (values (if (= end (length digits)) digits (subseq digits 0 end)) scale))))
+          (setf num (* r 10) lower (* lower 10) upper (* upper 10))
+          (decf scale))))))
 
 (defun %float-text (x wide control)
   (let* ((hi (if wide (egcl-prim:double-high x) (egcl-prim:single-bits x)))
