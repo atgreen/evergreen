@@ -105,7 +105,11 @@
 (defun target-fboundp (s name)
   (check-target-function-name s name)
   ;; Query this target world, never a same-named function in the host.
-  (or (and (or (gethash name (session-macros s))
+  ;; In the running image FBOUNDP of a defined function is a slot read;
+  ;; ask it first. The tests below name strings (SYMBOL-NAME, FIND-SYMBOL)
+  ;; and read session tables, and only macros and helpers need them.
+  (or #+egcl (and (world-resident (session-world s)) (fboundp name))
+      (and (or (gethash name (session-macros s))
                (intrinsic-macro-p name (world-cl-package (session-world s)))
                (gethash name (session-helpers s))
                (member name '(car cdr cons list eq not + -)))

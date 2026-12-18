@@ -45,7 +45,7 @@ trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector
                   (when (and (fboundp (quote print-object)) (symbol-function (quote car)))
                     (incf s)))))))))
   (uiop:quit))' 2>&1)
-for site in locked_key locked_arithmetic locked_store_slot symbol-6 symbol-7 symbol-9 access-43/0x4 locked_extend_values; do
+for site in locked_key locked_format locked_arithmetic locked_store_slot symbol-6 symbol-7 symbol-9 access-43/0x4 locked_extend_values; do
     locked=$(awk -v site=$site '$NF == site {n += $2} END {print n + 0}' <<<"$trace")
     if (( locked < 1000 )); then
         echo "PASS $site without the heap lock ($locked locked)"
