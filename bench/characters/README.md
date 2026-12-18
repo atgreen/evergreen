@@ -382,3 +382,28 @@ It warms 50,000 calls then checks all characters in five timed
 20,000-call samples. EGCL results use the median of the four process
 medians on CPUs 4 and 5. A separate SBCL 2.6.10 process had a 4 ms
 elapsed median with samples ranging from 2 to 10 ms.
+
+### Cumulative checkpoint at ef5ba028
+
+[Elapsed time chart](json-ef5ba028.svg) · [All 36 measurements in run order](json-ef5ba028.csv)
+
+Each workload ran in four groups of fresh processes. The first group
+ran eeef5066, ef5ba028 and SBCL 2.6.10 in that order. The order reversed
+each group. Both EGCL builds used default tiering. The host was running
+concurrent validation jobs. All twelve elapsed comparisons favored
+ef5ba028 over eeef5066. Medians are in seconds.
+
+| Workload | eeef5066 elapsed | ef5ba028 elapsed | SBCL elapsed | eeef5066 CPU | ef5ba028 CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 26.8338 | 14.1677 | 2.2465 | 21.500 | 11.950 |
+| YASON integers and strings | 9.7601 | 6.9489 | 0.1585 | 5.181 | 3.725 |
+| YASON decimals | 6.1861 | 3.0980 | 0.1580 | 3.137 | 1.579 |
+
+CL-JSON used CPUs 2 and 3. Process ticks around GO through BENCH-DONE
+give a 44.4% CPU reduction. Elapsed time fell 47.2%, leaving 0.751 s
+to reach half the original time. EGCL still took 6.3 times as long as
+SBCL. The original elapsed times varied from 23.85 to 28.85 seconds,
+so repeat the comparison on a quiet host before claiming the milestone.
+YASON used Lisp TIME on CPUs 8 and 9 for integers and strings and
+10 and 11 for decimals. The CSV leaves SBCL YASON CPU times blank
+because the timing harness extracted only elapsed time for those runs.
