@@ -1055,6 +1055,14 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 76 adds HASH-CHARACTERS through INSTALL-CODE mode 6.
+It takes a flat string and a prefix length of up to 4,096 characters.
+Starting at the prefix length, multiply by nine and add the character
+code modulo 2^32 for each lane. The result is one plus the hash as a
+fixnum because zero signals a pending transfer. Invalid spans, longer
+strings requested in full and unsupported layouts return NIL for the
+Lisp fallback. Rebuild images and FASLs.
+
 Primitive version 75 adds CTRL_PROGV_LISTS (18) on x86-64.
 RCX holds the values and R8 holds the validated symbol list or a
 vector packet. The runtime publishes the inline cons cursor and

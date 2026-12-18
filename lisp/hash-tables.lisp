@@ -196,7 +196,9 @@
           ;; Same 32-bit recurrence as %MIX, without a call per character.
           ;; Reduce the seed as well as each step. This preserves the
           ;; low 32 bits and bounds the first iteration like the rest.
-          (let* ((n (length key)) (hash (logand n 4294967295)))
+          (let* ((n (length key)) (encoded (egcl-prim:hash-characters key n))
+                 (hash (logand n 4294967295)))
+            (when encoded (return-from %equal-hash (- encoded 1)))
             (dotimes (i n hash)
               (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))

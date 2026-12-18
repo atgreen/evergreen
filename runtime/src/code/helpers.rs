@@ -1273,6 +1273,36 @@ unsafe fn character_span(
     (start.checked_add(n)? <= len).then(|| (unsafe { base.add(2) }, layout))
 }
 
+/// Hash a flat prefix using the EQUAL table's 32-bit recurrence. Live
+/// tagged inputs remain pinned for the duration of this nonpolling call.
+unsafe fn hash_characters(args: &[usize]) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
+    let &[string, count] = args else {
+        return None;
+    };
+    if count & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let n = count >> 1;
+    let (ptr, layout) = unsafe { character_span(string, 0, n, false)? };
+    fn hash<T: Copy + Into<u32>>(lanes: &[T]) -> u32 {
+        lanes.iter().fold(lanes.len() as u32, |h, &c| {
+            h.wrapping_mul(9).wrapping_add(c.into())
+        })
+    }
+    // The payload starts on a word boundary and contains at least n lanes.
+    let h = unsafe {
+        match layout {
+            LATIN1_STRING_LAYOUT => hash(std::slice::from_raw_parts(ptr.cast::<u8>(), n)),
+            BMP_STRING_LAYOUT => hash(std::slice::from_raw_parts(ptr.cast::<u16>(), n)),
+            STRING_LAYOUT => hash(std::slice::from_raw_parts(ptr.cast::<u32>(), n)),
+            _ => unreachable!(),
+        }
+    };
+    // INSTALL-CODE reserves zero for a pending transfer.
+    Some((h as usize + 1) << 1)
+}
+
 /// Compare equally encoded spans without decoding individual characters.
 /// Return fixnum one for equal, two for different and NIL for fallback.
 /// INSTALL-CODE reserves a zero return word for a pending transfer.
@@ -1387,6 +1417,9 @@ pub(super) unsafe extern "C" fn install(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     // Bounded leaf operations also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
+    if mode == 6 {
+        return unsafe { hash_characters(args) }.unwrap_or(exec.nil);
+    }
     if mode == 5 {
         return unsafe { equal_characters(args) }.unwrap_or(exec.nil);
     }
@@ -1432,6 +1465,30 @@ pub(super) unsafe extern "C" fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn character_hashes_match_the_lisp_recurrence() {
+        use crate::data::PackedString;
+        for ch in ['é', '水', '😀'] {
+            let text = ch.to_string().repeat(4097);
+            let literal = PackedString::literal(&text).unwrap();
+            let full = PackedString::filled(4097, ch).unwrap();
+            for s in [literal.tagged(), full.tagged()] {
+                for n in [0, 1, 11, 4096] {
+                    let mut h = n;
+                    for _ in 0..n {
+                        h = ((h << 3) + h + ch as usize) & 0xffff_ffff;
+                    }
+                    assert_eq!(unsafe { hash_characters(&[s, n << 1]) }, Some((h + 1) << 1));
+                }
+                assert_eq!(unsafe { hash_characters(&[s, 8194]) }, None);
+                assert_eq!(unsafe { hash_characters(&[s, 1]) }, None);
+            }
+        }
+        let short = PackedString::literal("abc").unwrap();
+        assert_eq!(unsafe { hash_characters(&[short.tagged(), 8]) }, None);
+        assert_eq!(unsafe { hash_characters(&[0, 0]) }, None);
+    }
 
     #[test]
     fn bounded_character_comparisons_check_widths_and_offsets() {

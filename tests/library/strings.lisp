@@ -37,3 +37,4 @@
 (let* ((a (copy-seq "xλ水abcy")) (b (make-array 5 :element-type 'character :displaced-to a :displaced-index-offset 1))) (list (equal b "λ水abc") (equal (copy-seq b) b) (equal b "水λabc")))
 (let* ((a (make-string 8193 :initial-element #\水)) (b (copy-seq a)) (h (make-hash-table :test 'equal))) (setf (gethash a h) 99) (let ((hit (gethash b h))) (setf (char b 8192) #\λ) (list hit (gethash b h) (equal a b))))
 (list (equal "" "") (equal "A" (copy-seq "A")) (equal "ab" "ba") (equal "π" "Π") (equal '(1 . 2) '(1 . 3)) (equal '(1 2) '(1 2)))
+(loop for n in '(0 1 4095 4096 4097) collect (let* ((s (make-string (+ n 2) :initial-element #\水)) (view (make-array n :element-type 'character :displaced-to s :displaced-index-offset 1)) (flat (subseq s 1 (1+ n))) (table (make-hash-table :test 'equal))) (setf (gethash view table) :ok) (list (gethash flat table) (= (sxhash view) (sxhash flat)))))
