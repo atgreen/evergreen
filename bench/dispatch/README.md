@@ -321,3 +321,48 @@ the medians from 71.00 to 36.20 ms elapsed and from 69.06 to 41.52 ms
 CPU. Allocation fell from 24,640,000 to 3,840,000 bytes per sample.
 The remaining 32 bytes per call are consistent with the entry point
 building the rest list and then prepending the required argument.
+
+### Application checkpoint at ef7f180e
+
+[Elapsed time chart](json-goal.svg) for four fresh processes per
+implementation, reversing the order each round on shared Linux x86-64
+with concurrent validation jobs. Both EGCL builds used default tiering.
+Medians are in seconds. The last column counts elapsed wins against
+eeef5066. CL-JSON used CPUs 2 and 3 with process ticks around the
+measured region. YASON used Lisp TIME on CPUs 8 and 9 for integers
+and strings and CPUs 10 and 11 for decimals.
+
+| Workload | eeef5066 elapsed | ef7f180e elapsed | SBCL 2.6.10 elapsed | eeef5066 CPU | ef7f180e CPU | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 23.9198 | 13.3432 | 1.8840 | 21.540 | 12.760 | 4/4 |
+| YASON integers and strings | 10.5902 | 10.0986 | 0.1565 | 5.228 | 4.413 | 2/4 |
+| YASON decimals | 6.8040 | 4.1696 | 0.1595 | 3.175 | 1.962 | 4/4 |
+
+CL-JSON elapsed fell 44.2% and CPU fell 40.8%. The elapsed gap to
+halving the original time was 1.38 seconds. EGCL still took 7.1 times
+as long as SBCL. Shared host load affected elapsed time substantially.
+The four original CL-JSON times ranged from 22.68 to 30.17 seconds.
+
+### Passing the optional argument directly
+
+In bfeda7a6 the x86-64 T1 entry for CLASSIFY-VALUE in the optional
+probe checks for two register arguments before saving a rest list.
+The branch at +0x7f now skips the helper for two arguments. Previously
+the branch at +0x63 skipped it for at most one. The guarded hit also
+avoids prepending the required argument to that list.
+
+```asm
+mov [rbp-0x10], rsi
+cmp rcx, 2
+jbe empty_rest
+```
+
+Four alternating pairs on CPUs 4 and 5 reduced allocation from
+3,840,000 bytes to zero in all 20 samples of 120,000 calls each.
+Median process CPU was essentially flat at 39.03 vs 39.12 ms.
+Comparing ef7f180e with bfeda7a6 separately on CPUs 0 and 1,
+CL-JSON CPU fell in all four pairs, from a median 12.800 to 12.615
+seconds. Median elapsed fell from 13.642 to 13.484 seconds.
+On CPUs 6 and 7 YASON integers and strings allocated 385,687,968
+bytes instead of 391,447,904 but median elapsed rose from 4.612 to
+5.028 seconds. Each version won two elapsed pairs.
