@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Compare SUM-CURRENT on x86-64 Linux. Run from the repository root."""
 
+import argparse
 import os
+import statistics
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,8 +24,18 @@ def warm_up(process):
         if evaluate("(sum-current 2000000)") != "6000000":
             raise RuntimeError("Unexpected sum")
         if evaluate("(egcl-ext:function-tier 'sum-current)") == "2":
-            if evaluate("(let ((*resident-count* 7)) (sum-current 2000000))") != "14000000":
-                raise RuntimeError("Unexpected dynamically bound sum")
+            for label, expression, expected in (
+                ("global", "(sum-current 2000000)", "6000000"),
+                ("local", "(let ((*resident-count* 7)) (sum-current 2000000))", "14000000"),
+            ):
+                samples = []
+                for _ in range(8):
+                    start = time.perf_counter_ns()
+                    result = evaluate(expression)
+                    samples.append((time.perf_counter_ns() - start) / 2_000_000)
+                    if result != expected:
+                        raise RuntimeError(f"Unexpected {label} sum {result}")
+                print(f"T2 {label} median {statistics.median(samples):.2f} ns/iteration")
             return
         time.sleep(0.15)
     raise RuntimeError("SUM-CURRENT did not reach T2")
@@ -48,6 +60,9 @@ def disassemble(directory, data, symbol):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--egcl", type=Path, default=Path("target/release/egcl"))
+    args = parser.parse_args()
     subprocess.run(["sbcl", "--noinform", "--no-sysinit", "--no-userinit",
                     "--non-interactive", "--load", "bench/packages/resident.lisp",
                     "--eval", "(disassemble 'sum-current)"], check=True)
@@ -56,7 +71,7 @@ def main():
         dump = directory / "sum.dump"
         env = dict(os.environ, EGCL_PERF_JITDUMP=str(dump))
         env.pop("EGCL_AUTO_T2", None)
-        with subprocess.Popen([Path("target/release/egcl").resolve()], cwd=directory,
+        with subprocess.Popen([args.egcl.resolve()], cwd=directory,
                               env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as process:
             warm_up(process)

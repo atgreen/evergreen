@@ -504,3 +504,100 @@ the difference cannot all be charged to the special read. A useful
 experiment would keep the adoption guard and move the common
 binding lookup into the caller, then measure the same loop and
 the JSON workloads again.
+
+## T2 inline reads in resident callers
+
+Commit 8e3f9199 recognizes a direct link to the immutable reader
+and verifies the argument came from a symbol instruction. On a
+cache hit the caller selects the local or global word. Pinned
+symbols, collisions, unbound cells and reads after keyword adoption
+use the mapped call. One adoption disables the shortcut for that
+image. The ABI changed to share this flag between threads.
+
+The first build passed the interactive test but had **zero** inline
+reads in the timed CL-JSON functions. During a long request the
+worker receives a smaller description of the function. Commit
+e6c01cd6 includes the same immutable import identities there.
+The long-input regression checks the machine code for that case.
+
+### Warming the caller
+
+Run `taskset -c 12,13 python3 bench/packages/assembly.py --egcl PATH`
+with each release executable on Linux x86-64. The script waits for
+SUM-CURRENT to reach T2. Each EGCL entry is the median elapsed time
+per iteration for eight requests with two million iterations each.
+It includes one REPL round trip per request. SBCL 2.6.10 uses the
+five internal TIME measurements per binding in resident.lisp.
+The shared machine was busy, so compare adjacent runs. These figures
+include arithmetic and loop control. They do not isolate load latency.
+
+| Order | EGCL build | Global ns | Local ns | SBCL global ns | SBCL local ns |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 67f55f27 | 29.13 | 29.45 | 12 | 12 |
+| 2 | e6c01cd6 | 8.64 | 9.01 | 12 | 12 |
+| 3 | e6c01cd6 | 8.72 | 8.64 | 12 | 13 |
+| 4 | 67f55f27 | 29.10 | 29.03 | 12 | 13 |
+
+The loop body grew from 497 to 572 bytes. The hit skips two calls,
+including the registry accessor. The original call and its root
+map remain available on a miss. At 0x68 the new code loads the
+address of the adoption flag. At 0x83 it compares the cache key.
+At 0x9d CMOVE selects the global word when there is no local binding.
+At 0xa6 a bound value branches over the reader call.
+
+### Application coverage
+
+In separate 499 Hz user CPU profiles the reader appeared in 219 of
+5,380 RUN stacks before the live worker fix and 114 of 6,296 after
+it (4.07% to 1.81%). The final jitdump contained 42 fast paths in
+14 T2 JSON functions. DECODE-JSON-STRING had seven, and
+STRING-STREAM-ACCUMULATOR-ADD had two. These are static sites,
+not dynamic execution counts. Even eliminating the entire sampled
+reader cost could explain only a small fraction of the SBCL gap.
+
+Four fresh processes per engine ran each workload with automatic
+promotion on CPUs 0 and 1 for CL-JSON and 2 and 3 for YASON.
+The column order reversed each round. Timings are elapsed seconds.
+
+| Workload | Pair | 67f55f27 | e6c01cd6 | SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 1 | 14.2472 | 14.5259 | 1.8284 |
+| CL-JSON | 2 | 13.5327 | 14.3439 | 1.9316 |
+| CL-JSON | 3 | 13.7701 | 13.3746 | 1.6969 |
+| CL-JSON | 4 | 14.7353 | 14.6570 | 1.7628 |
+| YASON integers | 1 | 2.9446 | 2.6690 | 0.0500 |
+| YASON integers | 2 | 2.5507 | 2.8155 | 0.0470 |
+| YASON integers | 3 | 2.5898 | 2.8679 | 0.0470 |
+| YASON integers | 4 | 2.6319 | 2.6930 | 0.0520 |
+| YASON decimals | 1 | 1.3058 | 1.1014 | 0.0500 |
+| YASON decimals | 2 | 1.3897 | 1.0853 | 0.0520 |
+| YASON decimals | 3 | 1.1515 | 1.1009 | 0.0560 |
+| YASON decimals | 4 | 1.0880 | 1.1988 | 0.0800 |
+
+| Workload | Faster pairs | Before | After | SBCL | After / SBCL | Gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 2/4 | 14.0086 | 14.4349 | 1.7956 | 8.04× | -3.49% |
+| YASON integers | 1/4 | 2.6108 | 2.7542 | 0.0485 | 56.79× | -5.60% |
+| YASON decimals | 3/4 | 1.2287 | 1.1012 | 0.0540 | 20.39× | +10.85% |
+
+CL-JSON and integer YASON elapsed medians regressed by 3.0% and
+5.5%. Decimal YASON improved by 10.4%, but its median process CPU
+time only fell from 1.073 to 1.068 seconds. Integer YASON CPU time
+rose from 2.432 to 2.465 seconds. The application results are mixed.
+
+A second CL-JSON run on CPUs 0 and 1 recorded Linux process CPU
+time (user plus system ticks in /proc/PID/stat) around the same
+GO and BENCH-DONE markers, including worker time. This run
+alternated only the two EGCL builds. Times are seconds.
+
+| Pair | Before elapsed | After elapsed | Before CPU | After CPU |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 13.5448 | 13.4072 | 13.57 | 13.30 |
+| 2 | 13.5351 | 13.2419 | 13.46 | 13.27 |
+| 3 | 13.4066 | 13.1841 | 13.47 | 13.31 |
+| 4 | 15.5940 | 13.1732 | 13.60 | 13.33 |
+| Median | 13.5400 | 13.2130 | 13.52 | 13.305 |
+
+The median CPU saving was 0.215 seconds (1.6%). All four pairs
+used less CPU. The elapsed results changed direction between runs,
+so these data support a modest CPU saving with uncertain wall time.
