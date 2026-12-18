@@ -197,8 +197,8 @@ def check_saved_streams(call, dump, disabled):
         code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
                    for i in range(len(code) - 9)) >= 7
-        # One predicate, four readers and two setters. Only CHUNKS and SIZE are written.
-        assert code.count(bytes.fromhex("c6 04 0e 01")) >= 2
+        # The cursor is the only tagged store outside the growth helper.
+        assert code.count(bytes.fromhex("c6 04 0e 01")) == 1
         # Optional stream receivers share a single checked entry layout.
         entry = code.index(bytes.fromhex("44 8d 58 fb 41 f6 c3 0f 0f 85"))
         layout = code[entry + 17:entry + 21]

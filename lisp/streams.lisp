@@ -1,12 +1,10 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; Store writes in reverse order. A chunk is a complete string or
-;;; (buffer . start) for a run of characters. START is the absolute
-;;; offset in the output. The stream size gives the end of the newest
-;;; chunk. Draining backwards gives the end of each preceding chunk.
+;;; Keep the writable simple string on the stream. Older chunks are
+;;; (string . count) pairs in reverse order. SIZE excludes the buffer.
 (defstruct (%output (:constructor %open (&optional target)) (:copier nil))
-  chunks (size 0) target closed mid-line)
+  chunks (size 0) target closed mid-line (buffer (make-string 16)) (cursor 0) (capacity 16))
 
 ;;; Standard output and error have a keyword target; they are not
 ;;; string streams.
@@ -35,13 +33,10 @@
              (let ((target (%output-target stream)))
                (if (stringp target)
                    (and (plusp (length target)) (not (eql (char target (1- (length target))) #\Newline)))
-                   ;; An extensible chunk ends at the stream position.
-                   ;; Complete strings and terminal writes use the flag.
-                   (let ((chunk (car (%output-chunks stream))))
-                     (if (consp chunk)
-                         (not (eql (char (car chunk) (1- (- (%output-size stream) (cdr chunk))))
-                                   #\Newline))
-                         (%output-mid-line stream))))))
+                   (let ((pos (%output-cursor stream)))
+                     (if (zerop pos)
+                         (%output-mid-line stream)
+                         (not (eql (schar (%output-buffer stream) (1- pos)) #\Newline)))))))
             ((%input-p stream) (%input-mid-line stream))
             ((%gray-stream-p stream) (not (%gray :start-line-p stream)))
             (t (some #'%mid-line (broadcast-stream-streams stream)))))))
@@ -52,6 +47,21 @@
       (when (and (not (%output-p end)) (%gray-stream-p end))
         (return-from %fresh-line (if (%gray :fresh-line end) t nil))))
     (when (%mid-line out) (%terpri out) t)))
+
+(defun %save-chunk (stream text count)
+  (setf (%output-chunks stream) (cons (cons text count) (%output-chunks stream))
+        (%output-size stream) (+ (%output-size stream) count)))
+
+(defun %grow-buffer (stream needed)
+  (let* ((used (%output-cursor stream))
+         ;; Bound growth after a long string by twice the current capacity.
+         (capacity (if (zerop used) (max needed 16)
+                       (max needed 16 (min 1024 (* 2 (%output-capacity stream))
+                                           (+ (%output-size stream) used)))))
+         (buffer (make-string capacity)))
+    (unless (zerop used) (%save-chunk stream (%output-buffer stream) used))
+    (setf (%output-buffer stream) buffer (%output-cursor stream) 0
+          (%output-capacity stream) capacity)))
 
 (defun %send (destination text)
   (when (eq destination t) (setf destination *standard-output*))
@@ -75,9 +85,12 @@
     (if target
         (dotimes (i (length text)) (vector-push-extend (char text i) target))
         (when (plusp (length text))
-          (let ((size (+ (%output-size destination) (length text))))
-            (setf (%output-chunks destination) (cons text (%output-chunks destination)))
-            (setf (%output-size destination) size)))))
+          (let ((used (%output-cursor destination)))
+            (unless (zerop used)
+              (%save-chunk destination (%output-buffer destination) used)
+              (setf (%output-buffer destination) nil (%output-capacity destination) 0
+                    (%output-cursor destination) 0))
+            (%save-chunk destination text (length text))))))
   nil)
 
 ;; DEST is always a private, freshly allocated string. Keep the scalar
@@ -93,20 +106,31 @@
 
 (defun %get-output-stream-string (stream)
   (%require (not (or (%output-closed stream) (%output-target stream))))
-  (let* ((pos (%output-size stream)) (result (make-string pos))
+  (let* ((used (%output-cursor stream)) (buffer (%output-buffer stream))
          (chunks (%output-chunks stream)))
-    (loop while chunks do
-      (let* ((chunk (car chunks))
-             (text (if (consp chunk) (car chunk) chunk))
-             (n (if (consp chunk) (- pos (cdr chunk)) (length text))))
-        (setf pos (- pos n))
-        (if (< n 8)
-            (dotimes (i n) (setf (char result (+ pos i)) (char text i)))
-            (%copy-into-buffer result pos text 0 n))
-        (setf chunks (cdr chunks))))
-    (setf (%output-chunks stream) nil)
-    (setf (%output-size stream) 0 (%output-mid-line stream) nil)
-    result))
+    ;; A single buffer belongs exclusively to the stream until detached.
+    (unless chunks
+      (when (and buffer (eq used (%output-capacity stream)))
+        (setf (%output-buffer stream) nil (%output-capacity stream) 0
+              (%output-cursor stream) 0)
+        (return-from %get-output-stream-string buffer))
+      (let ((result (make-string used)))
+        (if (< used 8)
+            (dotimes (i used) (setf (schar result i) (schar buffer i)))
+            (%copy-into-buffer result 0 buffer 0 used))
+        (setf (%output-cursor stream) 0)
+        (return-from %get-output-stream-string result)))
+    (let* ((pos (%output-size stream)) (result (make-string (+ pos used))))
+      (unless (zerop used) (%copy-into-buffer result pos buffer 0 used))
+      (loop while chunks do
+        (let* ((chunk (car chunks)) (text (car chunk)) (n (cdr chunk)))
+          (setf pos (- pos n))
+          (%copy-into-buffer result pos text 0 n)
+          (setf chunks (cdr chunks))))
+      (setf (%output-chunks stream) nil (%output-size stream) 0
+            (%output-buffer stream) nil (%output-capacity stream) 0
+            (%output-cursor stream) 0 (%output-mid-line stream) nil)
+      result)))
 
 (defun %write-string (string &optional stream &key (start 0) end)
   ;; The caller may modify the source as soon as WRITE-STRING returns.
@@ -119,19 +143,17 @@
     ;; A separately copied string would also end the current character run.
     (when (and (%output-p stream) (null (%output-target stream))
                (not (%output-closed stream)) (plusp n) (<= n 1024))
-      (let* ((chunks (%output-chunks stream)) (chunk (car chunks))
-             (size (%output-size stream)))
-        (unless (and (consp chunk) (<= (+ (- size (cdr chunk)) n) (length (car chunk))))
-          (let ((capacity (if (consp chunk) (min 1024 (* 2 (length (car chunk)))) 8)))
-            (setf chunk (cons (make-string (max capacity n)) size))
-            (setf (%output-chunks stream) (cons chunk chunks))))
-        (let ((buffer (car chunk)) (pos (- size (cdr chunk))))
+      (let ((pos (%output-cursor stream)))
+        (when (> (+ pos n) (%output-capacity stream))
+          (%grow-buffer stream n)
+          (setf pos 0))
+        (let ((buffer (%output-buffer stream)))
           (if (< n 8)
               (dotimes (i n)
-                (setf (char buffer (+ pos i)) (char string (+ start i))))
-              (%copy-into-buffer buffer pos string start n))
-          (setf (%output-size stream) (+ size n))
-          (return-from %write-string string))))
+                (setf (schar buffer (+ pos i)) (char string (+ start i))))
+              (%copy-into-buffer buffer pos string start n)))
+        (setf (%output-cursor stream) (+ pos n))
+        (return-from %write-string string)))
     (let ((copy (make-string n)))
       (%copy-into-buffer copy 0 string start n)
       (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
@@ -145,15 +167,12 @@
 (defun %write-char (ch &optional stream)
   (if (and (%output-p stream) (null (%output-target stream))
            (not (%output-closed stream)) (characterp ch))
-      (let* ((chunks (%output-chunks stream))
-             (chunk (car chunks))
-             (size (%output-size stream)))
-        (unless (and (consp chunk) (< (- size (cdr chunk)) (length (car chunk))))
-          (let ((capacity (if (consp chunk) (min 1024 (* 2 (length (car chunk)))) 8)))
-            (setf chunk (cons (make-string capacity) size))
-            (setf (%output-chunks stream) (cons chunk chunks))))
-        (setf (char (car chunk) (- size (cdr chunk))) ch)
-        (setf (%output-size stream) (1+ size)))
+      (let ((pos (%output-cursor stream)))
+        (when (eq pos (%output-capacity stream))
+          (%grow-buffer stream 1)
+          (setf pos 0))
+        (setf (schar (%output-buffer stream) pos) ch)
+        (setf (%output-cursor stream) (1+ pos)))
       (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch)))
   ch)
 
