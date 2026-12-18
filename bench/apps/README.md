@@ -23,6 +23,28 @@ versus 614–623 ms by default. At 4 / 14, Babel took 456–492 ms versus
 226–363 ms. These short runs are noisy. They give little reason to
 increase the default heap for every application.
 
+### What moves during collection?
+
+A private build counted work in each [pause](collection-work.csv) during
+five checked diagnostic rounds on CPUs 0 and 1. The counters separate
+first copies into survivor space from subsequent promotions to old space.
+A pause can promote data made in an earlier phase. The extra tracing
+and separate phase calls make this unsuitable for comparing wall times.
+
+| Phase | Pauses | Pairs copied | Pairs promoted | Other bytes copied | Other bytes promoted | Pause ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Build records | 11 | 1,045,335 | 734,468 | 10,349,744 | 7,952,592 | 127 |
+| Encode | 64 | 307,587 | 686,979 | 109,179,792 | 30,650,512 | 280 |
+| Decode | 54 | 1,399,813 | 1,127,458 | 20,545,872 | 42,145,104 | 417 |
+| Check IDs | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Promoting 2.55 million pairs required a scan of each pair. That alone
+accounts for 79% of 3.25 million old-pair scans. Narrower dirty cards
+could only affect the remainder. Each input record already needs 12
+pairs including its outer list cell, and the decoded list has a similar
+shape. Even with no intermediate lists, five batches of 20,000 rows
+create around 2.4 million pairs for those two trees.
+
 ## Reusing argument lists in APPLY and CONCATENATE
 
 On the decode path through ACCUMULATOR-ADD-KEY, CL-JSON already has
