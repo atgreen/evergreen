@@ -1,5 +1,52 @@
 # Application comparison with SBCL
 
+## Where the generated code moves values
+
+![Stack operations and total instruction samples](instruction-mix.svg)
+
+The [instruction counts](instruction-mix.csv) cover the second verified
+request on CPUs 0 and 1 with the release leaf-buffer screen build and
+SBCL 2.6.11. Linux perf sampled cpu_core/instructions/upp at period
+200003 on the main thread. Total samples include native code. Stack
+counts include MOV and VMOV to or from RBP and RSP in generated code,
+decoded from EGCL jitdump or SBCL function starts. Adjacent reloads
+follow a store to the same address in the listing. Entry clears use a
+zeroing idiom before the first instruction outside the prologue pattern.
+Both are estimates. These categories are disjoint. Inline data and
+samples outside the maps limit attribution.
+
+Babel showed the biggest difference. EGCL recorded 11,880 stack moves
+in 37,363 samples versus four in 3,530 for SBCL. Six T1 conversion
+loops account for 26,119 EGCL samples. The T1 encoder stores a character
+code and copies it through three more frame slots. The SBCL UTF-16LE
+encoder shifts the code in registers and stores bytes directly.
+
+The [tiering run](babel-tiering.csv) used 14 checked requests in one
+fresh process per mode with 100 ticks per second. With automatic
+promotion the JIT map gained one local conversion body at each input
+boundary from request two through nine. With EGCL_AUTO_T2=0 it gained
+none. In a separate CPU profile on CPUs 4 and 5, EGCL spent 126 ms
+decoding and 85 ms encoding out of 240 ms. SBCL used 80 ms in total.
+The short SBCL profile had only 38 samples.
+
+## Special variable reads
+
+T2 DECODE-JSON-STRING has seven probes that mask the symbol address
+with 0x1f0 and compare identities. SBCL reads an offset from the
+symbol and indexes the thread directly, using the global cell if
+the thread slot is empty. In [instrumented processes](variable-read-misses.csv)
+running two CL-JSON requests, retaining one displaced entry per slot
+reduced occupied-slot misses from 9.20 million to 0.80 million.
+Each row includes setup. Addresses vary across launches. Folding high
+address bits into the index raised misses in the single-request run.
+
+[Four pairs per experiment](variable-read-trials.csv) on CPUs 2 and 3
+measured the second request without the diagnostic counters. Two-way
+lookup with 64 entries cut mean CL-JSON user cycles by 2.09% and
+raised CL-PPCRE cycles by 0.79%. Keeping 32 entries cut cycles by
+0.69% and 0.99%, respectively, but raised CL-PPCRE instructions by
+1.21%. Neither change was retained.
+
 ## Copying small leaf objects at 68431199
 
 EGCL used to allocate and index a separate box for each string,

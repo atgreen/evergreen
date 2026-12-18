@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="448" viewBox="0 0 900 448" font-family="sans-serif" fill="#183147"><rect width="900" height="448" fill="white"/>
+<text x="26" y="38" font-size="24">Retired instructions on the second application request</text>
+<text x="26" y="65" font-size="14">Linux x86-64  ·  CPUs 0 and 1  ·  One sample per 200,003 instructions  ·  Main thread only</text>
+<text x="26" y="136" font-size="17">CL-JSON</text>
+<text x="134" y="120" font-size="14">EGCL</text>
+<rect x="198" y="105" width="503.573" height="19" fill="#dce4eb"/>
+<rect x="198" y="105" width="77.077" height="19" fill="#176087"/>
+<text x="715" y="120" font-size="14">26,900 / 175,747</text>
+<text x="134" y="152" font-size="14">SBCL</text>
+<rect x="198" y="137" width="126.378" height="19" fill="#dce4eb"/>
+<rect x="198" y="137" width="9.602" height="19" fill="#ad551e"/>
+<text x="715" y="152" font-size="14">3,351 / 44,106</text>
+<text x="26" y="236" font-size="17">CL-PPCRE</text>
+<text x="134" y="220" font-size="14">EGCL</text>
+<rect x="198" y="205" width="136.487" height="19" fill="#dce4eb"/>
+<rect x="198" y="205" width="24.332" height="19" fill="#176087"/>
+<text x="715" y="220" font-size="14">8,492 / 47,634</text>
+<text x="134" y="252" font-size="14">SBCL</text>
+<rect x="198" y="237" width="30.960" height="19" fill="#dce4eb"/>
+<rect x="198" y="237" width="2.616" height="19" fill="#ad551e"/>
+<text x="715" y="252" font-size="14">913 / 10,805</text>
+<text x="26" y="336" font-size="17">Babel</text>
+<text x="134" y="320" font-size="14">EGCL</text>
+<rect x="198" y="305" width="107.057" height="19" fill="#dce4eb"/>
+<rect x="198" y="305" width="34.040" height="19" fill="#176087"/>
+<text x="715" y="320" font-size="14">11,880 / 37,363</text>
+<text x="134" y="352" font-size="14">SBCL</text>
+<rect x="198" y="337" width="10.115" height="19" fill="#dce4eb"/>
+<rect x="198" y="337" width="0.011" height="19" fill="#ad551e"/>
+<text x="715" y="352" font-size="14">4 / 3,530</text>
+<text x="26" y="401" font-size="14">Colored segments show sampled stack moves in generated code. The full bar includes runtime instructions.</text>
+<text x="26" y="426" font-size="14">Counts exclude implicit stack traffic from calls and returns. Sample counts measure instruction mix.</text>
+</svg>
