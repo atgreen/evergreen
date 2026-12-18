@@ -73,6 +73,29 @@ with tempfile.TemporaryDirectory() as tmp:
 (progn (setf (find-class 'integer) nil) (observe-optional 2 2))
 (progn (setf (find-class 'integer) *integer-class*) (observe-optional 3 2))
 (list (egcl-ext:generic-receiver-profile 'observe-optional) (egcl-ext:generic-receiver-profile-count 'observe-optional))
+(defgeneric route-pair (a b))
+(defmethod route-pair ((a t) (b t)) (values :default a))
+(defmethod route-pair ((a string) (b vector)) :strings)
+(defmethod route-pair ((a simple-vector) (b character)) :simple)
+(defparameter *plain* (vector 4))
+(defparameter *special* (make-string-output-stream))
+(dotimes (i 64) (route-pair *plain* *special*))
+(list (multiple-value-list (route-pair *plain* *special*)) (route-pair *plain* #\\a) (route-pair "x" "y") (route-pair "x" *special*))
+(egcl-ext:generic-receiver-profile 'route-pair)
+(defmethod route-pair ((a t) (b string-stream)) (list :stream (call-next-method)))
+(list (route-pair *plain* *special*) (route-pair *plain* #\\a))
+(defmethod route-pair ((a simple-vector) (b (eql *special*))) :exact)
+(dotimes (i 64) (route-pair *plain* (make-string-output-stream)))
+(list (route-pair *plain* *special*) (route-pair *plain* (make-string-output-stream)))
+(defgeneric send-byte (v n))
+(defmethod send-byte ((v t) (n t)) :number)
+(defmethod send-byte ((v vector) (n string)) :string)
+(dotimes (i 64) (send-byte "abc" i))
+(list (send-byte "abc" 0) (send-byte "abc" "xyz") (send-byte 'x "xyz"))
+(defparameter *visits* 0)
+(defmethod send-byte :before ((v t) (n t)) (incf *visits*))
+(dotimes (i 64) (send-byte "abc" i))
+*visits*
 (defgeneric route-buffer (x &optional y))
 (defmethod route-buffer ((x t) &optional y) :other)
 (defmethod route-buffer ((x vector) &optional y) :vector)
@@ -133,6 +156,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # total. Restoring the original class must reuse the first bin.
     assert lines[38] == "(((INTEGER 2) (SYMBOL 1)) 4)", lines
     assert lines[43:47] == ["3", "4", "5", "(((INTEGER 65) (SYMBOL 1)) 67)"], lines
+    # Warm a single primary. Vary both keys, then add a next method,
+    # an EQL specializer and an auxiliary method on the second generic.
+    assert lines[54:56] == ["((:DEFAULT #(4)) :SIMPLE :STRINGS :DEFAULT)",
+                            "((VECTOR 66) (STRING 2))"], lines
+    assert lines[57] == "((:STREAM :DEFAULT) :SIMPLE)", lines
+    assert lines[60] == "(:EXACT (:STREAM :DEFAULT))", lines
+    assert lines[65] == "(:NUMBER :STRING :NUMBER)", lines
+    assert lines[69] == "64", lines
     # CLASS-OF reports VECTOR for simple vectors even though a method
     # can specialize on SIMPLE-VECTOR. Recheck EQL and next methods on replacement.
     assert lines[-28:-26] == ["(:SIMPLE :VECTOR :STRING-STREAM :STREAM)",

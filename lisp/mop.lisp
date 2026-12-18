@@ -1006,7 +1006,7 @@
     (setf *receiver-profiles* (make-hash-table :test 'equal)))
   (or (gethash name *receiver-profiles*)
       (setf (gethash name *receiver-profiles*)
-            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil))))
+            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil nil))))
 
 (defun %observe-receiver (profile methods receiver &optional receiver-classes)
   ;; The live entry roots this same profile in its literal pool. Keep
@@ -1014,7 +1014,7 @@
   (unless (eq methods (aref profile 0))
     (setf (aref profile 11) nil (aref profile 12) nil
           (aref profile 13) (1+ (or (aref profile 13) 0))
-          (aref profile 14) nil (aref profile 15) nil
+          (aref profile 14) nil (aref profile 15) nil (aref profile 16) nil
           (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
@@ -1197,6 +1197,14 @@
 (defun %cache-selected-primary (name methods descriptor profile index sorted a b)
   ;; Both the single-method shortcut and general selection have proved
   ;; that just one primary applies to these exact arguments.
+  ;; A primitive key denotes a stable precedence, not merely the
+  ;; profiling class (VECTOR also covers other specialized arrays).
+  (when (and (cdr methods) (= (length (third (car sorted))) 2)
+             (null (fourth (car descriptor))) (%class-pair-methods methods))
+    (let ((left (%primitive-index a)) (right (%primitive-index b)))
+      (when (and left right)
+        (setf (svref profile 16)
+              (vector methods left right (second (car sorted)))))))
   (cond ((%receiver-only-methods methods)
          (%cache-primary profile sorted a index methods))
         ((and (%instance-p a) (%instance-p b) (%class-pair-methods methods))
@@ -1337,7 +1345,13 @@
 (defun %dispatch-two (name state a b profile)
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch-two (%combined-dispatch name state (list a b))))
-  (let ((methods (car state)))
+  (let ((methods (car state)) (pair (svref profile 16)))
+    (when (and pair (eq methods (svref pair 0))
+               (null (fourth (cadr state)))
+               (eql (svref pair 1) (%primitive-index a))
+               (eql (svref pair 2) (%primitive-index b)))
+      (%observe-receiver profile methods a)
+      (return-from %dispatch-two (funcall (svref pair 3) nil a b)))
     (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
                (%matches (car (third (car methods))) a)
                (%matches (second (third (car methods))) b))
