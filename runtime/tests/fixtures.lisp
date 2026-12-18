@@ -379,7 +379,9 @@
                   3 (lambda (id rev) (declare (ignore id rev)) reader))))))
 
 (dolist (ops '(((1 :copy 2 1) (2 :copy 3 2) (3 :return 3))
-               ((1 :copy 2 1) (2 :nil 2) (3 :return 2))
+               ;; Only one arm overwrites the alias. It still escapes at the join.
+               ((1 :copy 2 1) (2 :car 3 0) (3 :branch-nil 3 done)
+                (4 :nil 2) (5 :label done) (6 :return 2))
                ((1 :call 2 0 1) (2 :return 2))
                ((1 :nil 2) (2 :label top) (3 :call 3 0 2) (4 :copy 2 0)
                 (5 :branch-nil 3 top) (6 :return 3))
@@ -392,6 +394,13 @@
                ((1 :rplaca 2 0 1) (2 :return 2))
                ((1 :car 2 0) (2 :return 2 1))))
   (assert (not (shared-pair-reader-p (test-core 2 4 ops) 2))))
+
+;; An unconditional overwrite kills the alias. A later copy into a packed
+;; slot cannot expose the pair through an earlier call without a backedge.
+(assert (shared-pair-reader-p
+         (test-core 2 4 '((1 :copy 2 1) (2 :nil 2) (3 :return 2))) 2))
+(assert (shared-pair-reader-p
+         (test-core 2 4 '((1 :nil 2) (2 :call 3 0 2) (3 :copy 2 0) (4 :return 3))) 2))
 
 (assert (not (shared-pair-reader-p
               (test-core 2 5 '((1 :copy 2 1) (2 :copy 3 2) (3 :call 4 0 3) (4 :return 4))) 2)))
