@@ -98,3 +98,6 @@
 (ratio-results 4611686018427387903/4611686018427387902 4611686018427387902/4611686018427387903)
 (ratio-results 18446744073709551617/13 -1/4611686018427387904)
 (handler-case (/ 5/6 (parse-integer "0")) (division-by-zero () :zero))
+(let ((x 0)) (list (ldb (byte 8 4) (progn (incf x) -17)) (ldb (byte 5 81) (progn (incf x) (ash 3 82))) x))
+(list (ldb (byte 62 1) -1) (ldb (byte 8 100) -99) (ldb (byte 62 62) -4611686018427387904) (ldb (byte 9 70) 4611686018427387903))
+(handler-case (ldb (byte 8 3) 'bad) (type-error () :type))

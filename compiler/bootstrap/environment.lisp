@@ -969,7 +969,7 @@
                       (,(standard-name s "ASH") ,value ',count)))))
             (t form)))))
 
-(defun mask-fixnum (env operand mask fallback)
+(defun mask-fixnum (env operand mask fallback &optional (shift 0))
   ;; Bind once so neither the test nor the fallback repeats side effects.
   (let ((op (standard-name (environment-session env) "LOGAND")) (value (gensym)))
     (unless (or (member op (environment-shadowed env))
@@ -977,7 +977,7 @@
                 (assoc op (environment-macros env)))
       `(let ((,value ,operand))
          (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
-             (,op ,value ,mask)
+             (,op ,(if (zerop shift) value (list *ash-right* value shift)) ,mask)
              ,(funcall fallback value))))))
 
 (defun transform-mod (form env)
@@ -1009,9 +1009,12 @@
              (typep (third spec) '(unsigned-byte 62)))
         (let ((width (second spec)) (pos (third spec))
               (field (list 'quote (cons (second spec) (third spec)))))
-          (or (and (zerop pos) (<= width 62)
+          ;; A fixnum shifted past its sign bit has only sign extension.
+          ;; Check the original operand once and keep it for the slow path.
+          (or (and (<= width 62)
                    (mask-fixnum env (second args) (ash 4611686018427387903 (- width 62))
-                                (lambda (value) (list (standard-name s "LDB") field value))))
+                                (lambda (value) (list (standard-name s "LDB") field value))
+                                (min pos 62)))
               (list (standard-name s "LDB") field (second args))))
         form)))
 
