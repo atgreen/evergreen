@@ -65,3 +65,7 @@
 (mapcar #'extreme-order (list #'< #'> #'<= #'>=))
 (loop for a in *edges* collect (list (logior a most-negative-fixnum) (logior most-positive-fixnum a) (logior a -1) (logior a a)))
 (loop for a in *edges* collect (loop for k in (list -1 -61 -62 -63 most-negative-fixnum) collect (ash a k)))
+(loop for a in *edges* collect (list (ash a 0) (logior a) (logxor a)))
+(let ((n 0)) (list (ash (incf n) 0) (logior (incf n)) (funcall #'logxor (incf n)) n))
+(defun check-bit-identity (x) (list (handler-case (ash x 0) (type-error (c) (type-error-datum c))) (handler-case (logior x) (type-error (c) (type-error-datum c))) (handler-case (logxor x) (type-error (c) (type-error-datum c)))))
+(mapcar #'check-bit-identity '(nil t 3.5))

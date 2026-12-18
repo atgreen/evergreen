@@ -917,6 +917,15 @@
 
 (defvar *ash-right* (make-symbol "ASH-RIGHT"))
 
+(defun checked-bit-identity (numbers operand)
+  ;; Evaluate once. Bignums and invalid operands use the same integer
+  ;; validation as the library's unary bit operations.
+  (let ((value (gensym)))
+    `(let ((,value ,operand))
+       (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+           ,value
+           (,(intern "%BIT-OPERAND" numbers) ,value)))))
+
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
@@ -924,7 +933,8 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (unless (= 2 (length args)) (return-from transform-ash form))
     (let ((count (second args)) (numbers (world-number-package (session-world s))))
-      (cond ((typep count '(integer -62 -1))
+      (cond ((and numbers (eql count 0)) (checked-bit-identity numbers (first args)))
+            ((typep count '(integer -62 -1))
              (list *ash-right* (first args) (- count)))
             ;; The checked product promotes overflow. Keep ASH's integer
             ;; contract for other operands and quote the count on fallback
@@ -990,7 +1000,7 @@
          (op (call-name s form))
          (equality (eq op (standard-name s "="))))
     (when (and numbers (not equality) (consp args) (null (rest args)))
-      (return-from transform-binary-number (cons (intern "%BIT-OPERAND" numbers) args)))
+      (return-from transform-binary-number (checked-bit-identity numbers (first args))))
     (unless (and numbers (<= 2 (length args) (if equality 2 6)))
       (return-from transform-binary-number form))
     (let ((helper (intern (cond (equality "%NUMBER-EQUAL")
