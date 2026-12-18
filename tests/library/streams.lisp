@@ -33,3 +33,5 @@
 (let ((s (make-string-output-stream))) (write-string "a" s) (write-string (make-string 1025 :initial-element #\Newline) s) (let ((line (fresh-line s))) (write-char #\水 s) (let ((x (get-output-stream-string s))) (list line (length x) (char x 0) (char-code (char x 1026))))))
 (let ((s (make-string-output-stream)) (b (make-string-output-stream))) (write-char #\a s) (write-char #\b b) (write-string "123456789012345" s) (let ((a (get-output-stream-string s))) (write-char #\z s) (list a (get-output-stream-string s) (get-output-stream-string b))))
 (let ((s (make-string-output-stream))) (write-char #\λ s) (format s "~A~%" "23") (let ((a (fresh-line s))) (format s "~A" "abcdefghijklmnop") (write-char #\水 s) (let ((b (fresh-line s))) (list a b (get-output-stream-string s) (fresh-line s)))))
+(let ((s (make-string-output-stream))) (close s) (close s) (list (typep s 'string-stream) (open-stream-p s) (handler-case (write-string "x" s) (stream-error () :closed))))
+(let ((out (make-array 8 :element-type 'character :fill-pointer 0))) (with-output-to-string (s out) (write-char #\a s) (close s) (list (typep s 'string-stream) (coerce out 'list))))

@@ -194,9 +194,10 @@ def check_saved_streams(call, dump, disabled):
     if not disabled:
         # Sparse bundles keep accessor Core for the caller. Check the
         # linked binding guards even when the accessors never tier up.
+        # The target now encodes closed state, removing one reader guard.
         code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
-                   for i in range(len(code) - 9)) >= 7
+                   for i in range(len(code) - 9)) == 6
         # The cursor is the only tagged store outside the growth helper.
         assert code.count(bytes.fromhex("c6 04 0e 01")) == 1
         # Optional stream receivers share a single checked entry layout.

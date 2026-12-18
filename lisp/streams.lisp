@@ -7,13 +7,17 @@
 (defstruct (%output (:constructor %open (&optional target))
                     (:constructor %open-buffered (&aux (buffer (make-string 16)) (capacity 16)))
                     (:copier nil))
-  chunks (size 0) target closed mid-line buffer (cursor 0) (capacity 0))
+  chunks (size 0) target mid-line buffer (cursor 0) (capacity 0))
 
-;;; Standard output and error have a keyword target; they are not
-;;; string streams.
+;;; NIL denotes a live private buffer. Closed streams retain their
+;;; type without retaining the destination or needing a separate flag.
+(defun %output-closed (stream)
+  (let ((target (%output-target stream)))
+    (or (eq target :closed-string) (eq target :closed-terminal))))
+
 (defun %output-stream-type (stream)
   (let ((target (%output-target stream)))
-    (if (or (null target) (stringp target)) 'string-stream 'stream)))
+    (if (or (null target) (eq target :closed-string) (stringp target)) 'string-stream 'stream)))
 
 (defun %make-string-output-stream (&key (element-type 'character))
   (%require (eq element-type 'character))
@@ -25,7 +29,9 @@
   (%open target))
 
 (defun %close-output (stream)
-  (setf (%output-closed stream) t))
+  (setf (%output-target stream)
+        (if (eq (%output-stream-type stream) 'string-stream) :closed-string :closed-terminal))
+  t)
 
 (declaim (special *standard-output*))
 (defun %mid-line (destination)
@@ -135,7 +141,7 @@
     result))
 
 (defun %get-output-stream-string (stream)
-  (%require (not (or (%output-closed stream) (%output-target stream))))
+  (%require (null (%output-target stream)))
   (let* ((used (%output-cursor stream)) (buffer (%output-buffer stream))
          (chunks (%output-chunks stream)))
     ;; A single buffer belongs exclusively to the stream until detached.
@@ -160,7 +166,7 @@
     ;; Keep short writes and characters in the same growing chunks.
     ;; A separately copied string would also end the current character run.
     (when (and (%output-p stream) (null (%output-target stream))
-               (not (%output-closed stream)) (plusp n) (<= n 1024))
+               (plusp n) (<= n 1024))
       (let ((pos (%output-cursor stream)))
         (when (> (+ pos n) (%output-capacity stream))
           (%grow-buffer stream n)
@@ -187,7 +193,7 @@
 
 (defun %write-char (ch &optional stream)
   (if (and (%output-p stream) (null (%output-target stream))
-           (not (%output-closed stream)) (characterp ch))
+           (characterp ch))
       (let ((pos (%output-cursor stream)))
         (when (eq pos (%output-capacity stream))
           (%grow-buffer stream 1)
