@@ -15,3 +15,5 @@
 (let ((fn (lambda (a b) (list a b)))) (mapcar fn '(1 2 3) '(4 5)))
 (let* ((n 0) (xs (list 2 3)) (ys (mapcar #'identity (progn (incf n) xs)))) (setf (car ys) 9) (list n xs ys (mapcar #'1+ nil) (mapcar #'1+ '(7))))
 (list (mapcar #'floor '(1.5 3.25)) (handler-case (mapcar #'identity (cons 1 2)) (type-error () :dotted)))
+(let ((n 0)) (list (if (not (progn (incf n) (values nil 1))) :yes :no) (if (null (values n nil)) :empty :full) n))
+(let ((xs (list 1))) (list (if (not (not xs)) :yes :no) (if (null (pop xs)) 1 2) (if (null xs) 3 4)))

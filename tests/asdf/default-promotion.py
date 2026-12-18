@@ -300,8 +300,8 @@ def check_saved_list_scan(call, dump, disabled):
     assert installed(dump, marker) != disabled
     if not disabled:
         code = installed_body(dump, "%RASSOC-EQ", "EGCL-SEQUENCE")
-        # NULL branches on non-NIL. CONSP skips NIL before checking the tag.
-        assert bytes.fromhex("49 3b 47 20 0f 85") in code
+        # The cursor in RSI branches on NIL. CONSP checks the entry in RAX.
+        assert bytes.fromhex("49 3b 77 20 0f 84") in code
         assert bytes.fromhex("49 3b 47 20 0f 84") in code
     # Mutating a field changes the first match even after a moving GC.
     call(r"(setf (cdr (second *pairs*)) #\a)")

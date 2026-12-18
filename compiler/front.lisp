@@ -1474,6 +1474,16 @@ slots. Assign each ID before following any edge, including backedges."
              ;; Only lexical reads and literals can bypass argument copies.
              (let ((x (expand-for-core test env :compiler-macros :predicate)))
                (cond
+                 ;; Negating a condition swaps the two edges. Preserve
+                 ;; primary-value evaluation and expand the operand once.
+                 ((and (consp x) (consp (cdr x)) (null (cddr x))
+                       (or (eq (car x) 'not) (eq (car x) (standard-name s "NULL")))
+                       (not (member (car x) (environment-shadowed env)))
+                       (not (member (car x) (environment-notinline env))))
+                  (let ((yes (gensym)))
+                    (branch-if-false (second x) vars yes)
+                    (emit :jump else)
+                    (emit :label yes)))
                  ;; Nested IF consumes only the primary truth value.
                  ;; AND can share its failure edge and OR its success
                  ;; edge. Neither needs a materialized result at a join.
