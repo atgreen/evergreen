@@ -357,6 +357,29 @@ impl<'a> Chain<'a> {
         pinned_index(self.symbols, symbol)
     }
 
+    // A relocated LET name or an element of the live PROGV names list.
+    // The caller reserves the record and pushes it immediately on success.
+    unsafe fn bind_symbol(&mut self, exec: &mut Execution, symbol: usize, value: usize) -> Option<Kind> {
+        if let Some(index) = self.index(symbol) {
+            return match self.bind_pinned(index as u32, value) {
+                Ok(undo) => Some(Kind::Binding(undo)),
+                Err(_) => {
+                    exec.pending = exec.storage_error;
+                    None
+                }
+            };
+        }
+        // SAFETY: the caller supplies a valid tagged Lisp word. The heap
+        // header cannot move or change until this thread reaches a poll.
+        if symbol & TAG_MASK as usize != HEAP_TAG as usize
+            || !unsafe { Self::has_symbol_header(symbol - HEAP_TAG as usize) }
+        {
+            exec.pending = exec.type_error;
+            return None;
+        }
+        Some(self.bind_fresh(symbol, value))
+    }
+
     fn bind_pinned(
         &mut self,
         index: u32,
@@ -907,44 +930,53 @@ pub(super) unsafe extern "C" fn control(
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     match op {
-        CTRL_PROGV | CTRL_PROGV_LISTS => {
-            // Lisp validated the names. Snapshot short lists before changing
-            // any binding. Long lists and other targets use a vector packet.
-            let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
-            let mut short = [0usize; 1 + 2 * PROGV_LIST_LIMIT as usize];
-            let mut used = 0;
-            let mut vector = None;
-            if op == CTRL_PROGV_LISTS && key & TAG_MASK as usize == LIST_TAG as usize {
-                heap.advance(exec.cons_next);
-                let (mut names, mut values) = (key, landing);
-                used = 1;
-                while names != exec.nil {
-                    let Some((symbol, next)) = heap.fields(names).filter(|_| used < short.len())
-                    else {
-                        exec.pending = exec.type_error;
-                        return 0;
-                    };
-                    short[used] = symbol;
-                    names = next;
-                    if values != exec.nil {
-                        let Some((value, next)) = heap.fields(values) else {
-                            exec.pending = exec.type_error;
-                            return 0;
-                        };
-                        short[used + 1] = value;
-                        short[0] += 2;
-                        values = next;
-                    }
-                    used += 2;
-                }
-            } else {
-                vector = heap.objects.vector_elements(key);
+        CTRL_PROGV_LISTS if key & TAG_MASK as usize == LIST_TAG as usize => {
+            // Snapshot short lists before changing any binding. As for
+            // APPLY, fixed nursery bounds cover every thread-local grant.
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            let mut pairs = [(0, 0); PROGV_LIST_LIMIT as usize];
+            let (mut names, mut values) = (key, landing);
+            let mut count = 0;
+            while names != exec.nil {
+                let Some((symbol, next)) = heap.fields_unlocked(names).filter(|_| count < pairs.len())
+                else {
+                    exec.pending = exec.type_error;
+                    return 0;
+                };
+                names = next;
+                let value = if values == exec.nil {
+                    MARKER_TAG as usize
+                } else if let Some((value, next)) = heap.fields_unlocked(values) {
+                    values = next;
+                    value
+                } else {
+                    exec.pending = exec.type_error;
+                    return 0;
+                };
+                pairs[count] = (symbol, value);
+                count += 1;
             }
-            let len = used + vector.as_ref().map_or(0, ExactSizeIterator::len);
-            let mut packet = short[..used]
-                .iter()
-                .copied()
-                .chain(vector.into_iter().flatten());
+            if chain.records.try_reserve(1 + count).is_err() {
+                exec.pending = exec.storage_error;
+                return 0;
+            }
+            let depth = packets.depth();
+            chain.records.push(Record { owner, depth, landing: 0, kind: Kind::Progv });
+            for &(symbol, value) in &pairs[..count] {
+                let Some(kind) = (unsafe { chain.bind_symbol(exec, symbol, value) }) else {
+                    return 0;
+                };
+                chain.records.push(Record { owner, depth, landing: 0, kind });
+            }
+        }
+        CTRL_PROGV | CTRL_PROGV_LISTS => {
+            // Long lists and other targets use a vector under the heap lock.
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            let Some(mut packet) = heap.objects.vector_elements(key) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let len = packet.len();
             if len % 2 == 0 {
                 exec.pending = exec.type_error;
                 return 0;
@@ -1003,36 +1035,25 @@ pub(super) unsafe extern "C" fn control(
             }
         },
         CTRL_BIND | CTRL_BIND_SYMBOL => {
-            // Resident code supplies a relocated symbol in place of the
-            // stable index used by closed image code.
-            let index = if op == CTRL_BIND_SYMBOL {
-                chain.index(landing)
-            } else if landing < chain.globals.len() {
-                Some(landing)
-            } else {
-                exec.pending = exec.type_error;
-                return 0;
-            };
             // Reserve before publishing either kind of binding.
             if chain.records.try_reserve(1).is_err() {
                 exec.pending = exec.storage_error;
                 return 0;
             }
-            let kind = if let Some(index) = index {
-                let Ok(undo) = chain.bind_pinned(index as u32, key) else {
+            let kind = if op == CTRL_BIND_SYMBOL {
+                let Some(kind) = (unsafe { chain.bind_symbol(exec, landing, key) }) else {
+                    return 0;
+                };
+                kind
+            } else if landing < chain.globals.len() {
+                let Ok(undo) = chain.bind_pinned(landing as u32, key) else {
                     exec.pending = exec.storage_error;
                     return 0;
                 };
                 Kind::Binding(undo)
             } else {
-                let symbol = landing;
-                if symbol & TAG_MASK as usize != HEAP_TAG as usize
-                    || !unsafe { Chain::has_symbol_header(symbol - HEAP_TAG as usize) }
-                {
-                    exec.pending = exec.type_error;
-                    return 0;
-                }
-                chain.bind_fresh(symbol, key)
+                exec.pending = exec.type_error;
+                return 0;
             };
             chain.records.push(Record {
                 owner,

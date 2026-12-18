@@ -1,0 +1,7 @@
+workload,runtime,samples,decoded,stack_store,stack_load,adjacent_reload,entry_clear
+json,egcl,175747,103287,11533,7718,4892,2757
+json,sbcl,44106,38921,2021,1324,6,0
+ppcre,egcl,47634,26906,3961,2065,1660,806
+ppcre,sbcl,10805,10496,538,373,2,0
+babel,egcl,37363,36863,4962,5486,907,525
+babel,sbcl,3530,3511,4,0,0,0

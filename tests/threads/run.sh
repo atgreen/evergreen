@@ -23,11 +23,10 @@ done
 # arithmetic; exact fixnum operations that cannot allocate; stores into
 # nursery conses; a compare-and-swap of a fixnum into an old vector
 # (access-43/0x4); APPLY spreading a list (EXTEND-VALUES, which no longer
-# locks at all); and FBOUNDP and SYMBOL-FUNCTION of image functions
-# (symbol-9, READ-FUNCTION); bignum kernels and printed digits
-# (locked_key); and hashing, comparing and copying the characters of
-# strings (INSTALL-CODE modes 4-6, once all behind the lock as
-# locked_install). EGCL_LOCK_TRACE counts the locked fallbacks.
+# locks at all), FBOUNDP and SYMBOL-FUNCTION of image functions
+# (symbol-9, READ-FUNCTION), bignum kernels and printed digits (locked_key),
+# character hashing, comparison and copying (locked_install), and x86-64
+# short PROGV lists (locked_control). EGCL_LOCK_TRACE counts fallbacks.
 trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector 0)))
   (egcl-ext:gc :full t)
   (mapc (function egcl-thread:join-thread)
@@ -52,10 +51,20 @@ trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector
                   (incf s (/ (* 2 i) 2))
                   (egcl-ext:atomic-incf (svref v 0))
                   (incf s (apply (function max) (list 1 2 i)))
+                  (progv (list (quote *print-base*)) (list 10)
+                    (incf s *print-base*))
                   (when (and (fboundp (quote print-object)) (symbol-function (quote car)))
-                    (incf s)))))))))
+                    (incf s))))))))
+  (unless (= (svref v 0) 1200000) (error "Incomplete lock probe"))
+  (write-line "LOCK-PROBE-DONE")
   (uiop:quit))' 2>&1)
-for site in locked_key locked_format locked_arithmetic locked_store_slot symbol-6 symbol-7 symbol-9 access-43/0x4 locked_extend_values locked_install; do
+if ! grep -qx LOCK-PROBE-DONE <<<"$trace"; then
+    echo "FAIL lock probe did not finish"
+    tail -20 <<<"$trace"
+    status=1
+fi
+for site in locked_key locked_format locked_arithmetic locked_store_slot symbol-6 symbol-7 symbol-9 access-43/0x4 locked_extend_values locked_install locked_control; do
+    if [[ $site == locked_control && $(uname -m) != x86_64 ]]; then continue; fi
     locked=$(awk -v site=$site '$NF == site {n += $2} END {print n + 0}' <<<"$trace")
     if (( locked < 1000 )); then
         echo "PASS $site without the heap lock ($locked locked)"

@@ -1,5 +1,89 @@
 # Generic function dispatch
 
+## Two-argument method selection at c07a5414
+
+![First-batch timings and CPU stacks](dispatch-c07a5414.svg)
+
+Following WRITE-DELIMITER down the [YASON stacks](paths-c07a5414.csv)
+showed repeated searches for applicable methods. EGCL now reuses a
+single primary method when both primitive types and the method list
+still match. On the second batch, dispatch for two arguments fell from
+94 to 38 ms. The method search went from 51 ms to zero observed samples.
+Receiver observation rose from 4 to 19 ms. These inclusive times overlap.
+
+[Six fresh groups](dispatch-c07a5414.csv) alternated the previous build,
+this build and SBCL with the reverse order. On CPUs 4 and 5, YASON fell
+from 378 to 263 ms, still 6.9× SBCL at 38 ms. Five groups improved.
+The independent [field count](pair.lisp) on CPUs 6 and 7 fell from 85
+to 42 ms versus 5.5 ms for SBCL. All six groups improved. Paired median
+ratios and bootstrap intervals were 0.686 [0.502, 0.970] and
+0.434 [0.390, 0.877]. Compare within each run because host load varied.
+
+[Four alternating pairs](controls-c07a5414.csv) showed mean cycle changes
+of −0.09% for CL-JSON, −1.21% for CL-PPCRE and −2.72% for Babel.
+One Babel pair fell 12.86%, so the mean gives weak evidence of a gain.
+
+## Printing integers at 47966821
+
+![First-batch YASON and offset timings with CPU stacks](dispatch-47966821.svg)
+
+EGCL's 512-byte T1 PRINC entry delegated to FORMAT and its 9,556-byte
+control interpreter. SBCL's 316-byte PRINC reached its integer output
+routine through OUTPUT-OBJECT. EGCL now sends fresh digits directly
+for non-pretty integer output. It still checks the stream and honors
+the current print base and radix. The [inclusive profiles](paths-47966821.csv)
+put first-batch PRINC at 290 ms before and 27 ms after. No samples
+remained under the control interpreter. On the second batch PRINC
+fell from 233 to 30 ms, versus about 13 ms on SBCL.
+
+[Six fresh groups](dispatch-47966821.csv) alternated bee2031e, 47966821,
+SBCL 2.6.11 and the reverse on CPUs 2 and 3. YASON fell from 437 to
+269 ms, still 12.8× the SBCL median of 21 ms. The independent
+[hexadecimal listing](output.lisp) fell from 136 to 18 ms. Feed it
+to each executable and check OUTPUT-PASSED. Paired median ratios were
+0.617 [0.442, 0.896] and 0.193 [0.120, 0.208] using the bootstrap
+procedure below. Both improvements held in all six groups.
+
+[Four alternating control pairs](controls-47966821.csv) gave mean cycle
+changes of −1.63% for JSON and +2.20% for CL-PPCRE. The Babel mean
+of −13.0% includes a −43% outlier. The host was shared.
+
+
+## Simple vectors and string streams at bee2031e
+
+![Elapsed times and matched first-batch YASON stacks](dispatch-bee2031e.svg)
+
+YASON invokes a generic function for indentation even when the selected
+method does nothing. SBCL emitted a 28-byte fast method for that case.
+EGCL's T1 generic entry was 2,911 bytes and called the method selector
+on each ordinary string stream. The primitive table now covers built-in
+string streams and simple vectors. It distinguishes the latter from
+other vectors while reporting VECTOR for receiver profiles. EQL hits
+and methods that need a next method retain full selection.
+
+[Inclusive profile times](paths-bee2031e.csv) show first-batch indentation
+falling from 311 to 49 ms. Receiver observation fell from 305 to 35 ms.
+These times overlap. Zeros mean no matching frame sampled. SBCL had only
+20 samples on the first batch and 14 on the second. The second EGCL batch
+spent 233 of 460 ms in PRINC, versus about 13 of 30 ms on SBCL.
+
+[Six fresh groups](dispatch-bee2031e.csv) on CPUs 0 and 1 compared 9a925807,
+bee2031e and SBCL 2.6.11 in that order and its reverse. Use the YASON
+procedure below and feed [storage.lisp](storage.lisp) to the same three
+executables. Storage counts input stream, simple vector and string sizes
+through distinct methods. Median elapsed fell from 1.058 to 0.764 s for
+YASON and from 169 to 38 ms for storage. Median paired ratios were 0.672
+[0.645, 0.766] and 0.248 [0.151, 0.298] respectively, with 95% bootstrap
+intervals from 10,000 resamples of six groups and seed 5066. The host
+was shared. YASON still took 20.6× the 37 ms SBCL median.
+
+[Warm controls](controls-bee2031e.csv) on CPUs 4 and 5 gave mean cycle
+changes of +0.14% for JSON, −0.64% for Babel and +1.48% for CL-PPCRE.
+A further twelve CL-PPCRE pairs averaged +3.09% with eleven slower.
+Each process ran one warmup before alternating measured requests.
+
+## Mixed receivers
+
 Run the checked mixed-receiver probe from the repository root.
 
 ```sh

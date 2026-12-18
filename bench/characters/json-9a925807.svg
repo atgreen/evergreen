@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="824" viewBox="0 0 1080 824">
+<title>Evergreen Common Lisp • 9a925807 compared with eeef5066 and SBCL</title>
+<rect width="1080" height="824" fill="#f6f9fb"/>
+<style>text{font:18px system-ui,sans-serif;fill:#19354a;font-variant-numeric:tabular-nums}.title{font-size:34px;font-weight:700}.head{font-size:22px;font-weight:650}.note{font-size:16px;fill:#456074}.gain{font-size:23px;font-weight:700;fill:#096857}</style>
+<text class="title" x="44" y="60">Evergreen Common Lisp · JSON performance</text>
+<text class="note" x="44" y="94">Median elapsed seconds on Linux x86-64. Each panel has its own scale. Dots show individual runs.</text>
+<rect x="28" y="126" width="1024" height="310" rx="12" fill="white"/><text class="head" x="52" y="168">CL-JSON · five round trips</text><text class="gain" x="1026" y="168" text-anchor="end">68.6% less time</text>
+<text x="52" y="219">EGCL eeef5066</text><rect x="229" y="203" width="539.98" height="20" rx="3" fill="#75899d"/><text x="1026" y="219" text-anchor="end">10.3260 s</text>
+<circle cx="719.40" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="746.71" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="768.98" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="869.00" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="834.62" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="764.92" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="843.92" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<text x="52" y="271">EGCL 9a925807</text><rect x="229" y="255" width="169.62" height="20" rx="3" fill="#00796a"/><text x="1026" y="271" text-anchor="end">3.2437 s</text>
+<circle cx="399.84" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="413.44" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="373.82" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="398.62" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="423.99" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="396.36" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="388.96" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<text x="52" y="323">SBCL 2.6.11</text><rect x="229" y="307" width="45.87" height="20" rx="3" fill="#b66219"/><text x="1026" y="323" text-anchor="end">0.8771 s</text>
+<circle cx="269.69" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="279.54" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="270.63" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="274.87" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="283.00" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="269.84" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="276.28" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<text class="note" x="52" y="379">7 groups · 7 faster with 9a925807 · 75.0% of the gap closed · 3.70× SBCL time remaining</text>
+<text class="note" x="52" y="408">Median paired time ratio 0.312 · 95% bootstrap interval 0.265–0.348</text>
+<rect x="28" y="459" width="1024" height="310" rx="12" fill="white"/><text class="head" x="52" y="501">YASON · three encodes of integers and strings</text><text class="gain" x="1026" y="501" text-anchor="end">44.8% less time</text>
+<text x="52" y="552">EGCL eeef5066</text><rect x="229" y="536" width="597.92" height="20" rx="3" fill="#75899d"/><text x="1026" y="552" text-anchor="end">1.7931 s</text>
+<circle cx="743.32" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="852.09" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="736.94" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="869.00" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="834.76" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="819.09" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<text x="52" y="604">EGCL 9a925807</text><rect x="229" y="588" width="330.24" height="20" rx="3" fill="#00796a"/><text x="1026" y="604" text-anchor="end">0.9903 s</text>
+<circle cx="582.72" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="468.91" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="606.55" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="535.76" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="586.67" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="494.73" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<text x="52" y="656">SBCL 2.6.11</text><rect x="229" y="640" width="7.17" height="20" rx="3" fill="#b66219"/><text x="1026" y="656" text-anchor="end">0.0215 s</text>
+<circle cx="237.34" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="241.34" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="236.34" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="236.00" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="235.67" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="235.34" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<text class="note" x="52" y="712">6 groups · 6 faster with 9a925807 · 45.3% of the gap closed · 46.06× SBCL time remaining</text>
+<text class="note" x="52" y="741">Median paired time ratio 0.535 · 95% bootstrap interval 0.418–0.716</text>
+<text class="note" x="44" y="805">Intel Core Ultra 7 255H · CPUs 0 and 1 · Default EGCL tiering · Fresh processes · December 2026</text></svg>

@@ -2429,20 +2429,25 @@ def check_double_map(call, work):
             ("map-sub", "(a b n) (dotimes (i n a) (decf (aref a i) (aref b i)))",
              "*map-out* *map-b*", "subpd")):
         assert call(f"(defun {fn} {form})") == fn.upper()
-        deadline = time.monotonic() + 30
-        while call(f"(egcl-ext:function-tier '{fn})") != "2":
-            assert time.monotonic() < deadline, fn
-            assert call(f"(dotimes (k 60) ({fn} {args} 512))") == "NIL"
-            time.sleep(.02)
-        body = list(installed((work / "profile.dump").read_bytes(),
-                              "COMMON-LISP-USER::" + fn.upper()))[-1]
-        rows = decode(body, work)
-        i = next(i for i, (_, op) in enumerate(rows) if op.startswith(opcode))
-        assert [op.split()[0] for _, op in rows[i-2:i+5]] == [
-            "movupd", "movupd", opcode, "movupd", "add", "cmp", "jb"]
-        assert int(rows[i+4][1].split()[1], 16) == rows[i-2][0]
-        assert call(f"(let ((start (egcl-prim:clock 5))) ({fn} {args} 512) "
-                    "(- (egcl-prim:clock 5) start))") == "0"
+        # A direct call must use the guarded loop before any hot samples.
+        for tier in ("T1", "T2"):
+            if tier == "T2":
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline, fn
+                    assert call(f"(dotimes (k 60) ({fn} {args} 512))") == "NIL"
+                    time.sleep(.02)
+            else:
+                assert call(f"(egcl-ext:function-tier '{fn})") == "1"
+            body = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + fn.upper(), tier))[-1]
+            rows = decode(body, work)
+            i = next(i for i, (_, op) in enumerate(rows) if op.startswith(opcode))
+            assert [op.split()[0] for _, op in rows[i-2:i+5]] == [
+                "movupd", "movupd", opcode, "movupd", "add", "cmp", "jb"]
+            assert int(rows[i+4][1].split()[1], 16) == rows[i-2][0]
+            assert call(f"(let ((start (egcl-prim:clock 5))) ({fn} {args} 512) "
+                        "(- (egcl-prim:clock 5) start))") == "0"
     for n in (0, 1, 2, 3, 255, 256, 257, 512, 513):
         result = call(f"(let ((v {array('1d0')})) (and (eq v (map-add v v *map-b* {n})) "
                       f"(loop for i below 514 always (= (aref v i) (if (< i {n}) 3d0 1d0))) "
@@ -2527,18 +2532,22 @@ def check_octet_sum(call, work):
         limit = "n" if extra else "(length a)"
         call(f"(defun {fn} ({args}) (let ((s {init})) (dotimes (i {limit} s) "
              "(incf s (aref a i)))))")
-        deadline = time.monotonic() + 30
-        while call(f"(egcl-ext:function-tier '{fn})") != "2":
-            assert time.monotonic() < deadline, fn
-            assert call(f"(dotimes (i 60) ({fn} *bytes-to-sum*{extra}))") == "NIL"
-            time.sleep(.02)
-        body = list(installed((work / "profile.dump").read_bytes(),
-                              "COMMON-LISP-USER::" + fn.upper()))[-1]
-        rows = decode(body, work)
-        i = next(i for i, (_, op) in enumerate(rows) if op.startswith("psadbw"))
-        assert [op.split()[0] for _, op in rows[i-1:i+5]] == [
-            "movdqu", "psadbw", "paddq", "add", "cmp", "jb"]
-        assert int(rows[i+4][1].split()[1], 16) == rows[i-1][0]
+        for tier in ("T1", "T2"):
+            if tier == "T1":
+                assert call(f"({fn} *bytes-to-sum*{extra})") == "130815"
+            else:
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline, fn
+                    assert call(f"(dotimes (i 60) ({fn} *bytes-to-sum*{extra}))") == "NIL"
+                    time.sleep(.02)
+            body = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + fn.upper(), tier))[-1]
+            rows = decode(body, work)
+            i = next(i for i, (_, op) in enumerate(rows) if op.startswith("psadbw"))
+            assert [op.split()[0] for _, op in rows[i-1:i+5]] == [
+                "movdqu", "psadbw", "paddq", "add", "cmp", "jb"]
+            assert int(rows[i+4][1].split()[1], 16) == rows[i-1][0]
     for n in (0, 1, 15, 16, 17, 31, 32, 255, 256, 257, 511, 512, 513):
         assert call(f"(byte-prefix *bytes-to-sum* {n} -77)") == str(255*n - 77)
     assert call("(byte-sum *bytes-to-sum*)") == "130815"
@@ -3265,6 +3274,12 @@ def check_double_reductions(call):
                     "(let ((s 0d0)) (declare (type double-float s)) "
                     f"(dotimes (i (length a) s) ({step} s {expr}))))") == fn.upper()
         invoke = f"({fn} v{' v' if name == 'dot' else ''})"
+        # T1 must recognize a double accumulator before trying a byte sum.
+        # Ten reductions allocate one boxed result each, even across polls.
+        allocation = (f"(let ((v *reduce-data*) (n (egcl-prim:clock 5))) "
+                      f"(dotimes (i 10) {invoke}) (- (egcl-prim:clock 5) n))")
+        assert call(f"(egcl-ext:function-tier '{fn})") == "1", fn
+        assert call(allocation) == "160", fn
         deadline = time.monotonic() + 30
         while call(f"(egcl-ext:function-tier '{fn})") != "2":
             assert time.monotonic() < deadline
@@ -3272,8 +3287,7 @@ def check_double_reductions(call):
             time.sleep(.02)
         for n in (0, 1, 255, 256, 257, 513):
             assert call(f"(let ((v {array(n)})) (= {invoke} {n * factor}d0))") == "T"
-        assert call(f"(let ((v *reduce-data*) (n (egcl-prim:clock 5))) "
-                    f"(dotimes (i 10) {invoke}) (- (egcl-prim:clock 5) n))") == "160"
+        assert call(allocation) == "160", fn
 
     # Recover in the second chunk with the old accumulator and failing index.
     assert call(f"(let ((v {array(300)})) "

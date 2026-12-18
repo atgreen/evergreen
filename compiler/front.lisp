@@ -3290,14 +3290,14 @@ slots. Assign each ID before following any edge, including backedges."
                     (when (= count 2) (x64-linked-writer c slot desc nil))
                     (when (= count 1) (x64-linked-reader c slot desc)))))))))))
 
-(defun emit-core-t1 (core id revision &optional local-rest)
+(defun emit-core-t1 (core id revision &optional local-rest packed-loop-encoder)
   (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (profiled-loop-headers core)
                             (core-function-minimum core) (core-function-rest-p core)
                             nil nil nil nil nil nil nil nil nil nil
                             (and local-rest (core-function-stack-rest-site core))
-                            nil nil nil t nil (image-accessor-guard core))))
+                            nil nil nil t nil (image-accessor-guard core) nil packed-loop-encoder)))
 
 (defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region
@@ -3339,8 +3339,10 @@ slots. Assign each ID before following any edge, including backedges."
     ;; Allocate on the first mention in a region. Retire a slot only after
     ;; the complete instruction, including every packet output and
     ;; repeated operand.
-    (loop for instruction in ops
-          for retire = nil for ended = nil do
+    (loop with prior = nil with omitted = nil
+          for instruction in ops
+          for retire = nil for ended = nil
+          for copy = (and (eq (second instruction) :copy) (fourth instruction)) do
       (flet ((home (i)
                (let ((slot (or (aref index i)
                                (setf (aref index i) (if free (pop free) (prog1 width (incf width)))))))
@@ -3350,8 +3352,28 @@ slots. Assign each ID before following any edge, including backedges."
                    (push slot retire))
                  slot)))
         (map-core-homes instruction #'home))
+      ;; An adjacent copy is the last use of this block-local value.
+      ;; Redirect the producer before retiring its temporary. Keep typed
+      ;; destinations separate and never introduce an input/output alias.
+      ;; The operand spine was rebuilt by MAP-CORE-HOMES, so the original
+      ;; producer and its operation ID remain available for recovery.
+      (cond ((and copy (member copy ended)
+                  (member (second prior) '(:copy :constant :literal :symbol :nil :string
+                                           :add :sub :char :schar :char-code :code-char
+                                           :logand :aref :svref :car :cdr :call))
+                  (eql (third prior) (fourth instruction))
+                  (not (member (third instruction) (cdddr prior)))
+                  (not (loop for (home) in (core-function-types core)
+                             thereis (eql (aref index home) (third instruction)))))
+             (setf (third prior) (third instruction))
+             (unless omitted (setf omitted (make-hash-table :test #'eq)))
+             (setf (gethash instruction omitted) t))
+            (t (setf prior instruction)))
       (dolist (i ended) (setf (aref index i) nil))
-      (setf free (nconc retire free)))
+      (setf free (nconc retire free))
+      finally (when omitted
+                (setf (core-function-operations core)
+                      (loop for op in ops unless (gethash op omitted) collect op))))
     ;; Fixed slots remain distinct but may move past packed temporaries.
     (setf (core-function-types core)
           (loop for (i . spec) in (core-function-types core)

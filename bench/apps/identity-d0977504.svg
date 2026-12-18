@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="285" viewBox="0 0 900 285" font-family="sans-serif" fill="#173451"><rect width="900" height="285" fill="#fafbfc"/>
+<text x="25" y="36" font-size="24">CPU cycles after sweeping only assigned identity hashes</text>
+<text x="25" y="64" font-size="15">Four alternating pairs per workload. Left of zero means fewer cycles. Diamonds show the mean.</text>
+<path d="M205 100v155" stroke="#d8e0e8"/>
+<text x="191" y="93" font-size="15">-15%</text>
+<path d="M330 100v155" stroke="#d8e0e8"/>
+<text x="316" y="93" font-size="15">-10%</text>
+<path d="M455 100v155" stroke="#d8e0e8"/>
+<text x="441" y="93" font-size="15">-5%</text>
+<path d="M580 100v155" stroke="#50647a"/>
+<text x="566" y="93" font-size="15">0%</text>
+<path d="M705 100v155" stroke="#d8e0e8"/>
+<text x="691" y="93" font-size="15">5%</text>
+<text x="25" y="134" font-size="18">CL-JSON</text>
+<circle cx="555.1720386578344" cy="117" r="4" fill="#06766e"><title>Pair 1   -0.99%</title></circle>
+<circle cx="540.8987436480418" cy="125" r="4" fill="#06766e"><title>Pair 2   -1.56%</title></circle>
+<circle cx="529.9079597173479" cy="133" r="4" fill="#06766e"><title>Pair 3   -2.00%</title></circle>
+<circle cx="550.0464322505064" cy="141" r="4" fill="#06766e"><title>Pair 4   -1.20%</title></circle>
+<path d="M544.0062935684326 122l7 7 -7 7 -7 -7z" fill="#173451"/>
+<text x="790" y="134" font-size="18">-1.44%</text>
+<text x="25" y="183" font-size="18">CL-PPCRE</text>
+<circle cx="501.7435673365273" cy="166" r="4" fill="#06766e"><title>Pair 1   -3.13%</title></circle>
+<circle cx="473.6378498230546" cy="174" r="4" fill="#06766e"><title>Pair 2   -4.25%</title></circle>
+<circle cx="478.451284232235" cy="182" r="4" fill="#06766e"><title>Pair 3   -4.06%</title></circle>
+<circle cx="461.61964246911634" cy="190" r="4" fill="#06766e"><title>Pair 4   -4.74%</title></circle>
+<path d="M478.86308596523327 171l7 7 -7 7 -7 -7z" fill="#173451"/>
+<text x="790" y="183" font-size="18">-4.05%</text>
+<text x="25" y="232" font-size="18">Babel</text>
+<circle cx="729.2509787837354" cy="215" r="4" fill="#c04922"><title>Pair 1   +5.97%</title></circle>
+<circle cx="220.95452838484772" cy="223" r="4" fill="#06766e"><title>Pair 2   -14.36%</title></circle>
+<circle cx="674.7463565039469" cy="231" r="4" fill="#c04922"><title>Pair 3   +3.79%</title></circle>
+<circle cx="570.0640062990307" cy="239" r="4" fill="#06766e"><title>Pair 4   -0.40%</title></circle>
+<path d="M548.7539674928902 220l7 7 -7 7 -7 -7z" fill="#173451"/>
+<text x="790" y="232" font-size="18">-1.25%</text>
+</svg>

@@ -574,13 +574,25 @@
                 (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
                 control (and *print-radix* (member op '(:s :a)) t)))
 
+(defun %send-plan-pieces (dest pieces size)
+  ;; Plans produce whole strings. Copy them directly into the final
+  ;; result in reverse order, then dispatch to the destination once.
+  (let ((result (make-string size)))
+    (dolist (piece pieces)
+      (let ((n (length piece)))
+        (decf size n)
+        (%copy-into-buffer result size piece 0 n)))
+    (%send dest result)))
+
 (defun %render-plan (dest plan args control)
-  (let ((out (%open)) (frames nil) (lower 0) (mid (%mid-line dest)))
+  (let ((pieces nil) (size 0) (frames nil) (lower 0) (mid (%mid-line dest)))
     (labels ((bad () (%invalid-format control))
              (take () (unless (consp args) (bad)) (pop args))
              (emit (text)
                (when (plusp (length text))
-                 (%send out (if (plusp lower) (string-downcase text) text))
+                 (let ((piece (if (plusp lower) (string-downcase text) text)))
+                   (push piece pieces)
+                   (incf size (length piece)))
                  (setf mid (not (eql (char text (1- (length text))) #\Newline))))))
       (loop while plan do
         (let* ((op (pop plan)) (kind (if (consp op) (car op) op)))
@@ -614,7 +626,7 @@
                      (setf args inner)))))
             ((:escape :repeat :end-block)
              (unless (and (eq kind :escape) args)
-               (unless frames (return-from %render-plan (%send dest (%get-output-stream-string out))))
+               (unless frames (return-from %render-plan (%send-plan-pieces dest pieces size)))
                (let ((frame (car frames)))
                  (setf lower (aref frame 3))
                  (if (and (eq kind :repeat) args)
@@ -632,7 +644,7 @@
             (otherwise
              (if (stringp op) (emit op)
                  (emit (%plan-text op (take) control)))))))
-      (%send dest (%get-output-stream-string out)))))
+      (%send-plan-pieces dest pieces size))))
 
 (defun %format-one (destination value op prefix suffix)
   ;; Resolve the destination before printing, as in %RENDER-PLAN.

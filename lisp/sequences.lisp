@@ -135,6 +135,17 @@
           (setf sources (cdr sources))))
       (%finish kind out n))))
 
+;;; %JOIN only advances its local cursor. Reuse a short proper list
+;;; without spreading it into a packet and rebuilding it as &REST.
+;;; Defer long, dotted and circular lists to the usual APPLY checks.
+(defun %apply-join (spec kind sources)
+  (let ((tail sources))
+    (dotimes (i 32)
+      (when (null tail) (return-from %apply-join (%join kind nil sources)))
+      (unless (consp tail) (return))
+      (setf tail (cdr tail))))
+  (apply #'concatenate spec sources))
+
 (defun %concatenate (spec &rest sources)
   (multiple-value-bind (kind dimension) (%result-type spec)
     (%join kind dimension sources)))
@@ -846,8 +857,17 @@
   (let* ((a (string left)) (b (string right)) (n (%span a start1 end1)))
     (unless (eq n (%span b start2 end2)) (return-from %string= nil))
     ;; Both spans are validated, including on an early mismatch.
-    (let ((result (egcl-prim:equal-characters a start1 b start2 n)))
-      (when result (return-from %string= (eq result 1))))
+    ;; The primitive bounds non-polling work to 4096 characters.
+    ;; Resume at the first unchecked character for views or mixed widths.
+    (loop
+      (let* ((count (if (< n 4096) n 4096))
+             (result (egcl-prim:equal-characters a start1 b start2 count)))
+        (unless result (return))
+        (unless (eq result 1) (return-from %string= nil))
+        (when (eq n count) (return-from %string= t))
+        (incf start1 count)
+        (incf start2 count)
+        (decf n count)))
     (dotimes (i n t)
       (unless (eq (char a (+ start1 i)) (char b (+ start2 i)))
         (return-from %string= nil)))))

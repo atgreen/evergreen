@@ -1018,6 +1018,27 @@
               (list (standard-name s "LDB") field (second args))))
         form)))
 
+(defun constant-bit-operation (env op helper x y)
+  ;; The constant contributes only disjoint bits, so the sum cannot
+  ;; carry. Keep the library call for bignums and type errors.
+  (let* ((s (environment-session env))
+         (mask (standard-name s "LOGAND"))
+         (xor-p (eq op (standard-name s "LOGXOR")))
+         (left (typep x '(signed-byte 63)))
+         (bits (if left x y))
+         (value (gensym)))
+    (when (and (typep bits '(signed-byte 63))
+               (not (some (lambda (name)
+                            (or (member name (environment-shadowed env))
+                                (member name (environment-notinline env))
+                                (assoc name (environment-macros env))))
+                          (if xor-p (list mask '+ '-) (list mask '+)))))
+      `(let ((,value ,(if left y x)))
+         (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+             (+ (,mask ,value ,(lognot bits))
+                ,(if xor-p (list mask bits (list '- -1 value)) bits))
+             ,(if left (list helper bits value) (list helper value bits)))))))
+
 (defun transform-binary-number (form env)
   (let* ((s (environment-session env))
          (numbers (world-number-package (session-world s)))
@@ -1032,7 +1053,8 @@
                                 ((eq op (standard-name s "LOGIOR")) "%BINARY-LOGIOR")
                                 (t "%BINARY-LOGXOR")) numbers)))
       (if (null (cddr args))
-          (cons helper args)
+          (or (and (not equality) (constant-bit-operation env op helper (first args) (second args)))
+              (cons helper args))
           ;; Evaluate every argument before the first type check.
           (let ((temps (loop repeat (length args) collect (gensym))))
             (list 'let (mapcar #'list temps args)
@@ -1133,6 +1155,29 @@
                                   (equal element '(unsigned-byte 1))) :bits)
                              ((equal element '(unsigned-byte 8)) :octets))
                        (rest options))))))))
+
+(defun transform-apply-sequence (form env)
+  (let* ((s (environment-session env))
+         (sequences (world-sequence-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (fn (standard-name s "CONCATENATE"))
+         (type (second args)))
+    (when (and sequences (= (length args) 3)
+               (eq (named-designator (first args) env) fn)
+               (not (member fn (environment-notinline env)))
+               (consp type) (eq (car type) 'quote) (= (length type) 2)
+               ;; A derived type may carry a dimension or require an
+               ;; expander. Leave it to the ordinary call.
+               (member (second type)
+                       (list 'list 'simple-vector (standard-name s "VECTOR")
+                             (standard-name s "STRING") (standard-name s "SIMPLE-STRING")
+                             (standard-name s "BASE-STRING") (standard-name s "SIMPLE-BASE-STRING")
+                             (standard-name s "BIT-VECTOR") (standard-name s "SIMPLE-BIT-VECTOR"))))
+      (let ((kind (sequence-type s (second type) env)))
+        (when kind
+          (return-from transform-apply-sequence
+            (list (intern "%APPLY-JOIN" sequences) type kind (third args))))))
+    form))
 
 (defun transform-sequence-result (form env)
   (let* ((s (environment-session env)) (name (call-name s form))
@@ -1306,6 +1351,7 @@
     (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
+  (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)

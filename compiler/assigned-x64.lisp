@@ -1864,7 +1864,9 @@
         (funcall store next 2)))))
 
 #+egcl
-(defun lower-double-map (core observations)
+(defun lower-double-map (core)
+  ;; The generated loop verifies all three layouts and lengths before
+  ;; touching the destination. A miss takes the original scalar loop.
   ;; Keep declaration checks before the loop. Track the current value of
   ;; each temporary because the frontend may reuse a dead home for STORE
   ;; or the induction step. Never allow a write to an argument or bound.
@@ -1903,8 +1905,7 @@
         (bind (third right) :right)
         (check (and (eql (third test) i) (eql (fourth test) limit)
                     (member (second op) '(:add :sub))
-                    (eq (source (fourth op)) :left) (eq (source (fifth op)) :right)
-                    (profiled-heap-pair-p (first op) observations)))
+                    (eq (source (fourth op)) :left) (eq (source (fifth op)) :right)))
         (bind (third op) :result)
         (copies)
         (let* ((store (take :store)) (out (array-input store))
@@ -1984,7 +1985,7 @@
         (funcall store out-sum 6)))))
 
 #+egcl
-(defun lower-octet-sum (core observations)
+(defun lower-octet-sum (core)
   ;; Only the terminal counted reduction can discard its temporaries.
   ;; Keep the prefix (including LENGTH) and the entire scalar loop.
   (let* ((ops (core-function-operations core))
@@ -1994,11 +1995,8 @@
              (take (op)
                (let ((row (pop tail))) (check (eq (second row) op)) row))
              (new (op &rest args) (list* (incf id) op args)))
-      (check (and suffix
-                  (loop for k from 0 below (length observations) by +helper-sample-width+
-                        thereis (and (eql (aref observations k) (caar suffix))
-                                     (dominant-profile-p (aref observations (1+ k))
-                                                         (aref observations (+ k 2)))))))
+      ;; The packed path checks layout, range and accumulator on every chunk.
+      (check suffix)
       (let* ((n (- (length ops) (length suffix)))
              (read (take :aref)) (flag (third read)) (add (take :add)) (copy (take :copy))
              (write (if (eq (second (car tail)) :copy) (take :copy) copy))

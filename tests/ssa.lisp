@@ -7,6 +7,20 @@
 (defun test-core (arity homes ops)
   (make-core-function :name 'fixture :arity arity :homes homes :operations ops))
 
+;; A fresh result can flow through a chain of copies into its final home.
+;; The last read, a label, and an aliased destination each constrain this.
+(flet ((packed (ops)
+         (let ((core (test-core 1 5 (copy-tree ops))))
+           (pack-local-homes core)
+           (core-function-operations core))))
+  (let ((ops (packed '((1 :car 2 0) (2 :copy 3 2) (3 :copy 4 3) (4 :return 4)))))
+    (assert (equal '(1 4) (mapcar #'first ops)))
+    (assert (eql (third (first ops)) (third (second ops)))))
+  (dolist (ops '(((1 :car 2 0) (2 :copy 3 2) (3 :return 2 3))
+                 ((1 :car 2 0) (2 :copy 0 2) (3 :return 0))
+                 ((1 :car 2 0) (2 :label join) (3 :copy 3 2) (4 :return 3))))
+    (assert (find :copy (packed ops) :key #'second))))
+
 ;; The count and environment keep their positions. The typed local
 ;; moves before the two temporaries, whose lifetimes do not overlap.
 (let ((core (make-core-function

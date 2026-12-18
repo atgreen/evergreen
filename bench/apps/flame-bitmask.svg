@@ -1,0 +1,282 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1250" viewBox="0 0 1440 1250" font-family="sans-serif" fill="#152c41"><rect width="1440" height="1250" fill="#fafbfc"/>
+<text x="35.0" y="43" font-size="26" font-weight="700">Babel    /    Where the main thread spends its time</text>
+<text x="35.0" y="73" font-size="16" font-weight="400">Six runs after twelve warmups   ·   Linux x86-64, CPUs 4 and 5   ·   EGCL a5f67632 with frame pointers   ·   SBCL 2.6.11</text>
+<text x="35.0" y="110" font-size="19" font-weight="700">Excess user CPU time by operation</text>
+<text x="35.0" y="138" font-size="15" font-weight="400">Widths show EGCL minus SBCL in seconds. GC is separate. Negative differences are in the CSV. The full stacks below include GC under its callers.</text>
+<g><title>OCTETS-TO-STRING   EGCL 0.757 s   SBCL 0.170 s   difference +0.587 s</title><rect x="35.00" y="197" width="563.17" height="18" fill="#ef9e70"/>
+<text x="38.0" y="210" font-size="11" font-weight="400">OCTETS-TO-STRING +0.59</text>
+</g>
+<g><title>STRING-TO-OCTETS   EGCL 0.419 s   SBCL 0.097 s   difference +0.323 s</title><rect x="598.67" y="197" width="309.25" height="18" fill="#ef9e70"/>
+<text x="601.7" y="210" font-size="11" font-weight="400">STRING-TO-OCTETS +0.32</text>
+</g>
+<g><title>Other   EGCL 0.143 s   SBCL 0.014 s   difference +0.129 s</title><rect x="908.42" y="197" width="123.70" height="18" fill="#ef9e70"/>
+<text x="911.4" y="210" font-size="11" font-weight="400">Other +0.13</text>
+</g>
+<g><title>GC   EGCL 0.031 s   SBCL 0.010 s   difference +0.021 s</title><rect x="1032.61" y="197" width="19.49" height="18" fill="#ef9e70"/>
+</g>
+<text x="35.0" y="250" font-size="19" font-weight="700">Call stacks    /    Read from the bottom up</text>
+<text x="35.0" y="276" font-size="15" font-weight="400">Both charts use 960 pixels per user CPU second. Hover for full names and inclusive times. T1 is blue, T2 teal, native frames gray and unresolved frames pink.</text>
+<text x="35.0" y="331" font-size="17" font-weight="700">EGCL     1.350 s</text>
+<g><title>BENCH-APP::RUN   1.350 s</title><rect x="35.00" y="710" width="1295.50" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="723" font-size="11" font-weight="400">RUN</text>
+</g>
+<g><title>T1:BABEL::OCTETS-TO-STRING   0.785 s</title><rect x="35.00" y="691" width="753.54" height="18" fill="#86c5ee"/>
+<text x="38.0" y="704" font-size="11" font-weight="400">OCTETS-TO-STRING</text>
+</g>
+<g><title>T1:BABEL::CALL-WITH-ARRAY-DATA/FAST   0.785 s</title><rect x="35.00" y="672" width="753.54" height="18" fill="#86c5ee"/>
+<text x="38.0" y="685" font-size="11" font-weight="400">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>T1:BABEL::OCTETS-TO-STRING/LOCAL-0   0.785 s</title><rect x="35.00" y="653" width="753.54" height="18" fill="#86c5ee"/>
+<text x="38.0" y="666" font-size="11" font-weight="400">OCTETS-TO-STRING/LOCAL-0</text>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-191   0.231 s</title><rect x="35.00" y="634" width="221.39" height="18" fill="#7bdac6"/>
+<text x="38.0" y="647" font-size="11" font-weight="400">*STRING-VECTOR-MAPPINGS*/LOCAL…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.025 s</title><rect x="35.00" y="615" width="23.06" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.008 s</title><rect x="58.56" y="615" width="7.35" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.008 s</title><rect x="58.56" y="596" width="7.35" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.006 s</title><rect x="58.56" y="577" width="5.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.004 s</title><rect x="58.56" y="558" width="3.43" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.002 s</title><rect x="58.56" y="539" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::source   0.002 s</title><rect x="58.56" y="520" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared   0.002 s</title><rect x="60.53" y="539" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::suspend   0.002 s</title><rect x="64.45" y="577" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::raw_vec::RawVec&lt;T,A&gt;::grow_one   0.002 s</title><rect x="64.45" y="558" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow   0.002 s</title><rect x="64.45" y="539" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>realloc   0.002 s</title><rect x="64.45" y="520" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>_int_realloc   0.002 s</title><rect x="64.45" y="501" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>_int_malloc   0.002 s</title><rect x="64.45" y="482" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>unlink_chunk.isra.0   0.002 s</title><rect x="64.45" y="463" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::capture   0.006 s</title><rect x="66.42" y="615" width="5.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::prepare   0.002 s</title><rect x="72.31" y="615" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::Packets::reserve_packet   0.002 s</title><rect x="72.31" y="596" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::Packets::reserve_packet   0.002 s</title><rect x="74.27" y="615" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::peek_primary   0.002 s</title><rect x="76.24" y="615" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.002 s</title><rect x="78.20" y="615" width="1.46" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-163   0.192 s</title><rect x="256.89" y="634" width="184.08" height="18" fill="#7bdac6"/>
+<text x="259.9" y="647" font-size="11" font-weight="400">*STRING-VECTOR-MAPPINGS*/…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.020 s</title><rect x="256.89" y="615" width="19.14" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.020 s</title><rect x="276.53" y="615" width="19.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.020 s</title><rect x="276.53" y="596" width="19.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.020 s</title><rect x="276.53" y="577" width="19.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.018 s</title><rect x="276.53" y="558" width="17.17" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.014 s</title><rect x="276.53" y="539" width="13.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.008 s</title><rect x="276.53" y="520" width="7.35" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::source   0.004 s</title><rect x="276.53" y="501" width="3.43" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms   0.002 s</title><rect x="280.45" y="501" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::SlotCards::drain   0.004 s</title><rect x="284.38" y="520" width="3.43" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared   0.004 s</title><rect x="290.27" y="539" width="3.43" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::reserve::do_reserve_and_handle   0.002 s</title><rect x="290.27" y="520" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow   0.002 s</title><rect x="290.27" y="501" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>realloc   0.002 s</title><rect x="290.27" y="482" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms   0.002 s</title><rect x="290.27" y="463" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::team::Team::trace   0.002 s</title><rect x="294.20" y="558" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.010 s</title><rect x="296.16" y="615" width="9.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-166   0.157 s</title><rect x="441.47" y="634" width="150.70" height="18" fill="#7bdac6"/>
+<text x="444.5" y="647" font-size="11" font-weight="400">*STRING-VECTOR-MAPPI…</text>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.006 s</title><rect x="441.47" y="615" width="5.39" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-194   0.137 s</title><rect x="592.67" y="634" width="131.06" height="18" fill="#7bdac6"/>
+<text x="595.7" y="647" font-size="11" font-weight="400">*STRING-VECTOR-MA…</text>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.027 s</title><rect x="724.24" y="634" width="25.03" height="18" fill="#7bdac6"/>
+<text x="727.2" y="647" font-size="11" font-weight="400">%B…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.025 s</title><rect x="749.76" y="634" width="23.06" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::allocate_vector   0.014 s</title><rect x="773.33" y="634" width="13.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::filled_string   0.014 s</title><rect x="773.33" y="615" width="13.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>data::PackedString::filled   0.014 s</title><rect x="773.33" y="596" width="13.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::restore   0.002 s</title><rect x="787.07" y="634" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:BABEL::STRING-TO-OCTETS   0.419 s</title><rect x="789.04" y="691" width="402.05" height="18" fill="#86c5ee"/>
+<text x="792.0" y="704" font-size="11" font-weight="400">STRING-TO-OCTETS</text>
+</g>
+<g><title>T1:BABEL::CALL-WITH-ARRAY-DATA/FAST   0.419 s</title><rect x="789.04" y="672" width="402.05" height="18" fill="#86c5ee"/>
+<text x="792.0" y="685" font-size="11" font-weight="400">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>T1:BABEL::STRING-TO-OCTETS/LOCAL-0   0.419 s</title><rect x="789.04" y="653" width="402.05" height="18" fill="#86c5ee"/>
+<text x="792.0" y="666" font-size="11" font-weight="400">STRING-TO-OCTETS/LOCAL-0</text>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-190   0.125 s</title><rect x="789.04" y="634" width="119.28" height="18" fill="#7bdac6"/>
+<text x="792.0" y="647" font-size="11" font-weight="400">*STRING-VECTOR-…</text>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-162   0.121 s</title><rect x="908.82" y="634" width="115.35" height="18" fill="#7bdac6"/>
+<text x="911.8" y="647" font-size="11" font-weight="400">*STRING-VECTOR-…</text>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-195   0.080 s</title><rect x="1024.67" y="634" width="76.08" height="18" fill="#7bdac6"/>
+<text x="1027.7" y="647" font-size="11" font-weight="400">*STRING-V…</text>
+</g>
+<g><title>T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-167   0.078 s</title><rect x="1101.25" y="634" width="74.12" height="18" fill="#7bdac6"/>
+<text x="1104.3" y="647" font-size="11" font-weight="400">*STRING-V…</text>
+</g>
+<g><title>code::allocate_vector   0.016 s</title><rect x="1175.87" y="634" width="15.21" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::packed_vector   0.016 s</title><rect x="1175.87" y="615" width="15.21" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%STRING=   0.127 s</title><rect x="1191.58" y="691" width="121.25" height="18" fill="#86c5ee"/>
+<text x="1194.6" y="704" font-size="11" font-weight="400">%STRING=</text>
+</g>
+<g><title>T2:BENCH-APP::TEXT   0.014 s</title><rect x="1313.33" y="691" width="13.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%WRITE-STRING   0.010 s</title><rect x="1313.33" y="672" width="9.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%GROW-BUFFER   0.002 s</title><rect x="1313.33" y="653" width="1.46" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::allocate_vector   0.002 s</title><rect x="1313.33" y="634" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::filled_string   0.002 s</title><rect x="1313.33" y="615" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%COPY-INTO-BUFFER   0.002 s</title><rect x="1315.29" y="653" width="1.46" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::helpers::install   0.002 s</title><rect x="1315.29" y="634" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.002 s</title><rect x="1323.15" y="672" width="1.46" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%DRAIN-OUTPUT-CHUNKS   0.002 s</title><rect x="1323.15" y="653" width="1.46" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.002 s</title><rect x="1323.15" y="634" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.002 s</title><rect x="1323.15" y="615" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.002 s</title><rect x="1323.15" y="596" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.002 s</title><rect x="1323.15" y="577" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.002 s</title><rect x="1323.15" y="558" width="1.46" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%WRITE-CHAR   0.002 s</title><rect x="1325.11" y="672" width="1.46" height="18" fill="#86c5ee"/>
+</g>
+<g><title>Missing RUN   0.004 s</title><rect x="1327.07" y="691" width="3.43" height="18" fill="#cdd9e7"/>
+</g>
+<text x="35.0" y="756" font-size="17" font-weight="700">SBCL     0.290 s</text>
+<g><title>BENCH-APP::RUN   0.290 s</title><rect x="35.00" y="1135" width="277.90" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1148" font-size="11" font-weight="400">RUN</text>
+</g>
+<g><title>BABEL:OCTETS-TO-STRING   0.170 s</title><rect x="35.00" y="1116" width="162.37" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1129" font-size="11" font-weight="400">BABEL:OCTETS-TO-STRING</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16LE-CODE-POINT-COUNTER   0.109 s</title><rect x="35.00" y="1097" width="103.66" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1110" font-size="11" font-weight="400">UTF-16LE-CODE…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16LE-DECODER   0.022 s</title><rect x="139.16" y="1097" width="20.33" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-CODE-POINT-COUNTER   0.020 s</title><rect x="160.00" y="1097" width="18.44" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-DECODER   0.018 s</title><rect x="178.93" y="1097" width="16.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.002 s</title><rect x="195.98" y="1097" width="1.39" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>gc_alloc_large   0.002 s</title><rect x="195.98" y="1078" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms   0.002 s</title><rect x="195.98" y="1059" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>BABEL:STRING-TO-OCTETS   0.097 s</title><rect x="197.87" y="1116" width="92.30" height="18" fill="#cdd9e7"/>
+<text x="200.9" y="1129" font-size="11" font-weight="400">BABEL:STRIN…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-ENCODER   0.032 s</title><rect x="197.87" y="1097" width="29.80" height="18" fill="#cdd9e7"/>
+<text x="200.9" y="1110" font-size="11" font-weight="400">UT…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16-OCTET-COUNTER   0.028 s</title><rect x="228.18" y="1097" width="26.01" height="18" fill="#cdd9e7"/>
+<text x="231.2" y="1110" font-size="11" font-weight="400">UT…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16LE-ENCODER   0.016 s</title><rect x="254.69" y="1097" width="14.65" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-OCTET-COUNTER   0.014 s</title><rect x="269.84" y="1097" width="12.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.008 s</title><rect x="283.10" y="1097" width="7.08" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>gc_alloc_large   0.008 s</title><rect x="283.10" y="1078" width="7.08" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms   0.008 s</title><rect x="283.10" y="1059" width="7.08" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.010 s</title><rect x="290.67" y="1116" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.010 s</title><rect x="290.67" y="1097" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.010 s</title><rect x="290.67" y="1078" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.010 s</title><rect x="290.67" y="1059" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.010 s</title><rect x="290.67" y="1040" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.010 s</title><rect x="290.67" y="1021" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.010 s</title><rect x="290.67" y="1002" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.010 s</title><rect x="290.67" y="983" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.010 s</title><rect x="290.67" y="964" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.010 s</title><rect x="290.67" y="945" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.010 s</title><rect x="290.67" y="926" width="8.97" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>from_space_p   0.004 s</title><rect x="290.67" y="907" width="3.29" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>descriptors_scavenge   0.002 s</title><rect x="294.46" y="907" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap_scavenge   0.002 s</title><rect x="296.36" y="907" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scav_symbol.lto_priv.0   0.002 s</title><rect x="296.36" y="888" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>ptr_ok_to_writeprotect   0.002 s</title><rect x="298.25" y="907" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memcmp_avx2_movbe   0.008 s</title><rect x="300.14" y="1116" width="7.08" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>Missing RUN   0.004 s</title><rect x="307.72" y="1116" width="3.29" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>BENCH-APP::TEXT   0.002 s</title><rect x="311.51" y="1116" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::STRING-SOUT   0.002 s</title><rect x="311.51" y="1097" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHAR-STRING-OUT   0.002 s</title><rect x="311.51" y="1078" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY   0.002 s</title><rect x="311.51" y="1059" width="1.39" height="18" fill="#cdd9e7"/>
+</g>
+<text x="35.0" y="1195" font-size="15" font-weight="400">Six runs per request. Frame stacks show up to 19 levels above RUN. Frames narrower than one pixel are omitted. Compiler threads are excluded.</text>
+<text x="35.0" y="1220" font-size="15" font-weight="400">Requested 997 Hz. The comparison groups corresponding operations by their visible ancestors. Sampling and inlining limit attribution for small branches.</text>
+</svg>

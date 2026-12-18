@@ -69,3 +69,7 @@
 (let ((n 0)) (list (ash (incf n) 0) (logior (incf n)) (funcall #'logxor (incf n)) n))
 (defun check-bit-identity (x) (list (handler-case (ash x 0) (type-error (c) (type-error-datum c))) (handler-case (logior x) (type-error (c) (type-error-datum c))) (handler-case (logxor x) (type-error (c) (type-error-datum c)))))
 (mapcar #'check-bit-identity '(nil t 3.5))
+(loop for x in *edges* collect (list (logior 128 x) (funcall #'logior x -3) (logxor -1 x) (funcall #'logxor x 37) (logxor -4611686018427387904 x) (logior x 4611686018427387903)))
+(let ((n 0)) (list (logior 128 (incf n)) (logxor (incf n) -4) n))
+(defun check-bit-mask (x) (list (handler-case (logior x 128) (type-error (c) (type-error-datum c))) (handler-case (logxor -3 x) (type-error (c) (type-error-datum c)))))
+(mapcar #'check-bit-mask '(nil t 3.5))

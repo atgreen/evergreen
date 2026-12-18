@@ -480,7 +480,7 @@ mod tests {
                 let word = fixnum(n).unwrap();
                 for (l, r) in [(word, peer), (peer, word)] {
                     // SAFETY: STORAGE is live and aligned throughout the test.
-                    let (x, y) = unsafe { Real::arithmetic_pair(l, r) }.unwrap();
+                    let (x, y) = unsafe { Real::decode_pair(l, r) }.unwrap();
                     for (v, raw) in [(x, l), (y, r)] {
                         let expected = unsafe { Real::decode(raw) }.unwrap().widened(wide);
                         assert_eq!(v.widened(wide), expected);
@@ -488,6 +488,54 @@ mod tests {
                             matches!(v, Real::Rational(_)),
                             raw == word && n.abs() > limit
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_comparisons_match_exact_decoding() {
+        for f in [
+            -0.0,
+            0.0,
+            0.5,
+            -1.5,
+            16_777_216.0,
+            -16_777_216.0,
+            9_007_199_254_740_992.0,
+            -9_007_199_254_740_992.0,
+            f32::from_bits(1) as f64,
+            f64::from_bits(1),
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            let storage = Words([
+                header(DOUBLE_LAYOUT, 2).unwrap() as usize,
+                f.to_bits() as usize,
+            ]);
+            let double = storage.0.as_ptr().expose_provenance() + HEAP_TAG as usize;
+            let single = (((f as f32).to_bits() as usize) << 32) | SINGLE_TAG as usize;
+            for (peer, limit) in [(single, 1i128 << 24), (double, 1i128 << 53)] {
+                for n in [
+                    0,
+                    1,
+                    -1,
+                    limit,
+                    -limit,
+                    limit + 1,
+                    -limit - 1,
+                    FIXNUM_MIN,
+                    FIXNUM_MAX,
+                ] {
+                    let word = fixnum(n).unwrap();
+                    for (l, r) in [(word, peer), (peer, word)] {
+                        // SAFETY: the boxed double is live and aligned for both decoders.
+                        let (x, y) = unsafe { Real::decode_pair(l, r) }.unwrap();
+                        let exact =
+                            unsafe { Real::decode(l).unwrap().compare(&Real::decode(r).unwrap()) };
+                        assert_eq!(x.compare(&y), exact, "integer {n}, float {f}");
                     }
                 }
             }
@@ -636,14 +684,13 @@ impl Real {
         }
     }
 
-    /// Decode a pair subject to Common Lisp float contagion. The first
-    /// integer outside the exact range can already round, so keep the
-    /// existing rational converter for larger values. Comparisons must
-    /// use decode directly to preserve exact rational ordering.
+    /// Decode two reals for arithmetic or comparison. A fixnum can use
+    /// its peer's float format only when conversion is exact. Outside
+    /// that range keep the rational to preserve the exact ordering.
     ///
     /// # Safety
     /// Both arguments are live tagged Lisp values.
-    pub(crate) unsafe fn arithmetic_pair(l: usize, r: usize) -> Option<(Self, Self)> {
+    pub(crate) unsafe fn decode_pair(l: usize, r: usize) -> Option<(Self, Self)> {
         let swap = l & 1 == 0;
         let (first, second) = if swap { (r, l) } else { (l, r) };
         let x = unsafe { Self::decode(first) }?;

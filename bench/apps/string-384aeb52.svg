@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="502" viewBox="0 0 960 502" font-family="sans-serif" fill="#192f43"><rect width="960" height="502" fill="#fafbfc"/>
+<text x="28" y="38" font-size="24" font-weight="700">Long string comparison</text>
+<text x="28" y="66" font-size="15" font-weight="400">Median time for 512 equal comparisons of 131,073 characters at different offsets. Six fresh runs per build.</text>
+<text x="28" y="103" font-size="17" font-weight="400">EGCL before</text>
+<rect x="171" y="85" width="596.794" height="21" fill="#6286a8"/>
+<text x="776.794" y="102" font-size="15" font-weight="400">149.20 ms</text>
+<text x="28" y="143" font-size="17" font-weight="400">EGCL after</text>
+<rect x="171" y="125" width="21.678" height="21" fill="#007966"/>
+<text x="201.678" y="142" font-size="15" font-weight="400">5.42 ms</text>
+<text x="28" y="183" font-size="17" font-weight="400">SBCL</text>
+<rect x="171" y="165" width="28.0" height="21" fill="#6a639d"/>
+<text x="208.0" y="182" font-size="15" font-weight="400">7.00 ms</text>
+<text x="28" y="243" font-size="21" font-weight="700">Application CPU cycles</text>
+<text x="28" y="269" font-size="15" font-weight="400">Four alternating pairs after warmup. Left of zero means fewer cycles. Diamonds mark the mean change.</text>
+<path d="M198 305v154" stroke="#d8e0e8"/>
+<text x="184" y="297" font-size="15" font-weight="400">-20%</text>
+<path d="M318 305v154" stroke="#d8e0e8"/>
+<text x="304" y="297" font-size="15" font-weight="400">-15%</text>
+<path d="M438 305v154" stroke="#d8e0e8"/>
+<text x="424" y="297" font-size="15" font-weight="400">-10%</text>
+<path d="M558 305v154" stroke="#d8e0e8"/>
+<text x="544" y="297" font-size="15" font-weight="400">-5%</text>
+<path d="M678 305v154" stroke="#50647a"/>
+<text x="664" y="297" font-size="15" font-weight="400">0%</text>
+<path d="M798 305v154" stroke="#d8e0e8"/>
+<text x="784" y="297" font-size="15" font-weight="400">5%</text>
+<text x="28" y="336" font-size="17" font-weight="400">Babel</text>
+<circle cx="524.2958795656881" cy="318" r="4" fill="#007966"><title>Pair 1   -6.40%</title></circle>
+<circle cx="244.58619214605045" cy="326" r="4" fill="#007966"><title>Pair 2   -18.06%</title></circle>
+<circle cx="664.5351444584797" cy="334" r="4" fill="#007966"><title>Pair 3   -0.56%</title></circle>
+<circle cx="494.99769683962177" cy="342" r="4" fill="#007966"><title>Pair 4   -7.63%</title></circle>
+<path d="M482.10372825246 323l7 7 -7 7 -7 -7z" fill="#192f43"/>
+<text x="845" y="335" font-size="18" font-weight="400">-8.16%</text>
+<text x="28" y="384" font-size="17" font-weight="400">CL-JSON</text>
+<circle cx="687.3363617178167" cy="366" r="4" fill="#c04922"><title>Pair 1   +0.39%</title></circle>
+<circle cx="665.3476868449362" cy="374" r="4" fill="#007966"><title>Pair 2   -0.53%</title></circle>
+<circle cx="685.9251177714847" cy="382" r="4" fill="#c04922"><title>Pair 3   +0.33%</title></circle>
+<circle cx="635.8632828139041" cy="390" r="4" fill="#007966"><title>Pair 4   -1.76%</title></circle>
+<path d="M668.6181122870354 371l7 7 -7 7 -7 -7z" fill="#192f43"/>
+<text x="845" y="383" font-size="18" font-weight="400">-0.39%</text>
+<text x="28" y="432" font-size="17" font-weight="400">CL-PPCRE</text>
+<circle cx="718.4405231816788" cy="414" r="4" fill="#c04922"><title>Pair 1   +1.69%</title></circle>
+<circle cx="689.6824197791203" cy="422" r="4" fill="#c04922"><title>Pair 2   +0.49%</title></circle>
+<circle cx="678.6436646273764" cy="430" r="4" fill="#c04922"><title>Pair 3   +0.03%</title></circle>
+<circle cx="663.8387877528029" cy="438" r="4" fill="#007966"><title>Pair 4   -0.59%</title></circle>
+<path d="M687.6513488352447 419l7 7 -7 7 -7 -7z" fill="#192f43"/>
+<text x="845" y="431" font-size="18" font-weight="400">+0.40%</text>
+<text x="28" y="482" font-size="14" font-weight="400">Linux x86-64    /    d0977504 vs 384aeb52    /    Shared host</text>
+</svg>
