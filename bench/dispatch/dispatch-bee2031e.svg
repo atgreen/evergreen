@@ -1,0 +1,702 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1380" style="font:15px sans-serif;fill:#152c41"><rect width="1280" height="1380" fill="#fafbfc"/>
+<text x="30" y="42" font-size="26">Generic dispatch  /  first request and matched YASON stacks</text>
+<text x="30" y="74" font-size="15">Elapsed medians from six groups in fresh processes. Dots show individual timings. Each panel uses its own scale.</text>
+<text x="30" y="117" font-size="20">YASON  /  seconds</text>
+<text x="30" y="158" font-size="15">9a925807</text>
+<rect x="120.00" y="144" width="286.84" height="16" fill="#536981"><title>9a925807</title></rect>
+<text x="520" y="158" font-size="15">1.0578</text>
+<circle cx="399.6123729525949" cy="167" r="3" fill="#536981"/>
+<circle cx="362.1245273297763" cy="167" r="3" fill="#536981"/>
+<circle cx="375.5934254684957" cy="167" r="3" fill="#536981"/>
+<circle cx="414.0642538928617" cy="167" r="3" fill="#536981"/>
+<circle cx="493.5231602165631" cy="167" r="3" fill="#536981"/>
+<circle cx="500.0" cy="167" r="3" fill="#536981"/>
+<text x="30" y="202" font-size="15">bee2031e</text>
+<rect x="120.00" y="188" width="207.15" height="16" fill="#0c827c"><title>bee2031e</title></rect>
+<text x="520" y="202" font-size="15">0.7639</text>
+<circle cx="345.8845667775362" cy="211" r="3" fill="#0c827c"/>
+<circle cx="278.02024766171405" cy="211" r="3" fill="#0c827c"/>
+<circle cx="304.85066154207345" cy="211" r="3" fill="#0c827c"/>
+<circle cx="308.42302441864865" cy="211" r="3" fill="#0c827c"/>
+<circle cx="377.94553383280515" cy="211" r="3" fill="#0c827c"/>
+<circle cx="366.49222498067934" cy="211" r="3" fill="#0c827c"/>
+<text x="30" y="246" font-size="15">SBCL</text>
+<rect x="120.00" y="232" width="10.03" height="16" fill="#b66219"><title>SBCL</title></rect>
+<text x="520" y="246" font-size="15">0.0370</text>
+<circle cx="131.66020978387223" cy="255" r="3" fill="#b66219"/>
+<circle cx="130.03320376751796" cy="255" r="3" fill="#b66219"/>
+<circle cx="125.42335338784756" cy="255" r="3" fill="#b66219"/>
+<circle cx="125.69452105723992" cy="255" r="3" fill="#b66219"/>
+<circle cx="130.03320376751796" cy="255" r="3" fill="#b66219"/>
+<circle cx="130.30437143691034" cy="255" r="3" fill="#b66219"/>
+<text x="650" y="117" font-size="20">Storage  /  seconds</text>
+<text x="650" y="158" font-size="15">9a925807</text>
+<rect x="740.00" y="144" width="196.34" height="16" fill="#536981"><title>9a925807</title></rect>
+<text x="1140" y="158" font-size="15">0.1685</text>
+<circle cx="850.2845474864104" cy="167" r="3" fill="#536981"/>
+<circle cx="854.2468735341098" cy="167" r="3" fill="#536981"/>
+<circle cx="900.692651310525" cy="167" r="3" fill="#536981"/>
+<circle cx="1120.0" cy="167" r="3" fill="#536981"/>
+<circle cx="971.9830638905837" cy="167" r="3" fill="#536981"/>
+<circle cx="976.1923799771283" cy="167" r="3" fill="#536981"/>
+<text x="650" y="202" font-size="15">bee2031e</text>
+<rect x="740.00" y="188" width="44.28" height="16" fill="#0c827c"><title>bee2031e</title></rect>
+<text x="1140" y="202" font-size="15">0.0380</text>
+<circle cx="758.6302722225117" cy="211" r="3" fill="#0c827c"/>
+<circle cx="769.4605524164002" cy="211" r="3" fill="#0c827c"/>
+<circle cx="778.1401551965711" cy="211" r="3" fill="#0c827c"/>
+<circle cx="790.4290746764694" cy="211" r="3" fill="#0c827c"/>
+<circle cx="810.3921610708625" cy="211" r="3" fill="#0c827c"/>
+<circle cx="808.9975993892699" cy="211" r="3" fill="#0c827c"/>
+<text x="650" y="246" font-size="15">SBCL</text>
+<rect x="740.00" y="232" width="8.16" height="16" fill="#b66219"><title>SBCL</title></rect>
+<text x="1140" y="246" font-size="15">0.0070</text>
+<circle cx="744.6601894121723" cy="255" r="3" fill="#b66219"/>
+<circle cx="743.4951420591292" cy="255" r="3" fill="#b66219"/>
+<circle cx="748.1553314713016" cy="255" r="3" fill="#b66219"/>
+<circle cx="748.1553314713016" cy="255" r="3" fill="#b66219"/>
+<circle cx="748.1553314713016" cy="255" r="3" fill="#b66219"/>
+<circle cx="748.1553314713016" cy="255" r="3" fill="#b66219"/>
+<text x="30" y="305" font-size="21">First YASON batch  /  main thread CPU seconds</text>
+<text x="30" y="334" font-size="15">All stacks use 1,060 pixels per second. Read upward from RUN-BATCH. Hover for full names and inclusive times.</text>
+<text x="30" y="390" font-size="18">9a925807   1.070 s</text>
+<rect x="30.00" y="630" width="1133.60" height="17" fill="#cbd6e1"><title>RUN-BATCH 1.0700 s</title></rect>
+<text x="34" y="643" font-size="12">RUN-BATCH</text>
+<rect x="30.00" y="612" width="1125.02" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 1.0619 s</title></rect>
+<text x="34" y="625" font-size="12">ENCODE</text>
+<rect x="30.00" y="594" width="902.04" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.8516 s</title></rect>
+<text x="34" y="607" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="30.00" y="576" width="902.04" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.8516 s</title></rect>
+<text x="34" y="589" font-size="12">%DISPATCH</text>
+<rect x="30.00" y="558" width="899.90" height="17" fill="#edb0a4"><title>[unknown] 0.8495 s</title></rect>
+<text x="34" y="571" font-size="12">[unknown]</text>
+<rect x="30.00" y="540" width="831.29" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.7848 s</title></rect>
+<text x="34" y="553" font-size="12">ENCODE</text>
+<rect x="30.00" y="522" width="642.61" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.6068 s</title></rect>
+<text x="34" y="535" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="30.00" y="504" width="636.18" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.6007 s</title></rect>
+<text x="34" y="517" font-size="12">%DISPATCH</text>
+<rect x="30.00" y="486" width="606.16" height="17" fill="#edb0a4"><title>[unknown] 0.5724 s</title></rect>
+<text x="34" y="499" font-size="12">[unknown]</text>
+<rect x="30.00" y="468" width="230.96" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.2184 s</title></rect>
+<text x="34" y="481" font-size="12">ENCODE</text>
+<rect x="30.00" y="450" width="228.81" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.2164 s</title></rect>
+<text x="34" y="463" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="30.00" y="432" width="205.23" height="17" fill="#edb0a4"><title>[unknown] 0.1942 s</title></rect>
+<text x="34" y="445" font-size="12">[unknown]</text>
+<rect x="30.00" y="414" width="175.21" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.1659 s</title></rect>
+<text x="34" y="427" font-size="12">%PRINC</text>
+<rect x="205.81" y="414" width="25.13" height="17" fill="#85c7ea"><title>T1:YASON::ESCAPE-STRING-TO-STREAM 0.0243 s</title></rect>
+<rect x="231.54" y="414" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0040 s</title></rect>
+<rect x="235.83" y="432" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0121 s</title></rect>
+<rect x="235.83" y="414" width="7.98" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0081 s</title></rect>
+<rect x="248.69" y="432" width="7.98" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0081 s</title></rect>
+<rect x="248.69" y="414" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0061 s</title></rect>
+<rect x="255.12" y="414" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%CLASS-REGISTRY 0.0020 s</title></rect>
+<rect x="261.56" y="468" width="168.78" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.1598 s</title></rect>
+<text x="265.5568998109638" y="481" font-size="12">WRITE-INDENTATION</text>
+<rect x="261.56" y="450" width="102.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-ONE 0.0971 s</title></rect>
+<rect x="261.56" y="432" width="100.17" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%SELECT-UNARY 0.0951 s</title></rect>
+<rect x="261.56" y="414" width="95.88" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0910 s</title></rect>
+<text x="265.5568998109638" y="427" font-size="12">%DISPATCH</text>
+<rect x="364.47" y="450" width="65.87" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0627 s</title></rect>
+<rect x="364.47" y="432" width="46.57" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0445 s</title></rect>
+<rect x="364.47" y="414" width="46.57" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0445 s</title></rect>
+<rect x="411.64" y="432" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%SELECT-UNARY 0.0121 s</title></rect>
+<rect x="411.64" y="414" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0121 s</title></rect>
+<rect x="430.94" y="468" width="136.62" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.1295 s</title></rect>
+<text x="434.93648393194655" y="481" font-size="12">WRITE-DELIMITER</text>
+<rect x="430.94" y="450" width="72.30" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-TWO 0.0688 s</title></rect>
+<rect x="430.94" y="432" width="65.87" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0627 s</title></rect>
+<rect x="430.94" y="414" width="37.99" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0364 s</title></rect>
+<rect x="469.53" y="414" width="10.12" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0101 s</title></rect>
+<rect x="480.25" y="414" width="5.83" height="17" fill="#cbd6e1"><title>code::packets::extend_values 0.0061 s</title></rect>
+<rect x="486.68" y="414" width="3.69" height="17" fill="#edb0a4"><title>[unknown] 0.0040 s</title></rect>
+<rect x="490.97" y="414" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::capture 0.0020 s</title></rect>
+<rect x="503.83" y="450" width="61.58" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0587 s</title></rect>
+<rect x="503.83" y="432" width="53.00" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0506 s</title></rect>
+<rect x="503.83" y="414" width="33.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0324 s</title></rect>
+<rect x="538.14" y="414" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0061 s</title></rect>
+<rect x="544.57" y="414" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::combine 0.0020 s</title></rect>
+<rect x="546.71" y="414" width="1.54" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="548.86" y="414" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::extend_values 0.0020 s</title></rect>
+<rect x="557.44" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0020 s</title></rect>
+<rect x="559.58" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0020 s</title></rect>
+<rect x="568.16" y="468" width="63.72" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0607 s</title></rect>
+<rect x="568.16" y="450" width="40.14" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0384 s</title></rect>
+<rect x="568.16" y="432" width="40.14" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0384 s</title></rect>
+<rect x="568.16" y="414" width="27.27" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0263 s</title></rect>
+<rect x="596.03" y="414" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0121 s</title></rect>
+<rect x="608.89" y="450" width="22.98" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-TWO 0.0222 s</title></rect>
+<rect x="608.89" y="432" width="20.84" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0202 s</title></rect>
+<rect x="608.89" y="414" width="14.41" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0142 s</title></rect>
+<rect x="623.90" y="414" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0061 s</title></rect>
+<rect x="630.33" y="432" width="1.54" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="636.76" y="486" width="16.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0162 s</title></rect>
+<rect x="636.76" y="468" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-OF 0.0121 s</title></rect>
+<rect x="636.76" y="450" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%FIND-CLASS 0.0121 s</title></rect>
+<rect x="636.76" y="432" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%LOOKUP-CLASS 0.0121 s</title></rect>
+<rect x="636.76" y="414" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0121 s</title></rect>
+<rect x="649.63" y="468" width="1.54" height="17" fill="#cbd6e1"><title>code::aggregate_instance 0.0020 s</title></rect>
+<rect x="649.63" y="450" width="1.54" height="17" fill="#cbd6e1"><title>heap::objects::Objects::closure 0.0020 s</title></rect>
+<rect x="651.77" y="468" width="1.54" height="17" fill="#cbd6e1"><title>code::control::control 0.0020 s</title></rect>
+<rect x="653.92" y="486" width="7.98" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0081 s</title></rect>
+<rect x="653.92" y="468" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0040 s</title></rect>
+<rect x="658.21" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="662.49" y="486" width="1.54" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0020 s</title></rect>
+<rect x="664.64" y="486" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::combine 0.0020 s</title></rect>
+<rect x="666.78" y="504" width="1.54" height="17" fill="#cbd6e1"><title>code::service_poll 0.0020 s</title></rect>
+<rect x="666.78" y="486" width="1.54" height="17" fill="#cbd6e1"><title>code::collect_at_poll 0.0020 s</title></rect>
+<rect x="666.78" y="468" width="1.54" height="17" fill="#cbd6e1"><title>walk::Homes::visit 0.0020 s</title></rect>
+<rect x="666.78" y="450" width="1.54" height="17" fill="#cbd6e1"><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once 0.0020 s</title></rect>
+<rect x="666.78" y="432" width="1.54" height="17" fill="#cbd6e1"><title>heap::ConsSpace::collect 0.0020 s</title></rect>
+<rect x="666.78" y="414" width="1.54" height="17" fill="#cbd6e1"><title>heap::objects::Copies::forward_slot 0.0020 s</title></rect>
+<rect x="668.93" y="504" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0020 s</title></rect>
+<rect x="668.93" y="486" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="673.21" y="522" width="185.93" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.1760 s</title></rect>
+<text x="677.2136105860125" y="535" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="673.21" y="504" width="183.79" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.1740 s</title></rect>
+<text x="677.2136105860125" y="517" font-size="12">%DISPATCH</text>
+<rect x="673.21" y="486" width="170.92" height="17" fill="#edb0a4"><title>[unknown] 0.1618 s</title></rect>
+<text x="677.2136105860125" y="499" font-size="12">[unknown]</text>
+<rect x="673.21" y="468" width="61.58" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0587 s</title></rect>
+<text x="677.2136105860125" y="481" font-size="12">ENCODE</text>
+<rect x="673.21" y="450" width="55.15" height="17" fill="#edb0a4"><title>[unknown] 0.0526 s</title></rect>
+<rect x="673.21" y="432" width="48.71" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.0465 s</title></rect>
+<rect x="673.21" y="414" width="48.71" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT 0.0465 s</title></rect>
+<rect x="722.53" y="432" width="3.69" height="17" fill="#85c7ea"><title>T1:YASON::ESCAPE-STRING-TO-STREAM 0.0040 s</title></rect>
+<rect x="722.53" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="724.67" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0020 s</title></rect>
+<rect x="726.81" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="726.81" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%OUTPUT-P 0.0020 s</title></rect>
+<rect x="728.96" y="450" width="5.83" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0061 s</title></rect>
+<rect x="728.96" y="432" width="5.83" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0061 s</title></rect>
+<rect x="728.96" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="731.10" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="733.25" y="414" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="735.39" y="468" width="53.00" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0506 s</title></rect>
+<rect x="735.39" y="450" width="50.86" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0485 s</title></rect>
+<rect x="735.39" y="432" width="50.86" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0485 s</title></rect>
+<rect x="735.39" y="414" width="50.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0485 s</title></rect>
+<rect x="788.99" y="468" width="35.85" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0344 s</title></rect>
+<rect x="788.99" y="450" width="35.85" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0344 s</title></rect>
+<rect x="788.99" y="432" width="35.85" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0344 s</title></rect>
+<rect x="788.99" y="414" width="18.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0182 s</title></rect>
+<rect x="808.29" y="414" width="14.41" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0142 s</title></rect>
+<rect x="823.30" y="414" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::combine 0.0020 s</title></rect>
+<rect x="825.44" y="468" width="18.70" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0182 s</title></rect>
+<rect x="825.44" y="450" width="18.70" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0182 s</title></rect>
+<rect x="825.44" y="432" width="18.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0182 s</title></rect>
+<rect x="825.44" y="414" width="16.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0162 s</title></rect>
+<rect x="844.74" y="486" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0061 s</title></rect>
+<rect x="844.74" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-OF 0.0020 s</title></rect>
+<rect x="846.88" y="468" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="849.03" y="468" width="1.54" height="17" fill="#cbd6e1"><title>code::control::control 0.0020 s</title></rect>
+<rect x="851.17" y="486" width="3.69" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0040 s</title></rect>
+<rect x="855.46" y="486" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0020 s</title></rect>
+<rect x="857.60" y="504" width="1.54" height="17" fill="#cbd6e1"><title>code::service_poll 0.0020 s</title></rect>
+<rect x="857.60" y="486" width="1.54" height="17" fill="#cbd6e1"><title>code::collect_at_poll 0.0020 s</title></rect>
+<rect x="857.60" y="468" width="1.54" height="17" fill="#cbd6e1"><title>walk::Homes::visit 0.0020 s</title></rect>
+<rect x="857.60" y="450" width="1.54" height="17" fill="#cbd6e1"><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once 0.0020 s</title></rect>
+<rect x="857.60" y="432" width="1.54" height="17" fill="#cbd6e1"><title>heap::ConsSpace::collect 0.0020 s</title></rect>
+<rect x="857.60" y="414" width="1.54" height="17" fill="#cbd6e1"><title>heap::Evacuation::forward_slot 0.0020 s</title></rect>
+<rect x="861.89" y="540" width="40.14" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0384 s</title></rect>
+<rect x="861.89" y="522" width="20.84" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-ONE 0.0202 s</title></rect>
+<rect x="861.89" y="504" width="20.84" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%SELECT-UNARY 0.0202 s</title></rect>
+<rect x="861.89" y="486" width="20.84" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0202 s</title></rect>
+<rect x="861.89" y="468" width="14.41" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0142 s</title></rect>
+<rect x="861.89" y="450" width="10.12" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-OF 0.0101 s</title></rect>
+<rect x="861.89" y="432" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%FIND-CLASS 0.0040 s</title></rect>
+<rect x="866.18" y="432" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0040 s</title></rect>
+<rect x="866.18" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:LIST 0.0020 s</title></rect>
+<rect x="868.32" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%STREAM-KIND 0.0020 s</title></rect>
+<rect x="870.47" y="432" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%META-P 0.0020 s</title></rect>
+<rect x="872.61" y="450" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CONDITIONS::%HANDLERS 0.0040 s</title></rect>
+<rect x="876.90" y="468" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::combine 0.0020 s</title></rect>
+<rect x="879.04" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0020 s</title></rect>
+<rect x="879.04" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0020 s</title></rect>
+<rect x="879.04" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-ARRAY::%VECTORP 0.0020 s</title></rect>
+<rect x="883.33" y="522" width="16.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0162 s</title></rect>
+<rect x="883.33" y="504" width="16.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0162 s</title></rect>
+<rect x="883.33" y="486" width="16.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0162 s</title></rect>
+<rect x="883.33" y="468" width="10.12" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0101 s</title></rect>
+<rect x="883.33" y="450" width="7.98" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0081 s</title></rect>
+<rect x="883.33" y="432" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%STREAM-KIND 0.0061 s</title></rect>
+<rect x="883.33" y="414" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0040 s</title></rect>
+<rect x="887.62" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0020 s</title></rect>
+<rect x="889.76" y="432" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0020 s</title></rect>
+<rect x="889.76" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="891.91" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%EQUAL 0.0020 s</title></rect>
+<rect x="894.05" y="468" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0061 s</title></rect>
+<rect x="894.05" y="450" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-OF 0.0040 s</title></rect>
+<rect x="894.05" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-SEQUENCE::%LAST 0.0020 s</title></rect>
+<rect x="896.19" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%FIND-CLASS 0.0020 s</title></rect>
+<rect x="896.19" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%LOOKUP-CLASS 0.0020 s</title></rect>
+<rect x="898.34" y="450" width="1.54" height="17" fill="#cbd6e1"><title>code::control::control 0.0020 s</title></rect>
+<rect x="902.63" y="540" width="25.13" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0243 s</title></rect>
+<rect x="902.63" y="522" width="20.84" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0202 s</title></rect>
+<rect x="902.63" y="504" width="18.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0182 s</title></rect>
+<rect x="902.63" y="486" width="10.12" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0101 s</title></rect>
+<rect x="902.63" y="468" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0040 s</title></rect>
+<rect x="902.63" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0020 s</title></rect>
+<rect x="902.63" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-MEMBER-P 0.0020 s</title></rect>
+<rect x="906.91" y="468" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%RECEIVER-ONLY-METHODS 0.0040 s</title></rect>
+<rect x="913.35" y="486" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0040 s</title></rect>
+<rect x="917.63" y="486" width="1.54" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="917.63" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="919.78" y="486" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="921.92" y="504" width="1.54" height="17" fill="#cbd6e1"><title>code::service_poll 0.0020 s</title></rect>
+<rect x="921.92" y="486" width="1.54" height="17" fill="#cbd6e1"><title>code::collect_at_poll 0.0020 s</title></rect>
+<rect x="921.92" y="468" width="1.54" height="17" fill="#cbd6e1"><title>walk::Homes::visit 0.0020 s</title></rect>
+<rect x="921.92" y="450" width="1.54" height="17" fill="#cbd6e1"><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once 0.0020 s</title></rect>
+<rect x="921.92" y="432" width="1.54" height="17" fill="#cbd6e1"><title>heap::ConsSpace::collect 0.0020 s</title></rect>
+<rect x="921.92" y="414" width="1.54" height="17" fill="#cbd6e1"><title>heap::objects::SlotCards::drain 0.0020 s</title></rect>
+<rect x="924.07" y="522" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-TWO 0.0040 s</title></rect>
+<rect x="924.07" y="504" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0040 s</title></rect>
+<rect x="924.07" y="486" width="1.54" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="924.07" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="926.21" y="486" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0020 s</title></rect>
+<rect x="926.21" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0020 s</title></rect>
+<rect x="926.21" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0020 s</title></rect>
+<rect x="926.21" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0020 s</title></rect>
+<rect x="926.21" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:LIST 0.0020 s</title></rect>
+<rect x="930.50" y="558" width="1.54" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0020 s</title></rect>
+<rect x="932.64" y="594" width="222.38" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.2104 s</title></rect>
+<text x="936.6431001890413" y="607" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="932.64" y="576" width="222.38" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.2104 s</title></rect>
+<text x="936.6431001890413" y="589" font-size="12">%DISPATCH</text>
+<rect x="932.64" y="558" width="222.38" height="17" fill="#edb0a4"><title>[unknown] 0.2104 s</title></rect>
+<text x="936.6431001890413" y="571" font-size="12">[unknown]</text>
+<rect x="932.64" y="540" width="209.52" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.1982 s</title></rect>
+<text x="936.6431001890413" y="553" font-size="12">ENCODE</text>
+<rect x="932.64" y="522" width="209.52" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.1982 s</title></rect>
+<text x="936.6431001890413" y="535" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="932.64" y="504" width="209.52" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.1982 s</title></rect>
+<text x="936.6431001890413" y="517" font-size="12">%DISPATCH</text>
+<rect x="932.64" y="486" width="198.80" height="17" fill="#edb0a4"><title>[unknown] 0.1881 s</title></rect>
+<text x="936.6431001890413" y="499" font-size="12">[unknown]</text>
+<rect x="932.64" y="468" width="87.31" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0829 s</title></rect>
+<text x="936.6431001890413" y="481" font-size="12">ENCODE</text>
+<rect x="932.64" y="450" width="85.16" height="17" fill="#edb0a4"><title>[unknown] 0.0809 s</title></rect>
+<text x="936.6431001890413" y="463" font-size="12">[unknown]</text>
+<rect x="932.64" y="432" width="68.01" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.0647 s</title></rect>
+<text x="936.6431001890413" y="445" font-size="12">%PRINC</text>
+<rect x="932.64" y="414" width="68.01" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT 0.0647 s</title></rect>
+<text x="936.6431001890413" y="427" font-size="12">%FORMAT</text>
+<rect x="1001.25" y="432" width="14.41" height="17" fill="#85c7ea"><title>T1:YASON::ESCAPE-STRING-TO-STREAM 0.0142 s</title></rect>
+<rect x="1001.25" y="414" width="7.98" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0081 s</title></rect>
+<rect x="1009.83" y="414" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0061 s</title></rect>
+<rect x="1016.26" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="1018.40" y="450" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0020 s</title></rect>
+<rect x="1018.40" y="432" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0020 s</title></rect>
+<rect x="1018.40" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="1020.55" y="468" width="55.15" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0526 s</title></rect>
+<rect x="1020.55" y="450" width="55.15" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0526 s</title></rect>
+<rect x="1020.55" y="432" width="55.15" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0526 s</title></rect>
+<rect x="1020.55" y="414" width="55.15" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0526 s</title></rect>
+<rect x="1076.29" y="468" width="31.56" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0303 s</title></rect>
+<rect x="1076.29" y="450" width="31.56" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0303 s</title></rect>
+<rect x="1076.29" y="432" width="31.56" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0303 s</title></rect>
+<rect x="1076.29" y="414" width="22.98" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0222 s</title></rect>
+<rect x="1099.88" y="414" width="7.98" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0081 s</title></rect>
+<rect x="1108.45" y="468" width="20.84" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0202 s</title></rect>
+<rect x="1108.45" y="450" width="20.84" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0202 s</title></rect>
+<rect x="1108.45" y="432" width="20.84" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0202 s</title></rect>
+<rect x="1108.45" y="414" width="12.26" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0121 s</title></rect>
+<rect x="1121.32" y="414" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0040 s</title></rect>
+<rect x="1125.61" y="414" width="1.54" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="1132.04" y="486" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0040 s</title></rect>
+<rect x="1132.04" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="1134.18" y="468" width="1.54" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0020 s</title></rect>
+<rect x="1136.33" y="486" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0040 s</title></rect>
+<rect x="1136.33" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-OF 0.0020 s</title></rect>
+<rect x="1136.33" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%FIND-CLASS 0.0020 s</title></rect>
+<rect x="1136.33" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%LOOKUP-CLASS 0.0020 s</title></rect>
+<rect x="1136.33" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0020 s</title></rect>
+<rect x="1140.62" y="486" width="1.54" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0020 s</title></rect>
+<rect x="1142.76" y="540" width="5.83" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0061 s</title></rect>
+<rect x="1142.76" y="522" width="5.83" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0061 s</title></rect>
+<rect x="1142.76" y="504" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0040 s</title></rect>
+<rect x="1142.76" y="486" width="1.54" height="17" fill="#cbd6e1"><title>code::packets::pack 0.0020 s</title></rect>
+<rect x="1149.19" y="540" width="5.83" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0061 s</title></rect>
+<rect x="1149.19" y="522" width="5.83" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0061 s</title></rect>
+<rect x="1149.19" y="504" width="5.83" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0061 s</title></rect>
+<rect x="1149.19" y="486" width="5.83" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0061 s</title></rect>
+<rect x="1149.19" y="468" width="3.69" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0040 s</title></rect>
+<rect x="1149.19" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-OF 0.0020 s</title></rect>
+<rect x="1149.19" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%FIND-CLASS 0.0020 s</title></rect>
+<rect x="1149.19" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%LOOKUP-CLASS 0.0020 s</title></rect>
+<rect x="1153.48" y="468" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0020 s</title></rect>
+<rect x="1153.48" y="450" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0020 s</title></rect>
+<rect x="1153.48" y="432" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%STREAM-KIND 0.0020 s</title></rect>
+<rect x="1153.48" y="414" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0020 s</title></rect>
+<rect x="1155.62" y="612" width="5.83" height="17" fill="#cbd6e1"><title>Missing RUN 0.0061 s</title></rect>
+<rect x="1162.06" y="612" width="1.54" height="17" fill="#85c7ea"><title>T1:EGCL-SEQUENCE::%STRING= 0.0020 s</title></rect>
+<text x="30" y="700" font-size="18">bee2031e   0.670 s</text>
+<rect x="30.00" y="940" width="709.60" height="17" fill="#cbd6e1"><title>RUN-BATCH 0.6700 s</title></rect>
+<text x="34" y="953" font-size="12">RUN-BATCH</text>
+<rect x="30.00" y="922" width="692.38" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.6538 s</title></rect>
+<text x="34" y="935" font-size="12">ENCODE</text>
+<rect x="30.00" y="904" width="408.30" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.3858 s</title></rect>
+<text x="34" y="917" font-size="12">%DISPATCH-OPTIONAL</text>
+<rect x="30.00" y="886" width="246.89" height="17" fill="#edb0a4"><title>[unknown] 0.2335 s</title></rect>
+<text x="34" y="899" font-size="12">[unknown]</text>
+<rect x="30.00" y="868" width="233.98" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.2213 s</title></rect>
+<text x="34" y="881" font-size="12">ENCODE</text>
+<rect x="30.00" y="850" width="137.14" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.1299 s</title></rect>
+<rect x="30.00" y="832" width="132.83" height="17" fill="#edb0a4"><title>[unknown] 0.1259 s</title></rect>
+<text x="34" y="845" font-size="12">[unknown]</text>
+<rect x="30.00" y="814" width="89.79" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0853 s</title></rect>
+<text x="34" y="827" font-size="12">ENCODE</text>
+<rect x="30.00" y="796" width="89.79" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0853 s</title></rect>
+<rect x="30.00" y="778" width="83.33" height="17" fill="#edb0a4"><title>[unknown] 0.0792 s</title></rect>
+<text x="34" y="791" font-size="12">[unknown]</text>
+<rect x="30.00" y="760" width="70.42" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.0670 s</title></rect>
+<text x="34" y="773" font-size="12">%PRINC</text>
+<rect x="30.00" y="742" width="68.27" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT 0.0650 s</title></rect>
+<text x="34" y="755" font-size="12">%FORMAT</text>
+<rect x="30.00" y="724" width="66.12" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT-CONTROL 0.0629 s</title></rect>
+<rect x="96.72" y="724" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::save_rest 0.0020 s</title></rect>
+<rect x="101.02" y="760" width="8.01" height="17" fill="#85c7ea"><title>T1:YASON::ESCAPE-STRING-TO-STREAM 0.0081 s</title></rect>
+<rect x="101.02" y="742" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0061 s</title></rect>
+<rect x="101.02" y="724" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH-SIMPLE 0.0061 s</title></rect>
+<rect x="107.48" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:CHAR-CODE 0.0020 s</title></rect>
+<rect x="109.63" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0041 s</title></rect>
+<rect x="113.93" y="778" width="3.70" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0041 s</title></rect>
+<rect x="113.93" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="118.24" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.0020 s</title></rect>
+<rect x="120.39" y="814" width="23.07" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0223 s</title></rect>
+<rect x="120.39" y="796" width="23.07" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0223 s</title></rect>
+<rect x="120.39" y="778" width="23.07" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0223 s</title></rect>
+<rect x="120.39" y="760" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0122 s</title></rect>
+<rect x="120.39" y="742" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0122 s</title></rect>
+<rect x="120.39" y="724" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0102 s</title></rect>
+<rect x="133.30" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0041 s</title></rect>
+<rect x="133.30" y="742" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="137.61" y="760" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::capture 0.0020 s</title></rect>
+<rect x="139.76" y="760" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::extend_values 0.0020 s</title></rect>
+<rect x="141.91" y="760" width="1.55" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="141.91" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%GROW-BUFFER 0.0020 s</title></rect>
+<rect x="144.06" y="814" width="12.31" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0122 s</title></rect>
+<rect x="144.06" y="796" width="12.31" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0122 s</title></rect>
+<rect x="144.06" y="778" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0122 s</title></rect>
+<rect x="144.06" y="760" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0081 s</title></rect>
+<rect x="144.06" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0020 s</title></rect>
+<rect x="144.06" y="724" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0020 s</title></rect>
+<rect x="152.67" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0041 s</title></rect>
+<rect x="152.67" y="742" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0041 s</title></rect>
+<rect x="152.67" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0020 s</title></rect>
+<rect x="156.98" y="814" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0020 s</title></rect>
+<rect x="159.13" y="814" width="1.55" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0020 s</title></rect>
+<rect x="159.13" y="796" width="1.55" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="163.43" y="832" width="1.55" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0020 s</title></rect>
+<rect x="165.58" y="832" width="1.55" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0020 s</title></rect>
+<rect x="167.74" y="850" width="94.09" height="17" fill="#edb0a4"><title>[unknown] 0.0893 s</title></rect>
+<text x="171.73575757575767" y="863" font-size="12">[unknown]</text>
+<rect x="167.74" y="832" width="44.59" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0426 s</title></rect>
+<rect x="167.74" y="814" width="44.59" height="17" fill="#edb0a4"><title>[unknown] 0.0426 s</title></rect>
+<rect x="167.74" y="796" width="44.59" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.0426 s</title></rect>
+<rect x="167.74" y="778" width="44.59" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT 0.0426 s</title></rect>
+<rect x="167.74" y="760" width="44.59" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT-CONTROL 0.0426 s</title></rect>
+<rect x="167.74" y="742" width="18.77" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-PARSE 0.0183 s</title></rect>
+<rect x="167.74" y="724" width="16.62" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-PARSE-ITEMS 0.0162 s</title></rect>
+<rect x="184.95" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:#:LAMBDA4782 0.0020 s</title></rect>
+<rect x="187.10" y="742" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-BUFFER 0.0102 s</title></rect>
+<rect x="187.10" y="724" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-ARRAY::%WRAP 0.0081 s</title></rect>
+<rect x="195.71" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-ARRAY::%MAKE 0.0020 s</title></rect>
+<rect x="197.87" y="742" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-RUN 0.0102 s</title></rect>
+<rect x="197.87" y="724" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-DIRECTIVE 0.0102 s</title></rect>
+<rect x="208.63" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%SEND 0.0020 s</title></rect>
+<rect x="208.63" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%SAVE-CHUNK 0.0020 s</title></rect>
+<rect x="212.93" y="832" width="16.62" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0162 s</title></rect>
+<rect x="212.93" y="814" width="16.62" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0162 s</title></rect>
+<rect x="212.93" y="796" width="16.62" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0162 s</title></rect>
+<rect x="212.93" y="778" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0122 s</title></rect>
+<rect x="212.93" y="760" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%RECEIVER-ONLY-METHODS 0.0061 s</title></rect>
+<rect x="219.39" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0041 s</title></rect>
+<rect x="219.39" y="742" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0041 s</title></rect>
+<rect x="219.39" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0020 s</title></rect>
+<rect x="221.54" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-MEMBER-P 0.0020 s</title></rect>
+<rect x="225.84" y="778" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%INSTANCE-P 0.0020 s</title></rect>
+<rect x="228.00" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0020 s</title></rect>
+<rect x="230.15" y="832" width="16.62" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0162 s</title></rect>
+<rect x="230.15" y="814" width="16.62" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0162 s</title></rect>
+<rect x="230.15" y="796" width="16.62" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0162 s</title></rect>
+<rect x="230.15" y="778" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0081 s</title></rect>
+<rect x="230.15" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0041 s</title></rect>
+<rect x="230.15" y="742" width="3.70" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0041 s</title></rect>
+<rect x="230.15" y="724" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0041 s</title></rect>
+<rect x="238.76" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0020 s</title></rect>
+<rect x="240.91" y="778" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::pack 0.0020 s</title></rect>
+<rect x="247.36" y="832" width="14.46" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0142 s</title></rect>
+<rect x="247.36" y="814" width="14.46" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0142 s</title></rect>
+<rect x="247.36" y="796" width="14.46" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0142 s</title></rect>
+<rect x="247.36" y="778" width="12.31" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0122 s</title></rect>
+<rect x="247.36" y="760" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0102 s</title></rect>
+<rect x="247.36" y="742" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0041 s</title></rect>
+<rect x="247.36" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%OUTPUT-STREAM-TYPE 0.0020 s</title></rect>
+<rect x="249.52" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="251.67" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="251.67" y="724" width="1.55" height="17" fill="#cbd6e1"><title>code::control::symbol_cell 0.0020 s</title></rect>
+<rect x="258.12" y="760" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="264.58" y="868" width="10.16" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0102 s</title></rect>
+<rect x="264.58" y="850" width="10.16" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0102 s</title></rect>
+<rect x="264.58" y="832" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0102 s</title></rect>
+<rect x="264.58" y="814" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0081 s</title></rect>
+<rect x="264.58" y="796" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0081 s</title></rect>
+<rect x="264.58" y="778" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0081 s</title></rect>
+<rect x="264.58" y="760" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0081 s</title></rect>
+<rect x="264.58" y="742" width="8.01" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0081 s</title></rect>
+<rect x="264.58" y="724" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0081 s</title></rect>
+<rect x="275.34" y="868" width="1.55" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0020 s</title></rect>
+<rect x="275.34" y="850" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0020 s</title></rect>
+<rect x="275.34" y="832" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%SELECT-UNARY 0.0020 s</title></rect>
+<rect x="275.34" y="814" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0020 s</title></rect>
+<rect x="275.34" y="796" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="275.34" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0020 s</title></rect>
+<rect x="275.34" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="275.34" y="742" width="1.55" height="17" fill="#cbd6e1"><title>code::control::symbol_cell 0.0020 s</title></rect>
+<rect x="277.49" y="886" width="160.81" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.1523 s</title></rect>
+<text x="281.4939393939393" y="899" font-size="12">%DISPATCH</text>
+<rect x="277.49" y="868" width="160.81" height="17" fill="#edb0a4"><title>[unknown] 0.1523 s</title></rect>
+<text x="281.4939393939393" y="881" font-size="12">[unknown]</text>
+<rect x="277.49" y="850" width="152.20" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.1442 s</title></rect>
+<text x="281.4939393939393" y="863" font-size="12">ENCODE</text>
+<rect x="277.49" y="832" width="152.20" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.1442 s</title></rect>
+<rect x="277.49" y="814" width="150.05" height="17" fill="#edb0a4"><title>[unknown] 0.1421 s</title></rect>
+<text x="281.4939393939393" y="827" font-size="12">[unknown]</text>
+<rect x="277.49" y="796" width="96.25" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0914 s</title></rect>
+<text x="281.4939393939393" y="809" font-size="12">ENCODE</text>
+<rect x="277.49" y="778" width="96.25" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0914 s</title></rect>
+<rect x="277.49" y="760" width="85.48" height="17" fill="#edb0a4"><title>[unknown] 0.0812 s</title></rect>
+<text x="281.4939393939393" y="773" font-size="12">[unknown]</text>
+<rect x="277.49" y="742" width="74.72" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.0711 s</title></rect>
+<text x="281.4939393939393" y="755" font-size="12">%PRINC</text>
+<rect x="277.49" y="724" width="74.72" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT 0.0711 s</title></rect>
+<text x="281.4939393939393" y="737" font-size="12">%FORMAT</text>
+<rect x="352.82" y="742" width="10.16" height="17" fill="#85c7ea"><title>T1:YASON::ESCAPE-STRING-TO-STREAM 0.0102 s</title></rect>
+<rect x="352.82" y="724" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0081 s</title></rect>
+<rect x="363.58" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0041 s</title></rect>
+<rect x="363.58" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="367.88" y="760" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0020 s</title></rect>
+<rect x="367.88" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="367.88" y="724" width="1.55" height="17" fill="#cbd6e1"><title>code::key_operation 0.0020 s</title></rect>
+<rect x="374.34" y="796" width="27.38" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0264 s</title></rect>
+<rect x="374.34" y="778" width="18.77" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-TWO 0.0183 s</title></rect>
+<rect x="374.34" y="760" width="16.62" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0162 s</title></rect>
+<rect x="374.34" y="742" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0081 s</title></rect>
+<rect x="374.34" y="724" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0061 s</title></rect>
+<rect x="382.95" y="742" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0041 s</title></rect>
+<rect x="387.25" y="742" width="1.55" height="17" fill="#edb0a4"><title>[unknown] 0.0020 s</title></rect>
+<rect x="387.25" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="389.40" y="742" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::extend_values 0.0020 s</title></rect>
+<rect x="391.56" y="760" width="1.55" height="17" fill="#cbd6e1"><title>code::service_poll 0.0020 s</title></rect>
+<rect x="391.56" y="742" width="1.55" height="17" fill="#cbd6e1"><title>code::collect_at_poll 0.0020 s</title></rect>
+<rect x="391.56" y="724" width="1.55" height="17" fill="#cbd6e1"><title>walk::Homes::visit 0.0020 s</title></rect>
+<rect x="393.71" y="778" width="8.01" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0081 s</title></rect>
+<rect x="393.71" y="760" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0081 s</title></rect>
+<rect x="393.71" y="742" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0061 s</title></rect>
+<rect x="393.71" y="724" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0041 s</title></rect>
+<rect x="402.32" y="796" width="12.31" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0122 s</title></rect>
+<rect x="402.32" y="778" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-ONE 0.0122 s</title></rect>
+<rect x="402.32" y="760" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%SELECT-UNARY 0.0122 s</title></rect>
+<rect x="402.32" y="742" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0061 s</title></rect>
+<rect x="402.32" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="404.47" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="408.77" y="742" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0020 s</title></rect>
+<rect x="408.77" y="724" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%OBSERVE-CLASS 0.0020 s</title></rect>
+<rect x="415.23" y="796" width="5.86" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0061 s</title></rect>
+<rect x="415.23" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-TWO 0.0020 s</title></rect>
+<rect x="415.23" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0020 s</title></rect>
+<rect x="415.23" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0020 s</title></rect>
+<rect x="415.23" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="417.38" y="778" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0020 s</title></rect>
+<rect x="417.38" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0020 s</title></rect>
+<rect x="417.38" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0020 s</title></rect>
+<rect x="417.38" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="421.69" y="796" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0020 s</title></rect>
+<rect x="428.14" y="814" width="1.55" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.0020 s</title></rect>
+<rect x="430.29" y="850" width="8.01" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0081 s</title></rect>
+<rect x="430.29" y="832" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH-TWO 0.0041 s</title></rect>
+<rect x="430.29" y="814" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0041 s</title></rect>
+<rect x="430.29" y="796" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0041 s</title></rect>
+<rect x="430.29" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0020 s</title></rect>
+<rect x="432.45" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-SEQUENCE::%NTHCDR 0.0020 s</title></rect>
+<rect x="434.60" y="832" width="3.70" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0041 s</title></rect>
+<rect x="434.60" y="814" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0041 s</title></rect>
+<rect x="434.60" y="796" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::capture 0.0020 s</title></rect>
+<rect x="436.75" y="796" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0020 s</title></rect>
+<rect x="436.75" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0020 s</title></rect>
+<rect x="436.75" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0020 s</title></rect>
+<rect x="436.75" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0020 s</title></rect>
+<rect x="436.75" y="724" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0020 s</title></rect>
+<rect x="438.90" y="904" width="283.48" height="17" fill="#edb0a4"><title>[unknown] 0.2680 s</title></rect>
+<text x="442.90303030303073" y="917" font-size="12">[unknown]</text>
+<rect x="438.90" y="886" width="266.26" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.2518 s</title></rect>
+<text x="442.90303030303073" y="899" font-size="12">ENCODE</text>
+<rect x="438.90" y="868" width="257.65" height="17" fill="#edb0a4"><title>[unknown] 0.2436 s</title></rect>
+<text x="442.90303030303073" y="881" font-size="12">[unknown]</text>
+<rect x="438.90" y="850" width="152.20" height="17" fill="#85c7ea"><title>T1:YASON::ENCODE 0.1442 s</title></rect>
+<text x="442.90303030303073" y="863" font-size="12">ENCODE</text>
+<rect x="438.90" y="832" width="141.44" height="17" fill="#edb0a4"><title>[unknown] 0.1340 s</title></rect>
+<text x="442.90303030303073" y="845" font-size="12">[unknown]</text>
+<rect x="438.90" y="814" width="113.46" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%PRINC 0.1076 s</title></rect>
+<text x="442.90303030303073" y="827" font-size="12">%PRINC</text>
+<rect x="438.90" y="796" width="111.31" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT 0.1056 s</title></rect>
+<text x="442.90303030303073" y="809" font-size="12">%FORMAT</text>
+<rect x="438.90" y="778" width="104.85" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FORMAT-CONTROL 0.0995 s</title></rect>
+<rect x="438.90" y="760" width="61.81" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-PARSE 0.0589 s</title></rect>
+<rect x="438.90" y="742" width="57.51" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-PARSE-ITEMS 0.0548 s</title></rect>
+<rect x="438.90" y="724" width="23.07" height="17" fill="#85c7ea"><title>T1:#:LAMBDA4789 0.0223 s</title></rect>
+<rect x="462.58" y="724" width="18.77" height="17" fill="#cbd6e1"><title>code::service_poll 0.0183 s</title></rect>
+<rect x="481.95" y="724" width="3.70" height="17" fill="#cbd6e1"><title>code::store_slot 0.0041 s</title></rect>
+<rect x="486.25" y="724" width="1.55" height="17" fill="#cbd6e1"><title>code::aggregate_instance 0.0020 s</title></rect>
+<rect x="497.01" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:#:LAMBDA4782 0.0020 s</title></rect>
+<rect x="501.31" y="760" width="25.23" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-RUN 0.0244 s</title></rect>
+<rect x="501.31" y="742" width="25.23" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-DIRECTIVE 0.0244 s</title></rect>
+<rect x="501.31" y="724" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-PARAM 0.0102 s</title></rect>
+<rect x="512.08" y="724" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FMT-COLUMN 0.0041 s</title></rect>
+<rect x="516.38" y="724" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%OBJECT-TEXT 0.0041 s</title></rect>
+<rect x="527.14" y="760" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%SEND 0.0061 s</title></rect>
+<rect x="533.60" y="760" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%FARGS-OF 0.0061 s</title></rect>
+<rect x="533.60" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%MAKE-FARGS 0.0020 s</title></rect>
+<rect x="533.60" y="724" width="1.55" height="17" fill="#cbd6e1"><title>code::aggregate_instance 0.0020 s</title></rect>
+<rect x="540.05" y="760" width="1.55" height="17" fill="#cbd6e1"><title>code::allocate_vector 0.0020 s</title></rect>
+<rect x="540.05" y="742" width="1.55" height="17" fill="#cbd6e1"><title>heap::objects::Objects::filled_string 0.0020 s</title></rect>
+<rect x="542.20" y="760" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::capture 0.0020 s</title></rect>
+<rect x="544.36" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%MID-LINE 0.0020 s</title></rect>
+<rect x="546.51" y="778" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::save_rest 0.0020 s</title></rect>
+<rect x="548.66" y="778" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::pop_value 0.0020 s</title></rect>
+<rect x="550.81" y="796" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::pop_value 0.0020 s</title></rect>
+<rect x="552.97" y="814" width="25.23" height="17" fill="#85c7ea"><title>T1:YASON::ESCAPE-STRING-TO-STREAM 0.0244 s</title></rect>
+<rect x="552.97" y="796" width="14.46" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH 0.0142 s</title></rect>
+<rect x="552.97" y="778" width="14.46" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%GETHASH-SIMPLE 0.0142 s</title></rect>
+<rect x="552.97" y="760" width="3.70" height="17" fill="#cbd6e1"><title>code::key_operation 0.0041 s</title></rect>
+<rect x="552.97" y="742" width="1.55" height="17" fill="#cbd6e1"><title>&lt;core::hash::sip::Hasher&lt;S&gt; as core::hash::Hasher&gt;::write 0.0020 s</title></rect>
+<rect x="568.03" y="796" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="578.79" y="814" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0020 s</title></rect>
+<rect x="580.94" y="832" width="8.01" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0081 s</title></rect>
+<rect x="580.94" y="814" width="8.01" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0081 s</title></rect>
+<rect x="580.94" y="796" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0061 s</title></rect>
+<rect x="580.94" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%EQL 0.0020 s</title></rect>
+<rect x="591.70" y="850" width="51.05" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0487 s</title></rect>
+<rect x="591.70" y="832" width="48.90" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0467 s</title></rect>
+<rect x="591.70" y="814" width="46.75" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0447 s</title></rect>
+<rect x="591.70" y="796" width="25.23" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0244 s</title></rect>
+<rect x="591.70" y="778" width="14.46" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0142 s</title></rect>
+<rect x="591.70" y="760" width="12.31" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0122 s</title></rect>
+<rect x="591.70" y="742" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0102 s</title></rect>
+<rect x="591.70" y="724" width="10.16" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0102 s</title></rect>
+<rect x="602.46" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-MEMBER-P 0.0020 s</title></rect>
+<rect x="606.77" y="778" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::capture 0.0020 s</title></rect>
+<rect x="608.92" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CHECK-ARGUMENTS 0.0020 s</title></rect>
+<rect x="611.07" y="778" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::prepare 0.0020 s</title></rect>
+<rect x="617.53" y="796" width="8.01" height="17" fill="#edb0a4"><title>[unknown] 0.0081 s</title></rect>
+<rect x="617.53" y="778" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%WRITE-CHAR 0.0081 s</title></rect>
+<rect x="617.53" y="760" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%GROW-BUFFER 0.0041 s</title></rect>
+<rect x="617.53" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%OUTPUT-CURSOR 0.0020 s</title></rect>
+<rect x="621.83" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%OUTPUT-CURSOR 0.0020 s</title></rect>
+<rect x="626.14" y="796" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0041 s</title></rect>
+<rect x="626.14" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="630.44" y="796" width="3.70" height="17" fill="#cbd6e1"><title>code::packets::extend_values 0.0041 s</title></rect>
+<rect x="634.75" y="796" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="639.05" y="814" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::pack 0.0020 s</title></rect>
+<rect x="643.35" y="850" width="29.53" height="17" fill="#85c7ea"><title>T1:YASON::CHANGE-INDENTATION 0.0284 s</title></rect>
+<rect x="643.35" y="832" width="29.53" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0284 s</title></rect>
+<rect x="643.35" y="814" width="23.07" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0223 s</title></rect>
+<rect x="643.35" y="796" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0102 s</title></rect>
+<rect x="643.35" y="778" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0102 s</title></rect>
+<rect x="643.35" y="760" width="10.16" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0102 s</title></rect>
+<rect x="643.35" y="742" width="10.16" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0102 s</title></rect>
+<rect x="643.35" y="724" width="8.01" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0081 s</title></rect>
+<rect x="651.96" y="724" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="654.12" y="796" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0041 s</title></rect>
+<rect x="654.12" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="654.12" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="654.12" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FUNCTION-BASE 0.0020 s</title></rect>
+<rect x="658.42" y="796" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::extend_values 0.0020 s</title></rect>
+<rect x="660.57" y="796" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::combine 0.0020 s</title></rect>
+<rect x="667.03" y="814" width="3.70" height="17" fill="#cbd6e1"><title>code::service_poll 0.0041 s</title></rect>
+<rect x="667.03" y="796" width="3.70" height="17" fill="#cbd6e1"><title>code::collect_at_poll 0.0041 s</title></rect>
+<rect x="667.03" y="778" width="3.70" height="17" fill="#cbd6e1"><title>walk::Homes::visit 0.0041 s</title></rect>
+<rect x="667.03" y="760" width="3.70" height="17" fill="#cbd6e1"><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once 0.0041 s</title></rect>
+<rect x="667.03" y="742" width="3.70" height="17" fill="#cbd6e1"><title>heap::ConsSpace::collect 0.0041 s</title></rect>
+<rect x="667.03" y="724" width="1.55" height="17" fill="#cbd6e1"><title>heap::Evacuation::forward_slot 0.0020 s</title></rect>
+<rect x="669.18" y="724" width="1.55" height="17" fill="#cbd6e1"><title>heap::Evacuation::scan_old 0.0020 s</title></rect>
+<rect x="671.33" y="814" width="1.55" height="17" fill="#cbd6e1"><title>code::packets::prepare 0.0020 s</title></rect>
+<rect x="673.48" y="850" width="18.77" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-INDENTATION 0.0183 s</title></rect>
+<rect x="673.48" y="832" width="18.77" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-ONE 0.0183 s</title></rect>
+<rect x="673.48" y="814" width="18.77" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%SELECT-UNARY 0.0183 s</title></rect>
+<rect x="673.48" y="796" width="16.62" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0162 s</title></rect>
+<rect x="673.48" y="778" width="14.46" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0142 s</title></rect>
+<rect x="673.48" y="760" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0061 s</title></rect>
+<rect x="673.48" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%BROADCAST-STREAM-P 0.0020 s</title></rect>
+<rect x="675.64" y="742" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="679.94" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%FBOUNDP 0.0020 s</title></rect>
+<rect x="679.94" y="742" width="1.55" height="17" fill="#cbd6e1"><title>code::control::symbol_cell 0.0020 s</title></rect>
+<rect x="682.09" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-NUMBERS::%INTEGER-RANGE 0.0020 s</title></rect>
+<rect x="684.24" y="760" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%CONCATENATED-STREAM-P 0.0020 s</title></rect>
+<rect x="688.55" y="778" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASS-REGISTRY 0.0020 s</title></rect>
+<rect x="688.55" y="760" width="1.55" height="17" fill="#cbd6e1"><title>code::control::symbol_cell 0.0020 s</title></rect>
+<rect x="697.16" y="868" width="8.01" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL 0.0081 s</title></rect>
+<rect x="697.16" y="850" width="5.86" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY 0.0061 s</title></rect>
+<rect x="697.16" y="832" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0020 s</title></rect>
+<rect x="697.16" y="814" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-NUMBERS::%COMPLEXP 0.0020 s</title></rect>
+<rect x="699.31" y="832" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%EXCLUDED-RECEIVER-P 0.0020 s</title></rect>
+<rect x="699.31" y="814" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-HASH::%EQL 0.0020 s</title></rect>
+<rect x="699.31" y="796" width="1.55" height="17" fill="#cbd6e1"><title>code::key_operation 0.0020 s</title></rect>
+<rect x="699.31" y="778" width="1.55" height="17" fill="#cbd6e1"><title>code::control::eql 0.0020 s</title></rect>
+<rect x="705.77" y="886" width="14.46" height="17" fill="#85c7ea"><title>T1:YASON::WRITE-DELIMITER 0.0142 s</title></rect>
+<rect x="705.77" y="868" width="14.46" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0142 s</title></rect>
+<rect x="705.77" y="850" width="14.46" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%DISPATCH 0.0142 s</title></rect>
+<rect x="705.77" y="832" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%OBSERVE-RECEIVER 0.0061 s</title></rect>
+<rect x="712.22" y="832" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE-METHODS 0.0061 s</title></rect>
+<rect x="712.22" y="814" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%APPLICABLE 0.0041 s</title></rect>
+<rect x="712.22" y="796" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%MATCHES 0.0041 s</title></rect>
+<rect x="712.22" y="778" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%CLASSES 0.0041 s</title></rect>
+<rect x="712.22" y="760" width="3.70" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%PRIMITIVE-CLASSES 0.0041 s</title></rect>
+<rect x="712.22" y="742" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX 0.0041 s</title></rect>
+<rect x="712.22" y="724" width="3.70" height="17" fill="#85c7ea"><title>T1:EGCL-PACKAGES::%STREAM-TYPE 0.0041 s</title></rect>
+<rect x="716.53" y="814" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-CLOS::%RECEIVER-ONLY-METHODS 0.0020 s</title></rect>
+<rect x="720.83" y="886" width="1.55" height="17" fill="#82cebc"><title>T2:EGCL-CLOS::%DISPATCH-TWO 0.0020 s</title></rect>
+<rect x="722.98" y="922" width="8.01" height="17" fill="#cbd6e1"><title>Missing RUN 0.0081 s</title></rect>
+<rect x="731.59" y="922" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING 0.0061 s</title></rect>
+<rect x="731.59" y="904" width="5.86" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%DRAIN-OUTPUT-CHUNKS 0.0061 s</title></rect>
+<rect x="731.59" y="886" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-STREAMS::%COPY-INTO-BUFFER 0.0020 s</title></rect>
+<rect x="738.05" y="922" width="1.55" height="17" fill="#85c7ea"><title>T1:EGCL-SEQUENCE::%STRING= 0.0020 s</title></rect>
+<text x="30" y="1010" font-size="18">SBCL   0.040 s</text>
+<rect x="30.00" y="1250" width="41.80" height="17" fill="#cbd6e1"><title>RUN-BATCH 0.0400 s</title></rect>
+<rect x="30.00" y="1232" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::INITIAL-DFUN 0.0240 s</title></rect>
+<rect x="30.00" y="1214" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::MAKE-DISPATCH-DFUN 0.0240 s</title></rect>
+<rect x="30.00" y="1196" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::GET-DISPATCH-FUNCTION 0.0240 s</title></rect>
+<rect x="30.00" y="1178" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::GET-SECONDARY-DISPATCH-FUNCTION1 0.0240 s</title></rect>
+<rect x="30.00" y="1160" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::COMPUTE-SECONDARY-DISPATCH-FUNCTION1 0.0240 s</title></rect>
+<rect x="30.00" y="1142" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::GET-FUN 0.0240 s</title></rect>
+<rect x="30.00" y="1124" width="24.84" height="17" fill="#cbd6e1"><title>SB-PCL::GET-NEW-FUN-GENERATOR 0.0240 s</title></rect>
+<rect x="30.00" y="1106" width="22.72" height="17" fill="#cbd6e1"><title>SB-PCL::PCL-COMPILE 0.0220 s</title></rect>
+<rect x="30.00" y="1088" width="22.72" height="17" fill="#cbd6e1"><title>SB-C:COMPILE-IN-LEXENV 0.0220 s</title></rect>
+<rect x="30.00" y="1070" width="22.72" height="17" fill="#cbd6e1"><title>SB-C::%COMPILE-IN-LEXENV 0.0220 s</title></rect>
+<rect x="30.00" y="1052" width="22.72" height="17" fill="#cbd6e1"><title>(LAMBDA (SB-C::C) :IN SB-C::%COMPILE-IN-LEXENV) 0.0220 s</title></rect>
+<rect x="30.00" y="1034" width="22.72" height="17" fill="#cbd6e1"><title>SB-C::%WITH-COMPILATION-UNIT 0.0220 s</title></rect>
+<rect x="53.32" y="1106" width="1.52" height="17" fill="#cbd6e1"><title>SB-PCL::COMPUTE-CODE 0.0020 s</title></rect>
+<rect x="53.32" y="1088" width="1.52" height="17" fill="#cbd6e1"><title>SB-WALKER::WALK-FORM-INTERNAL 0.0020 s</title></rect>
+<rect x="53.32" y="1070" width="1.52" height="17" fill="#cbd6e1"><title>SB-C::CALL-WITH-CURRENT-SOURCE-FORM 0.0020 s</title></rect>
+<rect x="53.32" y="1052" width="1.52" height="17" fill="#cbd6e1"><title>(LAMBDA NIL :IN SB-WALKER::WALK-FORM-INTERNAL) 0.0020 s</title></rect>
+<rect x="53.32" y="1034" width="1.52" height="17" fill="#cbd6e1"><title>SB-WALKER::WALK-LAMBDA 0.0020 s</title></rect>
+<rect x="55.44" y="1232" width="12.12" height="17" fill="#cbd6e1"><title>(SB-PCL::FAST-METHOD YASON:ENCODE (VECTOR)) 0.0120 s</title></rect>
+<rect x="55.44" y="1214" width="12.12" height="17" fill="#cbd6e1"><title>(SB-PCL::FAST-METHOD YASON:ENCODE (VECTOR)) 0.0120 s</title></rect>
+<rect x="55.44" y="1196" width="5.76" height="17" fill="#cbd6e1"><title>PRINC 0.0060 s</title></rect>
+<rect x="55.44" y="1178" width="5.76" height="17" fill="#cbd6e1"><title>SB-KERNEL:OUTPUT-OBJECT 0.0060 s</title></rect>
+<rect x="55.44" y="1160" width="1.52" height="17" fill="#cbd6e1"><title>(LAMBDA (CONDITION) :IN SB-KERNEL:OUTPUT-OBJECT) 0.0020 s</title></rect>
+<rect x="55.44" y="1142" width="1.52" height="17" fill="#cbd6e1"><title>PPRINT-DISPATCH 0.0020 s</title></rect>
+<rect x="57.56" y="1160" width="1.52" height="17" fill="#cbd6e1"><title>SB-IMPL::%OUTPUT-INTEGER-IN-BASE 0.0020 s</title></rect>
+<rect x="57.56" y="1142" width="1.52" height="17" fill="#cbd6e1"><title>SB-IMPL::%WRITE-STRING 0.0020 s</title></rect>
+<rect x="57.56" y="1124" width="1.52" height="17" fill="#cbd6e1"><title>SB-IMPL::STRING-SOUT 0.0020 s</title></rect>
+<rect x="61.80" y="1196" width="5.76" height="17" fill="#cbd6e1"><title>(SB-PCL::FAST-METHOD YASON:ENCODE (STRING)) 0.0060 s</title></rect>
+<rect x="61.80" y="1178" width="5.76" height="17" fill="#cbd6e1"><title>YASON::ESCAPE-STRING-TO-STREAM 0.0060 s</title></rect>
+<rect x="61.80" y="1160" width="1.52" height="17" fill="#cbd6e1"><title>WRITE-CHAR 0.0020 s</title></rect>
+<rect x="63.92" y="1160" width="1.52" height="17" fill="#cbd6e1"><title>SB-IMPL::GETHASH/EQL-HASH/FLAT 0.0020 s</title></rect>
+<rect x="68.16" y="1232" width="3.64" height="17" fill="#cbd6e1"><title>Missing RUN 0.0040 s</title></rect>
+<text x="30" y="1310" font-size="15">T1 is blue, T2 green, unresolved frames pink. Stacks stop at 12 levels above RUN-BATCH and omit frames narrower than one pixel.</text>
+<text x="30" y="1340" font-size="15">First-batch sample counts were 529, 330 and 20 respectively. Use elapsed measurements to compare short runs.</text>
+</svg>

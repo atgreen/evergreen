@@ -1,5 +1,40 @@
 # Generic function dispatch
 
+## Simple vectors and string streams at bee2031e
+
+![Elapsed times and matched first-batch YASON stacks](dispatch-bee2031e.svg)
+
+YASON invokes a generic function for indentation even when the selected
+method does nothing. SBCL emitted a 28-byte fast method for that case.
+EGCL's T1 generic entry was 2,911 bytes and called the method selector
+on each ordinary string stream. The primitive table now covers built-in
+string streams and simple vectors. It distinguishes the latter from
+other vectors while reporting VECTOR for receiver profiles. EQL hits
+and methods that need a next method retain full selection.
+
+[Inclusive profile times](paths-bee2031e.csv) show first-batch indentation
+falling from 311 to 49 ms. Receiver observation fell from 305 to 35 ms.
+These times overlap. Zeros mean no matching frame sampled. SBCL had only
+20 samples on the first batch and 14 on the second. The second EGCL batch
+spent 233 of 460 ms in PRINC, versus about 13 of 30 ms on SBCL.
+
+[Six fresh groups](dispatch-bee2031e.csv) on CPUs 0 and 1 compared 9a925807,
+bee2031e and SBCL 2.6.11 in that order and its reverse. Use the YASON
+procedure below and feed [storage.lisp](storage.lisp) to the same three
+executables. Storage counts input stream, simple vector and string sizes
+through distinct methods. Median elapsed fell from 1.058 to 0.764 s for
+YASON and from 169 to 38 ms for storage. Median paired ratios were 0.672
+[0.645, 0.766] and 0.248 [0.151, 0.298] respectively, with 95% bootstrap
+intervals from 10,000 resamples of six groups and seed 5066. The host
+was shared. YASON still took 20.6× the 37 ms SBCL median.
+
+[Warm controls](controls-bee2031e.csv) on CPUs 4 and 5 gave mean cycle
+changes of +0.14% for JSON, −0.64% for Babel and +1.48% for CL-PPCRE.
+A further twelve CL-PPCRE pairs averaged +3.09% with eleven slower.
+Each process ran one warmup before alternating measured requests.
+
+## Mixed receivers
+
 Run the checked mixed-receiver probe from the repository root.
 
 ```sh
