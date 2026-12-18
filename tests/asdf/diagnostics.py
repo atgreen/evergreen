@@ -57,6 +57,14 @@ with tempfile.TemporaryDirectory() as tmp:
 (list (multiple-value-list (choose-primitive 9)) (choose-primitive 7) (egcl-ext:generic-receiver-profile 'choose-primitive))
 (defmethod choose-primitive ((x integer)) (if (next-method-p) (list :new (call-next-method)) :bad))
 (list (choose-primitive 8) (choose-primitive 9) (choose-primitive 7) (egcl-ext:generic-receiver-profile 'choose-primitive))
+(defgeneric observe-identity (x))
+(defmethod observe-identity ((x t)) :ok)
+(observe-identity 0)
+(defparameter *integer-class* (find-class 'integer))
+(progn (setf (find-class 'integer) (find-class 'symbol)) (observe-identity 1))
+(progn (setf (find-class 'integer) nil) (observe-identity 2))
+(progn (setf (find-class 'integer) *integer-class*) (observe-identity 3))
+(list (egcl-ext:generic-receiver-profile 'observe-identity) (egcl-ext:generic-receiver-profile-count 'observe-identity))
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -97,6 +105,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[22] == "(:NUMBER 19)", lines
     assert lines[28] == "((:INT 9) :SEVEN ((INTEGER 66)))", lines
     assert lines[30] == "((:NEW :OTHER) (:NEW :OTHER) :SEVEN ((INTEGER 3)))", lines
+    # The alias contributes a symbol hit. Removal only increments the
+    # total. Restoring the original class must reuse the first bin.
+    assert lines[38] == "(((INTEGER 2) (SYMBOL 1)) 4)", lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.

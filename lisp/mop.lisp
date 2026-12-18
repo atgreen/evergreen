@@ -184,7 +184,16 @@
                            (car state))))
     generic))
 
-(defun %classes-table ()
+;; Indexed by %PRIMITIVE-INDEX. The first name identifies the class
+;; used by receiver profiling.
+(defun %primitive-precedences ()
+  '#((null symbol list sequence) (cons list sequence)
+     (string vector array sequence) (symbol) (character)
+     (integer rational real number) (ratio rational real number)
+     (single-float float real number) (double-float float real number)
+     (complex number)))
+
+(defun %class-registry ()
   (or (%read-cell '*class-table* nil)
       (let ((table (%make-class-table (lambda (x) x))))
         (%install-class table 'standard-class 'egcl-ext:funcallable-standard-class
@@ -193,7 +202,15 @@
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(t))
                           (third row) nil))
-        (setf *class-table* table))))
+        ;; Publish the name table and its primitive identities together.
+        (let* ((names (%primitive-precedences))
+               (classes (make-array (length names) :initial-element nil)))
+          (dotimes (i (length names))
+            (setf (svref classes i) (gethash (car (svref names i)) table)))
+          (setf *class-table* (cons table classes))))))
+
+(defun %classes-table ()
+  (car (%class-registry)))
 
 (defun %find-class (name &optional (errorp t) environment)
   (%require (and (symbolp name) (null environment)))
@@ -202,10 +219,15 @@
 ;;; (SETF FIND-CLASS). The class keeps its own name; NIL removes the entry.
 (defun %set-find-class (name class)
   (%require (symbolp name))
-  (if class
-      (progn (%require (%meta-p class))
-             (setf (gethash name (%classes-table)) class))
-      (remhash name (%classes-table)))
+  (when class (%require (%meta-p class)))
+  (let* ((registry (%class-registry)) (table (car registry))
+         (names (%primitive-precedences)))
+    ;; A replaced or removed name must follow the live table from now
+    ;; on, including a later definition under the same name.
+    (dotimes (i (length names))
+      (when (eq name (car (svref names i)))
+        (setf (svref (cdr registry) i) nil)))
+    (if class (setf (gethash name table) class) (remhash name table)))
   class)
 
 (defun %forward-class (table name)
@@ -505,13 +527,7 @@
 
 (defun %primitive-classes (object)
   (let ((index (%primitive-index object)))
-    (when index
-      (svref '#((null symbol list sequence) (cons list sequence)
-                (string vector array sequence) (symbol) (character)
-                (integer rational real number) (ratio rational real number)
-                (single-float float real number) (double-float float real number)
-                (complex number))
-             index))))
+    (when index (svref (%primitive-precedences) index))))
 
 (defun %classes (object)
   (when (functionp object) (setq object (%instance-storage object)))
@@ -798,11 +814,13 @@
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
-  ;; A missing class is just an unrecorded sample. Consult the live
-  ;; class table so replacing a class takes effect immediately.
+  ;; A missing class is just an unrecorded sample. Reuse the initial
+  ;; primitive identities until SETF FIND-CLASS invalidates a slot.
   (let ((class (if (%instance-p receiver) (%instance-class receiver)
-                   (let ((names (%primitive-classes receiver)))
-                     (if names (find-class (car names) nil)
+                   (let ((index (%primitive-index receiver)))
+                     (if index
+                         (or (svref (cdr (%class-registry)) index)
+                             (find-class (car (svref (%primitive-precedences) index)) nil))
                          (ignore-errors (%class-of receiver)))))))
     (when class
       (dotimes (i 4)
