@@ -984,13 +984,6 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
-    ;; A supplied optional argument does not participate in method
-    ;; selection. Leave keyword validation and longer tails to the full path.
-    (when (and profile (cdr args) (null (cddr args))
-               (cdr descriptor) (null (cddr descriptor))
-               (plusp (caar descriptor)))
-      (let ((fn (%primitive-primary profile methods (car args))))
-        (when fn (return-from %dispatch (funcall fn nil (car args) (second args))))))
     (let ((sorted (%applicable-methods methods args descriptor profile)))
       (if (not sorted) (error "No applicable method for ~A" name))
       ;; Applicability and keyword checks are complete. A lone primary
@@ -1006,6 +999,17 @@
           (if (and (null (fourth (car descriptor))) (%only-primaries-p sorted))
               (%invoke-primaries methods descriptor sorted sorted args)
               (%invoke-chain name methods descriptor sorted (%select sorted :around) t args))))))
+
+(defun %dispatch-optional (name state a b profile)
+  ;; Only the unary entry calls this helper. Check the live signature
+  ;; before skipping argument validation. A miss profiles in %DISPATCH.
+  (let ((methods (car state)) (signature (cadr state)))
+    (when (and (plusp (first signature)) (null (fourth signature)))
+      (let ((fn (%primitive-primary profile methods a)))
+        (when fn
+          (%observe-receiver profile methods a)
+          (return-from %dispatch-optional (funcall fn nil a b))))))
+  (%dispatch name state (list a b) profile))
 
 (defun %receiver-class (object)
   (when (%instance-p object) (%instance-class object)))

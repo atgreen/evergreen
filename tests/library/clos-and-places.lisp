@@ -132,3 +132,13 @@
 (progn (defparameter *old-next* (lib-live-next 1 :saved)) t)
 (progn (defmethod lib-live-next ((x integer) &optional y) (values y x)) t)
 (list (multiple-value-list (funcall *old-next*)) (multiple-value-list (lib-live-next 2 :new)))
+
+;; The unary generic entry accepts a second value in a register. It
+;; still has to enforce the live lambda list and preserve longer tails.
+(handler-case (funcall #'lib-primitive 2 nil) (error () :too-many))
+(handler-case (funcall #'lib-optional-hit) (error () :missing))
+(handler-case (funcall #'lib-order 3 :label) (error () :missing-key-value))
+(progn (defgeneric lib-collect-tail (x &rest tail)) t)
+(progn (defmethod lib-collect-tail ((x t) &rest tail) (cons :other tail)) t)
+(progn (defmethod lib-collect-tail ((x integer) &rest tail) (cons x tail)) t)
+(list (lib-collect-tail 1) (lib-collect-tail 2 nil) (lib-collect-tail 3 :one :two nil))

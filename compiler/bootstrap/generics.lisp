@@ -113,12 +113,16 @@
          (dispatch (mop-symbol s "%DISPATCH")) (tail (gensym))
          (a (gensym)) (b (gensym)) (ap (gensym)) (bp (gensym)))
     (case (generic-plan-arity plan)
-      (1 `(lambda (&optional (,a nil ,ap) &rest ,tail)
-            (if ,ap
+      ;; Keep a supplied second argument in its own home. A generic
+      ;; with one required argument may accept it as an optional value.
+      (1 `(lambda (&optional (,a nil ,ap) (,b nil ,bp) &rest ,tail)
+            (if ,bp
                 (if ,tail
-                    (,dispatch ',name ',state (cons ,a ,tail) ',profile)
-                    ,(guarded-primary-call s name state profile a nil))
-                (,dispatch ',name ',state nil ',profile))))
+                    (,dispatch ',name ',state (list* ,a ,b ,tail) ',profile)
+                    (,(mop-symbol s "%DISPATCH-OPTIONAL") ',name ',state ,a ,b ',profile))
+                (if ,ap
+                    ,(guarded-primary-call s name state profile a nil)
+                    (,dispatch ',name ',state nil ',profile)))))
       (2 `(lambda (&optional (,a nil ,ap) (,b nil ,bp) &rest ,tail)
             (if ,bp
                 (if ,tail
