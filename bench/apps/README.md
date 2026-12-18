@@ -1,5 +1,45 @@
 # Application comparison with SBCL
 
+## Full suite and CL-JSON at 9a925807
+
+![Time and retained memory for both systems](comparison-9a925807.svg)
+
+All 28 [application and runtime pairs](comparison-9a925807.tsv) passed
+three times. EGCL led on five rows. First brightness fell from
+462 to 8.1 ms, versus 204 ms for SBCL. First mix remained at 15.2 ms
+versus 36.5 ms. CL-PPCRE compilation rose from 660 to 744 ms.
+EGCL retained more memory throughout, including 356 versus 35 MiB
+after JSON. Tests ran concurrently on separate cores.
+
+JSON took 2.815 versus 1.061 s, or 2.65×. The difference from 3.50×
+at 3f176cce came from slower SBCL runs. EGCL elapsed changed by
+less than 1%. The remaining gap to 2× in this suite was 693 ms.
+
+[Matched flamegraphs](flame-9a925807.svg) and [CPU differences](flame-9a925807.csv)
+put excess decoding at 781 ms, encoding at 639 ms and collection at
+392 ms. These second requests had 1,323 EGCL and 434 SBCL samples
+with 10 and 8 unresolved leaves. EGCL spent 30 ms in hash insertion
+directly beneath the owner registry. In the profile build,
+Copies::forward_slot calls Owners::insert at 0x3776a8. SBCL's
+copy_unboxed_object advances a region cursor at 0x42f43c and calls
+memcpy at 0x42f453 without a per-object registry insertion.
+
+A private build counted the newly appended old owners at each sweep,
+starting at the owner count after the previous sweep and testing each
+tagged address against the mark set before retention. Across ten
+[sweeps during three requests](promotion-lifetime-9a925807.csv),
+1,366,505 of 1,797,904 new strings were already unmarked. Counts
+include objects promoted before the request when the sweep crossed
+a request boundary. Neither control workload triggered a major sweep.
+
+A [private trial](promotion-pages-9a925807.csv) copied small strings and
+doubles from survivor buffers into 64 KiB mappings while retaining the
+owner index. Across four alternating pairs after warmup, JSON used 2.47%
+fewer instructions and 0.78% fewer cycles. CL-PPCRE cycles rose 0.50%
+and Babel cycles fell 2.29%. The small mixed results do not justify
+shipping this allocation policy alone.
+
+
 ## First-request byte sums at 9a925807
 
 ![Brightness and independent checksum timings and matched profiles](brightness-9a925807.svg)
