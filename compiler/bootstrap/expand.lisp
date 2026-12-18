@@ -499,9 +499,11 @@
         (append (ldiff body rest) (cdr rest))
         body)))
 
-(defun expander-lambda (s lambda-list body compiler-p)
+(defun expander-lambda (s lambda-list body compiler-p &optional (name nil namep))
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
   ;; lambda list is retained for the target compiler in the load action.
+  ;; A named definition (DEFMACRO, DEFINE-COMPILER-MACRO, DEFTYPE,
+  ;; MACROLET, DEFINE-SETF-EXPANDER) has an implicit block NAME.
   (let ((whole (gensym)) (env (gensym)) (bindings nil)
         (pattern (copy-list lambda-list)))
     (when (eq (first pattern) '&whole)
@@ -520,9 +522,11 @@
                   `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
                        (cddr ,whole) (cdr ,whole))
                   `(cdr ,whole))
-           ,@(definition-body body))))))
+           ,@(if namep
+                 (named-function-body name body 'block)
+                 (definition-body body)))))))
 
-(defun build-expander (s lambda-list body compiler-p &optional env)
+(defun build-expander (s lambda-list body compiler-p &optional env (name nil namep))
   ;; Extended LOOP binds LOOP-FINISH to a quoted jump to its own
   ;; exit tag. A nullary local macro with exactly one quoted form
   ;; needs only the literal and the usual argument check.
@@ -534,7 +538,9 @@
         (lambda (whole environment)
           (declare (ignore environment))
           (destructuring-bind () (cdr whole) value)))
-      (let ((form (expander-lambda s lambda-list body compiler-p)))
+      (let ((form (if namep
+                      (expander-lambda s lambda-list body compiler-p name)
+                      (expander-lambda s lambda-list body compiler-p))))
         (compile-helper s (second form) (cddr form) env))))
 
 (defun call-name (s form)
@@ -639,7 +645,7 @@
                            (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
          (setf (gethash name table)
                (if modify-p (build-modify-expander s tail)
-                   (build-expander s (first tail) (rest tail) compiler-p)))
+                   (build-expander s (first tail) (rest tail) compiler-p nil name)))
          (when (eq table (session-macros s))
            (let ((old (assoc name (session-source-macros s))))
              (if old (setf (cdr old) (gethash name table))
@@ -691,7 +697,7 @@
                                         ((and mode (symbolp p)) (list p ''*))
                                         (t p)))
                    (if (consp ,spec) (cdr ,spec) nil)
-                   ,@body))))
+                   ,@(named-function-body name body (standard-name s "BLOCK"))))))
            now later))))))
 
 (defun process-top-forms (s forms mode loadp env)

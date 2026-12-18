@@ -159,9 +159,8 @@
                (apply #'augment-environment (checked-environment s env) options)))
     (install "PARSE-MACRO"
              (lambda (name args body &optional env)
-               (declare (ignore name))
                (checked-environment s env)
-               (expander-lambda s args body nil)))
+               (expander-lambda s args body nil name)))
     (install "ENCLOSE"
              (lambda (form &optional env)
                (unless (eq (first form) 'lambda) (error "Expected a lambda expression"))
