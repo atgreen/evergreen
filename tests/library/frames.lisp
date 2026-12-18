@@ -27,3 +27,6 @@
 (multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5) (fr-key 10)))
 (progn (defun fr-key-zero (&key (x 5) (y (+ x 2))) (values x y)) t)
 (list (multiple-value-list (fr-key-zero)) (multiple-value-list (fr-key-zero :x 3)))
+
+;; Missing values unbind, supplied NIL binds, and later duplicates shadow.
+(let ((x (make-symbol "X")) (y (make-symbol "Y"))) (set x 8) (list (progv (list x y) '(nil) (list (boundp x) (symbol-value x) (boundp y))) (progv (list x x) '(1 2 3) (symbol-value x)) (progv (list x) nil (boundp x)) (symbol-value x)))

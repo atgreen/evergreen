@@ -601,3 +601,56 @@ alternated only the two EGCL builds. Times are seconds.
 The median CPU saving was 0.215 seconds (1.6%). All four pairs
 used less CPU. The elapsed results changed direction between runs,
 so these data support a modest CPU saving with uncertain wall time.
+
+### Protected package identity and PROGV on Linux x86-64
+
+At ef5ba028, 392 of 5,276 sampled CL-JSON RUN stacks included
+TARGET-INTERN. Of those paths, 137 samples passed through
+PUBLIC-PACKAGE-NAME under REQUIRED-TARGET-PACKAGE. Its T1 code had
+indirect calls at offsets 0x60, 0x8a, 0xe8 and 0x112 for the two
+registry accessors and their hash lookups. SBCL 2.6.11's %INTERN
+calls %FIND-SYMBOL at offset 0x23. In d7c4320a an exact match with
+the protected keyword package skips both registry probes. The world
+visibility check and live symbol lookup remain. In four alternating
+pairs of 400,000 hits the elapsed median fell from 99 to 64 ms
+(last sample per process). SBCL took 7 ms. The new profile after
+ab373a14 included TARGET-INTERN in 104 of 1,895 RUN stacks.
+
+For the [binding probe](progv.lisp), SBCL emits the binding walk
+inside BIND-VALUES. EGCL builds a vector and enters the runtime.
+In 786751ad the x86-64 control handler calls Objects::read for the
+count, then once per symbol and value and once to detect the end.
+In a820bff2 the handler borrows a checked vector once. The loop
+loads successive words directly. Reproduce the comparison with
+
+```sh
+sbcl --noinform --no-userinit --no-sysinit --non-interactive \
+  --load bench/packages/progv.lisp --eval "(disassemble 'bind-values)"
+objdump -Cd target/release/egcl | sed -n '/<egcl_runtime::code::control::control>:/,/^$/p'
+```
+
+Elapsed ns per temporary binding on CPUs 2 and 3, median of four
+million-binding samples per fresh process, with reversed order in
+even pairs. The last two columns cover the standard CL-JSON workload
+in separate processes under changing host load.
+
+| Pair | Before | After | SBCL | JSON before (s) | JSON after (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 63.31 | 59.55 | 11 | 4.515 | 5.608 |
+| 2 | 64.13 | 60.34 | 11 | 7.047 | 7.558 |
+| 3 | 65.17 | 58.15 | 11 | 4.544 | 4.445 |
+| 4 | 64.72 | 59.60 | 11 | 4.471 | 6.783 |
+
+The application lost three pairs. To separate clock variation from
+work, five additional pairs counted user instructions with perf from
+just before GO through BENCH-DONE. Billions before/after were
+64.73/63.88, 65.02/64.35, 65.17/65.03, 65.09/64.31 and 64.99/64.21.
+The last three pairs took 22.43/22.63, 22.26/22.16 and 22.13/22.15
+billion cycles. These results establish a reduction in work, with
+inconclusive application speed.
+
+A separate experiment built one- and two-binding vectors directly
+in Lisp. The T1 packet helper grew from 6,336 to 10,197 bytes.
+The full binding probe retired 9.41 versus 7.92 billion instructions,
+but CL-JSON cycles fell by under 0.3% in each of two pairs. The
+additional special cases were discarded.
