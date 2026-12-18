@@ -18,6 +18,37 @@ CL-JSON and CL-PPCRE each rose about 7%. Sort fell from 295 to
 shared a host with other tests. The alternating measurements below
 separate the collector change from some of this variation.
 
+### Rechecking the suite changes
+
+[Six groups](recheck-d0977504.csv) ran all orders of the three
+executables in fresh processes on CPUs 4 and 5. The last column
+uses the median ratio within groups. Individual columns show
+medians of elapsed milliseconds, so their ratios can differ.
+
+| Workload | 2aabcfa9 | d0977504 | SBCL | Paired change |
+|---|---:|---:|---:|---:|
+| Fibonacci | 28.3 | 27.0 | 23.2 | −4.5% |
+| Hash | 236 | 300 | 69 | +48.5% |
+| Babel | 213 | 214 | 34 | +0.6% |
+| CL-JSON | 3435 | 3133 | 1093 | −2.3% |
+| CL-PPCRE | 886 | 696 | 117 | −29.9% |
+
+Hash slowed down in five of six groups. In [12 additional alternating
+pairs](hash-pauses-d0977504.csv) with GC tracing and allocation
+counters, d0977504 was faster in eight pairs. The median paired
+change was −6.1%. All 24 requests allocated 97,850,496 bytes and
+none ran a major collection during the timed request. The changed
+sweep cannot directly explain the first result. The size and
+direction of the elapsed effect remain uncertain.
+
+![Second CL-JSON request on the two implementations](flame-d0977504.svg)
+
+[Main-thread samples](flame-d0977504.csv) put 831 ms of excess time
+in decoding, 773 ms in encoding and 403 ms in collection. The largest
+individual branches were association-list encoding (534 ms excess),
+key handling (272 ms) and string decoding (212 ms). These profiles
+exclude compiler threads and count collection separately.
+
 ## Garbage collection at d0977504
 
 ![CPU cycle changes by workload and pair](identity-d0977504.svg)
