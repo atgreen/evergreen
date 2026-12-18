@@ -193,6 +193,11 @@ slots. Assign each ID before following any edge, including backedges."
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
       (return-from library-binding (intern "%HASH-TABLE-WEAKNESS" (world-hash-package w))))
+    ;; EGCL::FILE-STREAM-PATHNAME is the input library's, for PATHNAME.
+    (when (and (symbolp name) (world-input-package w)
+               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
+               (equal (symbol-name name) "FILE-STREAM-PATHNAME"))
+      (return-from library-binding (intern "%FILE-STREAM-PATHNAME" (world-input-package w))))
     ;; The MOP's functions are %-named in the MOP library.
     (when (and (symbolp name) (world-mop-package w)
                (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w)))
