@@ -1201,7 +1201,7 @@
       (unless (cdr cursors)
         (let ((cursor (car cursors)))
           (return-from transform-mapcar
-            `(let ((,cursor ,(second args)))
+            `(let* ((,cursor ,(second args)))
                (,*require-result* (,listp ,cursor))
                (,(standard-name s "WHEN") ,cursor
                  (let* ((,head (list (,fn (car ,cursor)))) (,last ,head))
