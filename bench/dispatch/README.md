@@ -128,3 +128,38 @@ CL-JSON took less time in every pair. The median fell from 14.940 to
 14.9% of the original time gap, leaving EGCL at 10.1 times SBCL.
 Halving the baseline on this host would require 7.470 seconds.
 The shared load and four pairs limit the precision of these estimates.
+
+## Cumulative comparison through 2a6a626b
+
+This repeat covers all changes since eeef5066, including the
+[package and binding work](../packages/README.md) and the
+[EXPT correction](../numbers/README.md). The same two applications
+improved in all four pairs. Time each workload independently on
+the same CPU pair for all three builds. Here CL-JSON used CPUs 4 and
+5 and YASON used CPUs 2 and 3. CL-JSON ran baseline, SBCL, candidate
+in the first row. YASON ran baseline, candidate, SBCL. Each subsequent
+row reversed the order. Times are seconds in fresh processes with
+automatic EGCL tiering. The host ran other tests concurrently, so
+compare within this table. Host load changed between pairs.
+
+| Application | Pair | eeef5066 | 2a6a626b | SBCL 2.6.10 |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON round trip | 1 | 16.8773 | 13.4281 | 1.4014 |
+| CL-JSON round trip | 2 | 16.5728 | 13.7719 | 1.3636 |
+| CL-JSON round trip | 3 | 14.9418 | 11.3550 | 1.2587 |
+| CL-JSON round trip | 4 | 15.1592 | 11.4082 | 1.2590 |
+| YASON encoding | 1 | 2.0882 | 1.8629 | 0.0410 |
+| YASON encoding | 2 | 2.2356 | 1.7833 | 0.0320 |
+| YASON encoding | 3 | 2.1631 | 1.7562 | 0.0390 |
+| YASON encoding | 4 | 2.1102 | 1.6959 | 0.0360 |
+
+CL-JSON fell from 15.866 to 12.418 seconds at the median, a 21.7%
+reduction. With SBCL at 1.311 seconds, that closes 23.7% of the gap
+and leaves EGCL at 9.47 times SBCL. The halfway target on this run
+is 7.933 seconds. Another 4.485 seconds must come off the median.
+
+YASON fell from 2.137 to 1.770 seconds at the median, a 17.2%
+reduction. With SBCL at 0.0375 seconds, that closes 17.5% of the gap
+and leaves EGCL at 47.2 times SBCL. These results measure the combined
+effect of the changes. Individual savings from different runs cannot
+be added together.
