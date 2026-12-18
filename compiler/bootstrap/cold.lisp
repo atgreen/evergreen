@@ -452,7 +452,8 @@
             ;; Compact before emitting T1 and retaining Core so both tiers
             ;; agree on recovery homes. Beyond 16 words frame references
             ;; also need a full displacement on x86-64.
-            (when (and (eq egcl.abi::*profile-t1* :heat)
+            (when (and (or (eq egcl.abi::*profile-t1* :heat)
+                           (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
                        (> (core-function-homes core) 16))
               (pack-local-homes core))
             (setf (aref objects i)
