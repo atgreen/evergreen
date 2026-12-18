@@ -1352,7 +1352,6 @@ macro_rules! locked {
 locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
     locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
-    locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
 }
 
@@ -1369,6 +1368,13 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     if mode == 8 || (matches!(mode, 0..=2) && pinned) {
         return unsafe { super::control::symbol_cell(exec, mode, args, len) };
     }
+    // RPLACA and RPLACD of a nursery cons need no barrier.
+    if matches!(mode, 6 | 7)
+        && len == 2
+        && unsafe { &*(*exec).heap.cast::<ConsSpace>() }.store_in_nursery(unsafe { *args }, mode == 7, unsafe { *args.add(1) })
+    {
+        return unsafe { *args.add(1) };
+    }
     if mode == 0
         && len == 2
         && let Some(value) = unsafe { heap_symbol_value(exec, *args, *args.add(1)) }
@@ -1376,7 +1382,7 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
         return value;
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_symbol_cell"));
     unsafe { super::control::symbol_cell(exec, mode, args, len) }
 }
 
@@ -1458,6 +1464,35 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     value
 }
 
+/// A store into a nursery cons, or an instance slot or vector element of
+/// an object still in eden, needs no index or barrier, so no heap lock.
+/// Strings and older owners take the locked path.
+unsafe extern "C" fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize, len: usize) -> usize {
+    let heap = unsafe { &*(*exec).heap.cast::<ConsSpace>() };
+    let stored = match *unsafe { std::slice::from_raw_parts(args, len) } {
+        [cell, value] if index == 0 && cell & crate::abi::TAG_MASK as usize == crate::abi::LIST_TAG as usize => {
+            heap.store_in_nursery(cell, false, value)
+        }
+        [object, value] if object & crate::abi::TAG_MASK as usize == crate::abi::INSTANCE_TAG as usize => {
+            heap.store_in_eden(object, index as usize, value)
+        }
+        [vector, subscript, value]
+            if index == 0
+                && subscript & 1 == 0
+                && vector & crate::abi::TAG_MASK as usize == crate::abi::HEAP_TAG as usize =>
+        {
+            heap.store_in_eden(vector, subscript >> 1, value)
+        }
+        _ => false,
+    };
+    if stored {
+        return 1;
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_store_slot"));
+    unsafe { super::store_slot(exec, index, args, len) }
+}
+
 /// Paths that allocate without the heap lock box privately once the
 /// buffer is dry. Refill it first, briefly under the lock, when it is low.
 unsafe fn refill_if_low(exec: *mut Execution, local: &mut LocalObjects) {
@@ -1494,17 +1529,30 @@ unsafe extern "C" fn locked_vector(exec: *mut Execution, mode: u32, args: *const
     unsafe { super::allocate_vector(exec, mode, args, len) }
 }
 
-/// Floating-point arithmetic with a double operand and no exact rational
-/// one reads its operands raw and boxes its result in this thread's
-/// private list, so it needs no heap lock. Everything else may allocate
-/// bignums or touch the shared ratio arena and stays locked.
+/// Exact operations on fixnums that cannot allocate need no heap lock.
+/// Floating-point arithmetic with a float operand and no exact rational
+/// one reads its operands raw. A double result is boxed in this thread's
+/// private list and a single-float result is immediate, so it needs no
+/// heap lock. Everything else may allocate bignums or touch the shared
+/// ratio arena and stays locked.
 unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
     let double = |v: usize| unsafe { crate::data::double_bits(v) }.is_some();
-    let float_or_fixnum = |v: usize| {
-        v & 1 == 0 || v & crate::abi::TAG_MASK as usize == crate::abi::SINGLE_TAG as usize || double(v)
+    let single = |v: usize| v & crate::abi::TAG_MASK as usize == crate::abi::SINGLE_TAG as usize;
+    let float_or_fixnum = |v: usize| v & 1 == 0 || single(v) || double(v);
+    // Exact operations on fixnums that cannot allocate: NUMERATOR (3),
+    // DENOMINATOR (4), comparison (6) and an exact division (2) by
+    // anything but -1, whose quotient may need a bignum.
+    let fixnum = |v: usize| (v & 1 == 0).then_some(v as isize >> 1);
+    let pure = match (operation, fixnum(l), fixnum(r)) {
+        (3 | 4, Some(_), _) | (6, Some(_), Some(_)) => true,
+        (2, Some(a), Some(b)) => b != 0 && b != -1 && a % b == 0,
+        _ => false,
     };
+    if pure {
+        return unsafe { super::arithmetic(exec, l, r, operation) };
+    }
     if matches!(operation, 0..=2 | 5 | 6)
-        && (double(l) || double(r))
+        && (double(l) || double(r) || single(l) || single(r))
         && float_or_fixnum(l)
         && float_or_fixnum(r)
         && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
@@ -1513,7 +1561,7 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
         return unsafe { super::arithmetic(exec, l, r, operation) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_arithmetic"));
     unsafe { super::arithmetic(exec, l, r, operation) }
 }
 

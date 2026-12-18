@@ -372,6 +372,30 @@ impl ConsSpace {
             .is_some()
     }
 
+    /// A CAR or CDR store into a nursery cons, without the heap lock while
+    /// threads run. The nursery's bounds are fixed then, and every cons
+    /// pointer into it is an allocated cell; a young owner needs no card
+    /// or SATB barrier. False when the locked path must store it.
+    pub(crate) fn store_in_nursery(&self, v: usize, cdr: bool, new: usize) -> bool {
+        let Some(i) = index(&self.young, v) else {
+            return false;
+        };
+        let pair = std::ptr::from_ref(&self.young[i]).cast_mut();
+        let word = unsafe {
+            if cdr { std::ptr::addr_of_mut!((*pair).1) } else { std::ptr::addr_of_mut!((*pair).0) }
+        };
+        // Other threads' compiled code stores to conses with plain moves.
+        unsafe { std::sync::atomic::AtomicUsize::from_ptr(word) }.store(new, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
+    /// A slot or element store into an eden object, without the heap
+    /// lock while threads run. False when the locked path must store it.
+    pub(crate) fn store_in_eden(&self, value: usize, index: usize, new: usize) -> bool {
+        matches!((value & TAG_MASK as usize) as u32, INSTANCE_TAG | HEAP_TAG)
+            && self.objects.store_in_eden(value, index, new).is_some()
+    }
+
     pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
         let nursery = self.nursery(home).is_some();
         self.objects

@@ -1577,6 +1577,22 @@ impl Objects {
         self.exchange(value, field, None, new, nursery_cons).map(|_| ())
     }
 
+    /// Store into a slot of an object in eden without the indexes. While
+    /// threads run this needs no heap lock: eden's bounds are fixed, an
+    /// eden owner is young so the store needs no barrier, and eden objects
+    /// move only with every thread stopped. None when the owner is not an
+    /// eden slot object; the caller then takes the locked path.
+    pub(super) fn store_in_eden(&self, value: usize, index: usize, new: usize) -> Option<()> {
+        let mut obj = self.eden.object(value)?;
+        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
+            return None;
+        }
+        let field = obj.field(index)?;
+        // Other threads' compiled code stores to fields with plain moves.
+        unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) }.store(new, Ordering::Relaxed);
+        Some(())
+    }
+
     /// Store `new`, or with `expected` compare-and-swap it, returning the
     /// value observed in the field. Both apply the same barriers.
     pub(super) fn exchange(
