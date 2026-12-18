@@ -488,8 +488,13 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
         let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
         roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
         chain.swap_local(&mut local);
-        let _heap = team.lock_heap();
-        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+        // While threads run, the cursor lies in this thread's own grant,
+        // which already moved the shared cursor past it: nothing to
+        // publish, and no lock to take on every park.
+        if !team.busy() {
+            let _heap = team.lock_heap();
+            unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+        }
     }
     let epoch = team.epoch();
     let (roots, closing) = team.park(exec, roots);
