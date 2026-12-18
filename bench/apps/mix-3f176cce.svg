@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 870" style="font:14px sans-serif;fill:#162e43"><rect width="980" height="870" fill="#fff"/>
+<text x="24" y="32" font-size="22">First request and warm medians  /  milliseconds</text>
+<text x="25" y="64" font-size="17">Audio mix · first</text>
+<text x="25" y="93" font-size="14">Previous</text>
+<rect x="107" y="79" width="275.0" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="391" y="93" font-size="14">1993.16</text>
+<text x="25" y="122" font-size="14">3f176cce</text>
+<rect x="107" y="108" width="2.099161675487699" height="18" fill="#098375"><title>3f176cce</title></rect>
+<text x="391" y="122" font-size="14">15.21</text>
+<text x="25" y="151" font-size="14">SBCL</text>
+<rect x="107" y="137" width="4.736784396346031" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="391" y="151" font-size="14">34.33</text>
+<text x="505" y="64" font-size="17">Audio mix · warm</text>
+<text x="505" y="93" font-size="14">Previous</text>
+<rect x="587" y="79" width="166.23723424757975" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="871" y="93" font-size="14">29.87</text>
+<text x="505" y="122" font-size="14">3f176cce</text>
+<rect x="587" y="108" width="160.93771849238388" height="18" fill="#098375"><title>3f176cce</title></rect>
+<text x="871" y="122" font-size="14">28.92</text>
+<text x="505" y="151" font-size="14">SBCL</text>
+<rect x="587" y="137" width="275.0" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="871" y="151" font-size="14">49.41</text>
+<text x="25" y="199" font-size="17">Trace subtraction · first</text>
+<text x="25" y="228" font-size="14">Previous</text>
+<rect x="107" y="214" width="275.0" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="391" y="228" font-size="14">492.31</text>
+<text x="25" y="257" font-size="14">3f176cce</text>
+<rect x="107" y="243" width="4.512784646667852" height="18" fill="#098375"><title>3f176cce</title></rect>
+<text x="391" y="257" font-size="14">8.08</text>
+<text x="25" y="286" font-size="14">SBCL</text>
+<rect x="107" y="272" width="126.20073149979407" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="391" y="286" font-size="14">225.93</text>
+<text x="505" y="199" font-size="17">Trace subtraction · warm</text>
+<text x="505" y="228" font-size="14">Previous</text>
+<rect x="587" y="214" width="17.195221161231018" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="871" y="228" font-size="14">13.58</text>
+<text x="505" y="257" font-size="14">3f176cce</text>
+<rect x="587" y="243" width="16.83963354698713" height="18" fill="#098375"><title>3f176cce</title></rect>
+<text x="871" y="257" font-size="14">13.30</text>
+<text x="505" y="286" font-size="14">SBCL</text>
+<rect x="587" y="272" width="275.0" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="871" y="286" font-size="14">217.22</text>
+<text x="24" y="354" font-size="22">Audio mix  /  main thread CPU flamegraphs</text>
+<text x="24" y="380" font-size="14">Each row spans 2.14 CPU seconds. Children stack above their callers. Hover for milliseconds.</text>
+<text x="24" y="468" font-size="16">EGCL Previous</text>
+<text x="24" y="489" font-size="14">2140 ms</text>
+<rect x="172" y="477" width="781.1000000000003" height="23" fill="#bd572f"><title>Request 2140.0 ms</title></rect>
+<text x="176" y="493" fill="white">Request 2140.0 ms</text>
+<rect x="172" y="453" width="749.7685634328358" height="23" fill="#bd572f"><title>Request/Mix 2054.2 ms</title></rect>
+<text x="176" y="469" fill="white">Mix 2054.2 ms</text>
+<rect x="172" y="429" width="556.6794776119405" height="23" fill="#bd572f"><title>Request/Mix/arithmetic 1525.1 ms</title></rect>
+<text x="176" y="445" fill="white">arithmetic 1525.1 ms</text>
+<rect x="728.6794776119405" y="429" width="57.56240671641791" height="23" fill="#bd572f"><title>Request/Mix/double_instance 157.7 ms</title></rect>
+<rect x="786.2418843283583" y="429" width="43.71828358208954" height="23" fill="#bd572f"><title>Request/Mix/service_poll 119.8 ms</title></rect>
+<rect x="829.9601679104478" y="429" width="9.472294776119405" height="23" fill="#bd572f"><title>Request/Mix/float::calculate 26.0 ms</title></rect>
+<rect x="839.4324626865672" y="429" width="7.286380597014926" height="23" fill="#bd572f"><title>Request/Mix/heap::objects::Eden::alloc 20.0 ms</title></rect>
+<rect x="846.7188432835821" y="429" width="6.557742537313434" height="23" fill="#bd572f"><title>Request/Mix/heap::objects::Objects::due 18.0 ms</title></rect>
+<rect x="853.2765858208955" y="429" width="6.557742537313434" height="23" fill="#bd572f"><title>Request/Mix/data::Real::decode_pair 18.0 ms</title></rect>
+<rect x="859.834328358209" y="429" width="4.371828358208956" height="23" fill="#bd572f"><title>Request/Mix/data::small_ratio_op 12.0 ms</title></rect>
+<rect x="921.7685634328358" y="453" width="29.145522388059703" height="23" fill="#bd572f"><title>Request/Other 79.9 ms</title></rect>
+<rect x="950.9140858208955" y="453" width="2.185914179104478" height="23" fill="#bd572f"><title>Request/Missing RUN 6.0 ms</title></rect>
+<text x="24" y="560" font-size="16">SBCL</text>
+<text x="24" y="581" font-size="14">40 ms</text>
+<rect x="172" y="569" width="14.599999999999998" height="23" fill="#3883a1"><title>Request 40.0 ms</title></rect>
+<rect x="172" y="545" width="14.015999999999998" height="23" fill="#3883a1"><title>Request/Mix 38.4 ms</title></rect>
+<rect x="186.016" y="545" width="0.584" height="23" fill="#3883a1"><title>Request/Missing RUN 1.6 ms</title></rect>
+<text x="24" y="674" font-size="16">EGCL 3f176cce</text>
+<text x="24" y="695" font-size="14">30 ms</text>
+<rect x="172" y="683" width="10.950000000000001" height="23" fill="#3883a1"><title>Request 30.0 ms</title></rect>
+<rect x="172" y="659" width="5.797058823529412" height="23" fill="#3883a1"><title>Request/Mix 15.9 ms</title></rect>
+<rect x="172" y="635" width="0.6441176470588235" height="23" fill="#bd572f"><title>Request/Mix/float::region 1.8 ms</title></rect>
+<rect x="177.79705882352943" y="659" width="3.2205882352941178" height="23" fill="#bd572f"><title>Request/Other 8.8 ms</title></rect>
+<rect x="181.01764705882354" y="659" width="1.9323529411764706" height="23" fill="#bd572f"><title>Request/Missing RUN 5.3 ms</title></rect>
+<text x="24" y="766" font-size="16">SBCL</text>
+<text x="24" y="787" font-size="14">50 ms</text>
+<rect x="172" y="775" width="18.25" height="23" fill="#bd572f"><title>Request 50.0 ms</title></rect>
+<rect x="172" y="751" width="16.79" height="23" fill="#bd572f"><title>Request/Mix 46.0 ms</title></rect>
+<rect x="188.79" y="751" width="1.46" height="23" fill="#3883a1"><title>Request/Missing RUN 4.0 ms</title></rect>
+<text x="24" y="821" font-size="14">Orange marks the slower runtime for each path. Blue marks the faster one. Both EGCL loops ran in T1.</text>
+<text x="24" y="845" font-size="14">Short profiles have only 17–25 samples. Use the unprofiled medians above for elapsed time.</text>
+</svg>

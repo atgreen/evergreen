@@ -1,5 +1,42 @@
 # Application comparison with SBCL
 
+## First-request double vector maps at 3f176cce
+
+![First and warm requests and matched flamegraphs](mix-3f176cce.svg)
+
+The [main-thread profiles](mix-profiles-3f176cce.csv) put 2.054 of
+2.140 EGCL user seconds inside T1 MIX-BLOCK, versus 38 of 40 ms for
+SBCL. The largest child, generic arithmetic, consumed 1.525 s.
+SBCL used a scalar double add at +0x68 in a 146-byte body without calls.
+The previous 2,648-byte T1 body had 16 call sites. T2 already had a
+packed loop, but the first request finished before it could benefit.
+
+The new 3,053-byte T1 body checks array layouts, lengths and floating
+point state before a packed add at +0x239. It retains the scalar fallback.
+The second profile had 17 EGCL and 25 SBCL samples. None showed generic
+arithmetic under MIX-BLOCK. Three EGCL samples lacked RUN. Use the
+unprofiled measurements for the size of the gain.
+
+[Fresh processes](mix-3f176cce.csv) ran the 57637722 compiler, 3f176cce
+and SBCL 2.6.11 in all six orders on CPUs 4–5. Load mix/run.lisp or
+[residual.lisp](residual.lisp) with the mix prelude, time GO through
+BENCH-DONE, wait 250 ms, issue READY and time GO again. The independent
+case subtracts 4,097-element traces in place and checks every sample.
+Median paired after/before ratios with 95% bootstrap intervals
+(20,000 resamples of six groups, seed 9831) were 0.0078 [0.0074, 0.0080]
+for first mix and 0.0160 [0.0140, 0.0183] for first subtraction.
+Warm ratios were 0.953 [0.887, 1.022] and 0.972 [0.899, 1.010].
+The warm differences are inconclusive.
+
+[Separate allocation and control runs](mix-controls-3f176cce.csv)
+show 3 GiB saved on the first mix, 48 bytes per sum. The alternating
+batch had no pause between requests. In four warm alternating pairs,
+mean cycle changes were +0.19% for JSON, +0.94% for CL-PPCRE and
+−2.54% for Babel. Twelve more CL-PPCRE pairs averaged +0.97% with
+individual changes from −15% to +19%. Treat this as a possible
+small regression. The machine was shared.
+
+
 ## Full suite at 57637722
 
 ![Time and memory before first-call vector maps](comparison-57637722.svg)
