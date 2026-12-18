@@ -288,6 +288,20 @@ impl ConsSpace {
         Some((a, d))
     }
 
+    /// FIELDS while threads run, without the heap lock: a young cell is
+    /// found by the nursery's fixed bounds rather than the moving cursor,
+    /// and old cons space changes only with every thread stopped.
+    pub(crate) fn fields_unlocked(&self, v: usize) -> Option<(usize, usize)> {
+        let Pair(a, d) = if v == self.nil() {
+            *self.nil
+        } else if let Some(i) = index(&self.young, v) {
+            self.young[i]
+        } else {
+            *self.old_pair(self.tenured(v)?)
+        };
+        Some((a, d))
+    }
+
     pub fn double(&mut self, value: f64) -> Option<usize> {
         self.objects.double(value.to_bits())
     }
