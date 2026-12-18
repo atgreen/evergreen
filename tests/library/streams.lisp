@@ -23,3 +23,7 @@
 (let ((s (make-string-input-stream (coerce '(#\Tab #\Space #\Newline #\Return #\Page #\a) 'string)))) (list (peek-char t s) (read-char s) (read-char s nil :end)))
 (let ((s (make-string-output-stream)) (x (make-string 8197 :initial-element #\λ))) (setf (char x 4097) #\😀) (write-string x s :start 1 :end 8195) (setf (char x 4097) #\!) (write-string "0123456789" s) (let ((v (get-output-stream-string s))) (write-string "abcdefgh" s) (list (length v) (subseq v 4095 4098) (subseq v 8193) (get-output-stream-string s))))
 (let* ((s (make-string-output-stream)) (x (make-array 11 :element-type 'character :displaced-to (copy-seq "ab0123456789!") :displaced-index-offset 2 :fill-pointer 9))) (write-string x s :start 1) (get-output-stream-string s))
+
+(progn (defvar *lib-line-sink* nil) t)
+(let* ((*lib-line-sink* (make-string-output-stream)) (alias (make-synonym-stream '*lib-line-sink*))) (format alias "~&~D" 12) (format alias "~&~D" 34) (let ((*lib-line-sink* (make-string-output-stream))) (format alias "~&~D" 56) (unless (string= "56" (get-output-stream-string *lib-line-sink*)) (error "Wrong binding"))) (get-output-stream-string *lib-line-sink*))
+(let* ((s (make-string-output-stream)) (*lib-line-sink* s) (alias (make-synonym-stream '*lib-line-sink*))) (close s) (list (open-stream-p s) (handler-case (format s "~&~D" 12) (stream-error () :closed)) (handler-case (format alias "~&~D" 12) (stream-error () :closed))))

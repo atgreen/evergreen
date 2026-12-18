@@ -329,3 +329,56 @@ less elapsed time, still 3.0004 seconds above the halfway target and
 %OBSERVE-RECEIVER, 117 included %APPLICABLE-METHODS and 159 included
 %WRITE-CHAR. These inclusive counts can overlap and exclude samples
 where unwinding did not reach RUN.
+
+### Class lookup and stream checks during FORMAT
+
+Two consecutive changes affected the cost of printing JSON numbers.
+All comparisons below used Linux x86-64 on a busy shared machine,
+four fresh process pairs reversing order each time, default tiering,
+and medians. CPU includes background workers. CL-JSON measured
+process ticks between GO and BENCH-DONE on CPUs 0 and 1. YASON used
+Lisp TIME on CPUs 2 and 3 for integers and strings.
+
+First, e7a880a9 indexed the initial primitive class identities used by
+receiver profiling. Rebinding a name invalidates its slot. Compared
+with bfeda7a6, CPU for 1.2 million mixed generic calls fell from
+265.8 to 204.2 ms. CL-JSON CPU fell from 12.740 to 12.540 seconds.
+Elapsed fell from 15.958 to 14.757 seconds with two wins per build.
+The x86-64 T1 body of %OBSERVE-RECEIVER grew from 17,160 to 17,568
+bytes. The direct FIND-CLASS child disappeared from its sampled stacks.
+
+A 499 Hz user CPU profile of e7a880a9 still showed OPEN-STREAM-P
+in 283 of 5,646 stacks containing BENCH-APP::RUN. Most went through
+WRITE-JSON-NUMBER, FORMAT and %MID-LINE. The two FORMAT paths each
+check line position. In a separate count, 10,000 calls to
+`(format s "~d" 42)` on a warmed string output stream advanced
+`(egcl-ext:generic-receiver-profile-count 'open-stream-p)` by 10,000.
+Checking the built-in output stream's closed flag directly reduced
+that delta to zero. Both runs emitted another 20,000 characters.
+
+The sampled share suggested up to 0.63 CPU seconds could be saved.
+The observed CL-JSON median CPU saving was 0.49 seconds. No stack
+among 5,276 sampled RUN stacks contained OPEN-STREAM-P afterward.
+The sample proportions exclude stacks where unwinding missed RUN.
+
+| Workload | Before elapsed | After elapsed | Before CPU | After CPU |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON (s) | 14.015 | 14.337 | 12.515 | 12.025 |
+| YASON (s) | 2.853 | 3.219 | 2.443 | 2.233 |
+| FORMAT lines (ms) | 462.44 | 298.23 | 185.92 | 117.97 |
+
+Both applications used less CPU in every pair. CL-JSON elapsed
+improved in three pairs and YASON in one. Neither median elapsed
+time improved. YASON allocated 354,967,968 bytes per sample, down
+30,720,000 bytes. FORMAT lines allocated 34,480,064 bytes, down
+5,120,000. Run the checked line-position probe with
+
+```sh
+target/release/egcl <bench/characters/format-lines.lisp
+sbcl --noinform --no-userinit --no-sysinit --script bench/characters/format-lines.lisp
+```
+
+It warms 50,000 calls then checks all characters in five timed
+20,000-call samples. EGCL results use the median of the four process
+medians on CPUs 4 and 5. A separate SBCL 2.6.10 process had a 4 ms
+elapsed median with samples ranging from 2 to 10 ms.

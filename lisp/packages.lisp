@@ -1240,7 +1240,13 @@
   (let ((seen nil))
     (loop
       (when (member stream seen) (error 'stream-error :stream stream))
-      (cond ((%synonym-stream-p stream)
+      ;; A built-in output stream is already an endpoint. Its closed
+      ;; flag also covers string streams reached through a synonym.
+      (cond ((and (not input) (%output-p stream))
+             (when (and (not probe) (%output-closed stream))
+               (error 'stream-error :stream stream))
+             (return stream))
+            ((%synonym-stream-p stream)
              (when (%synonym-stream-closed stream) (error 'stream-error :stream stream))
              (push stream seen)
              (setf stream (symbol-value (%synonym-stream-symbol stream))))
@@ -1256,7 +1262,7 @@
             ((if (%input-p stream)
                  (not (eq (%input-direction stream) (if input :output :input)))
                  (if input (or (%concatenated-stream-p stream) (%echo-stream-p stream))
-                     (or (%output-p stream) (%broadcast-stream-p stream))))
+                     (%broadcast-stream-p stream)))
              (unless (or probe (%open-stream-p stream)) (error 'stream-error :stream stream))
              (return stream))
             ((%gray-stream-p stream)
