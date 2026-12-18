@@ -444,3 +444,39 @@ change. In the later predicate comparison the write probe fell from
 improved in one of two pairs. These small comparisons establish
 less work for the writer. They leave the individual application
 effects uncertain.
+
+### Cumulative checkpoint at 4e2bc06a
+
+[Elapsed time chart](json-4e2bc06a.svg) · [All 81 measurements in run order](json-4e2bc06a.csv)
+
+The median time for five CL-JSON round trips fell **50.6%**, from
+10.5283 to 5.1982 seconds. There is little margin. Across the 21
+matched groups the median reduction was **49.3%**, with a 95%
+bootstrap interval of 47.1–50.7%. CPU time fell 47.0% from 10.88
+to 5.77 seconds. The elapsed result closes 54.7% of the original
+difference with SBCL 2.6.11 (0.7843 seconds). Reaching twice SBCL's
+time would require another 3.63 seconds off this run.
+
+The independent YASON integer and string encoder improved in all six
+groups. The elapsed medians fell from 1.5040 to 1.0870 seconds (27.7%)
+and CPU medians from 1.6005 to 1.1972 seconds. The paired reduction
+was 27.7% with a wide bootstrap interval of 6.6–41.2%. SBCL took
+0.018 seconds, leaving a 60.4× gap. SBCL CPU and memory data for
+YASON were unavailable. Blank cells in the CSV represent missing data.
+
+These measurements used an Intel Core Ultra 7 255H on Linux x86-64
+with CPUs 2 and 3, rebuilt default EGCL binaries and SBCL 2.6.11-2.fc44.
+We held back the heavy validation jobs during this run. Each group
+used three fresh processes. CL-JSON randomized order with seed 5066.
+YASON reversed order each group and timed the three encodes in
+`bench/dispatch/yason.lisp` with Lisp TIME (YASON 0c84b29a and
+trivial-gray-streams e3c67554). Intervals resample whole time ratios
+10,000 times with replacement. Reproduce the CL-JSON comparison with
+the two executables and a new output directory.
+
+```sh
+taskset -c 2,3 python3 bench/apps/paired.py "$original" "$candidate" "$new_directory"
+```
+
+A separate three-run check with validation active gave 4.744 and
+0.744 seconds for EGCL and SBCL. Both phase diagnostics passed.
