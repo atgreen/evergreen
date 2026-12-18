@@ -17,21 +17,26 @@
       (values (registered-package w (string designator)))))
 
 (defun required-target-package (w name)
-  (let ((pkg (target-find-package w name)))
+  ;; An object must still belong to this world. TARGET-FIND-PACKAGE
+  ;; also accepts deleted objects, so check the live mapping directly.
+  (let ((pkg (if (packagep name) name (registered-package w (string name)))))
     (unless (and pkg (public-package-name w pkg)) (error "Unknown target package ~S" name))
     pkg))
 
+(defun find-in-target-package (w name pkg)
+  ;; PKG has already been resolved and checked for this lookup.
+  ;; SBCL's keyword package contains unrelated host and compiler names.
+  (if (and (eq pkg (world-keyword-package w)) (not (gethash name (world-keywords w))))
+      (values nil nil)
+      (find-symbol name pkg)))
+
 (defun target-find-symbol (w name package)
-  (let ((pkg (required-target-package w package)))
-    ;; SBCL's keyword package contains unrelated host and compiler names.
-    (if (and (eq pkg (find-package :keyword)) (not (gethash name (world-keywords w))))
-        (values nil nil)
-        (find-symbol name pkg))))
+  (find-in-target-package w name (required-target-package w package)))
 
 (defun target-intern (w name package)
   (check-type name string)
   (let ((pkg (required-target-package w package)))
-    (multiple-value-bind (symbol status) (target-find-symbol w name pkg)
+    (multiple-value-bind (symbol status) (find-in-target-package w name pkg)
       (if status (values symbol status)
           (values (target-symbol w (public-package-name w pkg) (copy-seq name) t) nil)))))
 
