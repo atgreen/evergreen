@@ -8,7 +8,7 @@
 EGCL := target/release/egcl
 IMAGE := build/compiler.cold
 SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" -o -name "*.rs" -o -name "*.S" \)) \
-           compiler/bootstrap/build-cold.sh Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
+           abi/schema.sexp compiler/bootstrap/build-cold.sh Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-bootstrap test-cold test-selfhost \
