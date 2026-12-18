@@ -42,6 +42,45 @@ Allocation was unchanged in every pair. Elapsed times varied widely
 and the smaller worklist produced no consistent application speedup.
 The prototype was set aside.
 
+### String output allocation at 038e0aed
+
+A second checked CL-JSON request allocated 1,208,651,680 bytes in EGCL
+and 874,090,464 in SBCL, using each implementation’s own counter.
+The [allocation samples](stream-sites-038e0aed.csv) cover EGCL’s
+variable-sized object placement paths. They exclude conses and allocations
+that bypass those paths. Each sample represents 4,093 sixteen-byte blocks.
+The probe resolved frame-pointer return addresses against the live JIT map.
+Periodic sampling can favor sites with particular allocation patterns.
+
+Opening a buffered string stream accounted for an estimated 243 MB,
+including 116 MB under the JSON decoder’s string accumulator. The generated
+EGCL constructor calls the runtime twice, once for the initial character
+buffer and once for the stream. Two isolated trials tested how much of
+that allocation was necessary.
+
+| Trial | Workload | Median elapsed before → after | Median allocated MB before → after |
+|---|---|---:|---:|
+| Smaller initial buffer | CL-JSON | 3.140 → 3.785 s | 1,209 → 1,184 |
+| Smaller initial buffer | CL-PPCRE | 0.820 → 0.875 s | 287 → 287 |
+| Combined growth changes | CL-JSON | 3.147 → 3.133 s | 1,209 → 1,163 |
+| Combined growth changes | Babel | 0.227 → 0.306 s | 37 → 37 |
+
+The [timed runs](stream-trials-038e0aed.csv) used the same warmup and
+alternation as the pair experiment. Group zero is the warmup. The first
+trial (streams) reduced initial capacity from 16 to 8 characters. Opening
+streams saved about 51 MB, but growth and multi-chunk draining each added
+about 15 MB. CL-PPCRE had no sampled calls to this constructor.
+
+The second trial (combined) also copied the first short prefix into the
+next buffer and stored full chunks without a separate length cons.
+It saved 45.4 MB per JSON request. Draining a 16-character stream still
+allocated 192 bytes including setup, up from 144. In [two reversed counter
+pairs](stream-counters-038e0aed.csv), mean user cycles changed by −0.20%
+on CL-JSON and −0.03% on Babel. Babel was slower in all four timed
+pairs despite similar cycle counts. The cause remains uncertain.
+Neither trial established a consistent elapsed improvement, so both
+were set aside.
+
 ## CL-JSON after integrating main at 6976bc70
 
 The [matched flamegraphs](flame-6976bc70.svg) and [operation totals](flame-6976bc70.csv)
