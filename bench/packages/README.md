@@ -306,3 +306,94 @@ decimal formatting appeared in 431 stacks. GET-OUTPUT-STREAM-STRING
 and REPLACE accounted for 147 and 121 leaf samples respectively.
 These counts locate work. Inclusive counts overlap and cannot be
 added to estimate savings.
+
+## Single special bindings on x86-64
+
+Run [bind.lisp](bind.lisp) through each executable. Require BIND-PASSED.
+The test times five batches of 500,000 LET bindings after 100,000
+warmup calls. Each iteration calls a non-inlined reader and adds its
+result to a checksum. The final read checks restoration.
+
+```sh
+target/release/egcl <bench/packages/bind.lisp
+EGCL_AUTO_T2=0 target/release/egcl <bench/packages/bind.lisp
+sbcl --noinform --no-sysinit --no-userinit --script bench/packages/bind.lisp
+```
+
+At 64c0610b the resident compiler passes a symbol and a value
+directly to the control helper. Before this change each binding
+allocated a three-element vector and pushed a PROGV group marker.
+The [PROGV probe](progv.lisp) still exercises the separate path
+for a runtime list of symbols.
+
+Median elapsed times on CPUs 6 and 7 of a shared Linux x86-64 host
+were 82.860 to 28.865 ms with automatic promotion and 78.075 to
+30.967 ms with T1 alone. Both modes eliminated 24,000,000 bytes
+per batch. SBCL 2.6.10 took 12 ms at the median (6 to 17 ms).
+
+Separate TIME runs of five CL-JSON rounds allocated 1,972,082,704
+bytes before and 1,876,081,744 after. The difference corresponds
+to 2,000,020 vectors of 48 bytes each. At the probe's 108 ns
+saving per binding that predicts about 0.216 seconds saved.
+YASON binds *READ-DEFAULT-FLOAT-FORMAT* for each float. Its
+[decimal workload](../numbers/yason-decimals.lisp) fell from
+154,541,728 to 151,661,728 bytes, exactly 60,000 vectors. That
+predicts only 0.0065 seconds saved. The [integer workload](../dispatch/yason.lisp)
+uses the integer method and stayed at 396,247,504 bytes.
+
+The first prototype used a separate runtime branch for relocated
+symbols. Across four alternating pairs it reduced median CL-JSON
+time from 13.728 to 13.546 seconds, winning three pairs. Decimal
+YASON fell from 1.028 to 0.995 seconds in four wins. Integer YASON
+rose from 2.375 to 2.386 seconds. The final version shares
+validation and binding code with the existing runtime paths.
+
+The following runs compare the final build to the 0c367678 executable
+(the intervening commits changed tests and documentation). Each row
+uses fresh processes with automatic promotion, starting in column
+order and reversing on alternate rows. CL-JSON used CPUs 0 and 1.
+Both YASON workloads used CPUs 2 and 3. Concurrent tests changed
+host load. We repeated both YASON workloads in reverse starting order after
+the first four noisy pairs. All times are seconds.
+
+| Workload | Pair | 0c367678 | 64c0610b | SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 1 | 16.0056 | 13.9782 | 1.7123 |
+| CL-JSON | 2 | 13.6561 | 13.5068 | 1.7170 |
+| CL-JSON | 3 | 13.8234 | 16.1460 | 1.7189 |
+| CL-JSON | 4 | 13.7324 | 13.4501 | 1.7033 |
+| YASON integers | 1 | 2.3869 | 2.5379 | 0.0470 |
+| YASON integers | 2 | 2.3879 | 2.5122 | 0.0520 |
+| YASON integers | 3 | 2.3835 | 2.3909 | 0.0470 |
+| YASON integers | 4 | 2.3533 | 2.3927 | 0.0470 |
+| YASON integers | 5 | 2.3769 | 2.4714 | 0.0450 |
+| YASON integers | 6 | 2.3875 | 2.4315 | 0.0530 |
+| YASON integers | 7 | 2.4174 | 2.4808 | 0.0460 |
+| YASON integers | 8 | 2.4206 | 2.3991 | 0.0450 |
+| YASON decimals | 1 | 1.4141 | 1.2620 | 0.0780 |
+| YASON decimals | 2 | 1.1571 | 1.2818 | 0.0540 |
+| YASON decimals | 3 | 1.1682 | 1.1857 | 0.0530 |
+| YASON decimals | 4 | 1.0374 | 1.0564 | 0.0630 |
+| YASON decimals | 5 | 1.0302 | 1.0412 | 0.0520 |
+| YASON decimals | 6 | 1.1592 | 1.1683 | 0.1180 |
+| YASON decimals | 7 | 1.3430 | 1.0307 | 0.1700 |
+| YASON decimals | 8 | 1.0564 | 1.0086 | 0.0510 |
+
+| Workload | Faster pairs | Before | After | SBCL | After / SBCL | Gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 3/4 | 13.7779 | 13.7425 | 1.7146 | 8.01× | +0.29% |
+| YASON integers | 1/8 | 2.3872 | 2.4515 | 0.0470 | 52.16× | -2.75% |
+| YASON decimals | 3/8 | 1.1581 | 1.1123 | 0.0585 | 19.01× | +4.16% |
+
+The CL-JSON median saving was 0.035 seconds, about 0.18 seconds
+short of the projection. Two pairs differed by over two seconds
+in opposite directions. Decimal YASON won only three pairs despite
+the lower median. Its median process CPU time fell from 1.080 to
+1.070 seconds. Both elapsed time estimates are uncertain.
+
+Integer YASON slowed in seven pairs. Its median process CPU time
+rose from 2.453 to 2.489 seconds, so scheduling delays alone may
+not explain the difference. The allocation count did not change.
+The cause remains unresolved. These runs establish the allocation
+saving for special LET and the speedup in the binding loop. They
+provide weak evidence for an application speedup.
