@@ -177,6 +177,8 @@
              (setf (gethash name (world-keywords world))
                    (if status symbol (intern name pkg))))
             ((eq status :external) symbol)
+            ;; CL:: finds the few symbols present in CL, never interns one.
+            ((and internal status (eq pkg (world-cl-package world))) (values symbol status))
             ((and (or internal (null package))
                   (not (eq pkg (world-cl-package world))))
              (if status (values symbol status) (intern name pkg)))
@@ -521,7 +523,12 @@
                                "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
                                "STANDARD-COMPUTE-DEFAULT-INITARGS"
                                ;; The reader's #S.
-                               "READ-STRUCTURE" "STRUCTURE-PARTS"))
+                               "READ-STRUCTURE" "STRUCTURE-PARTS"
+                               ;; The old Evergreen's DEFTYPE registry.
+                               "*TYPE-EXPANDERS*"))
+    ;; Ports read that registry as CL::*TYPE-EXPANDERS*, internal to CL as
+    ;; in the old Evergreen (introspect-environment's TYPEXPAND).
+    (import (list (target-symbol w "EGCL-MOP" "*TYPE-EXPANDERS*" t)) (world-cl-package w))
     (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
     (select-package w "CL-USER")
     w))

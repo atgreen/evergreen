@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types*))
+(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* egcl-mop::*type-expanders*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -12,7 +12,21 @@
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
     (setf *derived-types* (cons (cons name expander) kept)))
+  (%register-type-expander name expander)
   name)
+
+;;; EGCL-MOP::*TYPE-EXPANDERS*, also CL::*TYPE-EXPANDERS*, has the old
+;;; Evergreen's shape for ports that
+;;; expand DEFTYPEs themselves: rows (NAME EXPANDER), newest first, the
+;;; expander taking the specifier's arguments without its name.
+(defun %register-type-expander (name expander)
+  (let ((rows (%read-cell 'egcl-mop::*type-expanders* nil)) (kept nil))
+    (loop while rows do
+      (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
+      (setf rows (cdr rows)))
+    (setf egcl-mop::*type-expanders*
+          (cons (list name (lambda (&rest arguments) (funcall expander (cons name arguments))))
+                (nreverse kept)))))
 
 (defun %expand-type (spec)
   (let ((rows (%read-cell '*derived-types* nil)))
