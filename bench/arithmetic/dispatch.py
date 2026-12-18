@@ -240,7 +240,7 @@ def prepare(stack, binary, expected, iterations, alternate, designator,
             fd = log.fileno()
             rows = os.pread(fd, os.fstat(fd).st_size, 0).decode(errors="replace").splitlines()
             promoted = [row.split("::")[-1].strip('"') for row in rows
-                        if row.startswith("T2\t") and '"EGCL-MOP::' in row]
+                        if row.startswith("T2\t") and '"EGCL-CLOS::' in row]
             print(binary, "MOP", promoted, file=sys.stderr)
         print(binary, "warm batches CPU ns", cpu, file=sys.stderr)
     print(binary, "warmup", round(time.monotonic() - start, 4), file=sys.stderr)

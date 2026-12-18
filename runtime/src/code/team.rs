@@ -181,15 +181,29 @@ pub(super) struct Team {
     stopping: AtomicBool,
     // Heat of each primary-window profile site before parallel mode.
     frozen: Mutex<Vec<(usize, u32)>>,
+    // Hot entry counters with a T2 request, by when it was first made.
+    requests: Mutex<std::collections::HashMap<usize, Instant>>,
+    // Compiled T2 entries waiting for a safepoint to install them.
+    installs: Mutex<Vec<super::live::EntryCandidate>>,
+    installs_ready: AtomicBool,
 }
+
+/// How long a hot entry counter keeps counting while its T2 code is
+/// requested, before it freezes as one that cannot be promoted.
+const PROMOTION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Team {
     pub fn busy(&self) -> bool {
         self.workers.load(Ordering::Relaxed) != 0
     }
 
-    pub(super) fn lock_heap(&self) -> MutexGuard<'_, ()> {
-        self.heap.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    #[track_caller]
+    pub(super) fn lock_heap(&self) -> super::lockstat::HeapGuard<'_> {
+        self.lock_heap_named(super::lockstat::Site::Caller(std::panic::Location::caller()))
+    }
+
+    pub(super) fn lock_heap_named(&self, site: super::lockstat::Site) -> super::lockstat::HeapGuard<'_> {
+        super::lockstat::acquire(&self.heap, site)
     }
 
     pub(super) fn stopping(&self) -> bool {
@@ -364,8 +378,14 @@ impl Team {
     }
 
     pub(super) fn end_collection(&self) {
-        let mut state = self.state.lock().unwrap();
         EPOCH.fetch_add(1, Ordering::AcqRel);
+        self.end_stop();
+    }
+
+    /// Restart the other threads after a stop that moved no object, so
+    /// they keep their allocation buffers.
+    fn end_stop(&self) {
+        let mut state = self.state.lock().unwrap();
         state.stop = false;
         self.stopping.store(false, Ordering::SeqCst);
         self.wake.notify_all();
@@ -702,9 +722,13 @@ impl Worker {
 
 unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if fp & 1 != 0 {
-        // A hot entry counter, every 16K calls. Freeze it while other
-        // threads may run the same code; thaw restores this heat.
+        // A hot entry counter, every 16K calls: request T2 code for it.
+        // Freeze one that cannot be promoted while other threads may run
+        // the same code; thaw restores this heat.
         if let Some(team) = unsafe { parallel(&*exec) } {
+            if unsafe { team.request_entry(&mut *exec, fp - 1, pc) } {
+                return 0;
+            }
             let heat = std::ptr::with_exposed_provenance_mut::<u32>(fp - 1);
             let mut frozen = team.frozen.lock().unwrap();
             let value = unsafe { heat.read() };
@@ -716,6 +740,65 @@ unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> u
         0
     } else {
         unsafe { super::poll(exec, fp, pc) }
+    }
+}
+
+impl Team {
+    /// Request T2 code for a hot entry counter from any thread, as a lone
+    /// thread's checkpoint does, and queue code that is ready for the next
+    /// safepoint. False once promotion is out of reach.
+    unsafe fn request_entry(&self, exec: &mut Execution, counter: usize, definition: usize) -> bool {
+        if unsafe { exec.context.cast::<PollContext>().as_ref() }.is_none_or(|c| c.live.is_none()) {
+            return false;
+        }
+        if exec.pending != 0
+            || unsafe { (*exec.chain.cast::<super::control::Chain>()).suspended_transfer() }
+        {
+            return true;
+        }
+        let first = *self.requests.lock().unwrap().entry(counter).or_insert_with(Instant::now);
+        if first.elapsed() > PROMOTION_WAIT {
+            return false;
+        }
+        // Every thread shares the poll context. Its live state changes
+        // only under the heap lock, or with the other threads stopped.
+        let candidate = {
+            let _heap = self.lock_heap();
+            let ctx = unsafe { &mut *exec.context.cast::<PollContext>() };
+            super::live::entry_candidate(ctx, counter, definition)
+        };
+        if let Some(candidate) = candidate {
+            self.installs.lock().unwrap().push(candidate);
+            self.installs_ready.store(true, Ordering::Release);
+            exec.poll = Some(super::poll);
+            exec.poll_requested = true;
+        }
+        true
+    }
+
+    /// Install queued T2 entries with every other thread stopped, so no
+    /// thread walks the code registry while it grows. Called at a poll.
+    /// False when another thread holds a stop; the caller parks for it.
+    unsafe fn install_entries(&self, exec: &mut Execution) -> bool {
+        if !self.begin_collection(exec.thread_id) {
+            return false;
+        }
+        {
+            let _heap = self.lock_heap();
+            unsafe { self.install_now(exec) };
+        }
+        self.end_stop();
+        true
+    }
+
+    /// Install queued T2 entries. Only with no other thread running Lisp.
+    unsafe fn install_now(&self, exec: &mut Execution) {
+        let ctx = unsafe { &mut *exec.context.cast::<PollContext>() };
+        let mut installs = self.installs.lock().unwrap();
+        self.installs_ready.store(false, Ordering::Release);
+        for candidate in installs.drain(..) {
+            super::live::install_entry(ctx, candidate);
+        }
     }
 }
 
@@ -1259,7 +1342,7 @@ macro_rules! locked {
         $(
             unsafe extern "C" fn $name(exec: *mut Execution, $($arg: $ty),*) -> $ret {
                 let team = unsafe { &*(*exec).team.cast::<Team>() };
-                let _heap = team.lock_heap();
+                let _heap = team.lock_heap_named(super::lockstat::Site::Named(stringify!($name)));
                 unsafe { $target(exec, $($arg),*) }
             }
         )*
@@ -1268,8 +1351,6 @@ macro_rules! locked {
 
 locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
-    locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
-    locked_store_slot = super::store_slot: (a: u32, b: *const usize, c: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
 }
 
@@ -1283,8 +1364,27 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     if matches!(mode, 0 | 8) || pinned_write {
         return unsafe { super::control::symbol_cell(exec, mode, args, len) };
     }
+    // READ-FUNCTION (9, or 13 after a missed inline probe) of an image
+    // symbol's ordinary function, from its static slot.
+    let ordinary_read = match mode {
+        9 => len == 2 && unsafe { *args.add(1) } == unsafe { (*exec).nil },
+        13 => len == 1,
+        _ => false,
+    };
+    if ordinary_read
+        && let Some(value) = unsafe { Chain::read_function_unlocked(&*exec, *args) }
+    {
+        return value;
+    }
+    // RPLACA and RPLACD of a nursery cons need no barrier.
+    if matches!(mode, 6 | 7)
+        && len == 2
+        && unsafe { &*(*exec).heap.cast::<ConsSpace>() }.store_in_nursery(unsafe { *args }, mode == 7, unsafe { *args.add(1) })
+    {
+        return unsafe { *args.add(1) };
+    }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Symbol(mode));
     unsafe { super::control::symbol_cell(exec, mode, args, len) }
 }
 
@@ -1295,8 +1395,18 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
     if mode <= 1 {
         return unsafe { super::key_operation(exec, mode, args, len) };
     }
+    // Fixnum division is pure: only its result pair needs a buffer.
+    // Refill a low buffer first, or every later division takes the lock.
+    if mode == 2
+        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
+    {
+        unsafe { refill_if_low(exec, local) };
+        if let Some(value) = unsafe { super::local_divide(exec, local, std::slice::from_raw_parts(args, len)) } {
+            return value;
+        }
+    }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_key"));
     unsafe { super::key_operation(exec, mode, args, len) }
 }
 
@@ -1319,7 +1429,7 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     let _heap = team.lock_heap();
     let objects = unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects };
     if let Some(local) = unsafe { local.as_mut() } {
-        objects.refill(local);
+        unsafe { refill_buffer(exec, objects, local) };
     }
     let value = unsafe { super::instance(exec, layout, args, len) };
     if let Some(local) = unsafe { local.as_mut() } {
@@ -1328,13 +1438,52 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     value
 }
 
+/// A store into a nursery cons, or one into an instance slot or vector
+/// element that needs no barrier (a young owner, or an immediate value),
+/// takes no heap lock. Strings and other stores take the locked path.
+unsafe extern "C" fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize, len: usize) -> usize {
+    let heap = unsafe { &*(*exec).heap.cast::<ConsSpace>() };
+    let nil = unsafe { (*exec).nil };
+    let stored = match *unsafe { std::slice::from_raw_parts(args, len) } {
+        [cell, value] if index == 0 && cell & crate::abi::TAG_MASK as usize == crate::abi::LIST_TAG as usize => {
+            heap.store_in_nursery(cell, false, value)
+        }
+        [object, value] if object & crate::abi::TAG_MASK as usize == crate::abi::INSTANCE_TAG as usize => {
+            heap.exchange_without_barrier(object, index as usize, None, value, nil).is_some()
+        }
+        [vector, subscript, value]
+            if index == 0
+                && subscript & 1 == 0
+                && vector & crate::abi::TAG_MASK as usize == crate::abi::HEAP_TAG as usize =>
+        {
+            heap.exchange_without_barrier(vector, subscript >> 1, None, value, nil).is_some()
+        }
+        _ => false,
+    };
+    if stored {
+        return 1;
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_store_slot"));
+    unsafe { super::store_slot(exec, index, args, len) }
+}
+
 /// Paths that allocate without the heap lock box privately once the
 /// buffer is dry. Refill it first, briefly under the lock, when it is low.
 unsafe fn refill_if_low(exec: *mut Execution, local: &mut LocalObjects) {
     if local.needs_refill() {
         let team = unsafe { &*(*exec).team.cast::<Team>() };
         let _heap = team.lock_heap();
-        unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects }.refill(local);
+        unsafe { refill_buffer(exec, &mut (*(*exec).heap.cast::<ConsSpace>()).objects, local) };
+    }
+}
+
+/// Refill a thread's buffer under the heap lock. If eden cannot grant
+/// one, arm the next poll so this thread stops the world to collect.
+unsafe fn refill_buffer(exec: *mut Execution, objects: &mut crate::heap::objects::Objects, local: &mut LocalObjects) {
+    objects.refill(local);
+    if local.due() {
+        unsafe { super::request_poll(&mut *exec) };
     }
 }
 
@@ -1350,22 +1499,35 @@ unsafe extern "C" fn locked_vector(exec: *mut Execution, mode: u32, args: *const
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
     if let Some(local) = unsafe { local.as_mut() } {
-        unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects }.refill(local);
+        unsafe { refill_buffer(exec, &mut (*(*exec).heap.cast::<ConsSpace>()).objects, local) };
     }
     unsafe { super::allocate_vector(exec, mode, args, len) }
 }
 
-/// Floating-point arithmetic with a double operand and no exact rational
-/// one reads its operands raw and boxes its result in this thread's
-/// private list, so it needs no heap lock. Everything else may allocate
-/// bignums or touch the shared ratio arena and stays locked.
+/// Exact operations on fixnums that cannot allocate need no heap lock.
+/// Floating-point arithmetic with a float operand and no exact rational
+/// one reads its operands raw. A double result is boxed in this thread's
+/// private list and a single-float result is immediate, so it needs no
+/// heap lock. Everything else may allocate bignums or touch the shared
+/// ratio arena and stays locked.
 unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
     let double = |v: usize| unsafe { crate::data::double_bits(v) }.is_some();
-    let float_or_fixnum = |v: usize| {
-        v & 1 == 0 || v & crate::abi::TAG_MASK as usize == crate::abi::SINGLE_TAG as usize || double(v)
+    let single = |v: usize| v & crate::abi::TAG_MASK as usize == crate::abi::SINGLE_TAG as usize;
+    let float_or_fixnum = |v: usize| v & 1 == 0 || single(v) || double(v);
+    // Exact operations on fixnums that cannot allocate: NUMERATOR (3),
+    // DENOMINATOR (4), comparison (6) and an exact division (2) by
+    // anything but -1, whose quotient may need a bignum.
+    let fixnum = |v: usize| (v & 1 == 0).then_some(v as isize >> 1);
+    let pure = match (operation, fixnum(l), fixnum(r)) {
+        (3 | 4, Some(_), _) | (6, Some(_), Some(_)) => true,
+        (2, Some(a), Some(b)) => b != 0 && b != -1 && a % b == 0,
+        _ => false,
     };
+    if pure {
+        return unsafe { super::arithmetic(exec, l, r, operation) };
+    }
     if matches!(operation, 0..=2 | 5 | 6)
-        && (double(l) || double(r))
+        && (double(l) || double(r) || single(l) || single(r))
         && float_or_fixnum(l)
         && float_or_fixnum(r)
         && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
@@ -1374,7 +1536,7 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
         return unsafe { super::arithmetic(exec, l, r, operation) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_arithmetic"));
     unsafe { super::arithmetic(exec, l, r, operation) }
 }
 
@@ -1400,20 +1562,29 @@ unsafe extern "C" fn locked_control(
 /// Environment access under the heap lock, except thread operations that
 /// only touch team state, and a compare-and-swap on a cons. Its card mark is atomic, old space grows only while the world
 /// is stopped, and SATB logging is off while threads run in parallel,
-/// so it needs no lock. Vector exchanges update the object table's
-/// dirty set and stay locked.
+/// so it needs no lock. A vector or slot exchange needs none when it needs
+/// no barrier; others update the object table's dirty set and stay locked.
 unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
     if mode == 43 && matches!(first, Some(0 | 2)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
+    }    // A compare-and-swap on a vector element or instance slot that needs
+    // no barrier: [4 object index expected new].
+    if mode == 43
+        && let &[4, object, index, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
+        && index & 1 == 0
+        && let Some(observed) = unsafe { &*(*exec).heap.cast::<ConsSpace>() }
+            .exchange_without_barrier(object, index >> 1, Some(expected), new, unsafe { (*exec).nil })
+    {
+        return observed;
     }
     // Thread operations synchronize on the team mutex. Only spawning
     // (2, 26) and the fiber list and backtrace (42, 44) allocate.
     if mode == 33 && !matches!(first, Some(2 | 26 | 42 | 44)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Access(mode, first.unwrap_or(0)));
     unsafe { super::environment::access(exec, mode, args, len) }
 }
 
@@ -1426,7 +1597,7 @@ unsafe fn enter_parallel(exec: &mut Execution) {
     exec.arithmetic = locked_arithmetic;
     exec.control = locked_control;
     exec.format = locked_format;
-    exec.extend_values = locked_extend_values;
+    exec.extend_values = super::packets::extend_values_unlocked;
     exec.instance = locked_instance;
     exec.store_slot = locked_store_slot;
     exec.vector = locked_vector;
@@ -1448,18 +1619,25 @@ unsafe fn enter_parallel(exec: &mut Execution) {
         // already frozen values.
         let fresh = frozen.is_empty();
         // Code loaded at run time lives in the helper arena's window.
-        let windows = std::iter::once((ctx.profiles, ctx.profile_base)).chain(
+        let windows = std::iter::once((ctx.profiles, ctx.profile_base, ctx.bodies)).chain(
             ctx.helpers
                 .as_deref()
-                .map(|arena| (&arena.code.profiles, arena.code.base.as_ptr())),
+                .map(|arena| (&arena.code.profiles, arena.code.base.as_ptr(), &arena.code.bodies[..])),
         );
         // Entry counters keep counting until their checkpoint finds them
-        // hot, so moderate use during parallel phases still informs
-        // promotion. Other sites sit in loops and freeze at once.
-        for (profiles, base) in windows.filter(|_| fresh) {
-            let looping = profiles
+        // hot and requests T2 code. Other sites sit in loops and freeze at
+        // once, as do the entries of functions with a rest list: T1 has no
+        // checkpoint there, so every call from every thread would write
+        // the counter (a generic * through %* did, 6x slower on 4 threads).
+        for (profiles, base, bodies) in windows.filter(|_| fresh) {
+            let rest: std::collections::HashSet<(u32, u32)> = bodies
                 .iter()
-                .filter(|(site, _)| site.kind != crate::abi::PROFILE_ENTRY);
+                .filter(|b| b.metadata.rest_start.is_some())
+                .map(|b| (b.metadata.definition, b.metadata.revision))
+                .collect();
+            let looping = profiles.iter().filter(|(site, _)| {
+                site.kind != crate::abi::PROFILE_ENTRY || rest.contains(&(site.definition, site.revision))
+            });
             for (_, &offset) in looping {
                 let heat = unsafe { base.add(offset).cast::<u32>() };
                 frozen.push((heat.expose_provenance(), unsafe { heat.read() }));
@@ -1487,12 +1665,19 @@ pub(super) unsafe fn leave_parallel_if_idle(exec: &mut Execution) {
 /// Restore direct helpers and counter heat once no worker remains.
 unsafe fn leave_parallel(exec: &mut Execution) {
     exec.parallel = false;
+    super::lockstat::report();
+
     if !exec.local_objects.is_null() {
         let mut local = unsafe { Box::from_raw(exec.local_objects.cast::<crate::heap::objects::LocalObjects>()) };
         exec.local_objects = std::ptr::null_mut();
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.adopt(&mut local);
     }
     if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
+        // The last worker has gone: install what it left queued.
+        if !exec.context.is_null() {
+            unsafe { team.install_now(exec) };
+        }
+        team.requests.lock().unwrap().clear();
         for (address, heat) in team.frozen.lock().unwrap().drain(..).rev() {
             unsafe { std::ptr::with_exposed_provenance_mut::<u32>(address).write(heat) };
         }
@@ -1524,8 +1709,25 @@ pub(super) unsafe fn parallel<'a>(exec: &Execution) -> Option<&'a Team> {
 /// buffer, collect with every other thread stopped when the nursery or
 /// object budget is exhausted, then schedule.
 pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize, pc: usize) -> usize {
+    // Compiled code polls when its cons buffer is empty, then raises a
+    // storage error if it still is. Never return to it without room: a
+    // collection by another thread while this one parked resets its grant,
+    // and a full nursery grants nothing. Poll again until it has room or a
+    // collection fails.
+    loop {
+        let status = unsafe { parallel_poll_once(exec, team, fp, pc) };
+        if status != 0 || exec.cons_next < exec.cons_end {
+            return status;
+        }
+    }
+}
+
+unsafe fn parallel_poll_once(exec: &mut Execution, team: &Team, fp: usize, pc: usize) -> usize {
     loop {
         if !team.stopping() {
+            if team.installs_ready.load(Ordering::Acquire) && unsafe { team.install_entries(exec) } {
+                continue;
+            }
             let needed = {
                 let _heap = team.lock_heap();
                 let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
@@ -1544,6 +1746,21 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
             };
             if !needed {
                 break;
+            }
+            if super::gc_trace() {
+                let _heap = team.lock_heap();
+                let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+                let local = unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_ref() };
+                eprintln!(
+                    "gc trigger parallel thread={} req={} cons={} objects={:?} due={} local={:?} local_due={}",
+                    exec.thread_id,
+                    exec.requested_gc,
+                    exec.cons_next >= exec.cons_end,
+                    heap.objects.trigger(),
+                    heap.objects.due(),
+                    local.map(|l| l.trigger()),
+                    local.is_some_and(|l| l.due()),
+                );
             }
             if team.begin_collection(exec.thread_id) {
                 let status = {

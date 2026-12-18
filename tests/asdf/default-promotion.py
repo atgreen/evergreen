@@ -386,7 +386,7 @@ def check_saved_dispatch(call, dump, disabled):
         call(f"(defparameter *item-{i}* (make-instance 'item-{i}))")
     for i in range(3):
         assert call(f"(dotimes (i 40) (pick *owner* *item-{i}*))") == "NIL"
-    marker = b"T2:EGCL-MOP::%SECONDARY-MISS\0"
+    marker = b"T2:EGCL-CLOS::%SECONDARY-MISS\0"
 
     assert not installed(dump, marker)
     # Cancel a worker with an unpublished ticket inside this input.

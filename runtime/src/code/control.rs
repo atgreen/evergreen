@@ -328,6 +328,26 @@ impl<'a> Chain<'a> {
         Some(unsafe { &*cell }.load(Ordering::Acquire))
     }
 
+    /// READ-FUNCTION of an image symbol's ordinary function, without the
+    /// heap lock while threads run. A static slot's value is the binding
+    /// unless a closure binding retains a displaced definition, and none
+    /// exists while `DISPLACED` is zero. None sends the call to the locked
+    /// path: other slots, and any process with a displaced definition.
+    pub(super) unsafe fn read_function_unlocked(exec: &super::Execution, symbol: usize) -> Option<usize> {
+        if super::DISPLACED.load(Ordering::SeqCst) != 0 {
+            return None;
+        }
+        let chain = unsafe { &*exec.chain.cast::<Chain>() };
+        let address = chain.symbols[chain.index(symbol)?].linkage.load(Ordering::Acquire);
+        let context = unsafe { exec.context.cast::<super::PollContext>().as_ref() }?;
+        if !context.bindings.as_ptr_range().contains(&std::ptr::with_exposed_provenance(address)) {
+            return None;
+        }
+        // SAFETY: the address lies in this window's checked binding slots.
+        let callable = unsafe { &*std::ptr::with_exposed_provenance::<AtomicUsize>(address) }.load(Ordering::Acquire);
+        Some(if callable == 0 { exec.nil } else { callable })
+    }
+
     /// Whether `symbol` is an image symbol with a global value word.
     pub(super) fn pinned(&self, symbol: usize) -> bool {
         self.index(symbol).is_some()
@@ -764,6 +784,9 @@ pub(super) unsafe extern "C" fn symbol_cell(
             };
             record.original
         };
+        if mode == 10 {
+            super::DISPLACED.fetch_add(1, Ordering::SeqCst);
+        }
         super::publish(
             slot,
             epoch,

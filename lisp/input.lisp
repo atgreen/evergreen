@@ -7,7 +7,9 @@
   source start cursor end closed standard (direction :input) binary mid-line
   ;; Output files only: what CLOSE completes, or undoes on :ABORT T.
   ;; (:CREATED name), (:REPLACE final temp) or (:RENAME final temp).
-  commit)
+  commit
+  ;; A file stream's pathname, as OPEN was given it (CLHS PATHNAME).
+  pathname)
 
 ;;; A string source makes a string stream, a file handle a file stream.
 (defun %input-stream-type (stream)
@@ -271,11 +273,17 @@
       (when (or (null handle) (eql handle -1)) (error 'file-error :pathname path))
       (let ((stream (%input handle 0 0 nil)))
         (setf (%input-direction stream) direction (%input-binary stream) binary
+              (%input-pathname stream) path
               (%input-commit stream)
               (cond (input nil)
                     (replace (list (if (eq if-exists :rename) :rename :replace) name temp))
                     ((not existed) (list :created name))))
         stream))))
+
+;;; The pathname of a file stream, or NIL. PATHNAME and TRUENAME reach this
+;;; through EGCL::FILE-STREAM-PATHNAME, since they live in another library.
+(defun %file-stream-pathname (stream)
+  (and (%input-p stream) (%input-pathname stream)))
 
 (defun %send-file (stream data binary)
   (%check-open stream)

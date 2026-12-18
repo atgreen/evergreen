@@ -44,8 +44,10 @@
     (and (not (eq syntax :constituent)) (or syntax (find c "()'\";`,")))))
 
 (defun next-char (w stream)
+  ;; A whitespace character given a macro, as by
+  ;; (SET-SYNTAX-FROM-CHAR #\Newline #\;), is that macro (#806).
   (loop for c = (peek-char nil stream nil nil)
-        do (cond ((whitespace c) (read-char stream))
+        do (cond ((and (whitespace c) (not (reader-macro w c))) (read-char stream))
                  ((and (eql c #\;) (not (constituent-override-p w c))) (read-line stream nil nil))
                  (t (return c)))))
 
@@ -376,6 +378,18 @@
                (#\' (list 'function (required)))
                (#\( (coerce (sequence-form) 'simple-vector))
                (#\: (read-token t))
+               ;; #S(name slot value ...): the structure's standard
+               ;; constructor, slot names as keywords (CLHS 2.4.8.13).
+               ((#\s #\S)
+                (let ((form (required)))
+                  (unless *suppress*
+                    (unless (and (consp form) (symbolp (car form)) (listp (cdr form)))
+                      (error 'reader-error :stream stream))
+                    ;; The MOP library does it; a unit without one cannot.
+                    (let ((make (find-symbol "READ-STRUCTURE" "EGCL-MOP")))
+                      (if (and make (fboundp make))
+                          (funcall make (car form) (cdr form))
+                          (error 'reader-error :stream stream))))))
                ((#\p #\P)
                 ;; A suppressed pathname still consumes one whole object.
                 (let ((text (required)))

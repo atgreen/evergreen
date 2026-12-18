@@ -184,6 +184,76 @@
                        (mapc #'egcl-thread:join-thread ts)
                        (list (car cell) (svref v 0))))
 
+;; APPLY spreads a list into the thread's own value packet without the
+;; heap lock: young and old lists, longer than one 32-cell step.
+(defvar *old-list* (loop for i below 100 collect i))
+(egcl-ext:gc :full t)
+(check "apply-lists" (let ((ts (loop for k below 4 collect
+                                 (let ((k k))
+                                   (egcl-thread:make-thread
+                                    (lambda ()
+                                      (let ((sum 0))
+                                        (dotimes (i 2000 sum)
+                                          (incf sum (apply #'+ *old-list*))
+                                          (incf sum (apply #'+ k (loop for j below 70 collect j)))))))))))
+                       (mapcar #'egcl-thread:join-thread ts)))
+
+;; Mutexes, condition variables and threads are built-in classes of
+;; EGCL-THREAD: CLASS-OF, TYPE-OF and TYPEP agree, and methods dispatch
+;; on them, including by a class object read with #. (serapeum).
+(defgeneric thread-object-kind (x))
+(defmethod thread-object-kind ((x #.(class-of (egcl-thread:make-mutex :recursive t)))) :mutex)
+(defmethod thread-object-kind ((x egcl-thread:condition-variable)) :condition-variable)
+(defmethod thread-object-kind ((x egcl-thread:thread)) :thread)
+(defmethod thread-object-kind ((x t)) :other)
+(check "thread-classes"
+       (let ((m (egcl-thread:make-mutex :name "m")) (cv (egcl-thread:make-condition-variable))
+             (th (egcl-thread:make-thread (lambda () 1))))
+         (egcl-thread:join-thread th)
+         (list (mapcar #'type-of (list m cv th))
+               (mapcar (lambda (o) (class-name (class-of o))) (list m cv th))
+               (eq (class-of m) (find-class 'egcl-thread:mutex))
+               (typep (class-of th) 'built-in-class)
+               (list (typep m 'egcl-thread:mutex) (typep cv 'egcl-thread:mutex)
+                     (egcl-thread:thread-p th) (egcl-thread:thread-p m))
+               (mapcar #'thread-object-kind (list m cv th (egcl-thread:current-thread) 7)))))
+
+;; FBOUNDP and SYMBOL-FUNCTION from several threads, while the main
+;; thread redefines and then removes a function. Image functions read
+;; their slot without the heap lock until a definition is displaced.
+(defun read-function-probe () :first)
+(check "read-function"
+       (let ((ts (loop repeat 4 collect
+                   (egcl-thread:make-thread
+                    (lambda ()
+                      (let ((seen nil))
+                        (dotimes (i 20000 (sort (remove-duplicates seen) #'string< :key #'prin1-to-string))
+                          (unless (and (fboundp 'car) (eq (symbol-function 'car) #'car))
+                            (push :car-lost seen))
+                          (push (if (fboundp 'read-function-probe)
+                                    (ignore-errors (funcall 'read-function-probe))
+                                    :unbound)
+                                seen))))))))
+         (dotimes (i 50) (egcl-thread:thread-yield))
+         (setf (symbol-function 'read-function-probe) (lambda () :second))
+         (dotimes (i 50) (egcl-thread:thread-yield))
+         (fmakunbound 'read-function-probe)
+         (list (every (lambda (seen) (subsetp seen '(:first :second :unbound nil)))
+                      (mapcar #'egcl-thread:join-thread ts))
+               (fboundp 'read-function-probe)
+               (fboundp 'car))))
+
+;; Atomic updates of an old vector's fixnum, which need no barrier and
+;; so no heap lock, lose no increments.
+(defvar *old-counter* (vector 0 0))
+(egcl-ext:gc :full t)
+(check "atomic-old" (let ((ts (loop for k below 6 collect
+                                (let ((k k))
+                                  (egcl-thread:make-thread
+                                   (lambda () (dotimes (i 20000) (egcl-ext:atomic-incf (svref *old-counter* (mod k 2))))))))))
+                      (mapc #'egcl-thread:join-thread ts)
+                      (coerce *old-counter* 'list)))
+
 ;; Doubles boxed privately by several threads survive collections,
 ;; including when stored into an old vector before their first one.
 (defvar *old-floats* (make-array 1000 :initial-element 0.0d0))
@@ -201,6 +271,19 @@
          (list (mapcar #'egcl-thread:join-thread ts)
                (progn (egcl-ext:gc :full t)
                       (loop for x across *old-floats* always (typep x 'double-float))))))
+
+;; Single floats are immediates: threads compute with them, mixed with
+;; fixnums, without the heap lock, and get the same results as one thread.
+(check "single-floats"
+       (let ((ts (loop for k below 4 collect
+                   (let ((k k))
+                     (egcl-thread:make-thread
+                      (lambda ()
+                        (let ((x 0.0) (above 0))
+                          (dotimes (i 20000 (list x above))
+                            (setq x (+ x (* 0.5 (mod i 4))))
+                            (when (> (* 1.5 i) (+ k 29000)) (incf above))))))))))
+         (mapcar #'egcl-thread:join-thread ts)))
 
 ;; Closures made on a thread's private pages survive collections, work
 ;; from other threads and can start new threads.
@@ -246,3 +329,16 @@
                               count (not (and f (fboundp f) (equal (package-name (symbol-package (funcall f))) p))))))))
 ;; LOAD sets *PACKAGE* from its reader after each form, so a leak shows here.
 (check "load-package" (package-name *package*))
+
+;; FMAKUNBOUND of an image function displaces its definition; from then
+;; on READ-FUNCTION takes the locked path, and other threads see it gone.
+;; Last: the rest of this process reads functions under the lock.
+(check "displaced-image-function"
+       (flet ((probe () (egcl-thread:join-thread
+                         (egcl-thread:make-thread
+                          (lambda () (list (fboundp 'uiop:getenv)
+                                           (handler-case (progn (funcall 'uiop:getenv "HOME") :called)
+                                             (undefined-function () :undefined))))))))
+         (let ((before (probe)))
+           (fmakunbound 'uiop:getenv)
+           (list before (probe)))))

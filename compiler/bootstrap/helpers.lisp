@@ -430,7 +430,7 @@
 (defun cold-session ()
   (let* ((world (%world)) (cl (find-package "CL"))
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
-         (cltl2 (find-package "EGCL-CLTL2")))
+         (cltl2 (find-package "EGCL-CLTL2")) (mop (find-package "EGCL-MOP")))
     (setf (world-features world)
           (append '(:egcl :common-lisp :unix :linux)
                   (when (eq egcl.abi::*target-os* :android) '(:android))
@@ -464,6 +464,8 @@
           (gethash (find-package "EGCL-EXT") (world-names world)) "EGCL-EXT"
           (gethash "EGCL-CLTL2" (world-packages world)) cltl2
           (gethash cltl2 (world-names world)) "EGCL-CLTL2"
+          (gethash "EGCL-MOP" (world-packages world)) mop
+          (gethash mop (world-names world)) "EGCL-MOP"
           (world-current world) user)
     (let ((session (new-session world)))
       (setf (session-helper-installer session) #'install-cold-helper
@@ -486,6 +488,7 @@
                (when binding (setf (gethash binding (session-helpers s)) fn)))))
       ;; Install session-specific adapters after the library defaults.
       ;; BEGIN library table helpers, written by compiler/bootstrap/library-helpers.lisp
+      (helper "ENSURE-GENERIC-FUNCTION" #'ensure-generic-function)
       (helper "RPLACA" #'rplaca)
       (helper "RPLACD" #'rplacd)
       (helper "REVAPPEND" #'revappend)
@@ -817,6 +820,7 @@
         (extension 'egcl-thread:condition-wait #'egcl-thread:condition-wait)
         (extension 'egcl-thread:condition-notify #'egcl-thread:condition-notify)
         (extension 'egcl-thread:condition-broadcast #'egcl-thread:condition-broadcast)
+        (extension 'egcl-thread:thread-p #'egcl-thread:thread-p)
         (extension 'egcl-ffi:embed-foreign-library #'egcl-ffi:embed-foreign-library)
         (extension 'egcl-ffi:embedded-foreign-libraries #'egcl-ffi:embedded-foreign-libraries)
         (extension 'egcl-ffi:embedded-foreign-library-p #'egcl-ffi:embedded-foreign-library-p)
@@ -1106,7 +1110,7 @@
                (remhash name (world-packages w))
                pkg)))
       (setf (world-package-library w) (private "EGCL-PACKAGES")
-            (world-mop-package w) (private "EGCL-MOP")
+            (world-mop-package w) (private "EGCL-CLOS")
             (world-reader-package w) (private "EGCL-READER")
             (world-input-package w) (private "EGCL-INPUT")
             (world-number-package w) (private "EGCL-NUMBERS")
@@ -1158,7 +1162,8 @@
         (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-stream-package w))
         ;; The printer's fallback for standard objects and structures.
         (import (list (intern "%RUN-USER-PRINT" (world-mop-package w))
-                      (intern "%OBJECT-PRINT-PARTS" (world-mop-package w)))
+                      (intern "%OBJECT-PRINT-PARTS" (world-mop-package w))
+                      (intern "%STRUCTURE-PRINT-PARTS" (world-mop-package w)))
                 (world-stream-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-mop-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-stream-package w))
@@ -1173,6 +1178,9 @@
                     (intern "%USER-TERMINATOR-P" (world-package-library w)))
               (world-reader-package w))
       (import (condition-symbol s "%READER-PACKAGE-ERROR") (world-reader-package w))
+      ;; The MOP signals PROGRAM-ERROR for a call with the wrong arguments.
+      (import (list (condition-symbol s "%PROGRAM-ERROR") (condition-symbol s "%RESTART-P"))
+              (world-mop-package w))
       (install-library-helper s)
       ;; Destructuring checks in native expanders signal in the compiler.
       (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)

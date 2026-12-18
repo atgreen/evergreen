@@ -306,6 +306,34 @@
 
 ;;; Adapted from Evergreen lib/boot.lisp, Copyright (C) 2026 Anthony Green.
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; PPRINT-LOGICAL-BLOCK (CLHS 22.4). The body runs in a closure over the
+;;; pretty stream and the list state; PPRINT-POP and
+;;; PPRINT-EXIT-IF-LIST-EXHAUSTED leave its block when the block ends.
+(defun expand-logical-block (s form)
+  (destructuring-bind (op (stream object &key prefix per-line-prefix suffix) &body body) form
+    (declare (ignore op))
+    (let* ((streams (world-stream-package (session-world s)))
+           (var (cond ((null stream) (standard-name s "*STANDARD-OUTPUT*"))
+                      ((eq stream t) (standard-name s "*TERMINAL-IO*"))
+                      (t stream)))
+           (obj (gensym "OBJECT")) (param (gensym "STREAM")) (state (gensym "STATE"))
+           (block-name (gensym "BLOCK")) (value (gensym "VALUE")) (done (gensym "DONE")))
+      `(let ((,obj ,object))
+         (,(intern "%PP-LOGICAL-BLOCK" streams) ,var ,obj ,prefix ,per-line-prefix ,suffix
+          (lambda (,param ,state)
+            (declare (ignorable ,state))
+            (let ((,var ,param))
+              (declare (ignorable ,var))
+              (block ,block-name
+                (macrolet ((,(standard-name s "PPRINT-POP") ()
+                             '(multiple-value-bind (,value ,done)
+                                  (,(intern "%PP-POP" streams) ,state ,var)
+                                (if ,done (return-from ,block-name nil) ,value)))
+                           (,(standard-name s "PPRINT-EXIT-IF-LIST-EXHAUSTED") ()
+                             '(if (,(intern "%PP-EXHAUSTED-P" streams) ,state)
+                                  (return-from ,block-name nil))))
+                  ,@body)))))))))
+
 (defun expand-unreadable (s form)
   (destructuring-bind (op (object stream &rest options) &body body) form
     (declare (ignore op))
@@ -405,7 +433,7 @@
           ,@body)))))
 
 (defun install-conditionals (s)
-  (dolist (spec '(("EGCL-FIBER" "FIBER" "SCHEDULER-GROUP") ("EGCL-THREAD" "MUTEX" "CONDITION-VARIABLE")))
+  (dolist (spec '(("EGCL-FIBER" "FIBER" "SCHEDULER-GROUP") ("EGCL-THREAD" "MUTEX" "CONDITION-VARIABLE" "THREAD")))
     (let ((pkg (lookup-package (session-world s) (car spec))))
       (when pkg
         (dolist (type (cdr spec))
@@ -468,6 +496,19 @@
         (lambda (form env) (declare (ignore env)) (standard-io-form s (cdr form))))
   (setf (gethash (standard-name s "DEFINE-METHOD-COMBINATION") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-define-method-combination s form)))
+  ;; FORMATTER (CLHS 22.4): a function of a stream and arguments that
+  ;; returns the arguments the control string did not use.
+  (setf (gethash (standard-name s "FORMATTER") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op control) form
+            (declare (ignore op))
+            (let ((stream (gensym "STREAM")) (args (gensym "ARGS")))
+              `(lambda (,stream &rest ,args)
+                 (,(intern "%FORMATTER-RUN" (world-stream-package (session-world s)))
+                  ,stream ,control ,args))))))
+  (setf (gethash (standard-name s "PPRINT-LOGICAL-BLOCK") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-logical-block s form)))
   (setf (gethash (standard-name s "PRINT-UNREADABLE-OBJECT") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-unreadable s form)))
   (dolist (op '("DO" "DO*"))

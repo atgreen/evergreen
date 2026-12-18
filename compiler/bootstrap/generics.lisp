@@ -7,7 +7,39 @@
 ;; unit knows the complete set of methods and their final precedence.
 ;; Both the compiler and the resident native entry use this same traced
 ;; pair of methods and (signature . argument-precedence-order).
-(defstruct generic-plan name arity state)
+;; LAMBDA-LIST is what GENERIC-FUNCTION-LAMBDA-LIST reports: DEFGENERIC's,
+;; or one derived from the first method (AMOP, ENSURE-GENERIC-FUNCTION).
+(defstruct generic-plan name arity state lambda-list)
+
+;;; A generic function lambda list from a method's: the required names,
+;;; optional names, &REST, and &KEY without its keys (AMOP 5.4).
+(defun method-generic-lambda-list (lambda-list)
+  (let ((out nil) (section :required))
+    (dolist (item lambda-list (nreverse out))
+      (cond ((eq item '&aux) (return (nreverse out)))
+            ((member item '(&optional &rest &body))
+             (setf section item) (push (if (eq item '&body) '&rest item) out))
+            ((eq item '&key) (setf section item) (push item out))
+            ((eq item '&allow-other-keys) (push item out))
+            ((eq section '&key))
+            (t (push (if (consp item) (first item) item) out))))))
+
+;;; Tell the running image a generic's lambda list, so MOP readers see it.
+;;; A DERIVED one, from a method, never replaces one already known.
+(defun note-generic-lambda-list (s plan lambda-list &optional derived)
+  (unless (and derived (generic-plan-lambda-list plan))
+    (setf (generic-plan-lambda-list plan) lambda-list))
+  (note-image-lambda-list s (generic-plan-name plan) lambda-list derived))
+
+(defun note-image-lambda-list (s name lambda-list derived)
+  (let ((note (and (session-function-publisher s)
+                   (gethash (mop-symbol s "%NOTE-GENERIC-LAMBDA-LIST") (session-helpers s)))))
+    (when note (funcall note name lambda-list derived))))
+
+;;; A standard generic's lambda list is not one of its methods'.
+(defun standard-generic-name-p (s name)
+  (let ((base (if (consp name) (second name) name)))
+    (and (symbolp base) (eq (symbol-package base) (world-cl-package (session-world s))))))
 
 (defun generic-plan-methods (plan) (car (generic-plan-state plan)))
 (defun generic-plan-signature (plan) (car (cdr (generic-plan-state plan))))
@@ -144,7 +176,7 @@
                (entry (funcall (session-generic-installer s) s plan profile)))
           (funcall publish s name entry)
           (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
-                   entry state))
+                   entry state name))
         (let* ((invoke (gethash dispatch (session-helpers s)))
                (link (gethash name (session-helper-links s)))
                (fn (lambda (&rest args)
@@ -202,6 +234,39 @@
     (unless early (setf (gethash name (session-functions s)) t))
     plan))
 
+;;; A DEFMETHOD may name a specializer by the class itself, as
+;;; #.(CLASS-OF X) does (SBCL accepts it; serapeum relies on it). Use the
+;;; class's proper name, the class FIND-CLASS returns for it. An anonymous
+;;; class has no name the method could be compiled against.
+(defun method-class-specializers (form)
+  (destructuring-bind (op name &rest tail) form
+    (let* ((qualifiers (loop while (and tail (atom (car tail))) collect (pop tail)))
+           (lambda-list (pop tail)))
+      (flet ((named (spec)
+               (if (or (symbolp spec) (consp spec))
+                   spec
+                   (let ((class-name (ignore-errors (class-name spec))))
+                     (unless (and class-name (symbolp class-name)
+                                  (eq (find-class class-name nil) spec))
+                       (error "Unsupported class specializer ~S" spec))
+                     class-name))))
+        (if (and (listp lambda-list)
+                 (some (lambda (p) (and (consp p) (consp (cdr p)) (not (named-specializer-p (second p)))))
+                       (required-parameters lambda-list)))
+            (list* op name
+                   (append qualifiers
+                           (list (let ((required t))
+                                   (mapcar (lambda (p)
+                                             (when (member p lambda-list-keywords) (setf required nil))
+                                             (if (and required (consp p) (consp (cdr p)))
+                                                 (list (first p) (named (second p)))
+                                                 p))
+                                           lambda-list)))
+                           tail))
+            form)))))
+
+(defun named-specializer-p (spec) (or (symbolp spec) (consp spec)))
+
 (defun method-specializer (s spec)
   (cond ((and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
          (let ((form (second spec)))
@@ -226,7 +291,8 @@
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
                                      "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
-                                     "STREAM" "PATHNAME" "READTABLE" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
+                                     "STREAM" "PATHNAME" "READTABLE" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"
+                                     "RESTART"))))
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
 
@@ -301,12 +367,20 @@
                        extra))
          (args (loop for p in parameters collect (if (consp p) (first p) p)))
          (plan (ensure-generic-plan s name args signature nil early))
-         (specs (loop for p in parameters
+         (specs (progn
+                  (unless (or (generic-plan-lambda-list plan) (standard-generic-name-p s name))
+                    (let ((derived (method-generic-lambda-list lambda-list)))
+                      (note-generic-lambda-list s plan derived t)
+                      ;; A compiled file carries just the lambda list: no
+                      ;; signature, so loading it leaves the generic's alone.
+                      (when (and (not early) (session-native-file-p s))
+                        (record-action s (list :generic (list name nil nil derived))))))
+                  (loop for p in parameters
                       collect (if (consp p)
                                   (destructuring-bind (var type) p
                                     (declare (ignore var))
                                     (method-specializer s type))
-                                  t)))
+                                  t))))
          (w (session-world s))
          (body nil) (fields nil) (ignores-next nil)
          (next (gensym))
@@ -426,13 +500,16 @@
         (error "Invalid argument precedence order for ~S" name))
       (setf (cdr (cdr (generic-plan-state plan)))
             (mapcar (lambda (arg) (position arg args)) order))
+      (note-generic-lambda-list s plan parameters)
       (when (and (not early) (session-native-file-p s))
-        (record-action s (list :generic (list name signature (generic-plan-order plan)))))
+        (record-action s (list :generic (list name signature (generic-plan-order plan) parameters))))
       (dolist (option options)
         (case (car option)
           (:method (register-method s name (cdr option) early))
           ;; DECLARE allows only OPTIMIZE, which is advisory.
-          ((:documentation :argument-precedence-order :method-combination declare))
+          ;; :GENERIC-FUNCTION-CLASS is applied by the DEFGENERIC that follows.
+          ((:documentation :argument-precedence-order :method-combination declare
+            :generic-function-class))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
 (defun initialization-plan (s &optional reinitialize)
@@ -454,6 +531,17 @@
                   (generic-plan-methods plan))
       (install-method-row s plan :primary (condition-symbol s "%STANDARD-SLOT-UNBOUND")
                           '(t t t) '(0 nil nil) nil))
+    plan))
+
+;;; CLHS 7.6.6: dispatch calls NO-APPLICABLE-METHOD when no method
+;;; applies. The standard method signals an error.
+(defun no-applicable-method-plan (s)
+  (let ((plan (ensure-generic-plan s (standard-name s "NO-APPLICABLE-METHOD")
+                                   '(generic-function) '(0 :rest nil) t nil)))
+    (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t))))
+                  (generic-plan-methods plan))
+      (install-method-row s plan :primary (mop-symbol s "%STANDARD-NO-APPLICABLE-METHOD")
+                          '(t) '(0 :rest nil) nil))
     plan))
 
 (defun emit-generic-entry (s plan)
@@ -489,6 +577,7 @@
               collect (list name (condition-plan-parents plan) (condition-plan-precedence plan))))
     nil t)
   (emit-generic-entry s (slot-unbound-plan s))
+  (emit-generic-entry s (no-applicable-method-plan s))
   (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%REINITIALIZATION-STATE") ()
       ',(generic-plan-state (initialization-plan s t))) nil t)
@@ -500,13 +589,14 @@
   ;; Register before the cold image enumerates generic functions. The
   ;; MOP unit emits the entry even for the incremental compiler.
   (slot-unbound-plan s)
+  (no-applicable-method-plan s)
   (initialization-plan s t)
   ;; The MOP library supplies the initialization entry and shares its
   ;; method set with MAKE-INSTANCE for applicable keyword validation.
   (dolist (plan (reverse (world-generics (session-world s))))
     (unless (member (generic-plan-name plan)
                     (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
-                          (standard-name s "SLOT-UNBOUND")))
+                          (standard-name s "SLOT-UNBOUND") (standard-name s "NO-APPLICABLE-METHOD")))
       (emit-generic-entry s plan))))
 
 (defun image-class-plan (s name)
@@ -529,7 +619,11 @@
            (root (standard-name s "STANDARD-OBJECT"))
            (bases (or parents (list root)))
            (prior (assoc name (world-class-plans w)))
-           (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil) (metaclass nil))
+           (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil) (metaclass nil)
+           (standard-metaclasses (list (standard-name s "STANDARD-CLASS")
+                                       (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS")))
+           ;; Options a user metaclass gives meaning to (AMOP 5.4.2).
+           (class-options nil) (user-metaclass nil))
       (unless (and name (symbolp name)
                    (or (not prior) (and (world-resident w) (equal bases (cdr prior))))
                    (= (length bases) (length (remove-duplicates bases))))
@@ -538,12 +632,12 @@
         (case (car option)
           (:documentation)
           (:metaclass
-           (unless (and (= (length option) 2) (not metaclass)
-                        (member (second option)
-                                (list (standard-name s "STANDARD-CLASS")
-                                      (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS"))))
+           ;; A running image can use a user metaclass; it checks the class.
+           (unless (and (= (length option) 2) (not metaclass) (symbolp (second option))
+                        (or (member (second option) standard-metaclasses) (world-resident w)))
              (error "Unsupported class option ~S" option))
-           (setf metaclass (second option)))
+           (setf metaclass (second option)
+                 user-metaclass (not (member (second option) standard-metaclasses))))
           (:default-initargs
            (loop for tail on (cdr option) by #'cddr
                  for key = (first tail) do
@@ -551,11 +645,18 @@
                (error 'program-error))
              (push key default-keys)
              (push `(cons ',key (function (lambda () ,(second tail)))) defaults)))
-          (otherwise (error "Unsupported class option ~S" option))))
+          (otherwise
+           (unless (and (consp option) (keywordp (car option)) (not (assoc (car option) class-options)))
+             (error "Unsupported class option ~S" option))
+           (push option class-options))))
+      (when (and class-options (not user-metaclass))
+        (error "Unsupported class option ~S" (first class-options)))
       (dolist (slot slots)
         (let* ((field (if (consp slot) (car slot) slot))
                (attrs (and (consp slot) (cdr slot)))
-               (keys nil) (init nil) (allocation nil))
+               (keys nil) (init nil) (allocation nil)
+               (initform nil) (type t) (readers nil) (writers nil) (documentation nil)
+               (extra nil))
           (unless (and (symbolp field) (not (member field seen)) (evenp (length attrs)))
             (error "Invalid slot ~S" slot))
           (push field seen)
@@ -564,8 +665,11 @@
               (:initarg (push value keys))
               (:initform
                (when init (error "Duplicate initform for ~S" field))
-               (setf init `(function (lambda () ,value))))
+               (setf init `(function (lambda () ,value)) initform value))
               ((:accessor :reader :writer)
+               (unless (eq key :writer) (push value readers))
+               (unless (eq key :reader)
+                 (push (if (eq key :writer) value (list (standard-name s "SETF") value)) writers))
                (let ((object (gensym)) (arg (gensym))
                      (read (standard-name s "SLOT-VALUE")) (store (standard-name s "SETF")))
                  (unless (eq key :writer)
@@ -578,9 +682,18 @@
                (unless (member value '(:class :instance))
                  (error "Unsupported slot allocation ~S" value))
                (setf allocation value))
-              ((:documentation :type))
-              (otherwise (error "Unsupported slot option ~S" key))))
-          (push `(list ',field ',(nreverse keys) ,init ,(eq allocation :class)) rows)))
+              (:documentation (setf documentation value))
+              (:type (setf type value))
+              (otherwise
+               ;; A user metaclass's slot definitions take other options.
+               (unless (and user-metaclass (keywordp key)) (error "Unsupported slot option ~S" key))
+               (setf extra (append extra (list key value))))))
+          ;; The fifth element is what the MOP's slot definitions report.
+          (push `(list ',field ',(nreverse keys) ,init ,(eq allocation :class)
+                       '(:initform ,initform :type ,type :allocation ,(or allocation :instance)
+                         :readers ,(nreverse readers) :writers ,(nreverse writers)
+                         :documentation ,documentation :extra ,extra))
+                rows)))
       (let* ((forward nil)
              (order (class-precedence name bases
                       (lambda (base)
@@ -598,10 +711,16 @@
                          (intern "RESOLVE-CLASS-ORDER" (lookup-package w "EGCL.XC"))))
              (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',(unless forward order)
                         (list ,@(nreverse rows))
-                        ,@(when (or defaults metaclass resolver) (list `(list ,@(nreverse defaults))))
-                        ,@(when (or metaclass resolver)
+                        ,@(when (or defaults metaclass resolver class-options)
+                            (list `(list ,@(nreverse defaults))))
+                        ,@(when (or metaclass resolver class-options)
                             (list `',(or metaclass (standard-name s "STANDARD-CLASS"))))
-                        ,@(when resolver (list (list 'function resolver))))))
+                        ,@(when (or resolver class-options)
+                            (list (and resolver (list 'function resolver))))
+                        ;; Class options as initargs: (:NOTE A B) gives :NOTE (A B).
+                        ,@(when class-options
+                            (list `',(loop for (key . values) in (reverse class-options)
+                                           append (list key values)))))))
         (unless prior (push (cons name bases) (world-class-plans w)))
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))

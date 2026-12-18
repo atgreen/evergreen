@@ -113,13 +113,24 @@ impl Packet {
     fn extend_list(
         &mut self,
         heap: &super::ConsSpace,
+        cursor: usize,
+    ) -> Result<usize, ListError> {
+        self.extend_list_with(heap.nil(), |v| heap.fields(v), cursor)
+    }
+
+    /// EXTEND_LIST with a cons reader: the locked one, or while threads
+    /// run, one that needs no heap lock.
+    fn extend_list_with(
+        &mut self,
+        nil: usize,
+        fields: impl Fn(usize) -> Option<(usize, usize)>,
         mut cursor: usize,
     ) -> Result<usize, ListError> {
         for _ in 0..32 {
-            if cursor == heap.nil() {
+            if cursor == nil {
                 break;
             }
-            let (item, next) = heap.fields(cursor).ok_or(ListError::Type)?;
+            let (item, next) = fields(cursor).ok_or(ListError::Type)?;
             let n = self.prefix[0];
             if n >= COUNT_LIMIT as usize - 1 {
                 return Err(ListError::Storage);
@@ -143,7 +154,7 @@ impl Packet {
             self.prefix[0] = n + 1;
             cursor = next;
         }
-        if cursor == heap.nil() {
+        if cursor == nil {
             self.cycle_anchor = None;
         } else if cursor == 0 {
             // Fixnum zero as a dotted tail would alias the failure sentinel.
@@ -162,6 +173,27 @@ pub(super) unsafe extern "C" fn extend_values(exec: *mut Execution, cursor: usiz
     let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
     heap.advance(exec.cons_next);
     match packets.slots[packets.depth - 1].extend_list(heap, cursor) {
+        Ok(next) => next,
+        Err(error) => {
+            exec.pending = match error {
+                ListError::Type => exec.type_error,
+                ListError::Storage => exec.storage_error,
+            };
+            0
+        }
+    }
+}
+
+/// EXTEND_VALUES while threads run, without the heap lock. The packet is
+/// this thread's own, and the conses it reads are found by the heap's
+/// fixed bounds (`ConsSpace::fields_unlocked`). Every cons this thread
+/// can reach lies in a grant below the shared cursor, so nothing needs
+/// publishing.
+pub(super) unsafe extern "C" fn extend_values_unlocked(exec: *mut Execution, cursor: usize) -> usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+    match packets.slots[packets.depth - 1].extend_list_with(heap.nil(), |v| heap.fields_unlocked(v), cursor) {
         Ok(next) => next,
         Err(error) => {
             exec.pending = match error {

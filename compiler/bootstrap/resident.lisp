@@ -144,7 +144,9 @@
   (let ((*active-compile-session* s)
         (*source-reader* (vector (session-world s) *package*
                                  (lambda (form) (funcall (compile-helper s nil (list form))))
-                                 #'literal-graph)))
+                                 ;; MAKE-LOAD-FORM rebuilds such objects at load time.
+                                 (lambda (world value)
+                                   (unless (load-form-tree-p value) (literal-graph world value))))))
     (funcall fn)))
 
 ;;; CL:COMPILE. Every function is already native code, so compiling an
@@ -175,15 +177,40 @@
   (let ((s (resident-session)))
     (call-with-source-reader s (lambda () (process-top-level s form t nil)))))
 
+;;; What a top-level form returns, for LOAD :PRINT: a defining form
+;;; returns what the standard says its macro does (cf. EVALUATE-DEFINITION).
+(defun definition-values (s form values)
+  (let ((op (and (consp form) (car form))))
+    (flet ((is (&rest names) (member op (mapcar (lambda (n) (standard-name s n)) names))))
+      (cond ((not (consp (cdr form))) values)
+            ((is "DEFUN" "DEFMACRO" "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFTYPE"
+                 "DEFINE-CONDITION" "DEFSETF" "DEFINE-COMPILER-MACRO" "DEFINE-MODIFY-MACRO"
+                 "DEFINE-SYMBOL-MACRO" "DEFINE-SETF-EXPANDER")
+             (list (second form)))
+            ((is "DEFSTRUCT") (list (let ((x (second form))) (if (consp x) (car x) x))))
+            ((is "DEFCLASS") (list (find-class (second form) nil)))
+            ((is "DEFGENERIC") (list (fdefinition (second form))))
+            ((is "DEFPACKAGE" "IN-PACKAGE") (list (find-package (second form))))
+            (t values)))))
+
 (defun load-forms (s input)
   (call-with-source-reader
    s (lambda ()
        (let ((w (session-world s)) (end (gensym)))
          (when (world-resident w) (prepare-resident-input s))
          (loop for form = (read-target w input nil end)
+               for before = *package*
                until (eq form end) do
-                 (process-top-level s form t nil)
-                 (setf *package* (world-current w))))))
+                 (let ((values (multiple-value-list (process-top-level s form t nil))))
+                   ;; :PRINT T (*LOAD-PRINT*) shows each top-level form's values.
+                   (when *load-print*
+                     (dolist (value (definition-values s form values))
+                       (format t "~&; ~S~%" value))))
+                 ;; A form that sets *PACKAGE* itself, not with IN-PACKAGE,
+                 ;; chooses the package the next form is read in (ANSI LOAD.15A).
+                 (if (eq *package* before)
+                     (setf *package* (world-current w))
+                     (setf (world-current w) *package*))))))
   t)
 
 (defun load-source (source &rest keys)
@@ -194,15 +221,19 @@
   (let ((*package* *package*) (*readtable* *readtable*)
         (*load-print* print) (*load-verbose* verbose)
         (*load-pathname* nil) (*load-truename* nil))
-    (when (streamp source) (return-from load-in-session (load-forms s source)))
+    (when (streamp source)
+      (when verbose (format t "~&; Loading ~A~%" source))
+      (return-from load-in-session (load-forms s source)))
     (unless (member external-format '(:default :utf-8))
       (error "Unsupported source encoding ~S" external-format))
-    (setf *load-pathname* (pathname source))
+    ;; CLHS LOAD and COMPILE-FILE bind these to the merged pathname.
+    (setf *load-pathname* (pathname (merge-pathnames source)))
     (with-open-file (file *load-pathname* :element-type '(unsigned-byte 8)
                           :if-does-not-exist (and if-does-not-exist :error))
       (unless file (return-from load-in-session nil))
       (setf *load-truename* (truename *load-pathname*))
-      (when verbose (format t "~&Loading ~A~%" *load-truename*))
+      ;; A comment line, as other implementations print it.
+      (when verbose (format t "~&; Loading ~A~%" *load-truename*))
       (when (eql (read-byte file nil) 0)
         (return-from load-in-session (load-native-file s file)))
       (file-position file :start)

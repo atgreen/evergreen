@@ -343,6 +343,14 @@
 
 (declaim (special *print-circle* *print-level* *print-length* *print-array*))
 
+;;; A structure printed as #S(...) is a container: *PRINT-LEVEL* cuts it to
+;;; #, and each slot name and value counts as one *PRINT-LENGTH* element
+;;; (CLHS 22.1.3.12, #796). Returns (NAME . SLOTS) or NIL.
+(defun %printable-structure (v)
+  (and (not (or (numberp v) (symbolp v) (characterp v) (stringp v) (functionp v)))
+       (fboundp '%structure-print-parts)
+       (funcall '%structure-print-parts v)))
+
 ;;; Arrays of rank other than one need the vector library, so the printer
 ;;; reaches its accessors through their symbols: a unit linked without it
 ;;; has no such arrays.
@@ -357,20 +365,41 @@
 ;;; Count the references to every labellable object. Children are walked
 ;;; only on the first visit, so cycles terminate.
 (defun %reference-counts (value)
-  (let ((counts (make-hash-table :test 'eq)) (stack (list value)))
+  ;; Count only what the printer will reach: lists and vectors up to
+  ;; *PRINT-LENGTH* elements, nothing below *PRINT-LEVEL*. A cycle or
+  ;; shared tail the printer cuts off gets no label (#794). Entries are
+  ;; (OBJECT DEPTH); the conses of one list share its depth.
+  (let ((counts (make-hash-table :test 'eq)) (stack (list (list value 0)))
+        (level (and (not *print-readably*) *print-level*))
+        (length (and (not *print-readably*) *print-length*)))
     (loop while stack do
-      (let ((v (pop stack)))
+      (let* ((entry (pop stack)) (v (first entry)) (depth (second entry)))
         (when (%labellable-p v)
           (let ((n (gethash v counts 0)))
             (setf (gethash v counts) (1+ n))
-            (when (eq n 0)
-              (cond ((consp v) (push (cdr v) stack) (push (car v) stack))
+            (when (and (eq n 0) (not (and level (>= depth level))))
+              (cond ((consp v)
+                     (let ((tail v) (i 0))
+                       (loop
+                         (push (list (car tail) (1+ depth)) stack)
+                         (setf i (1+ i) tail (cdr tail))
+                         (cond ((not (consp tail))
+                                (push (list tail (1+ depth)) stack)
+                                (return))
+                               ((and length (>= i length)) (return))
+                               (t
+                                ;; A tail is referenced like any other cons.
+                                (let ((m (gethash tail counts 0)))
+                                  (setf (gethash tail counts) (1+ m))
+                                  (unless (eq m 0) (return))))))))
                     ((%container-vector-p v)
-                     (dotimes (i (length v)) (push (aref v i) stack)))
+                     (dotimes (i (if length (min length (length v)) (length v)))
+                       (push (list (aref v i) (1+ depth)) stack)))
                     ;; Library code sees only rank-one arrays: use the storage.
                     ((%array-p v)
                      (let ((storage (funcall '%md-storage v)))
-                       (dotimes (i (length storage)) (push (aref storage i) stack))))))))))
+                       (dotimes (i (length storage))
+                         (push (list (aref storage i) (1+ depth)) stack))))))))))
     counts))
 
 ;;; Print conses and vectors with an explicit stack, so deep nesting
@@ -385,16 +414,32 @@
 ;;; rank other than one prints as #nA with one (:ROW STORAGE DEPTH COUNT AXIS
 ;;; START DIMENSIONS) step per row over its row-major storage; the array and
 ;;; its first row share a level, as in SBCL, and each further row adds one.
+;;; Inside a pretty-printing logical block the outermost block's reference
+;;; counts and labels are shared by every nested print, so #n= and #n#
+;;; agree across them; *%PP-LEVEL* is that block's nesting.
+(defvar *%circle-counts* nil)
+(defvar *%circle-labels* nil)
+(defvar *%circle-next* nil)
+(defvar *%pp-level* 0)
+
+;;; Library initial values may not exist in a standalone unit: read these
+;;; with defaults, or reporting the unbound variable would recurse here.
+(defun %circle-counts () (and (boundp '*%circle-counts*) *%circle-counts*))
+(defun %circle-labels () (and (boundp '*%circle-labels*) *%circle-labels*))
+(defun %circle-next () (and (boundp '*%circle-next*) *%circle-next*))
+(defun %pp-level () (if (boundp '*%pp-level*) *%pp-level* 0))
+
 (defun %object-text (value escape base control &optional radix)
   ;; Integer conversion produces fresh digits and cannot encounter a cycle.
   (when (integerp value)
     (return-from %object-text (%atom-text value escape base control radix)))
-  (let* ((counts (and *print-circle* (%reference-counts value)))
+  (let* ((counts (and *print-circle* (or (%circle-counts) (%reference-counts value))))
          (level (and (not *print-readably*) *print-level*))
          (length (and (not *print-readably*) *print-length*))
-         (assigned (make-hash-table :test 'eq)) (next 0)
+         (assigned (or (and *print-circle* (%circle-labels)) (make-hash-table :test 'eq)))
+         (next (or (and *print-circle* (%circle-next)) (list 0)))
          (active (make-hash-table :test 'eq))
-         (out (%open)) (stack (list (list :value value 0 0))))
+         (out (%open)) (stack (list (list :value value (%pp-level) 0))))
     (flet ((shared-p (v) (and counts (> (gethash v counts 0) 1)))
            (enter (v)
              (unless counts
@@ -442,6 +487,15 @@
                                         (%send out "(")
                                         (push (list :row v (1+ depth) 0 (1+ axis) (+ start (* n stride)) dims)
                                               stack)))))))))))
+            (:slots
+             (cond ((null v) (%send out ")"))
+                   ((full-p n) (%send out " ...)"))
+                   (t
+                    (%send out " :")
+                    (%send out (%name-text (symbol-name (car (car v))) escape base))
+                    (%send out " ")
+                    (push (list :slots (cdr v) depth (1+ n)) stack)
+                    (push (list :value (cdr (car v)) depth 0) stack))))
             (:element
              (cond ((eq n (length v)) (%send out ")"))
                    (t
@@ -452,16 +506,18 @@
                           (push (list :element v depth (1+ n)) stack)
                           (push (list :value (aref v n) depth 0) stack))))))
             (otherwise
-             (let ((label (gethash v assigned))
-                   (container (or (consp v) (%container-vector-p v) (%array-p v))))
+             (let* ((label (gethash v assigned))
+                   (struct (and (not (consp v)) (not (vectorp v)) (not (%array-p v))
+                                (%printable-structure v)))
+                   (container (or (consp v) (%container-vector-p v) (%array-p v) struct)))
                (cond
                  (label (%send out "#") (%send out (%integer-text label 10)) (%send out "#"))
                  (t
                   ;; A shared object is labelled even when it prints as #.
                   (when (shared-p v)
-                    (incf next)
-                    (setf (gethash v assigned) next)
-                    (%send out "#") (%send out (%integer-text next 10)) (%send out "="))
+                    (setf (car next) (+ (car next) 1))
+                    (setf (gethash v assigned) (car next))
+                    (%send out "#") (%send out (%integer-text (car next) 10)) (%send out "="))
                   (cond ((and container level (>= depth level)) (%send out "#"))
                         ((and (or (%container-vector-p v) (%array-p v)) (not *print-array*) (not *print-readably*))
                          (%send out (%unreadable-array-text v)))
@@ -477,6 +533,10 @@
                          (enter v)
                          (%send out "#(")
                          (push (list :element v (1+ depth) 0) stack))
+                        (struct
+                         (%send out "#S(")
+                         (%send out (%object-text (car struct) escape base control radix))
+                         (push (list :slots (cdr struct) (1+ depth) 0) stack))
                         ((%array-p v)
                          (enter v)
                          (let ((dims (funcall '%md-dimensions v)) (storage (funcall '%md-storage v)))

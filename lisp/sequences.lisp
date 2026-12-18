@@ -855,6 +855,8 @@
 ;;; Keep the case and sequence rules in sync with %EQUALP-HASH.
 (defun %equalp (a b)
   (cond ((eql a b) t)
+        ;; Numbers by =, so 1 and 1.0 are EQUALP (CLHS EQUALP).
+        ((numberp a) (and (numberp b) (= a b)))
         ((characterp a) (and (characterp b) (eq (char-upcase a) (char-upcase b))))
         ((consp a) (and (consp b) (%equalp (car a) (car b)) (%equalp (cdr a) (cdr b))))
         ((hash-table-p a)
@@ -871,7 +873,19 @@
            (loop while (not (eq i 0)) do
              (setf i (- i 1))
              (unless (%equalp (aref a i) (aref b i)) (return-from %equalp nil)))
-           t))))
+           t))
+        ((or (vectorp a) (symbolp a) (stringp a)) nil)
+        ;; EQUALP compares pathnames as EQUAL does.
+        ((equal a b) t)
+        ;; Structures of one type with EQUALP slots. The MOP library reads
+        ;; them; a unit without it has no structures to compare.
+        (t (let ((parts (and (fboundp 'find-symbol)
+                             (funcall 'find-symbol "STRUCTURE-PARTS" "EGCL-MOP"))))
+             (when (and parts (fboundp parts))
+               (let ((pa (funcall parts a)))
+                 (and pa
+                      (let ((pb (funcall parts b)))
+                        (and pb (eq (car pa) (car pb)) (%equalp (cdr pa) (cdr pb)))))))))))
 
 ;; Adapted from Evergreen's boot.lisp. Share the bounds so trimming
 ;; both ends needs only one subsequence, even for a symbol designator.

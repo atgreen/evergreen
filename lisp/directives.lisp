@@ -12,16 +12,37 @@
 (defstruct (%fd (:constructor %make-fd (char params colon at)) (:copier nil))
   char params colon at
   ;; Nested directives: BODY for ~{ and ~(, CLAUSES for ~[ and ~<.
-  body clauses default end-colon end-at overflow name)
+  body clauses default end-colon end-at overflow name
+  ;; ~<prefix~@;...: the prefix is a per-line prefix.
+  per-line)
 
 ;;; Arguments as a vector and the index of the next one.
 (defstruct (%fargs (:constructor %make-fargs (items)) (:copier nil))
-  items (pos 0))
+  items (pos 0)
+  ;; Inside ~<...~:>: each argument is a PPRINT-POP of STATE on STREAM.
+  state stream)
 
 (defun %fargs-of (list) (%make-fargs (coerce list 'simple-vector)))
 
 ;;; Parse CONTROL into a list of strings and %FD directives.
+;;; Justification ~<...~> cannot share a control string with the pretty
+;;; printer's directives: ~W, ~_, ~I, ~:T and ~<...~:> (CLHS 22.3.5.2).
 (defun %fmt-parse (control)
+  (let ((items (%fmt-parse-items control)) (justify nil) (pretty nil))
+    (labels ((walk (list)
+               (dolist (item list)
+                 (when (%fd-p item)
+                   (case (%fd-char item)
+                     (#\< (if (%fd-end-colon item) (setf pretty t) (setf justify t)))
+                     ((#\W #\_ #\I) (setf pretty t))
+                     (#\T (when (%fd-colon item) (setf pretty t))))
+                   (walk (%fd-body item))
+                   (dolist (clause (%fd-clauses item)) (walk clause))))))
+      (walk items))
+    (when (and justify pretty) (%invalid-format control))
+    items))
+
+(defun %fmt-parse-items (control)
   ;; The runtime counts parses here, as it did for the bootstrap parser.
   (%text-op 2 control)
   (unless (stringp control) (%invalid-format control))
@@ -68,6 +89,8 @@
                      (when (eql (%fd-char end) close)
                        (setf (%fd-end-colon fd) (%fd-colon end) (%fd-end-at fd) (%fd-at end))
                        (return))
+                     (when (and (eql close #\>) (eql index 0) (%fd-at end))
+                       (setf (%fd-per-line fd) t))
                      (when (%fd-colon end)
                        (if (eql close #\]) (setf (%fd-default fd) (+ index 1))
                            (when (eql index 0) (setf (%fd-overflow fd) t))))
@@ -103,30 +126,51 @@
 (defun %fmt-buffer () (make-array 64 :element-type 'character :adjustable t :fill-pointer 0))
 
 (defun %fmt-write (out text)
-  (dotimes (i (length text)) (vector-push-extend (char text i) out)))
+  ;; OUT is FORMAT's string buffer, or a pretty stream it writes into.
+  (if (stringp out)
+      (dotimes (i (length text)) (vector-push-extend (char text i) out))
+      (%send out text)))
 
-(defun %fmt-char (out c) (vector-push-extend c out))
+(defun %fmt-char (out c)
+  (if (stringp out) (vector-push-extend c out) (%send out (string c))))
 
 (defun %fmt-column (out)
-  (let ((newline (position #\Newline out :from-end t)))
-    (if newline (- (length out) newline 1) (length out))))
+  (if (stringp out)
+      (let ((newline (position #\Newline out :from-end t)))
+        (if newline (- (length out) newline 1) (length out)))
+      0))
 
 (defun %fmt-repeat (out c count)
-  (dotimes (i count) (vector-push-extend c out)))
+  (if (stringp out)
+      (dotimes (i count) (vector-push-extend c out))
+      (when (plusp count) (%send out (make-string count :initial-element c)))))
 
-(declaim (special *print-base* *print-escape* *read-default-float-format*))
+;;; A pretty stream FORMAT writes into directly.
+(defun %fmt-pretty-p (out) (and (not (stringp out)) (%pretty-stream-p out)))
+
+(declaim (special *print-base* *print-escape* *read-default-float-format* *print-pretty*
+                  *%pp-start-column*))
 ;;; The argument source of the innermost ~:{ while its body runs.
 (declaim (special *fmt-sublists*))
 
 ;;; Interpretation. CONTROL is kept only for error reports.
 (defun %fmt-next (args control)
+  (when (%fargs-state args)
+    (multiple-value-bind (x done) (%pp-pop (%fargs-state args) (%fargs-stream args))
+      ;; The block ends here, not just an enclosing ~{ iteration.
+      (when done (throw '%pp-block-end nil))
+      ;; Count pops, so ~{ sees that its body consumed an argument.
+      (setf (%fargs-pos args) (+ (%fargs-pos args) 1))
+      (return-from %fmt-next x)))
   (let ((pos (%fargs-pos args)) (items (%fargs-items args)))
     (unless (< pos (length items)) (%invalid-format control))
     (setf (%fargs-pos args) (+ pos 1))
     (svref items pos)))
 
 (defun %fmt-remaining (args)
-  (- (length (%fargs-items args)) (%fargs-pos args)))
+  (if (%fargs-state args)
+      (if (%pp-exhausted-p (%fargs-state args)) 0 1)
+      (- (length (%fargs-items args)) (%fargs-pos args))))
 
 (defun %fmt-param (fd k default args control)
   (let ((value (nth k (%fd-params fd))))
@@ -298,12 +342,19 @@
   (multiple-value-bind (digits point polarity) (%fmt-float-digits x)
     (setf point (+ point (or k 0)))
     (let* ((sign (cond ((minusp polarity) "-") (at "+") (t "")))
-           (shortest (max 1 (- (length digits) (max point 0)))))
+           (shortest (max 1 (- (length digits) (max point 0))))
+           (fit (and (null d) w)))
       (when (and (null w) (null d))
         (return-from %fmt-fixed-text (%fmt-shortest-fixed digits point sign)))
-      (when (and (null d) w)
-        (setf d (max 0 (min shortest (- w (length sign) 1 (max point 1))))))
+      (when fit
+        ;; A fraction's leading zero is optional, so it takes no column.
+        (setf d (max 0 (min shortest (- w (length sign) 1 (max point 0))))))
       (multiple-value-bind (int frac) (%fmt-fixed digits point d)
+        ;; Fitted to the width, rounding can leave trailing zeros: the
+        ;; shortest digits are wanted, so drop them (#533).
+        (when (and fit (plusp d))
+          (setf frac (string-right-trim "0" frac))
+          (when (zerop (length frac)) (setf frac "0")))
         (when (and (null d) (zerop (length frac))) (setf frac "0"))
         (let ((text (concatenate 'string sign (if (zerop (length int)) "0" int) "." frac)))
           ;; Drop the leading zero when the width requires it.
@@ -433,34 +484,47 @@
          (symbol-name (string-upcase (subseq name (if colon (+ (or (position #\: name :from-end t) colon) 1) 0))))
          (symbol (and package (find-symbol symbol-name package)))
          (arg (%fmt-next args control))
-         (params (loop for k below (length (%fd-params fd)) collect (%fmt-param fd k nil args control)))
-         (stream (make-string-output-stream)))
+         (params (loop for k below (length (%fd-params fd)) collect (%fmt-param fd k nil args control))))
     (unless symbol (%invalid-format control))
-    (apply symbol stream arg (%fd-colon fd) (%fd-at fd) params)
-    (%fmt-write out (get-output-stream-string stream))))
+    (if (stringp out)
+        (let ((stream (make-string-output-stream)) (*%pp-start-column* (%fmt-column out)))
+          (apply symbol stream arg (%fd-colon fd) (%fd-at fd) params)
+          (%fmt-write out (get-output-stream-string stream)))
+        ;; Into a pretty stream directly, so its blocks nest in ours.
+        (apply symbol out arg (%fd-colon fd) (%fd-at fd) params))))
 
 ;;; Run ITEMS. ~^ throws %FORMAT-UP to the innermost iteration or the
 ;;; whole control. FRESH is the destination's line state for ~& before
 ;;; anything is written.
 (defun %fmt-run (items args out control fresh)
   (dolist (item items)
-    (if (stringp item)
-        (%fmt-write out item)
-        (%fmt-directive item args out control fresh))))
+    (cond ((stringp item) (%fmt-write out item))
+          ((eq item :%fill) (when (%fmt-pretty-p out) (%pprint-newline :fill out)))
+          (t (%fmt-directive item args out control fresh)))))
 
 (defun %fmt-directive (fd args out control fresh)
   (let ((c (%fd-char fd)))
     (case c
       ((#\A #\S #\W)
        (let* ((arg (%fmt-next args control))
-              (escape (not (eql c #\A)))
-              (text (if (and (null arg) (%fd-colon fd) (eql c #\A)) "()"
-                        (%object-text arg escape *print-base* control *print-radix*))))
-         (if (eql c #\W)
-             (%fmt-write out text)
-             (%fmt-pad out text (%fmt-param fd 0 0 args control) (%fmt-param fd 1 1 args control)
-                       (%fmt-param fd 2 0 args control) (%fmt-param fd 3 #\Space args control)
-                       (%fd-at fd)))))
+              (escape (if (eql c #\W) *print-escape* (not (eql c #\A))))
+              (plain (and (eql c #\W) (not (%fd-colon fd)) (not (%fd-at fd))))
+              (text (cond ((and (null arg) (%fd-colon fd) (eql c #\A)) "()")
+                          ;; Pretty printing: straight into OUT when nothing pads it.
+                          ((and (or plain (null (%fd-params fd)))
+                                (%pp-dispatch-into out arg escape (%fmt-column out)))
+                           nil)
+                          ((and *print-pretty* (%pp-dispatch-function arg))
+                           (let ((buffer (%fmt-buffer)))
+                             (%pp-dispatch-into buffer arg escape (%fmt-column out))
+                             (coerce buffer 'simple-string)))
+                          (t (%object-text arg escape *print-base* control *print-radix*)))))
+         (cond ((null text))
+               ((eql c #\W)
+              (%fmt-write out text))
+               (t (%fmt-pad out text (%fmt-param fd 0 0 args control) (%fmt-param fd 1 1 args control)
+                            (%fmt-param fd 2 0 args control) (%fmt-param fd 3 #\Space args control)
+                            (%fd-at fd))))))
       (#\D (%fmt-integer out fd args control 10 0))
       (#\B (%fmt-integer out fd args control 2 0))
       (#\O (%fmt-integer out fd args control 8 0))
@@ -494,12 +558,23 @@
       (#\&
        (let ((count (%fmt-param fd 0 1 args control)))
          (when (plusp count)
-           (when (if (zerop (length out)) fresh (not (eql (char out (- (length out) 1)) #\Newline)))
+           (when (if (stringp out)
+                     (if (zerop (length out)) fresh (not (eql (char out (- (length out) 1)) #\Newline)))
+                     (%mid-line out))
              (%fmt-char out #\Newline))
            (%fmt-repeat out #\Newline (- count 1)))))
       (#\| (%fmt-repeat out #\Page (%fmt-param fd 0 1 args control)))
       (#\~ (%fmt-repeat out #\~ (%fmt-param fd 0 1 args control)))
       (#\T
+       (if (%fmt-pretty-p out)
+           ;; In a logical block ~T is PPRINT-TAB; ~:T tabs within the section.
+           (%pprint-tab (if (%fd-colon fd)
+                            (if (%fd-at fd) :section-relative :section)
+                            (if (%fd-at fd) :line-relative :line))
+                        (%fmt-param fd 0 (if (%fd-at fd) 1 1) args control)
+                        (%fmt-param fd 1 1 args control) out)
+       ;; ~:T is PPRINT-TAB, which does nothing outside a pretty stream (#787).
+       (unless (%fd-colon fd)
        (let ((col (%fmt-column out)))
          (if (%fd-at fd)
              (let ((colrel (%fmt-param fd 0 1 args control)) (colinc (%fmt-param fd 1 1 args control)))
@@ -510,7 +585,7 @@
              (let ((colnum (%fmt-param fd 0 1 args control)) (colinc (%fmt-param fd 1 1 args control)))
                (cond ((< col colnum) (%fmt-repeat out #\Space (- colnum col)))
                      ((plusp colinc)
-                      (%fmt-repeat out #\Space (- colinc (mod (- col colnum) colinc)))))))))
+                      (%fmt-repeat out #\Space (- colinc (mod (- col colnum) colinc)))))))))))
       (#\*
        (let* ((items (%fargs-items args)) (pos (%fargs-pos args))
               (target (cond ((%fd-at fd) (%fmt-param fd 0 0 args control))
@@ -560,8 +635,84 @@
                    (t (zerop (%fmt-remaining args))))
          (throw '%format-up (if (%fd-colon fd) :all :one))))
       (#\/ (%fmt-call-user out fd args control))
-      ((#\_ #\I) nil)
+      ;; Conditional newlines and indentation act only on a pretty stream.
+      (#\_ (when (%fmt-pretty-p out)
+             (%pprint-newline (cond ((and (%fd-colon fd) (%fd-at fd)) :mandatory)
+                                    ((%fd-colon fd) :fill) ((%fd-at fd) :miser) (t :linear))
+                              out)))
+      (#\I (when (%fmt-pretty-p out)
+             (%pprint-indent (if (%fd-colon fd) :current :block)
+                             (%fmt-param fd 0 0 args control) out)))
       (otherwise (%invalid-format control)))))
+
+;;; ~<prefix~;body~;suffix~:> is PPRINT-LOGICAL-BLOCK over the next argument,
+;;; or over the remaining arguments with ~@<. Each argument the body takes
+;;; is a PPRINT-POP. ~:@> adds a fill newline after each run of blanks in
+;;; the body's text (CLHS 22.3.5.2).
+(defun %fmt-logical-block (fd args out control)
+  (let* ((clauses (%fd-clauses fd))
+         (prefix (cond ((cdr clauses) (%fmt-literal (first clauses)))
+                       ((%fd-colon fd) "(") (t "")))
+         (body (if (cdr clauses) (second clauses) (first clauses)))
+         (suffix (cond ((cddr clauses) (%fmt-literal (third clauses)))
+                       ((%fd-colon fd) ")") (t "")))
+         (object (if (%fd-at fd)
+                     (let ((rest nil) (items (%fargs-items args)))
+                       (loop for i from (- (length items) 1) downto (%fargs-pos args)
+                             do (push (svref items i) rest))
+                       ;; ~@<...~:> takes every remaining argument, used or not.
+                       (setf (%fargs-pos args) (length items))
+                       rest)
+                     (%fmt-next args control)))
+         (body (if (%fd-end-at fd) (%fmt-fill-blanks body) body)))
+    (flet ((run (stream state)
+             (let ((inner (%make-fargs #())))
+               (setf (%fargs-state inner) state (%fargs-stream inner) stream)
+               (catch '%pp-block-end
+                 (catch '%format-up (%fmt-run body inner stream control nil))))))
+      (if (%fd-per-line fd)
+          (%fmt-block out object nil prefix suffix #'run)
+          (%fmt-block out object prefix nil suffix #'run)))))
+
+(defun %fmt-block (out object prefix per-line suffix function)
+  (if (stringp out)
+      ;; FORMAT's own buffer: lay the block out from the buffer's column.
+      (let ((s (%open)) (*%pp-start-column* (%fmt-column out)))
+        (%pp-logical-block s object prefix per-line suffix function)
+        (%fmt-write out (%get-output-stream-string s)))
+      (%pp-logical-block out object prefix per-line suffix function)))
+
+;;; Split each literal of BODY after runs of blanks, with :%FILL between,
+;;; also inside nested directives except another ~<. Parsed directives may
+;;; be shared, so nested ones are copied.
+(defun %fmt-fill-blanks (body)
+  (let ((out nil))
+    (dolist (item body (nreverse out))
+      (if (not (stringp item))
+          (push (if (and (%fd-p item) (not (eql (%fd-char item) #\<))
+                         (or (%fd-body item) (%fd-clauses item)))
+                    (let ((new (%make-fd (%fd-char item) (%fd-params item) (%fd-colon item) (%fd-at item))))
+                      (setf (%fd-body new) (and (%fd-body item) (%fmt-fill-blanks (%fd-body item)))
+                            (%fd-clauses new) (mapcar #'%fmt-fill-blanks (%fd-clauses item))
+                            (%fd-default new) (%fd-default item)
+                            (%fd-end-colon new) (%fd-end-colon item)
+                            (%fd-end-at new) (%fd-end-at item)
+                            (%fd-overflow new) (%fd-overflow item)
+                            (%fd-name new) (%fd-name item)
+                            (%fd-per-line new) (%fd-per-line item))
+                      new)
+                    item)
+                out)
+          (let ((start 0) (i 0) (n (length item)))
+            (loop while (< i n) do
+              (if (eql (char item i) #\Space)
+                  (let ((j i))
+                    (loop while (and (< j n) (eql (char item j) #\Space)) do (setf j (+ j 1)))
+                    (push (subseq item start j) out)
+                    (push :%fill out)
+                    (setf start j i j))
+                  (setf i (+ i 1))))
+            (when (< start n) (push (subseq item start n) out)))))))
 
 (defun %fmt-iterate (fd args out control fresh)
   (let* ((limit (%fmt-param fd 0 nil args control))
@@ -601,23 +752,7 @@
 
 (defun %fmt-justify (fd args out control fresh)
   (if (%fd-end-colon fd)
-      ;; A logical block prints its prefix, body and suffix in one line.
-      (let* ((clauses (%fd-clauses fd))
-             (prefix (cond ((cdr clauses) (%fmt-literal (first clauses)))
-                           ((%fd-colon fd) "(") (t "")))
-             (body (if (cdr clauses) (second clauses) (first clauses)))
-             (suffix (cond ((cddr clauses) (%fmt-literal (third clauses)))
-                           ((%fd-colon fd) ")") (t "")))
-             (source (if (%fd-at fd) args
-                         (let ((list (%fmt-next args control)))
-                           (if (listp list) (%fargs-of list)
-                               (progn (%fmt-write out (%object-text list nil 10 control))
-                                      (return-from %fmt-justify nil)))))))
-        (%fmt-write out prefix)
-        (catch '%format-up (%fmt-run body source out control fresh))
-        ;; ~@<...~:> takes every remaining argument, used or not.
-        (when (%fd-at fd) (setf (%fargs-pos args) (length (%fargs-items args))))
-        (%fmt-write out suffix))
+      (%fmt-logical-block fd args out control)
       (let* ((mincol (%fmt-param fd 0 0 args control)) (colinc (%fmt-param fd 1 1 args control))
              (minpad (%fmt-param fd 2 0 args control)) (padchar (%fmt-param fd 3 #\Space args control))
              (clauses (if (%fd-overflow fd) (cdr (%fd-clauses fd)) (%fd-clauses fd)))
@@ -628,32 +763,47 @@
               (%fmt-run clause args inner control fresh)
               (push (coerce inner 'simple-string) segments))))
         (setf segments (nreverse segments))
-        (let* ((total (loop for s in segments sum (length s)))
-               (gaps (+ (max 0 (- (length segments) 1)) (if (%fd-colon fd) 1 0) (if (%fd-at fd) 1 0)))
-               (gaps (if (and (eql gaps 0) segments) 1 gaps))
-               (width mincol))
-          (when (> (+ total (* gaps minpad)) width)
-            (loop while (> (+ total (* gaps minpad)) width)
-                  do (setf width (+ width (if (plusp colinc) colinc 1)))))
-          (let* ((padding (- width total))
-                 (each (floor padding gaps)) (extra (- padding (* each gaps)))
-                 (lead (or (%fd-colon fd) (and (null (cdr segments)) (not (%fd-at fd))))))
-            (flet ((gap ()
-                     (%fmt-repeat out padchar (+ each (if (plusp extra) 1 0)))
-                     (when (plusp extra) (setf extra (- extra 1)))))
-              (when lead (gap))
-              (loop for (s . more) on segments do
-                (%fmt-write out s)
-                (when more (gap)))
-              (when (%fd-at fd) (gap))))))))
+        ;; MINPAD applies at each gap: between segments, and before or
+        ;; after them with : or @. A single segment alone has no gap and is
+        ;; right-justified (CLHS 22.3.6.2). Each gap takes its share of
+        ;; what is left, so the remainder goes to the later gaps.
+        (let* ((pad-left (%fd-colon fd)) (pad-right (%fd-at fd))
+               (gaps (+ (max 0 (- (length segments) 1)) (if pad-left 1 0) (if pad-right 1 0)))
+               (chars (+ (* gaps minpad) (loop for s in segments sum (length s))))
+               (width (if (> chars mincol)
+                          (+ mincol (* (ceiling (- chars mincol) (max colinc 1)) (max colinc 1)))
+                          mincol))
+               (padding (+ (- width chars) (* gaps minpad))))
+          (flet ((gap ()
+                   (let ((n (if (zerop gaps) padding (truncate padding gaps))))
+                     (setf padding (- padding n) gaps (- gaps 1))
+                     (%fmt-repeat out padchar n))))
+            (when (or pad-left (and (not pad-right) (null (cdr segments)))) (gap))
+            (when segments
+              (%fmt-write out (car segments))
+              (dolist (segment (cdr segments))
+                (gap)
+                (%fmt-write out segment)))
+            (when pad-right (gap)))))))
 
 ;;; FORMAT with a control string.
-(defun %format-control (destination control args)
-  (let ((items (%fmt-parse control))
-        (out (%fmt-buffer)))
+(defun %format-control (destination control args &optional remaining)
+  ;; Into a pretty stream FORMAT writes directly, so ~_ and ~< nest in its
+  ;; logical block. REMAINING: return the arguments left over (FORMATTER).
+  (let* ((items (%fmt-parse control))
+         (stream (if (eq destination t) *standard-output* destination))
+         (pretty (and stream (%pretty-stream-p stream)))
+         (out (if pretty stream (%fmt-buffer)))
+         (fargs (%fargs-of args)))
     (catch '%format-up
-      (%fmt-run items (%fargs-of args) out control (%mid-line destination)))
-    (let ((text (coerce out 'simple-string)))
-      (if destination
-          (progn (%send destination text) nil)
-          text))))
+      (%fmt-run items fargs out control (%mid-line destination)))
+    (cond (remaining
+           (unless pretty (%send destination (coerce out 'simple-string)))
+           (nthcdr (%fargs-pos fargs) args))
+          (pretty nil)
+          (destination (%send destination (coerce out 'simple-string)) nil)
+          (t (coerce out 'simple-string)))))
+
+;;; The function FORMATTER makes: format to STREAM, return unused arguments.
+(defun %formatter-run (stream control args)
+  (%format-control stream control args t))

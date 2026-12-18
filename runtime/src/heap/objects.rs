@@ -54,7 +54,11 @@ pub struct LocalObjects {
     /// the heap lock to refill it. Adopted, like the buffer, at the next
     /// collection.
     objects: Vec<Object>,
+    /// Bytes boxed privately. Buffer placements are not counted: eden
+    /// running out, not each thread's share of it, triggers collection.
     bytes: usize,
+    /// Eden could not grant this thread a new buffer.
+    exhausted: bool,
     /// This thread's allocation buffer: the [next, end) addresses of a
     /// slice of eden granted under the heap lock, then bumped without it.
     tlab: (usize, usize),
@@ -76,7 +80,6 @@ impl Place for LocalObjects {
         };
         fill(words);
         self.tlab.0 = next + bytes;
-        self.bytes += bytes;
         Some(next + tag as usize)
     }
 }
@@ -145,10 +148,16 @@ impl LocalObjects {
         Some(value)
     }
 
-    /// A private list's budget. Each full list stops the world, so keep
+    /// Whether this thread should stop the world: eden is exhausted, or
+    /// its private list is full. Each full list stops the world, so keep
     /// it larger than the shared budget, like a HotSpot TLAB refill.
     pub fn due(&self) -> bool {
-        self.bytes >= 4 * BUDGET
+        self.exhausted || self.bytes >= 4 * BUDGET
+    }
+
+    /// For EGCL_GC_TRACE: (boxed bytes, boxed objects, buffer bytes left).
+    pub fn trigger(&self) -> (usize, usize, usize) {
+        (self.bytes, self.objects.len(), self.tlab.1 - self.tlab.0)
     }
 
 }
@@ -817,6 +826,57 @@ pub(crate) struct Objects {
     pub(super) allocated: usize,
     pub(super) promoted: usize,
     pub string_moves: usize,
+    // Bytes live after the last major collection (conses and objects).
+    live_after_major: usize,
+    // That collection left more than the heap limit live: refuse the next
+    // allocation once, so it signals STORAGE-CONDITION (#471).
+    over_limit: bool,
+    // The refusal happened; allocate until the next major collection so
+    // the handler can run.
+    limit_grace: bool,
+}
+
+/// The heap limit in bytes, from EGCL_HEAP_MAX ("512M", "4G", plain
+/// bytes), else three quarters of physical memory, as HotSpot bounds its
+/// heap with -Xmx. Zero means unlimited.
+pub(crate) fn heap_limit() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        if let Some(text) = std::env::var_os("EGCL_HEAP_MAX").and_then(|v| v.into_string().ok()) {
+            let text = text.trim();
+            let (digits, scale) = match text.chars().last().map(|c| c.to_ascii_uppercase()) {
+                Some('K') => (&text[..text.len() - 1], 1usize << 10),
+                Some('M') => (&text[..text.len() - 1], 1 << 20),
+                Some('G') => (&text[..text.len() - 1], 1 << 30),
+                Some('T') => (&text[..text.len() - 1], 1 << 40),
+                _ => (text, 1),
+            };
+            if let Ok(n) = digits.trim().parse::<usize>() {
+                return n.saturating_mul(scale);
+            }
+        }
+        physical_memory() / 4 * 3
+    })
+}
+
+/// Physical memory in bytes, or 0 (no default limit) where unknown.
+#[cfg(target_os = "linux")]
+fn physical_memory() -> usize {
+    unsafe extern "C" {
+        fn sysconf(name: i32) -> isize;
+    }
+    // _SC_PHYS_PAGES and _SC_PAGESIZE on Linux.
+    let (pages, size) = unsafe { (sysconf(85), sysconf(30)) };
+    if pages > 0 && size > 0 {
+        (pages as usize).saturating_mul(size as usize)
+    } else {
+        0
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn physical_memory() -> usize {
+    0
 }
 
 // The closure ABI fixes the size, including the padding word.
@@ -888,10 +948,26 @@ impl Place for Objects {
 }
 
 impl Objects {
+    /// An allocation the heap limit refuses: the first one after a major
+    /// collection that left too much live. Later ones proceed until the
+    /// next major collection, so a handler can run.
+    fn refuse_over_limit(&mut self) -> bool {
+        if self.over_limit && !self.limit_grace {
+            self.limit_grace = true;
+            return true;
+        }
+        false
+    }
+
     fn eden_capacity(&self) -> usize {
-        // Room for every running thread's private budget (LocalObjects::due)
-        // plus its buffer slack, so eden rarely fills before the safepoint
-        // that collects it.
+        // Over the heap limit, eden takes nothing: allocation falls back
+        // to INSERT, which refuses once.
+        if self.over_limit && !self.limit_grace {
+            return 0;
+        }
+        // With threads running, eden failing to grant a buffer triggers
+        // the collection (LocalObjects::due), as eden filling does for one
+        // thread, so collection frequency follows bytes, not thread count.
         2 * if self.compiler_heap() { COMPILER_NURSERY } else { 64 * BUDGET } / size_of::<Block>()
     }
 
@@ -914,12 +990,16 @@ impl Objects {
         }
         local.retire();
         let capacity = self.eden_capacity();
-        if let Some(range) = self.eden.grant(capacity) {
-            local.tlab = range;
+        match self.eden.grant(capacity) {
+            Some(range) => local.tlab = range,
+            None => local.exhausted = true,
         }
     }
 
     fn insert(&mut self, object: Object) -> Option<usize> {
+        if self.refuse_over_limit() {
+            return None;
+        }
         let capacity = self.eden_capacity();
         if let Some(value) = self.eden.take(&object, capacity) {
             self.allocated = self.allocated.checked_add(object.bytes())?;
@@ -969,6 +1049,7 @@ impl Objects {
             self.fresh.insert(value, object);
         }
         local.bytes = 0;
+        local.exhausted = false;
     }
 
     /// Whether a tagged object is outside every index: allocated in a
@@ -1262,6 +1343,11 @@ impl Objects {
         self.compiler_promotion_budget.is_some()
     }
 
+    /// For EGCL_GC_TRACE: (allocated bytes, fresh objects, major due).
+    pub fn trigger(&self) -> (usize, usize, bool) {
+        (self.allocated, self.fresh.index.len(), self.major_due())
+    }
+
     pub fn due(&self) -> bool {
         if self.compiler_heap() {
             // Only evacuation adds promotion debt. Let collect() check
@@ -1274,7 +1360,16 @@ impl Objects {
     }
 
     pub(super) fn major_due(&self) -> bool {
-        self.promoted >= self.promotion_budget()
+        self.promoted >= self.promotion_budget() || self.limit_pressure()
+    }
+
+    /// The heap may have grown past its limit since the last major
+    /// collection: live then, plus promotions and young allocation since.
+    /// Only a full collection measures it, so the next one is full.
+    pub(super) fn limit_pressure(&self) -> bool {
+        let limit = heap_limit();
+        limit != 0
+            && self.live_after_major.saturating_add(self.promoted).saturating_add(self.allocated) > limit
     }
 
     pub(super) fn promotion_budget(&self) -> usize {
@@ -1521,6 +1616,41 @@ impl Objects {
         self.exchange(value, field, None, new, nursery_cons).map(|_| ())
     }
 
+    /// Store `new` into a slot or element, or with `expected` compare-and-
+    /// swap it, without the heap lock while threads run, returning the
+    /// value observed. That needs no barrier when the owner is young (in
+    /// eden or a survivor), or when it is old and `new` is an immediate or
+    /// pinned (`pinned`): no card to mark, and SATB is off in parallel
+    /// mode. The owner is found by its own header: eden's bounds are fixed
+    /// while threads run, and the old and survivor indexes change only with
+    /// every thread stopped. None sends the store to the locked path,
+    /// including owners in the fresh index, which allocation changes.
+    pub(super) fn exchange_without_barrier(
+        &self,
+        value: usize,
+        index: usize,
+        expected: Option<usize>,
+        new: usize,
+        pinned: bool,
+    ) -> Option<usize> {
+        let young = self.eden.contains(value) || self.survivors.contains_key(&value);
+        if !(young || (pinned && self.old.index.contains_key(&value))) {
+            return None;
+        }
+        let mut obj = eden_object(value & !(TAG_MASK as usize))?;
+        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
+            return None;
+        }
+        // Other threads' compiled code stores to fields with plain moves.
+        let field = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(obj.field(index)?)) };
+        Some(match expected {
+            Some(expected) => field
+                .compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst)
+                .unwrap_or_else(|observed| observed),
+            None => field.swap(new, Ordering::Relaxed),
+        })
+    }
+
     /// Store `new`, or with `expected` compare-and-swap it, returning the
     /// value observed in the field. Both apply the same barriers.
     pub(super) fn exchange(
@@ -1663,6 +1793,15 @@ impl Objects {
             self.compiler_promotion_budget = Some(live.clamp(MIN_PROMOTION, MAX_PROMOTION));
         }
         self.promoted = 0;
+        let limit = heap_limit();
+        self.live_after_major = live;
+        // The resident REPL runs user code on the compiler's heap: limit it too.
+        self.over_limit = limit != 0 && live > limit;
+        self.limit_grace = false;
+        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some()) {
+            eprintln!("gc major live={live} limit={limit} over={}", self.over_limit);
+        }
         reindex
     }
 

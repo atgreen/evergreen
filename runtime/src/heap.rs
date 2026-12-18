@@ -8,7 +8,7 @@ mod grove;
 pub(crate) mod image;
 pub(crate) mod objects;
 pub(crate) mod storage;
-use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
+use crate::abi::{ALIGNMENT, CHARACTER_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, MARKER_TAG, SINGLE_TAG, TAG_MASK};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Default)]
@@ -288,6 +288,20 @@ impl ConsSpace {
         Some((a, d))
     }
 
+    /// FIELDS while threads run, without the heap lock: a young cell is
+    /// found by the nursery's fixed bounds rather than the moving cursor,
+    /// and old cons space changes only with every thread stopped.
+    pub(crate) fn fields_unlocked(&self, v: usize) -> Option<(usize, usize)> {
+        let Pair(a, d) = if v == self.nil() {
+            *self.nil
+        } else if let Some(i) = index(&self.young, v) {
+            self.young[i]
+        } else {
+            *self.old_pair(self.tenured(v)?)
+        };
+        Some((a, d))
+    }
+
     pub fn double(&mut self, value: f64) -> Option<usize> {
         self.objects.double(value.to_bits())
     }
@@ -370,6 +384,45 @@ impl ConsSpace {
         self.objects
             .write(symbol, objects::Field::SymbolPlist, value, nursery)
             .is_some()
+    }
+
+    /// A CAR or CDR store into a nursery cons, without the heap lock while
+    /// threads run. The nursery's bounds are fixed then, and every cons
+    /// pointer into it is an allocated cell; a young owner needs no card
+    /// or SATB barrier. False when the locked path must store it.
+    pub(crate) fn store_in_nursery(&self, v: usize, cdr: bool, new: usize) -> bool {
+        let Some(i) = index(&self.young, v) else {
+            return false;
+        };
+        let pair = std::ptr::from_ref(&self.young[i]).cast_mut();
+        let word = unsafe {
+            if cdr { std::ptr::addr_of_mut!((*pair).1) } else { std::ptr::addr_of_mut!((*pair).0) }
+        };
+        // Other threads' compiled code stores to conses with plain moves.
+        unsafe { std::sync::atomic::AtomicUsize::from_ptr(word) }.store(new, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
+    /// A slot or element store or compare-and-swap that needs no barrier,
+    /// without the heap lock while threads run (see
+    /// `Objects::exchange_without_barrier`). None when the locked path
+    /// must do it.
+    pub(crate) fn exchange_without_barrier(
+        &self,
+        value: usize,
+        index: usize,
+        expected: Option<usize>,
+        new: usize,
+        nil: usize,
+    ) -> Option<usize> {
+        if !matches!((value & TAG_MASK as usize) as u32, INSTANCE_TAG | HEAP_TAG) {
+            return None;
+        }
+        // Immediates, and NIL, which is pinned, never need a card.
+        let pinned = new & 1 == 0
+            || matches!((new & TAG_MASK as usize) as u32, CHARACTER_TAG | SINGLE_TAG | MARKER_TAG)
+            || new == nil;
+        self.objects.exchange_without_barrier(value, index, expected, new, pinned)
     }
 
     pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
@@ -604,7 +657,9 @@ impl ConsSpace {
         let start = std::time::Instant::now();
         self.classify_new_hashes();
         // No forwarding or root mutation until every possible promotion fits.
-        let forced = major || self.available() < self.survivors;
+        // Near the heap limit every collection is full: only a sweep
+        // measures the live heap that decides STORAGE-CONDITION.
+        let forced = major || self.available() < self.survivors || self.objects.limit_pressure();
         let cycle = self.finish_mark(roots, forced);
         if forced || (self.grove.is_none() && self.objects.major_due()) {
             let needed = self.sweep(roots);
@@ -748,6 +803,15 @@ impl ConsSpace {
             range.start.wrapping_add(self.next).expose_provenance(),
             range.end.addr(),
         )
+    }
+
+    /// Whether a minor collection left too little nursery to allocate in,
+    /// so its survivors must be promoted now. A lone thread needs one free
+    /// cell. Parallel threads each need a grant, so an eighth must be free:
+    /// with less, some thread's grant fails and it would collect again.
+    pub(crate) fn starved(&self, parallel: bool) -> bool {
+        let free = self.young.len() - self.next;
+        if parallel { free < self.young.len() / 8 } else { free == 0 }
     }
 
     /// Publish an inline cursor. With parallel threads each cursor lies in

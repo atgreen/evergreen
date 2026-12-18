@@ -151,7 +151,7 @@ slots. Assign each ID before following any edge, including backedges."
   (let* ((base (if (consp name) (second name) name))
          (pkg (and (symbolp base) (symbol-package base)))
          (home (and pkg (public-package-name (session-world s) pkg))))
-    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2")
+    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2" "EGCL-MOP")
                            :test #'equal)))))
 
 (defun library-binding (s name)
@@ -177,7 +177,7 @@ slots. Assign each ID before following any edge, including backedges."
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-THREAD" (world-packages w)))
                (member (symbol-name name) '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD" "INTERRUPT-THREAD" "PRINT-THREAD-BACKTRACE"
-                                             "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST") :test #'equal))
+                                             "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST" "THREAD-P") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
     (when (and (symbolp name) (world-package-library w)
@@ -193,6 +193,17 @@ slots. Assign each ID before following any edge, including backedges."
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
       (return-from library-binding (intern "%HASH-TABLE-WEAKNESS" (world-hash-package w))))
+    ;; EGCL::FILE-STREAM-PATHNAME is the input library's, for PATHNAME.
+    (when (and (symbolp name) (world-input-package w)
+               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
+               (equal (symbol-name name) "FILE-STREAM-PATHNAME"))
+      (return-from library-binding (intern "%FILE-STREAM-PATHNAME" (world-input-package w))))
+    ;; The MOP's functions are %-named in the MOP library.
+    (when (and (symbolp name) (world-mop-package w)
+               (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w)))
+               (member (symbol-name name) *mop-library-functions* :test #'equal))
+      (return-from library-binding
+        (intern (concatenate 'string "%" (symbol-name name)) (world-mop-package w))))
     (when (and (symbolp name) (world-mop-package w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (member (symbol-name name) (quote ("FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION")) :test (function equal)))
@@ -242,7 +253,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
+                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
@@ -1647,6 +1658,17 @@ slots. Assign each ID before following any edge, including backedges."
                (counted i count (second return) (list action) vars context)))
            (expr (source vars)
              (expanded-expr (expand-for-core source env) vars))
+           (standard-function-form-p (source)
+             (and (consp source) (symbolp (car source))
+                  (eq (symbol-package (car source)) (world-cl-package (session-world s)))
+                  (not (gethash (car source) (session-macros s)))
+                  (not (member (symbol-name (car source))
+                               '("BLOCK" "CATCH" "EVAL-WHEN" "FLET" "FUNCTION" "GO" "IF" "LABELS"
+                                 "LET" "LET*" "LOAD-TIME-VALUE" "LOCALLY" "MACROLET"
+                                 "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-PROG1" "PROGN" "PROGV"
+                                 "QUOTE" "RETURN-FROM" "SETQ" "SYMBOL-MACROLET" "TAGBODY" "THE"
+                                 "THROW" "UNWIND-PROTECT")
+                               :test #'equal))))
            (md-array-library ()
              ;; Only user code: the libraries and the compiler use
              ;; rank-one arrays, and their images stay unchanged.
@@ -1683,6 +1705,24 @@ slots. Assign each ID before following any edge, including backedges."
                (unless (member name (environment-shadowed env))
                  (if (eq name 'not) :null (tag-kind s name #'second)))))
            (expanded-expr (x vars)
+             (if (and diagnostic (consp x) (world-resident (session-world s))
+                      (standard-function-form-p x))
+                 ;; A standard function called with arguments the compiler
+                 ;; cannot destructure, such as (CAR X Y), signals
+                 ;; PROGRAM-ERROR when called, not when compiled (#798):
+                 ;; compile a call through the symbol, whose entry check
+                 ;; signals. Only when nothing was emitted for the form.
+                 (let ((before ops))
+                   (handler-case (expanded-expr-1 x vars)
+                     (program-error (condition)
+                       (if (eq ops before)
+                           (computed-call (list* (standard-name s "FUNCALL")
+                                                 (list (standard-name s "QUOTE") (car x))
+                                                 (cdr x))
+                                          vars nil)
+                           (error condition)))))
+                 (expanded-expr-1 x vars)))
+           (expanded-expr-1 (x vars)
              (cond
                ((and (consp x) (world-resident (session-world s))
                      (or (eq (car x) (standard-name s "DEFCONSTANT"))
@@ -1786,14 +1826,23 @@ slots. Assign each ID before following any edge, including backedges."
                 (lift-lambda (second x) vars))
                ((eq (car x) 'function)
                 (destructuring-bind (name) (cdr x)
+                  ;; As function objects these must take arrays of any rank,
+                  ;; as their calls do (eg2-7cbo).
+                  (when (and (md-array-library)
+                             (member name (list (standard-name s "ARRAY-TOTAL-SIZE")
+                                                (standard-name s "ROW-MAJOR-AREF"))))
+                    (setf name (intern (if (eq name (standard-name s "ROW-MAJOR-AREF"))
+                                           "%MD-ROW-MAJOR-AREF" "%MD-TOTAL-SIZE")
+                                       (md-array-library))))
                   ;; Capture the current function, not a call-site forwarder.
                   (when (and helper-slot (world-resident (session-world s))
                              (or (source-function-name-p s name)
                                  (and (consp name) (eq (car name) (standard-name s "SETF")))
                                  (eq name (standard-name s "INITIALIZE-INSTANCE"))
                                  (eq name (standard-name s "SLOT-UNBOUND"))
+                                 (eq name (standard-name s "NO-APPLICABLE-METHOD"))
                                  (eq name (standard-name s "PRINT-OBJECT"))))
-                    (return-from expanded-expr
+                    (return-from expanded-expr-1
                       (new :call (cdr (slot-for (list (standard-name s "FDEFINITION"))))
                            (constant name))))
                   (let ((slot (or (slot-for (list name))
@@ -2054,7 +2103,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (when (and packages (consp place))
                     (cond ((eq (car place) (standard-name s "DOCUMENTATION"))
                            (destructuring-bind (object kind) (cdr place)
-                             (return-from expanded-expr
+                             (return-from expanded-expr-1
                                (named-call (list (intern "%STORE-DOCUMENTATION" packages)
                                                  object kind rhs) vars nil))))
                           ((or (member (car place) *ordinal-accessors*)
@@ -2066,7 +2115,7 @@ slots. Assign each ID before following any edge, including backedges."
                                             (destructuring-bind (arg) (cdr place)
                                               (if (member op *ordinal-accessors*)
                                                   (accessor-cell op arg) arg)))))
-                             (return-from expanded-expr
+                             (return-from expanded-expr-1
                                (expr (if diagnostic
                                          ;; The primitive store leaves a non-cons to a
                                          ;; fatal runtime code. Test it inline and signal.
@@ -2082,57 +2131,62 @@ slots. Assign each ID before following any edge, including backedges."
                                      vars))))
                           ((eq (car place) (standard-name s "GET"))
                            (destructuring-bind (symbol key &optional default) (cdr place)
-                             (return-from expanded-expr
+                             (return-from expanded-expr-1
                                (named-call (list (intern "%PUTPROP" packages) symbol key default rhs)
                                            vars nil))))
                           ((eq (car place) (standard-name s "SYMBOL-PLIST"))
                            (destructuring-bind (symbol) (cdr place)
-                             (return-from expanded-expr
+                             (return-from expanded-expr-1
                                (named-call (list (intern "%SET-PLIST" packages) symbol rhs) vars nil))))))
                   (when (and (consp place) (eq (car place) (standard-name s "SYMBOL-VALUE")))
                     (destructuring-bind (symbol) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (named-call (list (standard-name s "SET") symbol rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "SLOT-VALUE")))
                     (destructuring-bind (object name) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (named-call (list (mop-symbol s "%WRITE-SLOT") object name rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "FIND-CLASS"))
                              (world-mop-package (session-world s)))
                     ;; The optional ERRORP and ENVIRONMENT are ignored.
                     (destructuring-bind (name &optional errorp environment) (cdr place)
                       (declare (ignore errorp environment))
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (named-call (list (mop-symbol s "%SET-FIND-CLASS") name rhs) vars nil))))
+                  (when (and (consp place) (eq (car place) (standard-name s "CLASS-NAME"))
+                             (world-mop-package (session-world s)))
+                    (destructuring-bind (class) (cdr place)
+                      (return-from expanded-expr-1
+                        (named-call (list (mop-symbol s "%SET-CLASS-NAME") class rhs) vars nil))))
                   (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
                     (destructuring-bind (key table &optional default) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (named-call (list (intern "%PUT" hashes) key table default rhs) vars nil))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "BIT") (standard-name s "SBIT"))))
                     (destructuring-bind (v i) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (library-call (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
                                       (inputs (list v i rhs) vars)))))
                   (when (and sequences (consp place) (eq (car place) (standard-name s "ELT")))
                     (destructuring-bind (seq index) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (named-call (list (intern "%SET-ELT" sequences) seq index rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "FILL-POINTER")))
                     (destructuring-bind (v) (cdr place)
-                      (return-from expanded-expr (library-call "%SET-FILL" (inputs (list v rhs) vars)))))
+                      (return-from expanded-expr-1 (library-call "%SET-FILL" (inputs (list v rhs) vars)))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "CHAR")
                                                        (standard-name s "SCHAR"))))
                     (destructuring-bind (array index) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (vector-call (if (eq (car place) (standard-name s "SCHAR")) :schar-store :char-store)
                                      (list array index rhs) vars))))
                   (when (and (consp place) (eq (car place) (standard-name s "ROW-MAJOR-AREF"))
                              (md-array-library))
                     (destructuring-bind (array index) (cdr place)
                       (let ((a (gensym "ARRAY")) (i (gensym "INDEX")) (value (gensym "VALUE")))
-                        (return-from expanded-expr
+                        (return-from expanded-expr-1
                           (expr `(,(standard-name s "LET*") ((,a ,array) (,i ,index) (,value ,rhs))
                                   (,(intern "%MD-SET-ROW-MAJOR-AREF" (md-array-library)) ,a ,i ,value))
                                 vars)))))
@@ -2141,7 +2195,7 @@ slots. Assign each ID before following any edge, including backedges."
                     ;; The array, then the subscripts, then the value.
                     (let ((temps (loop for arg in (cdr place) collect (gensym "ARG")))
                           (value (gensym "VALUE")))
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (expr `(,(standard-name s "LET*")
                                 (,@(mapcar #'list temps (cdr place)) (,value ,rhs))
                                 (,(intern "%MD-SET-AREF" (md-array-library))
@@ -2152,7 +2206,7 @@ slots. Assign each ID before following any edge, including backedges."
                                                        (standard-name s "ROW-MAJOR-AREF")
                                                        (standard-name s "SVREF"))))
                     (destructuring-bind (array index) (cdr place)
-                      (return-from expanded-expr
+                      (return-from expanded-expr-1
                         (vector-call (if (eq (car place) (standard-name s "SVREF")) :svstore :store)
                                      (list array index rhs) vars))))
                   (when (and (consp place) (symbolp (car place)))
@@ -2166,7 +2220,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (unless slot
                         (let ((temps (loop for arg in (cdr place) collect (gensym "ARG")))
                               (value (gensym "VALUE")))
-                          (return-from expanded-expr
+                          (return-from expanded-expr-1
                             (expr `(,(standard-name s "LET*")
                                     (,@(mapcar #'list temps (cdr place)) (,value ,rhs))
                                     (,(standard-name s "FUNCALL")
@@ -2175,7 +2229,7 @@ slots. Assign each ID before following any edge, including backedges."
                                   vars))))
                       ;; Evaluate and save the place before evaluating the new value.
                       (let ((saved (loop for arg in (cdr place) collect (new :copy (expr arg vars)))))
-                        (return-from expanded-expr
+                        (return-from expanded-expr-1
                           (apply #'new :call (cdr slot) (expr rhs vars) saved)))))
                   (let ((dst (or (assoc place vars)
                                  (and (or (globally-special-p s place) (free-variable-p place))

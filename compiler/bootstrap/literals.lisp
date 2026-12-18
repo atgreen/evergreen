@@ -307,3 +307,45 @@ vector and its private pairs and edge vectors to this function."
                           array k (aref elements k))
           #-egcl (setf (row-major-aref array k) (aref elements k)))))
     (aref objects 0)))
+
+;;; Objects COMPILE-FILE rebuilds with MAKE-LOAD-FORM (CLHS 3.2.4.4): user
+;;; standard objects other than classes, and registered user structures.
+;;; Literal checks accept them; the compiler turns them into load forms.
+(defun load-form-object-p (x)
+  #+egcl
+  (and (not (consp x)) (not (symbolp x)) (not (functionp x))
+       (or (and (typep x 'standard-object) (not (typep x 'class)))
+           (named-class-p x)
+           (let ((parts (find-symbol "STRUCTURE-PARTS" "EGCL-MOP")))
+             (and parts (fboundp parts) (funcall parts x) t))))
+  #-egcl (declare (ignore x)))
+
+;;; A class with a proper name, which COMPILE-FILE rebuilds as
+;;; (FIND-CLASS 'NAME), its standard load form (CLHS MAKE-LOAD-FORM).
+(defun named-class-p (x)
+  #-egcl (declare (ignore x))
+  #+egcl
+  (and (typep x 'class)
+       (let ((name (class-name x)))
+         (and name (symbolp name) (eq (find-class name nil) x)))))
+
+;;; Whether X holds such an object. Long lists are walked along their
+;;; CDRs, not recursively.
+(defun load-form-tree-p (x)
+  #-egcl (declare (ignore x))
+  #+egcl
+  (let ((seen (make-hash-table :test 'eq)) (pending (list x)))
+    (loop while pending do
+      (let ((y (pop pending)))
+        (loop
+          (cond ((load-form-object-p y) (return-from load-form-tree-p t))
+                ((and (consp y) (not (gethash y seen)))
+                 (setf (gethash y seen) t)
+                 (push (car y) pending)
+                 (setf y (cdr y)))
+                ((and (simple-vector-p y) (not (gethash y seen)))
+                 (setf (gethash y seen) t)
+                 (loop for e across y do (push e pending))
+                 (return))
+                (t (return))))))
+    nil))

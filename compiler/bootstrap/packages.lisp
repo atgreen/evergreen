@@ -24,7 +24,7 @@
   ;; An object must still belong to this world. TARGET-FIND-PACKAGE
   ;; also accepts deleted objects, so check the live mapping directly.
   (let ((pkg (if (packagep name) name (registered-package w (string name)))))
-    (unless (and pkg (public-package-name w pkg)) (error "Unknown target package ~S" name))
+    (unless (and pkg (public-package-name w pkg)) (error 'package-error :package name))
     pkg))
 
 (defun find-in-target-package (w name pkg)
@@ -271,9 +271,13 @@
   (list (cons (world-package-library w) '("%MAP-READTABLE-MACRO-CHARACTERS" "%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%PROGV-NAMES" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-PLIST" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
-        (cons (world-mop-package w) '("%FUNCALLABLE-INSTANCE-FUNCTION" "%SET-FUNCALLABLE-INSTANCE-FUNCTION" "%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-OPTIONAL" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT" "%DEFINE-METHOD-COMBINATION" "%SHORT-COMBINATION" "%GROUP-METHODS" "%EFFECTIVE-ARGUMENTS"))
-        (cons (world-input-package w) '("%CLOSE-INPUT"))
-        (cons (world-stream-package w) '("%RUN-PLAN" "%FORMAT-ONE" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
+        ;; EGCL-MOP's library functions (FRONT's LIBRARY-BINDING names them %NAME).
+        (cons (world-mop-package w)
+              (cons "%NOTE-GENERIC-LAMBDA-LIST"
+                    (mapcar (lambda (name) (concatenate 'string "%" name)) *mop-library-functions*)))
+        (cons (world-mop-package w) '("%FUNCALLABLE-INSTANCE-FUNCTION" "%SET-FUNCALLABLE-INSTANCE-FUNCTION" "%SET-CLASS-NAME" "%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-OPTIONAL" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT" "%DEFINE-METHOD-COMBINATION" "%SHORT-COMBINATION" "%GROUP-METHODS" "%EFFECTIVE-ARGUMENTS"))
+        (cons (world-input-package w) '("%CLOSE-INPUT" "%FILE-STREAM-PATHNAME"))
+        (cons (world-stream-package w) '("%RUN-PLAN" "%FORMAT-ONE" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING" "%PP-LOGICAL-BLOCK" "%PP-POP" "%PP-EXHAUSTED-P" "%FORMATTER-RUN"))
         (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR" "%BINARY-LOGXOR" "%BIT-OPERAND"))
         (cons (world-sequence-package w) '("%SET-ELT"))
         (cons (world-hash-package w) '("%HASH-TABLE-WEAKNESS" "%PUT" "%TABLE-VALUES"))
@@ -288,7 +292,9 @@
                 "%CHARACTER-TYPE-ERROR" "%CODE-TYPE-ERROR" "%SVREF-ERROR" "%AREF-ERROR" "%CHAR-ERROR" "%SCHAR-ERROR"
                 "%REAL-ERROR" "%LOGAND-ERROR" "%ADD-ERROR" "%SUB-ERROR" "%PRODUCT-ERROR" "%DIVIDE-ERROR" "%NUMERATOR-ERROR" "%DENOMINATOR-ERROR"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
-                "%NEW-RESTART" "%COERCE-CONDITION"))))
+                "%NEW-RESTART" "%COERCE-CONDITION"
+                ;; Called from the MOP library.
+                "%RESTART-P" "%PROGRAM-ERROR"))))
 
 (defun install-library-helper (s)
   (let ((w (session-world s)))

@@ -66,3 +66,22 @@
 (defun optional-stack (a b c d e f &optional (g a supplied))
   (declare (ignore b c d e f))
   (values g supplied))
+
+;; Hot only on worker threads: tests/asdf/live-entry.py checks that the
+;; leaf reaches T2 while they run, and that workers leave the entry
+;; counter of a function with a rest list alone.
+(defun parallel-leaf (x)
+  (logand (+ (* x 7) 3) 65535))
+
+(defun parallel-drive (n)
+  (let ((s 0))
+    (dotimes (i n s)
+      (setq s (parallel-leaf (+ s i))))))
+
+(defun parallel-rest (x &rest more)
+  (if more (car more) x))
+
+(defun parallel-rest-drive (n)
+  (let ((s 0))
+    (dotimes (i n s)
+      (setq s (parallel-rest i)))))

@@ -274,43 +274,95 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize,
             .as_deref_mut()?
             .live_entry(live.worker, heap, counter, definition);
     }
+    let candidate = entry_candidate(ctx, counter, definition)?;
+    install_entry(ctx, candidate)
+}
+
+/// Compiled T2 code for a hot entry, ready to install.
+pub(super) struct EntryCandidate {
+    id: usize,
+    request: LiveRequest,
+    bytes: Vec<u8>,
+}
+
+/// Validate a sampled entry and ask the worker for its T2 code. The
+/// worker compiles in the background, so this returns the code only once
+/// a later sample finds the reply ready.
+pub(super) fn entry_candidate(
+    ctx: &mut PollContext<'_>,
+    counter: usize,
+    definition: usize,
+) -> Option<EntryCandidate> {
     let id = definition.checked_sub(1)?;
     let body = ctx.bodies.get(id)?;
+    if body.counter?.as_ptr().addr() != counter || !installable(ctx, id) {
+        return None;
+    }
+    let live = ctx.live.as_mut()?;
+    if live.seen_entries.insert(id) {
+        return None;
+    }
     let meta = &body.metadata;
     let name = body.name.as_deref()?;
-    if !room_for_entry(live.installed.len(), name) {
-        return None;
-    }
-    let base = live.base.as_ptr().addr();
-    let epoch = ctx.epochs.get(id)?.get();
-    if body.specialized
-        || meta.definition as usize != definition
-        || body.counter?.as_ptr().addr() != counter
-        // Future callers run the entire T2 prologue, including optional
-        // defaults. Only OSR has to enter an existing activation.
-        || meta.rest_start.is_some()
-        || epoch == u64::MAX
-        || !body.version.available()
-        || ctx.bindings.get(id)?.load(Ordering::Acquire)
-            != (std::ptr::from_ref(&*body.callable).addr() | CALLABLE_TAG as usize)
-        || body.callable.entry.load(Ordering::Acquire) != base + body.start
-        || live.seen_entries.insert(id)
-    {
-        return None;
-    }
     let request = LiveRequest {
         definition: meta.definition,
         revision: meta.revision,
         operation: None,
-        epoch,
+        epoch: ctx.epochs.get(id)?.get(),
     };
-    // SAFETY: the pinned T1 counter was matched above. The owner is
-    // stopped in its own checkpoint and no reference escapes.
+    // SAFETY: the pinned T1 counter was matched above. No reference escapes.
     let heat = unsafe { (*body.counter?.as_ptr()).heat };
     let bytes = live
         .worker
         .check_sized_entry(request, name, heat, body.len)?;
-    let entry = base + live.start;
+    Some(EntryCandidate { id, request, bytes })
+}
+
+/// Whether definition slot ID can still take a live T2 entry: T1 is
+/// current, its binding unchanged, and the suffix has room.
+fn installable(ctx: &PollContext<'_>, id: usize) -> bool {
+    let Some(live) = ctx.live.as_ref() else {
+        return false;
+    };
+    let Some(body) = ctx.bodies.get(id) else {
+        return false;
+    };
+    let Some(name) = body.name.as_deref() else {
+        return false;
+    };
+    let meta = &body.metadata;
+    let base = live.base.as_ptr().addr();
+    // Bound the suffix per invocation. Frequent internal lookups must
+    // not consume the whole budget before application code runs.
+    !(live.has_osr()
+        || !room_for_entry(live.installed.len(), name)
+        || body.specialized
+        || meta.definition as usize != id + 1
+        // Future callers run the entire T2 prologue, including optional
+        // defaults. Only OSR has to enter an existing activation.
+        || meta.rest_start.is_some()
+        || ctx.epochs.get(id).is_none_or(|e| e.get() == u64::MAX)
+        || !body.version.available()
+        || ctx.bindings.get(id).is_none_or(|b| {
+            b.load(Ordering::Acquire)
+                != (std::ptr::from_ref(&*body.callable).addr() | CALLABLE_TAG as usize)
+        })
+        || body.callable.entry.load(Ordering::Acquire) != base + body.start)
+}
+
+/// Link and publish a candidate. Revalidates first: another thread may
+/// have redefined the function since the request. With other threads
+/// running, the caller has stopped them.
+pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate) -> Option<()> {
+    let EntryCandidate { id, request, bytes } = candidate;
+    if !installable(ctx, id) || ctx.epochs.get(id)?.get() != request.epoch {
+        return None;
+    }
+    let body = ctx.bodies.get(id)?;
+    let meta = &body.metadata;
+    let name = body.name.as_deref()?;
+    let live = ctx.live.as_mut()?;
+    let entry = live.base.as_ptr().addr() + live.start;
     let result = crate::object::verify(&bytes).and_then(|obj| {
         let m = &obj.metadata;
         if obj.target != Target::LinuxX64
@@ -322,7 +374,7 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize,
         {
             return Err(LoadError::Resume);
         }
-        live.link(obj, ctx.bindings, ctx.bodies, ctx.epochs, name, epoch)
+        live.link(obj, ctx.bindings, ctx.bodies, ctx.epochs, name, request.epoch)
     });
     if let Err(error) = result {
         live.worker.declined_entry(name, error);

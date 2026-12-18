@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-ffi test-sockets test-threads test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
+        test-preview test-asdf test-ffi test-sockets test-threads test-ports test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -50,6 +50,7 @@ test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/arrays.py
 	python3 tests/asdf/compile-file.py
 	python3 tests/asdf/close-abort.py
+	python3 tests/asdf/heap-limit.py
 
 test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded libraries
 	python3 tests/ffi/scalars.py
@@ -62,7 +63,10 @@ test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
 test-threads: $(EGCL) ## Run Lisp threads in parallel: GC, specials, locks, waits
 	tests/threads/run.sh
 
-test-all: test test-selfhost test-preview test-asdf test-ffi test-sockets test-threads ## Every suite above
+test-ports: $(EGCL) ## Check interfaces ports rely on: EGCL-POSIX, MACROEXPAND-ALL, CL::*TYPE-EXPANDERS*
+	tests/ports/run.sh
+
+test-all: test test-selfhost test-preview test-asdf test-ffi test-sockets test-threads test-ports ## Every suite above
 
 lint: ## Run Clippy and check the generated library helper table
 	cargo clippy --release --locked --offline

@@ -94,6 +94,10 @@
   (when (plusp (length text))
     (setf (%output-mid-line destination) (not (eql (char text (1- (length text))) #\Newline))))
   (let ((target (%output-target destination)))
+    ;; A pretty stream records text for the logical block layout.
+    (when (%pp-p target)
+      (%pp-text target text)
+      (return-from %send nil))
     (when (or (eq target :stdout) (eq target :stderr))
       (unless (if (eq target :stdout) (%stdout text) (%stderr text))
         (error 'stream-error :stream destination))
@@ -257,30 +261,41 @@
   object)
 
 (defun %pprint (object &optional stream)
-  (%format (%print-destination stream) "~%~S" object)
+  (let ((*print-pretty* t) (*print-escape* t))
+    (%format (%print-destination stream) "~%~S" object))
   (values))
 
 (declaim (special *print-circle* *print-readably* *print-base* *print-radix*
-                  *print-length* *print-level* *print-array* *print-case* *print-gensym*))
+                  *print-length* *print-level* *print-array* *print-case* *print-gensym*
+                  *print-pretty* *print-right-margin* *print-lines* *print-miser-width*
+                  *print-pprint-dispatch*))
 
 ;;; The object printer already returns a fresh string. Keep the control
 ;;; string for diagnostics without parsing it or copying through FORMAT.
 (defun %prin1-to-string (object)
-  (%object-text object t *print-base* "~S" *print-radix*))
+  (if *print-pretty*
+      (%format-control nil "~S" (list object))
+      (%object-text object t *print-base* "~S" *print-radix*)))
 
 (defun %princ-to-string (object)
-  (%object-text object nil *print-base* "~A" *print-radix*))
+  (if *print-pretty*
+      (%format-control nil "~A" (list object))
+      (%object-text object nil *print-base* "~A" *print-radix*)))
 
 ;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
-;;; The pretty-printer keywords are accepted and ignored.
 (defun %write (object &key (stream nil) (escape *print-escape*) (circle *print-circle*)
                       (readably *print-readably*) (base *print-base*) (radix *print-radix*)
                       (length *print-length*) (level *print-level*) (array *print-array*)
                       (case *print-case*) (gensym *print-gensym*)
+                      (pretty *print-pretty*) (right-margin *print-right-margin*)
+                      (lines *print-lines*) (miser-width *print-miser-width*)
+                      (pprint-dispatch *print-pprint-dispatch*)
                       &allow-other-keys)
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
-        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
+        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
+        (*print-pretty* pretty) (*print-right-margin* right-margin) (*print-lines* lines)
+        (*print-miser-width* miser-width) (*print-pprint-dispatch* pprint-dispatch))
     (%format (%print-destination stream) (if (or escape readably) "~S" "~A") object))
   object)
 
@@ -288,10 +303,15 @@
                                 (readably *print-readably*) (base *print-base*)
                                 (radix *print-radix*) (length *print-length*)
                                 (level *print-level*) (array *print-array*)
-                                (case *print-case*) (gensym *print-gensym*) &allow-other-keys)
+                                (case *print-case*) (gensym *print-gensym*)
+                                (pretty *print-pretty*) (right-margin *print-right-margin*)
+                                (lines *print-lines*) (miser-width *print-miser-width*)
+                                (pprint-dispatch *print-pprint-dispatch*) &allow-other-keys)
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
-        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym))
+        (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
+        (*print-pretty* pretty) (*print-right-margin* right-margin) (*print-lines* lines)
+        (*print-miser-width* miser-width) (*print-pprint-dispatch* pprint-dispatch))
     (if (or escape readably) (%prin1-to-string object) (%princ-to-string object))))
 
 ;;; Output is unbuffered, so there is nothing to discard.
@@ -320,50 +340,6 @@
 (defun %ed (&optional x)
   (declare (ignore x))
   (error "ED is not supported."))
-
-;;; Pretty printer interface. Output is never pretty printed, so there
-;;; is no logical block and the layout directives have no effect.
-(defun %pprint-list (stream list colon-p)
-  ;; The ordinary printer handles *PRINT-CIRCLE*, *PRINT-LENGTH*, dotted
-  ;; tails and cycles. Without COLON-P the outer parentheses are omitted.
-  (let ((dest (%print-destination stream)))
-    (if (or colon-p (not (consp list)))
-        (%format dest "~S" list)
-        (let ((text (%format nil "~S" list)))
-          (if (and (> (length text) 1) (eql (char text 0) #\()
-                   (eql (char text (1- (length text))) #\)))
-              (%format dest "~A" (subseq text 1 (1- (length text))))
-              (%format dest "~A" text))))
-    nil))
-
-(defun %pprint-fill (stream list &optional (colon-p t) at-sign-p)
-  (declare (ignore at-sign-p))
-  (%pprint-list stream list colon-p))
-(defun %pprint-linear (stream list &optional (colon-p t) at-sign-p)
-  (declare (ignore at-sign-p))
-  (%pprint-list stream list colon-p))
-(defun %pprint-tabular (stream list &optional (colon-p t) at-sign-p (tabsize 16))
-  (declare (ignore at-sign-p tabsize))
-  (%pprint-list stream list colon-p))
-
-(defun %pprint-newline (kind &optional stream)
-  (declare (ignore stream))
-  (unless (member kind '(:linear :fill :miser :mandatory))
-    (error 'type-error :datum kind :expected-type '(member :linear :fill :miser :mandatory)))
-  nil)
-
-(defun %pprint-indent (relative-to n &optional stream)
-  (declare (ignore n stream))
-  (unless (member relative-to '(:block :current))
-    (error 'type-error :datum relative-to :expected-type '(member :block :current)))
-  nil)
-
-(defun %pprint-tab (kind colnum colinc &optional stream)
-  (declare (ignore colnum colinc stream))
-  (unless (member kind '(:line :section :line-relative :section-relative))
-    (error 'type-error :datum kind
-                       :expected-type '(member :line :section :line-relative :section-relative)))
-  nil)
 
 ;;; A dispatch table maps each type specifier to (FUNCTION . PRIORITY).
 (defstruct (%pprint-table (:constructor %new-pprint-table ()) (:copier nil))
@@ -398,6 +374,10 @@
       (when (and (typep object (car entry))
                  (or (null best) (> (cddr entry) (cddr best))))
         (setf best entry)))
-    (if best
-        (values (cadr best) t)
-        (values #'%default-pprint nil))))
+    (cond (best (values (cadr best) t))
+          ;; The standard table's entries: every cons has a layout.
+          ((consp object) (values #'%pp-standard-cons t))
+          ((and (vectorp object) (not (stringp object)) (not (bit-vector-p object))
+                *print-array* (not *print-circle*))
+           (values #'%pp-vector t))
+          (t (values #'%default-pprint nil)))))

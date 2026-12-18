@@ -725,7 +725,7 @@
   ;; circular or shared with a pool, stay in the literal table.
   (case kind
     ((:constant :modify :short-defsetf) 2)
-    (:generic 3)
+    (:generic 4)
     (:method 4)
     (:reader-method 5)
     (:condition 6)
@@ -830,14 +830,15 @@
   (unless (member external-format '(:default :utf-8)) (error "Unsupported source encoding"))
   (let* ((start (when verbose (get-internal-real-time)))
          (parent (resident-session)) (s (copy-session parent))
-         (*compile-file-pathname* (pathname input)) (*compile-file-truename* (truename input))
+         (*compile-file-pathname* (pathname (merge-pathnames input))) (*compile-file-truename* (truename input))
          (*package* *package*) (*readtable* *readtable*) (*active-compile-session* s)
          (*compile-print* print) (*compile-verbose* verbose)
          (path (if supplied (compile-file-pathname input :output-file output-file)
                    (compile-file-pathname input)))
          (symbols (make-hash-table :test #'equal))
          (data (make-array 64 :adjustable t :fill-pointer 0))
-         (root (copy-environment (session-root s))))
+         (root (copy-environment (session-root s)))
+         (warnings-p nil) (failure-p nil))
     (when (and (probe-file path)
                (equal (namestring *compile-file-truename*) (namestring (truename path))))
       (error "Output would replace the input"))
@@ -870,12 +871,17 @@
     (maphash (lambda (name state)
                (when state (setf (gethash name (session-functions s)) t)))
              (session-functions parent))
-    (call-with-source-reader
-     s (lambda ()
-         (with-open-file (file input :element-type '(unsigned-byte 8))
-           (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-           (with-input-from-string (in (source-text file))
-             (process-source s in print)))))
+    ;; WARNINGS-P and FAILURE-P (CLHS COMPILE-FILE): any warning, and any
+    ;; warning other than a STYLE-WARNING. The handler only notes them.
+    (handler-bind ((warning (lambda (c)
+                              (setf warnings-p t)
+                              (unless (typep c 'style-warning) (setf failure-p t)))))
+      (call-with-source-reader
+       s (lambda ()
+           (with-open-file (file input :element-type '(unsigned-byte 8))
+             (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
+             (with-input-from-string (in (source-text file))
+               (process-source s in print))))))
     (write-native-file path data)
     (let ((output (truename path)))
       (when verbose
@@ -886,7 +892,7 @@
                   (namestring output) (floor seconds 3600) (mod (floor seconds 60) 60)
                   (mod seconds 60) (mod ms 1000))
           (finish-output)))
-      (values output nil nil))))
+      (values output warnings-p failure-p))))
 
 (defun fasl-link (s link installed)
   (case link
@@ -1139,9 +1145,13 @@
                  (acons class plan (remove class (world-condition-plans w) :key #'car))
                  (gethash class (session-condition-constructors s)) fn))))
       (:generic
-       (destructuring-bind (generic signature order) name
-         (let ((plan (ensure-generic-plan s generic order signature t t)))
-           (setf (cddr (generic-plan-state plan)) order))))
+       (destructuring-bind (generic signature order &optional lambda-list) name
+         (if signature
+             (let ((plan (ensure-generic-plan s generic order signature t t)))
+               (setf (cddr (generic-plan-state plan)) order)
+               (when lambda-list (note-generic-lambda-list s plan lambda-list)))
+             ;; Only a lambda list derived from a method (DEFMETHOD).
+             (note-image-lambda-list s generic lambda-list t))))
       ((:method :reader-method)
        (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))

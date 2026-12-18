@@ -181,7 +181,20 @@
                  (when (eq n (length b))
                    (let ((result (egcl-prim:equal-characters a 0 b 0 n)))
                      (if result (eq result 1) (%equal-string-blocks a b n)))))))
-            (t (%eql a b))))))
+            (t (or (%eql a b) (%equal-pathnames a b)))))))
+
+;;; Pathnames are EQUAL when their components are (CLHS EQUAL). The
+;;; pathname library is reached through its symbols, so units without it
+;;; still link; without it there are no pathnames to compare.
+(defun %equal-pathnames (a b)
+  (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+    (and pathnamep (fboundp pathnamep)
+         (funcall pathnamep a) (funcall pathnamep b)
+         (let ((part (lambda (name x) (funcall (find-symbol name "COMMON-LISP") x))))
+           (every (lambda (name) (equal (funcall part name a) (funcall part name b)))
+                  '("PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY"
+                    "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION")))
+         t)))
 
 (defun %mix (a b)
   (let* ((x (+ a a)) (y (+ x x)) (z (+ y y)))
@@ -202,12 +215,38 @@
             (dotimes (i n hash)
               (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
-          (%key-hash key))))
+          ;; EQUAL pathnames hash alike, by their namestrings.
+          (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+            (if (and pathnamep (fboundp pathnamep) (funcall pathnamep key))
+                (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
+                (%key-hash key))))))
 
 ;; Strings and vectors of characters can be EQUALP. Sample both the
 ;; same way, bounding traversal even for nested or circular vectors.
+;;; Numbers that are = hash alike, as EQUALP compares them: a float as its
+;;; exact rational (CLHS 12.1.4.1), a ratio by its parts, a complex with a
+;;; zero imaginary part as its real part. The number library is reached
+;;; through symbols, so units without it still link.
+(defun %number-equalp-hash (x)
+  (cond ((typep x 'fixnum) (%key-hash x))
+        ((not (fboundp 'rational)) (%key-hash x))
+        ((complexp x)
+         (let ((re (funcall 'realpart x)) (im (funcall 'imagpart x)))
+           (if (funcall 'zerop im)
+               (%number-equalp-hash re)
+               (%mix (%number-equalp-hash re) (%number-equalp-hash im)))))
+        ((floatp x) (%number-equalp-hash (funcall 'rational x)))
+        ((integerp x) (%key-hash (funcall 'logand x most-positive-fixnum)))
+        (t (%mix (%number-equalp-hash (funcall 'numerator x))
+                 (%number-equalp-hash (funcall 'denominator x))))))
+
 (defun %equalp-hash (key depth)
   (cond ((zerop depth) 17)
+        ((numberp key) (%number-equalp-hash key))
+        ;; EQUALP pathnames hash alike, by their namestrings.
+        ((let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+           (and pathnamep (fboundp pathnamep) (funcall pathnamep key)))
+         (%equalp-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth))
         ((characterp key) (char-code (char-upcase key)))
         ;; Table equality ignores insertion order and storage identity.
         ((%table-p key) (%table-count key))

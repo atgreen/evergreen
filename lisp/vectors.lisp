@@ -12,16 +12,26 @@
 ;;; not apply to them; the array functions below dispatch on %ARRAY-P.
 (defstruct (%array (:constructor %new-md-array (dimensions storage)) (:copier nil)
                    (:conc-name %md-))
-  dimensions storage)
+  dimensions storage
+  ;; Made with :ADJUSTABLE T: ADJUST-ARRAY changes this array in place.
+  adjustable)
 
 (defun %array-displacement (v)
+  (%check-array v)
   (when (%array-p v) (return-from %array-displacement (values nil 0)))
   (if (and (%vector-p v) (%vector-offset v))
       (values (%vector-storage v) (%vector-offset v))
       (progn (array-total-size v) (values nil 0))))
 
 ;; Rank-one dimensions include storage beyond an active fill pointer.
+;;; The array accessors signal a TYPE-ERROR naming a non-array (#669).
+(defun %check-array (x)
+  (unless (or (%array-p x) (%vectorp x))
+    (error 'type-error :datum x :expected-type 'array))
+  x)
+
 (defun %array-dimensions (v)
+  (%check-array v)
   (if (%array-p v) (%copy-dimensions (%md-dimensions v)) (list (array-total-size v))))
 
 ;; A fresh list in the same order. The vector library uses no sequence
@@ -103,6 +113,7 @@
 
 (defun %array-element-type (array)
   ;; Literal packing does not change the Lisp element type.
+  (%check-array array)
   (let ((v (if (%array-p array) (%md-storage array) array)))
     (loop while (%vector-p v) do (setf v (%vector-storage v)))
     (cond ((simple-string-p v) 'character)
@@ -136,7 +147,9 @@
 
 (defun %upgraded-array-element-type (type &optional environment)
   (declare (ignore environment))
-  (cond ((eq type 'double-float) 'double-float)
+  ;; NIL is its own upgraded type: no object is of type NIL.
+  (cond ((null type) nil)
+        ((eq type 'double-float) 'double-float)
         ((%character-type-p type) 'character)
         ((eql (%storage-width type) 1) 'bit)
         ((eql (%storage-width type) 8) '(unsigned-byte 8))
@@ -161,11 +174,13 @@
   (%require (%character-type-p type)))
 
 (defun %adjustable-array-p (v)
-  (cond ((%array-p v) nil)
+  (%check-array v)
+  (cond ((%array-p v) (%md-adjustable v))
         ((%vector-p v) (%vector-adjustable v))
         (t (array-total-size v) nil)))
 
 (defun %array-has-fill-pointer-p (v)
+  (%check-array v)
   (cond ((%array-p v) nil)
         ((%vector-p v) (if (%vector-fill v) t nil))
         (t (array-total-size v) nil)))

@@ -2069,7 +2069,7 @@ egcl-fiber:*pinned-blocking-action*
   (:default-initargs :x 88 :y 'base))
 (read-x (make-instance 'child-default))
 """)
-    assert result == ["T", "0", "(1 CHILD CHILD)", "(NIL 1)", "2", "NIL", "88"], result
+    assert result == ["T", "0", "(1 CHILD CHILD)", "(NIL 1)", "2", "#<STANDARD-CLASS>", "88"], result
     for options in [":x 1 :x 2", ":x", "42 1"]:
         invalid = cli("--eval", f"(defclass invalid () () (:default-initargs {options}))")
         assert invalid.returncode == 1 and "PROGRAM-ERROR" in invalid.stderr, invalid

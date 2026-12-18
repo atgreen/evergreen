@@ -4,7 +4,10 @@
 ;;; Bootstrap class identities. The host supplies the translation from
 ;;; syntax names to target symbols. Native calls use identity translation.
 (defstruct (%meta (:constructor %new-meta (name)) (:copier nil))
-  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults pending waiters)
+  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults pending waiters
+  ;; The class's own slots, as an instance of a user metaclass, and the
+  ;; DEFCLASS options that metaclass was given.
+  fields options)
 
 (defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
   class fields)
@@ -47,6 +50,7 @@
                  (pathname built-in-class t)
                  (logical-pathname built-in-class pathname)
                  (random-state built-in-class t)
+                 (restart built-in-class t)
                  (stream built-in-class t)
                  (file-stream built-in-class stream)
                  (string-stream built-in-class stream)
@@ -90,8 +94,9 @@
         ((%condition-p object) (not (null (member name (%condition-classes object)))))
         ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
         #+egcl
+        ;; Its class may be a subclass, from :GENERIC-FUNCTION-CLASS.
         ((and (functionp object) (%generic-state object))
-         (%inherits-name (find-class 'standard-generic-function) name))
+         (%inherits-name (%class-of object) name))
         ;; A DEFSTRUCT instance, once its STRUCTURE-CLASS exists.
         #+egcl
         ((%structure-lineage object) (not (null (member name (%structure-lineage object)))))))
@@ -164,11 +169,15 @@
 
 (defun %slot-fields (object name)
   #+egcl (when (functionp object) (setq object (%instance-storage object)))
-  (if (%instance-p object)
-      (let ((shared (%meta-shared (%instance-class object))))
-        (or (and shared (fourth (assoc name shared))) (%instance-fields object)))
-      #+egcl (%condition-fields object)
-      #-egcl (error "Expected a target instance")))
+  (cond ((%instance-p object)
+         (let ((shared (%meta-shared (%instance-class object))))
+           (or (and shared (fourth (assoc name shared))) (%instance-fields object))))
+        ;; A class holds the slots its metaclass defines.
+        ((and (%meta-p object) (%meta-fields object))
+         (let ((shared (%meta-shared (%meta-metaclass object))))
+           (or (and shared (fourth (assoc name shared))) (%meta-fields object))))
+        (t #+egcl (%condition-fields object)
+           #-egcl (error "Expected a target instance"))))
 
 (defun %slot-offset (fields name)
   (loop for i from 0 below (length fields) by 2
@@ -190,18 +199,67 @@
 (defun %required-offset (fields name)
   (or (%slot-offset fields name) (error "Missing slot ~S" name)))
 
+;;; An instance of a class whose metaclass is a user class: its slots are
+;;; reached through SLOT-VALUE-USING-CLASS and kin (AMOP 5.5), so the
+;;; metaclass can specialize them. Returns the class and the effective
+;;; slot definition, or NIL for every other object.
+(defun %mop-slot-access (object name)
+  #+egcl
+  (let ((class (and (%instance-p object) (%instance-class object))))
+    (when (and class (fboundp 'egcl-mop:slot-value-using-class))
+      (let ((slotd (%mop-effective-slot class name)))
+        (when slotd (values class slotd)))))
+  #-egcl (declare (ignore object name)))
+
+;;; The slot functions' fast path: an instance whose class has no class
+;;; slots and no user metaclass has an empty %META-SHARED, so its fields
+;;; are read directly. Otherwise %META-SHARED holds class slot cells and,
+;;; first, the %MOP-PROTOCOL row of a user metaclass, whose instances
+;;; are reached through SLOT-VALUE-USING-CLASS and kin (AMOP 5.5).
+(defun %protocol-class-p (shared)
+  (eq (car (car shared)) '%mop-protocol))
+
 (defun %slot-boundp (object name)
   #+egcl
+  (when (%instance-p object)
+    (let ((shared (%meta-shared (%instance-class object))))
+      (when (and shared (%protocol-class-p shared))
+        (multiple-value-bind (class slotd) (%mop-slot-access object name)
+          (when class
+            (return-from %slot-boundp
+              (funcall 'egcl-mop:slot-boundp-using-class class object slotd)))))))
+  (%raw-slot-boundp object name))
+
+(defun %raw-slot-boundp (object name)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
-    (when (%structure-slot object name t) (return-from %slot-boundp t)))
+    (when (%structure-slot object name t) (return-from %raw-slot-boundp t)))
   (let ((fields (%slot-fields object name)))
     (not (eq (svref fields (%required-offset fields name)) '%unbound))))
 
 (defun %slot-value (object name)
   #+egcl
+  (when (%instance-p object)
+    (let ((shared (%meta-shared (%instance-class object))))
+      (unless shared
+        (let* ((fields (%instance-fields object))
+               (value (svref fields (%required-offset fields name))))
+          (return-from %slot-value
+            (if (eq value '%unbound)
+                (values (slot-unbound (class-of object) object name))
+                value))))
+      (when (%protocol-class-p shared)
+        (multiple-value-bind (class slotd) (%mop-slot-access object name)
+          (when class
+            (return-from %slot-value
+              (funcall 'egcl-mop:slot-value-using-class class object slotd)))))))
+  (%raw-slot-value object name))
+
+(defun %raw-slot-value (object name)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (let ((slot (%structure-slot object name t)))
-      (when slot (return-from %slot-value (funcall (second slot) object)))))
+      (when slot (return-from %raw-slot-value (funcall (second slot) object)))))
   (let* ((fields (%slot-fields object name))
          (value (svref fields (%required-offset fields name))))
     (if (eq value '%unbound)
@@ -210,19 +268,44 @@
 
 (defun %write-slot (object name value)
   #+egcl
+  (when (%instance-p object)
+    (let ((shared (%meta-shared (%instance-class object))))
+      (unless shared
+        (let ((fields (%instance-fields object)))
+          (return-from %write-slot (setf (svref fields (%required-offset fields name)) value))))
+      (when (%protocol-class-p shared)
+        (multiple-value-bind (class slotd) (%mop-slot-access object name)
+          (when class
+            (return-from %write-slot
+              (funcall (fdefinition '(setf egcl-mop:slot-value-using-class))
+                       value class object slotd)))))))
+  (%raw-write-slot object name value))
+
+(defun %raw-write-slot (object name value)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (let ((slot (%structure-slot object name t)))
       (when slot
         (unless (third slot) (error "Read-only structure slot ~S" name))
-        (return-from %write-slot (funcall (fdefinition (third slot)) value object)))))
+        (return-from %raw-write-slot (funcall (fdefinition (third slot)) value object)))))
   (let ((fields (%slot-fields object name)))
     (setf (svref fields (%required-offset fields name)) value)))
 
 (defun %slot-makunbound (object name)
   #+egcl
+  (when (and (%instance-p object) (%meta-shared (%instance-class object))
+             (%protocol-class-p (%meta-shared (%instance-class object))))
+    (multiple-value-bind (class slotd) (%mop-slot-access object name)
+      (when class
+        (funcall 'egcl-mop:slot-makunbound-using-class class object slotd)
+        (return-from %slot-makunbound object))))
+  (%raw-slot-makunbound object name))
+
+(defun %raw-slot-makunbound (object name)
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (when (%structure-slot object name t) (error "Cannot unbind structure slot ~S" name)))
-  (%write-slot object name '%unbound)
+  (%raw-write-slot object name '%unbound)
   object)
 
 (defun %check-initargs (slots args &optional methods)
@@ -267,6 +350,11 @@
     fields))
 
 (defun %defaulted-initargs (table class args)
+  ;; A user metaclass computes its classes' defaults (AMOP).
+  #+egcl
+  (when (and (%meta-shared class) (%protocol-class-p (%meta-shared class))
+             (fboundp 'egcl-mop:compute-default-initargs))
+    (return-from %defaulted-initargs (%protocol-default-initargs class args)))
   ;; Walk the current definitions in precedence order, so redefining
   ;; a superclass also updates defaults for existing subclasses.
   (let ((missing nil))

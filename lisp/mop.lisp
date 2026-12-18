@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *class-table* *generic-states* *receiver-profiles* *structure-classes* *derived-types*))
+(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* egcl-mop::*type-expanders*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -12,7 +12,21 @@
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
     (setf *derived-types* (cons (cons name expander) kept)))
+  (%register-type-expander name expander)
   name)
+
+;;; EGCL-MOP::*TYPE-EXPANDERS*, also CL::*TYPE-EXPANDERS*, has the old
+;;; Evergreen's shape for ports that
+;;; expand DEFTYPEs themselves: rows (NAME EXPANDER), newest first, the
+;;; expander taking the specifier's arguments without its name.
+(defun %register-type-expander (name expander)
+  (let ((rows (%read-cell 'egcl-mop::*type-expanders* nil)) (kept nil))
+    (loop while rows do
+      (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
+      (setf rows (cdr rows)))
+    (setf egcl-mop::*type-expanders*
+          (cons (list name (lambda (&rest arguments) (funcall expander (cons name arguments))))
+                (nreverse kept)))))
 
 (defun %expand-type (spec)
   (let ((rows (%read-cell '*derived-types* nil)))
@@ -29,16 +43,43 @@
 ;;; Structures defined in a resident session register their name, their
 ;;; :INCLUDE chain (most specific first) and a compiled type test. Method
 ;;; dispatch and run-time TYPEP use these rows.
-(defun %register-structure (name lineage test slots)
-  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS). Car and cdr walks keep the MOP
+(defun %register-structure (name lineage test slots &optional constructor)
+  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS CONSTRUCTOR). Car and cdr walks keep the MOP
   ;; library from linking sequence functions into every unit.
   (let ((rows (%read-cell '*structure-classes* nil)) (kept nil) (depth 0) (tail lineage))
     (loop while tail do (setf depth (+ depth 1) tail (cdr tail)))
     (loop while rows do
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
-    (setf *structure-classes* (cons (list name lineage test depth slots) kept)))
+    (setf *structure-classes* (cons (list name lineage test depth slots constructor) kept)))
   name)
+
+;;; A structure's type and slot values, (NAME VALUE ...), for EQUALP; NIL
+;;; for anything else.
+(defun %structure-parts (object)
+  (let ((row (%structure-row object)))
+    (when row
+      (cons (car row) (mapcar (lambda (slot) (funcall (second slot) object)) (fifth row))))))
+
+;;; (SETF CLASS-NAME): the class's own name. FIND-CLASS is unchanged
+;;; (CLHS CLASS-NAME, AMOP REINITIALIZE-INSTANCE :NAME).
+(defun %set-class-name (class name)
+  (unless (%meta-p class) (error 'type-error :datum class :expected-type 'class))
+  (setf (%meta-name class) name))
+
+;;; #S(NAME slot value ...): call NAME's keyword constructor with each
+;;; slot name as a keyword (CLHS 2.4.8.13).
+(defun %read-structure (name plist)
+  (let ((row (assoc name (%read-cell '*structure-classes* nil))))
+    (unless (and row (sixth row))
+      (error "#S: ~S is not a structure with a keyword constructor" name))
+    (let ((args nil))
+      (loop while plist do
+        (unless (and (cdr plist) (symbolp (car plist)))
+          (error "#S: malformed slot list for ~S" name))
+        (setf args (list* (second plist) (intern (symbol-name (car plist)) "KEYWORD") args)
+              plist (cddr plist)))
+      (apply (sixth row) (nreverse args)))))
 
 (defun %structure-row (object)
   ;; A parent's test also accepts its descendants, so keep the deepest
@@ -54,6 +95,19 @@
 
 ;;; Printing standard objects and structures. A PRINT-OBJECT method the
 ;;; user defined runs first: %RUN-USER-PRINT returns T when one applied.
+;;; A user PRINT-OBJECT method applies to OBJECT (without running it).
+(defun %user-print-method-p (object)
+  (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
+    (and state (%applicable-methods (car state) (list object *standard-output*) (cdr state)) t)))
+
+;;; The name and slots of a structure the printer writes as #S(...), or
+;;; NIL: not a structure, or a user PRINT-OBJECT method applies.
+(defun %structure-print-parts (object)
+  (and (not (%instance-p object)) (not (%meta-p object)) (%structure-row object)
+       (not (%user-print-method-p object))
+       (let ((parts (%object-print-parts object)))
+         (and (eq (car parts) :structure) (cons (second parts) (third parts))))))
+
 (defun %run-user-print (object stream)
   (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
     (when (and state (%applicable-methods (car state) (list object stream) (cdr state)))
@@ -116,9 +170,15 @@
 
 ;; The resident compiler installs one immutable callable per generic.
 ;; Look up by callable identity so saved functions survive FMAKUNBOUND.
-(defun %register-generic (fn state)
+(defun %register-generic (fn state &optional name lambda-list)
   (unless (%read-cell '*generic-states* nil)
     (setf *generic-states* (make-hash-table :test 'eq)))
+  ;; The name and lambda list are what the MOP's readers report.
+  (when name
+    (unless (%read-cell '*generic-names* nil)
+      (setf *generic-names* (make-hash-table :test 'eq)))
+    (setf (gethash fn *generic-names*) name)
+    (when lambda-list (%note-generic-lambda-list name lambda-list)))
   ;; Linked rows have function names and no host method objects.
   ;; Materialize each target method once so FIND-METHOD has stable identity.
   (when (car state)
@@ -130,6 +190,13 @@
                   (car state))))
   (setf (gethash fn *generic-states*) state)
   fn)
+
+(defun %note-generic-lambda-list (name lambda-list &optional derived)
+  (unless (%read-cell '*generic-lambda-lists* nil)
+    (setf *generic-lambda-lists* (make-hash-table :test 'equal)))
+  ;; One derived from a method never replaces a known lambda list.
+  (unless (and derived (nth-value 1 (gethash name *generic-lambda-lists*)))
+    (setf (gethash name *generic-lambda-lists*) lambda-list)))
 
 (defun %generic-state (fn)
   (let ((table (%read-cell '*generic-states* nil)))
@@ -199,6 +266,21 @@
         (%install-class table 'standard-class 'egcl-ext:funcallable-standard-class
                         '(standard-class)
                         '(egcl-ext:funcallable-standard-class standard-class class standard-object t) nil)
+        ;; The AMOP metaobject classes the MOP readers return instances of.
+        (dolist (row '((egcl-mop:metaobject standard-object)
+                       (egcl-mop:specializer egcl-mop:metaobject)
+                       (egcl-mop:eql-specializer egcl-mop:specializer)
+                       (egcl-mop:slot-definition egcl-mop:metaobject)
+                       (egcl-mop:direct-slot-definition egcl-mop:slot-definition)
+                       (egcl-mop:effective-slot-definition egcl-mop:slot-definition)
+                       (egcl-mop:standard-slot-definition egcl-mop:slot-definition)
+                       (egcl-mop:standard-direct-slot-definition
+                        egcl-mop:standard-slot-definition egcl-mop:direct-slot-definition)
+                       (egcl-mop:standard-effective-slot-definition
+                        egcl-mop:standard-slot-definition egcl-mop:effective-slot-definition)))
+          (let ((order (%mop-bootstrap-order table (cdr row))))
+            (%install-class table 'standard-class (car row) (cdr row) (cons (car row) order)
+                            (%mop-bootstrap-slots (car row)))))
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(t))
                           (third row) nil))
@@ -212,9 +294,44 @@
 (defun %classes-table ()
   (car (%class-registry)))
 
+;;; The slots of the AMOP slot definition classes (AMOP 5.4.2), as
+;;; DEFCLASS rows: (NAME INITARGS INITFUNCTION SHARED). Users subclass
+;;; these, so their instances hold real slots.
+(defun %mop-bootstrap-slots (name)
+  (flet ((slot (slot key &optional (default nil defaultp))
+           (list slot (list key) (when defaultp (lambda () default)) nil)))
+    (case name
+      (egcl-mop:standard-slot-definition
+       (list (slot 'name :name) (slot 'initargs :initargs nil) (slot 'initform :initform nil)
+             (slot 'initfunction :initfunction nil) (slot 'type :type t)
+             (slot 'allocation :allocation :instance) (slot 'documentation :documentation nil)))
+      (egcl-mop:standard-direct-slot-definition
+       (list (slot 'readers :readers nil) (slot 'writers :writers nil)))
+      (egcl-mop:standard-effective-slot-definition
+       (list (slot 'location :location nil))))))
+
+;;; The precedence below a new bootstrap class: its superclasses' orders
+;;; merged left to right, each class once, the last occurrence winning.
+(defun %mop-bootstrap-order (table bases)
+  (let ((all nil))
+    (dolist (base bases)
+      (dolist (name (or (%meta-precedence (gethash base table)) (list base 't)))
+        (setf all (append (remove name all) (list name)))))
+    all))
+
 (defun %find-class (name &optional (errorp t) environment)
   (%require (and (symbolp name) (null environment)))
-  (%lookup-class (%classes-table) name errorp))
+  (or (%lookup-class (%classes-table) name nil)
+      ;; A DEFSTRUCT names a class as soon as it is defined (eg2-1odt);
+      ;; its STRUCTURE-CLASS is otherwise made when first needed.
+      (let ((row (assoc name (%read-cell '*structure-classes* nil))))
+        (when row
+          (%structure-class (append (second row) (list 'structure-object)))))
+      ;; EGCL-THREAD's built-in classes, made when first needed.
+      (when (member name '(egcl-thread:mutex egcl-thread:condition-variable egcl-thread:thread))
+        (%install-class (%classes-table) 'built-in-class name '(t) (list name t) nil)
+        (%lookup-class (%classes-table) name nil))
+      (%lookup-class (%classes-table) name errorp)))
 
 ;;; (SETF FIND-CLASS). The class keeps its own name; NIL removes the entry.
 (defun %set-find-class (name class)
@@ -237,7 +354,8 @@
               (%meta-pending class) t
               (gethash name table) class))))
 
-(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class) resolve)
+(defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class) resolve
+                      options)
   (let ((table (%classes-table)))
     ;; Retain the actual class identity and defer slot layout. Wait on
     ;; just one parent at a time, so a diamond finalizes only once.
@@ -252,15 +370,52 @@
             (setf (%meta-parents class) parents
                   (%meta-metaclass class) (%lookup-class table metaclass t)
                   (%meta-waiters missing)
-                  (acons name (lambda () (%define-class name bases nil slots defaults metaclass resolve))
+                  (acons name (lambda () (%define-class name bases nil slots defaults metaclass resolve
+                                                       options))
                          (loop for row in (%meta-waiters missing) unless (eq name (car row)) collect row)))
             (return-from %define-class class)))
         (unless order (setf order (funcall resolve name bases #'%class-direct-names)))))
     (let* ((class (%install-class table metaclass name bases order slots defaults))
            (waiting (%meta-waiters class)))
+      (%initialize-class-fields class options)
       (setf (%meta-waiters class) nil)
       (dolist (row waiting) (funcall (cdr row)))
       class)))
+
+;;; A class whose metaclass is a user class holds that metaclass's slots.
+;;; OPTIONS are the DEFCLASS options as initargs (AMOP 5.4.2); a slot not
+;;; given by one takes its initform, or stays unbound.
+(defun %user-metaclass-p (metaclass)
+  (not (member (%meta-name metaclass) '(standard-class egcl-ext:funcallable-standard-class
+                                        structure-class built-in-class))))
+
+(defun %initialize-class-fields (class options)
+  (let ((metaclass (%meta-metaclass class)))
+    (setf (%meta-options class) options)
+    ;; With a user metaclass on either side, the metaclass decides which
+    ;; superclasses are valid (AMOP VALIDATE-SUPERCLASS).
+    (when (and (fboundp 'egcl-mop:validate-superclass)
+               (or (%user-metaclass-p metaclass)
+                   (some (lambda (p) (%user-metaclass-p (%meta-metaclass p))) (%meta-parents class))))
+      (dolist (parent (%meta-parents class))
+        (unless (funcall 'egcl-mop:validate-superclass class parent)
+          (error "~S cannot be a superclass of ~S: define a VALIDATE-SUPERCLASS method"
+                 (%meta-name parent) (%meta-name class)))))
+    (when (%user-metaclass-p metaclass)
+      ;; Its instances' slots go through SLOT-VALUE-USING-CLASS and kin.
+      (unless (%protocol-class-p (%meta-shared class))
+        (push (list '%mop-protocol nil nil nil) (%meta-shared class)))
+      (let ((fields (make-array (%meta-field-count metaclass))) (i 0))
+        (dolist (slot (%meta-slots metaclass))
+          (unless (fourth slot)
+            (let ((supplied (loop for tail on options by #'cddr
+                                  when (member (car tail) (second slot)) return tail)))
+              (setf (svref fields i) (car slot)
+                    (svref fields (+ i 1)) (cond (supplied (cadr supplied))
+                                                 ((third slot) (funcall (third slot)))
+                                                 (t '%unbound)))
+              (setf i (+ i 2)))))
+        (setf (%meta-fields class) fields)))))
 
 ;; The single captured pair owns both the storage and the current function.
 ;; Neither the instance nor an obsolete target needs a global table entry.
@@ -494,13 +649,15 @@
 ;;; with its included structures as superclasses. LINEAGE runs from the
 ;;; type to STRUCTURE-OBJECT.
 (defun %structure-class (lineage)
-  (or (find-class (car lineage) nil)
-      (let ((table (%classes-table)))
-        (unless (eq (cadr lineage) 'structure-object)
-          (%structure-class (cdr lineage)))
-        (%install-class table 'structure-class (car lineage) (list (cadr lineage))
-                        (append lineage '(t)) nil)
-        (find-class (car lineage)))))
+  ;; The class table itself: FIND-CLASS comes back here for a structure.
+  (let ((table (%classes-table)))
+    (or (%lookup-class table (car lineage) nil)
+        (progn
+          (unless (eq (cadr lineage) 'structure-object)
+            (%structure-class (cdr lineage)))
+          (%install-class table 'structure-class (car lineage) (list (cadr lineage))
+                          (append lineage '(t)) nil)
+          (%lookup-class table (car lineage) t)))))
 
 ;;; Bootstrap standard method combination. Method rows are immutable
 ;;; (qualifier function-name specializers signature) in declaration argument order.
@@ -529,6 +686,17 @@
   (let ((index (%primitive-index object)))
     (when index (svref (%primitive-precedences) index))))
 
+;;; The precedence names of METACLASS. Bootstrap metaclasses record none;
+;;; compute theirs once from their superclasses.
+(defun %metaclass-precedence (metaclass)
+  ;; Not cached in %META-PRECEDENCE: an empty one marks a bootstrap class.
+  (or (%meta-precedence metaclass)
+      (let ((cache (or (%read-cell '*metaclass-precedences* nil)
+                       (setf *metaclass-precedences* (make-hash-table :test 'eq)))))
+        (or (gethash metaclass cache)
+            (setf (gethash metaclass cache)
+                  (mapcar #'%meta-name (%compute-precedence metaclass)))))))
+
 (defun %classes (object)
   (when (functionp object) (setq object (%instance-storage object)))
   (when (%instance-p object)
@@ -538,13 +706,19 @@
             '(standard-method method standard-object)))))
   (let ((names (%primitive-classes object)))
     (when names (return-from %classes names)))
-  ;; Funcallable instances have already been unwrapped. A remaining
-  ;; function needs only the generic-function test.
-  (when (functionp object)
+  (when (and (functionp object) (%generic-state object))
     (return-from %classes
-      (if (%generic-state object)
-          '(standard-generic-function generic-function function standard-object)
-          '(function))))
+      ;; DEFGENERIC :GENERIC-FUNCTION-CLASS may have named a subclass.
+      (let* ((table (%read-cell '*generic-classes* nil))
+             (class (and table (gethash object table))))
+        (if class
+            (%meta-precedence class)
+            '(standard-generic-function generic-function function standard-object)))))
+  (when (functionp object) (return-from %classes '(function)))
+  ;; A class is an instance of its metaclass, so methods on CLASS,
+  ;; STANDARD-CLASS or a user metaclass apply to it.
+  (when (%meta-p object)
+    (return-from %classes (%metaclass-precedence (%meta-metaclass object))))
   (when (vectorp object)
     (return-from %classes
       (cond ((bit-vector-p object) '(bit-vector vector array sequence))
@@ -557,17 +731,26 @@
   ;; Arrays of rank other than one.
   (when (arrayp object) (return-from %classes '(array)))
   (when (random-state-p object) (return-from %classes '(random-state)))
+  ;; RESTART objects, so methods can specialize on them (#917).
+  (when (%restart-p object) (return-from %classes '(restart)))
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
   (cond ((%condition-p object) (%condition-classes object))
-        (t (%structure-lineage object))))
+        (t (or (%structure-lineage object) (%thread-classes object)))))
 
 (defun %class-member-p (spec classes)
   (loop while classes do
     (if (eq spec (car classes)) (return-from %class-member-p t)
         (setf classes (cdr classes))))
   nil)
+
+;;; Mutexes, condition variables and threads are built-in classes of
+;;; EGCL-THREAD. TYPE-OF names them; the thread library is another unit.
+(defun %thread-classes (object)
+  (let ((type (type-of object)))
+    (when (member type '(egcl-thread:mutex egcl-thread:condition-variable egcl-thread:thread))
+      (list type))))
 
 (defun %matches (spec object)
   (cond ((eq spec t) t)
@@ -578,7 +761,7 @@
   (let ((specs (third method)))
     (loop while specs do
       (progn
-        (if (not args) (error "Too few method arguments"))
+        (if (not args) (%program-error "Too few method arguments"))
         (if (not (%matches (car specs) (car args))) (return-from %applicable nil))
         (setf specs (cdr specs))
         (setf args (cdr args))))
@@ -612,7 +795,7 @@
 (defun %check-arguments (signature sorted tail)
   (dotimes (i (first signature)) (setf tail (cdr tail)))
   (when tail
-    (unless (second signature) (error "Too many method arguments"))
+    (unless (second signature) (%program-error "Too many method arguments"))
     (let ((keywords (not (eq (second signature) :rest)))
           (allow (eq (second signature) :allow))
           (override nil) (unknown nil))
@@ -622,7 +805,7 @@
           (:allow (setf keywords t allow t))))
       (when keywords
         (loop while tail do
-          (unless (cdr tail) (error "Missing method keyword value"))
+          (unless (cdr tail) (%program-error "Missing method keyword value"))
           (let ((key (car tail)))
             (cond ((eq key :allow-other-keys)
                    (unless override (setf override (cdr tail))))
@@ -631,7 +814,7 @@
                    (setf unknown tail))))
           (setf tail (cddr tail)))
         (when (and unknown (not (car override)))
-          (error "Unknown method keyword ~S" (car unknown)))))))
+          (%program-error (format nil "Unknown method keyword ~S" (car unknown))))))))
 
 (defun %excluded-receiver-p (receiver values)
   (dolist (value values)
@@ -942,10 +1125,23 @@
                 (svref new 28) (+ count 2))
           new))))
 
+;;; The standard method of NO-APPLICABLE-METHOD (CLHS 7.6.6).
+(defun %standard-no-applicable-method (next generic-function &rest arguments)
+  (declare (ignore next))
+  (error "No applicable method for ~S with arguments ~S" generic-function arguments))
+
+;;; No method applies to ARGS: call NO-APPLICABLE-METHOD, whose methods
+;;; may return the call's values. Through its symbol, so the MOP unit
+;;; links before the generic's entry exists.
+(defun %no-method-applies (name args)
+  (if (and (fboundp 'no-applicable-method) (fboundp name))
+      (apply 'no-applicable-method (fdefinition name) args)
+      (error "No applicable method for ~A" name)))
+
 (defun %select-secondary (cache class a b name methods descriptor history)
   (let* ((args (list a b))
          (sorted (%applicable-methods methods args descriptor)))
-    (cond ((null sorted) (error "No applicable method for ~A" name))
+    (cond ((null sorted) (%no-method-applies name args))
           ((cdr sorted) (%invoke-chain name methods descriptor sorted nil t args))
           (t
            (let ((fn (second (car sorted))))
@@ -1023,7 +1219,7 @@
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
     (let ((sorted (%applicable-methods methods args descriptor profile)))
-      (if (not sorted) (error "No applicable method for ~A" name))
+      (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
       (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
@@ -1285,7 +1481,7 @@
 
 (defun %combined-dispatch (name state args)
   (let ((sorted (%applicable-methods (car state) args (cdr state))))
-    (unless sorted (error "No applicable method for ~A" name))
+    (unless sorted (return-from %combined-dispatch (%no-method-applies name args)))
     (unless (%read-cell '*effective-methods* nil)
       (setf *effective-methods* (make-hash-table :test 'equal)))
     (let* ((table *effective-methods*)

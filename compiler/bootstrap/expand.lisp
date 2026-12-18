@@ -105,7 +105,11 @@
 (defun target-fboundp (s name)
   (check-target-function-name s name)
   ;; Query this target world, never a same-named function in the host.
-  (or (and (or (gethash name (session-macros s))
+  ;; In the running image FBOUNDP of a defined function is a slot read;
+  ;; ask it first. The tests below name strings (SYMBOL-NAME, FIND-SYMBOL)
+  ;; and read session tables, and only macros and helpers need them.
+  (or #+egcl (and (world-resident (session-world s)) (fboundp name))
+      (and (or (gethash name (session-macros s))
                (intrinsic-macro-p name (world-cl-package (session-world s)))
                (gethash name (session-helpers s))
                (member name '(car cdr cons list eq not + -)))
@@ -774,7 +778,88 @@
         (pushnew name (session-load-specials s))
         (record-action s form)))))
 
+;;; MAKE-LOAD-FORM (CLHS 3.2.4.4, #769). COMPILE-FILE cannot write a standard
+;;; object or structure into a FASL, so each one found in a top-level form
+;;; is rebuilt at load time from the forms its MAKE-LOAD-FORM method
+;;; returns: a DEFINE-LOAD-FORM-OBJECT top-level form registers them before
+;;; the form that uses the object, and each use becomes LOAD-FORM-OBJECT of
+;;; the object's ID, under LOAD-TIME-VALUE at top level. One object keeps
+;;; one ID for the whole file, so identity is kept.
+(defvar *load-form-state* nil)
+(defvar *load-form-refs* nil)
+
+(defun load-form-state (s)
+  ;; (SESSION KEY COUNTER TABLE), one per COMPILE-FILE session.
+  (unless (eq (first *load-form-state*) s)
+    (setf *load-form-state*
+          (list s (format nil "~36R-~36R" (get-universal-time) (random 1000000000))
+                0 (make-hash-table :test 'eq))))
+  *load-form-state*)
+
+(defun load-form-rewrite (s form mode loadp env)
+  (let* ((state (load-form-state s))
+         (ref-symbol (target-symbol (session-world s) "EGCL-MOP" "LOAD-FORM-OBJECT"))
+         (define-symbol (target-symbol (session-world s) "EGCL-MOP" "DEFINE-LOAD-FORM-OBJECT"))
+         (ltv (standard-name s "LOAD-TIME-VALUE")))
+    (labels ((id (x)
+               (or (gethash x (fourth state))
+                   (let ((id (format nil "~A-~D" (second state) (incf (third state))))
+                         (maker (standard-name s "MAKE-LOAD-FORM")))
+                     (setf (gethash x (fourth state)) id)
+                     (unless (or (named-class-p x) (fboundp maker))
+                       (error "~S has no MAKE-LOAD-FORM method to put it in a compiled file" x))
+                     (multiple-value-bind (create initialize)
+                         (if (named-class-p x)
+                             (list (standard-name s "FIND-CLASS") (list 'quote (class-name x)))
+                             (funcall maker x))
+                       ;; Registered before the form that refers to it. The
+                       ;; objects the initialization form refers to are made
+                       ;; before it runs (CLHS 3.2.4.4).
+                       (let* ((*load-form-refs* nil)
+                              (init (when initialize (walk initialize nil)))
+                              (needs (remove id (remove-duplicates *load-form-refs* :test #'equal)
+                                             :test #'equal)))
+                         (process-top-level
+                          s `(,define-symbol ,id (lambda () ,(let ((*load-form-refs* nil)) (walk create nil)))
+                                             ,(when init `(lambda () ,init))
+                                             ',needs)
+                          mode loadp env)))
+                     id)))
+             (ref (x top)
+               (let ((call `(,ref-symbol ,(id x))))
+                 (push (id x) *load-form-refs*)
+                 (if top (list ltv call) call)))
+             (data (x)
+               ;; A constant with objects in it, built at load time.
+               (cond ((load-form-object-p x) (ref x nil))
+                     ((not (load-form-tree-p x)) (list 'quote x))
+                     ((consp x) (list (standard-name s "CONS") (data (car x)) (data (cdr x))))
+                     (t (cons (standard-name s "VECTOR") (map 'list #'data x)))))
+             (walk (x top)
+               (when (and (consp x) (eq (car x) (standard-name s "DEFMETHOD")))
+                 (setf x (method-class-specializers x)))
+               (cond ((load-form-object-p x) (ref x top))
+                     ((atom x) x)
+                     ((eq (car x) 'quote)
+                      (if (and (consp (cdr x)) (load-form-tree-p (second x)))
+                          (if top (list ltv (data (second x))) (data (second x)))
+                          x))
+                     (t (let ((out nil) (tail x))
+                          (loop while (consp tail) do
+                            (push (walk (car tail) top) out)
+                            (setf tail (cdr tail)))
+                          (let ((result (nreverse out)))
+                            (when tail (setf (cdr (last result)) (walk tail top)))
+                            result))))))
+      (walk form t))))
+
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
+  (when (and (consp input) (eq (car input) (standard-name s "DEFMETHOD")))
+    (setf input (method-class-specializers input)))
+  ;; A compiled file rebuilds the objects in it with MAKE-LOAD-FORM.
+  #+egcl
+  (when (and loadp (session-native-file-p s) (load-form-tree-p input))
+    (setf input (load-form-rewrite s input mode loadp env)))
   (let* ((*source-form* (if (and *source-offsets* (gethash input *source-offsets*))
                             input *source-form*))
          (*source-environment* env)
@@ -808,10 +893,19 @@
          (setf (gethash name (session-declarations s)) (compile-helper s args body))
          (when loadp (record-action s form))))
       ((and (world-mop-package w) (eq op (standard-name s "DEFCLASS")))
-       (register-class s form mode loadp env))
+       (register-class s form mode loadp env)
+       ;; DEFCLASS returns the class (CLHS).
+       (when (and mode (session-function-publisher s))
+         (funcall 'find-class (second form) nil)))
       ((and (world-mop-package w) (eq op (standard-name s "DEFGENERIC")))
        (when (and mode (session-helper-installer s)) (register-generic s form t))
        (when loadp (register-generic s form nil))
+       ;; :GENERIC-FUNCTION-CLASS: the generic becomes an instance of it (#780).
+       (let ((class (assoc :generic-function-class (cdddr form))))
+         (when class
+           (process-top-level s `(,(target-symbol w "EGCL-MOP" "SET-GENERIC-FUNCTION-CLASS")
+                                  ',(second form) ',(second class))
+                              mode loadp env)))
        (when (and mode (session-function-publisher s))
          (target-fdefinition s (second form))))
       ((and (world-mop-package w) (eq op (standard-name s "DEFMETHOD")))
@@ -870,7 +964,12 @@
                                                       (list (getf slot :name) access
                                                             (unless (getf slot :read-only)
                                                               (list (standard-name s "SETF")
-                                                                    access))))))
+                                                                    access)))))
+                                          ;; #S builds one with the keyword constructor.
+                                          (list 'quote
+                                                (let ((ctor (find '&key (getf plan :constructors)
+                                                                  :key (lambda (c) (first (getf c :lambda-list))))))
+                                                  (and ctor (getf ctor :name)))))
                                   now later))))
          name))
       ((or (eq op (standard-name s "DEFSETF"))

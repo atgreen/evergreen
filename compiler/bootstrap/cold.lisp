@@ -290,7 +290,8 @@
                                      (define (initializer
                                               `(,(mop-symbol s "%REGISTER-GENERIC")
                                                 (function ,(or (library-binding s name) name))
-                                                ',(generic-plan-state plan)) nil))))
+                                                ',(generic-plan-state plan) ',name
+                                                ',(generic-plan-lambda-list plan)) nil))))
                                  ;; The new resident session needs declarations,
                                  ;; including DEFVARs without initializers. The
                                  ;; values themselves stay in the saved cells.
@@ -547,7 +548,10 @@
       (let ((world (session-world session)))
         (setf (world-evaluator world)
               (lambda (form) (funcall (compile-helper session nil (list form))))
-              (world-literal-validator world) #'literal-graph)))
+              (world-literal-validator world)
+              (lambda (world value)
+                ;; Objects with MAKE-LOAD-FORM are rebuilt at load time instead.
+                (unless (load-form-tree-p value) (literal-graph world value))))))
     (with-input-from-string (input source)
       (if filep
           (let* ((world (session-world session))

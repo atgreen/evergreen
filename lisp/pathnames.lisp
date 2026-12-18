@@ -72,6 +72,9 @@
                       (when (< split n) (%parse-part text split (or dot n) nil))
                       (when dot (%parse-part text (1+ dot) n nil))
                       (when (< split n) :newest))))
+        ;; A file stream designates the pathname it was opened with.
+        ((let ((f (find-symbol "FILE-STREAM-PATHNAME" "EGCL")))
+           (and f (fboundp f) (funcall f designator))))
         (t (error 'type-error :datum designator :expected-type '(or string pathname)))))
 
 (defun %namestring (path)

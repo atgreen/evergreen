@@ -182,6 +182,11 @@
   (export names :egcl-ext))
 (in-package :cl-user)
 
+;;; The old Evergreen's DEFTYPE registry, which ports read as
+;;; CL::*TYPE-EXPANDERS*. Each
+;;; run-time DEFTYPE adds (NAME EXPANDER); see %REGISTER-TYPE-EXPANDER.
+(defvar egcl-mop::*type-expanders* nil)
+
 ;;; Only the token and callback are strong. The collector updates the token's
 ;;; association after moving live objects and discards it before address reuse.
 (defvar *finalizers* nil)

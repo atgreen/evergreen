@@ -42,7 +42,9 @@
          (*source-reader*
            (vector w *package*
                    (if inside (svref outer 2) (lambda (form) (funcall 'eval form)))
-                   (if inside (svref outer 3) (lambda (world value) (declare (ignore world)) value)))))
+                   ;; READ itself accepts any object, even inside a LOAD whose
+                   ;; source is checked for compilable literals (#807).
+                   (lambda (world value) (declare (ignore world)) value))))
     (funcall fn)))
 
 ;;; The resident compiler's session tables, code buffers and installation
@@ -175,6 +177,8 @@
              (setf (gethash name (world-keywords world))
                    (if status symbol (intern name pkg))))
             ((eq status :external) symbol)
+            ;; CL:: finds the few symbols present in CL, never interns one.
+            ((and internal status (eq pkg (world-cl-package world))) (values symbol status))
             ((and (or internal (null package))
                   (not (eq pkg (world-cl-package world))))
              (if status (values symbol status) (intern name pkg)))
@@ -212,8 +216,27 @@
 ;;; CL export, LIBRARY-BINDING routing and the host's compile-time
 ;;; helper for each name. Rows marked :DESIGNATORS take function
 ;;; designators, which their helpers translate like MEMBER-IF's.
+;;; The EGCL-MOP functions the MOP library implements, each as %NAME.
+;;; EGCL-MOP's other names, such as its generic functions, are ordinary
+;;; definitions made when the image is built.
+(defparameter *mop-library-functions*
+  '("DEFINE-LOAD-FORM-OBJECT" "LOAD-FORM-OBJECT" "STRUCTURE-PARTS" "READ-STRUCTURE" "SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
+    "STANDARD-COMPUTE-DEFAULT-INITARGS" "STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"
+    "STANDARD-SLOT-MAKUNBOUND" "CLASS-DIRECT-SUPERCLASSES" "CLASS-DIRECT-SUBCLASSES" "CLASS-PRECEDENCE-LIST"
+    "CLASS-DIRECT-SLOTS" "CLASS-SLOTS" "CLASS-DIRECT-DEFAULT-INITARGS" "CLASS-DEFAULT-INITARGS"
+    "CLASS-FINALIZED-P" "FINALIZE-INHERITANCE" "CLASS-PROTOTYPE" "SLOT-DEFINITION-NAME"
+    "SLOT-DEFINITION-INITARGS" "SLOT-DEFINITION-INITFORM" "SLOT-DEFINITION-INITFUNCTION"
+    "SLOT-DEFINITION-TYPE" "SLOT-DEFINITION-ALLOCATION" "SLOT-DEFINITION-READERS"
+    "SLOT-DEFINITION-WRITERS" "SLOT-DEFINITION-LOCATION" "INTERN-EQL-SPECIALIZER"
+    "EQL-SPECIALIZER-OBJECT" "GENERIC-FUNCTION-METHODS" "GENERIC-FUNCTION-NAME"
+    "GENERIC-FUNCTION-LAMBDA-LIST" "GENERIC-FUNCTION-ARGUMENT-PRECEDENCE-ORDER"
+    "GENERIC-FUNCTION-METHOD-CLASS" "METHOD-SPECIALIZERS" "METHOD-GENERIC-FUNCTION"
+    "SPECIALIZER-DIRECT-METHODS" "SPECIALIZER-DIRECT-GENERIC-FUNCTIONS"
+    "COMPUTE-APPLICABLE-METHODS-USING-CLASSES" "COMPUTE-CLASS-PRECEDENCE-LIST" "ENSURE-CLASS"))
+
 (defparameter *library-functions*
-  '((:sequence "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST" "CHARACTER"
+  '((:mop "ENSURE-GENERIC-FUNCTION")
+    (:sequence "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST" "CHARACTER"
      "GET-PROPERTIES" "FILL"
      "CHAR-INT" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P" "ALPHA-CHAR-P" "ALPHANUMERICP"
      "GRAPHIC-CHAR-P" "STANDARD-CHAR-P" "DIGIT-CHAR" "CHAR-NAME" "NAME-CHAR"
@@ -324,7 +347,10 @@
 
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :%evaluator evaluator
-                    :%literal-validator (lambda (world value) (literal-graph world value))))
+                    ;; Objects with MAKE-LOAD-FORM are rebuilt at load time instead.
+                    :%literal-validator (lambda (world value)
+                                          (unless (load-form-tree-p value)
+                                            (literal-graph world value)))))
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
     (setf (world-cl-package w) cl
           (world-keyword-package w) (find-package :keyword)
@@ -444,7 +470,9 @@
       (export (intern name cl) cl))
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "ADLER32-BLOCK" "COPY-OCTETS" "COPY-CHARACTERS" "EQUAL-CHARACTERS" "HASH-CHARACTERS" "FLOAT-CONTROL" "FOREIGN-OPERATION" "ATOMIC-OPERATION" "SOCKET-OPERATION" "INFLATE" "CRYPTO-BLOCK" "CLOSURE-CAPTURE" "REQUEST-GC" "WEAK-REFERENCE" "CLOCK" "U16LE" "PINNED-SYMBOL-INDEX"))
-    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"))
+    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"
+                                         ;; PATHNAME of a file stream (lisp/input.lisp).
+                                         "FILE-STREAM-PATHNAME"))
     (define-package w "EGCL-FIBER" :use '("CL")
                     :exports '("LIST-ALL-FIBERS" "PRINT-FIBER-BACKTRACE" "FIBER-STILL-RUNNING"
                               "FIBER-PIN" "FIBER-UNPIN" "FIBER-CAN-YIELD-P" "WITH-FIBER-PINNED" "*PINNED-BLOCKING-ACTION*"
@@ -457,7 +485,7 @@
                               "RUN-FIBERS" "FIBER-GROUP-DONE-P"))
     (define-package w "EGCL-THREAD" :nicknames '("EGCL-THREADS") :use '("CL")
                     :exports '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD" "INTERRUPT-THREAD" "PRINT-THREAD-BACKTRACE"
-                               "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST" "MUTEX" "CONDITION-VARIABLE" "WITH-MUTEX"))
+                               "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST" "MUTEX" "CONDITION-VARIABLE" "WITH-MUTEX" "THREAD" "THREAD-P"))
     (define-package w "EGCL-FFI" :use '("CL") :interns '("LOAD-EMBEDDED-LIBRARY")
                     :exports '("FFI-ERROR" "FOREIGN-POINTER" "FOREIGN-LIBRARY" "FOREIGN-CALLBACK"
                                "POINTERP" "FOREIGN-LIBRARY-P" "FOREIGN-CALLBACK-P"
@@ -474,6 +502,33 @@
                     :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"
                                "DECLARATION-INFORMATION" "AUGMENT-ENVIRONMENT"
                                "DEFINE-DECLARATION" "PARSE-MACRO" "ENCLOSE"))
+    ;; The metaobject protocol (AMOP), named as the old Evergreen named it.
+    (define-package w "EGCL-MOP"
+                    ;; AMOP's name for EGCL-EXT's funcallable metaclass.
+                    :imports (list (intern "FUNCALLABLE-STANDARD-CLASS" (lookup-package w "EGCL-EXT")))
+                    :exports '("CLASS-DIRECT-SUPERCLASSES" "CLASS-DIRECT-SUBCLASSES" "CLASS-PRECEDENCE-LIST" "CLASS-DIRECT-SLOTS" "CLASS-SLOTS" "CLASS-DIRECT-DEFAULT-INITARGS" "CLASS-DEFAULT-INITARGS" "CLASS-FINALIZED-P" "FINALIZE-INHERITANCE" "CLASS-PROTOTYPE" "SLOT-DEFINITION-NAME" "SLOT-DEFINITION-INITARGS" "SLOT-DEFINITION-INITFORM" "SLOT-DEFINITION-INITFUNCTION" "SLOT-DEFINITION-TYPE" "SLOT-DEFINITION-ALLOCATION" "SLOT-DEFINITION-READERS" "SLOT-DEFINITION-WRITERS" "SLOT-DEFINITION-LOCATION" "INTERN-EQL-SPECIALIZER" "EQL-SPECIALIZER-OBJECT"
+                               "GENERIC-FUNCTION-METHODS" "GENERIC-FUNCTION-NAME" "GENERIC-FUNCTION-LAMBDA-LIST" "GENERIC-FUNCTION-ARGUMENT-PRECEDENCE-ORDER" "GENERIC-FUNCTION-METHOD-CLASS" "METHOD-SPECIALIZERS" "METHOD-GENERIC-FUNCTION" "SPECIALIZER-DIRECT-METHODS" "SPECIALIZER-DIRECT-GENERIC-FUNCTIONS" "COMPUTE-APPLICABLE-METHODS-USING-CLASSES" "COMPUTE-CLASS-PRECEDENCE-LIST" "ENSURE-CLASS"
+                               "DIRECT-SLOT-DEFINITION-CLASS" "EFFECTIVE-SLOT-DEFINITION-CLASS"
+                               "VALIDATE-SUPERCLASS" "SLOT-VALUE-USING-CLASS" "SLOT-BOUNDP-USING-CLASS"
+                               "SLOT-MAKUNBOUND-USING-CLASS" "COMPUTE-SLOTS" "COMPUTE-EFFECTIVE-SLOT-DEFINITION"
+                               "COMPUTE-DEFAULT-INITARGS" "FUNCALLABLE-STANDARD-CLASS"
+                               ;; EGCL's: DEFGENERIC :GENERIC-FUNCTION-CLASS expands into it.
+                               "SET-GENERIC-FUNCTION-CLASS"
+                               ;; What COMPILE-FILE emits for MAKE-LOAD-FORM objects.
+                               "DEFINE-LOAD-FORM-OBJECT" "LOAD-FORM-OBJECT"
+                               "METAOBJECT" "SPECIALIZER" "EQL-SPECIALIZER" "SLOT-DEFINITION" "DIRECT-SLOT-DEFINITION" "EFFECTIVE-SLOT-DEFINITION" "STANDARD-SLOT-DEFINITION" "STANDARD-DIRECT-SLOT-DEFINITION" "STANDARD-EFFECTIVE-SLOT-DEFINITION")
+                    ;; What the standard SLOT-...-USING-CLASS methods call.
+                    :interns '("STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"
+                               "STANDARD-SLOT-MAKUNBOUND"
+                               "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
+                               "STANDARD-COMPUTE-DEFAULT-INITARGS"
+                               ;; The reader's #S.
+                               "READ-STRUCTURE" "STRUCTURE-PARTS"
+                               ;; The old Evergreen's DEFTYPE registry.
+                               "*TYPE-EXPANDERS*"))
+    ;; Ports read that registry as CL::*TYPE-EXPANDERS*, internal to CL as
+    ;; in the old Evergreen (introspect-environment's TYPEXPAND).
+    (import (list (target-symbol w "EGCL-MOP" "*TYPE-EXPANDERS*" t)) (world-cl-package w))
     (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
     (select-package w "CL-USER")
     w))

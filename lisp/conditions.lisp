@@ -169,6 +169,12 @@
          (setf (%condition-report condition) "Invalid number of arguments")
          (error condition)))))
 
+;;; A PROGRAM-ERROR reporting TEXT, for calls with the wrong arguments.
+(defun %program-error (text)
+  (let ((condition (make-condition 'program-error)))
+    (setf (%condition-report condition) text)
+    (error condition)))
+
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
@@ -297,7 +303,14 @@
       (error 'type-error :datum c :expected-type 'warning))
     (restart-case (signal c)
       (muffle-warning () :report "Skip this warning." (return-from %warn nil)))
-    (%write-diagnostic (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
+    (let ((text (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
+          ;; *ERROR-OUTPUT* when the streams library is present (CLHS WARN);
+          ;; found at run time, so units without it still link.
+          (out (find-symbol "*ERROR-OUTPUT*" "COMMON-LISP"))
+          (write (find-symbol "WRITE-STRING" "COMMON-LISP")))
+      (if (and out write (boundp out) (symbol-value out) (fboundp write))
+          (funcall write text (symbol-value out))
+          (%write-diagnostic text)))
     nil))
 
 ;; Unwind before snapshotting. Keep the closure in a traced global and
