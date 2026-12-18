@@ -1,5 +1,18 @@
 # Application comparison with SBCL
 
+## Garbage collection at d0977504
+
+![CPU cycle changes by workload and pair](identity-d0977504.svg)
+
+The collector now checks assigned identity hashes once per major
+collection. Previously it tried to remove a hash for each dead object,
+even when the object had never received one. In [four alternating
+pairs](identity-d0977504.csv) against 2aabcfa9, CL-JSON and CL-PPCRE
+used fewer cycles in every pair. Babel varied from −14.36% to +5.97%.
+JSON instructions increased 0.25%. These are user-mode process
+counters on CPUs 4 and 5 after one warmup per process. The matched
+SBCL suite below predates this change.
+
 ## Full suite and matched profiles at 2aabcfa9
 
 ![Application times and retained memory](comparison-2aabcfa9.svg)
@@ -15,6 +28,13 @@ Compared with the c07a5414 suite, CL-JSON fell 27% while TAK rose
 32 to 65 ms and JSON ranged from 2.751 to 3.422 s. The sequential
 suites shared the machine with verification on other cores. Use
 paired runs to attribute differences to code changes.
+
+[Six alternating pairs](recheck-2aabcfa9.csv) on CPUs 0 and 1 used
+fresh processes and the suite warmup rules for c07a5414 and 2aabcfa9.
+The median within-pair increase was 8.5% for TAK, 1.2% for sort and
+2.7% for warmed brightness. TAK ranged from 31 to 65 ms, including
+one pair that went from 32 to 65 ms and another from 40 to 33 ms.
+The six pairs leave the size and cause of these changes uncertain.
 
 ![CL-JSON main thread stacks at the same time scale](flame-2aabcfa9.svg)
 
