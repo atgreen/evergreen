@@ -2635,7 +2635,7 @@
              (if shuffle
                  (funcall shuffle op id c #'load-home #'store-home operands)
                  (progn
-                   (assert (member op '(:double-map :octet-sum)))
+                   (assert (member op '(:double-map :double-reduce :octet-sum)))
                    (funcall packed-loop-encoder c operands #'load-home #'store-home))))
             (:inline-keep (assert shuffle))
             (:inline-guard

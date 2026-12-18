@@ -3274,6 +3274,12 @@ def check_double_reductions(call):
                     "(let ((s 0d0)) (declare (type double-float s)) "
                     f"(dotimes (i (length a) s) ({step} s {expr}))))") == fn.upper()
         invoke = f"({fn} v{' v' if name == 'dot' else ''})"
+        # T1 must recognize a double accumulator before trying a byte sum.
+        # Ten reductions allocate one boxed result each, even across polls.
+        allocation = (f"(let ((v *reduce-data*) (n (egcl-prim:clock 5))) "
+                      f"(dotimes (i 10) {invoke}) (- (egcl-prim:clock 5) n))")
+        assert call(f"(egcl-ext:function-tier '{fn})") == "1", fn
+        assert call(allocation) == "160", fn
         deadline = time.monotonic() + 30
         while call(f"(egcl-ext:function-tier '{fn})") != "2":
             assert time.monotonic() < deadline
@@ -3281,8 +3287,7 @@ def check_double_reductions(call):
             time.sleep(.02)
         for n in (0, 1, 255, 256, 257, 513):
             assert call(f"(let ((v {array(n)})) (= {invoke} {n * factor}d0))") == "T"
-        assert call(f"(let ((v *reduce-data*) (n (egcl-prim:clock 5))) "
-                    f"(dotimes (i 10) {invoke}) (- (egcl-prim:clock 5) n))") == "160"
+        assert call(allocation) == "160", fn
 
     # Recover in the second chunk with the old accumulator and failing index.
     assert call(f"(let ((v {array(300)})) "
