@@ -24,6 +24,51 @@ worklist, 11 from dirty cards and one lacked a resolved caller in the
 collector. The x86-64 loop takes a 48-byte work item for each 16-byte
 pair. This includes space for the larger variable-sized object case.
 
+### Stack traffic and time spent converting keys
+
+![Generated stack moves during checked requests](frame-038e0aed.svg)
+
+The [samples](frame-038e0aed.csv) show 27,950 stack moves in EGCL
+generated code and 3,189 in SBCL on the second CL-JSON request. T1
+accounts for 18,854 of the EGCL samples. After six warmups the EGCL
+total still reached 27,097. More warmups made a larger difference to
+Babel, where the count fell from 12,422 to 8,774.
+
+Each profile used a fresh process on CPUs 2 and 3 and perf record on
+the application thread with cpu_core/instructions/upp at period 200003.
+The counts use the MOV and VMOV classifier in bench/fasl/traffic.py,
+decoding from EGCL jitdump entries or SBCL 2.6.11 simple function
+entries recorded after the request. They exclude implicit stack
+accesses, native runtime functions and addresses outside the maps.
+Inline data such as SBCL trap arguments can disrupt linear decoding.
+The samples estimate instruction mix and cannot measure time saved.
+
+Two [experiments](frame-trials-038e0aed.csv) used the mean user cycles
+from two fresh-process pairs in opposite orders, measuring request two
+on the application thread. Both prototypes started from 038e0aed.
+
+| Experiment | CL-JSON | CL-PPCRE | Babel |
+|---|---:|---:|---:|
+| Broader T2 eligibility | +4.84% | +3.80% | −3.39% |
+| Remove local copies before assigning stack slots | −3.32% | −2.27% | +1.39% |
+
+The first prototype retained more library functions for promotion,
+adding 2.8 MB to the image. Both versions installed 46 T2 bodies in
+each CL-JSON run. The second prototype removed copies when the original
+value remained available in the same block. Its [elapsed times](frame-time-038e0aed.csv)
+varied widely. Across four alternating requests after warmup in one
+process per version, median CL-JSON time rose from 2.878 to 3.090 s,
+CL-PPCRE fell from 0.723 to 0.615 s and Babel rose from 0.276 to 0.479 s.
+Allocation matched within each pair. Neither prototype was retained.
+
+The matched CPU profiles above point to repeated work under
+ACCUMULATOR-ADD-KEY. CAMEL-CASE-TO-LISP used 353 ms in EGCL and 35 ms
+in SBCL, excluding GC. The EGCL T2 caller has 13 static calls in 658
+bytes including cold paths. SBCL has two calls and a tail jump in
+166 bytes. EGCL builds a packet for APPLY, then CONCATENATE builds
+a rest list for the same sequences. CONCATENATE alone used 94 ms,
+including 52 ms in %JOIN and 24 ms determining the result type.
+
 ### Pair scanning experiment
 
 The [raw results](pairscan-038e0aed.csv) compare the merged runtime with
