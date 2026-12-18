@@ -258,7 +258,13 @@
      (string vector array sequence) (symbol) (character)
      (integer rational real number) (ratio rational real number)
      (single-float float real number) (double-float float real number)
-     (complex number)))
+     (complex number) (simple-vector vector array sequence) (string-stream stream)))
+
+(defun %profile-class-name (names index)
+  ;; CLASS-OF reports VECTOR for a simple vector. Dispatch still
+  ;; distinguishes its more specific precedence from other vectors.
+  (let ((name (car (svref names index))))
+    (if (eq name 'simple-vector) 'vector name)))
 
 (defun %class-registry ()
   (or (%read-cell '*class-table* nil)
@@ -288,7 +294,7 @@
         (let* ((names (%primitive-precedences))
                (classes (make-array (length names) :initial-element nil)))
           (dotimes (i (length names))
-            (setf (svref classes i) (gethash (car (svref names i)) table)))
+            (setf (svref classes i) (gethash (%profile-class-name names i) table)))
           (setf *class-table* (cons table classes))))))
 
 (defun %classes-table ()
@@ -342,7 +348,7 @@
     ;; A replaced or removed name must follow the live table from now
     ;; on, including a later definition under the same name.
     (dotimes (i (length names))
-      (when (eq name (car (svref names i)))
+      (when (eq name (%profile-class-name names i))
         (setf (svref (cdr registry) i) nil)))
     (if class (setf (gethash name table) class) (remhash name table)))
   class)
@@ -680,7 +686,11 @@
         ((typep object 'ratio) 6)
         ((typep object 'single-float) 7)
         ((typep object 'double-float) 8)
-        ((complexp object) 9)))
+        ((complexp object) 9)
+        ((simple-vector-p object) 10)
+        ((and (not (functionp object)) (not (%instance-p object))
+              (fboundp '%stream-type)
+              (eq 'string-stream (funcall '%stream-type object))) 11)))
 
 (defun %primitive-classes (object)
   (let ((index (%primitive-index object)))
@@ -886,9 +896,9 @@
           (when (and unary index (null (fourth (car descriptor)))
                      (or (null (cdr sorted)) (eighth (car sorted)))
                      (%only-primaries-p sorted))
-            (let ((new (make-array 10 :initial-element nil)))
+            (let ((new (make-array (length (%primitive-precedences)) :initial-element nil)))
               (when table
-                (dotimes (i 10) (setf (svref new i) (svref table i))))
+                (dotimes (i (length table)) (setf (svref new i) (svref table i))))
               (setf (svref new index) (second (car sorted))
                     table new)))
           (setf (svref profile 14)
@@ -1016,7 +1026,7 @@
                    (let ((index (%primitive-index receiver)))
                      (if index
                          (or (svref (cdr (%class-registry)) index)
-                             (find-class (car (svref (%primitive-precedences) index)) nil))
+                             (find-class (%profile-class-name (%primitive-precedences) index) nil))
                          (ignore-errors (%class-of receiver)))))))
     (when class (%observe-class profile class))))
 

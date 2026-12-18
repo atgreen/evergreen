@@ -73,6 +73,22 @@ with tempfile.TemporaryDirectory() as tmp:
 (progn (setf (find-class 'integer) nil) (observe-optional 2 2))
 (progn (setf (find-class 'integer) *integer-class*) (observe-optional 3 2))
 (list (egcl-ext:generic-receiver-profile 'observe-optional) (egcl-ext:generic-receiver-profile-count 'observe-optional))
+(defgeneric route-buffer (x &optional y))
+(defmethod route-buffer ((x t) &optional y) :other)
+(defmethod route-buffer ((x vector) &optional y) :vector)
+(defmethod route-buffer ((x simple-vector) &optional y) :simple)
+(defmethod route-buffer ((x stream) &optional y) :stream)
+(defmethod route-buffer ((x string-stream) &optional y) :string-stream)
+(defparameter *plain* (vector 1 2))
+(defparameter *text-out* (make-string-output-stream))
+(defparameter *text-in* (make-string-input-stream "input"))
+(dotimes (i 64) (route-buffer *plain* i) (route-buffer *text-out* i))
+(list (route-buffer *plain* nil) (route-buffer (make-array 2 :fill-pointer 1) nil)
+      (route-buffer *text-in* nil) (route-buffer (make-broadcast-stream) nil))
+(egcl-ext:generic-receiver-profile 'route-buffer)
+(defmethod route-buffer ((x (eql *plain*)) &optional y) :exact)
+(defmethod route-buffer ((x string-stream) &optional y) (list :new (call-next-method)))
+(list (route-buffer (vector 3) nil) (route-buffer *plain* nil) (route-buffer *text-out* nil))
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -117,6 +133,11 @@ with tempfile.TemporaryDirectory() as tmp:
     # total. Restoring the original class must reuse the first bin.
     assert lines[38] == "(((INTEGER 2) (SYMBOL 1)) 4)", lines
     assert lines[43:47] == ["3", "4", "5", "(((INTEGER 65) (SYMBOL 1)) 67)"], lines
+    # CLASS-OF reports VECTOR for simple vectors even though a method
+    # can specialize on SIMPLE-VECTOR. Recheck EQL and next methods on replacement.
+    assert lines[-28:-26] == ["(:SIMPLE :VECTOR :STRING-STREAM :STREAM)",
+                              "((VECTOR 66) (STRING-STREAM 65) (BROADCAST-STREAM 1))"], lines
+    assert lines[-24] == "(:SIMPLE :EXACT (:NEW :STREAM))", lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.
