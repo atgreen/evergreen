@@ -1,5 +1,55 @@
 # Application comparison with SBCL
 
+## Short dynamic bindings in PROGV
+
+CL-JSON uses PROGV to give each decoded aggregate its own dynamic
+bindings. The second checked request issued 1,200,010 list binding calls.
+SBCL's DECODE-JSON-STRING checks the symbols and updates the thread
+binding stack in place. EGCL passed each set through the runtime's
+generic packet handling. At 001b03c8 short lists use the existing
+unlocked cons reader and the same symbol binding path as LET. Long
+vector packets still take the heap lock.
+
+In the thread suite, four workers each executed 300,000 short scopes.
+The original acquired the heap lock 1,200,000 times at the control site,
+including 671,375 contended acquisitions. The candidate acquired it
+zero times there. Both runs completed all operations. The standard
+JSON benchmark runs on one application thread, so its timing measures
+different effects from the parallel lock probe.
+
+[Matched profiles](flame-progv.svg) and [CPU totals](flame-progv.csv)
+on CPUs 6 and 7 used the second request with frame pointers. User CPU
+in the control helper under DECODE-JSON-STRING fell from 80 to 31 ms.
+Total main-thread time also varied widely, from 5.12 to 3.82 s versus
+0.87 s for SBCL. The candidate yielded 1,849 samples with 14 unknown
+leaves and SBCL yielded 471 with 11. The chart excludes compiler workers.
+
+[Seven randomized groups](progv-json.csv) on CPUs 0 and 1 compared
+the original 5b51a6d9 build and the new runtime with default tiering.
+The median paired change was **2.54% faster**, with a 95% bootstrap
+interval for the ratio of 0.8318–0.9780. Dividing the two medians
+suggests 17.82%, which overstates the typical paired gain. An [earlier
+build before naming the lock trace site](progv-prototype.csv) had a
+paired ratio of 0.9175 with a much wider interval of 0.8595–1.1800.
+Other verification ran concurrently. All measurements used Linux
+x86-64, Intel Core Ultra 7 255H and SBCL 2.6.11.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.8231 | 3.1418 | 0.9223 | 3.41× | 23.49% |
+| Compile CL-PPCRE | 0.6857 | 0.6775 | 0.9307 | 0.73× | — |
+| CL-PPCRE matching | 0.8225 | 0.9552 | 0.1773 | 5.39× | −20.57% |
+| Babel | 0.2367 | 0.2365 | 0.0530 | 4.47× | 0.11% |
+
+In the [four control groups](progv-controls.csv), CL-PPCRE matching
+regressed 16.1% by separate medians. Its warm request issued one
+million resident symbol binds and no list PROGV calls. [Hardware
+counters](progv-counters.csv) for the second request across four
+alternating groups on CPUs 2 and 3 gave median user cycles of 2.899
+billion at 545c29d3, 2.922 billion after the hash fix and 2.901 billion
+after the binding change. This check found a much smaller difference
+in warm work. It leaves the fresh-process regression unexplained.
+
 ## Avoiding pathname lookups when hashing symbols and packages
 
 A package startup failure and the CL-JSON stacks both led to the same
