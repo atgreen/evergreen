@@ -61,3 +61,7 @@
 ;; A floating zero exponent returns one in the contagious format.
 (mapcar (lambda (base) (expt base 0.0)) '(0 -3 5/7 0.0 -0.0d0 7d0))
 (mapcar (lambda (base) (expt base -0d0)) '(0 -3 5/7 0.0 -0.0d0 7d0))
+(defun round-single-integer (n) (truncate (float n 1.0)))
+(let ((mid (+ (ash 1 56) (ash 1 32)))) (mapcar #'round-single-integer (list (1- mid) mid (1+ mid) (- (1+ mid)))))
+(let ((mid (+ (ash 1 80) (ash 1 56)))) (mapcar #'round-single-integer (list (1- mid) mid (1+ mid) (- (1+ mid)))))
+(handler-case (float (ash 1 128) 1.0) (error () :overflow))

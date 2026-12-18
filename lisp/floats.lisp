@@ -109,8 +109,15 @@
 
 ;;; An integer in the format of PROTOTYPE. Native conversion rounds.
 (defun %float-of-integer (n prototype)
-  (let ((d (* 1d0 n)))
-    (if (%double-p prototype) d (%double-to-single d))))
+  ;; Going through double can round a large integer onto a single
+  ;; midpoint. Let the runtime round once in the requested format.
+  (if (%double-p prototype)
+      (* 1d0 n)
+      (let ((x (* 1.0 n)))
+        (when (and (not (typep n 'fixnum))
+                   (eql (ldb (byte 8 23) (egcl-prim:single-bits x)) 255))
+          (error "Floating-point overflow converting ~S to SINGLE-FLOAT" n))
+        x)))
 
 (defun %float (x &optional (prototype nil prototype-p))
   (when prototype-p (%check-float prototype))
