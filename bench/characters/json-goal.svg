@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="913" viewBox="0 0 1040 913">
+<rect width="1040" height="913" fill="#f8fafc"/>
+<style>text{font:18px system-ui,sans-serif;fill:#163148}.title{font-size:34px;font-weight:700}.head{font-size:23px;font-weight:600}.note{font-size:16px;fill:#475e71}.gain{font-size:21px;font-weight:700;fill:#076c5a}</style>
+<text class="title" x="45" y="62">Evergreen Common Lisp performance</text>
+<text class="note" x="45" y="96">Median seconds across four runs on a shared Linux x86-64 host. Each panel has its own scale.</text>
+<text class="head" x="45" y="155">CL-JSON round trip</text><text class="gain" x="990" y="155" text-anchor="end">36.5% less time</text>
+<text x="45" y="200">EGCL eeef5066</text><rect x="225" y="182" width="640.000" height="22" fill="#72899c" rx="3"/><text x="990" y="200" text-anchor="end">22.2902 s</text>
+<text x="45" y="242">EGCL d989c990</text><rect x="225" y="224" width="406.148" height="22" fill="#007869" rx="3"/><text x="990" y="242" text-anchor="end">14.1455 s</text>
+<text x="45" y="284">SBCL 2.6.10</text><rect x="225" y="266" width="54.003" height="22" fill="#b2621d" rx="3"/><text x="990" y="284" text-anchor="end">1.8809 s</text>
+<text x="45" y="331" class="note">39.9% of the gap closed. EGCL still takes 7.5 times as long as SBCL.</text>
+<text class="head" x="45" y="398">YASON integers and strings</text><text class="gain" x="990" y="398" text-anchor="end">17.0% less time</text>
+<text x="45" y="443">EGCL eeef5066</text><rect x="225" y="425" width="640.000" height="22" fill="#72899c" rx="3"/><text x="990" y="443" text-anchor="end">7.6061 s</text>
+<text x="45" y="485">EGCL d989c990</text><rect x="225" y="467" width="530.890" height="22" fill="#007869" rx="3"/><text x="990" y="485" text-anchor="end">6.3094 s</text>
+<text x="45" y="527">SBCL 2.6.10</text><rect x="225" y="509" width="13.252" height="22" fill="#b2621d" rx="3"/><text x="990" y="527" text-anchor="end">0.1575 s</text>
+<text x="45" y="574" class="note">17.4% of the gap closed. EGCL still takes 40.1 times as long as SBCL.</text>
+<text class="head" x="45" y="641">YASON decimals</text><text class="gain" x="990" y="641" text-anchor="end">42.6% less time</text>
+<text x="45" y="686">EGCL eeef5066</text><rect x="225" y="668" width="640.000" height="22" fill="#72899c" rx="3"/><text x="990" y="686" text-anchor="end">5.8908 s</text>
+<text x="45" y="728">EGCL d989c990</text><rect x="225" y="710" width="367.203" height="22" fill="#007869" rx="3"/><text x="990" y="728" text-anchor="end">3.3799 s</text>
+<text x="45" y="770">SBCL 2.6.10</text><rect x="225" y="752" width="16.731" height="22" fill="#b2621d" rx="3"/><text x="990" y="770" text-anchor="end">0.1540 s</text>
+<text x="45" y="817" class="note">43.8% of the gap closed. EGCL still takes 21.9 times as long as SBCL.</text>
+<text x="45" y="884" class="note">Fresh processes · alternating order · automatic tiering · concurrent validation jobs</text></svg>

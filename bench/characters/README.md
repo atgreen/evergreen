@@ -289,3 +289,43 @@ CL-JSON used less CPU in all four pairs. The 1.1% median CPU
 saving is much smaller than the isolated loop improvement. This
 two-build CL-JSON check did not include SBCL. Shared host variation
 precludes a firm application elapsed-time claim.
+
+### Guarded structure writes and cumulative checkpoint
+
+The x86-64 linked T2 body of %WRITE-CHAR grew from 3,631 to 4,186
+bytes between 3c3732cd and d989c990. Three more callable guards
+cover direct field stores with GC barriers. In write.lisp on CPUs 2
+and 3, the two runs before the change took 45.59 and 45.99 CPU ns
+per ASCII character in batches of 256. The two runs after took 42.58
+and 42.54. Elapsed medians went the other way, from 49.36 and 53.51
+to 55.76 and 56.05 ns. SBCL took 6.68 elapsed ns. Order was before,
+after, after, before. %REMHASH-UNLOCKED also gained two guards.
+A separate insert/remove loop showed mixed results across CPU pairs.
+
+The setter change alone produced no clear application gain. In four
+alternating pairs CL-JSON median elapsed time rose from 15.6834 to
+16.5099 seconds and process CPU time went from 13.38 to 13.40.
+YASON integer CPU time went from 2.450 to 2.479 seconds and decimal
+CPU time stayed at 1.072 seconds.
+
+[Combined changes since eeef5066](json-goal.svg) measured separately
+in fresh processes with default tiering. Each row reports median seconds
+over four runs per build, reversing the three-build order every run.
+Other validation jobs shared this Linux x86-64 machine. CL-JSON used
+CPUs 2 and 3 with process ticks around GO through BENCH-DONE. YASON
+used Lisp TIME on CPUs 8 and 9 for integers and strings and 10 and 11
+for decimals. Compare only within rows.
+
+| Workload | eeef5066 elapsed | d989c990 elapsed | SBCL 2.6.10 elapsed | eeef5066 CPU | d989c990 CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 22.2902 | 14.1455 | 1.8809 | 21.295 | 13.340 |
+| YASON integers and strings | 7.6061 | 6.3094 | 0.1575 | 5.098 | 4.140 |
+| YASON decimals | 5.8908 | 3.3799 | 0.1540 | 3.131 | 1.864 |
+
+All twelve elapsed comparisons favored d989c990. CL-JSON used 36.5%
+less elapsed time, still 3.0004 seconds above the halfway target and
+7.5 times SBCL. In a separate 499 Hz user CPU profile of d989c990,
+2,775 stacks included BENCH-APP::RUN. Of those, 190 included
+%OBSERVE-RECEIVER, 117 included %APPLICABLE-METHODS and 159 included
+%WRITE-CHAR. These inclusive counts can overlap and exclude samples
+where unwinding did not reach RUN.
