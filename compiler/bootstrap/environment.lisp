@@ -1340,6 +1340,16 @@
                   (expand-for-core form (checked-environment s env) :compiler-macros nil)
                 (values next (not (null origins))))))
     (install-constant-query s)
-    (helper "COMPILER-MACRO-FUNCTION"
-            (lambda (name &optional env)
-              (compiler-expander name (checked-environment s env))))))
+    ;; Callers may pass NIL for the null lexical environment (CLHS 3.1.1.3.1),
+    ;; but the built-in transforms read a compiler environment. Return a
+    ;; function that supplies this session's root for NIL, the same one
+    ;; for each expander.
+    (let ((callable (make-hash-table :test 'eq)))
+      (helper "COMPILER-MACRO-FUNCTION"
+              (lambda (name &optional env)
+                (let ((expander (compiler-expander name (checked-environment s env))))
+                  (when expander
+                    (or (gethash expander callable)
+                        (setf (gethash expander callable)
+                              (lambda (form env)
+                                (funcall expander form (checked-environment s env))))))))))))
