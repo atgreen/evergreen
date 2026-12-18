@@ -753,11 +753,26 @@
             "DEFINE-CONDITION" "DEFPACKAGE" "IN-PACKAGE" "DEFSETF" "DEFINE-SETF-EXPANDER"
             "DECLAIM" "DEFINE-MODIFY-MACRO" "DEFINE-COMPILER-MACRO")))
 
+(defun top-level-wrapper-body (s form)
+  ;; The subforms of a PROGN, LOCALLY, EVAL-WHEN, MACROLET or
+  ;; SYMBOL-MACROLET, which are top-level forms when it is (CLHS 3.2.3.1).
+  (let ((op (car form)))
+    (cond ((member op (list 'progn (standard-name s "LOCALLY"))) (rest form))
+          ((member op (list (standard-name s "EVAL-WHEN") (standard-name s "MACROLET")
+                            (standard-name s "SYMBOL-MACROLET")))
+           (cddr form)))))
+
 (defun definition-form-p (s form)
+  ;; A wrapper defining a macro must also run its subforms in order, so
+  ;; later ones see the macro, as at top level. Alone, DEFMACRO compiles.
   (and (consp form)
        (or (member (car form) (definition-operators s))
-           (and (member (car form) (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")))
-                (some (lambda (x) (definition-form-p s x)) (rest form))))))
+           (some (lambda (x)
+                   (or (definition-form-p s x)
+                       (and (consp x)
+                            (member (car x) (list (standard-name s "DEFMACRO")
+                                                  (standard-name s "DEFINE-SYMBOL-MACRO"))))))
+                 (top-level-wrapper-body s form)))))
 
 ;;; EVAL of a defining form: process it at top level in the global
 ;;; environment, then return what the standard says the macro returns.
@@ -765,7 +780,8 @@
 (defun evaluate-definition (s form)
   (let ((results (multiple-value-list (evaluate-source form)))
         (op (car form)))
-    (cond ((member op (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")))
+    (cond ((member op (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")
+                            (standard-name s "MACROLET") (standard-name s "SYMBOL-MACROLET")))
            (values-list results))
           ((eq op (standard-name s "DEFCLASS")) (find-class (second form)))
           ((eq op (standard-name s "DEFGENERIC")) (fdefinition (second form)))
