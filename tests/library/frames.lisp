@@ -16,3 +16,14 @@
 (let ((*fr-state* :outer) (seen nil)) (list (catch 'fr-exit (let* ((*fr-state* :inner) (*fr-state* (list *fr-state*))) (progv '(*print-base*) '(9) (unwind-protect (throw 'fr-exit :exit) (setq seen (fr-observe)))))) seen (fr-observe)))
 (progv '(*fr-state*) '(:dynamic) (list (fr-bind :nested) (fr-observe)))
 (fr-observe)
+
+;; A callee with no keyword arguments must leave any caller packet
+;; intact. Supplied NIL, duplicate keys and rest lists still participate.
+(progn (defun fr-key (x &optional (y (+ x 1) yp) &rest args &key (z (+ y 2) zp)) (values x y yp z zp args)) t)
+(multiple-value-list (fr-key 7))
+(multiple-value-list (fr-key 7 9))
+(multiple-value-list (fr-key 7 9 :z nil :z 2))
+(multiple-value-list (fr-key 7 9 :other 0 :allow-other-keys t))
+(multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5) (fr-key 10)))
+(progn (defun fr-key-zero (&key (x 5) (y (+ x 2))) (values x y)) t)
+(list (multiple-value-list (fr-key-zero)) (multiple-value-list (fr-key-zero :x 3)))

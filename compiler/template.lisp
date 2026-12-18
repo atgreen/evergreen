@@ -706,6 +706,32 @@
        (octets c #xf3 #x48 #xab #x4c #x89 #xdf) ; rep stosq, rdi=r11
        (when ranged (octets c #x48 #x8b #x0c #x24))))))
 
+(defun keyword-drain-sites (operations)
+  ;; SCAN-KEYS runs before any defaults. With no surplus arguments its
+  ;; first pop produces two NILs and its final BIND-VALUES drops an
+  ;; empty packet. Only elide that packet for this initial key loop.
+  (let ((tail operations))
+    (loop while (member (second (car tail)) '(:nil :symbol)) do (pop tail))
+    (let ((head (pop tail)) (value (pop tail)) (done (pop tail))
+          (key (pop tail)) (odd (pop tail)))
+      (when (and (eq (second head) :label)
+                 (eq (second value) :pop-value)
+                 (eq (second done) :branch-nil) (eql (third done) (fourth value))
+                 (eq (second key) :pop-value)
+                 (eq (second odd) :branch-nil) (eql (third odd) (fourth key)))
+        ;; A missing value jumps over all matching and rest-list work.
+        ;; The validation suffix may branch or signal an arity error
+        ;; but cannot call another function or consume another packet.
+        (loop for op = (pop tail) while op do
+          (when (and (eq (second op) :jump) (eql (third op) (third head)))
+            (let ((end (pop tail)))
+              (when (and (eq (second end) :label) (eql (third end) (fourth done)))
+                (loop while (member (second (car tail)) '(:branch-nil :jump :label :check-end))
+                      do (pop tail))
+                (when (and (eq (second (car tail)) :bind-values) (null (cddar tail)))
+                  (return (cons (first value) (caar tail))))))
+            (return nil)))))))
+
 (defun rest-drain-sites (operations)
   ;; Recognize only the front end's initial PACKET-LIST loop. Optional
   ;; defaults before it must not call, poll or touch another packet.
@@ -2324,15 +2350,19 @@
     (assert (and minimum rest-p (not return-roots)))
     (let ((total (+ homes (mod homes 2) (* 2 +stack-rest-limit+))))
       (if (<= total +home-limit+) (setf homes total) (setf stack-rest-site nil))))
-  (let ((c (make-body-code :runtime-ok (not (or return-roots shuffle))))
-        (frame (entry-frame-size homes minimum))
-        (environment (environment-home operations arity))
-        (exact-rest nil) (return-labels nil)
-        (drain (and rest-p minimum (<= arity 128) (rest-drain-sites operations)))
-        (bad-arity (fresh-label)) (transfer (fresh-label)) (symbol-calls nil)
-        (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
-        (cold-arithmetic nil)
-        (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
+  (let* ((c (make-body-code :runtime-ok (not (or return-roots shuffle))))
+         (frame (entry-frame-size homes minimum))
+         (environment (environment-home operations arity))
+         (exact-rest nil) (return-labels nil)
+         (keys (and rest-p minimum (<= arity 128) (keyword-drain-sites operations)))
+         ;; Only the canonical emitter can skip the loop outright. An
+         ;; assigned body still executes its normal edge and reload moves.
+         (keys-done (and keys (not shuffle) (not selected) (fresh-label)))
+         (drain (or keys (and rest-p minimum (<= arity 128) (rest-drain-sites operations))))
+         (bad-arity (fresh-label)) (transfer (fresh-label)) (symbol-calls nil)
+         (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
+         (cold-arithmetic nil)
+         (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
@@ -2476,7 +2506,7 @@
               (assert (= end (pc c))))))
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
-        (when (and drain (not *profile-t1*) (not environment) (<= arity 7))
+        (when (and drain (not keys) (not *profile-t1*) (not environment) (<= arity 7))
           (setf exact-rest (rest-entry-plan operations minimum (1- arity) drain
                                             stack-rest-site shuffle c #'load-home #'store-home)))
         (if minimum
@@ -2557,6 +2587,10 @@
              (funcall encoder replacement c #'load-home #'store-home))
             (:label
              (destructuring-bind (name) operands
+               ;; The prefix has set every key and supplied flag to NIL.
+               ;; Test once on entry, before the loop's backward target.
+               (when (and keys-done (eql (car keys) (caar remaining)))
+                 (empty-rest-branch #x86 keys-done))
                (mark-label c name)
                (when (and shuffle (member name landings))
                  (funcall shuffle :landing id c #'load-home #'store-home))))
@@ -2971,7 +3005,7 @@
             ((:nth-value :extend-values :peek-primary :take-primary)
              (emit-packet-result c op operands bad-list transfer #'load-home #'store-home))
             (:pop-value
-             (if (eql id (car drain))
+             (if (and (not keys-done) (eql id (car drain)))
                  (let ((nonempty (fresh-label)) (ready (fresh-label)))
                    (empty-rest-branch #x87 nonempty)
                    (emit #x49 #x8b #x47 +exec-nil+ #x48 #x89 #xc2)
@@ -2986,6 +3020,9 @@
              (cond (register-bind
                     (emit-register-bind c operands #'store-home (eq register-bind :recover))
                     (setf register-bind nil))
+                   ((and keys-done (eql id (cdr keys)))
+                    (emit-bind-values c operands #'store-home)
+                    (mark-label c keys-done))
                    ((eql id (cdr drain))
                     (assert (null operands))
                     (let ((done (fresh-label)))
