@@ -773,3 +773,34 @@ before the end of a 7.13 s recording. Lowering input heat to 131072
 moved the sampled work to T2. Five repeated decodes after two warmups
 used 2.38% fewer instructions across two pairs, with split cycle results.
 The combined changes above leave CL-JSON slightly more expensive.
+
+### FORMAT, frame loads, MAPCAR, promotion capacity and branches
+
+[Application counters](numeric-1aa11c72.svg) · [18 observations](numeric-1aa11c72.csv)
+
+Two reversed groups on CPUs 2 and 3 compared b19580ab, 1aa11c72
+and SBCL 2.6.11 with the same first-run protocol. Other CPUs ran
+validation. CL-JSON cycles fell in both groups. CL-PPCRE split, with
+28.29 billion instructions in the first new run and 27.29 billion
+in the second.
+
+| Application | Instructions | Cycles | New instructions / SBCL | New cycles / SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | −4.23% | −5.18% | 5.57× | 6.15× |
+| CL-PPCRE | +1.64% | −0.28% | 12.42× | 14.55× |
+| Babel | −1.39% | −2.10% | 16.48× | 11.61× |
+
+At c819dcad, the CL-JSON application profile showed 220 samples
+in T1 RASSOC-EQ out of 7,763. Eight internal functions filled the
+shared promotion slots. Extending that allowance to 16 admitted
+RASSOC-EQ in both subsequent comparison runs and cut CL-JSON
+cycles by 1.52% in isolation. The final eight slots remain reserved
+for applications. At 1aa11c72, T1 RASSOC-EQ accounted for 63 samples
+out of 6,908. The runtime control handler led with 282 samples.
+
+SBCL's 78-byte RASSOC-EQ compares its cursor with NIL directly.
+The EGCL T1 scan at c819dcad built a Boolean in a stack slot and
+tested it again. Lowering negative conditions as branches removed
+43 bytes from the 896-byte scan. A separate DOLIST rewrite reduced
+it further to 758 bytes but increased cycles across all three
+applications, so the measurements above exclude that rewrite.
