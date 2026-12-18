@@ -587,6 +587,15 @@ unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[u
     let int = |v: usize| unsafe { crate::data::integer(v) };
     let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
     let result = (|| {
+        // A 63-bit operand shifted by up to 62 bits fits in i128.
+        // Keep the limb path for results that need a bignum.
+        if op >> 1 == 4
+            && let Some(n) = small(x)
+            && let Some(count @ 0..=62) = rest.first().copied().and_then(small)
+            && let Some(word) = crate::data::fixnum((n as i128) << count)
+        {
+            return Some(word);
+        }
         let a = int(x)?;
         let b = || rest.first().copied();
         Some(match op >> 1 {

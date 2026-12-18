@@ -25,6 +25,7 @@
 (loop for a in (subseq *edges* 6) nconc (loop for b in *edges* unless (zerop b) collect (list (mod a b) (rem a b) (/ a b))))
 (loop for a in *edges* collect (list (gcd a 360) (gcd a (expt 6 40)) (lcm a 12) (abs a) (signum a) (minusp a) (plusp a) (zerop a) (evenp a) (oddp a)))
 (loop for a in *edges* collect (list (integer-length a) (logcount a) (lognot a) (ash a 70) (ash a -3) (ash a -70) (ash a -200)))
+(loop for a in *edges* collect (loop for k in (list 0 1 6 61 62 63) collect (ash a k)))
 (loop for a in *edges* collect (list (logand a (1- (expt 2 70))) (logior a (expt 2 80)) (logxor a -1) (logand a -256) (logand a 255) (logbitp 65 a) (logbitp 3 a)))
 (loop for a in *edges* collect (list (ldb (byte 8 64) a) (ldb (byte 70 0) a) (ldb (byte 3 1) a) (dpb 5 (byte 4 64) a) (mask-field (byte 8 60) a)))
 (list (isqrt (expt 10 41)) (isqrt (1- (expt 2 128))) (isqrt (expt 2 62)) (sqrt (expt 10 40)) (sqrt (float (expt 10 40) 1d0)))
