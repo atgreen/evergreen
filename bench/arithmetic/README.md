@@ -4921,3 +4921,22 @@ A separate control with untyped SBCL 2.6.10 (speed 3, safety 1,
 debug 0) on CPU 4 used generic arithmetic calls. Five warmup and
 50 measured million-step calls per process gave median CPU times
 of 4.22 and 4.23 ns per step respectively over 21 processes.
+
+## Double sums at 2aabcfa9
+
+![Two batches of checked double sums](reduction-2aabcfa9.svg)
+
+The byte reduction also matched the end of a floating-point sum. Both
+EGCL tiers emitted PSADBW and took the scalar fallback on every double.
+Both now emit ADDSD, as SBCL does. Ten sums of 513 doubles allocated
+164,320 bytes in the broken T2 path. The repaired T1 and T2 each allocate
+160 bytes. The loop-worker test measures the reductions alone.
+
+Feed [the checked loop](reduction.lisp) on standard input to each plain
+EGCL build and SBCL. Require REDUCTION-PASSED. The [six groups](reduction-2aabcfa9.csv)
+alternated b7517396, 2aabcfa9 and SBCL with the reverse on CPUs 0 and 1.
+Each process ran two batches separated by 300 ms. Each batch checks
+4,096 results, so these allocation counts also include validation.
+First-batch medians fell from 55.10 to 1.05 ms and second-batch medians
+from 68.41 to 3.34 ms. SBCL reported 2 and 3 ms with millisecond
+resolution. These measurements cover the reduction and its result check.

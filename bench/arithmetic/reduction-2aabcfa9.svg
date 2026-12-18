@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 525" style="font:16px sans-serif;fill:#162d46"><rect width="980" height="525" fill="#f7f9fc"/>
+<text x="32" y="40" font-size="27">Double sums   /   elapsed time in milliseconds</text>
+<text x="32" y="72" font-size="16">4,096 checked sums of 513 doubles. Each bar shows the median. Dots show six fresh processes.</text>
+<text x="32" y="115" font-size="21">First batch</text>
+<text x="32" y="150" font-size="16">b7517396</text>
+<text x="850" y="150" font-size="16">55.096 ms</text>
+<rect x="180" y="135" width="275.48" height="18" fill="#657891"/>
+<circle cx="455.31" cy="161" r="3" fill="#657891"><title>55.062 ms</title></circle>
+<circle cx="742.21" cy="161" r="3" fill="#657891"><title>112.442 ms</title></circle>
+<circle cx="455.65" cy="161" r="3" fill="#657891"><title>55.131 ms</title></circle>
+<circle cx="536.37" cy="161" r="3" fill="#657891"><title>71.274 ms</title></circle>
+<circle cx="454.74" cy="161" r="3" fill="#657891"><title>54.948 ms</title></circle>
+<circle cx="454.76" cy="161" r="3" fill="#657891"><title>54.952 ms</title></circle>
+<text x="32" y="194" font-size="16">2aabcfa9</text>
+<text x="850" y="194" font-size="16">1.047 ms</text>
+<rect x="180" y="179" width="5.23" height="18" fill="#058376"/>
+<circle cx="185.23" cy="205" r="3" fill="#058376"><title>1.046 ms</title></circle>
+<circle cx="185.25" cy="205" r="3" fill="#058376"><title>1.050 ms</title></circle>
+<circle cx="190.66" cy="205" r="3" fill="#058376"><title>2.131 ms</title></circle>
+<circle cx="185.22" cy="205" r="3" fill="#058376"><title>1.043 ms</title></circle>
+<circle cx="185.24" cy="205" r="3" fill="#058376"><title>1.048 ms</title></circle>
+<circle cx="185.23" cy="205" r="3" fill="#058376"><title>1.046 ms</title></circle>
+<text x="32" y="238" font-size="16">SBCL 2.6.11</text>
+<text x="850" y="238" font-size="16">2.000 ms</text>
+<rect x="180" y="223" width="10.00" height="18" fill="#b56527"/>
+<circle cx="190.00" cy="249" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<circle cx="190.00" cy="249" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<circle cx="190.00" cy="249" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<circle cx="190.00" cy="249" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<circle cx="185.00" cy="249" r="3" fill="#b56527"><title>1.000 ms</title></circle>
+<circle cx="190.00" cy="249" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<text x="32" y="305" font-size="21">Second batch</text>
+<text x="32" y="340" font-size="16">b7517396</text>
+<text x="850" y="340" font-size="16">68.413 ms</text>
+<rect x="180" y="325" width="342.06" height="18" fill="#657891"/>
+<circle cx="526.19" cy="351" r="3" fill="#657891"><title>69.238 ms</title></circle>
+<circle cx="797.69" cy="351" r="3" fill="#657891"><title>123.538 ms</title></circle>
+<circle cx="517.94" cy="351" r="3" fill="#657891"><title>67.588 ms</title></circle>
+<circle cx="633.04" cy="351" r="3" fill="#657891"><title>90.608 ms</title></circle>
+<circle cx="465.20" cy="351" r="3" fill="#657891"><title>57.041 ms</title></circle>
+<circle cx="511.29" cy="351" r="3" fill="#657891"><title>66.258 ms</title></circle>
+<text x="32" y="384" font-size="16">2aabcfa9</text>
+<text x="850" y="384" font-size="16">3.344 ms</text>
+<rect x="180" y="369" width="16.72" height="18" fill="#058376"/>
+<circle cx="196.44" cy="395" r="3" fill="#058376"><title>3.287 ms</title></circle>
+<circle cx="195.75" cy="395" r="3" fill="#058376"><title>3.149 ms</title></circle>
+<circle cx="196.21" cy="395" r="3" fill="#058376"><title>3.241 ms</title></circle>
+<circle cx="197.01" cy="395" r="3" fill="#058376"><title>3.402 ms</title></circle>
+<circle cx="197.96" cy="395" r="3" fill="#058376"><title>3.591 ms</title></circle>
+<circle cx="197.00" cy="395" r="3" fill="#058376"><title>3.401 ms</title></circle>
+<text x="32" y="428" font-size="16">SBCL 2.6.11</text>
+<text x="850" y="428" font-size="16">3.000 ms</text>
+<rect x="180" y="413" width="15.00" height="18" fill="#b56527"/>
+<circle cx="195.00" cy="439" r="3" fill="#b56527"><title>3.000 ms</title></circle>
+<circle cx="190.00" cy="439" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<circle cx="195.00" cy="439" r="3" fill="#b56527"><title>3.000 ms</title></circle>
+<circle cx="195.00" cy="439" r="3" fill="#b56527"><title>3.000 ms</title></circle>
+<circle cx="190.00" cy="439" r="3" fill="#b56527"><title>2.000 ms</title></circle>
+<circle cx="195.00" cy="439" r="3" fill="#b56527"><title>3.000 ms</title></circle>
+<text x="32" y="500" font-size="16">Linux x86-64, CPUs 0 and 1. SBCL reports whole milliseconds. Treat small timing differences with caution.</text>
+</svg>
