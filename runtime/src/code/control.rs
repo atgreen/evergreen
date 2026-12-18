@@ -111,6 +111,10 @@ struct GlobalRead {
 const _: () = {
     use std::mem::offset_of;
     assert!(offset_of!(Chain<'static>, global_reads) == 0);
+    assert!(offset_of!(Chain<'static>, movable_reads) == CHAIN_MOVABLE_READS as usize);
+    assert!(size_of::<[usize; 2]>() == ALIGNMENT as usize);
+    assert!(MOVABLE_READ_SLOTS.is_power_of_two());
+    assert!(SYMBOL_VALUE_OFFSET as usize == 4 * size_of::<usize>());
     assert!(offset_of!(GlobalRead, key) == 0);
     assert!(offset_of!(GlobalRead, address) == GLOBAL_READ_ADDRESS as usize);
     assert!(size_of::<GlobalRead>() == GLOBAL_READ_STRIDE as usize);
@@ -120,6 +124,9 @@ const _: () = {
 #[derive(Default)]
 pub(super) struct Chain<'a> {
     global_reads: [GlobalRead; GLOBAL_READ_SLOTS as usize],
+    // Derived only from live bindings or validated heap symbols. The
+    // record remains the root. Discard all copies before roots can move.
+    movable_reads: [[usize; 2]; MOVABLE_READ_SLOTS as usize],
     tokens: Tokens,
     bindings: Table,
     globals: &'a mut [AtomicUsize],
@@ -173,8 +180,7 @@ impl<'a> Chain<'a> {
     // Only one native stack owns the shared chain at a time. Leave the
     // globals and property lists in place when switching execution.
     pub(super) fn swap_local(&mut self, local: &mut Local) {
-        self.global_reads.fill(GlobalRead::default());
-        self.fresh_heads = None;
+        self.invalidate_reads();
         std::mem::swap(&mut self.tokens, &mut local.tokens);
         std::mem::swap(&mut self.bindings, &mut local.bindings);
         std::mem::swap(&mut self.records, &mut local.records);
@@ -207,6 +213,21 @@ impl<'a> Chain<'a> {
     /// The lowest record a transfer may select.
     fn selectable(&self) -> usize {
         if self.propagate { 0 } else { self.floor }
+    }
+
+    fn invalidate_reads(&mut self) {
+        self.global_reads.fill(GlobalRead::default());
+        self.movable_reads.fill([0; 2]);
+        self.fresh_heads = None;
+    }
+
+    fn remember_read(&mut self, symbol: usize, local: Option<usize>) {
+        let slot = (symbol / ALIGNMENT as usize) % MOVABLE_READ_SLOTS as usize;
+        self.movable_reads[slot] = match local {
+            Some(v) if v == RESERVED_TAG as usize => [0; 2],
+            Some(v) => [symbol, v],
+            None => [symbol, RESERVED_TAG as usize],
+        };
     }
 
     fn fresh_bucket(symbol: usize) -> usize {
@@ -250,6 +271,7 @@ impl<'a> Chain<'a> {
     // No allocation between reserving the record and pushing it. If
     // the index is invalid, the next lookup will rebuild all links.
     fn bind_fresh(&mut self, symbol: usize, value: usize) -> Kind {
+        self.remember_read(symbol, Some(value));
         let previous = match &mut self.fresh_heads {
             Some(heads) => std::mem::replace(
                 &mut heads[Self::fresh_bucket(symbol)],
@@ -261,6 +283,7 @@ impl<'a> Chain<'a> {
     }
 
     fn forget_fresh(&mut self, symbol: usize, previous: usize) {
+        self.movable_reads[(symbol / ALIGNMENT as usize) % MOVABLE_READ_SLOTS as usize] = [0; 2];
         if let Some(heads) = &mut self.fresh_heads {
             let head = &mut heads[Self::fresh_bucket(symbol)];
             debug_assert_eq!(*head, self.records.len() + 1);
@@ -278,8 +301,9 @@ impl<'a> Chain<'a> {
         if symbol & TAG_MASK as usize != HEAP_TAG as usize {
             return None;
         }
-        if let Some(value) = self.fresh_cell(symbol) {
-            return Some(*value);
+        if let Some(value) = self.fresh_cell(symbol).copied() {
+            self.remember_read(symbol, Some(value));
+            return Some(value);
         }
         let base = symbol - HEAP_TAG as usize;
         let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
@@ -287,7 +311,8 @@ impl<'a> Chain<'a> {
             return None;
         }
         // Block 2, word 0. Use the same acquire load in team and solo mode.
-        let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(base + 4 * size_of::<usize>());
+        self.remember_read(symbol, None);
+        let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(base + SYMBOL_VALUE_OFFSET as usize);
         Some(unsafe { &*cell }.load(Ordering::Acquire))
     }
 
@@ -340,8 +365,7 @@ impl<'a> Chain<'a> {
     }
 
     pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.global_reads.fill(GlobalRead::default());
-        self.fresh_heads = None;
+        self.invalidate_reads();
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
     }
 
@@ -361,8 +385,7 @@ impl<'a> Chain<'a> {
     }
 
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.global_reads.fill(GlobalRead::default());
-        self.fresh_heads = None;
+        self.invalidate_reads();
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
             .chain(self.plists.iter_mut())
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
@@ -477,6 +500,7 @@ fn movable_binding_index_tracks_roots_and_execution() {
     let collision = name + FRESH_BUCKETS * ALIGNMENT as usize;
     let moved = name + ALIGNMENT as usize;
     let kind = chain.bind_fresh(name, 42);
+    assert_eq!(chain.movable_reads[1], [name, 42]);
     chain.records.push(Record {
         owner: 1,
         depth: 0,
@@ -489,14 +513,19 @@ fn movable_binding_index_tracks_roots_and_execution() {
     assert_eq!(chain.fresh_cell(moved), None);
     // Simulate relocation into a previously empty bucket.
     *chain.roots().next().unwrap() = moved;
+    assert_eq!(chain.movable_reads[1], [0; 2]);
     assert_eq!(chain.fresh_cell(name), None);
     assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
+    chain.remember_read(moved, Some(42));
     let mut parked = Local::default();
     chain.swap_local(&mut parked);
+    assert_eq!(chain.movable_reads[2], [0; 2]);
     assert_eq!(chain.fresh_cell(moved), None);
     chain.swap_local(&mut parked);
     assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
+    chain.remember_read(moved, Some(42));
     *chain.local_roots().next().unwrap() = name;
+    assert_eq!(chain.movable_reads[2], [0; 2]);
     assert_eq!(chain.fresh_cell(moved), None);
     assert_eq!(chain.fresh_cell(name).copied(), Some(42));
     let mut pending = CONTROL_ERROR;
@@ -805,6 +834,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
         chain.special(index, Some(value))
     } else if let Some(cell) = chain.fresh_cell(symbol) {
         *cell = value;
+        chain.remember_read(symbol, Some(value));
         Some(value)
     } else {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };

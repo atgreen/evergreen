@@ -317,6 +317,16 @@ def check_saved_cells(call, dump, disabled):
                 '(egcl-ext:gc :full t) (list (symbol-value s) '
                 '(progv (list s) (list nil) (list (boundp s) (symbol-value s))) '
                 '(symbol-value s) (progn (makunbound s) (boundp s))))') == "((42) (T NIL) (42) NIL)"
+    # BOUNDP and SYMBOL-VALUE must agree on a shadowed unbound slot.
+    # A cached local value must survive neither a write nor a stack exit.
+    assert call('(let ((s (make-symbol "SHADOW"))) (set s 4) '
+                '(list (symbol-value s) (progn (set s 5) (symbol-value s)) '
+                '(progv (list s) nil (list (boundp s) '
+                '(handler-case (symbol-value s) (unbound-variable () :missing)) '
+                '(progn (set s (list 6)) (symbol-value s)) '
+                '(progn (egcl-ext:gc :full t) (symbol-value s)) '
+                '(progn (makunbound s) (boundp s)))) (symbol-value s)))') == (
+                    "(4 5 (NIL :MISSING (6) (6) NIL) 5)")
     # Repeated reads must follow rebinding, writes and non-local exits
     # even with intervening control records and a moving collection.
     assert call('(let* ((s (make-symbol "DEEP")) '

@@ -1288,10 +1288,35 @@
         (assert (and (<= 1 raw count) (< raw #x8000) (< count +mixed-word-mask+)))
         (logior +mixed-size+ (ash raw +raw-count-shift+) count))))
 
+(defun emit-movable-read (c inputs slow done)
+  ;; Exact symbol identity proves a validated heap symbol in this
+  ;; execution. A zero key is empty. Both homes are live across a miss.
+  (octets c #x48 #x8b #x95) (little c (* -8 (1+ (first inputs))) 4)
+  (octets c #x48 #x85 #xd2 #x0f #x84) (reference c 0 slow)
+  (octets c #x89 #xd1 #x81 #xe1)
+  (little c (* +alignment+ (1- +movable-read-slots+)) 4)
+  (octets c #x49 #x8b #x87) (little c +exec-chain+ 4)
+  (octets c #x48 #x39 #x94 #x08) (little c +chain-movable-reads+ 4)
+  (octets c #x0f #x85) (reference c 0 slow)
+  (octets c #x48 #x8b #x84 #x08) (little c (+ +chain-movable-reads+ +word+) 4)
+  ;; CMOVE can read its source unconditionally. A hit always has a
+  ;; valid atomic global word, even when a local binding shadows it.
+  (octets c #x48 #x83 #xf8 +reserved-tag+
+            #x48 #x0f #x44 #x42 (- +symbol-value-offset+ +heap-tag+)
+            #x48 #x83 #xf8 +marker-tag+ #x48 #x0f #x44 #x85)
+  (little c (* -8 (1+ (second inputs))) 4)
+  (octets c #xe9) (reference c 0 done))
+
 (defun emit-buffer-call (c helper plan inputs homes transfer &key (raw 0))
   ;; Noncollecting SysV helper. Both allocators have spilled live words.
   ;; Stack arguments are a temporary contiguous slice in source order.
-  (let ((n (length inputs)))
+  (let* ((n (length inputs))
+         (done (when (and (= helper +exec-symbol-cell+) (eql plan 0) (= n 2) (zerop raw))
+                 (fresh-label))))
+    (when done
+      (let ((slow (fresh-label)))
+        (emit-movable-read c inputs slow done)
+        (mark-label c slow)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
     (loop for h in (reverse inputs) for i from 0 do
       (assert (<= 0 h (1- homes)))
@@ -1310,7 +1335,8 @@
     (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
         (octets c #x49 #x83 #x7f +exec-pending+ 0 #x0f #x85)
         (octets c #x48 #x85 #xc0 #x0f #x84))
-    (reference c 0 transfer)))
+    (reference c 0 transfer)
+    (when done (mark-label c done))))
 
 (defun emit-fixnum-hash (c)
   ;; RAX holds the tagged word. Mix high and low bits before taking

@@ -246,6 +246,30 @@ An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
 It does not decode machine code or provide an untrusted module sandbox.
 
+## Reading special variables on Linux x86-64
+
+The execution word at offset 168 points to the active control chain.
+Primitive version 68 reserves its first 128 bytes for eight pairs of
+64-bit words. An image symbol with index I selects slot I modulo 8.
+A key of I + 1 validates the address of the atomic global word. A
+dynamic binding invalidates that slot. Only a successful global
+lookup can repopulate it. A zero key, a mismatch or an unbound value
+takes the ordinary control path.
+
+Version 69 adds 32 pairs at offset 128. A movable symbol S selects
+slot (S >> 4) modulo 32. The first word must equal S and be nonzero.
+The second word holds the current local value or RESERVED-TAG (15)
+for a global. Global reads reload the aligned word 32 bytes from the
+untagged symbol base. Only a checked heap symbol can populate this
+table, so the x86 conditional move can always read its source. An
+unbound marker selects the default supplied to this particular read.
+
+Binding or writing a local updates its slot. Popping the binding
+clears it, including during non-local exit. The authoritative bindings
+remain in traced records. Every root walk and stack switch discards
+both tables. No poll or allocation can occur between validation and
+use. Rebuild saved code when changing these layout versions.
+
 ## Checking the primary value of a saved packet
 
 Primitive version 67 adds PEEK-PRIMARY at execution offset 440 and
