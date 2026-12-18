@@ -489,8 +489,17 @@ against the pinned symbol pool bounds and stride. Recover the pool index
 and use the same active binding or atomic default as compiled references.
 For a movable symbol, the collector traces the global value in the symbol
 itself. Publish the cons frontier before the old-to-young store barrier.
-This path is single-mutator. PROGV still needs execution-local binding
-indices for symbols created at runtime.
+PROGV links movable bindings in 32 buckets on the active control
+chain. Each bucket points to the newest matching bucket record by
+one-based index. Check the symbol identity before using its value.
+Indices survive record vector growth. Both normal return and transfer
+restore the previous bucket head.
+
+A collection may change a symbol's bucket. Discard the heads before
+visiting roots and on a fiber switch. While the index is absent, binding
+and unwinding only change the records. The next lookup rebuilds the
+links in stack order from the active execution. The index never holds
+a second copy of a Lisp value or a pointer into the record vector.
 
 At the Lisp level, `%current-value` returns NIL and T directly and
 reads the live cell on every other lookup. A binding to NIL counts

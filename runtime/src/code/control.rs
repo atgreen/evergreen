@@ -14,7 +14,7 @@ const CONTROL_ERROR: usize = 5;
 pub(super) const DELIVER: usize = 6;
 const UNBOUND_VARIABLE: usize = 7;
 const GO_BASE: usize = 1 << 31;
-const FRESH_BUCKETS: usize = 8;
+const FRESH_BUCKETS: usize = 32;
 
 // Opaque even immediates fit a tagged home. Never recycle a token, even
 // across independent executions that reuse the same native frame address.
@@ -76,7 +76,7 @@ enum Kind {
     Catch(usize),
     Binding(Undo),
     Progv,
-    Fresh([usize; 2]),
+    Fresh { pair: [usize; 2], previous: usize },
     Lexical { token: usize, tags: usize },
     Protect,
     Running { token: usize, target: usize },
@@ -109,9 +109,9 @@ pub(super) struct Chain<'a> {
     writers: &'a [usize],
     records: Vec<Record>,
     target: usize,
-    // Movable symbol => one-based binding record, or zero for global.
-    // These address keys are discarded before root traversal or a switch.
-    fresh_cache: [(usize, usize); FRESH_BUCKETS],
+    // One-based record indices, newest binding first. Symbol relocation
+    // or a stack switch invalidates the address-based bucket assignment.
+    fresh_heads: Option<[usize; FRESH_BUCKETS]>,
     /// Records below this index belong to Lisp frames suspended under a
     /// nested entry. Unless the entry propagates transfers, none may be
     /// selected: the native frames in between cannot be unwound.
@@ -154,7 +154,7 @@ impl<'a> Chain<'a> {
     // Only one native stack owns the shared chain at a time. Leave the
     // globals and property lists in place when switching execution.
     pub(super) fn swap_local(&mut self, local: &mut Local) {
-        self.fresh_cache.fill((0, 0));
+        self.fresh_heads = None;
         std::mem::swap(&mut self.tokens, &mut local.tokens);
         std::mem::swap(&mut self.bindings, &mut local.bindings);
         std::mem::swap(&mut self.records, &mut local.records);
@@ -193,25 +193,59 @@ impl<'a> Chain<'a> {
         (symbol / ALIGNMENT as usize) % FRESH_BUCKETS
     }
 
-    // Record indices survive Vec growth. Never cache the value: SET,
-    // MAKUNBOUND and writes by other threads must be visible immediately.
-    fn fresh_cell(&mut self, symbol: usize) -> Option<&mut usize> {
-        let entry = &mut self.fresh_cache[Self::fresh_bucket(symbol)];
-        if entry.0 != symbol {
-            let index = self.records.iter().rposition(|r| {
-                matches!(r.kind, Kind::Fresh([name, _]) if name == symbol)
-            });
-            *entry = (symbol, index.map_or(0, |i| i + 1));
+    // Rebuild lazily after a collection or stack switch. Only indices
+    // are duplicated here. Names and values stay in their traced records.
+    #[cold]
+    fn index_fresh(&mut self) {
+        let mut heads = [0; FRESH_BUCKETS];
+        for (i, record) in self.records.iter_mut().enumerate() {
+            if let Kind::Fresh { pair, previous } = &mut record.kind {
+                let head = &mut heads[Self::fresh_bucket(pair[0])];
+                *previous = std::mem::replace(head, i + 1);
+            }
         }
-        let Kind::Fresh([name, value]) = &mut self.records[entry.1.checked_sub(1)?].kind else {
-            unreachable!()
-        };
-        debug_assert_eq!(*name, symbol);
-        Some(value)
+        self.fresh_heads = Some(heads);
     }
 
-    fn forget_fresh(&mut self, symbol: usize) {
-        self.fresh_cache[Self::fresh_bucket(symbol)] = (0, 0);
+    fn fresh_cell(&mut self, symbol: usize) -> Option<&mut usize> {
+        if self.fresh_heads.is_none() {
+            self.index_fresh();
+        }
+        let mut cursor = self.fresh_heads.as_ref()?[Self::fresh_bucket(symbol)];
+        loop {
+            let slot = cursor.checked_sub(1)?;
+            let Kind::Fresh { pair, previous } = &self.records[slot].kind else {
+                unreachable!()
+            };
+            if pair[0] == symbol {
+                let Kind::Fresh { pair, .. } = &mut self.records[slot].kind else {
+                    unreachable!()
+                };
+                return Some(&mut pair[1]);
+            }
+            cursor = *previous;
+        }
+    }
+
+    // No allocation between reserving the record and pushing it. If
+    // the index is invalid, the next lookup will rebuild all links.
+    fn bind_fresh(&mut self, symbol: usize, value: usize) -> Kind {
+        let previous = match &mut self.fresh_heads {
+            Some(heads) => std::mem::replace(
+                &mut heads[Self::fresh_bucket(symbol)],
+                self.records.len() + 1,
+            ),
+            None => 0,
+        };
+        Kind::Fresh { pair: [symbol, value], previous }
+    }
+
+    fn forget_fresh(&mut self, symbol: usize, previous: usize) {
+        if let Some(heads) = &mut self.fresh_heads {
+            let head = &mut heads[Self::fresh_bucket(symbol)];
+            debug_assert_eq!(*head, self.records.len() + 1);
+            *head = previous;
+        }
     }
 
     /// SYMBOL must be a valid tagged value in this execution. No poll or
@@ -269,7 +303,7 @@ impl<'a> Chain<'a> {
     }
 
     pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.fresh_cache.fill((0, 0));
+        self.fresh_heads = None;
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
     }
 
@@ -282,14 +316,14 @@ impl<'a> Chain<'a> {
             .flat_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => std::slice::from_mut(tag),
                 Kind::Binding(undo) => undo.previous.as_mut_slice(),
-                Kind::Fresh(pair) => pair.as_mut_slice(),
+                Kind::Fresh { pair, .. } => pair.as_mut_slice(),
                 _ => &mut [],
             })
             .chain(bindings.roots())
     }
 
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.fresh_cache.fill((0, 0));
+        self.fresh_heads = None;
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
             .chain(self.plists.iter_mut())
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
@@ -312,7 +346,7 @@ impl<'a> Chain<'a> {
             match r.kind {
                 Kind::Binding(undo) => self.bindings.restore(undo),
                 Kind::Progv => {}
-                Kind::Fresh([name, _]) => self.forget_fresh(name),
+                Kind::Fresh { pair, previous } => self.forget_fresh(pair[0], previous),
                 Kind::Lexical { tags, .. }
                     if *pending >= GO_BASE && self.target == self.records.len() =>
                 {
@@ -355,23 +389,66 @@ impl<'a> Chain<'a> {
 }
 
 #[test]
-fn movable_binding_cache_tracks_roots_and_execution() {
+fn movable_bindings_skip_control_frames_and_restore_shadowed_values() {
+    let mut chain = Chain::default();
+    let name = HEAP_TAG as usize + ALIGNMENT as usize;
+    let other = name + FRESH_BUCKETS * ALIGNMENT as usize;
+    let mut packets = Packets::default();
+    let mut pending = CONTROL_ERROR;
+    for (owner, symbol, value) in [(1, name, 10), (2, other, 20), (3, name, 30)] {
+        let kind = chain.bind_fresh(symbol, value);
+        chain.records.push(Record { owner, depth: 0, landing: 0, kind });
+        // Grow the vector and interleave unrelated control records.
+        for _ in 0..128 {
+            chain.records.push(Record { owner, depth: 0, landing: 0, kind: Kind::Progv });
+        }
+        assert_eq!(chain.fresh_cell(symbol).copied(), Some(value));
+    }
+    assert_eq!(chain.fresh_cell(other).copied(), Some(20));
+    assert_eq!(chain.fresh_cell(name).copied(), Some(30));
+    // Move the middle binding to a different bucket. The inner binding
+    // must now link directly to the outer one after reconstruction.
+    let moved = other + ALIGNMENT as usize;
+    for root in chain.local_roots() {
+        if *root == other {
+            *root = moved;
+        }
+    }
+    assert_eq!(chain.fresh_cell(other), None);
+    assert_eq!(chain.fresh_cell(moved).copied(), Some(20));
+    assert_eq!(chain.fresh_cell(name).copied(), Some(30));
+    chain.unwind(3, &mut pending, &mut packets);
+    assert_eq!(chain.fresh_cell(name).copied(), Some(10));
+    assert_eq!(chain.fresh_cell(moved).copied(), Some(20));
+    // Unwinding while the index is invalid must not trust old links.
+    drop(chain.local_roots());
+    chain.unwind(2, &mut pending, &mut packets);
+    assert_eq!(chain.fresh_cell(moved), None);
+    assert_eq!(chain.fresh_cell(name).copied(), Some(10));
+    chain.unwind(1, &mut pending, &mut packets);
+    assert_eq!(chain.fresh_heads, Some([0; FRESH_BUCKETS]));
+    assert_eq!(chain.fresh_cell(name), None);
+}
+
+#[test]
+fn movable_binding_index_tracks_roots_and_execution() {
     let mut chain = Chain::default();
     // Synthetic identities used only for comparisons, never dereferenced.
     let name = HEAP_TAG as usize + ALIGNMENT as usize;
     let collision = name + FRESH_BUCKETS * ALIGNMENT as usize;
     let moved = name + ALIGNMENT as usize;
+    let kind = chain.bind_fresh(name, 42);
     chain.records.push(Record {
         owner: 1,
         depth: 0,
         landing: 0,
-        kind: Kind::Fresh([name, 42]),
+        kind,
     });
     assert_eq!(chain.fresh_cell(name).copied(), Some(42));
     assert_eq!(chain.fresh_cell(collision), None);
     assert_eq!(chain.fresh_cell(name).copied(), Some(42));
     assert_eq!(chain.fresh_cell(moved), None);
-    // Simulate relocation into a previously negative cache entry.
+    // Simulate relocation into a previously empty bucket.
     *chain.roots().next().unwrap() = moved;
     assert_eq!(chain.fresh_cell(name), None);
     assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
@@ -754,9 +831,7 @@ pub(super) unsafe extern "C" fn control(
                         Kind::Binding(undo)
                     } else if heap.objects.symbol_value(symbol).is_some() {
                         // try_reserve above guarantees the push below succeeds.
-                        let bucket = Chain::fresh_bucket(symbol);
-                        chain.fresh_cache[bucket] = (symbol, chain.records.len() + 1);
-                        Kind::Fresh([symbol, value])
+                        chain.bind_fresh(symbol, value)
                     } else {
                         exec.pending = exec.type_error;
                         return 0;
@@ -776,7 +851,7 @@ pub(super) unsafe extern "C" fn control(
             assert_eq!(record.owner, owner);
             match record.kind {
                 Kind::Progv => break,
-                Kind::Fresh([name, _]) => chain.forget_fresh(name),
+                Kind::Fresh { pair, previous } => chain.forget_fresh(pair[0], previous),
                 Kind::Binding(undo) => chain.bindings.restore(undo),
                 _ => unreachable!(),
             }

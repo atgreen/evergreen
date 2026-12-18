@@ -75,3 +75,85 @@ The probe median fell from 324 to 167 ms. The JSON median fell from
 4,138 reference samples had %SELF-VALUED-P on the stack, equivalent
 to about 0.33 seconds. The measured difference exceeds that estimate.
 Shared load and sampling variability limit attribution.
+
+## Reading temporary and global bindings
+
+```sh
+target/release/egcl <bench/packages/reads.lisp
+EGCL_AUTO_T2=0 target/release/egcl <bench/packages/reads.lisp
+sbcl --noinform --no-userinit --no-sysinit --non-interactive \
+  --eval '(declaim (optimize (speed 3) (safety 1)))' --load bench/packages/reads.lisp
+```
+
+Require READS-PASSED. COST gives the expected value (1 for global,
+2 for dynamic), CATCH depth, symbol count, repetitions, elapsed ticks
+and ticks per second. Each sample sums 500,000 reads. Timing excludes
+binding, control setup and checksum verification. The caller checks
+restoration after PROGV. Use the median of the last three of five
+samples. The sixteen symbols share a print name but have distinct
+identities.
+
+On Linux x86-64, a separate counter build at 8a0a9444 subtracted
+setup-only totals from a checked CL-JSON run with the same warm
+compiled-file cache. There were 35,370,173 value reads. Of those,
+32,870,155 used movable symbols and 17,135,045 found a temporary
+binding. The eight-entry cache missed 8,301,154 times. The stacks
+at those misses contained 269,844,709 records in total. A lookup
+can stop early, so this is an upper bound on records examined.
+Increasing the cache to 32 entries still left 6,201,656 misses.
+YASON had 1,380,034 value reads and only 69 movable cache misses.
+
+A single linked list of movable bindings removed the dependence on
+CATCH depth but slowed shallow reads with sixteen active bindings
+from about 33 to 45 ns. Splitting the Rust entry point to reduce
+register saves made little difference in the simple read loop.
+Expanding the Lisp check into both callers lost all four YASON pairs.
+The selected implementation indexes active bindings by address and
+links only the records in each bucket.
+
+A separate jitdump showed READ-VALUES and %CURRENT-VALUE installed
+at T2 while %SYMBOL-VALUE remained at T1. Both tiers of %CURRENT-VALUE
+still call the symbol helper at execution offset 312 and the control
+helper at offset 160 for the registry. SBCL 2.6.10 loaded a symbol
+index, read the thread slot, compared it with -1 and conditionally
+loaded the global value before checking for an unbound variable.
+The table uses automatic promotion, not a guarantee of T2 throughout.
+
+Nanoseconds per read including loop overhead on CPUs 6 and 7.
+Each EGCL column averages two process medians taken in opposite order.
+The one SBCL process ran between the pairs. Its clock resolves about
+2 ns per read at this sample size. The machine was under load.
+
+| Value | Symbols | Depth | Auto before | Auto after | T1 before | T1 after | SBCL |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Global | 1 | 0 | 68.3 | 68.5 | 67.9 | 68.5 | 10.0 |
+| Local | 1 | 0 | 73.9 | 67.6 | 68.9 | 68.4 | 10.0 |
+| Global | 16 | 0 | 67.4 | 45.5 | 62.7 | 48.7 | 4.0 |
+| Local | 16 | 0 | 58.9 | 47.0 | 60.4 | 51.0 | 4.0 |
+| Global | 16 | 64 | 107.1 | 40.3 | 111.0 | 48.6 | 4.0 |
+| Local | 16 | 64 | 106.0 | 41.3 | 109.9 | 50.0 | 4.0 |
+
+With the new index, the same number of movable reads visited
+22,035,055 bucket records. The 224 index rebuilds scanned 8,631
+records in total. YASON had 62 rebuilds scanning 867 records.
+Those diagnostic counts were collected separately from timing.
+
+Application seconds on the same shared host, relative to 8a0a9444.
+The usual five-round JSON workload ran on CPUs 2 and 3. The checked
+[YASON workload](../dispatch/README.md) ran on CPUs 4 and 5. Each
+pair used fresh processes with automatic tiering. Order alternated.
+
+| Pair | JSON before | JSON after | YASON before | YASON after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 16.1109 | 15.2945 | 2.4806 | 2.4484 |
+| 2 | 15.3690 | 15.1458 | 2.3635 | 2.3882 |
+| 3 | 15.3582 | 15.0451 | 2.3846 | 2.4081 |
+| 4 | 15.2872 | 15.1317 | 2.3695 | 2.3839 |
+
+JSON improved in all four pairs. Its median fell from 15.364 to
+15.139 seconds (1.5%). That is about 6.8 ns per movable read
+if the entire difference came from reads. The larger savings at
+depth 64 cannot be applied to all calls. YASON rose from 2.377
+to 2.398 seconds (0.9%), with three slower pairs. Its old cache
+already served almost all movable reads. The change trades a larger
+index per active control chain for less sensitivity to stack depth.
