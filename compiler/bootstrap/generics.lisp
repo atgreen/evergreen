@@ -326,13 +326,13 @@
           (return-from register-method nil))
         (if early
             (if (and (world-resident w)
-                     (eq qualifier :primary) (not reader) (null extra)
+                     (eq qualifier :primary) (not reader)
                      (member (length specs) '(1 2)))
-                ;; Keep small live bodies with their immutable method row.
-                ;; Temporary compiler helpers must not enter *LOADED-CORE*.
+                ;; Check default forms and nested captures in the lowered
+                ;; body too. Only fixed arity bodies can be inline targets.
                 (multiple-value-setq (body fields ignores-next)
                   (funcall (session-helper-installer s) s (list* 'lambda params forms)
-                           *source-environment* nil nil nil :method))
+                           *source-environment* nil nil nil (if extra :method-proof :method)))
                 (setf body (compile-helper s params forms *source-environment*)))
             (progn
               (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))

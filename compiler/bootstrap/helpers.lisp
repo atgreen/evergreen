@@ -337,7 +337,7 @@
                                (published-name
                                 (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))
-                         (if (eq kind :method)
+                         (if (member kind '(:method :method-proof))
                              (values fn fields (method-ignores-next-p core))
                              fn)))))
                (lift (compile-body)

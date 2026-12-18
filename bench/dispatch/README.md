@@ -264,3 +264,60 @@ Median CPU milliseconds in process order were 59.1 (original), 70.5
 (experiment), 73.1 (experiment), 60.1 (original). Allocation stayed
 unchanged. Promotion varied across runs on this shared host. We
 discarded the experiment because it showed no speedup.
+
+## Guarded primitive dispatch
+
+In a7559a68 the first ordinary lookup can populate a table indexed by
+primitive type. A hit calls the selected primary with the original
+argument. The method list must be identical, EQL specializers must miss
+and no auxiliary method or next-method continuation may be needed.
+The table is shared by T1 and T2. SBCL generates tests for the specific
+generic function. EGCL still runs its general type classifier and
+receiver profiling code.
+
+Results below are medians of four process medians with five samples
+per process on shared Linux x86-64. Three EGCL builds ran in alternating
+order on CPUs 4 and 5. The long run changed only the timed call in
+primitive.lisp from (mixed-values 20000) to (mixed-values 200000).
+SBCL 2.6.10 ran separately on the same CPUs. Concurrent validation jobs
+affected elapsed time. CPU time includes worker threads.
+
+| 1,200,000 calls | Elapsed ms | CPU ms | Bytes allocated |
+| --- | ---: | ---: | ---: |
+| d989c990 | 895.6 | 564.3 | 99,200,000 |
+| Experimental linear history | 528.5 | 257.1 | 0 |
+| a7559a68 type table | 569.3 | 258.2 | 0 |
+| SBCL | 29.0 | 14.7 | 0 |
+
+Both experiments bypassed the argument list and the remaining general
+method machinery on eligible hits. The measurements show no clear CPU
+advantage for indexing over searching six types. Indexing bounds the
+lookup cost as the history grows. EGCL still took about 18 times the
+SBCL CPU time. In the original 120,000-call test, all 20 samples of
+each experimental version reported zero bytes allocated.
+
+CL-JSON often supplies the optional stream to ENCODE-JSON. Commit
+689340ce extends the table lookup to this case. Four fresh pairs
+alternated order on CPUs 0 and 1 for CL-JSON and 2 and 3 for YASON.
+Times below are medians in seconds. CL-JSON CPU uses process ticks
+between GO and BENCH-DONE. YASON uses Lisp TIME.
+
+| Workload | a7559a68 elapsed | 689340ce elapsed | a7559a68 CPU | 689340ce CPU |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 14.218 | 13.570 | 13.315 | 12.785 |
+| YASON integers and strings | 2.613 | 2.775 | 2.513 | 2.502 |
+
+CL-JSON improved in all four pairs on both measures. YASON allocated
+391,447,904 bytes instead of 396,247,824 but lost two elapsed pairs.
+The comparison isolates the optional argument change. It does not
+remeasure the full branch against the original release or SBCL.
+
+A separate live compiler check added &optional y to CLASSIFY-VALUE
+and each of its methods in primitive.lisp and supplied NIL as the
+second argument in the loop. With 120,000 calls per sample and four
+fresh alternating pairs on CPUs 2 and 3, extending the compiler's
+next-method analysis to live methods with extra parameters changed
+the medians from 71.00 to 36.20 ms elapsed and from 69.06 to 41.52 ms
+CPU. Allocation fell from 24,640,000 to 3,840,000 bytes per sample.
+The remaining 32 bytes per call are consistent with the entry point
+building the rest list and then prepending the required argument.

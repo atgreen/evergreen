@@ -122,3 +122,13 @@
 (list (multiple-value-list (lib-optional-hit 4 :extra :label :ok)) (handler-case (lib-optional-hit 5 nil :bad t) (error () :invalid)))
 (progn (defmethod lib-optional-hit ((x integer) &optional y &key label) (list :new (call-next-method) y)) t)
 (list (lib-optional-hit 3 :a) (lib-optional-hit 4 :b) (lib-optional-hit 7 :c))
+
+;; Test the continuation with an omitted argument and an escaped closure.
+(progn (defgeneric lib-live-next (x &optional y)) t)
+(progn (defmethod lib-live-next ((x t) &optional y) (values x y)) t)
+(progn (defmethod lib-live-next ((x integer) &optional (y nil supplied)) (if supplied y (next-method-p))) t)
+(list (lib-live-next 1 :warm) (lib-live-next 2) (lib-live-next 3 nil))
+(progn (defmethod lib-live-next ((x integer) &optional y) (lambda () (call-next-method))) t)
+(progn (defparameter *old-next* (lib-live-next 1 :saved)) t)
+(progn (defmethod lib-live-next ((x integer) &optional y) (values y x)) t)
+(list (multiple-value-list (funcall *old-next*)) (multiple-value-list (lib-live-next 2 :new)))
