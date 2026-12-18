@@ -50,6 +50,35 @@ upstream. Each Lisp's output goes to `build/bench-apps/LISP.log`. A failed
 or timed-out workload has blank measurements. The runner continues and
 exits nonzero.
 
+## Compare two EGCL builds on CL-JSON
+
+Build each revision with plain `make` and keep both executables. Run on
+a quiet machine with the same CPU affinity for all three engines.
+
+```sh
+taskset -c 2,3 python3 bench/apps/paired.py path/to/original/egcl \
+    path/to/candidate/egcl build/bench-apps/json-pairs
+```
+
+The output directory must be new. Each of the 21 blocks runs both builds
+and SBCL in a seeded random order. Each process loads the same workload
+and checks the sum of IDs over five round trips. Each engine has its own
+cache. Setup, full collection after the run and idle sampling fall outside
+the timer. The driver clears EGCL tier and perf overrides.
+
+`samples.csv` records run order, elapsed seconds, process CPU seconds
+(including compiler threads), peak RSS and post-collection RSS. CPU time
+comes from Linux process ticks sampled around the timed region. The
+environment file records tick frequency, affinity, versions and EGCL
+executable hashes. Keep the revision IDs alongside those hashes.
+Each process has a separate log. A failed trial stops the comparison
+and preserves earlier rows.
+
+The reduction and fraction of the SBCL gap closed use the three elapsed
+medians. The paired estimate instead takes the median of within-block
+candidate/original ratios. Its 95% percentile interval resamples whole
+ratios 10,000 times with seed 5066. Use `--runs 1` for a smoke test.
+
 ## Diagnose CL-JSON
 
 After `make`, run `python3 bench/apps/diagnose-json.py` to collect

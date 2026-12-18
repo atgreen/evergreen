@@ -96,15 +96,25 @@ def prelude(lisp, name, deps):
     return "".join(f + "\n" for f in forms).encode()
 
 
+def cpu_ticks(pid):
+    # The parenthesized command can contain spaces and closing parentheses.
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return int(fields[11]) + int(fields[12])  # utime and stime across all threads
+
+
 def sample(lisp, command, name, deps, cache, log, timeout):
-    """One fresh process. Return seconds, peak KiB, idle KiB and optional first-run seconds."""
+    """Return elapsed seconds, peak and idle KiB, first-run seconds and CPU seconds."""
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     start = time.monotonic()
     child = subprocess.Popen(command, cwd=WORK, env=env, start_new_session=True,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT)
 
+    cpu = None
+
     def execute():
+        nonlocal cpu
+        ticks = cpu_ticks(child.pid)
         start = time.monotonic()
         child.stdin.write(GO)
         child.stdin.flush()
@@ -112,6 +122,7 @@ def sample(lisp, command, name, deps, cache, log, timeout):
                               start + timeout, "execution")
         if marker == b"BENCH-FAIL":
             raise Failed("the workload signalled an error")
+        cpu = (cpu_ticks(child.pid) - ticks) / os.sysconf("SC_CLK_TCK")
         return end - start
 
     first = None
@@ -147,7 +158,7 @@ def sample(lisp, command, name, deps, cache, log, timeout):
         child.stdin.close()
         tail, _ = child.communicate(timeout=30)
         log.write(tail)
-        return elapsed, peak, idle, first
+        return elapsed, peak, idle, first, cpu
     finally:
         if child.poll() is None:
             with_suppressed(os.killpg, child.pid, signal.SIGKILL)
@@ -262,7 +273,7 @@ def main():
                         print(f"  {status}; see {log_path}", flush=True)
                         failures += 1
                         break
-                    seconds, peak, idle, first = samples[-1]
+                    seconds, peak, idle, first, _ = samples[-1]
                     if first is not None:
                         print(f"  first call {first:.4f} s", flush=True)
                     print(f"  {seconds:.4f} s, peak {peak / 1024:.1f} MiB, idle {idle / 1024:.1f} MiB",
