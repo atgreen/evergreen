@@ -538,8 +538,13 @@
             '(standard-method method standard-object)))))
   (let ((names (%primitive-classes object)))
     (when names (return-from %classes names)))
-  (when (and (functionp object) (%generic-state object))
-    (return-from %classes '(standard-generic-function generic-function function standard-object)))
+  ;; Funcallable instances have already been unwrapped. A remaining
+  ;; function needs only the generic-function test.
+  (when (functionp object)
+    (return-from %classes
+      (if (%generic-state object)
+          '(standard-generic-function generic-function function standard-object)
+          '(function))))
   (when (vectorp object)
     (return-from %classes
       (cond ((bit-vector-p object) '(bit-vector vector array sequence))
@@ -556,7 +561,6 @@
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
   (cond ((%condition-p object) (%condition-classes object))
-        ((functionp object) '(function))
         (t (%structure-lineage object))))
 
 (defun %class-member-p (spec classes)
@@ -640,9 +644,17 @@
   ;; consulting a class entry, including when the value itself is NIL.
   (let* ((sorted nil) (order (cdr descriptor))
          (unary (and args order (null (cdr order))))
-         (owner (and unary profile (cdr methods) methods))
-         (history (and owner (svref profile 14)))
-         (current (and history (eq (car history) owner) (cdr history)))
+         (history (and profile (svref profile 14)))
+         ;; A binary generic whose second specializers are all T has
+         ;; the same cache key. The immutable method list owns that
+         ;; proof. Recheck it on replacement and always validate the tail.
+         (binary (and (cdr order) (null (cddr order)) (cdr args)
+                      profile (cdr methods)
+                      (or (eq methods (car history))
+                          (%receiver-only-methods methods))))
+         (receiver-only (or unary binary))
+         (owner (and receiver-only profile (cdr methods) methods))
+         (current (and owner history (eq (car history) owner) (cdr history)))
          (excluded (and current (car current)))
          (entries (and current
                        (not (and excluded (%excluded-receiver-p (car args) excluded)))
@@ -656,11 +668,11 @@
         (when (or (eq classes key)
                   (and classes (eq (car classes) (car key))
                        (equal (cdr classes) (cdr key))))
-          (%check-arguments (car descriptor) (cdr entry) (cdr args))
+          (%check-arguments (car descriptor) (cdr entry) (if unary (cdr args) (cddr args)))
           (return-from %applicable-methods (cdr entry)))))
     (loop while methods do
       (progn
-        (when (if unary
+        (when (if receiver-only
                   (let ((spec (car (third (car methods)))))
                     (cond ((eq spec t) t)
                           ((consp spec)
@@ -688,7 +700,7 @@
         ;; auxiliary or next method. Keep the rows for calls with a tail.
         (let ((index (%primitive-index (car args)))
               (table (second current)))
-          (when (and index (null (fourth (car descriptor)))
+          (when (and unary index (null (fourth (car descriptor)))
                      (or (null (cdr sorted)) (eighth (car sorted)))
                      (%only-primaries-p sorted))
             (let ((new (make-array 10 :initial-element nil)))
