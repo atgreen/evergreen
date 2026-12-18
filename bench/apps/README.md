@@ -1,4 +1,29 @@
 # Application comparison with SBCL
+## Babel after automatic promotion at f5ef1e48
+
+The [steady-state flamegraphs](flame-babel-steady.svg) cover six checked
+runs in one request after twelve warmups on CPUs 4 and 5. All eight
+conversion loops ran in T2. EGCL used 1.21 s of main-thread user CPU
+and SBCL used 0.39 s. The [difference by operation](flame-babel-steady.csv)
+puts 487 ms of the gap in decoding and 218 ms in encoding. EGCL had
+594 samples with no unknown leaves, SBCL 188 with one.
+
+Across those runs, EGCL spent 90 ms under binary LOGXOR and 53 ms
+under binary LOGIOR. In a separate instruction profile, SBCL's UTF-8
+decoder combined bits with an OR between registers at offset 0x10b9.
+EGCL's 614-byte T2 LOGIOR helper checks arity and both tags, subtracts,
+masks and adds even on the short path.
+
+### Sweeping identity hashes
+
+The collector probes the identity table for every dead pair. In a
+private build, scanning assigned hashes at each major collection
+reduced CL-JSON median pause time from 633 to 598 ms across five
+requests. Separate [four-pair counter runs](sparse-sweep.csv) on CPUs
+2 and 3 showed 1.72% fewer cycles for CL-JSON, 1.95% more for CL-PPCRE
+and 0.06% more for Babel. Elapsed and counter rows are separate
+experiments. [Fresh hash workload groups](sparse-hash.csv) were noisy.
+The mixed result did not justify changing the collector.
 
 ## Direct result writes at f5ef1e48
 
