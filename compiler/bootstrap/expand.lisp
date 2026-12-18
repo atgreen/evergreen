@@ -499,6 +499,21 @@
         (append (ldiff body rest) (cdr rest))
         body)))
 
+;; DEFTYPE defaults an unsupplied &OPTIONAL or &KEY parameter to * rather
+;; than NIL, unless it names its own default (CLHS DEFTYPE).
+(defun deftype-lambda-list (lambda-list)
+  ;; A dotted tail is a rest parameter and keeps its place.
+  (let ((mode nil) (out nil))
+    (loop while (consp lambda-list) do
+      (let ((p (pop lambda-list)))
+        (push (cond ((member p '(&optional &key)) (setf mode p) p)
+                    ((member p lambda-list-keywords) (setf mode nil) p)
+                    ((and mode (symbolp p)) (list p ''*))
+                    ((and mode (consp p) (null (cdr p))) (list (car p) ''*))
+                    (t p))
+              out)))
+    (nreconc out lambda-list)))
+
 (defun expander-lambda (s lambda-list body compiler-p &optional (name nil namep))
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
   ;; lambda list is retained for the target compiler in the load action.
@@ -645,7 +660,10 @@
                            (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
          (setf (gethash name table)
                (if modify-p (build-modify-expander s tail)
-                   (build-expander s (first tail) (rest tail) compiler-p nil name)))
+                   (build-expander s (if (eq table (session-types s))
+                                         (deftype-lambda-list (first tail))
+                                         (first tail))
+                                   (rest tail) compiler-p nil name)))
          (when (eq table (session-macros s))
            (let ((old (assoc name (session-source-macros s))))
              (if old (setf (cdr old) (gethash name table))
@@ -685,17 +703,13 @@
            (later (and loadp (world-resident w) (session-load-initializer s) t))
            (now (and mode (runtime-registration-p s "%REGISTER-TYPE"))))
       (when (and (or now later) (symbolp name) (user-home-p w name))
-        (let ((spec (gensym "SPEC")) (mode nil))
+        (let ((spec (gensym "SPEC")))
           (process-top-level
            s `(,(intern "%REGISTER-TYPE" (world-mop-package w)) ',name
                (,(standard-name s "FUNCTION")
                 (lambda (,spec)
                   (,(standard-name s "DESTRUCTURING-BIND")
-                   ,(loop for p in lambda-list
-                          collect (cond ((member p '(&optional &key)) (setf mode p) p)
-                                        ((member p lambda-list-keywords) (setf mode nil) p)
-                                        ((and mode (symbolp p)) (list p ''*))
-                                        (t p)))
+                   ,(deftype-lambda-list lambda-list)
                    (if (consp ,spec) (cdr ,spec) nil)
                    ,@(named-function-body name body (standard-name s "BLOCK"))))))
            now later))))))
