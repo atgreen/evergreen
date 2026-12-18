@@ -14,8 +14,15 @@ samples ranged from 3.701 to 4.517 s. Alexandria compilation rose
 from 420 to 515 ms. SBCL sort also rose from 212 to 375 ms. These
 sequential runs shared the machine with other tests. The alternating
 [dispatch controls](../dispatch/controls-c07a5414.csv) measured a
-0.09% drop in JSON cycles, so the elapsed regression needs a separate
-paired check.
+0.09% drop in JSON cycles, so we repeated the elapsed comparison.
+
+In [five randomized groups](recheck-c07a5414.csv) on CPUs 4 and 5,
+47966821 (original) took 3.423 s and c07a5414 (candidate) took 3.506 s.
+The 2.4% increase in medians was much smaller than the suite difference.
+The median within-group ratio was 0.943, with a 95% bootstrap interval
+of 0.921 to 1.196. The direction remains uncertain. The separate
+[seven-group comparison against eeef5066](../characters/json-c07a5414.svg)
+measured 3.399 s versus 0.892 s for SBCL.
 
 ## CL-JSON CPU profile at c07a5414
 
