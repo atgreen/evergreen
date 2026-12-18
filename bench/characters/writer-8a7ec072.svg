@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="540" viewBox="0 0 1030 540">
+<title>String output instructions by phase</title>
+<rect width="1030" height="540" fill="#f5f8fa"/>
+<style>text{font:18px system-ui,sans-serif;fill:#15354a}.heading{font-size:32px;font-weight:700}.value{font-weight:650}.small{font-size:16px;fill:#405a71}</style>
+<text x="38" y="56" class="heading">Work per character on the application thread</text>
+<text x="38" y="92">Median user instructions · 4,096 warmed streams · 256 characters per stream</text>
+<rect x="28" y="118" width="974" height="316" fill="white" rx="12"/>
+<rect x="48" y="143" width="16" height="16" fill="#006f72"/><text x="73" y="157">Append and grow</text>
+<rect x="270" y="143" width="16" height="16" fill="#e99845"/><text x="295" y="157">Drain</text>
+<text x="977" y="157" text-anchor="end" class="small">Combined</text>
+<text x="48" y="214">T1 literal forwarding</text><text x="48" y="235" class="small">be4dd948</text>
+<rect x="269" y="204" width="496.84" height="28" fill="#006f72"/><rect x="765.84" y="204" width="81.24" height="28" fill="#e99845"/><text x="977" y="225" text-anchor="end" class="value">289.04</text>
+<text x="48" y="289">Sparse writer frame</text><text x="48" y="310" class="small">8a7ec072</text>
+<rect x="269" y="279" width="481.08" height="28" fill="#006f72"/><rect x="750.08" y="279" width="81.13" height="28" fill="#e99845"/><text x="977" y="300" text-anchor="end" class="value">281.11</text>
+<text x="48" y="364">SBCL 2.6.11</text><text x="48" y="385" class="small">Reference</text>
+<rect x="269" y="354" width="165.29" height="28" fill="#006f72"/><rect x="434.29" y="354" width="3.94" height="28" fill="#e99845"/><text x="977" y="375" text-anchor="end" class="value">84.62</text>
+<text x="38" y="477">The two phases used 2.7% fewer instructions combined. EGCL still used 3.32× SBCL’s count.</text>
+<text x="38" y="512" class="small">Intel Core Ultra 7 255H · Linux x86-64 · CPUs 0 and 1 · Four groups in alternating order</text></svg>

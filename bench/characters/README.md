@@ -844,3 +844,30 @@ An earlier experiment also forwarded computed values. After callee
 redefinition the runtime restored stack slots alone and the caller
 read a stale register. The retained version can reconstruct RAX by
 repeating a literal load. Copies still read their source normally.
+
+### Buffered writer at 8a7ec072
+
+[Phase chart](writer-8a7ec072.svg) · [All 36 rows](writer-8a7ec072.csv)
+
+The T2 writer used to clear seven local slots on entry. Its generic
+fallback looked up a dynamic stream and allocated a one-character
+string. Moving that fallback into a helper lets the compiler record
+which slots the collector needs at each call. The remaining checks
+still cover accessor redefinition, stream state and buffer bounds.
+The installed T2 body shrank from 1,734 to 1,367 bytes.
+
+These are medians per character from four groups on CPUs 0 and 1.
+Each group ran the earlier EGCL, the candidate and SBCL, reversing
+the order on alternate groups. The workload and counters are from
+`write-phases.py`, with both EGCL binaries included in every group.
+
+| Build | Append instructions | Drain instructions | Append cycles |
+| --- | ---: | ---: | ---: |
+| be4dd948 | 248.42 | 40.62 | 36.04 |
+| 8a7ec072 | 240.54 | 40.56 | 34.06 |
+| SBCL 2.6.11 | 82.65 | 1.97 | 12.62 |
+
+The new writer used 3.2% fewer append instructions. In two reversed
+application pairs CL-JSON used 0.88% more cycles, PPCRE 0.04% fewer
+and Babel 2.29% fewer. This establishes a smaller cost per append.
+The CL-JSON change was inconclusive.
