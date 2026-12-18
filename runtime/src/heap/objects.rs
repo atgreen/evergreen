@@ -1760,7 +1760,6 @@ impl Objects {
     pub(super) fn sweep(
         &mut self,
         marked: &AddressSet,
-        hashes: &mut super::Identity,
         live_cons_bytes: usize,
         trace: bool,
     ) -> u128 {
@@ -1784,7 +1783,6 @@ impl Objects {
             if !rebuild {
                 self.old.index.remove(&key);
             }
-            hashes.remove(key);
             false
         });
         self.dirty.retain(|(word, _)| marked.contains(word));
@@ -2458,7 +2456,7 @@ mod tests {
         assert!(!objects.major_due());
         objects.allocated = 0;
         for live in [0, 64 << 20, 256 << 20, 0] {
-            objects.sweep(&Default::default(), &mut Default::default(), live, false);
+            objects.sweep(&Default::default(), live, false);
             let limit = live.clamp(super::MIN_PROMOTION, super::MAX_PROMOTION);
             objects.account_promoted_conses(limit / super::super::STRIDE - 1, false);
             assert!(!objects.due());

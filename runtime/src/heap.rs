@@ -608,6 +608,19 @@ impl ConsSpace {
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
         }
+        // Only assigned hashes can become stale. Keep young entries until
+        // forwarding, including unmarked keys that young_hashes will remove.
+        for shard in &mut self.identity.shards {
+            shard.get_mut().unwrap().map.retain(|&v, _| {
+                if let Some(i) = index(&self.mapped, v) {
+                    marked[i]
+                } else if let Some(i) = index(&self.old, v) {
+                    marked[self.mapped.len() + i]
+                } else {
+                    objects.contains(&v) || !self.objects.old.index.contains_key(&v)
+                }
+            });
+        }
         for (i, live) in marked.into_iter().enumerate() {
             if live {
                 let Pair(a, d) = *self.old_pair(i);
@@ -615,8 +628,6 @@ impl ConsSpace {
                     self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
                 }
             } else if self.occupied[i] {
-                let pair = word(self.old_pair(i));
-                self.identity.remove(pair);
                 self.occupied[i] = false;
                 self.free.push(i);
             }
@@ -624,7 +635,7 @@ impl ConsSpace {
         let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
         let elapsed = self
             .objects
-            .sweep(&objects, &mut self.identity, live_cons_bytes, trace);
+            .sweep(&objects, live_cons_bytes, trace);
         // The weak identity index drops swept addresses before any reuse.
         let identity = &mut self.identity;
         self.weak
@@ -943,6 +954,41 @@ mod reservation_tests {
         heap.cons(0, 0).unwrap();
         heap.collect(&mut [], true).unwrap();
         assert_eq!(heap.allocated_bytes(), total + STRIDE);
+    }
+
+    #[test]
+    fn major_collection_prunes_only_dead_identity_hashes() {
+        let mut heap = ConsSpace::program(128);
+        let mut roots = [
+            heap.cons(2, 0).unwrap(),
+            heap.objects.vector([4].into_iter()).unwrap(),
+            heap.cons(6, 0).unwrap(),
+            heap.objects.vector([8].into_iter()).unwrap(),
+        ];
+        let hashes = roots.map(|v| heap.ensure_hash(v));
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let dead = [roots[2], roots[3]];
+        assert!(heap.tenured(dead[0]).is_some());
+        assert!(heap.objects.old.index.contains_key(&dead[1]));
+        roots[2] = heap.cons(10, 0).unwrap();
+        roots[3] = heap.objects.vector([12].into_iter()).unwrap();
+        let young = [heap.ensure_hash(roots[2]), heap.ensure_hash(roots[3])];
+        let garbage = heap.cons(14, 0).unwrap();
+        let discarded = heap.ensure_hash(garbage);
+        heap.collect(&mut roots, true).unwrap();
+        // A forwarded object can immediately reuse a swept address.
+        for (key, hash) in [(dead[0], hashes[2]), (dead[1], hashes[3]), (garbage, discarded)] {
+            assert_ne!(heap.identity.get(key), Some(hash));
+            if !roots.contains(&key) {
+                assert_eq!(heap.identity.get(key), None);
+            }
+        }
+        assert_eq!(
+            roots.map(|v| heap.identity.get(v)),
+            [hashes[0], hashes[1], young[0], young[1]].map(Some)
+        );
     }
 
     #[test]
