@@ -63,3 +63,5 @@
 (loop for f in (list #'< #'> #'<= #'>=) collect (list (bad-order f '(nil)) (bad-order f '(1 nil)) (bad-order f '(nil 2))))
 (defun extreme-order (f) (let ((lo most-negative-fixnum) (hi most-positive-fixnum)) (list (funcall f lo hi) (funcall f hi lo) (funcall f lo lo) (funcall f hi hi) (funcall f lo 0 hi) (funcall f hi 0 lo))))
 (mapcar #'extreme-order (list #'< #'> #'<= #'>=))
+(loop for a in *edges* collect (list (logior a most-negative-fixnum) (logior most-positive-fixnum a) (logior a -1) (logior a a)))
+(loop for a in *edges* collect (loop for k in (list -1 -61 -62 -63 most-negative-fixnum) collect (ash a k)))

@@ -230,7 +230,10 @@
     (dolist (x numbers result) (setf result (%binary-logxor result x)))))
 
 (defun %binary-logior (x y)
-  (- -1 (logand (%lognot x) (%lognot y))))
+  ;; Add only the bits absent from X. No carry can overflow a fixnum.
+  (if (and (typep x 'fixnum) (typep y 'fixnum))
+      (+ x (logand y (- -1 x)))
+      (- -1 (logand (%lognot x) (%lognot y)))))
 
 (defun %logior (&rest numbers)
   (let ((inverse -1))
@@ -240,15 +243,18 @@
 (defun %logbitp (index number)
   (eq 1 (%ldb (%byte 1 index) number)))
 
+#+egcl
 (defun %ash (x count)
-  #+egcl
-  (progn
+  (unless (and (typep x 'fixnum) (typep count 'fixnum))
     (%require (and (%integerp x) (typep count 'fixnum)))
-    (if (and (typep x 'fixnum) (%less count 1))
-        (return-from %ash
-          (cond ((%less count -61) (if (%less x 0) -1 0))
-                (t (%ash-right x (- 0 count)))))
-        (return-from %ash (%integer-operation 4 x count))))
+    (return-from %ash (%integer-operation 4 x count)))
+  ;; Clamp before negation, including the most negative fixnum.
+  (if (eq (%real-compare count 0) -1)
+      (%ash-right x (if (eq (%real-compare count -62) -1) 62 (- 0 count)))
+      (%integer-operation 4 x count)))
+
+#-egcl
+(defun %ash (x count)
   (%require (and (typep x 'fixnum) (typep count 'fixnum)))
   (cond ((eq x 0) 0)
         ((%less count -61) (if (%less x 0) -1 0))
