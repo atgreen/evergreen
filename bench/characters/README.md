@@ -896,3 +896,27 @@ second-request measurement at ac3622a5 the main thread retired
 The initializer change alone still retired 133 million after eight
 codecs reached T2. In the CL-PPCRE run, binary character inequality
 also bypasses the general distinctness check and its temporary list.
+
+### Stack slot reuse at 23f43fb4
+
+[Paired reductions](frames-23f43fb4.svg) · [All 36 counter rows](frames-23f43fb4.csv)
+
+The default Linux x86-64 image now reuses temporary stack slots in
+large T1 functions throughout the compiler and library. Previously
+only selected library functions got this treatment during image
+generation. The bundle shrank by 591,136 bytes.
+
+Six pairs per application alternated execution order against f0b5bac3.
+Each run used a fresh process on CPUs 2 and 3, with user counters for
+all threads during the first validated request. Other cores ran tests
+and builds. Below are medians of the paired changes.
+
+| Application | Cycles | Instructions |
+|---|---:|---:|
+| CL-JSON | −3.36% | −1.53% |
+| CL-PPCRE | −8.90% | −1.77% |
+| Babel | −3.24% | −1.23% |
+
+Cycles fell in all 18 pairs. CL-PPCRE instructions increased in three
+pairs by 0.34–1.28%. This series isolates the change against the
+preceding compiler. The preceding section contains the SBCL control.
