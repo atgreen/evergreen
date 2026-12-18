@@ -7,10 +7,10 @@
 (with-input-from-string (s "q") (list (clear-input s) (read-char s)))
 (with-input-from-string (s "q") (list (stream-element-type s) (interactive-stream-p s)))
 (clear-output)
-(with-open-file (o "/tmp/egcl-lib-test.txt" :direction :output :if-exists :supersede) (write-string "héllo
+(with-open-file (o "egcl-lib-test.txt" :direction :output :if-exists :supersede) (write-string "héllo
 " o))
-(with-open-file (i "/tmp/egcl-lib-test.txt") (list (file-length i) (read-char i) (char-code (read-char i)) (unread-char (code-char 233) i) (char-code (read-char i)) (read-char i) (listen i)))
-(with-open-file (i "/tmp/egcl-lib-test.txt" :element-type '(unsigned-byte 8)) (list (stream-element-type i) (file-length i) (read-byte i)))
+(with-open-file (i "egcl-lib-test.txt") (list (file-length i) (read-char i) (char-code (read-char i)) (unread-char (code-char 233) i) (char-code (read-char i)) (read-char i) (listen i)))
+(with-open-file (i "egcl-lib-test.txt" :element-type '(unsigned-byte 8)) (list (stream-element-type i) (file-length i) (read-byte i)))
 (let ((s (make-string-output-stream))) (dotimes (i 4097) (write-char (if (evenp i) #\λ #\a) s)) (write-string "end" s) (write-char #\! s) (fresh-line s) (let ((x (get-output-stream-string s))) (write-char #\Z s) (list (length x) (subseq x 1021 1027) (subseq x 4094) (get-output-stream-string s) (get-output-stream-string s))))
 (let ((s (make-string-output-stream)) (x (copy-seq "ab"))) (write-char #\a s) (write-string x s) (setf (char x 0) #\z) (write-char #\λ s) (write-char #\Newline s) (list (fresh-line s) (get-output-stream-string s)))
 (let ((s (make-string-output-stream))) (write-char #\a s) (close s) (handler-case (write-char #\b s) (stream-error () :closed)))

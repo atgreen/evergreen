@@ -22,7 +22,7 @@
 (multiple-value-list (decode-universal-time (encode-universal-time 1 2 3 29 2 2024 0) 0))
 (nth-value 1 (function-lambda-expression #'car))
 (list (upgraded-complex-part-type 'fixnum) (upgraded-complex-part-type '(integer 0 3)) (upgraded-complex-part-type 'double-float) (upgraded-complex-part-type 'real))
-(with-open-file (o "/tmp/egcl-lib-test.txt" :direction :output :if-exists :supersede) (list (file-string-length o "héllo") (file-string-length o #\a) (stream-external-format o)))
+(with-open-file (o "egcl-lib-test.txt" :direction :output :if-exists :supersede) (list (file-string-length o "héllo") (file-string-length o #\a) (stream-external-format o)))
 (stringp (with-output-to-string (*standard-output*) (room)))
 (not (null (search "CAR" (with-output-to-string (s) (describe 'car s)))))
 (let ((a (make-hash-table)) (b (make-hash-table)) (outer (make-hash-table :test 'equalp))) (setf (gethash 1 a) "EGCL" (gethash 2 a) nil (gethash 2 b) nil (gethash 1 b) "egcl" (gethash a outer) 42) (list (equalp a b) (gethash b outer)))
