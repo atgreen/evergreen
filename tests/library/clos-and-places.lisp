@@ -111,3 +111,14 @@
 (list (lib-primitive 3) (lib-primitive 4) (lib-primitive 0))
 (progn (defmethod lib-primitive :before ((x integer)) (push x *lib-events*)) t)
 (let ((*lib-events* nil)) (list (lib-primitive 3) (lib-primitive 4) (lib-primitive 0) *lib-events*))
+
+;; Dispatch depends on the required argument alone. Passing NIL must
+;; remain distinguishable from omitting the optional argument.
+(progn (defgeneric lib-optional-hit (x &optional y &key label)) t)
+(progn (defmethod lib-optional-hit ((x t) &optional y &key label) :other) t)
+(progn (defmethod lib-optional-hit ((x integer) &optional (y :default supplied) &key label) (values x y supplied label)) t)
+(progn (defmethod lib-optional-hit ((x (eql 7)) &optional y &key label) :seven) t)
+(list (lib-optional-hit 1 :warm) (multiple-value-list (lib-optional-hit 2 nil)) (multiple-value-list (lib-optional-hit 3)) (lib-optional-hit 7 nil))
+(list (multiple-value-list (lib-optional-hit 4 :extra :label :ok)) (handler-case (lib-optional-hit 5 nil :bad t) (error () :invalid)))
+(progn (defmethod lib-optional-hit ((x integer) &optional y &key label) (list :new (call-next-method) y)) t)
+(list (lib-optional-hit 3 :a) (lib-optional-hit 4 :b) (lib-optional-hit 7 :c))

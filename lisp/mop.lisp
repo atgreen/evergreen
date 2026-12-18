@@ -957,6 +957,15 @@
                                          (second (car sorted)))
                        nil methods)))))
 
+(defun %primitive-primary (profile methods a)
+  ;; Dispatch directly by primitive type. Method replacement invalidates
+  ;; the table. EQL hits and unknown types still require full selection.
+  (let ((history (svref profile 14)))
+    (when (and history (eq methods (car history)) (third history)
+               (not (and (second history) (%excluded-receiver-p a (second history)))))
+      (let ((index (%primitive-index a)))
+        (when index (svref (third history) index))))))
+
 (defun %dispatch (name state args profile)
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch (%combined-dispatch name state args)))
@@ -975,6 +984,13 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
+    ;; A supplied optional argument does not participate in method
+    ;; selection. Leave keyword validation and longer tails to the full path.
+    (when (and profile (cdr args) (null (cddr args))
+               (cdr descriptor) (null (cddr descriptor))
+               (plusp (caar descriptor)))
+      (let ((fn (%primitive-primary profile methods (car args))))
+        (when fn (return-from %dispatch (funcall fn nil (car args) (second args))))))
     (let ((sorted (%applicable-methods methods args descriptor profile)))
       (if (not sorted) (error "No applicable method for ~A" name))
       ;; Applicability and keyword checks are complete. A lone primary
@@ -1031,17 +1047,10 @@
       (when index (%cache-primary profile methods a index))
       (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
     (return-from %select-unary (funcall (second (car methods)) nil a)))
-  ;; Dispatch directly by primitive type, without building an argument
-  ;; list. Method replacement invalidates the entire table. EQL hits
-  ;; and unknown types still need full selection and profiling.
-  (let ((history (svref profile 14)))
-    (when (and history (eq methods (car history)) (third history)
-               (not (and (second history) (%excluded-receiver-p a (second history)))))
-      (let* ((index (%primitive-index a))
-             (fn (and index (svref (third history) index))))
-        (when fn
-          (%observe-receiver profile methods a)
-          (return-from %select-unary (funcall fn nil a))))))
+  (let ((fn (%primitive-primary profile methods a)))
+    (when fn
+      (%observe-receiver profile methods a)
+      (return-from %select-unary (funcall fn nil a))))
   (%dispatch name state (list a) profile))
 
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.
