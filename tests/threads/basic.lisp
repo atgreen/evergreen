@@ -36,6 +36,26 @@
                  (symbol-value s))
                (symbol-value s))))
 
+;; Share the names across workers. Cross the short-list limit in a
+;; nested scope and check restoration after a collection and a throw.
+(check "progv-boundary"
+       (let* ((names (loop repeat 33 collect (make-symbol "LOCAL")))
+              (short (cdr names))
+              (key (car short)))
+         (set key :global)
+         (flet ((worker (n)
+                  (egcl-thread:make-thread
+                   (lambda ()
+                     (progv short (list n)
+                       (list (catch :out
+                               (progv names (list nil (+ n 10))
+                                 (egcl-ext:gc :full t)
+                                 (throw :out (symbol-value key))))
+                             (symbol-value key)
+                             (boundp (cadr short))))))))
+           (list (mapcar #'egcl-thread:join-thread (mapcar #'worker '(1 2 3)))
+                 (symbol-value key)))))
+
 ;; Fibers sharing a carrier must each see their own dynamic binding.
 (check "fiber-cell"
        (let ((s (make-symbol "SHARED")))

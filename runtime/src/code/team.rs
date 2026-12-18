@@ -1542,8 +1542,8 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
 
 /// Dynamic bindings, catch and unwind records live in the thread's own
 /// chain, and global values are atomic words, so control operations
-/// need no lock. PROGV reads its packet through the shared object
-/// table or snapshots list cells and keeps the heap lock.
+/// need no lock. Only vector PROGV packets use the shared object table.
+/// Short lists use fixed cons bounds and immutable symbol headers.
 unsafe extern "C" fn locked_control(
     exec: *mut Execution,
     owner: usize,
@@ -1551,11 +1551,14 @@ unsafe extern "C" fn locked_control(
     landing: usize,
     key: usize,
 ) -> usize {
-    if !matches!(op, crate::abi::CTRL_PROGV | crate::abi::CTRL_PROGV_LISTS) {
+    let vector = op == crate::abi::CTRL_PROGV
+        || (op == crate::abi::CTRL_PROGV_LISTS
+            && key & crate::abi::TAG_MASK as usize != crate::abi::LIST_TAG as usize);
+    if !vector {
         return unsafe { super::control::control(exec, owner, op, landing, key) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_control"));
     unsafe { super::control::control(exec, owner, op, landing, key) }
 }
 
