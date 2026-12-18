@@ -604,15 +604,24 @@
         (when (and unknown (not (car override)))
           (error "Unknown method keyword ~S" (car unknown)))))))
 
+(defun %excluded-receiver-p (receiver values)
+  (dolist (value values)
+    (when (eql receiver value) (return t))))
+
 (defun %applicable-methods (methods args descriptor &optional profile)
   ;; With one required argument, every class test and ordering comparison
-  ;; uses the same precedence list. A published history proves that no
-  ;; competing method has an EQL specializer. Keep argument checks live.
+  ;; uses the same precedence list. A history contains only results
+  ;; for which every EQL specializer missed. Check those values before
+  ;; consulting a class entry, including when the value itself is NIL.
   (let* ((sorted nil) (order (cdr descriptor))
          (unary (and args order (null (cdr order))))
          (owner (and unary profile (cdr methods) methods))
          (history (and owner (svref profile 14)))
-         (entries (and history (eq (car history) owner) (cdr history)))
+         (current (and history (eq (car history) owner) (cdr history)))
+         (excluded (and current (car current)))
+         (entries (and current
+                       (not (and excluded (%excluded-receiver-p (car args) excluded)))
+                       (cdr current)))
          (classes (and entries (%classes (car args))))
          (known entries))
     ;; Primitive precedence lists are shared. For a rebuilt list,
@@ -629,7 +638,12 @@
         (when (if unary
                   (let ((spec (car (third (car methods)))))
                     (cond ((eq spec t) t)
-                          ((consp spec) (setf owner nil) (eql (car args) (second spec)))
+                          ((consp spec)
+                           (let ((value (second spec)))
+                             (cond ((eql (car args) value) (setf owner nil) t)
+                                   (t (when (and owner (not current))
+                                        (push value excluded))
+                                      nil))))
                           (t (unless known
                                (setf classes (%classes (car args)) known t))
                              (%class-member-p spec classes))))
@@ -645,7 +659,8 @@
       ;; Publish one immutable snapshot. A concurrent replacement can
       ;; lose a sample, but cannot use rows from a different method list.
       (when (and owner classes (< (length entries) 8))
-        (setf (svref profile 14) (cons owner (cons (cons classes sorted) entries)))))
+        (setf (svref profile 14)
+              (list* owner excluded (cons classes sorted) entries))))
     sorted))
 
 (defun %select (methods qualifier)
@@ -732,7 +747,8 @@
 ;; traced slots. A replacement method list starts a fresh profile.
 ;; 0 holds the method list, 1 and 2 the total and distinct counts,
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
-;; 13 the method-list generation, 14 reserved, 15 a bounded history of
+;; 13 the method-list generation, 14 the unary method history and its
+;; EQL exclusions, 15 a bounded history of
 ;; additional reader offsets. A line is an immutable #(class function offset
 ;; methods) published with one store, so a caller running in parallel
 ;; with a writer never pairs one class with another's function or slot.
