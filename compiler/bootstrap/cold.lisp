@@ -104,7 +104,11 @@
                   (find :char ops :key #'second)))
             ((eq package (world-stream-package world))
              (and (<= (length ops) 192)
-                  (or (find :char-store ops :key #'second)
+                  ;; String builders also fill fresh buffers by block copy.
+                  (or (loop for op in ops
+                            thereis (and (eq (second op) :vector-call)
+                                         (eq (fourth op) :string)))
+                      (find :char-store ops :key #'second)
                       (find :schar-store ops :key #'second))))
             ((eq package (world-hash-package world))
              (and (<= (length ops) 192)
