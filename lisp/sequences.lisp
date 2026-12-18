@@ -648,7 +648,15 @@
         (dotimes (i n out) (setf (aref out i) (aref seq (- (- n 1) i)))))))
 
 (defun %span (seq start end)
-  (let* ((n (length seq)) (stop (if end (%size end) n)))
+  (let* ((n (length seq)) (stop (or end n)))
+    ;; In-range indices make both differences representable. Keep the
+    ;; original checks on a miss so errors report the same operand.
+    (when (and (typep n '(integer 0 4294967293))
+               (typep start '(integer 0 4294967293))
+               (typep stop '(integer 0 4294967293))
+               (<= start stop) (<= stop n))
+      (return-from %span (- stop start)))
+    (when end (%size end))
     (%size (- n stop))
     (%size (- stop (%size start)))))
 
@@ -837,6 +845,9 @@
 (defun %string= (left right &key (start1 0) end1 (start2 0) end2)
   (let* ((a (string left)) (b (string right)) (n (%span a start1 end1)))
     (unless (eq n (%span b start2 end2)) (return-from %string= nil))
+    ;; Both spans are validated, including on an early mismatch.
+    (let ((result (egcl-prim:equal-characters a start1 b start2 n)))
+      (when result (return-from %string= (eq result 1))))
     (dotimes (i n t)
       (unless (eq (char a (+ start1 i)) (char b (+ start2 i)))
         (return-from %string= nil)))))
