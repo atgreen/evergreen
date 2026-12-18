@@ -17,4 +17,21 @@ for file in tests/threads/*.lisp; do
         status=1
     fi
 done
+
+# Fixnum division in parallel threads boxes its result in each thread's
+# buffer without the heap lock (eg2-ynwn.23). EGCL_LOCK_TRACE counts the
+# locked fallbacks; a buffer that is never refilled makes it one per call.
+trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(progn
+  (mapc (function egcl-thread:join-thread)
+        (loop repeat 4 collect
+          (egcl-thread:make-thread
+            (lambda () (let ((s 0)) (dotimes (i 300000 s) (incf s (mod i 7))))))))
+  (uiop:quit))' 2>&1)
+locked=$(awk '$NF == "locked_key" {n += $2} END {print n + 0}' <<<"$trace")
+if (( locked < 1000 )); then
+    echo "PASS fixnum division without the heap lock ($locked locked)"
+else
+    echo "FAIL fixnum division took the heap lock $locked times for 1.2M divisions"
+    status=1
+fi
 exit $status

@@ -197,8 +197,13 @@ impl Team {
         self.workers.load(Ordering::Relaxed) != 0
     }
 
-    pub(super) fn lock_heap(&self) -> MutexGuard<'_, ()> {
-        self.heap.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    #[track_caller]
+    pub(super) fn lock_heap(&self) -> super::lockstat::HeapGuard<'_> {
+        self.lock_heap_named(super::lockstat::Site::Caller(std::panic::Location::caller()))
+    }
+
+    pub(super) fn lock_heap_named(&self, site: super::lockstat::Site) -> super::lockstat::HeapGuard<'_> {
+        super::lockstat::acquire(&self.heap, site)
     }
 
     pub(super) fn stopping(&self) -> bool {
@@ -1337,7 +1342,7 @@ macro_rules! locked {
         $(
             unsafe extern "C" fn $name(exec: *mut Execution, $($arg: $ty),*) -> $ret {
                 let team = unsafe { &*(*exec).team.cast::<Team>() };
-                let _heap = team.lock_heap();
+                let _heap = team.lock_heap_named(super::lockstat::Site::Named(stringify!($name)));
                 unsafe { $target(exec, $($arg),*) }
             }
         )*
@@ -1364,10 +1369,11 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     if mode == 8 || (matches!(mode, 0..=2) && pinned) {
         return unsafe { super::control::symbol_cell(exec, mode, args, len) };
     }
-    if mode == 0 && len == 2 {
-        if let Some(value) = unsafe { heap_symbol_value(exec, *args, *args.add(1)) } {
-            return value;
-        }
+    if mode == 0
+        && len == 2
+        && let Some(value) = unsafe { heap_symbol_value(exec, *args, *args.add(1)) }
+    {
+        return value;
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
@@ -1382,14 +1388,17 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
         return unsafe { super::key_operation(exec, mode, args, len) };
     }
     // Fixnum division is pure: only its result pair needs a buffer.
+    // Refill a low buffer first, or every later division takes the lock.
     if mode == 2
         && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
-        && let Some(value) = unsafe { super::local_divide(exec, local, std::slice::from_raw_parts(args, len)) }
     {
-        return value;
+        unsafe { refill_if_low(exec, local) };
+        if let Some(value) = unsafe { super::local_divide(exec, local, std::slice::from_raw_parts(args, len)) } {
+            return value;
+        }
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_key"));
     unsafe { super::key_operation(exec, mode, args, len) }
 }
 
@@ -1624,6 +1633,7 @@ pub(super) unsafe fn leave_parallel_if_idle(exec: &mut Execution) {
 /// Restore direct helpers and counter heat once no worker remains.
 unsafe fn leave_parallel(exec: &mut Execution) {
     exec.parallel = false;
+    super::lockstat::report();
 
     if !exec.local_objects.is_null() {
         let mut local = unsafe { Box::from_raw(exec.local_objects.cast::<crate::heap::objects::LocalObjects>()) };
