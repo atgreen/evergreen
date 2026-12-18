@@ -462,3 +462,45 @@ The new T2 reader had 88 leaf samples. Of 87 RUN stacks containing
 pop_value, at least 19 included SUBSEQ immediately above the
 runtime operation. The helper also drains argument packets. A
 sample there cannot by itself identify a multiple-value return.
+
+## Comparing the special read in generated code
+
+From the repository root with a release build, run
+`python3 bench/packages/assembly.py > resident-assembly.txt`.
+This requires x86-64 Linux, SBCL and GNU objdump. The script runs
+the same SUM-CURRENT definition on both implementations, checks
+promotion and exercises a local binding in EGCL. Its EGCL listings
+use offsets from the start of each function. Addresses printed for
+external references by objdump are relative to this artificial base.
+
+With 67f55f27 and SBCL 2.6.10 the loop in resident.lisp contains
+the following SBCL sequence for the special read. Addresses are
+replaced by names here.
+
+```asm
+mov   edi, [tls_index]
+mov   rdi, [rdi+r13]
+cmp   rdi, -1
+cmove rdi, [global_value]
+cmp   dil, 9
+je    unbound
+```
+
+EGCL T2 saves the limit and index at offsets 0x47 and 0x4b,
+passes the symbol and calls the reader at 0x70. It reloads the
+total, limit and index at 0x7c through 0x84. In the reader,
+0x68 through 0x91 select a binding cache slot, check its symbol
+and select a local or global value. Even on a hit with a bound
+value, the code starting at 0x108 looks up the registry and calls
+its adopted-keyword accessor at 0x16a. This protects the case
+where a previously bound symbol becomes a keyword through import.
+Dropping the check would break that case.
+
+SBCL reports 174 bytes for SUM-CURRENT. EGCL emits 497 bytes
+for SUM-CURRENT and 477 for the shared reader. Those sizes include
+error and fallback paths. SBCL also calls generic arithmetic inside
+the loop. The timings above include addition and loop control, so
+the difference cannot all be charged to the special read. A useful
+experiment would keep the adoption guard and move the common
+binding lookup into the caller, then measure the same loop and
+the JSON workloads again.
