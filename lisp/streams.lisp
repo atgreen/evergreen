@@ -2,9 +2,9 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; Store writes in reverse order. A chunk is a complete string or
-;;; (buffer . used) for a run of characters. Only the newest chunk
-;;; can be extended. Copy backwards by chunk when draining so no
-;;; temporary reversal is needed.
+;;; (buffer . start) for a run of characters. START is the absolute
+;;; offset in the output. The stream size gives the end of the newest
+;;; chunk. Draining backwards gives the end of each preceding chunk.
 (defstruct (%output (:constructor %open (&optional target)) (:copier nil))
   chunks (size 0) target closed mid-line)
 
@@ -91,7 +91,7 @@
     (loop while chunks do
       (let* ((chunk (car chunks))
              (text (if (consp chunk) (car chunk) chunk))
-             (n (if (consp chunk) (cdr chunk) (length text))))
+             (n (if (consp chunk) (- pos (cdr chunk)) (length text))))
         (setf pos (- pos n))
         (if (< n 8)
             (dotimes (i n) (setf (char result (+ pos i)) (char text i)))
@@ -112,18 +112,18 @@
     ;; A separately copied string would also end the current character run.
     (when (and (%output-p stream) (null (%output-target stream))
                (not (%output-closed stream)) (plusp n) (<= n 1024))
-      (let* ((chunks (%output-chunks stream)) (chunk (car chunks)))
-        (unless (and (consp chunk) (<= (+ (cdr chunk) n) (length (car chunk))))
+      (let* ((chunks (%output-chunks stream)) (chunk (car chunks))
+             (size (%output-size stream)))
+        (unless (and (consp chunk) (<= (+ (- size (cdr chunk)) n) (length (car chunk))))
           (let ((capacity (if (consp chunk) (min 1024 (* 2 (length (car chunk)))) 8)))
-            (setf chunk (cons (make-string (max capacity n)) 0))
+            (setf chunk (cons (make-string (max capacity n)) size))
             (setf (%output-chunks stream) (cons chunk chunks))))
-        (let ((buffer (car chunk)) (pos (cdr chunk)))
+        (let ((buffer (car chunk)) (pos (- size (cdr chunk))))
           (if (< n 8)
               (dotimes (i n)
                 (setf (char buffer (+ pos i)) (char string (+ start i))))
               (%copy-into-buffer buffer pos string start n))
-          (rplacd chunk (+ pos n))
-          (setf (%output-size stream) (+ (%output-size stream) n))
+          (setf (%output-size stream) (+ size n))
           (setf (%output-mid-line stream) (not (eql (char buffer (1- (+ pos n))) #\Newline)))
           (return-from %write-string string))))
     (let ((copy (make-string n)))
@@ -142,12 +142,11 @@
       (let* ((chunks (%output-chunks stream))
              (chunk (car chunks))
              (size (%output-size stream)))
-        (unless (and (consp chunk) (< (cdr chunk) (length (car chunk))))
+        (unless (and (consp chunk) (< (- size (cdr chunk)) (length (car chunk))))
           (let ((capacity (if (consp chunk) (min 1024 (* 2 (length (car chunk)))) 8)))
-            (setf chunk (cons (make-string capacity) 0))
+            (setf chunk (cons (make-string capacity) size))
             (setf (%output-chunks stream) (cons chunk chunks))))
-        (setf (char (car chunk) (cdr chunk)) ch)
-        (rplacd chunk (1+ (cdr chunk)))
+        (setf (char (car chunk) (- size (cdr chunk))) ch)
         (setf (%output-size stream) (1+ size))
         (setf (%output-mid-line stream) (not (eql ch #\Newline))))
       (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch)))
