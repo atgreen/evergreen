@@ -39,6 +39,22 @@ In SBCL 2.6.11, 18 samples in the list scanner land at 0x40bc68.
 It checks for an existing forwarding address, then loops back from
 0x40bc7b to 0x40bc20 to copy the next cell when space permits.
 
+### List traversal experiment
+
+Walking new tails immediately during the dirty card pass lost a live
+reference on the second CL-JSON request. A later card could clear
+the mark the new tail had just set. Test 74ccae54 reproduces this
+on the private build. The released collector passes.
+
+Delaying traversal until after that pass fixed the failure. It also
+took more work. Across [four counter pairs](tail-counts.csv) on
+CPUs 4 and 5, mean cycles increased 2.00% for CL-JSON and 1.04%
+for CL-PPCRE. Instructions increased 0.42% and 0.40%. Across
+[five alternating requests](tail-scan.csv) on CPUs 2 and 3, median
+CL-JSON elapsed time rose from 3.189 to 3.630 s and median collection
+time rose from 627 to 652 ms. CL-PPCRE elapsed time fell from
+643 to 592 ms. Allocation was unchanged. Only the test was retained.
+
 ## Callable dispatch at 63e53d7f
 
 CL-PPCRE passes a scanner function to a generic function. EGCL
