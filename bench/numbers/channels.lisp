@@ -1,0 +1,15 @@
+;;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(defun channels (n)
+  (let ((red 0) (green 0) (blue 0))
+    (dotimes (i n)
+      (incf red (ldb (byte 8 16) i))
+      (incf green (ldb (byte 8 8) i))
+      (incf blue (ldb (byte 8 0) i)))
+    (unless (and (= blue (* n 255/2)) (= green blue)
+                 (= red (* n (1- (ash n -16)) 1/2)))
+      (error "channel sums"))
+    (+ red green blue)))
+(channels 65536)
+(time (channels 1048576))
+(time (let ((sum 0)) (dotimes (i 4 sum) (incf sum (channels 16777216)))))

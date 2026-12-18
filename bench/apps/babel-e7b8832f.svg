@@ -1,0 +1,225 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1250" viewBox="0 0 1440 1250" font-family="sans-serif" fill="#152c41"><rect width="1440" height="1250" fill="#fafbfc"/>
+<text x="35.0" y="43" font-size="26" font-weight="700">Babel    /    Where the main thread spends its time</text>
+<text x="35.0" y="73" font-size="16" font-weight="400">UTF-8 and UTF-16LE after warmup   ·   Linux x86-64, CPUs 2 and 3   ·   EGCL e7b8832f with frame pointers   ·   SBCL 2.6.11</text>
+<text x="35.0" y="110" font-size="19" font-weight="700">Excess user CPU time by operation</text>
+<text x="35.0" y="138" font-size="15" font-weight="400">Widths show EGCL minus SBCL in seconds. GC is separate. Negative differences are in the CSV. The full stacks below include GC under its callers.</text>
+<g><title>Decoding   EGCL 0.209 s   SBCL 0.025 s   difference +0.183 s</title><rect x="35.00" y="197" width="439.32" height="18" fill="#ef9e70"/>
+<text x="38.0" y="210" font-size="11" font-weight="400">Decoding +0.18</text>
+</g>
+<g><title>Encoding   EGCL 0.114 s   SBCL 0.012 s   difference +0.102 s</title><rect x="474.82" y="197" width="243.88" height="18" fill="#ef9e70"/>
+<text x="477.8" y="210" font-size="11" font-weight="400">Encoding +0.10</text>
+</g>
+<g><title>Other   EGCL 0.026 s   SBCL 0.000 s   difference +0.026 s</title><rect x="719.20" y="197" width="62.38" height="18" fill="#ef9e70"/>
+<text x="722.2" y="210" font-size="11" font-weight="400">Other</text>
+</g>
+<g><title>Missing RUN   EGCL 0.006 s   SBCL 0.002 s   difference +0.004 s</title><rect x="782.08" y="197" width="8.79" height="18" fill="#ef9e70"/>
+</g>
+<g><title>GC   EGCL 0.003 s   SBCL 0.000 s   difference +0.003 s</title><rect x="791.37" y="197" width="6.49" height="18" fill="#ef9e70"/>
+</g>
+<g><title>Build text   EGCL 0.003 s   SBCL 0.001 s   difference +0.002 s</title><rect x="798.35" y="197" width="4.15" height="18" fill="#ef9e70"/>
+</g>
+<text x="35.0" y="250" font-size="19" font-weight="700">Call stacks    /    Read from the bottom up</text>
+<text x="35.0" y="276" font-size="15" font-weight="400">Both charts use 2400 pixels per user CPU second. Hover for full names and inclusive times. T1 is blue, T2 teal, native frames gray and unresolved frames pink.</text>
+<text x="35.0" y="331" font-size="17" font-weight="700">EGCL     0.360 s</text>
+<g><title>BENCH-APP::RUN   0.360 s</title><rect x="35.00" y="710" width="863.50" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="723" font-size="11" font-weight="400">RUN</text>
+</g>
+<g><title>T1:BABEL::OCTETS-TO-STRING   0.209 s</title><rect x="35.00" y="691" width="500.20" height="18" fill="#86c5ee"/>
+<text x="38.0" y="704" font-size="11" font-weight="400">OCTETS-TO-STRING</text>
+</g>
+<g><title>T1:BABEL::CALL-WITH-ARRAY-DATA/FAST   0.209 s</title><rect x="35.00" y="672" width="500.20" height="18" fill="#86c5ee"/>
+<text x="38.0" y="685" font-size="11" font-weight="400">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>T1:BABEL::OCTETS-TO-STRING/LOCAL-0   0.209 s</title><rect x="35.00" y="653" width="500.20" height="18" fill="#86c5ee"/>
+<text x="38.0" y="666" font-size="11" font-weight="400">OCTETS-TO-STRING/LOCAL-0</text>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-122   0.077 s</title><rect x="35.00" y="634" width="183.48" height="18" fill="#86c5ee"/>
+<text x="38.0" y="647" font-size="11" font-weight="400">*STRING-VECTOR-MAPPINGS*/…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%BINARY-LOGXOR   0.023 s</title><rect x="35.00" y="615" width="55.39" height="18" fill="#86c5ee"/>
+<text x="38.0" y="628" font-size="11" font-weight="400">%BINAR…</text>
+</g>
+<g><title>T2:EGCL-NUMBERS::%LOGANDC2   0.017 s</title><rect x="35.00" y="596" width="41.42" height="18" fill="#7bdac6"/>
+<text x="38.0" y="609" font-size="11" font-weight="400">%LOG…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%LOGNOT   0.010 s</title><rect x="35.00" y="577" width="22.79" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%BIT-OPERAND   0.006 s</title><rect x="35.00" y="558" width="13.47" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%INTEGERP   0.003 s</title><rect x="35.00" y="539" width="6.49" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%BIT-OPERAND   0.004 s</title><rect x="58.29" y="577" width="8.82" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%INTEGERP   0.002 s</title><rect x="58.29" y="558" width="4.16" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%INTEGERP   0.001 s</title><rect x="67.60" y="577" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%BIT-OPERAND   0.002 s</title><rect x="76.92" y="596" width="4.16" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%LOGNOT   0.001 s</title><rect x="81.58" y="596" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.005 s</title><rect x="90.89" y="615" width="11.14" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::packets::prepare   0.004 s</title><rect x="102.54" y="615" width="8.82" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::Packets::reserve_packet   0.001 s</title><rect x="102.54" y="596" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%LOGANDC2   0.002 s</title><rect x="111.85" y="615" width="4.16" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::packets::peek_primary   0.002 s</title><rect x="116.51" y="615" width="4.16" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.002 s</title><rect x="121.17" y="615" width="4.16" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::packets::capture   0.001 s</title><rect x="125.82" y="615" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-18   0.044 s</title><rect x="218.98" y="634" width="104.30" height="18" fill="#86c5ee"/>
+<text x="222.0" y="647" font-size="11" font-weight="400">*STRING-VECTO…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.005 s</title><rect x="218.98" y="615" width="11.14" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.001 s</title><rect x="230.62" y="615" width="1.83" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-21   0.039 s</title><rect x="323.78" y="634" width="92.65" height="18" fill="#86c5ee"/>
+<text x="326.8" y="647" font-size="11" font-weight="400">*STRING-VEC…</text>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.001 s</title><rect x="323.78" y="615" width="1.83" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-125   0.038 s</title><rect x="416.93" y="634" width="90.32" height="18" fill="#86c5ee"/>
+<text x="419.9" y="647" font-size="11" font-weight="400">*STRING-VEC…</text>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.006 s</title><rect x="507.75" y="634" width="13.47" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::packets::capture   0.002 s</title><rect x="521.73" y="634" width="4.16" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.002 s</title><rect x="526.39" y="634" width="4.16" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::allocate_vector   0.001 s</title><rect x="531.04" y="634" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::filled_string   0.001 s</title><rect x="531.04" y="615" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>data::PackedString::filled   0.001 s</title><rect x="531.04" y="596" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.001 s</title><rect x="533.37" y="634" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:BABEL::STRING-TO-OCTETS   0.116 s</title><rect x="535.70" y="691" width="278.96" height="18" fill="#86c5ee"/>
+<text x="538.7" y="704" font-size="11" font-weight="400">STRING-TO-OCTETS</text>
+</g>
+<g><title>T1:BABEL::CALL-WITH-ARRAY-DATA/FAST   0.116 s</title><rect x="535.70" y="672" width="278.96" height="18" fill="#86c5ee"/>
+<text x="538.7" y="685" font-size="11" font-weight="400">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>T1:BABEL::STRING-TO-OCTETS/LOCAL-0   0.116 s</title><rect x="535.70" y="653" width="278.96" height="18" fill="#86c5ee"/>
+<text x="538.7" y="666" font-size="11" font-weight="400">STRING-TO-OCTETS/LOCAL-0</text>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-17   0.041 s</title><rect x="535.70" y="634" width="97.31" height="18" fill="#86c5ee"/>
+<text x="538.7" y="647" font-size="11" font-weight="400">*STRING-VECT…</text>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-121   0.038 s</title><rect x="633.51" y="634" width="90.32" height="18" fill="#86c5ee"/>
+<text x="636.5" y="647" font-size="11" font-weight="400">*STRING-VEC…</text>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.002 s</title><rect x="633.51" y="615" width="4.16" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-126   0.016 s</title><rect x="724.34" y="634" width="39.09" height="18" fill="#86c5ee"/>
+<text x="727.3" y="647" font-size="11" font-weight="400">*STR…</text>
+</g>
+<g><title>T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-22   0.016 s</title><rect x="763.93" y="634" width="36.76" height="18" fill="#86c5ee"/>
+<text x="766.9" y="647" font-size="11" font-weight="400">*ST…</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%REPLACE   0.003 s</title><rect x="801.19" y="634" width="6.49" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.003 s</title><rect x="801.19" y="615" width="6.49" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.003 s</title><rect x="801.19" y="596" width="6.49" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.003 s</title><rect x="801.19" y="577" width="6.49" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.003 s</title><rect x="801.19" y="558" width="6.49" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.003 s</title><rect x="801.19" y="539" width="6.49" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.002 s</title><rect x="801.19" y="520" width="4.16" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::source   0.002 s</title><rect x="801.19" y="501" width="4.16" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::SlotCards::drain   0.001 s</title><rect x="805.85" y="520" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%BINARY-LOGIOR   0.001 s</title><rect x="808.18" y="634" width="1.83" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::allocate_vector   0.001 s</title><rect x="810.50" y="634" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::packed_vector   0.001 s</title><rect x="810.50" y="615" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow   0.001 s</title><rect x="810.50" y="596" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__libc_malloc2   0.001 s</title><rect x="810.50" y="577" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>_int_malloc   0.001 s</title><rect x="810.50" y="558" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>unlink_chunk.isra.0   0.001 s</title><rect x="810.50" y="539" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:BABEL::BOM-VECTOR   0.001 s</title><rect x="812.83" y="634" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:BABEL-ENCODINGS::GET-CHARACTER-ENCODING   0.001 s</title><rect x="812.83" y="615" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.001 s</title><rect x="812.83" y="596" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%GETHASH-SIMPLE   0.001 s</title><rect x="812.83" y="577" width="1.83" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%STRING=   0.026 s</title><rect x="815.16" y="691" width="62.38" height="18" fill="#86c5ee"/>
+<text x="818.2" y="704" font-size="11" font-weight="400">%STRING=</text>
+</g>
+<g><title>Missing RUN   0.006 s</title><rect x="878.04" y="691" width="13.47" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:BENCH-APP::TEXT   0.003 s</title><rect x="892.01" y="691" width="6.49" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%WRITE-STRING   0.002 s</title><rect x="892.01" y="672" width="4.16" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.001 s</title><rect x="896.67" y="672" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%DRAIN-OUTPUT-CHUNKS   0.001 s</title><rect x="896.67" y="653" width="1.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::allocate_vector   0.001 s</title><rect x="896.67" y="634" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::filled_string   0.001 s</title><rect x="896.67" y="615" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>data::PackedString::filled   0.001 s</title><rect x="896.67" y="596" width="1.83" height="18" fill="#cdd9e7"/>
+</g>
+<text x="35.0" y="756" font-size="17" font-weight="700">SBCL     0.040 s</text>
+<g><title>BENCH-APP::RUN   0.040 s</title><rect x="35.00" y="1135" width="95.50" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1148" font-size="11" font-weight="400">RUN</text>
+</g>
+<g><title>BABEL:OCTETS-TO-STRING   0.025 s</title><rect x="35.00" y="1116" width="60.38" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1129" font-size="11" font-weight="400">BABEL:O…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16LE-CODE-POINT-COUNTER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.016 s</title><rect x="35.00" y="1097" width="36.96" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1110" font-size="11" font-weight="400">UTF…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-DECODER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.005 s</title><rect x="72.46" y="1097" width="11.21" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16LE-DECODER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.003 s</title><rect x="84.17" y="1097" width="6.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-CODE-POINT-COUNTER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.002 s</title><rect x="91.20" y="1097" width="4.18" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>BABEL:STRING-TO-OCTETS   0.012 s</title><rect x="95.88" y="1116" width="27.60" height="18" fill="#cdd9e7"/>
+<text x="98.9" y="1129" font-size="11" font-weight="400">BA…</text>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-OCTET-COUNTER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.003 s</title><rect x="95.88" y="1097" width="6.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-8-ENCODER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.003 s</title><rect x="102.90" y="1097" width="6.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16-OCTET-COUNTER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.002 s</title><rect x="109.93" y="1097" width="4.18" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS BABEL-ENCODINGS::UTF-16LE-ENCODER :IN &quot;/home/green/git/eg2/build/t2-numeric-review/build/bench-apps/deps/ocicl/babel-75fc291/src/strings.lisp&quot;)   0.002 s</title><rect x="114.61" y="1097" width="4.18" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.002 s</title><rect x="119.29" y="1097" width="4.18" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>gc_alloc_large   0.002 s</title><rect x="119.29" y="1078" width="4.18" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms   0.002 s</title><rect x="119.29" y="1059" width="4.18" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>Missing RUN   0.002 s</title><rect x="123.98" y="1116" width="4.18" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>BENCH-APP::TEXT   0.001 s</title><rect x="128.66" y="1116" width="1.84" height="18" fill="#cdd9e7"/>
+</g>
+<text x="35.0" y="1195" font-size="15" font-weight="400">Second request. Frame stacks show up to 19 levels above RUN. Frames narrower than one pixel are omitted. Compiler threads are excluded.</text>
+<text x="35.0" y="1220" font-size="15" font-weight="400">Sampled at 997 Hz. The comparison groups corresponding operations by their visible ancestors. Sampling and inlining limit attribution for small branches.</text>
+</svg>

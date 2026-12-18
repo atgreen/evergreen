@@ -1,5 +1,45 @@
 # Application comparison with SBCL
 
+## Numeric work in Babel and CL-JSON at e7b8832f
+
+The [earlier Babel stacks](babel-b28fee46.svg) and [new stacks](babel-e7b8832f.svg)
+show encoding falling from 174 to 116 ms of sampled user time including
+collection. SBCL used 12 ms. Decoding remains the largest difference.
+See the [earlier](babel-b28fee46.csv) and [new](babel-e7b8832f.csv) breakdowns
+with GC charged separately. These are diagnostic builds with frame pointers
+after one warmup on Linux x86-64, CPUs 2 and 3. The application entry frame
+appeared in 446/452 and 365/371 EGCL stacks and 43/46 and 39/41 SBCL stacks.
+
+SBCL's UTF-16LE encoder used SHR RDX,8 and MOVZX EDX,DL. EGCL's 9,942-byte
+T1 encoder had 56 calls, including a call to a 1,705-byte T2 LDB helper.
+Lowering constant fields and branching directly on real signs removed
+the sampled LDB and PLUSP subtrees, previously about 31 and 30 ms.
+
+[Raw measurements](bit-fields-e7b8832f.csv) compare 618c3e9d with e7b8832f.
+Six pairs alternated order. Intervals are 95% paired bootstrap estimates
+with 10,000 draws and seed 9831.
+
+| Application | User cycles | Instructions |
+|---|---:|---:|
+| Babel | −17.25% [−18.41, −13.74] | −15.83% [−15.88, −14.17] |
+| CL-JSON | −0.44% [−1.26, +0.10] | −0.54% [−0.67, −0.27] |
+| CL-PPCRE | −0.58% [−1.00, +0.20] | −2.41% [−2.95, −2.12] |
+
+In four separate alternating groups Babel elapsed medians went from 298
+to 273 ms against SBCL 2.6.11 at 34 ms, still 8.06× slower. The first
+candidate took 497 ms. The paired interval spans −15.85% to +71.8%, so
+a wall-time gain remains uncertain. The independent [RGB sum](../numbers/channels.lisp)
+checks each channel. Run each timed form separately after the warmup.
+The short case took only 5 ms on the candidate. Four passes over all
+24-bit inputs took 1.781 s before, 0.334 s after and 0.411 s on SBCL
+(four groups, substantial variation).
+
+The [current CL-JSON stacks](flame-e7b8832f.svg) and [breakdown](flame-e7b8832f.csv)
+show 1.335 extra seconds decoding, 0.898 encoding and 0.651 collecting.
+Key handling accounts for 0.412 of the decode gap and association lists
+for 0.691 of the encode gap. RUN appeared in 3,853/3,858 EGCL and 927/930
+SBCL samples. Both profiles had 24 unresolved leaves.
+
 ## Survivor storage experiment on 618c3e9d
 
 [Raw measurements](survivors-618c3e9d.csv) compare the current collector
