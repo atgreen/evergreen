@@ -820,7 +820,7 @@
   (dolist (value values)
     (when (eql receiver value) (return t))))
 
-(defun %applicable-methods (methods args descriptor &optional profile)
+(defun %applicable-methods (methods args descriptor &optional profile receiver-classes)
   ;; With one required argument, every class test and ordering comparison
   ;; uses the same precedence list. A history contains only results
   ;; for which every EQL specializer missed. Check those values before
@@ -842,7 +842,7 @@
          (entries (and current
                        (not (and excluded (%excluded-receiver-p (car args) excluded)))
                        (cddr current)))
-         (classes (and entries (%classes (car args))))
+         (classes (and entries (or receiver-classes (%classes (car args)))))
          (known entries))
     ;; Primitive precedence lists are shared. For a rebuilt list,
     ;; compare the remaining lineage only after the class names match.
@@ -998,7 +998,7 @@
       (setf (gethash name *receiver-profiles*)
             (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil))))
 
-(defun %observe-receiver (profile methods receiver)
+(defun %observe-receiver (profile methods receiver &optional receiver-classes)
   ;; The live entry roots this same profile in its literal pool. Keep
   ;; its identity stable across method replacement and saved callers.
   (unless (eq methods (aref profile 0))
@@ -1009,6 +1009,9 @@
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
+  (when (eq (car receiver-classes) 'function)
+    (let ((class (find-class 'function nil)))
+      (return-from %observe-receiver (when class (%observe-class profile class)))))
   (let ((class (if (%instance-p receiver) (%instance-class receiver)
                    (let ((index (%primitive-index receiver)))
                      (if index
@@ -1214,9 +1217,12 @@
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch (%combined-dispatch name state args)))
   (let* ((methods (car state)) (descriptor (cdr state))
+         ;; A callable may wrap an instance or be a generic itself.
+         ;; Use its actual precedence for both profiling and lookup.
+         (receiver-classes (and args (functionp (car args)) (%classes (car args))))
          (index (when (and args name)
                   (%observe-receiver (or profile (%ensure-receiver-profile name))
-                                     methods (car args)))))
+                                     methods (car args) receiver-classes))))
     ;; A single primary invoked with exactly its required arguments
     ;; needs neither keyword processing nor a next-method chain. Read
     ;; the current row on every invocation, including after replacement.
@@ -1228,7 +1234,7 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
-    (let ((sorted (%applicable-methods methods args descriptor profile)))
+    (let ((sorted (%applicable-methods methods args descriptor profile receiver-classes)))
       (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
