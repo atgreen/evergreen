@@ -1,0 +1,12 @@
+build,path,egcl_user_s,sbcl_user_s,difference_s
+Previous,Request,0.4700000,0.1900000,0.2800000
+Previous,Request/Missing RUN,0.0059746,0.0041758,0.0017988
+Previous,Request/Scan,0.4640254,0.1858242,0.2782012
+Previous,Request/Scan/Pixel sum,0.4640254,0.1294505,0.3345749
+Previous,Request/Scan/Unknown,0.0000000,0.0563736,-0.0563736
+9a925807,Request,0.0200000,0.1800000,-0.1600000
+9a925807,Request/Missing RUN,0.0061538,0.0058065,0.0003474
+9a925807,Request/Pixel sum,0.0015385,0.0000000,0.0015385
+9a925807,Request/Scan,0.0123077,0.1741935,-0.1618859
+9a925807,Request/Scan/Pixel sum,0.0123077,0.0909677,-0.0786600
+9a925807,Request/Scan/Unknown,0.0000000,0.0832258,-0.0832258

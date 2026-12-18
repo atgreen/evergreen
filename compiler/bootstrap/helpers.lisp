@@ -323,7 +323,27 @@
                               (helper-profile-mode core name collect-body)))
                         (bytes (progn
                                  (when descriptors (link-resident-structures unit core))
-                                 (emit-seed core 1 1)))
+                                 ;; Preserve the original Core for promotion and FASLs.
+                                 (let* ((ops (core-function-operations core))
+                                        (x64 (eq egcl.abi::*machine-target* :x64))
+                                        (mapped (and x64 (>= (core-function-arity core) 2)
+                                                     (find :store ops :key #'second)
+                                                     (fboundp 'lower-double-map)
+                                                     (funcall 'lower-double-map core)))
+                                        ;; A double sum also matches the generic AREF/ADD
+                                        ;; suffix. Prefer its proven accumulator over a byte probe.
+                                        (reduction (and x64 (not mapped)
+                                                        (eq (second (fourth ops)) :words-double)
+                                                        (fboundp 'lower-double-reduction)
+                                                        (funcall 'lower-double-reduction core)))
+                                        (summed (and x64 (not mapped) (not reduction)
+                                                     (find :aref ops :key #'second)
+                                                     (fboundp 'lower-octet-sum)
+                                                     (funcall 'lower-octet-sum core))))
+                                   (cond (mapped (emit-core-t1 mapped 1 1 nil 'emit-double-map))
+                                         (reduction (emit-core-t1 reduction 1 1 nil 'emit-double-reduction))
+                                         (summed (emit-core-t1 summed 1 1 nil 'emit-octet-sum))
+                                         (t (emit-seed core 1 1))))))
                        (pools (vector (coerce links 'simple-vector)
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)

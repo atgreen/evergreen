@@ -258,7 +258,13 @@
      (string vector array sequence) (symbol) (character)
      (integer rational real number) (ratio rational real number)
      (single-float float real number) (double-float float real number)
-     (complex number)))
+     (complex number) (simple-vector vector array sequence) (string-stream stream)))
+
+(defun %profile-class-name (names index)
+  ;; CLASS-OF reports VECTOR for a simple vector. Dispatch still
+  ;; distinguishes its more specific precedence from other vectors.
+  (let ((name (car (svref names index))))
+    (if (eq name 'simple-vector) 'vector name)))
 
 (defun %class-registry ()
   (or (%read-cell '*class-table* nil)
@@ -288,7 +294,7 @@
         (let* ((names (%primitive-precedences))
                (classes (make-array (length names) :initial-element nil)))
           (dotimes (i (length names))
-            (setf (svref classes i) (gethash (car (svref names i)) table)))
+            (setf (svref classes i) (gethash (%profile-class-name names i) table)))
           (setf *class-table* (cons table classes))))))
 
 (defun %classes-table ()
@@ -344,7 +350,7 @@
     ;; A replaced or removed name must follow the live table from now
     ;; on, including a later definition under the same name.
     (dotimes (i (length names))
-      (when (eq name (car (svref names i)))
+      (when (eq name (%profile-class-name names i))
         (setf (svref (cdr registry) i) nil)))
     (if class (setf (gethash name table) class) (remhash name table)))
   class)
@@ -682,7 +688,11 @@
         ((typep object 'ratio) 6)
         ((typep object 'single-float) 7)
         ((typep object 'double-float) 8)
-        ((complexp object) 9)))
+        ((complexp object) 9)
+        ((simple-vector-p object) 10)
+        ((and (not (functionp object)) (not (%instance-p object))
+              (fboundp '%stream-type)
+              (eq 'string-stream (funcall '%stream-type object))) 11)))
 
 (defun %primitive-classes (object)
   (let ((index (%primitive-index object)))
@@ -822,7 +832,7 @@
   (dolist (value values)
     (when (eql receiver value) (return t))))
 
-(defun %applicable-methods (methods args descriptor &optional profile)
+(defun %applicable-methods (methods args descriptor &optional profile receiver-classes)
   ;; With one required argument, every class test and ordering comparison
   ;; uses the same precedence list. A history contains only results
   ;; for which every EQL specializer missed. Check those values before
@@ -844,7 +854,7 @@
          (entries (and current
                        (not (and excluded (%excluded-receiver-p (car args) excluded)))
                        (cddr current)))
-         (classes (and entries (%classes (car args))))
+         (classes (and entries (or receiver-classes (%classes (car args)))))
          (known entries))
     ;; Primitive precedence lists are shared. For a rebuilt list,
     ;; compare the remaining lineage only after the class names match.
@@ -888,9 +898,9 @@
           (when (and unary index (null (fourth (car descriptor)))
                      (or (null (cdr sorted)) (eighth (car sorted)))
                      (%only-primaries-p sorted))
-            (let ((new (make-array 10 :initial-element nil)))
+            (let ((new (make-array (length (%primitive-precedences)) :initial-element nil)))
               (when table
-                (dotimes (i 10) (setf (svref new i) (svref table i))))
+                (dotimes (i (length table)) (setf (svref new i) (svref table i))))
               (setf (svref new index) (second (car sorted))
                     table new)))
           (setf (svref profile 14)
@@ -994,13 +1004,16 @@
 (defun %ensure-receiver-profile (name)
   ;; The application's symbol plist can be replaced independently.
   ;; EQUAL keeps separately read (SETF name) keys together.
+  ;; EMIT-PRIMARY-LINE checks for exactly 16 slots. Required arity
+  ;; is fixed for a generic, so slot 15 holds either unary reader
+  ;; offsets or a binary primary. Changing methods clears both uses.
   (unless (%read-cell '*receiver-profiles* nil)
     (setf *receiver-profiles* (make-hash-table :test 'equal)))
   (or (gethash name *receiver-profiles*)
       (setf (gethash name *receiver-profiles*)
             (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil))))
 
-(defun %observe-receiver (profile methods receiver)
+(defun %observe-receiver (profile methods receiver &optional receiver-classes)
   ;; The live entry roots this same profile in its literal pool. Keep
   ;; its identity stable across method replacement and saved callers.
   (unless (eq methods (aref profile 0))
@@ -1011,11 +1024,14 @@
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
+  (when (eq (car receiver-classes) 'function)
+    (let ((class (find-class 'function nil)))
+      (return-from %observe-receiver (when class (%observe-class profile class)))))
   (let ((class (if (%instance-p receiver) (%instance-class receiver)
                    (let ((index (%primitive-index receiver)))
                      (if index
                          (or (svref (cdr (%class-registry)) index)
-                             (find-class (car (svref (%primitive-precedences) index)) nil))
+                             (find-class (%profile-class-name (%primitive-precedences) index) nil))
                          (ignore-errors (%class-of receiver)))))))
     (when class (%observe-class profile class))))
 
@@ -1127,17 +1143,27 @@
                 (svref new 28) (+ count 2))
           new))))
 
+;; Linked generics need not have a resident name table. Keep the name
+;; supplied by dispatch, but only for the callable that failed.
+(declaim (special *missing-method-context*))
+
 ;;; The standard method of NO-APPLICABLE-METHOD (CLHS 7.6.6).
 (defun %standard-no-applicable-method (next generic-function &rest arguments)
   (declare (ignore next))
-  (error "No applicable method for ~S with arguments ~S" generic-function arguments))
+  (let ((context (and (boundp '*missing-method-context*) *missing-method-context*)))
+    (error "No applicable method for ~A with arguments ~S"
+           (if (and context (eq generic-function (car context)))
+               (cdr context) generic-function)
+           arguments)))
 
 ;;; No method applies to ARGS: call NO-APPLICABLE-METHOD, whose methods
 ;;; may return the call's values. Through its symbol, so the MOP unit
 ;;; links before the generic's entry exists.
 (defun %no-method-applies (name args)
   (if (and (fboundp 'no-applicable-method) (fboundp name))
-      (apply 'no-applicable-method (fdefinition name) args)
+      (let* ((fn (fdefinition name))
+             (*missing-method-context* (cons fn name)))
+        (apply 'no-applicable-method fn args))
       (error "No applicable method for ~A" name)))
 
 (defun %select-secondary (cache class a b name methods descriptor history)
@@ -1176,6 +1202,14 @@
 (defun %cache-selected-primary (name methods descriptor profile index sorted a b)
   ;; Both the single-method shortcut and general selection have proved
   ;; that just one primary applies to these exact arguments.
+  ;; A primitive key denotes a stable precedence, not merely the
+  ;; profiling class (VECTOR also covers other specialized arrays).
+  (when (and (cdr methods) (= (length (third (car sorted))) 2)
+             (null (fourth (car descriptor))) (%class-pair-methods methods))
+    (let ((left (%primitive-index a)) (right (%primitive-index b)))
+      (when (and left right)
+        (setf (svref profile 15)
+              (vector methods left right (second (car sorted)))))))
   (cond ((%receiver-only-methods methods)
          (%cache-primary profile sorted a index methods))
         ((and (%instance-p a) (%instance-p b) (%class-pair-methods methods))
@@ -1206,9 +1240,12 @@
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch (%combined-dispatch name state args)))
   (let* ((methods (car state)) (descriptor (cdr state))
+         ;; A callable may wrap an instance or be a generic itself.
+         ;; Use its actual precedence for both profiling and lookup.
+         (receiver-classes (and args (functionp (car args)) (%classes (car args))))
          (index (when (and args name)
                   (%observe-receiver (or profile (%ensure-receiver-profile name))
-                                     methods (car args)))))
+                                     methods (car args) receiver-classes))))
     ;; A single primary invoked with exactly its required arguments
     ;; needs neither keyword processing nor a next-method chain. Read
     ;; the current row on every invocation, including after replacement.
@@ -1220,7 +1257,7 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
-    (let ((sorted (%applicable-methods methods args descriptor profile)))
+    (let ((sorted (%applicable-methods methods args descriptor profile receiver-classes)))
       (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
@@ -1313,7 +1350,13 @@
 (defun %dispatch-two (name state a b profile)
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch-two (%combined-dispatch name state (list a b))))
-  (let ((methods (car state)))
+  (let ((methods (car state)) (pair (svref profile 15)))
+    (when (and pair (eq methods (svref pair 0))
+               (null (fourth (cadr state)))
+               (eql (svref pair 1) (%primitive-index a))
+               (eql (svref pair 2) (%primitive-index b)))
+      (%observe-receiver profile methods a)
+      (return-from %dispatch-two (funcall (svref pair 3) nil a b)))
     (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
                (%matches (car (third (car methods))) a)
                (%matches (second (third (car methods))) b))

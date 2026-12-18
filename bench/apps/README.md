@@ -1,5 +1,1046 @@
 # Application comparison with SBCL
 
+## Comparing long string spans at 384aeb52
+
+![String comparison and three application controls](string-384aeb52.svg)
+
+Babel checks its UTF-8 and UTF-16LE round trips with STRING=. In
+the second request, 20 of 210 EGCL main-thread samples landed in
+that function (about 40 ms). T1 emitted a 2,887-byte body containing
+the scalar comparison loop. SBCL emitted a 474-byte STRING= entry
+and a separate 1,440-byte SB-KERNEL:STRING=* body. EGCL's primitive
+declines more than 4,096 characters to bound work between safepoints.
+Previously that meant the entire long comparison ran character by
+character. Comparing in blocks left zero of 195 samples in STRING=.
+The sample count cannot resolve the remaining time.
+
+[Four pairs](string-384aeb52.csv) on CPUs 4 and 5 alternated d0977504
+and 384aeb52 after one warmup per process. Babel cycles fell 8.16%
+and instructions fell 9.44%. CL-JSON cycles fell 0.39% and CL-PPCRE
+cycles rose 0.40%, both with mixed signs. For an independent check,
+feed [compare-long.lisp](compare-long.lisp) to fresh processes on
+CPUs 0 and 1. A mismatch in the final block must be detected before
+timing 512 equal comparisons. [All six orders](string-384aeb52-long.csv)
+gave median times of 149.20 ms before, 5.42 ms after and 7 ms for
+SBCL. The shared host and SBCL's millisecond timer limit precision.
+
+## Full suite at d0977504
+
+![Application times and retained memory](comparison-d0977504.svg)
+
+All 28 [rows](comparison-d0977504.tsv) passed three runs on Linux
+x86-64. EGCL led on five workloads. CL-JSON took 3.328 versus
+0.970 s (3.43×), leaving 1.388 s to reach twice SBCL. Retained
+memory was 355 versus 35 MiB. Both implementations took longer
+than in the previous suite, so the smaller ratio alone does not
+establish an improvement.
+
+Compared with the previous sequential run, Fibonacci rose from
+14 to 54 ms, hash from 173 to 282 ms and Babel from 211 to 252 ms.
+CL-JSON and CL-PPCRE each rose about 7%. Sort fell from 295 to
+246 ms, while SBCL sort rose from 183 to 362 ms. These runs
+shared a host with other tests. The alternating measurements below
+separate the collector change from some of this variation.
+
+### Rechecking the suite changes
+
+[Six groups](recheck-d0977504.csv) ran all orders of the three
+executables in fresh processes on CPUs 4 and 5. The last column
+uses the median ratio within groups. Individual columns show
+medians of elapsed milliseconds, so their ratios can differ.
+
+| Workload | 2aabcfa9 | d0977504 | SBCL | Paired change |
+|---|---:|---:|---:|---:|
+| Fibonacci | 28.3 | 27.0 | 23.2 | −4.5% |
+| Hash | 236 | 300 | 69 | +48.5% |
+| Babel | 213 | 214 | 34 | +0.6% |
+| CL-JSON | 3435 | 3133 | 1093 | −2.3% |
+| CL-PPCRE | 886 | 696 | 117 | −29.9% |
+
+Hash slowed down in five of six groups. In [12 additional alternating
+pairs](hash-pauses-d0977504.csv) with GC tracing and allocation
+counters, d0977504 was faster in eight pairs. The median paired
+change was −6.1%. All 24 requests allocated 97,850,496 bytes and
+none ran a major collection during the timed request. The changed
+sweep cannot directly explain the first result. The size and
+direction of the elapsed effect remain uncertain.
+
+![Second CL-JSON request on the two implementations](flame-d0977504.svg)
+
+[Main-thread samples](flame-d0977504.csv) put 831 ms of excess time
+in decoding, 773 ms in encoding and 403 ms in collection. The largest
+individual branches were association-list encoding (534 ms excess),
+key handling (272 ms) and string decoding (212 ms). These profiles
+exclude compiler threads and count collection separately.
+
+## Garbage collection at d0977504
+
+![CPU cycle changes by workload and pair](identity-d0977504.svg)
+
+The collector now checks assigned identity hashes once per major
+collection. Previously it tried to remove a hash for each dead object,
+even when the object had never received one. In [four alternating
+pairs](identity-d0977504.csv) against 2aabcfa9, CL-JSON and CL-PPCRE
+used fewer cycles in every pair. Babel varied from −14.36% to +5.97%.
+JSON instructions increased 0.25%. These are user-mode process
+counters on CPUs 4 and 5 after one warmup per process. The previous
+matched stack profiles below predate this change.
+
+## Full suite and matched profiles at 2aabcfa9
+
+![Application times and retained memory](comparison-2aabcfa9.svg)
+
+All 28 [rows](comparison-2aabcfa9.tsv) passed three runs on Linux
+x86-64. EGCL led on six workloads. CL-JSON took 3.119 s versus
+0.756 s (4.13×), leaving 1.607 s to reach twice SBCL. After the
+request EGCL retained 356 MiB versus 35 MiB. CL-PPCRE took 674 ms
+versus 114 ms. First mix and brightness still took 15 and 8 ms.
+
+Compared with the c07a5414 suite, CL-JSON fell 27% while TAK rose
+66%, sort rose 11% and warmed brightness rose 6%. TAK ranged from
+32 to 65 ms and JSON ranged from 2.751 to 3.422 s. The sequential
+suites shared the machine with verification on other cores. Use
+paired runs to attribute differences to code changes.
+
+[Six alternating pairs](recheck-2aabcfa9.csv) on CPUs 0 and 1 used
+fresh processes and the suite warmup rules for c07a5414 and 2aabcfa9.
+The median within-pair increase was 8.5% for TAK, 1.2% for sort and
+2.7% for warmed brightness. TAK ranged from 31 to 65 ms, including
+one pair that went from 32 to 65 ms and another from 40 to 33 ms.
+The six pairs leave the size and cause of these changes uncertain.
+
+[Twenty-four more TAK runs](tak-promotion-2aabcfa9.csv) alternated the
+same revisions and switched automatic promotion on and off. The JIT
+map showed only T1 for TAK at request completion and after process
+exit in every run. With default settings the medians were 37.4 and
+38.3 ms. With promotion disabled they were 36.6 and 37.2 ms, with
+outliers of 59 and 63 ms. A switch to T2 cannot explain those outliers.
+The matched profiles were short (23 EGCL and 21 SBCL samples), so
+we compared the generated function bodies. T1 emitted 994 bytes
+with 76 frame references versus SBCL’s 269 bytes with 23. These
+are static counts and include cold paths.
+
+![CL-JSON main thread stacks at the same time scale](flame-2aabcfa9.svg)
+
+In the [second-request CPU profiles](flame-2aabcfa9.csv), decoding
+accounted for 932 ms of excess time, encoding 678 ms and collection
+467 ms. Object keys, reading strings and parsing numbers contributed
+267, 224 and 195 ms of the decode gap. Association lists accounted
+for 509 ms of the encode gap. The collector spent about 42 ms in
+hash table removals under reclamation and sweep. Collection is
+counted separately from its callers. These are sampled main-thread
+times, so their sum differs from elapsed time.
+
+## Full suite at c07a5414
+
+![Application times and retained memory](comparison-c07a5414.svg)
+
+All 28 [rows](comparison-c07a5414.tsv) passed three runs. EGCL led
+on five. JSON took 4.252 versus 0.761 s (5.59×), leaving 2.731 s
+to reach twice SBCL. It retained 355 versus 35 MiB. First mix and
+brightness took 15 and 8 ms. CL-PPCRE took 698 versus 207 ms.
+
+JSON rose from 3.248 to 4.252 s between suite runs. The three EGCL
+samples ranged from 3.701 to 4.517 s. Alexandria compilation rose
+from 420 to 515 ms. SBCL sort also rose from 212 to 375 ms. These
+sequential runs shared the machine with other tests. The alternating
+[dispatch controls](../dispatch/controls-c07a5414.csv) measured a
+0.09% drop in JSON cycles, so we repeated the elapsed comparison.
+
+In [five randomized groups](recheck-c07a5414.csv) on CPUs 4 and 5,
+47966821 (original) took 3.423 s and c07a5414 (candidate) took 3.506 s.
+The 2.4% increase in medians was much smaller than the suite difference.
+The median within-group ratio was 0.943, with a 95% bootstrap interval
+of 0.921 to 1.196. The direction remains uncertain. The separate
+[seven-group comparison against eeef5066](../characters/json-c07a5414.svg)
+measured 3.399 s versus 0.892 s for SBCL.
+
+## CL-JSON CPU profile at c07a5414
+
+![CPU stacks after one warmup](flame-c07a5414.svg)
+
+The [matched CPU profile](flame-c07a5414.csv) puts the largest measured
+excess under association-list encoding (888 ms), followed by garbage
+collection (488 ms) and key decoding (352 ms). Stacks with unresolved
+frames account for 522 ms within association-list encoding. These are
+inclusive samples and can overlap named callees. Only 20 ms landed
+directly in unnamed code. Most of the 522 ms passed through an unnamed
+caller between ENCODE-JSON and named functions such as WRITE-JSON-STRING
+(205 ms) and WRITE-JSON-NUMBER (136 ms).
+
+## Full suite at 47966821
+
+![Application elapsed times and retained memory](comparison-47966821.svg)
+
+All 28 [rows](comparison-47966821.tsv) passed three runs. JSON took
+3.248 versus 0.799 s (4.07×), leaving 1.650 s to reach twice SBCL.
+It retained 356 versus 35 MiB. CL-PPCRE took 742 versus 117 ms.
+Startup rose from 195 to 265 ms since bee2031e. Other tests ran on
+separate cores and the host was shared, so these comparisons describe
+the suite under load. The [paired measurements](../dispatch/README.md)
+isolate the change to integer printing.
+
+## Full suite at bee2031e
+
+![Application elapsed times and retained memory](comparison-bee2031e.svg)
+
+All 28 [application and runtime pairs](comparison-bee2031e.tsv) passed
+three times with concurrent tests on other cores. EGCL led on seven
+rows. First brightness and mix remained at 8 and 15 ms. Retained memory
+was higher throughout, with JSON at 356 versus 35 MiB.
+
+JSON took 3.710 versus 0.833 s (4.45×), leaving 2.043 s to reach 2×.
+CL-PPCRE matching took 765 versus 147 ms. Ironclad compilation rose
+from 7.20 to 9.48 s and Tak rose from 32 to 64 ms. SBCL compilation
+times also varied widely. The [alternating comparisons](../dispatch/README.md)
+show a smaller CL-PPCRE regression and no clear JSON difference.
+
+
+## Full suite and CL-JSON at 9a925807
+
+![Time and retained memory for both systems](comparison-9a925807.svg)
+
+All 28 [application and runtime pairs](comparison-9a925807.tsv) passed
+three times. EGCL led on five rows. First brightness fell from
+462 to 8.1 ms, versus 204 ms for SBCL. First mix remained at 15.2 ms
+versus 36.5 ms. CL-PPCRE compilation rose from 660 to 744 ms.
+EGCL retained more memory throughout, including 356 versus 35 MiB
+after JSON. Tests ran concurrently on separate cores.
+
+JSON took 2.815 versus 1.061 s, or 2.65×. The difference from 3.50×
+at 3f176cce came from slower SBCL runs. EGCL elapsed changed by
+less than 1%. The remaining gap to 2× in this suite was 693 ms.
+
+[Matched flamegraphs](flame-9a925807.svg) and [CPU differences](flame-9a925807.csv)
+put excess decoding at 781 ms, encoding at 639 ms and collection at
+392 ms. These second requests had 1,323 EGCL and 434 SBCL samples
+with 10 and 8 unresolved leaves. EGCL spent 30 ms in hash insertion
+directly beneath the owner registry. In the profile build,
+Copies::forward_slot calls Owners::insert at 0x3776a8. SBCL's
+copy_unboxed_object advances a region cursor at 0x42f43c and calls
+memcpy at 0x42f453 without a per-object registry insertion.
+
+A private build counted the newly appended old owners at each sweep,
+starting at the owner count after the previous sweep and testing each
+tagged address against the mark set before retention. Across ten
+[sweeps during three requests](promotion-lifetime-9a925807.csv),
+1,366,505 of 1,797,904 new strings were already unmarked. Counts
+include objects promoted before the request when the sweep crossed
+a request boundary. Neither control workload triggered a major sweep.
+
+A [private trial](promotion-pages-9a925807.csv) copied small strings and
+doubles from survivor buffers into 64 KiB mappings while retaining the
+owner index. Across four alternating pairs after warmup, JSON used 2.47%
+fewer instructions and 0.78% fewer cycles. CL-PPCRE cycles rose 0.50%
+and Babel cycles fell 2.29%. The small mixed results do not justify
+shipping this allocation policy alone.
+
+
+## First-request byte sums at 9a925807
+
+![Brightness and independent checksum timings and matched profiles](brightness-9a925807.svg)
+
+The [paired first-request stacks](brightness-profiles-9a925807.csv)
+put 464 of 470 ms inside T1 PIXEL-SUM, versus 186 ms for the entire
+SBCL scan. EGCL loaded one byte at +0x399 in a 2,037-byte function.
+SBCL loaded one at +0x3c in 116 bytes. EGCL already had a packed T2
+loop. The 2,359-byte T1 body now uses PSADBW at +0x32b to sum groups
+of 16 bytes after checking layout, bounds, accumulator and overflow.
+The main-thread scan dropped to about 12 ms. Only 13 EGCL samples
+remained, down from 236. SBCL had 27 of 91 and 43 of 93 unresolved
+leaves, so compare the enclosing scan.
+
+[Six fresh groups](brightness-9a925807.csv) used the audio protocol
+below with 3f176cce, 9a925807 and SBCL 2.6.11, substituting the
+brightness prelude and either brightness/run.lisp or the independent
+[packet checksum](checksum.lisp). The latter varies the limit and
+starts with a negative or zero accumulator. Paired first-call ratios
+were 0.0174 [0.0155, 0.0182] and 0.0256 [0.0233, 0.0275] respectively.
+Warm ratios were inconclusive at 0.981 [0.670, 1.026] and 0.992
+[0.936, 1.032]. Intervals use the same paired bootstrap as audio.
+
+[Four alternating pairs](brightness-controls-9a925807.csv) after one
+warmup gave mean cycle changes of −0.47% on JSON, −1.23% on CL-PPCRE
+and −0.61% on Babel. The profile and control jobs shared CPUs for part
+of the run. These small differences do not establish independent gains.
+
+
+## Full suite at 3f176cce
+
+![Application medians after first-call vector maps](comparison-3f176cce.svg)
+
+All 28 [application and runtime pairs](comparison-3f176cce.tsv) passed
+three times on Linux x86-64. First audio mix fell from 2.164 s to
+15.1 ms versus 35.1 ms on SBCL. First brightness still took
+462 versus 179 ms. EGCL led on five warm or single-request rows.
+
+CL-JSON took 2.801 versus 0.801 s, or 3.50×. Saving another 1.199 s
+would reach 2×. Paired JSON counters below show no material change
+from vector maps, so the suite difference alone cannot establish
+a JSON gain. CL-PPCRE matching rose from 541 to 551 ms and Ironclad
+compilation from 7.33 to 7.84 s. Babel took 6.24× as long as SBCL.
+Idle memory remained higher on every row, including 356 versus
+35 MiB after JSON. Tests ran concurrently on separate CPU cores.
+
+
+## First-request double vector maps at 3f176cce
+
+![First and warm requests and matched flamegraphs](mix-3f176cce.svg)
+
+The [main-thread profiles](mix-profiles-3f176cce.csv) put 2.054 of
+2.140 EGCL user seconds inside T1 MIX-BLOCK, versus 38 of 40 ms for
+SBCL. The largest child, generic arithmetic, consumed 1.525 s.
+SBCL used a scalar double add at +0x68 in a 146-byte body without calls.
+The previous 2,648-byte T1 body had 16 call sites. T2 already had a
+packed loop, but the first request finished before it could benefit.
+
+The new 3,053-byte T1 body checks array layouts, lengths and floating
+point state before a packed add at +0x239. It retains the scalar fallback.
+The second profile had 17 EGCL and 25 SBCL samples. None showed generic
+arithmetic under MIX-BLOCK. Three EGCL samples lacked RUN. Use the
+unprofiled measurements for the size of the gain.
+
+[Fresh processes](mix-3f176cce.csv) ran the 57637722 compiler, 3f176cce
+and SBCL 2.6.11 in all six orders on CPUs 4–5. Load mix/run.lisp or
+[residual.lisp](residual.lisp) with the mix prelude, time GO through
+BENCH-DONE, wait 250 ms, issue READY and time GO again. The independent
+case subtracts 4,097-element traces in place and checks every sample.
+Median paired after/before ratios with 95% bootstrap intervals
+(20,000 resamples of six groups, seed 9831) were 0.0078 [0.0074, 0.0080]
+for first mix and 0.0160 [0.0140, 0.0183] for first subtraction.
+Warm ratios were 0.953 [0.887, 1.022] and 0.972 [0.899, 1.010].
+The warm differences are inconclusive.
+
+[Separate allocation and control runs](mix-controls-3f176cce.csv)
+show 3 GiB saved on the first mix, 48 bytes per sum. The alternating
+batch had no pause between requests. In four warm alternating pairs,
+mean cycle changes were +0.19% for JSON, +0.94% for CL-PPCRE and
+−2.54% for Babel. Twelve more CL-PPCRE pairs averaged +0.97% with
+individual changes from −15% to +19%. Treat this as a possible
+small regression. The machine was shared.
+
+
+## Full suite at 57637722
+
+![Time and memory before first-call vector maps](comparison-57637722.svg)
+
+All 28 [application and runtime pairs](comparison-57637722.tsv) passed
+three times. CL-JSON took 3.093 s versus 0.799 s with SBCL 2.6.11.
+Both clocks improved from df71baa8 while the ratio stayed at 3.87×.
+Reaching 2× here requires saving 1.495 s. Idle memory after JSON
+remained 356 versus 35 MiB, with higher EGCL retention on every row.
+
+EGCL led on five rows. Alexandria compilation moved behind SBCL
+(406 versus 363 ms). CL-PPCRE matching was 4.43× and Babel 6.16×.
+First audio mix took 2.164 s versus 34 ms despite a warm advantage
+of 30 versus 49 ms. Other tests ran concurrently on separate cores.
+Use paired measurements for attribution across revisions.
+
+## Full suite at df71baa8
+
+![Time and memory for EGCL and SBCL](comparison-df71baa8.svg)
+
+All fourteen applications passed three times on both systems.
+The [medians](comparison-df71baa8.tsv) put CL-JSON at 3.970 s
+for EGCL and 1.025 s for SBCL 2.6.11. Reaching 2× would require
+saving 1.920 s. Idle memory after that workload was 356 versus
+35 MiB. EGCL retained more memory on every workload.
+
+EGCL was faster on six rows. Two require warmup. The first call took
+459 versus 176 ms for brightness and 2.552 versus 0.070 s for audio
+mixing. Among the slower rows, Babel took 6.33× as long as SBCL,
+CL-PPCRE matching 2.95× and idle startup 37.15×.
+
+This build predates the FORMAT change below. The runner used CPUs
+0 and 1 with EGCL first and verification on separate cores. Compared
+with 098953d4, CL-JSON was slower on both implementations and the
+ratio rose from 3.66× to 3.87×. These separate suite runs cannot
+isolate the cause. Use paired measurements for individual changes.
+
+## Follow-up experiments at 0fa060fc
+
+None of these private changes improved CL-JSON and a second workload
+consistently. The table gives the mean of four paired changes in
+main-thread user cycles. Negative means fewer cycles. See the
+[raw counters](trials-0fa060fc.csv) for instructions and branches.
+
+| Trial | CL-JSON | CL-PPCRE | Babel |
+|---|---:|---:|---:|
+| Direct primitives in result position | +0.86% | +0.87% | −0.41% |
+| Local exits across bindings | +1.19% | −3.69% | +4.72% |
+| Same exit change with T2 disabled | +1.14% | −1.77% | — |
+| ASCII case checks and single-pass string conversion | +0.88% | +0.57% | +1.10% |
+| Precise T2 stack maps across dynamic bindings | −0.76% | +1.74% | +1.81% |
+
+The return trial removed the indirect CHAR call at offset 0x12f
+in %CHAR-UPCASE but grew that body from 701 to 903 bytes. The exit
+trial removed four RETURN-FROM operations in PARSE-NUMBER and two
+in the guessing encoder. The maps trial removed stack clearing
+at entry to DECODE-JSON-STRING, shortening it from 5,846 to 5,757
+bytes. In each case the change appeared in the generated code.
+
+The return trial used new processes for each pair and timed the
+second request. Other trials alternated requests two through five
+in one process per build. CPU affinity was 4 and 5 except for the
+T1 control on 2 and 3. The first build alternated by pair.
+Automatic promotion during the sample makes Babel particularly
+variable. Its individual cycle changes in the local exit trial
+ranged from −11.77% to +24.36%.
+
+## Where CL-JSON spends time at 63e53d7f
+
+![Matched CL-JSON profiles and excess time](flame-json-callables.svg)
+
+On request thirteen the application thread used 3.560 CPU seconds
+in EGCL and 0.810 in SBCL. The [breakdown](flame-json-callables.csv)
+attributes 1.365 extra seconds to decoding, 0.807 to encoding and
+0.536 to GC. Within decoding, keys account for 383 extra ms,
+strings for 317 ms, numbers for 252 ms and tokens for 241 ms.
+The profiles cover 1,740 and 432 samples, with 11 unresolved leaves
+on each side. These CPU measurements exclude compiler threads.
+
+The collector handles the lists built by both phases. In this EGCL
+build the old pair scanner calls the forwarding routine twice at
+0x40c1c7 and 0x40c1d9. A newly copied tail goes on a worklist.
+In SBCL 2.6.11, 18 samples in the list scanner land at 0x40bc68.
+It checks for an existing forwarding address, then loops back from
+0x40bc7b to 0x40bc20 to copy the next cell when space permits.
+
+### List traversal experiment
+
+Walking new tails immediately during the dirty card pass lost a live
+reference on the second CL-JSON request. A later card could clear
+the mark the new tail had just set. Test 74ccae54 reproduces this
+on the private build. The released collector passes.
+
+Delaying traversal until after that pass fixed the failure. It also
+took more work. Across [four counter pairs](tail-counts.csv) on
+CPUs 4 and 5, mean cycles increased 2.00% for CL-JSON and 1.04%
+for CL-PPCRE. Instructions increased 0.42% and 0.40%. Across
+[five alternating requests](tail-scan.csv) on CPUs 2 and 3, median
+CL-JSON elapsed time rose from 3.189 to 3.630 s and median collection
+time rose from 627 to 652 ms. CL-PPCRE elapsed time fell from
+643 to 592 ms. Allocation was unchanged. Only the test was retained.
+
+## Callable dispatch at 63e53d7f
+
+CL-PPCRE passes a scanner function to a generic function. EGCL
+classified it for profiling and again for method lookup. Sharing
+the result removed 17.6 MB of allocation per 100,000 lines.
+Across [four warm pairs](callables-counts.csv) mean cycles fell
+4.21% and instructions fell 4.32%. CL-JSON changed little in those
+counters (−0.84% and −0.32%). Its five warm elapsed medians were
+3.321 s before and 3.387 s after.
+
+[Warm trials](callables-warm.csv) alternated the two processes.
+Four requests on CPU 4 took a median 2.967 s before and 2.756 s
+after, faster in eight of ten pairs. On CPUs 2 and 3 single requests
+fell from 751 to 632 ms across five pairs. The [fresh runs](callables-ppcre.csv)
+on those CPUs split two wins each, with medians of 748 and 825 ms
+versus 193 ms for SBCL. Fresh performance remains uncertain.
+
+In the [earlier](flame-before-callables.svg) and [later](flame-callables.svg)
+profiles of four warm requests, receiver observation fell from
+139 to 66 ms. Total sampled user time rose from 2.53 to 3.00 s
+versus 0.70 s for SBCL. These single profiles locate the work.
+The alternating runs give a better estimate of the timing change.
+
+## FORMAT output at 718e723c
+
+CL-PPCRE builds 100,000 log lines per run. The EGCL plan renderer
+sent each literal and converted field to a temporary stream, then
+drained the stream into a result. The renderer now collects whole
+pieces and copies them into the final string. It still resolves the
+destination before rendering and sends the result once.
+
+[Before](flame-before-pieces.svg) and [after](flame-pieces.svg)
+profiles on CPUs 4 and 5 cover four checked runs in a single request
+after one warmup. The candidate ran first. Excluding GC, rendering
+fell from 1.140 to 0.856 user CPU seconds. The old send and drain
+paths used 0.178 and 0.214 s. The new assembly of pieces took 0.146 s.
+[Log line construction](flame-before-pieces.csv) fell from 1.324
+to [1.041 s](flame-pieces.csv), still well above SBCL at 0.131 s.
+Scanning has the largest remaining gap at 1.413 s. Unresolved leaves
+account for 153 of 1,675 samples before, 145 of 1,448 after and two
+of 215 in SBCL. A shorter one-run profile in the opposite order had
+higher total time after the change, 0.86 versus 0.60 s.
+
+[Four counter pairs](pieces-counters.csv) on CPUs 4 and 5 showed
+7.88% fewer main-thread cycles on CL-PPCRE and 15.47% fewer on
+timestamps. CL-JSON used 0.50% more cycles. [Alternating runs](pieces-alternating.csv)
+allocated 3.2 MB less for CL-PPCRE and the same amount for CL-JSON.
+
+On CPUs 2 and 3, [four fresh CL-PPCRE groups](pieces-ppcre.csv) gave
+medians of 0.807 s before, 0.622 s after and 0.191 s for SBCL. In
+[five timestamp groups](pieces-timestamps.csv) the medians were
+0.260, 0.208 and 0.076 s. Each timestamp process warmed up with
+5,000 conversions and then ran five checked batches of 200,000.
+The counter runs used one full batch as warmup. Treat the elapsed
+ratios as estimates given the small samples and timing variation.
+## Constant bit masks at a5f67632
+
+The compiler uses the complement of a constant mask to select the
+bits to keep. The remaining bits are disjoint, so adding them cannot
+carry. Other operand types still use the library. The [Babel stacks](flame-bitmask.svg)
+show no samples under binary LOGXOR, down from 90 ms. Binary LOGIOR
+still accounts for 45 ms. The [profile totals](flame-bitmask.csv)
+rose from 1.21 to 1.35 s in EGCL while SBCL fell from 0.39 to 0.29 s.
+The new profiles have 660 and 147 samples with no unknown leaves.
+Use the interleaved runs below to compare builds.
+
+[Mean main-thread cycles](bitmask-counters.csv) on CPUs 2 and 3
+compared both experiments with f5ef1e48. The broader experiment
+expanded both operators even when neither argument was constant.
+
+| Workload | All binary calls | Constant mask only |
+|---|---:|---:|
+| Babel, second request | +2.07% | −4.45% |
+| Babel, six runs after twelve warmups | −13.65% | −10.45% |
+| CL-JSON, second request | — | −0.43% |
+| CL-PPCRE, second request | — | −1.04% |
+
+The six-run rows use two pairs, the other rows four. In [ten alternating
+six-run pairs](bitmask-alternating.csv) on CPUs 0 and 1, the constant
+version won eight. Median elapsed fell from 1.399 to 1.237 s. The median
+paired ratio was 0.9272 with a 95% bootstrap interval of 0.8148–1.0031.
+Allocation matched. The elapsed file also includes the first five
+individual requests for each build.
+Two fresh CL-JSON comparisons on CPUs 0 and 1 disagreed. The
+[first seven groups](bitmask-json.csv) gave medians of 3.675 s before,
+3.887 s after and 0.924 s for SBCL, a **4.21× gap**. The paired ratio
+was 1.0569 with a 95% bootstrap interval of 0.9801–1.0814. The
+[repeat](bitmask-repeat.csv) gave 3.685, 3.648 and 1.160 s, a **3.14×
+gap**, with a paired ratio of 0.9829 and interval of 0.8920–1.0438.
+Neither series establishes a CL-JSON speedup.
+
+[CL-JSON after twelve warmups](flame-json-promoted.svg) still shows
+1.129 s of excess CPU time in decoding, 0.826 s in encoding and
+0.549 s in GC. [Within decoding](flame-json-promoted.csv), strings
+account for 315 ms, key processing 287 ms and number parsing 226 ms.
+EGCL had 15 unresolved leaves in 1,649 samples and SBCL five in 459.
+
+## Babel after automatic promotion at f5ef1e48
+
+The [steady-state flamegraphs](flame-babel-steady.svg) cover six checked
+runs in one request after twelve warmups on CPUs 4 and 5. All eight
+conversion loops ran in T2. EGCL used 1.21 s of main-thread user CPU
+and SBCL used 0.39 s. The [difference by operation](flame-babel-steady.csv)
+puts 487 ms of the gap in decoding and 218 ms in encoding. EGCL had
+594 samples with no unknown leaves, SBCL 188 with one.
+
+Across those runs, EGCL spent 90 ms under binary LOGXOR and 53 ms
+under binary LOGIOR. In a separate instruction profile, SBCL's UTF-8
+decoder combined bits with an OR between registers at offset 0x10b9.
+EGCL's 614-byte T2 LOGIOR helper checks arity and both tags, subtracts,
+masks and adds even on the short path.
+
+### Sweeping identity hashes
+
+The collector probes the identity table for every dead pair. In a
+private build, scanning assigned hashes at each major collection
+reduced CL-JSON median pause time from 633 to 598 ms across five
+requests. Separate [four-pair counter runs](sparse-sweep.csv) on CPUs
+2 and 3 showed 1.72% fewer cycles for CL-JSON, 1.95% more for CL-PPCRE
+and 0.06% more for Babel. Elapsed and counter rows are separate
+experiments. [Fresh hash workload groups](sparse-hash.csv) were noisy.
+The mixed result did not justify changing the collector.
+
+## Direct result writes at f5ef1e48
+
+[Matched Babel stacks](flame-direct-babel.svg) put 121 ms in decoding
+and 77 ms in encoding, against [44 and 29 ms](flame-direct-babel.csv)
+in SBCL. EGCL now writes a block-local result directly to its final
+destination when the next instruction copies it for the last time.
+Across the six busiest T1 conversion bodies the listing shrank from
+109,328 to 105,022 bytes and lost 622 stack moves. A separate sample
+of retired instructions counted **more** stack references, 13,212
+versus 12,219. Static counts cannot establish dynamic savings.
+
+Mean main-thread changes from b65c5211 in [four warm pairs](direct-counters.csv)
+on CPUs 2 and 3 were as follows.
+
+| Application | Cycles | Instructions |
+|---|---:|---:|
+| Babel | −6.25% | −3.40% |
+| CL-PPCRE | −2.30% | −1.49% |
+| CL-JSON | −0.79% | −0.37% |
+
+[Five alternating requests](direct-alternating.csv) allocated the same
+number of bytes in every pair. Elapsed times varied widely, including
+in [four fresh groups for each independent workload](direct-extra.csv).
+[Seven fresh CL-JSON groups](direct-json.csv) on CPUs 0 and 1 gave
+medians of 3.5522 s before, 3.3508 s after and 0.7774 s for SBCL.
+The paired ratio of 0.9433 has a 95% bootstrap interval of 0.8638–1.0145.
+The **4.31× gap** remains. A CL-JSON speedup is uncertain.
+
+[Matched CL-JSON stacks](flame-direct.svg) and [operation totals](flame-direct.csv)
+show 1.27 s of excess decode time, 0.88 s in encoding and 0.54 s
+in collection. The profiles used frame pointers on CPUs 4 and 5.
+EGCL and SBCL respectively recorded 1,654 and 342 samples for CL-JSON
+and 111 and 38 for Babel. Treat short branches as leads for inspection.
+
+## Where the generated code moves values
+
+![Stack operations and total instruction samples](instruction-mix.svg)
+
+The [instruction counts](instruction-mix.csv) cover the second verified
+request on CPUs 0 and 1 with the release leaf-buffer screen build and
+SBCL 2.6.11. Linux perf sampled cpu_core/instructions/upp at period
+200003 on the main thread. Total samples include native code. Stack
+counts include MOV and VMOV to or from RBP and RSP in generated code,
+decoded from EGCL jitdump or SBCL function starts. Adjacent reloads
+follow a store to the same address in the listing. Entry clears use a
+zeroing idiom before the first instruction outside the prologue pattern.
+Both are estimates. These categories are disjoint. Inline data and
+samples outside the maps limit attribution.
+
+Babel showed the biggest difference. EGCL recorded 11,880 stack moves
+in 37,363 samples versus four in 3,530 for SBCL. Six T1 conversion
+loops account for 26,119 EGCL samples. The T1 encoder stores a character
+code and copies it through three more frame slots. The SBCL UTF-16LE
+encoder shifts the code in registers and stores bytes directly.
+
+The [tiering run](babel-tiering.csv) used 14 checked requests in one
+fresh process per mode with 100 ticks per second. With automatic
+promotion the JIT map gained one local conversion body at each input
+boundary from request two through nine. With EGCL_AUTO_T2=0 it gained
+none. In a separate CPU profile on CPUs 4 and 5, EGCL spent 126 ms
+decoding and 85 ms encoding out of 240 ms. SBCL used 80 ms in total.
+The short SBCL profile had only 38 samples.
+
+## Special variable reads
+
+T2 DECODE-JSON-STRING has seven probes that mask the symbol address
+with 0x1f0 and compare identities. SBCL reads an offset from the
+symbol and indexes the thread directly, using the global cell if
+the thread slot is empty. In [instrumented processes](variable-read-misses.csv)
+running two CL-JSON requests, retaining one displaced entry per slot
+reduced occupied-slot misses from 9.20 million to 0.80 million.
+Each row includes setup. Addresses vary across launches. Folding high
+address bits into the index raised misses in the single-request run.
+
+[Four pairs per experiment](variable-read-trials.csv) on CPUs 2 and 3
+measured the second request without the diagnostic counters. Two-way
+lookup with 64 entries cut mean CL-JSON user cycles by 2.09% and
+raised CL-PPCRE cycles by 0.79%. Keeping 32 entries cut cycles by
+0.69% and 0.99%, respectively, but raised CL-PPCRE instructions by
+1.21%. Neither change was retained.
+
+## Copying small leaf objects at 68431199
+
+EGCL used to allocate and index a separate box for each string,
+double or packed vector surviving its first collection. The collector
+now copies these payloads into two alternating buffers of up to
+1 MiB each. They contain no outgoing references. Overflow still uses
+the original index and promotion happens at the same age.
+
+[Matched flamegraphs](flame-leaves.svg) and [operation totals](flame-leaves.csv)
+show 780 ms of collection on the second CL-JSON request versus 176 ms
+in SBCL 2.6.11. At 098953d4 the same profile took 966 ms in collection.
+Time sampled directly in the source lookup fell from 126 to 29 ms.
+The x86-64 code now checks two address ranges before searching the
+indexes. SBCL also copies consecutive list cells in a loop. EGCL still
+queues each cons for scanning. These frame-pointer profiles on CPUs
+6 and 7 recorded 2,219, 1,957 and 665 samples for the original,
+candidate and SBCL, including 24, 26 and 17 unresolved leaves.
+
+In the release build screen, all [five alternating requests](leaves-alternating.csv)
+spent less time paused. Median pauses fell from 697 to 581 ms with
+unchanged allocation. Mean [user cycles](leaves-counters.csv) on
+CPUs 2 and 3 fell 3.5% in four pairs. [Seven fresh groups](leaves-json.csv)
+on CPUs 0 and 1 gave medians of 3.341, 3.170 and 0.763 s, a 4.15× gap.
+The paired ratio was 0.9875 with a 95% bootstrap interval of
+0.8927–1.0438. Elapsed savings remain uncertain. The screen preceded
+the helper extraction and test edits. Verification ran on other cores.
+
+| [Fresh controls](leaves-controls.csv), four groups | Before s | After s | SBCL s |
+|---|---:|---:|---:|
+| CL-PPCRE matching | 0.862 | 0.764 | 0.119 |
+| Babel | 0.248 | 0.236 | 0.075 |
+| Compile CL-PPCRE | 0.709 | 0.775 | 1.156 |
+
+The first two controls were slightly slower in persistent processes.
+Compilation rose 9.2% in the short screen. [Eight fresh pairs](leaves-compile-counters.csv)
+on CPUs 2 and 3 measured 3.237 vs 3.238 billion main-thread user
+cycles with separate empty caches. They do not explain the elapsed
+difference. Median idle RSS grew by 4.5 MiB for Babel and fell by
+0.4 MiB for CL-JSON.
+
+## Full suite at 098953d4
+
+![Time and memory for EGCL and SBCL](comparison-098953d4.svg)
+
+All fourteen workloads passed on both implementations. The
+[three-run medians](comparison-098953d4.tsv) put CL-JSON at 2.906 s
+for EGCL and 0.795 s for SBCL 2.6.11, a 3.66× gap. The 2× target for
+this run is 1.590 s. Babel took 6.95× and CL-PPCRE matching 5.34× as
+long on EGCL. Idle RSS after CL-JSON was 363 MiB versus 35 MiB.
+
+EGCL won five time comparisons, including compiling Ironclad in 8.30 s
+versus 37.91 s. Two wins depend on warming up. Brightness took 456 ms
+versus 178 ms on the first call and audio mixing took 1.93 s versus
+34 ms. EGCL retained more memory on all fourteen workloads.
+
+The runner used CPUs 0 and 1, EGCL first, with preview tests on
+separate cores. The older ccbf2560 suite used CPUs 2 and 3. Tak rose
+from 36.5 to 48.9 ms across those runs. The different CPUs and run
+order limit comparisons across revisions. Use the paired trials below
+to assess the individual changes.
+
+## Exact mixed comparisons in the number parser
+
+A floating zero exponent led from PARSE-NUMBER to EXPT, ZEROP and a
+generic real comparison. EGCL converted the float to an exact rational
+just to compare it with the integer zero. At 098953d4 the runtime uses
+the existing lossless integer conversion when the entire fixnum value
+fits the precision of the other operand. It keeps exact comparisons for
+larger integers and ratios. SBCL's PARSE-NUMBER code calls 10EXPT and
+its EXPT implementation includes native floating comparisons.
+
+[Matched stacks](flame-mixed.svg) and [CPU totals](flame-mixed.csv) on
+CPUs 6 and 7 show time in %REAL-EXPT below PARSE-NUMBER dropping from
+37 to 2 ms. The parser took 302 ms before and 233 ms after, compared
+with 19 ms in SBCL. These are estimates for the second checked request
+with GC charged separately. Total main-thread user time was 4.50, 3.98
+and 0.89 s. The frame-pointer builds yielded 2,204 and 1,950 samples,
+including 15 and 25 unknown leaves. SBCL yielded 481 with five unknown.
+
+[Seven fresh-process groups](mixed-json.csv) on CPUs 0 and 1 used the
+default 001b03c8 and 098953d4 builds, with verification on other cores.
+The median paired ratio was 0.9320 with a 95% bootstrap interval of
+0.9105–0.9573. Six pairs improved. In [five alternating requests](mixed-alternating.csv)
+within two persistent processes, the median paired ratio instead rose
+to 1.0589. Allocation matched every time. The size and consistency of
+the full application gain remain uncertain. In [four alternating
+counter pairs](mixed-counters.csv) on CPUs 2 and 3, second-request
+median application-thread user cycles fell 1.03% from 12.490 to
+12.361 billion. Retired instructions fell 0.89% from 36.291 to 35.968
+billion. Those smaller changes fit the size of the removed branch.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.1273 | 2.9148 | 0.9608 | 3.03× | 9.81% |
+| Zero powers | 0.01526 | 0.00501 | 0.00200 | 2.51× | 77.29% |
+| YASON decimals | 0.18343 | 0.18297 | 0.04450 | 4.11× | 0.33% |
+
+The [control samples](mixed-controls.csv) used four groups with reversed
+order on alternating runs. The [power probe](../numbers/zero-power.lisp)
+used the third 100,000-call sample on CPUs 6 and 7. SBCL's millisecond
+resolution limits the comparison. [YASON](../numbers/yason-decimals.lisp)
+validated three encodings of 20,000 prices on CPUs 8 and 9. It changed
+little. The host was Linux x86-64 on an Intel Core Ultra 7 255H with
+SBCL 2.6.11.
+
+## Short dynamic bindings in PROGV
+
+CL-JSON uses PROGV to give each decoded aggregate its own dynamic
+bindings. The second checked request issued 1,200,010 list binding calls.
+SBCL's DECODE-JSON-STRING checks the symbols and updates the thread
+binding stack in place. EGCL passed each set through the runtime's
+generic packet handling. At 001b03c8 short lists use the existing
+unlocked cons reader and the same symbol binding path as LET. Long
+vector packets still take the heap lock.
+
+In the thread suite, four workers each executed 300,000 short scopes.
+The original acquired the heap lock 1,200,000 times at the control site,
+including 671,375 contended acquisitions. The candidate acquired it
+zero times there. Both runs completed all operations. The standard
+JSON benchmark runs on one application thread, so its timing measures
+different effects from the parallel lock probe.
+
+[Matched profiles](flame-progv.svg) and [CPU totals](flame-progv.csv)
+on CPUs 6 and 7 used the second request with frame pointers. User CPU
+in the control helper under DECODE-JSON-STRING fell from 80 to 31 ms.
+Total main-thread time also varied widely, from 5.12 to 3.82 s versus
+0.87 s for SBCL. The candidate yielded 1,849 samples with 14 unknown
+leaves and SBCL yielded 471 with 11. The chart excludes compiler workers.
+
+[Seven randomized groups](progv-json.csv) on CPUs 0 and 1 compared
+the original 5b51a6d9 build and the new runtime with default tiering.
+The median paired change was **2.54% faster**, with a 95% bootstrap
+interval for the ratio of 0.8318–0.9780. Dividing the two medians
+suggests 17.82%, which overstates the typical paired gain. An [earlier
+build before naming the lock trace site](progv-prototype.csv) had a
+paired ratio of 0.9175 with a much wider interval of 0.8595–1.1800.
+Other verification ran concurrently. All measurements used Linux
+x86-64, Intel Core Ultra 7 255H and SBCL 2.6.11.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.8231 | 3.1418 | 0.9223 | 3.41× | 23.49% |
+| Compile CL-PPCRE | 0.6857 | 0.6775 | 0.9307 | 0.73× | — |
+| CL-PPCRE matching | 0.8225 | 0.9552 | 0.1773 | 5.39× | −20.57% |
+| Babel | 0.2367 | 0.2365 | 0.0530 | 4.47× | 0.11% |
+
+In the [four control groups](progv-controls.csv), CL-PPCRE matching
+regressed 16.1% by separate medians. Its warm request issued one
+million resident symbol binds and no list PROGV calls. [Hardware
+counters](progv-counters.csv) for the second request across four
+alternating groups on CPUs 2 and 3 gave median user cycles of 2.899
+billion at 545c29d3, 2.922 billion after the hash fix and 2.901 billion
+after the binding change. This check found a much smaller difference
+in warm work. It leaves the fresh-process regression unexplained.
+
+## Avoiding pathname lookups when hashing symbols and packages
+
+A package startup failure and the CL-JSON stacks both led to the same
+operation. At 545c29d3 EQUAL hashing asked FIND-SYMBOL for PATHNAMEP
+even for ordinary symbol keys. During startup this required a registry
+that was still under construction. At 5b51a6d9 identity hashing handles
+symbols and packages directly. Distinct keys of these types also fail
+EQUAL immediately on collision. SBCL's x86-64 SXHASH dispatches on tags
+without finding PATHNAMEP by name.
+
+The [new flamegraphs](flame-hash.svg) and [operation totals](flame-hash.csv)
+cover the second checked CL-JSON request with frame pointers on CPUs 6
+and 7. There were 1,969 EGCL and 475 SBCL samples, with 28 and 7 unknown
+leaves respectively. FIND-SYMBOL disappeared below %EQUAL-HASH, which
+fell from 110 to 16 ms of sampled CPU time excluding GC. Total EGCL
+profile time rose from 3.36 to 4.03 s across recordings on different
+cores. Use the paired measurements below to judge elapsed time.
+
+[Seven randomized groups](hash-json.csv) and [four control groups](hash-controls.csv)
+used default release builds on CPUs 0 and 1 with verification on other
+cores. The machine was an Intel Core Ultra 7 255H on Linux x86-64,
+running SBCL 2.6.11. The original binary was 545c29d3. The candidate
+includes the vector preview fix. CL-JSON's median paired ratio was
+0.9856 with a 95% bootstrap interval of 0.9270–1.0169. The median
+elapsed reduction of 1.73% remains inconclusive.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.5078 | 3.4471 | 0.8353 | 4.13× | 2.27% |
+| Compile CL-PPCRE | 0.8458 | 0.7696 | 1.1533 | 0.67× | — |
+| CL-PPCRE matching | 0.7084 | 0.7190 | 0.1209 | 5.95× | −1.80% |
+| Babel | 0.2260 | 0.2575 | 0.0513 | 5.02× | −18.05% |
+
+CL-PPCRE matching slowed in all four controls and [five alternating
+pairs](hash-alternating.csv). In a [12-pair repeat](hash-recheck.csv)
+on CPUs 6 and 7 starting in reverse order, eight pairs were slower
+with a median paired increase of 2.49%. The sampled EQUAL and hash
+functions together took less time in the new recording. The cause
+of the overall slowdown remains open. Babel was slower in all four
+fresh groups, but split evenly on repeat with a paired ratio of 1.0004.
+
+## Does a larger nursery close the gap?
+
+The [CL-JSON profiles](flame-join.csv) put 739 ms in EGCL collection
+and 139 ms in SBCL. A private build of 545c29d3 varied cons space and
+the collection threshold inside the existing 16 MiB object space.
+Separate traced runs counted which allocation triggered collection
+during the checked request. [Two untraced runs per setting](nursery-screen.csv)
+used reversed order on CPUs 2 and 3, with verification on other cores.
+
+| Cons / object trigger (MiB) | Cons triggers | Object triggers | GC seconds | Peak process MiB |
+|---|---:|---:|---:|---:|
+| 4 / 8 (default) | 73 | 55 | 0.750, 0.727 | 363, 361 |
+| 4 / 14 | 118 | 5 | 0.696, 0.700 | 364, 364 |
+| 8 / 8 | 6 | 94 | 0.666, 0.694 | 373, 374 |
+| 8 / 14 | 37 | 31 | 0.771, 0.632 | 381, 381 |
+
+Doubling cons space shifted most collections to object allocation.
+Increasing both limits nearly halved the trigger count, but collection
+time still exceeded 630 ms. At 8 / 8, CL-PPCRE matching took 698–731 ms
+versus 614–623 ms by default. At 4 / 14, Babel took 456–492 ms versus
+226–363 ms. These short runs are noisy. They give little reason to
+increase the default heap for every application.
+
+### What moves during collection?
+
+A private build counted work in each [pause](collection-work.csv) during
+five checked diagnostic rounds on CPUs 0 and 1. The counters separate
+first copies into survivor space from subsequent promotions to old space.
+A pause can promote data made in an earlier phase. The extra tracing
+and separate phase calls make this unsuitable for comparing wall times.
+
+| Phase | Pauses | Pairs copied | Pairs promoted | Other bytes copied | Other bytes promoted | Pause ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Build records | 11 | 1,045,335 | 734,468 | 10,349,744 | 7,952,592 | 127 |
+| Encode | 64 | 307,587 | 686,979 | 109,179,792 | 30,650,512 | 280 |
+| Decode | 54 | 1,399,813 | 1,127,458 | 20,545,872 | 42,145,104 | 417 |
+| Check IDs | 0 | 0 | 0 | 0 | 0 | 0 |
+
+Promoting 2.55 million pairs required a scan of each pair. That alone
+accounts for 79% of 3.25 million old-pair scans. Narrower dirty cards
+could only affect the remainder. Each input record already needs 12
+pairs including its outer list cell, and the decoded list has a similar
+shape. Even with no intermediate lists, five batches of 20,000 rows
+create around 2.4 million pairs for those two trees.
+
+## Reusing argument lists in APPLY and CONCATENATE
+
+On the decode path through ACCUMULATOR-ADD-KEY, CL-JSON already has
+a list of sequences. The compiler now lets CONCATENATE walk that list
+directly when it knows the result type and the list is short and
+proper. Previously APPLY spread the elements into an argument packet
+and CONCATENATE built a new rest list. The T2 body of CAMEL-CASE-TO-LISP
+shrank from 658 to 246 bytes.
+
+The [matched flamegraphs](flame-join.svg) and [CPU seconds](flame-join.csv)
+show 244 ms under key conversion, compared with 352 ms at 038e0aed.
+The packet calls disappeared from this path. The new helper used 60 ms,
+including 50 ms in %JOIN. The old CONCATENATE took 94 ms including 52 ms
+in %JOIN. Other paths also varied between recordings. The size of the
+timing change cannot be attributed to the helper alone.
+
+The profiles use the second checked request on CPUs 2 and 3, Linux
+x86-64, Intel Core Ultra 7 255H, EGCL with frame pointers and SBCL
+2.6.11. At a requested 997 Hz the main threads yielded only 1,624 and
+485 samples over 3.36 and 0.91 user seconds. Two stacks per system
+lacked RUN. There were 11 and 9 unknown leaves, median stack depths
+58 and 33, and no reported lost records. The chart scales observed
+samples by thread CPU time. Short branches have substantial uncertainty.
+
+[Seven randomized groups](join-json.csv) used the default release
+builds with automatic promotion and timed the first checked request in
+each fresh process. The median reduction was 2.03%, but the median
+paired candidate/original ratio was 0.9955 with a 95% bootstrap interval
+of 0.9489–1.0766. The wall-time result is inconclusive. The baseline
+uses the merged 038e0aed code. The [independent workloads](join-controls.csv)
+use four groups, reversing the order of all three processes each time.
+Compilation starts with empty caches. Verification ran on other cores.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.9591 | 3.8788 | 1.0167 | 3.81× | 2.73% |
+| Compile CL-PPCRE | 0.8532 | 0.6855 | 1.0055 | 0.68× | — |
+| CL-PPCRE matching | 0.8989 | 0.8621 | 0.1691 | 5.10× | 5.04% |
+| Babel | 0.2264 | 0.2507 | 0.0546 | 4.59× | −14.19% |
+
+The compiler uses this idiom when generating structure names.
+The controls cannot isolate its effect. Babel's median rose 10.8%,
+while its four paired ratios were 0.64, 1.00, 1.00 and 1.37. In
+[separate alternating CL-JSON requests](join-gc.csv) every pair saved
+19,200,000 allocated bytes. Excluding the first pair, median GC time
+fell from 768 to 719 ms and elapsed time from 3.551 to 3.535 seconds.
+The reliable saving is the eliminated allocation.
+
+## CL-JSON on merged main at 038e0aed
+
+The [matched flamegraphs](flame-038e0aed.svg) and [operation totals](flame-038e0aed.csv)
+cover the second checked round trip after one warmup. On CPUs 2 and 3,
+EGCL with frame pointers used 4.04 seconds of main-thread user CPU,
+4.54× the 0.89 seconds used by SBCL 2.6.11. These samples measure CPU
+time. The earlier grouped measurements below estimate elapsed time.
+
+| Operation | EGCL user s | SBCL user s | Excess s |
+|---|---:|---:|---:|
+| Decode | 1.723 | 0.328 | 1.395 |
+| Encode | 1.486 | 0.408 | 1.077 |
+| Collection | 0.773 | 0.134 | 0.638 |
+
+The table charges collection separately. Key processing accounts for
+0.450 seconds of the decode gap and association lists for 0.811 seconds
+of the encode gap. RUN appeared in 4,048 of 4,052 EGCL samples and 898
+of 900 SBCL samples. There were 27 and 22 unresolved leaves respectively.
+
+Of 196 samples in EGCL’s old-pair scanner, 184 came from the promotion
+worklist, 11 from dirty cards and one lacked a resolved caller in the
+collector. The x86-64 loop takes a 48-byte work item for each 16-byte
+pair. This includes space for the larger variable-sized object case.
+
+### Stack traffic and time spent converting keys
+
+![Generated stack moves during checked requests](frame-038e0aed.svg)
+
+The [samples](frame-038e0aed.csv) show 27,950 stack moves in EGCL
+generated code and 3,189 in SBCL on the second CL-JSON request. T1
+accounts for 18,854 of the EGCL samples. After six warmups the EGCL
+total still reached 27,097. More warmups made a larger difference to
+Babel, where the count fell from 12,422 to 8,774.
+
+Each profile used a fresh process on CPUs 2 and 3 and perf record on
+the application thread with cpu_core/instructions/upp at period 200003.
+The counts use the MOV and VMOV classifier in bench/fasl/traffic.py,
+decoding from EGCL jitdump entries or SBCL 2.6.11 simple function
+entries recorded after the request. They exclude implicit stack
+accesses, native runtime functions and addresses outside the maps.
+Inline data such as SBCL trap arguments can disrupt linear decoding.
+The samples estimate instruction mix and cannot measure time saved.
+
+Two [experiments](frame-trials-038e0aed.csv) used the mean user cycles
+from two fresh-process pairs in opposite orders, measuring request two
+on the application thread. Both prototypes started from 038e0aed.
+
+| Experiment | CL-JSON | CL-PPCRE | Babel |
+|---|---:|---:|---:|
+| Broader T2 eligibility | +4.84% | +3.80% | −3.39% |
+| Remove local copies before assigning stack slots | −3.32% | −2.27% | +1.39% |
+
+The first prototype retained more library functions for promotion,
+adding 2.8 MB to the image. Both versions installed 46 T2 bodies in
+each CL-JSON run. The second prototype removed copies when the original
+value remained available in the same block. Its [elapsed times](frame-time-038e0aed.csv)
+varied widely. Across four alternating requests after warmup in one
+process per version, median CL-JSON time rose from 2.878 to 3.090 s,
+CL-PPCRE fell from 0.723 to 0.615 s and Babel rose from 0.276 to 0.479 s.
+Allocation matched within each pair. Neither prototype was retained.
+
+The matched CPU profiles above point to repeated work under
+ACCUMULATOR-ADD-KEY. CAMEL-CASE-TO-LISP used 353 ms in EGCL and 35 ms
+in SBCL, excluding GC. The EGCL T2 caller has 13 static calls in 658
+bytes including cold paths. SBCL has two calls and a tail jump in
+166 bytes. EGCL builds a packet for APPLY, then CONCATENATE builds
+a rest list for the same sequences. CONCATENATE alone used 94 ms,
+including 52 ms in %JOIN and 24 ms determining the result type.
+
+### Pair scanning experiment
+
+The [raw results](pairscan-038e0aed.csv) compare the merged runtime with
+a prototype that scanned contiguous survivor pairs in place and queued
+only indices for promoted pairs. Both builds used the default release
+flags. Four timed requests per process followed one warmup, alternating
+the two processes on CPUs 2 and 3. The first timed pair ran the prototype
+first. Separate user counters cover two fresh-process pairs in reverse orders.
+
+| Workload | Median elapsed before → after | Median GC before → after | Mean cycle change |
+|---|---:|---:|---:|
+| CL-JSON | 3.705 → 3.914 s | 712 → 684 ms | −1.09% |
+| CL-PPCRE | 0.814 → 0.795 s | 17.7 → 17.9 ms | +0.42% |
+
+Allocation was unchanged in every pair. Elapsed times varied widely
+and the smaller worklist produced no consistent application speedup.
+The prototype was set aside.
+
+### String output allocation at 038e0aed
+
+A second checked CL-JSON request allocated 1,208,651,680 bytes in EGCL
+and 874,090,464 in SBCL, using each implementation’s own counter.
+The [allocation samples](stream-sites-038e0aed.csv) cover EGCL’s
+variable-sized object placement paths. They exclude conses and allocations
+that bypass those paths. Each sample represents 4,093 sixteen-byte blocks.
+The probe resolved frame-pointer return addresses against the live JIT map.
+Periodic sampling can favor sites with particular allocation patterns.
+
+Opening a buffered string stream accounted for an estimated 243 MB,
+including 116 MB under the JSON decoder’s string accumulator. The generated
+EGCL constructor calls the runtime twice, once for the initial character
+buffer and once for the stream. Two isolated trials tested how much of
+that allocation was necessary.
+
+| Trial | Workload | Median elapsed before → after | Median allocated MB before → after |
+|---|---|---:|---:|
+| Smaller initial buffer | CL-JSON | 3.140 → 3.785 s | 1,209 → 1,184 |
+| Smaller initial buffer | CL-PPCRE | 0.820 → 0.875 s | 287 → 287 |
+| Combined growth changes | CL-JSON | 3.147 → 3.133 s | 1,209 → 1,163 |
+| Combined growth changes | Babel | 0.227 → 0.306 s | 37 → 37 |
+
+The [timed runs](stream-trials-038e0aed.csv) used the same warmup and
+alternation as the pair experiment. Group zero is the warmup. The first
+trial (streams) reduced initial capacity from 16 to 8 characters. Opening
+streams saved about 51 MB, but growth and multi-chunk draining each added
+about 15 MB. CL-PPCRE had no sampled calls to this constructor.
+
+The second trial (combined) also copied the first short prefix into the
+next buffer and stored full chunks without a separate length cons.
+It saved 45.4 MB per JSON request. Draining a 16-character stream still
+allocated 192 bytes including setup, up from 144. In [two reversed counter
+pairs](stream-counters-038e0aed.csv), mean user cycles changed by −0.20%
+on CL-JSON and −0.03% on Babel. Babel was slower in all four timed
+pairs despite similar cycle counts. The cause remains uncertain.
+Neither trial established a consistent elapsed improvement, so both
+were set aside.
+
 ## CL-JSON after integrating main at 6976bc70
 
 The [matched flamegraphs](flame-6976bc70.svg) and [operation totals](flame-6976bc70.csv)

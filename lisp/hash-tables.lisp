@@ -181,6 +181,8 @@
                  (when (eq n (length b))
                    (let ((result (egcl-prim:equal-characters a 0 b 0 n)))
                      (if result (eq result 1) (%equal-string-blocks a b n)))))))
+            ;; Distinct symbols and packages compare by identity.
+            ((or (symbolp a) (packagep a)) nil)
             (t (or (%eql a b) (%equal-pathnames a b)))))))
 
 ;;; Pathnames are EQUAL when their components are (CLHS EQUAL). The
@@ -215,11 +217,15 @@
             (dotimes (i n hash)
               (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
-          ;; EQUAL pathnames hash alike, by their namestrings.
-          (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
-            (if (and pathnamep (fboundp pathnamep) (funcall pathnamep key))
-                (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
-                (%key-hash key))))))
+          ;; Package documentation keys contain both a package and a symbol.
+          ;; Hash them without consulting the registry that owns the table.
+          (if (or (symbolp key) (packagep key))
+              (%key-hash key)
+              ;; EQUAL pathnames hash alike, by their namestrings.
+              (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+                (if (and pathnamep (fboundp pathnamep) (funcall pathnamep key))
+                    (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
+                    (%key-hash key)))))))
 
 ;; Strings and vectors of characters can be EQUALP. Sample both the
 ;; same way, bounding traversal even for nested or circular vectors.

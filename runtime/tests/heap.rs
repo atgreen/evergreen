@@ -542,3 +542,29 @@ fn identity_lookup_after_promotion() {
         println!("lookup {count} {lookups} {elapsed}");
     }
 }
+
+#[test]
+fn promoted_tail_on_later_card_keeps_young_car() {
+    let mut h = ConsSpace::new(128);
+    let nil = h.nil();
+    let mut roots = vec![nil; 33];
+    for root in &mut roots {
+        *root = h.cons(nil, nil).unwrap();
+    }
+    for _ in 0..2 {
+        h.collect(&mut roots, false).unwrap();
+    }
+    // The first card points to a tail that will move onto the second.
+    let tail = h.cons(nil, nil).unwrap();
+    assert!(h.store(roots[0], true, tail));
+    h.collect(&mut roots, false).unwrap();
+    let tail = h.fields(roots[0]).unwrap().1;
+    let child = h.cons(42, nil).unwrap();
+    assert!(h.store(tail, false, child));
+    h.collect(&mut roots, false).unwrap();
+    // Only the promoted tail now points to the surviving child.
+    h.collect(&mut roots, false).unwrap();
+    let tail = h.fields(roots[0]).unwrap().1;
+    let child = h.fields(tail).unwrap().0;
+    assert_eq!(h.fields(child), Some((42, nil)));
+}

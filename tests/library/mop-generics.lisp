@@ -47,3 +47,9 @@
                (gf-names (egcl-mop:specializer-direct-generic-functions (find-class 'mf-k))))
     (delete-file path)
     (delete-file (compile-file-pathname path))))
+;;; Alternate ordinary and generic functions at one keyword dispatch site.
+(progn (defgeneric mg-callable (fn arg &key flag))
+       (defmethod mg-callable ((fn function) arg &key flag) (list :function arg flag))
+       (defmethod mg-callable ((fn generic-function) arg &key flag) (cons :generic (call-next-method)))
+       t)
+(let ((fn (lambda (x) x))) (loop for f in (list fn #'mg-g fn #'mg-g) collect (mg-callable f 42 :flag t)))

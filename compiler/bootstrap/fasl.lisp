@@ -569,9 +569,9 @@
                              (live (live-inline-candidate world original bytes nil))
                              (t (second input))))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
-                            (or (and observations (funcall 'lower-double-map original observations))
-                                (and observations (funcall 'lower-octet-sum original observations))
+                            (or (funcall 'lower-double-map original)
                                 (funcall 'lower-double-reduction original)
+                                (funcall 'lower-octet-sum original)
                                 (funcall 'lower-double-accumulator original)
                                 (and observations
                                      (profiled-heap-pair-p (double-choice-site (core-function-operations original))

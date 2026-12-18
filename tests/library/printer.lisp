@@ -69,3 +69,8 @@
 (let ((x (copy-seq "abc"))) (let ((y (princ-to-string x))) (setf (char y 0) #\z) (list x y (write-to-string x :escape nil))))
 (loop for base from 2 to 36 collect (let ((*print-base* base)) (mapcar (function princ-to-string) (list -4611686018427387904 -35 0 35 4611686018427387903 (expt 2 80)))))
 (loop for base from 2 to 36 collect (let ((*print-base* base)) (mapcar #'princ-to-string (list 0 1 -1 -36 most-positive-fixnum most-negative-fixnum (1+ most-positive-fixnum)))))
+(let ((*print-pretty* nil) (*print-base* 16) (*print-radix* t)) (with-output-to-string (s) (princ -255 s) (write-char #\Space s) (prin1 65535 s)))
+(let ((*print-pretty* nil) (*print-base* 2)) (with-output-to-string (s) (prin1 (ash 1 68) s)))
+(let ((*print-pretty* nil)) (with-output-to-string (*standard-output*) (princ 123) (prin1 456 nil)))
+(let ((*print-pretty* t) (*print-pprint-dispatch* (copy-pprint-dispatch))) (set-pprint-dispatch 'integer (lambda (s x) (declare (ignore x)) (write-string "number" s))) (with-output-to-string (s) (princ 17 s) (prin1 9 s)))
+(let ((s (make-string-output-stream))) (list (princ -22 s) (prin1 12 s) (get-output-stream-string s)))

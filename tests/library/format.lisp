@@ -83,3 +83,6 @@
 (format nil "~4,'0X" (ash 1 100))
 (format nil "~4,'0:D ~4,'0@D" 12345 7)
 (let ((control (copy-seq "~6,'*D|~6,'_X|~7,'0B")) (*print-radix* t)) (format nil control 10/11 10/11 10/11))
+;;; A top-level escape delivers the complete prefix, including empty fields.
+(let* ((text (copy-seq "abc")) (out (format nil "λ~A~D~^!" text 7))) (setf (char text 0) #\Z) (list text out))
+(let ((out (make-string-output-stream))) (list (format out "~A~D~^!" "" 42) (get-output-stream-string out)))

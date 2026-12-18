@@ -1,0 +1,18 @@
+build,path,egcl_user_s,sbcl_user_s,difference_s
+Previous,Request,2.1400000,0.0400000,2.1000000
+Previous,Request/Missing RUN,0.0059888,0.0016000,0.0043888
+Previous,Request/Mix,2.0541604,0.0384000,2.0157604
+Previous,Request/Mix/arithmetic,1.5251493,0.0000000,1.5251493
+Previous,Request/Mix/data::Real::decode_pair,0.0179664,0.0000000,0.0179664
+Previous,Request/Mix/data::small_ratio_op,0.0119776,0.0000000,0.0119776
+Previous,Request/Mix/double_instance,0.1577052,0.0000000,0.1577052
+Previous,Request/Mix/float::calculate,0.0259515,0.0000000,0.0259515
+Previous,Request/Mix/heap::objects::Eden::alloc,0.0199627,0.0000000,0.0199627
+Previous,Request/Mix/heap::objects::Objects::due,0.0179664,0.0000000,0.0179664
+Previous,Request/Mix/service_poll,0.1197761,0.0000000,0.1197761
+Previous,Request/Other,0.0798507,0.0000000,0.0798507
+3f176cce,Request,0.0300000,0.0500000,-0.0200000
+3f176cce,Request/Missing RUN,0.0052941,0.0040000,0.0012941
+3f176cce,Request/Mix,0.0158824,0.0460000,-0.0301176
+3f176cce,Request/Mix/float::region,0.0017647,0.0000000,0.0017647
+3f176cce,Request/Other,0.0088235,0.0000000,0.0088235

@@ -1,5 +1,48 @@
 # Character access on Linux x86-64
 
+## Matched JSON comparison at c07a5414
+
+![Elapsed medians and individual measurements](json-c07a5414.svg)
+
+CL-JSON fell from 11.1803 to 3.3988 seconds against eeef5066. That
+saves 69.6% and closes 75.6% of the original gap. At 0.8922 seconds
+for SBCL, EGCL still took 3.81× as long. Reaching 2× requires saving
+another 1.6143 seconds. Median retained memory rose from 348.5 to
+356.7 MiB, versus 35.0 MiB for SBCL.
+
+The independent YASON workload fell from 2.5139 to 0.2279 seconds,
+a 90.9% reduction. That closes 92.2% of the gap, leaving EGCL at
+6.80× SBCL's 0.0335 seconds. Both workloads improved in every
+[paired group](json-c07a5414.csv). These results cover all changes
+since eeef5066. Compare within groups because host load varied.
+
+Use bench/apps/paired.py with --runs 7 on CPUs 0 and 1. On CPUs 8
+and 9, run the [YASON workload](../dispatch/README.md#transfer-to-yason)
+in six groups alternating eeef5066, c07a5414, SBCL with the reverse.
+Each observation used a fresh process. The chart reports percentile
+intervals from 10,000 bootstrap resamples of paired ratios (seed 5066).
+
+## Matched JSON comparison at 9a925807
+
+![Original, current and SBCL JSON elapsed times](json-9a925807.svg)
+
+In [seven randomized CL-JSON groups and six alternating YASON groups](json-9a925807.csv)
+EGCL beat eeef5066 in every pair. CL-JSON fell from 10.3260 s to
+3.2437 s, saving 68.6% and closing 75.0% of the gap to SBCL 2.6.11.
+At 0.8771 s for SBCL, EGCL still took 3.70× as long. Reaching 2×
+requires saving another 1.4895 s. Median retained memory increased
+from 346.6 to 354.2 MiB compared with 35.0 MiB for SBCL.
+
+YASON fell from 1.7931 s to 0.9903 s, saving 44.8%. SBCL took
+0.0215 s, leaving a 46.1× ratio. The chart shows the observed spread
+and bootstrap intervals for paired time ratios. Both workloads ran
+in fresh processes on CPUs 0 and 1 on a shared host. Use
+bench/apps/paired.py with --runs 7 and the checked
+[YASON integer and string workload](../dispatch/README.md#transfer-to-yason).
+Alternate the order eeef5066, 9a925807, SBCL with its reverse.
+These are cumulative changes across the branch.
+
+
 Run from the repository root after `make`. Choose two available CPUs.
 
 ```sh

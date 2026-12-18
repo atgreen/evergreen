@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 870" style="font:14px sans-serif;fill:#162e43"><rect width="980" height="870" fill="#fff"/>
+<text x="24" y="32" font-size="22">First request and warm medians  /  milliseconds</text>
+<text x="25" y="64" font-size="17">Brightness · first</text>
+<text x="25" y="93" font-size="14">Previous</text>
+<rect x="107" y="79" width="275.0" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="391" y="93" font-size="14">456.39</text>
+<text x="25" y="122" font-size="14">9a925807</text>
+<rect x="107" y="108" width="4.824143152928216" height="18" fill="#098375"><title>9a925807</title></rect>
+<text x="391" y="122" font-size="14">8.01</text>
+<text x="25" y="151" font-size="14">SBCL</text>
+<rect x="107" y="137" width="105.81397368839278" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="391" y="151" font-size="14">175.61</text>
+<text x="505" y="64" font-size="17">Brightness · warm</text>
+<text x="505" y="93" font-size="14">Previous</text>
+<rect x="587" y="79" width="28.453581536766265" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="871" y="93" font-size="14">19.79</text>
+<text x="505" y="122" font-size="14">9a925807</text>
+<rect x="587" y="108" width="27.711137984345008" height="18" fill="#098375"><title>9a925807</title></rect>
+<text x="871" y="122" font-size="14">19.28</text>
+<text x="505" y="151" font-size="14">SBCL</text>
+<rect x="587" y="137" width="275.0" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="871" y="151" font-size="14">191.31</text>
+<text x="25" y="199" font-size="17">Packet checksum · first</text>
+<text x="25" y="228" font-size="14">Previous</text>
+<rect x="107" y="214" width="275.0" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="391" y="228" font-size="14">117.41</text>
+<text x="25" y="257" font-size="14">9a925807</text>
+<rect x="107" y="243" width="7.04051076828799" height="18" fill="#098375"><title>9a925807</title></rect>
+<text x="391" y="257" font-size="14">3.01</text>
+<text x="25" y="286" font-size="14">SBCL</text>
+<rect x="107" y="272" width="251.96199865263702" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="391" y="286" font-size="14">107.58</text>
+<text x="505" y="199" font-size="17">Packet checksum · warm</text>
+<text x="505" y="228" font-size="14">Previous</text>
+<rect x="587" y="214" width="20.080204918018854" height="18" fill="#c26936"><title>Previous</title></rect>
+<text x="871" y="228" font-size="14">8.89</text>
+<text x="505" y="257" font-size="14">9a925807</text>
+<rect x="587" y="243" width="19.991292910886095" height="18" fill="#098375"><title>9a925807</title></rect>
+<text x="871" y="257" font-size="14">8.85</text>
+<text x="505" y="286" font-size="14">SBCL</text>
+<rect x="587" y="272" width="275.0" height="18" fill="#3766a2"><title>SBCL</title></rect>
+<text x="871" y="286" font-size="14">121.78</text>
+<text x="24" y="354" font-size="22">Image brightness  /  main thread CPU flamegraphs</text>
+<text x="24" y="380" font-size="14">Each row spans 0.47 CPU seconds. Children stack above their callers. Hover for milliseconds.</text>
+<text x="24" y="468" font-size="16">EGCL Previous</text>
+<text x="24" y="489" font-size="14">470 ms</text>
+<rect x="172" y="477" width="780.1999999999998" height="23" fill="#bd572f"><title>Request 470.0 ms</title></rect>
+<text x="176" y="493" fill="white">Request 470.0 ms</text>
+<rect x="172" y="453" width="770.2822033898304" height="23" fill="#bd572f"><title>Request/Scan 464.0 ms</title></rect>
+<text x="176" y="469" fill="white">Scan 464.0 ms</text>
+<rect x="172" y="429" width="770.2822033898304" height="23" fill="#bd572f"><title>Request/Scan/Pixel sum 464.0 ms</title></rect>
+<text x="176" y="445" fill="white">Pixel sum 464.0 ms</text>
+<rect x="942.2822033898304" y="453" width="9.917796610169491" height="23" fill="#bd572f"><title>Request/Missing RUN 6.0 ms</title></rect>
+<text x="24" y="560" font-size="16">SBCL</text>
+<text x="24" y="581" font-size="14">190 ms</text>
+<rect x="172" y="569" width="315.4" height="23" fill="#3883a1"><title>Request 190.0 ms</title></rect>
+<text x="176" y="585" fill="white">Request 190.0 ms</text>
+<rect x="172" y="545" width="308.4681318681319" height="23" fill="#3883a1"><title>Request/Scan 185.8 ms</title></rect>
+<text x="176" y="561" fill="white">Scan 185.8 ms</text>
+<rect x="172" y="521" width="214.8879120879121" height="23" fill="#3883a1"><title>Request/Scan/Pixel sum 129.5 ms</title></rect>
+<text x="176" y="537" fill="white">Pixel sum 129.5 ms</text>
+<rect x="386.8879120879121" y="521" width="93.58021978021978" height="23" fill="#bd572f"><title>Request/Scan/Unknown 56.4 ms</title></rect>
+<rect x="480.4681318681319" y="545" width="6.931868131868133" height="23" fill="#3883a1"><title>Request/Missing RUN 4.2 ms</title></rect>
+<text x="24" y="674" font-size="16">EGCL 9a925807</text>
+<text x="24" y="695" font-size="14">20 ms</text>
+<rect x="172" y="683" width="33.20000000000003" height="23" fill="#3883a1"><title>Request 20.0 ms</title></rect>
+<rect x="172" y="659" width="20.430769230769247" height="23" fill="#3883a1"><title>Request/Scan 12.3 ms</title></rect>
+<rect x="172" y="635" width="20.430769230769247" height="23" fill="#3883a1"><title>Request/Scan/Pixel sum 12.3 ms</title></rect>
+<rect x="192.43076923076924" y="659" width="10.215384615384624" height="23" fill="#bd572f"><title>Request/Missing RUN 6.2 ms</title></rect>
+<rect x="202.64615384615388" y="659" width="2.553846153846156" height="23" fill="#bd572f"><title>Request/Pixel sum 1.5 ms</title></rect>
+<text x="24" y="766" font-size="16">SBCL</text>
+<text x="24" y="787" font-size="14">180 ms</text>
+<rect x="172" y="775" width="298.8" height="23" fill="#bd572f"><title>Request 180.0 ms</title></rect>
+<text x="176" y="791" fill="white">Request 180.0 ms</text>
+<rect x="172" y="751" width="289.16129032258067" height="23" fill="#bd572f"><title>Request/Scan 174.2 ms</title></rect>
+<text x="176" y="767" fill="white">Scan 174.2 ms</text>
+<rect x="172" y="727" width="151.00645161290322" height="23" fill="#bd572f"><title>Request/Scan/Pixel sum 91.0 ms</title></rect>
+<text x="176" y="743" fill="white">Pixel sum 91.0 ms</text>
+<rect x="323.0064516129032" y="727" width="138.15483870967742" height="23" fill="#bd572f"><title>Request/Scan/Unknown 83.2 ms</title></rect>
+<text x="327.0064516129032" y="743" fill="white">Unknown 83.2 ms</text>
+<rect x="461.16129032258067" y="751" width="9.638709677419355" height="23" fill="#3883a1"><title>Request/Missing RUN 5.8 ms</title></rect>
+<text x="24" y="821" font-size="14">Orange marks the slower runtime for each path. Blue marks the faster one. Both EGCL loops ran in T1.</text>
+<text x="24" y="845" font-size="14">Short profiles have only 13 EGCL samples or 91–93 SBCL samples. Use the unprofiled medians above for elapsed time.</text>
+</svg>

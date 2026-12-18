@@ -287,6 +287,21 @@
     (dolist (text '("(map 'string dynamic-fn xs)" "(concatenate type a b)"
                     "(coerce x 'float)" "(map nil #'f)" "(coerce a '(vector t -1))"))
       (let ((form (parse text))) (assert (eq form (expand-for-core form env)))))))
+(let* ((s (new-session)) (w (session-world s)) (env (session-root s))
+       (seq (define-package w "EGCL-SEQUENCE")))
+  (setf (world-sequence-package w) seq)
+  (flet ((parse (text) (with-input-from-string (in text) (read-target w in))))
+    (dolist (text '("(apply #'concatenate 'string xs)" "(funcall #'apply 'concatenate 'string xs)"))
+      (let* ((form (parse text)) (expanded (expand-for-core form env)))
+        (assert (equal expanded (list (intern "%APPLY-JOIN" seq) (parse "'string") :string (parse "xs"))))
+        (dolist (op '("APPLY" "CONCATENATE"))
+          (let ((names (list (standard-name s op))))
+            (assert (eq form (expand-for-core form (environment s :notinline names))))
+            (assert (eq form (expand-for-core form (environment s :shadowed names))))))))
+    (dolist (text '("(apply fn 'string xs)" "(apply #'concatenate kind xs)"
+                    "(apply #'concatenate '(string 3) xs)" "(apply #'concatenate 'my-type xs)"
+                    "(apply #'concatenate 'string prefix xs)"))
+      (let ((form (parse text))) (assert (eq form (expand-for-core form env)))))))
 (format t "Target sequence result transforms passed.~%")
 
 (let* ((s (new-session)) (w (session-world s)) (env (session-root s)))
