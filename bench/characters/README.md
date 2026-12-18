@@ -520,3 +520,42 @@ loads the current chunk from a list, subtracts its start and checks the
 buffer length. Updating the total size checks the setter binding and
 layout. The tagged integer skips marking the GC card. Installing a new
 chunk is a separate store on the growth path.
+
+### Sharing a layout check and writing directly to a buffer
+
+[Phase chart](writer-f01d8da1.svg) · [All 72 counter rows](writer-f01d8da1.csv)
+
+The three four-group comparisons used the probe above. The first two
+used CPUs 0 and 1 and the last used 2 and 3. Each SBCL comparison
+gave the same instruction counts to two decimals. These are medians
+per character. Tiny variations in wrapper overhead are included.
+
+| Implementation | Append | Drain | Sum |
+| --- | ---: | ---: | ---: |
+| EGCL 4e2bc06a | 358.64 | 57.08 | 415.72 |
+| EGCL a1fcf6e9 | 334.34 | 57.14 | 391.49 |
+| EGCL f01d8da1 | 251.51 | 51.40 | 302.90 |
+| SBCL 2.6.11 | 82.65 | 1.97 | 84.62 |
+
+At a1fcf6e9 the installed T2 writer checks the saved stream at entry.
+The full argument count skips the default initializer. A zero placeholder
+for an omitted argument takes the T1 exit, which still has the original
+count. One layout comparison at offset 0x94 covers the predicate, field
+reads and stores. The seven binding checks remain. At f01d8da1 the
+stream holds the current simple string, capacity and cursor directly.
+Growth moved into a separate routine. SBCL still uses fewer checks and
+reaches its character store with much less register and stack traffic.
+
+Two paired whole-process write probes at a1fcf6e9 and f01d8da1 retired
+11.34/11.32 and 9.59/9.45 billion instructions. Cycles fell from
+2.09/2.09 to 1.90/1.85 billion. ASCII elapsed medians at width 256 rose
+from 9.78 to 12.59 ns on CPUs 2 and 3. Process medians in group order
+were 18.86, 9.65, 9.50, 9.90 before and 8.23, 16.94, 17.05, 8.19 after.
+Clock speed varied sharply during concurrent validation.
+
+CL-JSON retired 62.61/63.09 billion instructions before and 61.80/61.99
+after. Four alternating elapsed pairs split for both CL-JSON (5.66 to
+5.69 seconds) and YASON integers (1.16 to 1.19). A diagnostic round
+allocated 15.21 MB more in total. The smaller writer has a measurable
+cost for short-lived streams. These data support a reduction in work
+for repeated writes. The application timings remain inconclusive.

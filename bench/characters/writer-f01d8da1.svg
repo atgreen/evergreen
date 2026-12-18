@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="540" viewBox="0 0 1030 540">
+<title>String output instructions by phase</title>
+<rect width="1030" height="540" fill="#f5f8fa"/>
+<style>text{font:18px system-ui,sans-serif;fill:#15354a}.heading{font-size:32px;font-weight:700}.value{font-weight:650}.small{font-size:16px;fill:#405a71}</style>
+<text x="38" y="56" class="heading">Work per character on the application thread</text>
+<text x="38" y="92">Median user instructions · 4,096 warmed streams · 256 characters per stream</text>
+<rect x="28" y="118" width="974" height="316" fill="white" rx="12"/>
+<rect x="48" y="143" width="16" height="16" fill="#006f72"/><text x="73" y="157">Append and grow</text>
+<rect x="270" y="143" width="16" height="16" fill="#e99845"/><text x="295" y="157">Drain</text>
+<text x="977" y="157" text-anchor="end" class="small">Combined</text>
+<text x="48" y="206">Guarded predicate</text><text x="48" y="227" class="small">4e2bc06a</text>
+<rect x="269" y="194" width="523.61" height="28" fill="#006f72"/><rect x="792.61" y="194" width="83.34" height="28" fill="#e99845"/><text x="977" y="215" text-anchor="end" class="value">415.7</text>
+<text x="48" y="268">Shared layout check</text><text x="48" y="289" class="small">a1fcf6e9</text>
+<rect x="269" y="256" width="488.14" height="28" fill="#006f72"/><rect x="757.14" y="256" width="83.43" height="28" fill="#e99845"/><text x="977" y="277" text-anchor="end" class="value">391.5</text>
+<text x="48" y="330">Direct buffer</text><text x="48" y="351" class="small">f01d8da1</text>
+<rect x="269" y="318" width="367.20" height="28" fill="#006f72"/><rect x="636.20" y="318" width="75.04" height="28" fill="#e99845"/><text x="977" y="339" text-anchor="end" class="value">302.9</text>
+<text x="48" y="392">SBCL 2.6.11</text><text x="48" y="413" class="small">All comparisons</text>
+<rect x="269" y="380" width="120.66" height="28" fill="#006f72"/><rect x="389.66" y="380" width="2.88" height="28" fill="#e99845"/><text x="977" y="401" text-anchor="end" class="value">84.6</text>
+<text x="38" y="477">EGCL retired 27.1% fewer instructions across the two phases. It still used 3.58× SBCL’s count.</text>
+<text x="38" y="512" class="small">Intel Core Ultra 7 255H · Linux x86-64 · Four groups per EGCL build · SBCL pooled across 12 groups</text></svg>
