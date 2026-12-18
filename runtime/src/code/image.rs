@@ -178,6 +178,9 @@ impl Window {
                 self.dependents.get(&slot),
             );
             if heap.objects.layout(entry[1]) == Some(CALLABLE_LAYOUT) {
+                if entry[2] != self.conses.nil() {
+                    super::DISPLACED.fetch_add(1, Ordering::SeqCst);
+                }
                 self.closure_bindings.insert(
                     slot,
                     ClosureBinding {

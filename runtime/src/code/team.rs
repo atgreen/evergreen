@@ -1367,6 +1367,18 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     if mode == 8 || (matches!(mode, 0..=2) && pinned) {
         return unsafe { super::control::symbol_cell(exec, mode, args, len) };
     }
+    // READ-FUNCTION (9, or 13 after a missed inline probe) of an image
+    // symbol's ordinary function, from its static slot.
+    let ordinary_read = match mode {
+        9 => len == 2 && unsafe { *args.add(1) } == unsafe { (*exec).nil },
+        13 => len == 1,
+        _ => false,
+    };
+    if ordinary_read
+        && let Some(value) = unsafe { Chain::read_function_unlocked(&*exec, *args) }
+    {
+        return value;
+    }
     // RPLACA and RPLACD of a nursery cons need no barrier.
     if matches!(mode, 6 | 7)
         && len == 2

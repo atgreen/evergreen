@@ -193,6 +193,31 @@
                      (egcl-thread:thread-p th) (egcl-thread:thread-p m))
                (mapcar #'thread-object-kind (list m cv th (egcl-thread:current-thread) 7)))))
 
+;; FBOUNDP and SYMBOL-FUNCTION from several threads, while the main
+;; thread redefines and then removes a function. Image functions read
+;; their slot without the heap lock until a definition is displaced.
+(defun read-function-probe () :first)
+(check "read-function"
+       (let ((ts (loop repeat 4 collect
+                   (egcl-thread:make-thread
+                    (lambda ()
+                      (let ((seen nil))
+                        (dotimes (i 20000 (sort (remove-duplicates seen) #'string< :key #'prin1-to-string))
+                          (unless (and (fboundp 'car) (eq (symbol-function 'car) #'car))
+                            (push :car-lost seen))
+                          (push (if (fboundp 'read-function-probe)
+                                    (ignore-errors (funcall 'read-function-probe))
+                                    :unbound)
+                                seen))))))))
+         (dotimes (i 50) (egcl-thread:thread-yield))
+         (setf (symbol-function 'read-function-probe) (lambda () :second))
+         (dotimes (i 50) (egcl-thread:thread-yield))
+         (fmakunbound 'read-function-probe)
+         (list (every (lambda (seen) (subsetp seen '(:first :second :unbound nil)))
+                      (mapcar #'egcl-thread:join-thread ts))
+               (fboundp 'read-function-probe)
+               (fboundp 'car))))
+
 ;; Atomic updates of an old vector's fixnum, which need no barrier and
 ;; so no heap lock, lose no increments.
 (defvar *old-counter* (vector 0 0))
@@ -279,3 +304,16 @@
                               count (not (and f (fboundp f) (equal (package-name (symbol-package (funcall f))) p))))))))
 ;; LOAD sets *PACKAGE* from its reader after each form, so a leak shows here.
 (check "load-package" (package-name *package*))
+
+;; FMAKUNBOUND of an image function displaces its definition; from then
+;; on READ-FUNCTION takes the locked path, and other threads see it gone.
+;; Last: the rest of this process reads functions under the lock.
+(check "displaced-image-function"
+       (flet ((probe () (egcl-thread:join-thread
+                         (egcl-thread:make-thread
+                          (lambda () (list (fboundp 'uiop:getenv)
+                                           (handler-case (progn (funcall 'uiop:getenv "HOME") :called)
+                                             (undefined-function () :undefined))))))))
+         (let ((before (probe)))
+           (fmakunbound 'uiop:getenv)
+           (list before (probe)))))
