@@ -950,6 +950,24 @@
          (when loadp (register-method s (second form) (cddr form) nil))))
       ((and (world-condition-package w) (eq op (standard-name s "DEFINE-CONDITION")))
        (register-condition s form loadp (and mode (session-helper-installer s))))
+      ((and (eq op (standard-name s "DEFSTRUCT")) (structure-printer-option (second form)))
+       ;; :PRINT-FUNCTION and :PRINT-OBJECT become a PRINT-OBJECT method
+       ;; after the structure; without an argument, the default printer.
+       (destructuring-bind (head &rest body) (cdr form)
+         (let* ((option (structure-printer-option head))
+                (name (car head))
+                (stripped (list* op (cons name (remove option (cdr head) :test #'eq)) body))
+                (printer (and (consp option) (cdr option) (second option))))
+           (process-top-level s stripped mode loadp env)
+           (when (and printer (world-mop-package w))
+             (let ((object (make-symbol "OBJECT")) (stream (make-symbol "STREAM")))
+               (process-top-level
+                s `(,(standard-name s "DEFMETHOD") ,(standard-name s "PRINT-OBJECT")
+                    ((,object ,name) ,stream)
+                    (,(standard-name s "FUNCALL") (function ,printer) ,object ,stream
+                     ,@(when (eq (car option) :print-function) '(0))))
+                mode loadp env)))
+           name)))
       ((eq op (standard-name s "DEFSTRUCT"))
        (when (and (or mode (not loadp)) (not (session-helper-installer s)))
          (error "Compile-time DEFSTRUCT execution is not available"))
