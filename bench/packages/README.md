@@ -397,3 +397,68 @@ not explain the difference. The allocation count did not change.
 The cause remains unresolved. These runs establish the allocation
 saving for special LET and the speedup in the binding loop. They
 provide weak evidence for an application speedup.
+
+## Reading a known symbol in resident code
+
+At 86f349ee live code and saved files use the same variable reader.
+A bound cell usually needs one Lisp frame. An unbound marker or
+keyword adoption in the active registry sends the request through
+SYMBOL-VALUE. Explicit SYMBOL-VALUE calls keep their argument checks.
+
+```sh
+target/release/egcl <bench/packages/resident.lisp
+EGCL_AUTO_T2=0 target/release/egcl <bench/packages/resident.lisp
+sbcl --noinform --no-sysinit --no-userinit --script bench/packages/resident.lisp
+```
+
+Require RESIDENT-PASSED. After a warmup the loop alternates global
+and local reads with two million additions each. On CPUs 6 and 7
+the median nanoseconds per iteration across five samples were
+
+| Mode | Binding | 64c0610b | 86f349ee | SBCL |
+| --- | --- | ---: | ---: | ---: |
+| Automatic | Global | 31.81 | 19.28 | 6.00 |
+| Automatic | Local | 29.81 | 17.48 | 6.00 |
+| T1 | Global | 27.33 | 17.40 | 6.00 |
+| T1 | Local | 27.79 | 19.55 | 6.00 |
+
+If all 35.37 million reads counted in the earlier CL-JSON study
+saved 12 ns, the saving would be about 0.42 seconds. This overstates
+coverage because explicit calls and closed image reads take other
+paths. Four fresh processes per build ran with automatic promotion
+on shared x86-64 Linux and SBCL 2.6.10. Order alternated from left
+to right in the first row of each workload. CL-JSON ran on CPUs 0
+and 1 and YASON on CPUs 2 and 3. Times are seconds.
+
+| Workload | Pair | 64c0610b | 86f349ee | SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 1 | 14.8598 | 13.4818 | 1.7757 |
+| CL-JSON | 2 | 13.5504 | 13.5030 | 1.7513 |
+| CL-JSON | 3 | 13.3785 | 13.6081 | 1.7340 |
+| CL-JSON | 4 | 13.5974 | 13.4305 | 1.7205 |
+| YASON integers | 1 | 2.5127 | 2.4568 | 0.0470 |
+| YASON integers | 2 | 2.6024 | 2.7211 | 0.0540 |
+| YASON integers | 3 | 2.4035 | 2.3927 | 0.0440 |
+| YASON integers | 4 | 2.4113 | 2.3686 | 0.0470 |
+| YASON decimals | 1 | 1.0236 | 0.9956 | 0.0500 |
+| YASON decimals | 2 | 1.0519 | 1.0573 | 0.0500 |
+| YASON decimals | 3 | 1.0437 | 1.0413 | 0.0520 |
+| YASON decimals | 4 | 1.0309 | 1.0275 | 0.0520 |
+
+| Workload | Faster pairs | Before | After | SBCL | After / SBCL | Gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 3/4 | 13.5739 | 13.4924 | 1.7426 | 7.74× | +0.69% |
+| YASON integers | 3/4 | 2.4620 | 2.4247 | 0.0470 | 51.59× | +1.54% |
+| YASON decimals | 3/4 | 1.0373 | 1.0344 | 0.0510 | 20.28× | +0.29% |
+
+The observed CL-JSON saving was 0.082 seconds at the median.
+Workload coverage and run variation leave most of the projection
+unexplained. Integer YASON process CPU time barely moved (2.468 to
+2.467 seconds). Decimal YASON CPU time fell from 1.064 to 1.047
+seconds. Neither comparison establishes a reliable elapsed time gain.
+
+A separate perf recording retained 4,123 stacks, 2,908 with RUN.
+The new T2 reader had 88 leaf samples. Of 87 RUN stacks containing
+pop_value, at least 19 included SUBSEQ immediately above the
+runtime operation. The helper also drains argument packets. A
+sample there cannot by itself identify a multiple-value return.
