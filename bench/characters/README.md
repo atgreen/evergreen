@@ -1,5 +1,26 @@
 # Character access on Linux x86-64
 
+## Matched JSON comparison at 9a925807
+
+![Original, current and SBCL JSON elapsed times](json-9a925807.svg)
+
+In [seven randomized CL-JSON groups and six alternating YASON groups](json-9a925807.csv)
+EGCL beat eeef5066 in every pair. CL-JSON fell from 10.3260 s to
+3.2437 s, saving 68.6% and closing 75.0% of the gap to SBCL 2.6.11.
+At 0.8771 s for SBCL, EGCL still took 3.70× as long. Reaching 2×
+requires saving another 1.4895 s. Median retained memory increased
+from 346.6 to 354.2 MiB compared with 35.0 MiB for SBCL.
+
+YASON fell from 1.7931 s to 0.9903 s, saving 44.8%. SBCL took
+0.0215 s, leaving a 46.1× ratio. The chart shows the observed spread
+and bootstrap intervals for paired time ratios. Both workloads ran
+in fresh processes on CPUs 0 and 1 on a shared host. Use
+bench/apps/paired.py with --runs 7 and the checked
+[YASON integer and string workload](../dispatch/README.md#transfer-to-yason).
+Alternate the order eeef5066, 9a925807, SBCL with its reverse.
+These are cumulative changes across the branch.
+
+
 Run from the repository root after `make`. Choose two available CPUs.
 
 ```sh
