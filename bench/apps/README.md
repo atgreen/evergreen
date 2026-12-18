@@ -1,5 +1,41 @@
 # Application comparison with SBCL
 
+## Constant integer fields in FORMAT at d11efd66
+
+One padded field made EGCL parse the entire constant control on every
+line. SBCL's LOG-LINE calls FORMAT-PRINT-INTEGER for the two padded
+fields. EGCL now records their widths and pad characters at compile time.
+
+Compare the [earlier stacks](ppcre-b28fee46.svg) and [operation totals](ppcre-b28fee46.csv)
+with the [new stacks](ppcre-d11efd66.svg) and [operation totals](ppcre-d11efd66.csv).
+The second checked request used the sampling procedure below after
+one complete warmup. Excluding GC, LOG-LINE fell from 0.894 to 0.401
+main-thread user seconds. The parser accounted for 0.406 seconds
+before and no samples after. SCAN-TO-STRINGS now dominates. Of 1,241
+EGCL and 224 SBCL samples after the change, 5 and 2 lacked RUN,
+111 and 8 had unresolved leaves. Median depths were 49 and 28.
+
+[Raw measurements](format-d11efd66.csv) compare b28fee46 (before)
+and d11efd66 (after) on CPUs 2 and 3, Core Ultra 7 255H, Fedora x86-64.
+Four groups timed fresh processes in table order, reversed in even
+groups. CL-PPCRE uses run.py's checked first request. Run the independent
+[timestamp workload](timestamps.lisp) via EGCL standard input or SBCL
+--script. It times 200,000 timestamps after 5,000 warmups.
+
+| Median elapsed seconds | Before | After | SBCL 2.6.11 | After / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-PPCRE | 1.615 | 0.995 | 0.116 | 8.58× | 41% |
+| Timestamps | 0.646 | 0.140 | 0.073 | 1.94× | 88% |
+
+The small sample and large variation limit precision. Paired median
+reductions were 40% (95% interval 33–50%) and 76% (45–85%). Separate
+user-mode perf stat runs attached to the process over the first
+request, alternating order for six pairs. Median paired cycle changes
+were −33.3% for CL-PPCRE (−33.7 to −31.6%), −0.3% for CL-JSON
+(−1.5 to +0.3%) and +0.6% for Babel (−0.3 to +1.7%). The latter two
+are inconclusive. Intervals resample whole pairs 10,000 times with
+seed 9831. Missing fields indicate separate measurement runs.
+
 ## Inclusive CL-JSON costs at b28fee46
 
 [Updated flamegraphs](flame-b28fee46.svg) and the
