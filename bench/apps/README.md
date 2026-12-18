@@ -1,4 +1,24 @@
 # Application comparison with SBCL
+## Full suite at df71baa8
+
+![Time and memory for EGCL and SBCL](comparison-df71baa8.svg)
+
+All fourteen applications passed three times on both systems.
+The [medians](comparison-df71baa8.tsv) put CL-JSON at 3.970 s
+for EGCL and 1.025 s for SBCL 2.6.11. Reaching 2× would require
+saving 1.920 s. Idle memory after that workload was 356 versus
+35 MiB. EGCL retained more memory on every workload.
+
+EGCL was faster on six rows. Two require warmup. The first call took
+459 versus 176 ms for brightness and 2.552 versus 0.070 s for audio
+mixing. Among the slower rows, Babel took 6.33× as long as SBCL,
+CL-PPCRE matching 2.95× and idle startup 37.15×.
+
+This build predates the FORMAT change below. The runner used CPUs
+0 and 1 with EGCL first and verification on separate cores. Compared
+with 098953d4, CL-JSON was slower on both implementations and the
+ratio rose from 3.66× to 3.87×. These separate suite runs cannot
+isolate the cause. Use paired measurements for individual changes.
 ## FORMAT output at 718e723c
 
 CL-PPCRE builds 100,000 log lines per run. The EGCL plan renderer
