@@ -407,3 +407,40 @@ so repeat the comparison on a quiet host before claiming the milestone.
 YASON used Lisp TIME on CPUs 8 and 9 for integers and strings and
 10 and 11 for decimals. The CSV leaves SBCL YASON CPU times blank
 because the timing harness extracted only elapsed time for those runs.
+
+### String output through 4e2bc06a
+
+[All process medians in run order](write-4e2bc06a.csv) cover two
+separate comparisons on CPUs 0 and 1. Each used four groups of fresh
+processes in alternating order. Run `bench/characters/write.lisp` on
+standard input for EGCL and with `--script` for SBCL. Each process
+warms the loop, checks the contents and drain behavior, and times five
+batches of 1,048,576 characters per shape. The table gives median
+nanoseconds per ASCII character in batches of 256. Host frequency
+varied markedly between runs. Compare within each row only.
+
+| Change | Before | After | SBCL 2.6.11 | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Record each chunk's start once (d7c4320a to ab373a14) | 36.67 | 24.97 | 5.25 | 4/4 |
+| Inline a guarded structure test (a820bff2 to 4e2bc06a) | 11.05 | 10.15 | 2.86 | 3/4 |
+
+SBCL's 309-byte WRITE-CHAR dispatcher reaches a 145-byte string
+output routine that writes the character and advances counters
+without a call on its common path. EGCL's installed T2 WRITE-CHAR
+used to call the 191-byte T1 predicate %OUTPUT-P at offset 0xac.
+At 4e2bc06a the binding check starts at 0xa0. The tag and layout
+checks at 0xb4 and 0xbf let a match skip the call at 0xe7. The
+entire body grew from 3,957 to 4,016 bytes including cold paths.
+
+Two runs per build with `perf stat -e cpu_core/instructions/u`
+counted the whole write probe including startup. Recording absolute
+chunk starts reduced retired instructions from 17.09/16.93 billion
+to 12.79/12.81 billion. Looking up line state on demand at 786751ad
+reduced that to 11.75/11.74 billion. The separate FORMAT lines probe
+rose from 9.747 to 9.771 billion. YASON integers rose from 1.74 to
+1.78 seconds and CL-JSON improved in two of four pairs for that
+change. In the later predicate comparison the write probe fell from
+11.96/11.97 to 11.61/11.64 billion instructions. CL-JSON cycles
+improved in one of two pairs. These small comparisons establish
+less work for the writer. They leave the individual application
+effects uncertain.
