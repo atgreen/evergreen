@@ -2392,6 +2392,7 @@
          (bad-arity (fresh-label)) (transfer (fresh-label)) (symbol-calls nil)
          (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
          (cold-arithmetic nil)
+         (rax-home nil) (rax-end nil)
          (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
@@ -2407,13 +2408,16 @@
              (load-home (reg home)
                ;; The verifier matches assigned poll reloads and OSR moves
                ;; against the wide form. Compact ordinary T1 reads only.
-               (if (and (not shuffle) (< home 16))
-                   (progn
-                     (assert (<= 0 home (1- homes)))
-                     (octets-4 c (if (< reg 8) #x48 #x4c) #x8b
-                               (logior #x45 (ash (logand reg 7) 3))
-                               (- 256 (* +word+ (1+ home)))))
-                   (memory #x8b reg home)))
+               (cond
+                 ((and (eql home rax-home) (= (pc c) rax-end))
+                  (unless (zerop reg)
+                    (octets-3 c (if (< reg 8) #x48 #x49) #x89 (+ #xc0 (logand reg 7)))))
+                 ((and (not shuffle) (< home 16))
+                  (assert (<= 0 home (1- homes)))
+                  (octets-4 c (if (< reg 8) #x48 #x4c) #x8b
+                            (logior #x45 (ash (logand reg 7) 3))
+                            (- 256 (* +word+ (1+ home)))))
+                 (t (memory #x8b reg home))))
              (store-home (home reg) (memory #x89 reg home))
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
@@ -2600,7 +2604,12 @@
           (when (and (eq op :osr-header) (third operands))
             (push (cons (first operands) (third operands)) fast-headers)
             (branch nil (third operands)))
-          (resume id 0)
+          ;; Recovery restores only homes. Re-enter at the preceding
+          ;; literal load to reconstruct RAX as well. Both operations
+          ;; share a Before PC and the literal has no inputs or effects.
+          (if rax-home
+              (push (list id 0 (third (first (body-code-resumes c)))) (body-code-resumes c))
+              (resume id 0))
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
           (ecase (cond ((and deferred-literal (= id (caar operations))) :deferred)
                        (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
@@ -3115,6 +3124,17 @@
             (emit-register-bind c nil #'store-home (not shuffle))
             (unless (and tail-invoke (not minimum)) (epilogue #xf8))
             (setf register-bind nil))
+          ;; These T1 producers end in a store from RAX. Keep the home
+          ;; for GC and recovery. Only forward to the very next instruction
+          ;; before any code, label or alternate entry can intervene.
+          (setf rax-home
+                (and (not shuffle) (or (not selected) (zerop (hash-table-count selected)))
+                     (not deferred-literal)
+                     (member op '(:symbol :literal :string :constant :nil))
+                     (member (second (car remaining))
+                             '(:copy :branch-nil :branch-eq :call :tag-test :fixnum-test :return :add :sub))
+                     (first operands)))
+          (when rax-home (setf rax-end (pc c)))
           (when *resident-read-slot*
             (setf previous-symbol (and (eq op :symbol) (first operands))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))

@@ -3404,6 +3404,14 @@ fn check_assigned(files: &HashMap<String, Vec<u8>>) {
 
 fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
+    for (name, replay, expected) in [("T1-LITERAL-RETURN", true, 84), ("T1-COPY-RETURN", false, 22)] {
+        let id = w.install(verify(&files[name]).unwrap()).unwrap();
+        let points = &w.metadata(id).unwrap().resumes;
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].pc == points[1].pc, replay);
+        let result = unsafe { w.invoke_values(id, &[22], None) }.unwrap();
+        assert_eq!(result, [expected]);
+    }
     let [base, off, on, folded] =
         ["RANGES-T1", "RANGES-OFF", "RANGES-ON", "SELECT-FOLD"].map(|key| {
             let body = w.install(verify(&files[key]).unwrap()).unwrap();

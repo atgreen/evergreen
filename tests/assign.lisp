@@ -2347,3 +2347,8 @@
          (egcl.abi::emit-baseline 1 1 17 17 (list (list 1 :return slot)))))
   (assert (search #(#x48 #x8b #x45 #x80 #xb9) (return-slot 15)))
   (assert (search #(#x48 #x8b #x85 #x78 #xff #xff #xff #xb9) (return-slot 16))))
+
+;; A Before exit into RETURN must reconstruct RAX after forwarding.
+;; A COPY can read a dead source, so it must not be replayed.
+(egcl.abi::save-test "T1-LITERAL-RETURN" 960 1 1 2 '((1 :constant 1 42) (2 :return 1)))
+(egcl.abi::save-test "T1-COPY-RETURN" 961 1 1 2 '((1 :copy 1 0) (2 :return 1)))
