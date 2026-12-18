@@ -1,5 +1,39 @@
 # Application comparison with SBCL
 
+## Direct result writes at f5ef1e48
+
+[Matched Babel stacks](flame-direct-babel.svg) put 121 ms in decoding
+and 77 ms in encoding, against [44 and 29 ms](flame-direct-babel.csv)
+in SBCL. EGCL now writes a block-local result directly to its final
+destination when the next instruction copies it for the last time.
+Across the six busiest T1 conversion bodies the listing shrank from
+109,328 to 105,022 bytes and lost 622 stack moves. A separate sample
+of retired instructions counted **more** stack references, 13,212
+versus 12,219. Static counts cannot establish dynamic savings.
+
+Mean main-thread changes from b65c5211 in [four warm pairs](direct-counters.csv)
+on CPUs 2 and 3 were as follows.
+
+| Application | Cycles | Instructions |
+|---|---:|---:|
+| Babel | −6.25% | −3.40% |
+| CL-PPCRE | −2.30% | −1.49% |
+| CL-JSON | −0.79% | −0.37% |
+
+[Five alternating requests](direct-alternating.csv) allocated the same
+number of bytes in every pair. Elapsed times varied widely, including
+in [four fresh groups for each independent workload](direct-extra.csv).
+[Seven fresh CL-JSON groups](direct-json.csv) on CPUs 0 and 1 gave
+medians of 3.5522 s before, 3.3508 s after and 0.7774 s for SBCL.
+The paired ratio of 0.9433 has a 95% bootstrap interval of 0.8638–1.0145.
+The **4.31× gap** remains. A CL-JSON speedup is uncertain.
+
+[Matched CL-JSON stacks](flame-direct.svg) and [operation totals](flame-direct.csv)
+show 1.27 s of excess decode time, 0.88 s in encoding and 0.54 s
+in collection. The profiles used frame pointers on CPUs 4 and 5.
+EGCL and SBCL respectively recorded 1,654 and 342 samples for CL-JSON
+and 111 and 38 for Babel. Treat short branches as leads for inspection.
+
 ## Where the generated code moves values
 
 ![Stack operations and total instruction samples](instruction-mix.svg)
