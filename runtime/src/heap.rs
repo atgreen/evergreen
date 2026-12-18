@@ -297,7 +297,7 @@ impl ConsSpace {
         numbers: &mut crate::data::Numbers,
         r: &crate::bignum::Rat,
     ) -> Option<usize> {
-        crate::data::rational_value(&mut self.objects, numbers, r)
+        crate::data::rational_value(&mut self.objects, Some(numbers), r)
     }
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.objects.string(text)

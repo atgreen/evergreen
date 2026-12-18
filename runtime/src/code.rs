@@ -795,7 +795,15 @@ unsafe extern "C" fn arithmetic(
         let result = integer_value(objects, &value);
         return allocation_result(ctx, result, objects.due());
     }
-    if matches!(operation, 0..=2 | 5 | 6) {
+    if matches!(operation, 0..=2 | 5)
+        && let Some((num, den)) = unsafe { crate::data::small_ratio_op(l, r, operation) }
+    {
+        if den == 2 {
+            return num;
+        }
+        return allocation_result(ctx, objects.ratio(num, den), objects.due());
+    }
+    let result = if matches!(operation, 0..=2 | 5 | 6) {
         let pair = if operation == 6 {
             unsafe { Real::decode(l).zip(Real::decode(r)) }
         } else {
@@ -881,29 +889,27 @@ unsafe extern "C" fn arithmetic(
             );
             return ((bits as usize) << 32) | SINGLE_TAG as usize;
         }
-    }
-    let result = (|| {
-        let x = unsafe { exact(l) }?;
-        Some(match operation {
-            3 => Rat::integer(x.num),
-            4 => Rat::integer(x.den),
-            _ => {
-                let y = unsafe { exact(r) }?;
-                match operation {
-                    0 => x.add(&y),
-                    1 => x.sub(&y),
-                    2 => x.div(&y)?,
-                    5 => x.mul(&y),
-                    _ => return None,
-                }
-            }
+        // Both operands are already decoded. Reuse their limbs.
+        let (Real::Rational(x), Real::Rational(y)) = (x, y) else {
+            unreachable!()
+        };
+        match operation {
+            0 => Some(x.add(&y)),
+            1 => Some(x.sub(&y)),
+            2 => x.div(&y),
+            5 => Some(x.mul(&y)),
+            _ => unreachable!(),
+        }
+    } else {
+        unsafe { exact(l) }.and_then(|x| match operation {
+            3 => Some(Rat::integer(x.num)),
+            4 => Some(Rat::integer(x.den)),
+            _ => None,
         })
-    })();
+    };
     match result {
         Some(value) => {
-            // The host entry retains exclusive ownership of this arena.
-            let numbers = unsafe { &mut *ctx.numbers.cast::<Numbers>() };
-            let word = rational_value(objects, numbers, &value);
+            let word = rational_value(objects, None, &value);
             allocation_result(ctx, word, objects.due())
         }
         None => {

@@ -88,3 +88,13 @@
 (list (binary-numbers -3 2/3) (binary-numbers most-negative-fixnum -1) (binary-numbers 2.5 3))
 (let ((i 0)) (list (min (incf i) (incf i)) (max (incf i) (incf i)) (* (incf i) (incf i)) i))
 (let ((i 0)) (list (handler-case (min nil (incf i)) (type-error () :bad)) (handler-case (max (incf i) nil) (type-error () :bad)) i))
+
+;; Exact cancellation, negative divisors and results requiring wider limbs.
+(progn (defun ratio-results (x y) (list (+ x y) (- x y) (* x y) (/ x y))) t)
+(ratio-results -5/6 -7/9)
+(ratio-results 7/3 -7/3)
+(ratio-results 0 -1/7)
+(ratio-results -4611686018427387904 -1)
+(ratio-results 4611686018427387903/4611686018427387902 4611686018427387902/4611686018427387903)
+(ratio-results 18446744073709551617/13 -1/4611686018427387904)
+(handler-case (/ 5/6 (parse-integer "0")) (division-by-zero () :zero))

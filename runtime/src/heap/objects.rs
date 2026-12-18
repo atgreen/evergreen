@@ -994,6 +994,12 @@ impl Objects {
     /// Both components are canonical integers and the pair is reduced.
     pub(crate) fn ratio(&mut self, num: usize, den: usize) -> Option<usize> {
         let h = header(RATIO_LAYOUT, 3).ok()? as usize;
+        if let Some(value) = self.place(2, HEAP_TAG, |words| {
+            words[0] = Block([h, num]);
+            words[1] = Block([den, 0]);
+        }) {
+            return Some(value);
+        }
         self.insert(Object::Slots(
             vec![Block([h, num]), Block([den, 0])]
                 .into_boxed_slice()
@@ -2418,6 +2424,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn computed_fixnum_ratio_is_counted_and_collectible() {
+        use crate::bignum::{Int, Rat};
+        let mut heap = ConsSpace::new(4);
+        let r = Rat::new(Int::from_i128(-5), Int::from_i128(7)).unwrap();
+        let before = heap.allocated_bytes();
+        let mut roots = [crate::data::rational_value(&mut heap.objects, None, &r).unwrap()];
+        assert_eq!(heap.allocated_bytes() - before, 2 * size_of::<super::Block>());
+        for _ in 0..2 {
+            let old = roots[0];
+            heap.collect(&mut roots, false).unwrap();
+            assert_ne!(roots[0], old);
+            assert_eq!(unsafe { crate::data::exact(roots[0]) }, Some(r.clone()));
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert!(!heap.objects.owns(roots[0]));
+    }
+
     /// A ratio traces its bignum components. The bignum payload is a
     /// leaf, so limb words that look like tagged pointers are never roots.
     #[test]
@@ -2428,7 +2452,7 @@ mod tests {
         let den = Int::new(false, vec![0x2_0000_0001, 0x5]);
         let value = Rat::new(num, den).unwrap();
         let mut numbers = crate::data::Numbers::default();
-        let ratio = crate::data::rational_value(&mut heap.objects, &mut numbers, &value);
+        let ratio = crate::data::rational_value(&mut heap.objects, Some(&mut numbers), &value);
         let mut roots = [ratio.unwrap()];
         for pass in 0..3 {
             let prior = roots[0];
