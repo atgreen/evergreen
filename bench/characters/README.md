@@ -145,3 +145,82 @@ in the application effect. CL-JSON still took 8.76 times the SBCL
 median of 1.680 seconds. In an earlier four-pair experiment before
 the scheduler fix and multi-block REPLACE, CL-JSON fell 1.2% and
 YASON rose 0.3%.
+
+## Fresh sequence slices
+
+The 86f349ee profile contained 87 sampled calls to pop_value under
+BENCH-APP::RUN. Of these, 23 showed SUBSEQ as the innermost Lisp
+caller. SUBSEQ used REPLACE with four extra keyword arguments even
+though it knew both bounds and had just allocated the destination.
+
+At 33180ea8 SUBSEQ takes the checked span directly. Lists allocate
+only the result cells. Flat strings use the existing character copy
+primitive and long copies keep the existing 4,096-character blocks.
+Other vectors use indexed reads and writes. REPLACE stays unchanged.
+
+Run the checks on both builds. Require SLICES-PASSED and LIST-SLICES-PASSED.
+
+```sh
+target/release/egcl <bench/characters/slices.lisp
+sbcl --noinform --no-sysinit --no-userinit --script bench/characters/slices.lisp
+```
+
+Each column below gives median milliseconds for the last five of
+six samples in each process. Run order was baseline, candidate,
+SBCL, candidate, baseline on CPUs 6 and 7 of a shared Linux x86-64
+machine. Automatic EGCL promotion was enabled.
+
+| Copies | Length | 86f349ee | 33180ea8 | SBCL 2.6.10 |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000 strings | 4 | 50.390 / 50.824 | 29.064 / 30.146 | 9 |
+| 100,000 strings | 12 | 53.803 / 54.279 | 40.510 / 38.794 | 12 |
+| 10,000 lists | 16 | 18.964 / 15.454 | 26.167 / 13.245 | 1 |
+
+List allocation fell from 4,000,000 to 2,560,000 bytes per sample.
+List elapsed times split. A prototype sharing the inner REPLACE loop
+had reduced substring times but added a call on the public REPLACE
+path. Its 62,500 short replacements took 9.929 and 9.437 ms versus
+9.440 and 9.404 ms before. We discarded that version.
+
+The final application comparison uses seconds in fresh processes,
+alternating order starting with the baseline, candidate and SBCL.
+CL-JSON used CPUs 0 and 1. YASON used CPUs 2 and 3. Other validation
+jobs ran concurrently.
+
+| Workload | Pair | 86f349ee | 33180ea8 | SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 1 | 15.3094 | 15.0793 | 2.1672 |
+| CL-JSON | 2 | 13.8015 | 13.2206 | 2.1246 |
+| CL-JSON | 3 | 19.6483 | 14.3007 | 1.7815 |
+| CL-JSON | 4 | 13.9207 | 13.4437 | 1.7578 |
+| YASON integers | 1 | 3.7229 | 2.5207 | 0.0460 |
+| YASON integers | 2 | 2.4311 | 2.4536 | 0.0460 |
+| YASON integers | 3 | 2.3835 | 3.2998 | 0.0840 |
+| YASON integers | 4 | 3.1933 | 2.7653 | 0.1000 |
+| YASON decimals | 1 | 1.1988 | 1.0986 | 0.0580 |
+| YASON decimals | 2 | 0.9968 | 1.0673 | 0.0520 |
+| YASON decimals | 3 | 1.0051 | 1.0330 | 0.0510 |
+| YASON decimals | 4 | 1.0463 | 1.0320 | 0.0530 |
+
+| Workload | Faster pairs | Before | After | SBCL | After / SBCL | Gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 4/4 | 14.6150 | 13.8722 | 1.9531 | 7.10× | +5.87% |
+| YASON integers | 2/4 | 2.8122 | 2.6430 | 0.0650 | 40.66× | +6.16% |
+| YASON decimals | 2/4 | 1.0257 | 1.0502 | 0.0525 | 20.00× | -2.51% |
+
+CL-JSON improved in all four pairs. The median paired saving was
+0.529 seconds. The difference of medians was 0.743 seconds. The
+19.65-second baseline and variable SBCL times show substantial
+load variation. Separate TIME runs allocated 1,876,081,744 bytes
+on both builds. YASON split both comparisons. Its median process
+CPU time moved from 2.485 to 2.472 seconds for integers and from
+1.062 to 1.072 seconds for decimals. Neither supports a clear win.
+
+Before the change, 23 of the 2,908 stacks containing RUN had
+pop_value with SUBSEQ as the innermost Lisp caller. Projecting
+that share onto the baseline median gives about 0.12 seconds in
+that helper alone. This excludes keyword dispatch and repeated
+bounds checks. Afterward, none of 4,761 RUN stacks showed this
+combination and 59 still showed pop_value elsewhere. The profile
+confirms the targeted path disappeared from the samples. Incomplete
+stack walks and shared load limit attribution of the remaining gain.
