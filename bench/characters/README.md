@@ -480,3 +480,43 @@ taskset -c 2,3 python3 bench/apps/paired.py "$original" "$candidate" "$new_direc
 
 A separate three-run check with validation active gave 4.744 and
 0.744 seconds for EGCL and SBCL. Both phase diagnostics passed.
+
+### Where the writer spends instructions
+
+[Four alternating groups](write-phases-4e2bc06a.csv) at 4e2bc06a on
+CPUs 0 and 1 split the append and drain phases. These are application
+thread user instructions per character on Intel performance cores.
+
+| Phase | EGCL | SBCL 2.6.11 |
+| --- | ---: | ---: |
+| Visit streams with zero writes | 0.75 | 0.24 |
+| Append, including growth | 358.64 | 82.65 |
+| Drain | 57.08 | 1.97 |
+
+Appending accounts for 83% of the extra instructions. The empty control
+is shown on the same denominator and has not been subtracted. This
+probe warms and reuses 4,096 streams, writes 256 characters to each,
+then drains all streams. Retaining all outputs until the content check
+changes cache and GC behavior compared with draining a single stream
+repeatedly. Do not use these counts to apportion the earlier timings.
+
+```sh
+taskset -c 0,1 python3 bench/characters/write-phases.py "$new_directory"
+```
+
+The Lisp code waits inside one invocation so the REPL does not compile
+a new form between phases. Each count includes the synchronization
+overhead. The CSV divides all counts by 1,048,576. The output directory
+also contains the original perf stat files and Lisp logs.
+
+In SBCL's string callback the first three loads fetch the index, buffer
+and total size. A capacity check branches to buffer growth. In the
+common case it increments both counters and writes the character.
+EGCL's T2 writer first checks the predicate and four accessor bindings.
+For example, at offsets 0x128 and 0x18e it checks the same layout 0x57
+before reading target and closed. The stream argument is optional and
+the compiler shares checks only for required arguments. EGCL also
+loads the current chunk from a list, subtracts its start and checks the
+buffer length. Updating the total size checks the setter binding and
+layout. The tagged integer skips marking the GC card. Installing a new
+chunk is a separate store on the growth path.
