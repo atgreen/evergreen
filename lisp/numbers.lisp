@@ -80,15 +80,10 @@
   #-egcl (zerop x)
   #+egcl (if (typep x 'fixnum) (eq x 0) (%number-equal x 0)))
 
-;;; Only subtract like-signed fixnums. Opposite signs determine the
-;;; order even when the mathematical difference would require a bignum.
+;;; The primitive compares tagged fixnums directly, even at opposite limits.
 (defun %less (x y)
-  #+egcl
-  (unless (and (typep x 'fixnum) (typep y 'fixnum))
-    (return-from %less (eq (%real-compare x y) -1)))
-  (let ((negative-x (typep x '(integer -4611686018427387904 -1)))
-        (negative-y (typep y '(integer -4611686018427387904 -1))))
-    (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
+  #-egcl (< x y)
+  #+egcl (eq (%real-compare x y) -1))
 
 (defun %ordered (relation first more)
   (loop for next in more do
