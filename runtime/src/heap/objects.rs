@@ -641,7 +641,10 @@ fn place_instance(p: &mut impl Place, layout: u32, count: u32, slots: &[usize]) 
     let head = header(layout, count).ok()? as usize;
     let words = Object::instance_words(count)?.0;
     p.place(words.div_ceil(2), INSTANCE_TAG, |w| {
-        w.fill(Block::default());
+        // The header and slots overwrite every word except odd-length padding.
+        if words % 2 != 0 {
+            w[words / 2].0[1] = 0;
+        }
         w[0].0[0] = head;
         for (i, &value) in (1..).zip(slots) {
             w[i / 2].0[i % 2] = value;
@@ -1216,12 +1219,18 @@ impl Objects {
         raw: u32,
     ) -> Option<usize> {
         let count = instance_count(layout, slots.len(), raw)?;
-        if self.sizes.get(&layout).is_some_and(|&n| n != count) {
-            return None;
-        }
-        self.sizes.try_reserve(1).ok()?;
+        let new_layout = match self.sizes.get(&layout) {
+            Some(&known) if known != count => return None,
+            Some(_) => false,
+            None => {
+                self.sizes.try_reserve(1).ok()?;
+                true
+            }
+        };
         if let Some(value) = place_instance(self, layout, count, slots) {
-            self.sizes.insert(layout, count);
+            if new_layout {
+                self.sizes.insert(layout, count);
+            }
             return Some(value);
         }
         let len = (slots.len() + 1).div_ceil(2);
@@ -1232,9 +1241,10 @@ impl Objects {
         for (i, &value) in (1..).zip(slots) {
             words[i / 2].0[i % 2] = value;
         }
-        self.sizes.try_reserve(1).ok()?;
         let value = self.insert(Object::Slots(words.into_boxed_slice().into()))?;
-        self.sizes.insert(layout, count);
+        if new_layout {
+            self.sizes.insert(layout, count);
+        }
         Some(value)
     }
 
@@ -2131,6 +2141,26 @@ mod tests {
                 assert!(heap.objects.fresh.owners.is_empty());
                 assert!(heap.objects.fresh.index.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn instance_initializes_reused_blocks_including_padding() {
+        use super::{Block, FIRST_INSTANCE_LAYOUT, Place, instance_count, place_instance};
+        struct Reused;
+        impl Place for Reused {
+            fn place(&mut self, blocks: usize, _: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
+                let mut storage = vec![Block([usize::MAX; 2]); blocks];
+                fill(&mut storage);
+                assert!(storage.iter().all(|b| !b.0.contains(&usize::MAX)));
+                Some(storage.last()?.0[1])
+            }
+        }
+        for n in 0..=4 {
+            let layout = FIRST_INSTANCE_LAYOUT;
+            let count = instance_count(layout, n, 0).unwrap();
+            let last = place_instance(&mut Reused, layout, count, &vec![42; n]);
+            assert_eq!(last, Some(if n % 2 == 0 { 0 } else { 42 }));
         }
     }
 
