@@ -1,5 +1,22 @@
 # Application comparison with SBCL
 
+## Full suite at 384aeb52
+
+![Application times and memory](comparison-384aeb52.svg)
+
+All 28 [rows](comparison-384aeb52.tsv) passed three runs on Linux
+x86-64. EGCL led on five workloads. CL-JSON took 4.207 s versus
+1.309 s (3.22×), leaving 1.590 s to reach twice SBCL. Retained
+memory was 356 versus 35 MiB. Both implementations slowed down
+since the d0977504 suite. The smaller ratio can reflect host load.
+
+Babel improved from 252 to 228 ms in the sequential suites.
+[Six fresh-process groups](recheck-384aeb52.csv) on CPUs 10 and 11
+tested all orders of d0977504, 384aeb52 and SBCL. EGCL improved
+in five groups, with a median paired reduction of 6.4%. Changes
+ranged from 41.6% faster to 1.9% slower in elapsed time. SBCL took
+44 to 147 ms. The cycle measurements below provide a second check.
+
 ## Comparing long string spans at 384aeb52
 
 ![String comparison and three application controls](string-384aeb52.svg)
