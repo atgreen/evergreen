@@ -19,6 +19,7 @@
 (loop for a in (subseq *edges* 6) nconc (loop for b in *edges* unless (zerop b) collect (multiple-value-list (ceiling a b))))
 (loop for a in (subseq *edges* 0 6) nconc (loop for b in *edges* unless (zerop b) collect (multiple-value-list (truncate a b))))
 (loop for a in (subseq *edges* 6) nconc (loop for b in *edges* unless (zerop b) collect (multiple-value-list (truncate a b))))
+(loop for x in (list most-negative-fixnum most-positive-fixnum -7 0 7) collect (loop for y in (list most-negative-fixnum -3 -1 1 3 most-positive-fixnum) collect (list (multiple-value-list (truncate x y)) (multiple-value-list (ceiling x y)) (mod x y))))
 (loop for a in (subseq *edges* 0 6) nconc (loop for b in *edges* unless (zerop b) collect (multiple-value-list (round a b))))
 (loop for a in (subseq *edges* 6) nconc (loop for b in *edges* unless (zerop b) collect (multiple-value-list (round a b))))
 (loop for a in (subseq *edges* 0 6) nconc (loop for b in *edges* unless (zerop b) collect (list (mod a b) (rem a b) (/ a b))))

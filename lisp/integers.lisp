@@ -16,14 +16,10 @@
     (values (svref pair 0) (svref pair 1))))
 (defun %floatp (x) (typep x '(or single-float double-float)))
 
-;;; Truncating division of fixnums. %DIVISION keeps the quotient
-;;; magnitude negative and the remainder nonpositive.
 (defun %truncate-integers (x y)
-  (unless (and (typep x 'fixnum) (typep y 'fixnum))
-    (return-from %truncate-integers (%integer-divide 2 x y)))
-  (multiple-value-bind (q r) (%division x y)
-    (values (if (eq (%less x 0) (%less y 0)) (- 0 q) q)
-            (if (%plusp x) (- 0 r) r))))
+  (if (and (typep x 'fixnum) (typep y 'fixnum))
+      (%division x y)
+      (%integer-divide 2 x y)))
 
 ;;; Divide X by Y and return the truncated quotient and the remainder.
 (defun %truncate-rationals (x y operation)

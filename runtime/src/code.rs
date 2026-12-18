@@ -596,6 +596,11 @@ unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[u
         {
             return Some(word);
         }
+        // Signed fixnums have one spare bit in i64, including MIN / -1.
+        if op >> 1 == 13 {
+            let q = small(x)?.checked_div(small(*rest.first()?)?)? as i128;
+            return crate::data::fixnum(q).or_else(|| integer_value(objects, &Int::from_i128(q)));
+        }
         let a = int(x)?;
         let b = || rest.first().copied();
         Some(match op >> 1 {

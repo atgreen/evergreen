@@ -256,17 +256,6 @@
         ((%less count 0) (%ash-right x (- 0 count)))
         (t (dotimes (i count) (setf x (+ x x))) x)))
 
-;;; Keep magnitudes negative so the most negative fixnum is representable.
-;;; Double the divisor until the next multiple would exceed the dividend,
-;;; then recover quotient bits while unwinding.
-(defun %negative-divide (n d)
-  (cond ((%less d n) (values 0 n))
-        ((not (%less d (- n d)))
-         (multiple-value-bind (q r) (%negative-divide n (+ d d))
-           (if (%less d r) (values (+ q q) r)
-               (values (- (+ q q) 1) (- r d)))))
-        (t (values -1 (- n d)))))
-
 ;;; Keep the public arguments until after validation. Reducing a ratio
 ;;; first would report cross products instead of the caller's operands.
 #+egcl
@@ -278,7 +267,10 @@
 
 (defun %division (x y)
   (%require (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0))))
-  (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
+  #-egcl (truncate x y)
+  ;; Return both signed values without allocating a quotient/remainder vector.
+  #+egcl (let ((q (%integer-operation 13 x y)))
+           (values q (- x (%product q y)))))
 
 (defun %ceiling (x &optional (y 1))
   #+egcl
@@ -286,10 +278,9 @@
     (%check-division 'ceiling x y)
     (return-from %ceiling (%ceiling-rational x y)))
   (multiple-value-bind (q r) (%division x y)
-    (let ((rem (if (%plusp x) (- 0 r) r)))
-      (cond ((eq (%less x 0) (%less y 0))
-             (if (eq r 0) (values (- 0 q) 0) (values (- 1 q) (- rem y))))
-            (t (values q rem))))))
+    (if (and (not (eq r 0)) (eq (%less r 0) (%less y 0)))
+        (values (+ q 1) (- r y))
+        (values q r))))
 
 (defun %mod (x y)
   #+egcl
@@ -298,8 +289,7 @@
     (return-from %mod (nth-value 1 (%floor x y))))
   (multiple-value-bind (q r) (%division x y)
     (declare (ignore q))
-    (let ((rem (if (%plusp x) (- 0 r) r)))
-      (if (or (eq r 0) (eq (%less x 0) (%less y 0))) rem (+ rem y)))))
+    (if (or (eq r 0) (eq (%less r 0) (%less y 0))) r (+ r y))))
 
 (defun %digit-char-p (character &optional (radix 10))
   (%require (typep radix '(integer 2 36)))

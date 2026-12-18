@@ -1055,6 +1055,12 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 74 adds mode 13 to the integer operation helper.
+It divides two signed fixnums with truncation toward zero and returns
+the quotient, promoting the most negative fixnum divided by minus one
+to a bignum. The caller checks for zero before entry and computes the
+remainder from the original operands. Rebuild images and FASLs.
+
 Primitive version 73 adds EQUAL-CHARACTERS through INSTALL-CODE mode 5.
 It takes two strings, each followed by a starting character index,
 and a count of at most 4,096 characters. Both ranges must fit the
