@@ -1,0 +1,4 @@
+interface:
+  display_name: "Profile a Performance Gap"
+  short_description: "Trace excess application time to avoidable work"
+  default_prompt: "Use $profile-performance-gap to compare matched application profiles, identify the largest avoidable cost, and verify the result."

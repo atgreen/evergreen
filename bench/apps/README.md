@@ -1,5 +1,30 @@
 # Application comparison with SBCL
 
+## CL-JSON after integrating main at 6976bc70
+
+The [matched flamegraphs](flame-6976bc70.svg) and [operation totals](flame-6976bc70.csv)
+cover the second request on CPUs 2 and 3 with frame pointers in EGCL.
+EGCL used 4.05 seconds of main-thread user CPU and SBCL 2.6.11 used
+0.92 seconds. RUN was visible in 4,059 of 4,064 EGCL samples and 922
+of 925 SBCL samples. There were 21 and 20 unresolved leaves respectively.
+The longest stacks were 57 and 32 frames deep.
+
+| Operation | EGCL user s | SBCL user s | Excess s |
+|---|---:|---:|---:|
+| Decode | 1.729 | 0.326 | 1.403 |
+| Encode | 1.503 | 0.434 | 1.069 |
+| Collection | 0.770 | 0.140 | 0.630 |
+
+The table excludes other work and samples missing RUN. Key handling
+accounts for 0.445 seconds of the decode gap. Association lists account
+for 0.770 seconds of the encode gap. The [profiling skill](../../.agents/skills/profile-performance-gap/SKILL.md)
+shows how to rank these nested paths without counting them twice.
+
+A separate unprofiled smoke run took 4.351 seconds against 0.938 on
+SBCL (4.64×). CL-PPCRE took 0.873 against 0.238 and Babel 0.418 against
+0.055. Each ran once on a shared host. Use the earlier grouped comparison
+for the milestone estimate.
+
 ## Numeric work in Babel and CL-JSON at e7b8832f
 
 The [earlier Babel stacks](babel-b28fee46.svg) and [new stacks](babel-e7b8832f.svg)
