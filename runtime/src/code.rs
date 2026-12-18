@@ -9,6 +9,7 @@ mod embedded;
 mod ffi;
 #[cfg(unix)]
 mod posix;
+mod unicode;
 mod lockstat;
 mod sockets;
 mod crypto;
