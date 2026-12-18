@@ -1,5 +1,22 @@
 # Application comparison with SBCL
 
+## Full suite at c07a5414
+
+![Application times and retained memory](comparison-c07a5414.svg)
+
+All 28 [rows](comparison-c07a5414.tsv) passed three runs. EGCL led
+on five. JSON took 4.252 versus 0.761 s (5.59×), leaving 2.731 s
+to reach twice SBCL. It retained 355 versus 35 MiB. First mix and
+brightness took 15 and 8 ms. CL-PPCRE took 698 versus 207 ms.
+
+JSON rose from 3.248 to 4.252 s between suite runs. The three EGCL
+samples ranged from 3.701 to 4.517 s. Alexandria compilation rose
+from 420 to 515 ms. SBCL sort also rose from 212 to 375 ms. These
+sequential runs shared the machine with other tests. The alternating
+[dispatch controls](../dispatch/controls-c07a5414.csv) measured a
+0.09% drop in JSON cycles, so the elapsed regression needs a separate
+paired check.
+
 ## CL-JSON CPU profile at c07a5414
 
 ![CPU stacks after one warmup](flame-c07a5414.svg)
@@ -8,7 +25,10 @@ The [matched CPU profile](flame-c07a5414.csv) puts the largest measured
 excess under association-list encoding (888 ms), followed by garbage
 collection (488 ms) and key decoding (352 ms). Stacks with unresolved
 frames account for 522 ms within association-list encoding. These are
-inclusive samples and can overlap named callees.
+inclusive samples and can overlap named callees. Only 20 ms landed
+directly in unnamed code. Most of the 522 ms passed through an unnamed
+caller between ENCODE-JSON and named functions such as WRITE-JSON-STRING
+(205 ms) and WRITE-JSON-NUMBER (136 ms).
 
 ## Full suite at 47966821
 
