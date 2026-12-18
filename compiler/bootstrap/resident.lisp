@@ -198,13 +198,18 @@
        (let ((w (session-world s)) (end (gensym)))
          (when (world-resident w) (prepare-resident-input s))
          (loop for form = (read-target w input nil end)
+               for before = *package*
                until (eq form end) do
                  (let ((values (multiple-value-list (process-top-level s form t nil))))
                    ;; :PRINT T (*LOAD-PRINT*) shows each top-level form's values.
                    (when *load-print*
                      (dolist (value (definition-values s form values))
                        (format t "~&; ~S~%" value))))
-                 (setf *package* (world-current w))))))
+                 ;; A form that sets *PACKAGE* itself, not with IN-PACKAGE,
+                 ;; chooses the package the next form is read in (ANSI LOAD.15A).
+                 (if (eq *package* before)
+                     (setf *package* (world-current w))
+                     (setf (world-current w) *package*))))))
   t)
 
 (defun load-source (source &rest keys)
