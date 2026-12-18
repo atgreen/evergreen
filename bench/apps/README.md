@@ -1,5 +1,26 @@
 # Application comparison with SBCL
 
+## Full suite at 098953d4
+
+![Time and memory for EGCL and SBCL](comparison-098953d4.svg)
+
+All fourteen workloads passed on both implementations. The
+[three-run medians](comparison-098953d4.tsv) put CL-JSON at 2.906 s
+for EGCL and 0.795 s for SBCL 2.6.11, a 3.66× gap. The 2× target for
+this run is 1.590 s. Babel took 6.95× and CL-PPCRE matching 5.34× as
+long on EGCL. Idle RSS after CL-JSON was 363 MiB versus 35 MiB.
+
+EGCL won five time comparisons, including compiling Ironclad in 8.30 s
+versus 37.91 s. Two wins depend on warming up. Brightness took 456 ms
+versus 178 ms on the first call and audio mixing took 1.93 s versus
+34 ms. EGCL retained more memory on all fourteen workloads.
+
+The runner used CPUs 0 and 1, EGCL first, with preview tests on
+separate cores. The older ccbf2560 suite used CPUs 2 and 3. Tak rose
+from 36.5 to 48.9 ms across those runs. The different CPUs and run
+order limit comparisons across revisions. Use the paired trials below
+to assess the individual changes.
+
 ## Exact mixed comparisons in the number parser
 
 A floating zero exponent led from PARSE-NUMBER to EXPT, ZEROP and a
