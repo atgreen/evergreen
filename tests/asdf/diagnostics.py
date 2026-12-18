@@ -16,6 +16,16 @@ binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 with tempfile.TemporaryDirectory() as tmp:
     cwd = Path(tmp)
     (cwd / "cached.lisp").write_text("(defun cached (x) (+ 2 x))\n")
+    # A method can retain the next method across both return and
+    # replacement. The capture here only becomes visible after expansion.
+    (cwd / "method-case.lisp").write_text("""(defgeneric describe-item (x))
+(defmethod describe-item ((x t)) (list :base x))
+(defmethod describe-item ((x number)) (values :number x))
+(defmacro capture-next () '(lambda (x) (call-next-method x)))
+(defmethod describe-item ((x integer)) (capture-next))
+(defmethod describe-item ((x string)) (next-method-p))
+(defmethod describe-item ((x symbol)) (list :symbol x))
+""")
     probe = """(defun sq (x) (* x x))
 (sq 3)
 (sq 4)
@@ -32,6 +42,13 @@ with tempfile.TemporaryDirectory() as tmp:
 (defmethod observe-primitive ((x t)) t)
 (dolist (x '(nil (a) 1 "hello" nil)) (observe-primitive x))
 (egcl-ext:generic-receiver-profile 'observe-primitive)
+(load (compile-file "method-case.lisp" :verbose nil))
+(defparameter *resume* (describe-item 7))
+(list (multiple-value-list (funcall *resume* 9)) (describe-item "x") (describe-item :x))
+(defmethod describe-item ((x integer)) (list :new x))
+(list (multiple-value-list (funcall *resume* 11)) (describe-item 7))
+(defmethod describe-item ((x integer)) (call-next-method))
+(multiple-value-list (describe-item 19))
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -67,6 +84,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[4:11] == ["(1 2)", "*OLD*", "SQ", "6", "(2 1)", "T", "42"], lines
     assert lines[11] == "1", lines
     assert lines[15] == "((NULL 2) (CONS 1) (INTEGER 1) (STRING 1))", lines
+    assert lines[18] == "((:NUMBER 9) T (:SYMBOL :X))", lines
+    assert lines[20] == "((:NUMBER 11) (:NEW 7))", lines
+    assert lines[22] == "(:NUMBER 19)", lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.

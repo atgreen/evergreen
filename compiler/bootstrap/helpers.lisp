@@ -329,7 +329,9 @@
                                (published-name
                                 (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))
-                         (if method (values fn fields) fn)))))
+                         (if (eq kind :method)
+                             (values fn fields (method-ignores-next-p core))
+                             fn)))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
                  ;; resulting callable goes into the parent's link table.

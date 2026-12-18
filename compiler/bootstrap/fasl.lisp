@@ -1139,7 +1139,9 @@
       ((:method :reader-method)
        (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))
-           (install-method-row s plan qualifier fn specs signature t reader))))
+           (install-method-row s plan qualifier fn specs signature t reader nil
+                               (and (eq qualifier :primary)
+                                    (method-ignores-next-p (loaded-core fn)))))))
       (:constant
        ;; Decoding a container literal creates a fresh object even when
        ;; the source initializer returned the original constant. Preserve

@@ -698,7 +698,9 @@
 ;; rows directly. Keep the complete ordering for replacement checks,
 ;; even when a next method captures its continuation and calls it later.
 (defun %invoke-primaries (methods descriptor sorted rows args)
-  (let ((next (when (cdr rows)
+  ;; Only a compiled body proven to ignore argument zero carries the
+  ;; eighth field. Older and dynamically attached methods default to NIL.
+  (let ((next (when (and (cdr rows) (not (eighth (car rows))))
                 (lambda (replacement)
                   (%invoke-primaries methods descriptor sorted (cdr rows)
                                      (if replacement
