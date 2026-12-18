@@ -483,11 +483,14 @@
           (emit-frame-exit c (core-function-homes core) nil id :before)))
     (egcl.abi::mark-label c pass)))
 
-(defun x64-reader-entry (c layouts load fail)
+(defun x64-reader-entry (c layouts load fail minimum)
   ;; Only RAX and R11 are scratch before the argument shuffle. The
   ;; loader recognizes this pair of branches to the same cold exit.
   (loop for (home . layout) in layouts
-        for reg = (or (nth home (argument-registers :x64)) 0) do
+        ;; Ranged entry writes zero for an omitted argument. Its incoming
+        ;; register may contain arbitrary bits, so guard the saved home.
+        for reg = (or (and (or (null minimum) (< home minimum))
+                           (nth home (argument-registers :x64))) 0) do
     (when (zerop reg) (funcall load 0 home))
     (egcl.abi::octets c (if (> reg 7) #x45 #x44) #x8d (+ #x58 (mod reg 8))
                       (- 256 egcl.abi::+instance-tag+) #x41 #xf6 #xc3
@@ -2687,7 +2690,7 @@
                  (:entry (unless (or checks reader-layouts) (moves (move-schedule-entry schedule))))
                  (:before
                   (when (and reader-layouts (= id (caar ops)))
-                    (x64-reader-entry c reader-layouts load reader-exit)
+                    (x64-reader-entry c reader-layouts load reader-exit (core-function-minimum core))
                     (moves (move-schedule-entry schedule)))
                   (when (and checks (= id (caar ops)))
                     (x64-entry-checks c core checks load id inline-encoder helper-backoff)
@@ -3846,17 +3849,18 @@
                  (equal (cdadr ops) (list :return (third op))))
         desc))))
 
-(defun x64-linked-writer (c slot desc)
+(defun x64-linked-writer (c slot desc checked-layout)
   ;; All failure edges precede the store and preserve RDI (new value)
   ;; and RSI (receiver) for the original mapped call.
   (let ((miss (gensym)) (hit (gensym)) (index (second desc)))
     (x64-guard-binding c slot miss)
     (egcl.abi::octets c #x48 #x89 #xf0)
-    (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
-    (egcl.abi::octets c #x81 #x78 (- 256 egcl.abi::+instance-tag+))
-    (egcl.abi::little c (x64-reader-layout desc) 4)
-    (egcl.abi::octets c #x0f #x85)
-    (egcl.abi::reference c 0 miss)
+    (unless (eql checked-layout (x64-reader-layout desc))
+      (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
+      (egcl.abi::octets c #x81 #x78 (- 256 egcl.abi::+instance-tag+))
+      (egcl.abi::little c (x64-reader-layout desc) 4)
+      (egcl.abi::octets c #x0f #x85)
+      (egcl.abi::reference c 0 miss))
     ;; As in STORE-FIELD, a negative header size denotes a raw suffix.
     (egcl.abi::octets c #x81 #x78 (- 260 egcl.abi::+instance-tag+))
     (egcl.abi::little c (+ 2 index) 4)
@@ -3881,6 +3885,40 @@
                    (equal (cdr ret) (list :return (third test)))
                    (x64-reader-layout desc))
           (list :test (fourth truth) (third desc)))))))
+
+(defun x64-supplied-reader-home (cfg owner)
+  ;; At full arity the entry count test jumps over the last default.
+  ;; Only use that edge's SSA value when the other edge is reachable
+  ;; solely from the failed count test. In particular, exclude loop phis.
+  (let* ((core (cfg-core cfg)) (maximum (1- (core-function-arity core))))
+    (when (and (core-function-minimum core) (eq :phi (ssa-name-origin owner)))
+      (let* ((join (ssa-name-block owner))
+             (index (position owner (bb-parameters join)))
+             (entry (arc-to (first (bb-outgoing (cfg-entry cfg)))))
+             (branch (car (last (bb-instructions entry))))
+             (edges (bb-incoming join))
+             (taken (find :eq edges :key #'arc-kind)))
+        (when (and index (= (length edges) 2) taken (eq entry (arc-from taken))
+                   (eq :branch-eq (instruction-op branch)))
+          (let* ((other (arc-from (if (eq taken (first edges)) (second edges) (first edges))))
+                 (count (second (instruction-inputs branch)))
+                 (source (nth index (arc-arguments taken))))
+            (when (and (= (length (bb-incoming other)) 1)
+                       (eq entry (arc-from (first (bb-incoming other))))
+                       (eq :next (arc-kind (first (bb-incoming other))))
+                       (eql maximum (literal-step (first (instruction-inputs branch))))
+                       (eq :entry (ssa-name-origin count)) (= maximum (ssa-name-variable count))
+                       (eq :entry (ssa-name-origin source))
+                       (<= (core-function-minimum core) (ssa-name-variable source))
+                       (= (ssa-name-variable source) (1- maximum)))
+              (ssa-name-variable source))))))))
+
+(defun x64-reader-home (cfg input required)
+  (let ((owner (copy-source input)))
+    (if (and (eq (ssa-name-origin owner) :entry)
+             (< (ssa-name-variable owner) required))
+        (ssa-name-variable owner)
+        (x64-supplied-reader-home cfg owner))))
 
 (defun x64-linked-reader-plan (machine resolve &optional imports dynamic)
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
@@ -3912,7 +3950,11 @@
                    (layout (x64-reader-layout desc)))
               (when (and unary (not imports) (not desc))
                 (let ((test (x64-predicate-descriptor (funcall resolve definition 1 :symbol))))
-                  (when test (setf (gethash id sites) (list slot test)))))
+                  (when test
+                    (setf (gethash id sites)
+                          (list slot test (and eligible
+                                               (x64-reader-home cfg (first (machine-op-inputs op))
+                                                                required)))))))
               (when (equal local '(:read))
                 (let ((origin (ssa-name-origin (copy-source (first (machine-op-inputs op))))))
                   (when (and (instruction-p origin) (eq (instruction-op origin) :symbol))
@@ -3924,17 +3966,19 @@
                 (let ((writer (x64-writer-descriptor
                                (or (funcall resolve definition 1 :structure)
                                    (funcall resolve definition 1 :copy)))))
-                  (when writer (setf (gethash id sites) (list slot writer)))))
+                  (when writer
+                    (setf (gethash id sites)
+                          (list slot writer (and eligible
+                                                 (x64-reader-home cfg (second (machine-op-inputs op))
+                                                                  required)))))))
               (when (and (not unary) definition (plusp definition) (not (gethash id sites)))
                 (let ((projection (x64-reader-forwarder
                                    (funcall resolve definition 1 :reader-forwarder) resolve)))
                   (when projection
                     (setf (gethash id sites) (list slot projection nil (and imports definition))))))
               (when layout
-                (let* ((owner (copy-source (first (machine-op-inputs op))))
-                       (home (and eligible (eq (ssa-name-origin owner) :entry)
-                                  (< (ssa-name-variable owner) required)
-                                  (ssa-name-variable owner))))
+                (let ((home (and eligible (x64-reader-home cfg (first (machine-op-inputs op))
+                                                           required))))
                   ;; Zero selects a pinned helper, positive IDs select image bodies.
                   (setf (gethash id sites) (list slot desc home (and imports (if local 0 definition))))
                   (when home
@@ -4198,7 +4242,8 @@
                         (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
                                            (fourth site))
                         (if (eq (first (second site)) :write)
-                            (x64-linked-writer c slot (second site))
+                            (x64-linked-writer c slot (second site)
+                                               (cdr (assoc (third site) layouts)))
                             (x64-forwarded-call c slot (second site) count (fourth site))))))))))
       (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts :reader-sites readers
                          :helper-backoff (not (null imports))))))

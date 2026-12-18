@@ -199,10 +199,18 @@ def check_saved_streams(call, dump, disabled):
                    for i in range(len(code) - 9)) >= 7
         # One predicate, four readers and two setters. Only CHUNKS and SIZE are written.
         assert code.count(bytes.fromhex("c6 04 0e 01")) >= 2
+        # Optional stream receivers share a single checked entry layout.
+        entry = code.index(bytes.fromhex("44 8d 58 fb 41 f6 c3 0f 0f 85"))
+        layout = code[entry + 17:entry + 21]
+        assert sum(code.count(bytes.fromhex(op) + layout)
+                   for op in ("81 78 fb", "81 7f fb")) == 1
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\x s) '
                 r'(write-string "" s) (egcl-ext:gc :full t) '
                 r'(list (fresh-line s) (fresh-line s) (length (get-output-stream-string s)) '
                 r'(fresh-line s)))') == "(T NIL 2 NIL)"
+    # With no second argument, resume with the actual count and default.
+    assert call(r'(let ((*standard-output* (make-string-output-stream))) '
+                r'(write-char #\λ) (get-output-stream-string *standard-output*))') == '"λ"'
     # A predicate miss must pass the original stream to the ordinary call.
     assert call(r'(let* ((s (make-string-output-stream)) (b (make-broadcast-stream s))) '
                 r'(write-char #\x b) (get-output-stream-string s))') == '"x"'
