@@ -716,3 +716,33 @@ SBCL's generic TRUNCATE contains IDIV. In c7e12a8a EGCL uses IDIV
 for signed fixnums and reconstructs the remainder with a product
 and subtraction. This removes the recursive %NEGATIVE-DIVIDE routine.
 Primitive version 74 requires rebuilding images and FASLs.
+
+### Application work at 7cc66c7b
+
+[Application counters](numeric-7cc66c7b.svg) · [18 observations](numeric-7cc66c7b.csv)
+
+The next two reversed groups used c7e12a8a, 7cc66c7b and SBCL 2.6.11
+under the same counter protocol. The changes cover PROGV, integer
+shifts and printing, string hashing, stream copies and string spans.
+
+| Application | Instructions | Cycles | New instructions / SBCL | New cycles / SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | −4.29% | −3.82% | 5.80× | 6.53× |
+| CL-PPCRE | −3.80% | −3.81% | 12.23× | 14.93× |
+| Babel | −17.61% | −26.86% | 18.05× | 13.47× |
+
+The allocation probe around the standard CL-JSON RUN at c7e12a8a and
+dea29b03 recorded 1,421,123,824 and 1,347,523,264 bytes respectively
+in each pair. GC time rose from 864 and 882 ms to 895 and 895 ms.
+The short PROGV path saves allocation. Its cycle change was under 1%.
+
+For STRING=, a separate probe used equal substrings at offset two and
+a mismatch at the first character, with lengths 6, 21 and 256. It ran
+250,000, 100,000 and 10,000 pairs respectively. Counters started after
+5,000 warmup pairs at length 6 and covered the application thread.
+Across two reversed groups, 78ff0b64 averaged 1,714 million instructions,
+the block comparison alone used 1,142 million and 7cc66c7b used 957
+million. SBCL used 99 million. Whole-process counts include compiler
+startup and verification and overstate the gap for this short probe.
+In isolated CL-JSON comparisons, both string span changes increased
+instructions by 0.07% each.
