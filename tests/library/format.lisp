@@ -67,3 +67,5 @@
 (format nil "~S" '(1 "a" #\b :c))
 (format nil "~W" "w")
 (format nil "~@<~A~:>~^, ~A" 1 2)
+(format nil "~F|~@F|~F|~F|~F" -0.0d0 0.0 0.000125d0 12500d0 -0.005)
+(format nil "~,,2F|~,,-3F|~,,1@F" 12.5d0 -2.5d0 0.125)

@@ -66,14 +66,24 @@ def run(width, bias):
     forms = []
     for i in range(0, len(values), 64):
         numbers = " ".join(map(str, values[i:i + 64]))
-        forms.append(f"(dolist (bits '({numbers})) (write-line (prin1-to-string {operation})))")
+        forms.append(f"(dolist (bits '({numbers})) (let ((x {operation})) "
+                     '(write-line (prin1-to-string x)) (write-line (format nil "~F" x))))')
     result = subprocess.run([binary, "--no-sysinit", "--no-userinit"], text=True,
                             input="\n".join(forms) + "\n", capture_output=True,
                             check=True, timeout=180)
     lines = [line for line in result.stdout.splitlines() if line != "NIL"]
     assert not result.stderr, result.stderr[:500]
-    for bits, text in zip(values, lines, strict=True):
+    assert len(lines) == len(values) * 2, len(lines)
+    for bits, text, fixed in zip(values, lines[::2], lines[1::2], strict=True):
         check(bits, width, bias, text)
+        # The same digits must survive fixed-point placement, including
+        # hundreds of leading or trailing zeroes for extreme exponents.
+        expected = format(Decimal(text.lower().replace("d", "e")), "f")
+        if "." in expected:
+            expected = expected.rstrip("0").rstrip(".")
+        if "." not in expected:
+            expected += ".0"
+        assert fixed == expected, (bits, fixed, expected)
     print(f"Verified {len(values)} printed values with {width} fraction bits")
 
 

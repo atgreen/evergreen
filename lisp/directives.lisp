@@ -279,11 +279,26 @@
 (defun %fmt-float-arg (arg)
   (cond ((floatp arg) arg) ((rationalp arg) (float arg 1.0)) (t nil)))
 
+(defun %fmt-shortest-fixed (digits point sign)
+  ;; No width or fractional precision was requested. The shortest
+  ;; digits already have the right rounding. Reserve at least one
+  ;; character on each side of the point, including for signed zero.
+  (let* ((n (length digits))
+         (dot (+ (length sign) (max point 1)))
+         (start (- dot point))
+         (text (make-string (+ dot 1 (max 1 (- n point))) :initial-element #\0)))
+    (when (plusp (length sign)) (setf (char text 0) (char sign 0)))
+    (setf (char text dot) #\.)
+    (dotimes (i n text)
+      (setf (char text (+ start i (if (< i point) 0 1))) (char digits i)))))
+
 (defun %fmt-fixed-text (x w d k at)
   (multiple-value-bind (digits point) (%fmt-float-digits x)
     (setf point (+ point (or k 0)))
     (let* ((sign (cond ((minusp (float-sign x)) "-") (at "+") (t "")))
            (shortest (max 1 (- (length digits) (max point 0)))))
+      (when (and (null w) (null d))
+        (return-from %fmt-fixed-text (%fmt-shortest-fixed digits point sign)))
       (when (and (null d) w)
         (setf d (max 0 (min shortest (- w (length sign) 1 (max point 1))))))
       (multiple-value-bind (int frac) (%fmt-fixed digits point d)
