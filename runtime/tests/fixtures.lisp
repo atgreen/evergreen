@@ -278,6 +278,26 @@
            '((1 :constant 1 0) (2 :char 2 0 1) (3 :return 2)))
 
 (in-package #:egcl.xc)
+(let* ((ops '((1 :numeric-failure)))
+       (core (test-core 0 1 ops)))
+  (check-t2-support core)
+  (egcl.abi::save-test "NUMERIC-FAILURE" 309 1 0 1 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "NUMERIC-FAILURE-T2"
+             (specialize core 309 1 nil)))
+
+(let* ((desc '(:read 1 ((#.egcl.abi::+first-instance-layout+ nil))))
+       (core (test-core 1 2 '((1 :call 1 1 0) (2 :return 1)))))
+  (egcl.abi::save-test "PACKED-READER" 2 1 1 2
+                       `((1 :structure 1 ,desc 0) (2 :return 1)))
+  (egcl.abi::save-test "PACKED-REPLACEMENT" 2 2 1 1 '((1 :return 0)))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "PACKED-CALLER"
+             (emit-assigned-x64
+              (build-assigned-machine core 1 1)
+              :reader-guard
+              (lambda (c id slot count &optional load)
+                (assert (and (= id 1) (= slot 1) (= count 1) (null load)))
+                (x64-linked-reader c slot desc)))))
+
 (let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ (0 5)))) 0 1) (2 :return 2)))
        (core (test-core 2 3 ops)))
   (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)
@@ -330,35 +350,77 @@
                    (lambda (id rev) (assert (= id rev 1)) reader))
                  (error "Missing rooted pair call"))))
 
-(dolist (count '(2 6))
+;; For three and four arguments only the named or computed callee polls.
+(egcl.abi::save-test "SAME-POLL" 1 1 1 1 '((1 :poll) (2 :return 0)))
+(dolist (count '(2 3 4 6))
   (let* ((last (1- count))
-         (reader (test-core count 9
-                   `((1 :copy 6 0) (2 :poll) (3 :constant 7 0)
+         (reader (test-core count 10
+                   `((1 :copy 6 0)
+                     ,@(case count (3 nil) (4 '((2 :function 9 0))) (t '((2 :poll))))
+                     (3 :constant 7 0)
                      (4 :branch-eq 6 ,last same) (5 :jump done)
                      (6 :label same) (7 :constant 7 1) (8 :label done)
-                     (9 :poll) (10 :car 8 ,last) (11 :return 7 8))))
+                     ,(case count (3 '(9 :call 8 0 7)) (4 '(9 :invoke 8 9 7)) (t '(9 :poll)))
+                     (10 :car 8 ,last) (11 :cdr 9 0) (12 :return 7 8 9))))
          (args (loop repeat last collect 3))
          (caller (test-core 2 4 `((1 :cons 2 0 1) (2 :copy 3 2)
-                                  (3 :save-call nil 0 ,@args 2) (4 :return-saved))))
+                                  (3 :save-call nil 1 ,@args 2) (4 :return-saved))))
          (suffix (write-to-string count)))
-    (egcl.abi::save-test (concatenate 'string "SAME-READ" suffix) 1 1 count 9
+    (egcl.abi::save-test (concatenate 'string "SAME-READ" suffix) 2 1 count 10
                          (core-function-operations reader))
-    (egcl.abi::save-test (concatenate 'string "SAME-CALL" suffix) 2 1 2 4
+    (egcl.abi::save-test (concatenate 'string "SAME-CALL" suffix) 3 1 2 4
                          (core-function-operations caller))
-    (egcl.abi::save-test (concatenate 'string "SAME-ESCAPE" suffix) 3 1 count count
+    (egcl.abi::save-test (concatenate 'string "SAME-ESCAPE" suffix) 4 1 count count
                          `((1 :return 0 ,last)))
     (save-body (pathname (second sb-ext:*posix-argv*)) (concatenate 'string "SAME-HOT" suffix)
-               (guarded-aggregate-reader caller 2 (lambda (id rev) (assert (= id rev 1)) reader)))
+               (guarded-aggregate-reader caller 3 (lambda (id rev) (assert (and (= id 2) (= rev 1))) reader)))
     (assert (not (guarded-aggregate-reader
-                  (test-core 2 3 '((1 :cons 2 0 1) (2 :forward-call nil 0 2 1)))
-                  2 (lambda (id rev) (declare (ignore id rev)) reader))))))
+                  (test-core 2 3 '((1 :cons 2 0 1) (2 :forward-call nil 1 2 1)))
+                  3 (lambda (id rev) (declare (ignore id rev)) reader))))))
 
 (dolist (ops '(((1 :copy 2 1) (2 :copy 3 2) (3 :return 3))
-               ((1 :copy 2 1) (2 :nil 2) (3 :return 2))
+               ;; Only one arm overwrites the alias. It still escapes at the join.
+               ((1 :copy 2 1) (2 :car 3 0) (3 :branch-nil 3 done)
+                (4 :nil 2) (5 :label done) (6 :return 2))
                ((1 :call 2 0 1) (2 :return 2))
+               ((1 :nil 2) (2 :label top) (3 :call 3 0 2) (4 :copy 2 0)
+                (5 :branch-nil 3 top) (6 :return 3))
+               ((1 :call 1 0) (2 :car 3 1) (3 :return 3))
+               ;; Identity hashing, foreign operations and stores require
+               ;; heap ownership even for a copied formal.
+               ((1 :copy 2 1) (2 :key-call 3 0 2) (3 :return 3))
+               ((1 :copy 2 1) (2 :process-env 3 35 2) (3 :return 3))
+               ((1 :copy 2 1) (2 :symbol-cell 3 6 2 0) (3 :return 3))
                ((1 :rplaca 2 0 1) (2 :return 2))
                ((1 :car 2 0) (2 :return 2 1))))
   (assert (not (shared-pair-reader-p (test-core 2 4 ops) 2))))
+
+;; An unconditional overwrite kills the alias. A later copy into a packed
+;; slot cannot expose the pair through an earlier call without a backedge.
+(assert (shared-pair-reader-p
+         (test-core 2 4 '((1 :copy 2 1) (2 :nil 2) (3 :return 2))) 2))
+(assert (shared-pair-reader-p
+         (test-core 2 4 '((1 :nil 2) (2 :call 3 0 2) (3 :copy 2 0) (4 :return 3))) 2))
+
+(assert (not (shared-pair-reader-p
+              (test-core 2 5 '((1 :copy 2 1) (2 :copy 3 2) (3 :call 4 0 3) (4 :return 4))) 2)))
+(assert (shared-pair-reader-p
+         (test-core 2 4 '((1 :car 2 1) (2 :call 3 0 2) (3 :return 3))) 2))
+
+;; A computed call can expose a borrowed value through the designator,
+;; the arguments, the truth operand or either input to the resolver probe.
+(dolist (op '((3 :invoke 4 2 3) (3 :invoke 4 3 2)
+              (3 :tag-test 4 2 3 :function) (3 :tag-test 4 3 2 :function)
+              (3 :symbol-cell 4 14 2 3) (3 :symbol-cell 4 14 3 2)
+              (3 :symbol-cell 4 7 3 3)))
+  (assert (not (shared-pair-reader-p
+                (test-core 2 5 `((1 :copy 2 1) (2 :nil 3) ,op (4 :return 4))) 2))))
+
+(assert (pair-results-valid-p '(:cons 0 1 :pair 0 :pair) '(0 1) '(2 :pair) 2))
+(assert (pair-results-valid-p '(:cons :pair :pair :pair) '(0 1) '(2 :pair) 2))
+(dolist (invalid '((:cons 0 1 0) (:cons :pair 1 0) (:cons 0 99 :pair)
+                   (:cons 0 1 :pair 0 1 0) (:cons 0 1 :pair 99)))
+  (assert (not (pair-results-valid-p invalid '(0 1) '(2 :pair) 2))))
 
 ;; Request a yield immediately before entering the borrowing caller.
 ;; Its reader is the first poll, so the parked frame owns a live pair.
@@ -615,10 +677,12 @@
 (loop for revision from 1 to 6 do
   (save-test (format nil "PROFILE-LEAF-~D" revision) 902 revision 1 2
              `((1 :constant 1 ,revision) (2 :add 0 0 1) (3 :return 0))))
-(let ((*profile-t1* '(4)))
-  (save-test "BOUNDED-TAGS" 903 1 2 3
-             '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)
-               (4 :add 0 0 2) (5 :jump head) (6 :label done) (7 :return 0))))
+(let ((ops '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)
+             (4 :add 0 0 2) (5 :jump head) (6 :label done) (7 :return 0))))
+  (let ((*profile-t1* :heat))
+    (save-test "HEAT-ONLY" 903 1 2 3 ops))
+  (let ((*profile-t1* '(4)))
+    (save-test "BOUNDED-TAGS" 903 1 2 3 ops)))
 (let ((*profile-t1* t))
   (save-test "PROFILE" 901 7 2 4
              '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)

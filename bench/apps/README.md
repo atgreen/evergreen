@@ -1,0 +1,457 @@
+# Application comparison with SBCL
+
+## CL-JSON after integrating main at 6976bc70
+
+The [matched flamegraphs](flame-6976bc70.svg) and [operation totals](flame-6976bc70.csv)
+cover the second request on CPUs 2 and 3 with frame pointers in EGCL.
+EGCL used 4.05 seconds of main-thread user CPU and SBCL 2.6.11 used
+0.92 seconds. RUN was visible in 4,059 of 4,064 EGCL samples and 922
+of 925 SBCL samples. There were 21 and 20 unresolved leaves respectively.
+The longest stacks were 57 and 32 frames deep.
+
+| Operation | EGCL user s | SBCL user s | Excess s |
+|---|---:|---:|---:|
+| Decode | 1.729 | 0.326 | 1.403 |
+| Encode | 1.503 | 0.434 | 1.069 |
+| Collection | 0.770 | 0.140 | 0.630 |
+
+The table excludes other work and samples missing RUN. Key handling
+accounts for 0.445 seconds of the decode gap. Association lists account
+for 0.770 seconds of the encode gap. The [profiling skill](../../.agents/skills/profile-performance-gap/SKILL.md)
+shows how to rank these nested paths without counting them twice.
+
+A separate unprofiled smoke run took 4.351 seconds against 0.938 on
+SBCL (4.64×). CL-PPCRE took 0.873 against 0.238 and Babel 0.418 against
+0.055. Each ran once on a shared host. Use the earlier grouped comparison
+for the milestone estimate.
+
+## Numeric work in Babel and CL-JSON at e7b8832f
+
+The [earlier Babel stacks](babel-b28fee46.svg) and [new stacks](babel-e7b8832f.svg)
+show encoding falling from 174 to 116 ms of sampled user time including
+collection. SBCL used 12 ms. Decoding remains the largest difference.
+See the [earlier](babel-b28fee46.csv) and [new](babel-e7b8832f.csv) breakdowns
+with GC charged separately. These are diagnostic builds with frame pointers
+after one warmup on Linux x86-64, CPUs 2 and 3. The application entry frame
+appeared in 446/452 and 365/371 EGCL stacks and 43/46 and 39/41 SBCL stacks.
+
+SBCL's UTF-16LE encoder used SHR RDX,8 and MOVZX EDX,DL. EGCL's 9,942-byte
+T1 encoder had 56 calls, including a call to a 1,705-byte T2 LDB helper.
+Lowering constant fields and branching directly on real signs removed
+the sampled LDB and PLUSP subtrees, previously about 31 and 30 ms.
+
+[Raw measurements](bit-fields-e7b8832f.csv) compare 618c3e9d with e7b8832f.
+Six pairs alternated order. Intervals are 95% paired bootstrap estimates
+with 10,000 draws and seed 9831.
+
+| Application | User cycles | Instructions |
+|---|---:|---:|
+| Babel | −17.25% [−18.41, −13.74] | −15.83% [−15.88, −14.17] |
+| CL-JSON | −0.44% [−1.26, +0.10] | −0.54% [−0.67, −0.27] |
+| CL-PPCRE | −0.58% [−1.00, +0.20] | −2.41% [−2.95, −2.12] |
+
+In four separate alternating groups Babel elapsed medians went from 298
+to 273 ms against SBCL 2.6.11 at 34 ms, still 8.06× slower. The first
+candidate took 497 ms. The paired interval spans −15.85% to +71.8%, so
+a wall-time gain remains uncertain. The independent [RGB sum](../numbers/channels.lisp)
+checks each channel. Run each timed form separately after the warmup.
+The short case took only 5 ms on the candidate. Four passes over all
+24-bit inputs took 1.781 s before, 0.334 s after and 0.411 s on SBCL
+(four groups, substantial variation).
+
+The [current CL-JSON stacks](flame-e7b8832f.svg) and [breakdown](flame-e7b8832f.csv)
+show 1.335 extra seconds decoding, 0.898 encoding and 0.651 collecting.
+Key handling accounts for 0.412 of the decode gap and association lists
+for 0.691 of the encode gap. RUN appeared in 3,853/3,858 EGCL and 927/930
+SBCL samples. Both profiles had 24 unresolved leaves.
+
+## Survivor storage experiment on 618c3e9d
+
+[Raw measurements](survivors-618c3e9d.csv) compare the current collector
+(before) with an experimental pair of 512 KiB areas for small objects
+surviving a minor collection (after). The prototype indexed their
+descriptors by block offset and boxed overflow. It was set aside.
+
+| Median | Before | After | SBCL 2.6.11 |
+|---|---:|---:|---:|
+| CL-JSON seconds, 9 groups | 3.959 | 3.867 | 0.964 |
+| CL-JSON peak MiB | 351.5 | 356.0 | 132.8 |
+| GC seconds, 4 separate TIME groups | 0.810 | 0.717 | 0.141 |
+| YASON seconds, 6 groups | 0.859 | 0.882 | 0.022 |
+
+On the same Linux host and CPUs as below, paired.py with nine groups
+gave an elapsed ratio of 0.965 (95% interval 0.861–1.004). In the
+separate counter runs user cycles fell 2.25% (1.71–3.22%) on CL-JSON.
+CL-PPCRE and Babel were inconclusive. The extra 4.5 MiB of peak
+memory and uncertain elapsed benefit outweighed the pause reduction.
+YASON improved in five pairs despite the higher standalone median.
+The json-time rows use the [nursery protocol](../characters/README.md#cl-json-collection-frequency)
+with default sizes. Their peak KiB values were converted from rounded MiB.
+
+## Method selection at 618c3e9d
+
+[CL-PPCRE flamegraphs](ppcre-618c3e9d.svg) and [sampled seconds](ppcre-618c3e9d.csv)
+use the same second-request procedure as d11efd66 below. Of 605 EGCL
+and 120 SBCL samples, 3 and 2 lacked RUN, 49 and 1 had unknown leaves.
+Under SCAN, EGCL spent 0.014 user seconds selecting applicable methods,
+down from 0.235. Receiver observation fell from 0.096 to 0.043.
+A function no longer goes through Gray stream classification, and
+the method cache can serve two arguments when only the first affects
+selection. Compare absolute timings cautiously given clock variation.
+
+[Raw pairs](dispatch-618c3e9d.csv) compare d11efd66 with 618c3e9d
+using the measurement order and bootstrap procedure below. The
+[table workload](../dispatch/table.lisp) calls a generic with two
+arguments and a keyword 200,000 times after 1,000 warmup calls.
+Run it like the timestamp case. Its SBCL times are only 2–4 ms.
+
+| Median elapsed seconds | Before | After | SBCL | After / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-PPCRE | 1.031 | 0.743 | 0.162 | 4.58× | 33% |
+| Table | 0.248 | 0.214 | 0.0025 | 85× | 14% |
+
+All four groups improved on each workload. Median paired reductions
+were 28% (95% interval 6–46%) and 25% (5–54%). The six counter
+pairs show −17.6% cycles on CL-PPCRE (−18.6 to −16.8%), +0.7%
+on CL-JSON (−0.4 to +1.1%) and −0.04% on Babel (−0.9 to +1.7%).
+Only CL-PPCRE showed a clear change in cycles.
+
+## Constant integer fields in FORMAT at d11efd66
+
+One padded field made EGCL parse the entire constant control on every
+line. SBCL's LOG-LINE calls FORMAT-PRINT-INTEGER for the two padded
+fields. EGCL now records their widths and pad characters at compile time.
+
+Compare the [earlier stacks](ppcre-b28fee46.svg) and [operation totals](ppcre-b28fee46.csv)
+with the [new stacks](ppcre-d11efd66.svg) and [operation totals](ppcre-d11efd66.csv).
+The second checked request used the sampling procedure below after
+one complete warmup. Excluding GC, LOG-LINE fell from 0.894 to 0.401
+main-thread user seconds. The parser accounted for 0.406 seconds
+before and no samples after. SCAN-TO-STRINGS now dominates. Of 1,241
+EGCL and 224 SBCL samples after the change, 5 and 2 lacked RUN,
+111 and 8 had unresolved leaves. Median depths were 49 and 28.
+
+[Raw measurements](format-d11efd66.csv) compare b28fee46 (before)
+and d11efd66 (after) on CPUs 2 and 3, Core Ultra 7 255H, Fedora x86-64.
+Four groups timed fresh processes in table order, reversed in even
+groups. CL-PPCRE uses run.py's checked first request. Run the independent
+[timestamp workload](timestamps.lisp) via EGCL standard input or SBCL
+--script. It times 200,000 timestamps after 5,000 warmups.
+
+| Median elapsed seconds | Before | After | SBCL 2.6.11 | After / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-PPCRE | 1.615 | 0.995 | 0.116 | 8.58× | 41% |
+| Timestamps | 0.646 | 0.140 | 0.073 | 1.94× | 88% |
+
+The small sample and large variation limit precision. Paired median
+reductions were 40% (95% interval 33–50%) and 76% (45–85%). Separate
+user-mode perf stat runs attached to the process over the first
+request, alternating order for six pairs. Median paired cycle changes
+were −33.3% for CL-PPCRE (−33.7 to −31.6%), −0.3% for CL-JSON
+(−1.5 to +0.3%) and +0.6% for Babel (−0.3 to +1.7%). The latter two
+are inconclusive. Intervals resample whole pairs 10,000 times with
+seed 9831. Missing fields indicate separate measurement runs.
+
+## Inclusive CL-JSON costs at b28fee46
+
+[Updated flamegraphs](flame-b28fee46.svg) and the
+[comparison by operation](flame-b28fee46.csv) repeat the procedure below.
+The application threads used 4.00 and 0.88 user seconds respectively.
+The 3.12 second gap includes 1.49 decoding, 0.97 encoding and 0.63
+collecting garbage. Under encoding, association lists alone account
+for 0.78 seconds of excess work. The optional dispatch helper contains
+calls to method bodies, so its entire width cannot be saved by making
+method selection faster.
+
+RUN appeared in 4,000 of 4,004 EGCL samples and 860 of 862 SBCL
+samples. Median depths were 56 and 32, with 28 and 18 unresolved
+leaves. Sampling is diagnostic. Compare the release builds separately.
+In six alternating pairs against 7d872e86, CL-JSON user cycles fell
+in every pair (median 2.34%). PPCRE and Babel were mixed.
+See also [exact proration](../numbers/README.md#exact-proration-on-linux-x86-64).
+
+## Inclusive CL-JSON costs at 197e92df
+
+[Matched flamegraphs](flame-197e92df.svg) and the
+[comparison by operation](flame-197e92df.csv) show the first checked
+request on a Core Ultra 7 255H, Fedora Linux x86-64, CPUs 2 and 3.
+EGCL used 3.77 main-thread user seconds and SBCL 2.6.11 used 0.76.
+These are single diagnostic samples. Use repeated unprofiled timings
+for speed claims.
+
+After accounting for GC separately, decoding explains 1.46 seconds
+of the difference. Key handling contributes 0.42 seconds of that,
+split between case conversion and interning. Encoding accounts for
+0.95 seconds, including 0.74 under ENCODE-JSON-ALIST. Those costs
+include the callees. Removing a dispatch frame alone would leave
+most of the work underneath it intact.
+
+To reproduce the sampling conditions, build with
+`RUSTFLAGS="-C force-frame-pointers=yes" compiler/bootstrap/build-cold.sh --bundle`.
+The ordinary release build lost the RUN ancestor in 37% of samples.
+Use run.py's JSON prelude, READY and GO with fresh caches. Set
+EGCL_PERF_MAP and EGCL_PERF_JITDUMP to fresh disk-backed paths.
+Between BENCH-READY and BENCH-DONE attach
+`perf record --no-buildid --no-inherit -F 997 -g --user-callchains -e cpu-clock:u -t PID`
+to the main thread of each process. Take user ticks from field 14 of
+/proc/PID/task/PID/stat over that interval. Compiler workers are excluded.
+
+Decode `perf script -F ip,sym` with the EGCL map. For SBCL enumerate
+SB-VM:MAP-CODE-OBJECTS after the run and before exiting. For each
+entry use its simple function name, instruction address and text length.
+The instruction address on this build is the tagged function address
+minus the pointer lowtag (11) plus the instruction offset (16).
+A post-run map can miss moved code.
+
+Multiply sample fractions by measured user seconds. EGCL recovered RUN
+in 3,769 of 3,773 stacks and SBCL in 761 of 765. Median depths were
+57 and 32 including inline frames. No lost events were reported.
+34 and 12 leaves were unresolved. Some anonymous intermediates remain
+unknown on paths totaling 1.04 and 0.08 seconds respectively. Use
+visible ancestors for attribution and verify the children separately.
+
+The comparison assigns each sample once. Separate collect_at_poll
+and SUB-GC first, then group by the outer encode or decode call.
+Within decoding, identify key processing before number parsing,
+string decoding and token reading. Within encoding, identify alist
+encoding before error handling. The stack views retain GC at the
+point of interruption, which can differ from the source of allocation.
+
+## Where the application thread spends its work at 8a7ec072
+
+![Application thread counts and tier samples](thread-8a7ec072.svg)
+
+On the second CL-JSON run EGCL executed 40.13 billion instructions
+and SBCL executed 8.86 billion. EGCL retired 495 million near calls
+against 147 million and 8.35 billion stores against 1.30 billion.
+Disabling automatic T2 raised the EGCL instruction count to 46.78
+billion. The remaining gap spans both generated code and the runtime.
+
+The difference in Babel was larger. EGCL retired 133 million near
+calls against 182 thousand. In a separate warm EGCL branch trace,
+roughly a third of 85,087 sampled call edges belonged to one chain
+through %ASH, key_operation and integer_operation. A single source
+operation can account for all three calls. CL-PPCRE also spent most
+of its sampled instructions in T1, with 306 million near calls across
+all code against 30 million in SBCL.
+
+[Thread counts](thread-8a7ec072.csv) use one fresh process per
+configuration on CPUs 2 and 3 of an Intel Core Ultra 7 255H, Linux
+x86-64, SBCL 2.6.11. Run the application prelude through BENCH-READY,
+attach perf stat with --no-inherit -t PID and the six cpu_core user
+events named in the CSV, then measure each of two consecutive GO
+requests through BENCH-DONE separately. The t1 control sets
+EGCL_AUTO_T2=0. Counts include library and runtime code on the
+application thread. They exclude worker threads and kernel work.
+Near calls exclude tail jumps. These single observations diagnose
+code generation and cannot establish elapsed-time improvements.
+
+[Tier samples](tier-8a7ec072.csv) come from separate runs on CPUs
+0 and 1 using cpu_core/instructions/upp with period 400009 and
+the same thread scope. A diagnostic build published anonymous T1
+ranges in the JIT dump. Later names at the same address take
+precedence. Anonymous and stack move columns are subsets. Stack moves
+count sampled MOV and VMOV instructions addressing RBP or RSP.
+Sampling can bias short instruction sequences. The separate branch
+trace used any_call,u with a period of 50021 retired near calls.
+
+## Performance branch at ccbf2560
+
+All fourteen workloads passed three times on both systems. On this
+Intel Core Ultra 7 255H running Linux x86-64, EGCL was faster on
+warm pixel sums and audio mixing, recursive Fibonacci and Ironclad
+compilation. CL-PPCRE compilation was within 1%. SBCL used less idle
+memory throughout. First calls remained expensive. The audio mix
+took 2.41 seconds on EGCL and 34 ms on SBCL before warming up.
+
+![Application time and memory at ccbf2560](comparison-ccbf2560.svg)
+
+[Suite medians](comparison-ccbf2560.tsv) use CPUs 2 and 3 and three
+fresh processes per workload with SBCL 2.6.11. The runner completed
+EGCL before starting SBCL. CL-JSON took 5.24 vs 0.81 seconds (6.46×).
+The [21 randomized CL-JSON groups](../characters/json-ccbf2560.svg)
+used fresh matched controls and gave 5.04 vs 0.92 seconds (5.47×).
+The different gaps show the uncertainty of a short sequential run.
+Babel and CL-PPCRE matching remain 35.5× and 22.1× slower, respectively.
+
+## Earlier comparison at a2d16d3d5
+
+EGCL summed grayscale pixels **14.2× faster** and mixed audio blocks
+**1.5× faster** on the second call. First-call latency matters for
+short jobs. EGCL took 1.95 s for the first audio mix against SBCL's
+47 ms. EGCL also ran recursive Fibonacci **2.2× faster** and compiled
+and loaded Ironclad **2.1× faster**. CL-PPCRE compilation was within
+5%. SBCL was faster on the other nine workloads and retained less
+memory after collection on all fourteen.
+
+These are medians of three fresh processes per workload on an Intel
+Core Ultra 7 255H running x86-64 Linux, with EGCL `a2d16d3d5` and
+SBCL 2.6.10. Rows are sorted by EGCL time divided by SBCL time,
+with incomplete comparisons last. The three warm rows were rerun
+together on both Lisps after adding a REPL response between calls.
+That run overlapped part of the SBCL Ironclad build. These numbers
+describe this machine under load.
+
+![EGCL and SBCL time, peak RSS and idle RSS on fourteen workloads](comparison.svg)
+
+This suite compares EGCL with SBCL on small programs. It also tracks
+which libraries EGCL can run. A workload that fails on EGCL stays in
+the chart as a target. The [saved results](comparison.tsv) hold the
+EGCL commit, both versions and the platform.
+
+## Run it
+
+Run from the repository root on Linux with Python 3.9+, SBCL, Git and
+[ocicl](https://github.com/ocicl/ocicl):
+
+```sh
+python3 bench/apps/run.py --build-head          # full comparison, three runs
+python3 bench/apps/run.py --runs 1 fib babel    # quick check with target/release/egcl
+python3 bench/apps/run.py --lisp egcl ppcre     # one Lisp only
+python3 bench/apps/chart.py                     # SVG beside build/bench-apps/results.tsv
+```
+
+`--build-head` builds the bundled `egcl` from the committed sources at
+`HEAD` with `compiler/bootstrap/build-cold.sh --bundle`. Local edits do
+not affect it, and the TSV records the commit. Without it, the runner
+uses `target/release/egcl`, or the file `--egcl` names. It records the
+commit that `--egcl-commit` gives, or `local`. Only publish results that
+name their commit, for example
+`--egcl /usr/bin/egcl --egcl-commit 15d448e2cf62` for the packaged build.
+
+The first run fetches the [pinned libraries](ocicl.csv) into
+`build/bench-apps/deps/`. Alexandria, Babel and trivial-features are the
+Evergreen ports from `tests/asdf/ports/`. CL-PPCRE and CL-JSON are
+upstream. Each Lisp's output goes to `build/bench-apps/LISP.log`. A failed
+or timed-out workload has blank measurements. The runner continues and
+exits nonzero.
+
+## Compare two EGCL builds on CL-JSON
+
+Build each revision with plain `make` and keep both executables. Run on
+a quiet machine with the same CPU affinity for all three engines.
+
+```sh
+taskset -c 2,3 python3 bench/apps/paired.py path/to/original/egcl \
+    path/to/candidate/egcl build/bench-apps/json-pairs
+```
+
+The output directory must be new. Each of the 21 blocks runs both builds
+and SBCL in a seeded random order. Each process loads the same workload
+and checks the sum of IDs over five round trips. Each engine has its own
+cache. Setup, full collection after the run and idle sampling fall outside
+the timer. The driver clears EGCL tier and perf overrides.
+
+`samples.csv` records run order, elapsed seconds, process CPU seconds
+(including compiler threads), peak RSS and post-collection RSS. CPU time
+comes from Linux process ticks sampled around the timed region. The
+environment file records tick frequency, affinity, versions and EGCL
+executable hashes. Keep the revision IDs alongside those hashes.
+Each process has a separate log. A failed trial stops the comparison
+and preserves earlier rows.
+
+The reduction and fraction of the SBCL gap closed use the three elapsed
+medians. The paired estimate instead takes the median of within-block
+candidate/original ratios. Its 95% percentile interval resamples whole
+ratios 10,000 times with seed 5066. Use `--runs 1` for a smoke test.
+
+## Diagnose CL-JSON
+
+After `make`, run `python3 bench/apps/diagnose-json.py` to collect
+per-phase timings and allocation counts for both Lisps. The logs in
+`build/bench-apps/{egcl,sbcl}-json-diagnostics.log` include five rounds
+of record construction, encoding, decoding and ID validation.
+
+The last three measurements encode one batch three ways. Compare
+**Generic rows** with **Known alist rows** to measure the cost of
+asking CL-JSON to choose a representation for each row. Both use the
+same outer loop. The probe requires both outputs to match the original
+encoder character for character. Each Lisp reports its own allocation
+counters. These probes leave the benchmark and chart data unchanged.
+
+## Update the published chart
+
+```sh
+python3 bench/apps/run.py --build-head
+cp build/bench-apps/results.tsv bench/apps/comparison.tsv
+python3 bench/apps/chart.py bench/apps/comparison.tsv
+```
+
+`chart.py` reads only the TSV. The same TSV always gives the same SVG.
+
+## Method
+
+Each sample is a fresh process. The runner starts the Lisp's REPL with
+its standard input on a pipe. It sends forms and waits for marker lines
+on standard output. Both implementations use the same external
+wall clock.
+
+1. **Setup (untimed).** Load ASDF for SBCL, point ASDF at the pinned
+   libraries only, then load the workload's `setup.lisp` and `run.lisp`.
+   Loading compiles the workload.
+2. **Execution (timed).** Call `BENCH-APP::RUN` in a `HANDLER-CASE`. The
+   time runs from sending the form to reading `BENCH-DONE`. `RUN` checks
+   its own answer and signals an error if it is wrong.
+3. **Memory.** After timing, the runner requests a full GC from each
+   Lisp. One second after the reply, it reads `VmRSS`
+   for idle RSS. Peak RSS is the largest of `VmHWM` and the two `VmRSS`
+   samples. Both include loading the libraries and the workload.
+   `smaps_rollup` would be more exact, but SBCL can run as non-dumpable,
+   and then that file cannot be read.
+
+`idle` measures only the time from launch to the REPL's first response.
+All three `compile-*` rows time `ASDF:LOAD-SYSTEM` with an
+empty compiled-file cache for each sample. Ironclad's dependency, Bordeaux
+Threads, compiles untimed during setup. The other workloads share a warm cache for each
+Lisp, so their untimed setup stays short. The table reports medians of
+three samples (`--runs`). Each phase has a time limit of 300 s
+(`--timeout`).
+
+This suite does not replace the paired experiments elsewhere in
+`bench/`. It runs three samples, in a fixed order, with no CPU pinning.
+Use it to see broad trends between commits. To decide about a compiler
+change, use a paired protocol.
+
+### First and warmed calls
+
+For `brightness`, `mix` and `floats`, the runner times the same checked
+workload twice in each fresh process. It waits 250 ms between calls on
+both Lisps and requests one untimed REPL response so EGCL can install
+code compiled in the background before timing resumes. The TSV records
+the first median in `first_seconds` and the second in `seconds`. The
+chart displays both and ranks these rows by the second call. First
+calls include any compilation during execution. The fixed wait is
+outside both measurements and does not guarantee promotion.
+
+The pixel and audio kernels use identical array declarations and
+`(optimize (speed 3) (safety 1))` on both implementations. They use
+synthetic inputs prepared during setup. They isolate operations used
+in image and audio processing and exclude file decoding. The float
+recurrence follows Miser's `tools/benchmark.lisp`. Its application
+suite uses Imago and Bordeaux-FFT for different workloads, so these
+numbers cannot be compared directly with Miser's chart.
+
+## Workloads
+
+| Workload | What it does |
+|---|---|
+| `brightness` | Sum 64 passes over a 2048 × 2048 grayscale image, checking each total |
+| `mix` | Mix 16,384 pairs of 4,096-sample double-float blocks, changing the first sample and checking the final output |
+| `floats` | Iterate `x = (x + 0.25) × 0.5` a million times from 1.0d0 and check for 0.25d0 |
+| `compile-ppcre` | Compile and load CL-PPCRE, then check the start and end of a regex match |
+| `idle` | Start the REPL and answer once |
+| `fib` | `(fib 32)` with no declarations |
+| `tak` | `(tak 18 12 6)` 200 times |
+| `sort` | `SORT` a 10⁶-element simple vector with `#'<`, then check it |
+| `hash` | 200,000 string keys in an `EQUAL` table: insert, look up, remove half |
+| `babel` | Encode and decode 1 MB of mixed-script text as UTF-8 and UTF-16LE, ten times |
+| `compile-alexandria` | Compile and load Alexandria from source through ASDF |
+| `compile-ironclad` | Compile and load Ironclad (about 41,000 lines) from source, then check a SHA-256 digest |
+| `ppcre` | Parse 100,000 Apache log lines with CL-PPCRE and count clients and statuses |
+| `json` | Encode and decode 20,000 records with CL-JSON, five times |
+
+To add a workload, make `workloads/NAME/run.lisp`. Begin it with
+`(in-package :bench-app)` and define `RUN`. Put untimed `ASDF:LOAD-SYSTEM`
+calls in `workloads/NAME/setup.lisp`. Then add the name to `SUITE` in
+`run.py` and a title to `TITLES` in `chart.py`. Pin any new library in
+`ocicl.csv`.

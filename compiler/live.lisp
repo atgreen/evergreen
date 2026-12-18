@@ -232,6 +232,8 @@
 (defun indexed-leaf-p (op)
   (or (svref-leaf-p op)
       (and (eq (machine-op-opcode op) :leaf)
+           (member (instruction-op (machine-op-source op)) '(:char :schar)))
+      (and (eq (machine-op-opcode op) :leaf)
            (eq (instruction-op (machine-op-source op)) :vector-call)
            (eq (instruction-immediate (machine-op-source op)) :try-octet))))
 
@@ -454,18 +456,13 @@
               (cons (if (eq index (copy-source (first args))) (first args) (second args))
                     (ash step 1)))))))
 
-(defun vector-loop-minimum (machine block op &optional proofs)
-  ;; Restrict identity to an entry argument. Independent OSR imports
-  ;; could bypass both the original length and the induction seed.
-  (let ((owner (copy-source (first (machine-op-inputs op))))
-        (index (copy-source (second (machine-op-inputs op)))))
-    (and (eq (machine-function-target machine) :x64)
-         (not (machine-function-osr-headers machine))
-         (not (cfg-origins (machine-function-cfg machine)))
-         (eq (ssa-name-origin owner) :entry)
+(defun vector-index-minimum (regions block args &optional proofs)
+  (let ((owner (copy-source (first args)))
+        (index (copy-source (second args))))
+    (and (eq (ssa-name-origin owner) :entry)
          (eq (ssa-name-origin index) :phi)
          (let* ((head (ssa-name-block index))
-                (region (find head (machine-function-regions machine) :key #'natural-loop-header))
+                (region (find head regions :key #'natural-loop-header))
                 (backs (and region (natural-loop-backedges region)))
                 (slot (position index (bb-parameters head))))
            (when (and slot backs (null (rest backs)))
@@ -487,6 +484,14 @@
                            (when proofs (record-vector-induction proofs edge index update step))
                            (return size))))))))))
 
+(defun vector-loop-minimum (machine block op &optional proofs)
+  ;; Independent OSR imports could bypass the length and induction seed.
+  (and (eq (machine-function-target machine) :x64)
+       (not (machine-function-osr-headers machine))
+       (not (cfg-origins (machine-function-cfg machine)))
+       (vector-index-minimum (machine-function-regions machine) block
+                             (machine-op-inputs op) proofs)))
+
 (defun vector-induction-proofs (machine)
   ;; A local layout check at a read cannot protect the earlier loop
   ;; comparison. Only use reads covered by a function entry guard.
@@ -496,7 +501,8 @@
         (dolist (op (aref (machine-function-blocks machine) (bb-index block)))
           (when (or (eq :octet-read (machine-op-opcode op))
                     (and (eq :vector-read (machine-op-opcode op))
-                         (eq :svref (instruction-op (machine-op-source op)))))
+                         (or (eq :svref (instruction-op (machine-op-source op)))
+                             (and (consp (cdar checks)) (eq :vector (second (first checks)))))))
             (unless proofs (setf proofs (make-hash-table)))
             (vector-loop-minimum machine block op proofs)))))
     proofs))
@@ -579,7 +585,14 @@
               (setf (machine-op-no-overflow op) t)))
           (setf facts (fixnum-success op facts)))))))
 
-(defun guard-helper-octets (machine)
+(defun sampled-read-minimum (machine block op)
+  (let ((args (machine-op-inputs op)))
+    (when (and (not (machine-function-osr-headers machine))
+               (eq (ssa-name-origin (copy-source (first args))) :entry))
+      (or (masked-index-minimum (second args))
+          (vector-loop-minimum machine block op)))))
+
+(defun guard-helper-arrays (machine)
   ;; Use one sampled entry guard so the miss can identify its T1
   ;; counter. Other owners keep their own local exiting guards.
   (let* ((cfg (machine-function-cfg machine))
@@ -588,15 +601,18 @@
          (check nil))
     (dolist (block (cfg-blocks cfg))
       (dolist (op (aref blocks (bb-index block)))
-        (when (and (eq (machine-op-opcode op) :guard-aref)
-                   (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
-          (let* ((size (vector-loop-minimum machine block op))
+        (when (eq (machine-op-opcode op) :guard-aref)
+          (let* ((layout (machine-op-immediate op))
+                 (kind (cond ((eql layout egcl.abi::+octet-vector-layout+) :octets)
+                             ((eql layout egcl.abi::+simple-vector-layout+) :vector)))
+                 (size (and kind (sampled-read-minimum machine block op)))
                  (owner (copy-source (first (machine-op-inputs op))))
                  (home (ssa-name-variable owner)))
-            (when (and size (< home arity) (or (not check) (= home (first check))))
+            (when (and size (< home arity)
+                       (or (not check) (and (= home (first check)) (eq kind (second check)))))
               (when (or (not check) (> size (third check)))
-                (setf check (list home :octets size (instruction-id (machine-op-source op)))))
-              (setf (machine-op-opcode op) :octet-read))))))
+                (setf check (list home kind size (instruction-id (machine-op-source op)))))
+              (setf (machine-op-opcode op) (if (eq kind :octets) :octet-read :vector-read)))))))
     (when check (setf (machine-function-entry-checks machine) (list check)))))
 
 (defun guard-helper-vectors (machine)
@@ -623,7 +639,7 @@
                       (machine-op-clobbers op) nil
                       (gethash id (machine-function-sites machine)) op))))))
       (unless (machine-function-entry-checks machine)
-        (guard-helper-octets machine)))))
+        (guard-helper-arrays machine)))))
 
 (defun vector-read-epochs (blocks)
   ;; Don't allocate memory state for a function without two reads.

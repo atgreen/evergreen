@@ -14,8 +14,25 @@ pub struct LiveRequest {
     pub epoch: u64,
 }
 
+/// A copied call profile and relocatable callee Core. No owner pointers.
+pub struct LiveCallee {
+    pub core: Vec<u8>,
+    pub site: usize,
+    pub definition: usize,
+    pub hits: usize,
+    pub total: usize,
+}
+
 pub trait LiveWorker {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>>;
+    fn check_helper(
+        &mut self,
+        _request: LiveRequest,
+        _core: &[u8],
+        _samples: &dyn Fn() -> (Vec<usize>, Vec<LiveCallee>),
+    ) -> Option<Vec<u8>> {
+        None
+    }
     fn check_entry(&mut self, request: LiveRequest, name: &str, _heat: u32) -> Option<Vec<u8>> {
         self.check(request, name)
     }
@@ -27,6 +44,9 @@ pub trait LiveWorker {
         _bytes: usize,
     ) -> Option<Vec<u8>> {
         self.check_entry(request, name, heat)
+    }
+    fn declined_entry(&mut self, name: &str, error: LoadError) {
+        eprintln!("T2-declined\t{name:?}\t{error:?}");
     }
     fn admitted(&mut self, request: LiveRequest, name: &str);
     fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64);
@@ -223,10 +243,37 @@ impl Live<'_> {
     }
 }
 
+// Bound the suffix per invocation. Frequent internal lookups must
+// leave room for applications that become hot later in the same run.
+fn room_for_entry(installed: usize, name: &str) -> bool {
+    const SHARED: usize = 16;
+    const RESERVED: usize = 8;
+    installed < SHARED || (installed < SHARED + RESERVED && !name.starts_with("EGCL-"))
+}
+
+#[test]
+fn reserve_final_entries_for_application_code() {
+    assert!(room_for_entry(15, "EGCL-SEQUENCE::SCAN"));
+    assert!(!room_for_entry(16, "EGCL-SEQUENCE::SCAN"));
+    assert!(room_for_entry(16, "APP::SCAN"));
+    assert!(room_for_entry(23, "APP::SCAN"));
+    assert!(!room_for_entry(24, "APP::SCAN"));
+}
+
 // A sampled entry is a non-collecting callback. It may originate in a
 // helper with an overlapping definition number, so match the pinned
 // counter address as well as the definition and binding.
-pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize) -> Option<()> {
+pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize, definition: usize) -> Option<()> {
+    let live = ctx.live.as_mut()?;
+    if live.has_osr() {
+        return None;
+    }
+    if counter.wrapping_sub(live.base.as_ptr().addr()) >= WINDOW {
+        return ctx
+            .helpers
+            .as_deref_mut()?
+            .live_entry(live.worker, heap, counter, definition);
+    }
     let candidate = entry_candidate(ctx, counter, definition)?;
     install_entry(ctx, candidate)
 }
@@ -288,8 +335,7 @@ fn installable(ctx: &PollContext<'_>, id: usize) -> bool {
     // Bound the suffix per invocation. Frequent internal lookups must
     // not consume the whole budget before application code runs.
     !(live.has_osr()
-        || live.installed.len() >= 16
-        || (live.installed.len() >= 8 && name.starts_with("EGCL-"))
+        || !room_for_entry(live.installed.len(), name)
         || body.specialized
         || meta.definition as usize != id + 1
         // Future callers run the entire T2 prologue, including optional
@@ -331,7 +377,7 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
         live.link(obj, ctx.bindings, ctx.bodies, ctx.epochs, name, request.epoch)
     });
     if let Err(error) = result {
-        eprintln!("T2-declined\t{name:?}\t{error:?}");
+        live.worker.declined_entry(name, error);
         return None;
     }
     // The owner has validated every dependency and registered the range.

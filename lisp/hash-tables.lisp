@@ -152,6 +152,20 @@
 (defun %eql (a b)
   (if (%same-number-or-object a b) t nil))
 
+(defun %equal-string-blocks (a b n)
+  (let ((start 0))
+    (loop while (< start n) do
+      (let* ((left (- n start)) (count (if (< left 4096) left 4096))
+             (result (and (> n 4096) (egcl-prim:equal-characters a start b start count))))
+        ;; A different character width or an array view needs CHAR.
+        (if result
+            (unless (eq result 1) (return-from %equal-string-blocks nil))
+            (dotimes (i count)
+              (let ((at (+ start i)))
+                (unless (eq (char a at) (char b at)) (return-from %equal-string-blocks nil)))))
+        (incf start count)))
+    t))
+
 (defun %equal (a b)
   (let ((same t))
     (loop while (if same (if (eq a b) nil (if (consp a) (consp b)))) do
@@ -159,18 +173,15 @@
         (setf same (%equal (car a) (car b)))
         (setf a (cdr a))
         (setf b (cdr b))))
-    (if same
-        (if (%eql a b) t
-            (if (stringp a)
-                (if (stringp b)
-                    (if (eq (length a) (length b))
-                        (let ((i 0))
-                          (loop while (if same (not (eq i (length a)))) do
-                            (progn
-                              (setf same (eq (char a i) (char b i)))
-                              (setf i (+ i 1))))
-                          same)))
-                (%equal-pathnames a b))))))
+    (when same
+      (cond ((eq a b) t)
+            ((stringp a)
+             (when (stringp b)
+               (let ((n (length a)))
+                 (when (eq n (length b))
+                   (let ((result (egcl-prim:equal-characters a 0 b 0 n)))
+                     (if result (eq result 1) (%equal-string-blocks a b n)))))))
+            (t (or (%eql a b) (%equal-pathnames a b)))))))
 
 ;;; Pathnames are EQUAL when their components are (CLHS EQUAL). The
 ;;; pathname library is reached through its symbols, so units without it
@@ -196,7 +207,11 @@
                 (%equal-hash (cdr key) (- depth 1))))
       (if (stringp key)
           ;; Same 32-bit recurrence as %MIX, without a call per character.
-          (let* ((n (length key)) (hash n))
+          ;; Reduce the seed as well as each step. This preserves the
+          ;; low 32 bits and bounds the first iteration like the rest.
+          (let* ((n (length key)) (encoded (egcl-prim:hash-characters key n))
+                 (hash (logand n 4294967295)))
+            (when encoded (return-from %equal-hash (- encoded 1)))
             (dotimes (i n hash)
               (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))

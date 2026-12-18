@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="445" viewBox="0 0 920 445" font-family="sans-serif" fill="#142d46">
+<rect width="920" height="445" fill="white"/>
+<text x="24" y="36" font-size="24" font-weight="700">CL-JSON   /   How much does a larger nursery help?</text>
+<text x="24" y="64" font-size="15" font-weight="400">Five fresh processes per setting  ·  Linux x86-64  ·  CPUs 2,3  ·  EGCL 197e92df  ·  SBCL 2.6.11</text>
+<text x="24" y="105" font-size="15" font-weight="700">Setting (MiB)</text>
+<text x="193" y="105" font-size="15" font-weight="700">Median elapsed time</text>
+<text x="621" y="105" font-size="15" font-weight="700">Total</text>
+<text x="713" y="105" font-size="15" font-weight="700">GC</text>
+<text x="794" y="105" font-size="15" font-weight="700">Peak RSS</text>
+<text x="24" y="143" font-size="16" font-weight="400">EGCL default</text>
+<rect x="193.0" y="126" width="311.2" height="22" fill="#216184"/>
+<rect x="504.2" y="126" width="71.2" height="22" fill="#e69f31"/>
+<text x="621" y="143" font-size="15" font-weight="400">4.026 s</text>
+<text x="713" y="143" font-size="15" font-weight="400">0.750 s</text>
+<text x="794" y="143" font-size="15" font-weight="400">354 MiB</text>
+<text x="24" y="188" font-size="16" font-weight="400">EGCL 32 + 64</text>
+<rect x="193.0" y="171" width="313.3" height="22" fill="#216184"/>
+<rect x="506.3" y="171" width="44.5" height="22" fill="#e69f31"/>
+<text x="621" y="188" font-size="15" font-weight="400">3.767 s</text>
+<text x="713" y="188" font-size="15" font-weight="400">0.469 s</text>
+<text x="794" y="188" font-size="15" font-weight="400">672 MiB</text>
+<text x="24" y="233" font-size="16" font-weight="400">EGCL 64 + 128</text>
+<rect x="193.0" y="216" width="314.9" height="22" fill="#216184"/>
+<rect x="507.9" y="216" width="39.0" height="22" fill="#e69f31"/>
+<text x="621" y="233" font-size="15" font-weight="400">3.725 s</text>
+<text x="713" y="233" font-size="15" font-weight="400">0.411 s</text>
+<text x="794" y="233" font-size="15" font-weight="400">1001 MiB</text>
+<text x="24" y="278" font-size="16" font-weight="400">SBCL default</text>
+<rect x="193.0" y="261" width="77.3" height="22" fill="#216184"/>
+<rect x="270.3" y="261" width="14.5" height="22" fill="#e69f31"/>
+<text x="621" y="278" font-size="15" font-weight="400">0.966 s</text>
+<text x="713" y="278" font-size="15" font-weight="400">0.153 s</text>
+<text x="794" y="278" font-size="15" font-weight="400">137 MiB</text>
+<text x="24" y="323" font-size="16" font-weight="400">SBCL 8</text>
+<rect x="193.0" y="306" width="67.5" height="22" fill="#216184"/>
+<rect x="260.5" y="306" width="18.0" height="22" fill="#e69f31"/>
+<text x="621" y="323" font-size="15" font-weight="400">0.900 s</text>
+<text x="713" y="323" font-size="15" font-weight="400">0.189 s</text>
+<text x="794" y="323" font-size="15" font-weight="400">98 MiB</text>
+<text x="24" y="367" font-size="15" font-weight="400">Orange shows median GC time within median elapsed time. Peak RSS includes setup.</text>
+<text x="24" y="395" font-size="15" font-weight="400">EGCL settings show separate cons and object budgets (default 4 + 8 MiB). SBCL uses one</text>
+<text x="24" y="416" font-size="15" font-weight="400">allocation threshold (default 51.2 MiB). These trigger collections before the heap is full.</text>
+</svg>

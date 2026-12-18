@@ -209,10 +209,12 @@
          (padchar (%fmt-param fd (+ first 1) #\Space args control))
          (commachar (%fmt-param fd (+ first 2) #\, args control))
          (interval (%fmt-param fd (+ first 3) 3 args control)))
-    (%fmt-pad out (if (integerp arg)
-                      (%fmt-integer-text arg base (%fd-colon fd) (%fd-at fd) commachar interval)
-                      (let ((*print-base* base)) (%object-text arg nil base control)))
-              mincol 1 0 padchar t)))
+    (if (integerp arg)
+        (%fmt-pad out (%fmt-integer-text arg base (%fd-colon fd) (%fd-at fd)
+                                         commachar interval)
+                  mincol 1 0 padchar t)
+        (let ((*print-base* base) (*print-radix* nil))
+          (%fmt-write out (%object-text arg nil base control))))))
 
 ;;; English numbers for ~R and ~:R.
 (defun %fmt-small-cardinal (n)
@@ -278,16 +280,16 @@
           do (loop while (>= n value) do (write-string text s) (setf n (- n value))))))
 
 ;;; Decimal digits of a float: |X| = 0.DIGITS * 10^POINT, using the same
-;;; shortest digits as the printer.
+;;; shortest digits as the printer. Keep the decoded sign for signed zero.
 (defun %fmt-float-digits (x)
-  (if (zerop x)
-      (values "0" 1)
-      (multiple-value-bind (m e) (integer-decode-float x)
+  (multiple-value-bind (m e sign) (integer-decode-float x)
+    (if (zerop m)
+        (values "0" 1 sign)
         (let* ((double (typep x 'double-float))
                (narrower (and (eql m (if double 4503599627370496 8388608))
                               (> e (if double -1074 -149)))))
           (multiple-value-bind (digits scale) (%float-significand m e narrower)
-            (values digits (+ (length digits) scale)))))))
+            (values digits (+ (length digits) scale) sign))))))
 
 ;;; Round DIGITS with POINT integer digits to FRACTION digits after the
 ;;; point. Return the integer and fraction strings.
@@ -323,12 +325,27 @@
 (defun %fmt-float-arg (arg)
   (cond ((floatp arg) arg) ((rationalp arg) (float arg 1.0)) (t nil)))
 
+(defun %fmt-shortest-fixed (digits point sign)
+  ;; No width or fractional precision was requested. The shortest
+  ;; digits already have the right rounding. Reserve at least one
+  ;; character on each side of the point, including for signed zero.
+  (let* ((n (length digits))
+         (dot (+ (length sign) (max point 1)))
+         (start (- dot point))
+         (text (make-string (+ dot 1 (max 1 (- n point))) :initial-element #\0)))
+    (when (plusp (length sign)) (setf (char text 0) (char sign 0)))
+    (setf (char text dot) #\.)
+    (dotimes (i n text)
+      (setf (char text (+ start i (if (< i point) 0 1))) (char digits i)))))
+
 (defun %fmt-fixed-text (x w d k at)
-  (multiple-value-bind (digits point) (%fmt-float-digits x)
+  (multiple-value-bind (digits point polarity) (%fmt-float-digits x)
     (setf point (+ point (or k 0)))
-    (let* ((sign (cond ((minusp (float-sign x)) "-") (at "+") (t "")))
+    (let* ((sign (cond ((minusp polarity) "-") (at "+") (t "")))
            (shortest (max 1 (- (length digits) (max point 0))))
            (fit (and (null d) w)))
+      (when (and (null w) (null d))
+        (return-from %fmt-fixed-text (%fmt-shortest-fixed digits point sign)))
       (when fit
         ;; A fraction's leading zero is optional, so it takes no column.
         (setf d (max 0 (min shortest (- w (length sign) 1 (max point 0))))))
@@ -363,9 +380,9 @@
       (if (typep x 'double-float) #\d #\f)))
 
 (defun %fmt-exponential-text (x w d e k expchar at)
-  (multiple-value-bind (digits point) (%fmt-float-digits x)
+  (multiple-value-bind (digits point polarity) (%fmt-float-digits x)
     (let* ((k (or k 1))
-           (sign (cond ((minusp (float-sign x)) "-") (at "+") (t "")))
+           (sign (cond ((minusp polarity) "-") (at "+") (t "")))
            (exponent (if (zerop x) 0 (- point k)))
            (fraction (if d (if (plusp k) (+ (- d k) 1) d)
                          (max 1 (- (length digits) k)))))
@@ -427,9 +444,9 @@
          (arg (%fmt-next args control)) (x (%fmt-float-arg arg)))
     (if (null x)
         (%fmt-pad out (%object-text arg nil 10 control) w 1 0 #\Space t)
-        (multiple-value-bind (digits point) (%fmt-float-digits x)
+        (multiple-value-bind (digits point polarity) (%fmt-float-digits x)
           (multiple-value-bind (int frac) (%fmt-fixed digits point d)
-            (let* ((sign (cond ((minusp (float-sign x)) "-") ((%fd-at fd) "+") (t "")))
+            (let* ((sign (cond ((minusp polarity) "-") ((%fd-at fd) "+") (t "")))
                    (int (if (< (length int) n)
                             (concatenate 'string (make-string (- n (length int)) :initial-element #\0) int)
                             int))

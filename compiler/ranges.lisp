@@ -83,6 +83,9 @@
       ;; Only a successful final LOGAND can feed the next iteration.
       (:masked-inline (cons 0 (third (second imm))))
       (:commit (fix-range))
+      ;; A non-character takes the failure exit. Only a character
+      ;; scalar reaches the normal successor, including after OSR.
+      (:char-code (cons 0 #x10ffff))
       ;; Successful physical and logical size reads return tagged counts.
       ;; A fill pointer can change later, so only bound this SSA value.
       (:array-size (cons 0 +fix-high+))

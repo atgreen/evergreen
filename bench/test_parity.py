@@ -107,6 +107,33 @@ class Parity(unittest.TestCase):
         self.assertEqual(parity.crossover(dict(wall=2, first=100), other), 0)
         self.assertEqual(parity.crossover(dict(wall=3, first=300), other), float("inf"))
 
+    def test_archive_checks_each_placement(self):
+        root = self.path.with_suffix(".evidence")
+        output = self.path.with_suffix(".txt")
+        rows, decoded = {}, {}
+        for order, offset in enumerate((0, 16)):
+            source = root / f"0-{order}"
+            source.mkdir(parents=True)
+            entry = 4096 + offset
+            body = source / "BENCH-ARITHMETIC-SPEC.bin"
+            body.write_bytes(bytes(64))
+            listing = (f"{entry:x}: push %rbp\n{entry+4:x}: cmpb $0x0,0x157(%r15)\n"
+                       f"{entry+12:x}: jne 0x{entry+4:x}\n")
+            decoded[body, entry] = listing
+            (source / "disassembly").write_text(listing)
+            rows["SPEC", offset] = [dict(block=0, order=order, text=64,
+                                          entry_pc=entry, loop_pc=entry+4)]
+        data = {"ARITHMETIC": rows}
+        with patch("parity.disassemble", side_effect=lambda path, pc: decoded[path, pc]):
+            parity.archive(self.path, data, output)
+            for offset in (0, 16):
+                self.assertIn(f"entry offset {offset}\n", output.read_text())
+            # A stale instruction can leave the poll and backedge unchanged.
+            stale = root / "0-1" / "disassembly"
+            stale.write_text(stale.read_text().replace("push", "pop"))
+            with self.assertRaisesRegex(ValueError, "Mismatched installed body"):
+                parity.archive(self.path, data, self.path.with_suffix(".bad"))
+
     def test_backedge(self):
         # Ignore the cold jump into a preceding function and the short tail.
         asm = """1000: mov %rax,%rcx

@@ -45,7 +45,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
                (when (and *rotate-loops* (eq :label (op i))
                           (eq :poll (op (+ i 1))) (eq :exit-ge (op (+ i 2))))
                  (loop for j from (+ i 3) below (length steps)
-                       when (member (op j) '(:label :return :return-saved :forward-call :jump :branch-nil :branch-eq :exit-ge))
+                       when (member (op j) '(:label :return :return-saved :forward-call :numeric-failure :jump :branch-nil :branch-eq :exit-ge :branch-real-ge))
                          return (and (eq (op j) :jump)
                                      (eql (target j) (target i))
                                      (eq (op (1+ j)) :label)
@@ -295,8 +295,14 @@ at the bottom. The existing backedge and exit shuffles still apply."
             (:nil
              (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
              (move-one dst '(:reg 0)))
+            (:numeric-failure
+             (emit #x49 #x8b #x47 egcl.abi::+exec-number-error+
+                   #x49 #x89 #x47 egcl.abi::+exec-pending+)
+             (branch nil transfer))
             (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch nil imm)))
-            (:exit-ge
+            ;; On a tag miss T1 compares the original real operands
+            ;; or signals through the linked condition handler.
+            ((:exit-ge :branch-real-ge)
              (if (eq mode :shuffle)
                  (when body (label body))
                  (progn
@@ -402,7 +408,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (move-one dst '(:reg 0)))
             (:structure
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::emit-structure c imm (mapcar #'second args) homes (guard-target p) transfer)
+             (egcl.abi::emit-structure c imm (mapcar #'second args) homes (guard-target p) transfer t)
              (move-one dst '(:reg 0)))
             ((:format :key-call :process-env :install-code :symbol-cell)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
@@ -426,6 +432,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (destructuring-bind (groups slot) imm
                (egcl.abi::emit-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
+            (:peek-primary
+             (egcl.abi::emit-helper c egcl.abi::+exec-peek-primary+)
+             (move-one dst '(:reg 0)))
             (:nth-value
              (assert (eq (car a) :slot))
              (egcl.abi::emit-nth-value c (lambda () (into 1 a)) (guard-target p))

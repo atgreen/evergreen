@@ -43,7 +43,7 @@ pub(super) fn bump(counter: &Cell<u64>) {
 pub struct Compilation {
     window: Arc<()>,
     pub(super) owner: usize,
-    generation: u64,
+    pub(super) generation: u64,
     bindings: BTreeMap<u32, (usize, u64)>,
     // A pinned reader can belong to the caller's imports or a wrapper's
     // private arena slot. Neither identity crosses to the worker.

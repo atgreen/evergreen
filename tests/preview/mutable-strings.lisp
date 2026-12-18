@@ -23,3 +23,10 @@
 (defun literal () (setf (char "😀" 0) #\z))
 (defun latin-literal () (setf (schar "a" 0) #\z))
 (defun bmp-literal () (setf (aref "λ" 0) #\z))
+
+;; Match the collections with only the image and path strings live.
+(defun string-control ()
+  (make-array 8192)
+  (make-array 8192)
+  (make-array 8192)
+  nil)

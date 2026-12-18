@@ -17,24 +17,30 @@
       (values (registered-package w (string designator)))))
 
 (defun required-target-package (w name)
-  ;; A package designator that names no package is a PACKAGE-ERROR (#375),
-  ;; NIL included: it designates the package named "NIL".
-  (let ((pkg (target-find-package w name)))
-    (unless (and pkg (public-package-name w pkg))
-      (error 'package-error :package name))
+  ;; KEYWORD cannot be renamed or deleted. Its identity is enough
+  ;; to validate the package, but names still need a world lookup.
+  (when (and name (eq name (world-keyword-package w)))
+    (return-from required-target-package name))
+  ;; An object must still belong to this world. TARGET-FIND-PACKAGE
+  ;; also accepts deleted objects, so check the live mapping directly.
+  (let ((pkg (if (packagep name) name (registered-package w (string name)))))
+    (unless (and pkg (public-package-name w pkg)) (error 'package-error :package name))
     pkg))
 
+(defun find-in-target-package (w name pkg)
+  ;; PKG has already been resolved and checked for this lookup.
+  ;; SBCL's keyword package contains unrelated host and compiler names.
+  (if (and (eq pkg (world-keyword-package w)) (not (gethash name (world-keywords w))))
+      (values nil nil)
+      (find-symbol name pkg)))
+
 (defun target-find-symbol (w name package)
-  (let ((pkg (required-target-package w package)))
-    ;; SBCL's keyword package contains unrelated host and compiler names.
-    (if (and (eq pkg (find-package :keyword)) (not (gethash name (world-keywords w))))
-        (values nil nil)
-        (find-symbol name pkg))))
+  (find-in-target-package w name (required-target-package w package)))
 
 (defun target-intern (w name package)
   (check-type name string)
   (let ((pkg (required-target-package w package)))
-    (multiple-value-bind (symbol status) (target-find-symbol w name pkg)
+    (multiple-value-bind (symbol status) (find-in-target-package w name pkg)
       (if status (values symbol status)
           (values (target-symbol w (public-package-name w pkg) (copy-seq name) t) nil)))))
 
@@ -135,6 +141,12 @@
 (defun helper-designator (s fn)
   (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn))
 
+(defun resolve-helper-keywords (s options)
+  (loop for tail on options by #'cddr
+        when (and (cdr tail) (member (car tail) '(:key :test :test-not)) (cadr tail))
+          do (setf (cadr tail) (helper-designator s (cadr tail))))
+  options)
+
 (defun designated-helper (s name fn)
   ;; Only function positions accept designators. In particular LIST in
   ;; (MERGE 'LIST ...) and symbols used as SUBST data must stay symbols.
@@ -153,15 +165,20 @@
                          ((or secondp (member name '("SUBST" "NSUBST" "NSUBSTITUTE")
                                               :test #'equal)) 3)
                          (t 2))))
-    (lambda (&rest args)
-      (let ((copy (copy-list args)))
-        (when (and position (nthcdr position copy))
-          (setf (car (nthcdr position copy)) (helper-designator s (nth position copy))))
-        (unless variadic
-          (loop for tail on (nthcdr required copy) by #'cddr
-                when (and (cdr tail) (member (car tail) '(:key :test :test-not)) (cadr tail))
-                  do (setf (cadr tail) (helper-designator s (cadr tail)))))
-        (apply fn copy)))))
+    ;; When both required arguments are data, a plain two-argument
+    ;; call needs neither a rest list nor a mutable copy for translation.
+    (if (and (not position) (= required 2))
+        (lambda (a b &rest options)
+          (if options
+              (apply fn a b (resolve-helper-keywords s (copy-list options)))
+              (funcall fn a b)))
+        (lambda (&rest args)
+          (let ((copy (copy-list args)))
+            (when (and position (nthcdr position copy))
+              (setf (car (nthcdr position copy)) (helper-designator s (nth position copy))))
+            (unless variadic
+              (resolve-helper-keywords s (nthcdr required copy)))
+            (apply fn copy))))))
 
 (defun install-predicate-helpers (register)
   ;; Direct tests are open coded. Higher-order calls and FDEFINITION
@@ -251,17 +268,17 @@
     (funcall register "POSITION-IF" (predicate-scan #'position-if))))
 
 (defun private-helper-groups (w)
-  (list (cons (world-package-library w) '("%MAP-READTABLE-MACRO-CHARACTERS" "%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
+  (list (cons (world-package-library w) '("%MAP-READTABLE-MACRO-CHARACTERS" "%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%PROGV-NAMES" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-PLIST" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
         ;; EGCL-MOP's library functions (FRONT's LIBRARY-BINDING names them %NAME).
         (cons (world-mop-package w)
               (cons "%NOTE-GENERIC-LAMBDA-LIST"
                     (mapcar (lambda (name) (concatenate 'string "%" name)) *mop-library-functions*)))
-        (cons (world-mop-package w) '("%FUNCALLABLE-INSTANCE-FUNCTION" "%SET-FUNCALLABLE-INSTANCE-FUNCTION" "%SET-CLASS-NAME" "%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT" "%DEFINE-METHOD-COMBINATION" "%SHORT-COMBINATION" "%GROUP-METHODS" "%EFFECTIVE-ARGUMENTS"))
+        (cons (world-mop-package w) '("%FUNCALLABLE-INSTANCE-FUNCTION" "%SET-FUNCALLABLE-INSTANCE-FUNCTION" "%SET-CLASS-NAME" "%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-OPTIONAL" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT" "%DEFINE-METHOD-COMBINATION" "%SHORT-COMBINATION" "%GROUP-METHODS" "%EFFECTIVE-ARGUMENTS"))
         (cons (world-input-package w) '("%CLOSE-INPUT" "%FILE-STREAM-PATHNAME"))
-        (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING" "%PP-LOGICAL-BLOCK" "%PP-POP" "%PP-EXHAUSTED-P" "%FORMATTER-RUN"))
-        (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
+        (cons (world-stream-package w) '("%RUN-PLAN" "%FORMAT-ONE" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING" "%PP-LOGICAL-BLOCK" "%PP-POP" "%PP-EXHAUSTED-P" "%FORMATTER-RUN"))
+        (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR" "%BINARY-LOGXOR" "%BIT-OPERAND"))
         (cons (world-sequence-package w) '("%SET-ELT"))
         (cons (world-hash-package w) '("%HASH-TABLE-WEAKNESS" "%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
@@ -302,7 +319,7 @@
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))
-                ((member arg '("%USER-READER-MACRO" "%USER-TERMINATOR-P") :test #'equal)
+                ((member arg '("%RESIDENT-VALUE" "%USER-READER-MACRO" "%USER-TERMINATOR-P") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-package-library w))))
                 ((member arg '("%UNBOUND" "*HANDLERS*" "*RESTARTS*" "*ASSOCIATIONS*") :test #'equal)
                  (list (standard-name s "QUOTE") (condition-symbol s arg)))

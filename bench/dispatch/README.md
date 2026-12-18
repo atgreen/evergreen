@@ -1,0 +1,368 @@
+# Generic function dispatch
+
+Run the checked mixed-receiver probe from the repository root.
+
+```sh
+target/release/egcl <bench/dispatch/primitive.lisp
+sbcl --noinform --no-sysinit --no-userinit --script bench/dispatch/primitive.lisp
+```
+
+Each timed sample contains 120,000 calls after 600,000 warmup calls.
+Compare allocation counts and elapsed time. Short SBCL samples have
+limited clock resolution.
+
+## Transfer to YASON
+
+This separate workload encodes a vector of 20,000 records three times.
+Each record contains an integer ID, a status string and a byte value.
+Setup constructs a reference using FORMAT. The timed region includes
+building each output string and checking all 380,269 characters.
+The workload deliberately exercises YASON's own generic methods and
+EQL specializers. It stays separate from the published application suite.
+
+These are the sources used on Linux x86-64. Use clean checkouts of
+the same revisions for both implementations.
+
+| Source | Revision |
+| --- | --- |
+| [YASON](https://github.com/phmarek/yason) | `0c84b29a32c284f6b4be6f8587ff89b5702a6fda` |
+| [trivial-gray-streams](https://github.com/atgreen/trivial-gray-streams) | `e3c675548a9d935fc40860349ed984687c75abe0` |
+| [Alexandria](https://github.com/atgreen/alexandria) | `ec09d2346f2314fe799cd76002e465b88623417d` |
+
+Set the three source directories to your checkouts. The example uses
+the Alexandria install from bench/apps. Give each build a private
+compiled-file cache, and run once to populate it before comparing
+fresh processes in alternating order.
+
+```sh
+alexandria="$PWD/build/bench-apps/deps/ocicl/alexandria-ec09d23"
+gray="$HOME/git/trivial-gray-streams"
+yason="$HOME/git/yason"
+registry="(asdf:initialize-source-registry '(:source-registry
+  (:tree \"$alexandria/\") (:tree \"$gray/\") (:tree \"$yason/\")
+  :ignore-inherited-configuration))"
+{ echo "$registry"; cat bench/dispatch/yason.lisp; } |
+  XDG_CACHE_HOME="$PWD/build/yason-egcl" target/release/egcl
+{ echo '(require :asdf)'; echo "$registry"; cat bench/dispatch/yason.lisp; } |
+  XDG_CACHE_HOME="$PWD/build/yason-sbcl" sbcl --noinform --no-sysinit --no-userinit --disable-debugger
+```
+
+Require a line containing only `YASON-PASSED` and check for errors.
+
+## Linux x86-64 observations
+
+These are preliminary seconds on a shared host with other tests running.
+The two EGCL builds used automatic promotion. Before was 0249e94a.
+After was 004f9e02. The latter includes primitive classification,
+class-history lookup and elimination of unused next-method closures.
+Each pair used fresh processes. The execution order alternated.
+The CL-JSON column measures the unchanged five-round application
+benchmark on CPUs 0 and 1. The YASON columns measure the separate
+three-encode workload above on CPUs 8 and 9. Compare within a workload.
+
+| Pair | CL-JSON before | CL-JSON after | YASON before | YASON after | YASON SBCL 2.6.10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 14.174 | 13.159 | 3.135 | 2.530 | 0.066 |
+| 2 | 14.418 | 12.991 | 2.823 | 2.616 | 0.066 |
+| 3 | 14.696 | 13.518 | 3.007 | 2.455 | 0.062 |
+| 4 | 14.795 | 13.527 | 2.974 | 2.428 | 0.062 |
+
+The medians fell by 8.4% for CL-JSON and 16.7% for YASON.
+YASON allocation fell from 492,247,536 to 400,087,008 bytes.
+SBCL allocated about 13.4 MB. The remaining YASON time ratio is
+roughly 39 to 1. The small sample and concurrent load limit precision.
+CL-PPCRE showed no clear improvement in a separate test of the first
+change alone. These observations do not establish release performance.
+
+## Guarding EQL specializers
+
+YASON has methods for particular values. Previously one such method
+disabled class history for every input to that generic function. In
+337d1935 the history records which values must go through full method
+selection. An integer that misses all those values can reuse a class
+entry. Methods with no EQL specializers skip the scan.
+
+The first prototype scanned inline. In one four-pair run the YASON
+median fell from 2.681 to 2.309 seconds, but a repeat of the mixed
+receiver probe without EQL methods rose from 58.9 to 63.6 ms.
+CL-JSON moved from 13.14 to 13.34 seconds with mixed results across
+pairs. The committed version moved the scan to a conditional helper.
+The mixed probe then rose from 59.4 to 60.3 ms with unchanged allocation
+(9,920,000 bytes per sample). These comparisons used separate runs.
+
+The following fresh comparison isolates the committed change on YASON.
+The left column uses 004f9e02, the right EGCL column uses 337d1935.
+The order reversed on alternate runs, including SBCL.
+
+| Run | YASON before | YASON after | YASON SBCL |
+| --- | ---: | ---: | ---: |
+| 1 | 2.5226 | 2.2869 | 0.062 |
+| 2 | 2.5229 | 2.3253 | 0.054 |
+| 3 | 2.4101 | 2.3391 | 0.067 |
+| 4 | 2.4403 | 2.6155 | 0.064 |
+
+The median fell 6.0% from 2.481 to 2.332 seconds, closing 6.2% of
+the gap to SBCL. Allocation fell to 395,287,504 bytes. The last pair
+regressed and EGCL still took 37 times as long as SBCL at the median.
+
+## Cumulative CL-JSON comparison
+
+This separate run compares the original eeef5066 code with 337d1935.
+It includes the [character and library changes](../characters/README.md)
+and all the dispatch changes above. These numbers cannot isolate the
+effect of the EQL check. The unchanged bench/apps JSON workload ran
+in fresh processes on CPUs 0 and 1 with automatic promotion and the
+same dependencies. Each row reverses the previous execution order,
+starting with the baseline, SBCL and then the candidate. Times are
+seconds on a shared Linux x86-64 host during other validation.
+
+| Run | eeef5066 | 337d1935 | SBCL |
+| --- | ---: | ---: | ---: |
+| 1 | 15.2225 | 13.1320 | 1.2730 |
+| 2 | 14.8413 | 12.9289 | 1.2457 |
+| 3 | 14.6785 | 12.8200 | 1.2734 |
+| 4 | 15.0380 | 12.8832 | 1.3124 |
+
+CL-JSON took less time in every pair. The median fell from 14.940 to
+12.906 seconds (13.6%). SBCL took 1.273 seconds. That closes
+14.9% of the original time gap, leaving EGCL at 10.1 times SBCL.
+Halving the baseline on this host would require 7.470 seconds.
+The shared load and four pairs limit the precision of these estimates.
+
+## Cumulative comparison through 2a6a626b
+
+This repeat covers all changes since eeef5066, including the
+[package and binding work](../packages/README.md) and the
+[EXPT correction](../numbers/README.md). The same two applications
+improved in all four pairs. Time each workload independently on
+the same CPU pair for all three builds. Here CL-JSON used CPUs 4 and
+5 and YASON used CPUs 2 and 3. CL-JSON ran baseline, SBCL, candidate
+in the first row. YASON ran baseline, candidate, SBCL. Each subsequent
+row reversed the order. Times are seconds in fresh processes with
+automatic EGCL tiering. The host ran other tests concurrently, so
+compare within this table. Host load changed between pairs.
+
+| Application | Pair | eeef5066 | 2a6a626b | SBCL 2.6.10 |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON round trip | 1 | 16.8773 | 13.4281 | 1.4014 |
+| CL-JSON round trip | 2 | 16.5728 | 13.7719 | 1.3636 |
+| CL-JSON round trip | 3 | 14.9418 | 11.3550 | 1.2587 |
+| CL-JSON round trip | 4 | 15.1592 | 11.4082 | 1.2590 |
+| YASON encoding | 1 | 2.0882 | 1.8629 | 0.0410 |
+| YASON encoding | 2 | 2.2356 | 1.7833 | 0.0320 |
+| YASON encoding | 3 | 2.1631 | 1.7562 | 0.0390 |
+| YASON encoding | 4 | 2.1102 | 1.6959 | 0.0360 |
+
+CL-JSON fell from 15.866 to 12.418 seconds at the median, a 21.7%
+reduction. With SBCL at 1.311 seconds, that closes 23.7% of the gap
+and leaves EGCL at 9.47 times SBCL. The halfway target on this run
+is 7.933 seconds. Another 4.485 seconds must come off the median.
+
+YASON fell from 2.137 to 1.770 seconds at the median, a 17.2%
+reduction. With SBCL at 0.0375 seconds, that closes 17.5% of the gap
+and leaves EGCL at 47.2 times SBCL. These results measure the combined
+effect of the changes. Individual savings from different runs cannot
+be added together.
+
+## Sharing primitive classification within a call
+
+An experiment against 0c367678 reused the primitive class list for
+receiver profiling and method selection, looked up the live class
+directly and skipped %INVOKE-PRIMARIES when the first primary ignored
+the next method. We dropped this change after the application runs.
+
+In the baseline profile, 2,608 samples under BENCH-APP::RUN included
+%DISPATCH. Below the innermost dispatch, 1,767 still had JSON frames.
+Among the other 841, the first nested MOP function was %OBSERVE-RECEIVER
+in 345, %INVOKE-PRIMARIES in 169 and %APPLICABLE-METHODS in 151.
+Missing frames make this split approximate.
+
+The mixed probe fell from 107.7 to 88.3 ms per 120,000 calls
+(ten samples per build) and from 9.92 to 1.92 MB allocated.
+Extrapolating that saving to 1,400,005 ENCODE-JSON calls predicts
+0.23 seconds saved if the mix were identical. The actual workload
+has optional arguments and a different receiver mix. Separate TIME
+runs showed allocation falling from 1,972,082,704 to 1,860,082,304
+bytes for CL-JSON and from 396,247,504 to 391,447,504 for YASON.
+
+Fresh processes on shared x86-64 Linux ran in alternating order
+starting with baseline, experiment, SBCL. CL-JSON used CPUs 0 and 1,
+YASON CPUs 2 and 3. Times are seconds with automatic EGCL promotion.
+
+| Workload | Baseline | Experiment | SBCL |
+| --- | ---: | ---: | ---: |
+| CL-JSON | 13.6041 | 13.5671 | 1.6862 |
+| CL-JSON | 13.5338 | 13.6652 | 1.6879 |
+| CL-JSON | 13.7174 | 14.1276 | 1.7134 |
+| CL-JSON | 13.5408 | 14.0947 | 1.6941 |
+| YASON | 2.4598 | 2.3665 | 0.047 |
+| YASON | 2.3757 | 2.4135 | 0.046 |
+| YASON | 2.3818 | 2.4167 | 0.044 |
+| YASON | 2.3851 | 2.3761 | 0.045 |
+
+CL-JSON rose from 13.572 to 13.880 seconds at the median, 8.21×
+SBCL. Its gap widened by 2.6%. YASON split evenly and rose from
+2.383 to 2.395 seconds, 52.6× SBCL. Its gap widened by 0.5%.
+The lower allocation did not translate into a reliable time saving.
+
+## Mixed primitive dispatch in x86-64 assembly
+
+The same undeclared CLASSIFY-VALUE from primitive.lisp has seven
+methods. Each checked sample makes 120,000 calls after 600,000 warmup
+calls. SBCL 2.6.10 reported zero bytes consed in all five samples.
+Default EGCL d989c990 reported 9,920,000 bytes allocated per sample
+in both processes. These numbers include the whole loop.
+
+To inspect SBCL after it has seen all six types, run
+
+```sh
+sbcl --noinform --no-userinit --no-sysinit --load bench/dispatch/primitive.lisp \
+     --eval "(disassemble #'classify-value)" --quit
+```
+
+SBCL's 598-byte GF-DISPATCH begins by testing the argument's tag.
+For a fixnum the odd result of subtracting 15 takes L27. There it
+selects a value in a register and rejoins the common dispatch code.
+
+```asm
+lea  r8, [r10-15]
+test r8b, 1
+jne  L27
+; ...
+L27:
+mov  rdx, rax
+jmp  L3
+```
+
+EGCL's entry can promote during the run. Inspect the T2 code for
+EGCL-MOP::%SELECT-UNARY in EGCL_PERF_JITDUMP. In this run the helper
+had 1,923 bytes. The branch at +0x1f1 for a nonempty method tail
+goes to +0x50a. Even with room in the allocation buffer the code
+constructs (LIST A) for %DISPATCH before checking method history.
+
+```asm
+; +0x565
+mov  rdx, [rbp-0x18]        ; argument
+mov  [rax], rdx
+mov  rdx, [rbp-0x38]        ; NIL
+mov  [rax+8], rdx
+add  qword ptr [r15+0x28], 16
+add  rax, 1                 ; tag the cons
+; ... load the four arguments and callee
+; +0x5b1
+call qword ptr [rax+5]
+```
+
+One 16-byte cons per call accounts for 1,920,000 bytes, only 19.4%
+of the observed allocation. Removing it alone would leave most of
+the allocation unexplained. The two routine sizes cover different
+responsibilities and cannot predict speed.
+
+An uncommitted experiment unrolled the four receiver key checks and
+used SVREF. T1 %OBSERVE-RECEIVER shrank from 17,160 to 11,037 bytes.
+Median CPU milliseconds in process order were 59.1 (original), 70.5
+(experiment), 73.1 (experiment), 60.1 (original). Allocation stayed
+unchanged. Promotion varied across runs on this shared host. We
+discarded the experiment because it showed no speedup.
+
+## Guarded primitive dispatch
+
+In a7559a68 the first ordinary lookup can populate a table indexed by
+primitive type. A hit calls the selected primary with the original
+argument. The method list must be identical, EQL specializers must miss
+and no auxiliary method or next-method continuation may be needed.
+The table is shared by T1 and T2. SBCL generates tests for the specific
+generic function. EGCL still runs its general type classifier and
+receiver profiling code.
+
+Results below are medians of four process medians with five samples
+per process on shared Linux x86-64. Three EGCL builds ran in alternating
+order on CPUs 4 and 5. The long run changed only the timed call in
+primitive.lisp from (mixed-values 20000) to (mixed-values 200000).
+SBCL 2.6.10 ran separately on the same CPUs. Concurrent validation jobs
+affected elapsed time. CPU time includes worker threads.
+
+| 1,200,000 calls | Elapsed ms | CPU ms | Bytes allocated |
+| --- | ---: | ---: | ---: |
+| d989c990 | 895.6 | 564.3 | 99,200,000 |
+| Experimental linear history | 528.5 | 257.1 | 0 |
+| a7559a68 type table | 569.3 | 258.2 | 0 |
+| SBCL | 29.0 | 14.7 | 0 |
+
+Both experiments bypassed the argument list and the remaining general
+method machinery on eligible hits. The measurements show no clear CPU
+advantage for indexing over searching six types. Indexing bounds the
+lookup cost as the history grows. EGCL still took about 18 times the
+SBCL CPU time. In the original 120,000-call test, all 20 samples of
+each experimental version reported zero bytes allocated.
+
+CL-JSON often supplies the optional stream to ENCODE-JSON. Commit
+689340ce extends the table lookup to this case. Four fresh pairs
+alternated order on CPUs 0 and 1 for CL-JSON and 2 and 3 for YASON.
+Times below are medians in seconds. CL-JSON CPU uses process ticks
+between GO and BENCH-DONE. YASON uses Lisp TIME.
+
+| Workload | a7559a68 elapsed | 689340ce elapsed | a7559a68 CPU | 689340ce CPU |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 14.218 | 13.570 | 13.315 | 12.785 |
+| YASON integers and strings | 2.613 | 2.775 | 2.513 | 2.502 |
+
+CL-JSON improved in all four pairs on both measures. YASON allocated
+391,447,904 bytes instead of 396,247,824 but lost two elapsed pairs.
+The comparison isolates the optional argument change. It does not
+remeasure the full branch against the original release or SBCL.
+
+A separate live compiler check added &optional y to CLASSIFY-VALUE
+and each of its methods in primitive.lisp and supplied NIL as the
+second argument in the loop. With 120,000 calls per sample and four
+fresh alternating pairs on CPUs 2 and 3, extending the compiler's
+next-method analysis to live methods with extra parameters changed
+the medians from 71.00 to 36.20 ms elapsed and from 69.06 to 41.52 ms
+CPU. Allocation fell from 24,640,000 to 3,840,000 bytes per sample.
+The remaining 32 bytes per call are consistent with the entry point
+building the rest list and then prepending the required argument.
+
+### Application checkpoint at ef7f180e
+
+[Elapsed time chart](json-goal.svg) for four fresh processes per
+implementation, reversing the order each round on shared Linux x86-64
+with concurrent validation jobs. Both EGCL builds used default tiering.
+Medians are in seconds. The last column counts elapsed wins against
+eeef5066. CL-JSON used CPUs 2 and 3 with process ticks around the
+measured region. YASON used Lisp TIME on CPUs 8 and 9 for integers
+and strings and CPUs 10 and 11 for decimals.
+
+| Workload | eeef5066 elapsed | ef7f180e elapsed | SBCL 2.6.10 elapsed | eeef5066 CPU | ef7f180e CPU | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 23.9198 | 13.3432 | 1.8840 | 21.540 | 12.760 | 4/4 |
+| YASON integers and strings | 10.5902 | 10.0986 | 0.1565 | 5.228 | 4.413 | 2/4 |
+| YASON decimals | 6.8040 | 4.1696 | 0.1595 | 3.175 | 1.962 | 4/4 |
+
+CL-JSON elapsed fell 44.2% and CPU fell 40.8%. The elapsed gap to
+halving the original time was 1.38 seconds. EGCL still took 7.1 times
+as long as SBCL. Shared host load affected elapsed time substantially.
+The four original CL-JSON times ranged from 22.68 to 30.17 seconds.
+
+### Passing the optional argument directly
+
+In bfeda7a6 the x86-64 T1 entry for CLASSIFY-VALUE in the optional
+probe checks for two register arguments before saving a rest list.
+The branch at +0x7f now skips the helper for two arguments. Previously
+the branch at +0x63 skipped it for at most one. The guarded hit also
+avoids prepending the required argument to that list.
+
+```asm
+mov [rbp-0x10], rsi
+cmp rcx, 2
+jbe empty_rest
+```
+
+Four alternating pairs on CPUs 4 and 5 reduced allocation from
+3,840,000 bytes to zero in all 20 samples of 120,000 calls each.
+Median process CPU was essentially flat at 39.03 vs 39.12 ms.
+Comparing ef7f180e with bfeda7a6 separately on CPUs 0 and 1,
+CL-JSON CPU fell in all four pairs, from a median 12.800 to 12.615
+seconds. Median elapsed fell from 13.642 to 13.484 seconds.
+On CPUs 6 and 7 YASON integers and strings allocated 385,687,968
+bytes instead of 391,447,904 but median elapsed rose from 4.612 to
+5.028 seconds. Each version won two elapsed pairs.

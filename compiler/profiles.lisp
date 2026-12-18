@@ -228,6 +228,58 @@ An unobserved edge remains possible even when its sample count is zero."
                   decisions)))))
     (sort decisions #'< :key #'first)))
 
+(defun completed-trip-home (region edge)
+  ;; A header exit ends one activation of this loop. Express
+  ;; each trip threshold in terms of the counter visible at that exit.
+  (let* ((head (natural-loop-header region))
+         (backs (natural-loop-backedges region))
+         (block (arc-from edge))
+         (incoming (bb-incoming block))
+         (forms (bb-instructions block))
+         (test (car (last forms))))
+    (when (and (member (arc-kind edge) '(:exit :eq :next))
+               (member (instruction-op test) '(:branch-real-ge :branch-eq :exit-ge :exit-lt))
+               ;; Only the first decision after the header poll measures
+               ;; exhaustion. A later RETURN can also dominate the latch.
+               (null (rest incoming)) (eq (arc-from (first incoming)) head)
+               (equal (mapcar #'instruction-op (bb-instructions head)) '(:label :poll))
+               (loop for inst in forms until (eq inst test)
+                     always (member (instruction-op inst) '(:copy :constant)))
+               (null (rest backs))
+               (dominates-block-p block (arc-from (first backs))))
+      (let ((entry (first (bb-outgoing (natural-loop-preheader region)))))
+        ;; Equality can test the induction variable on either side.
+        (loop for input in (instruction-inputs test)
+              for home in (instruction-reads test)
+              for counter = (copy-source input)
+              for slot = (position counter (bb-parameters head))
+              when (and slot (eq :phi (ssa-name-origin counter))) do
+                (let ((seed (literal-step (nth slot (arc-arguments entry))))
+                      (step (latch-stride counter (nth slot (arc-arguments (first backs))))))
+                  (when (and (integerp seed) (<= +fix-low+ seed +fix-high+) (integerp step))
+                    (let ((limits (loop for n in (egcl.abi::trip-thresholds)
+                                        collect (+ seed (* step n)))))
+                      (when (every (lambda (x) (<= +fix-low+ x +fix-high+)) limits)
+                        (return (values (list home limits (arc-kind edge))
+                                        (instruction-id test))))))))))))
+
+(defun add-completed-trip-sites (core sites)
+  ;; Only the full profiling driver loads the graph builder. Ordinary
+  ;; T1 compilation and bounded operand sampling never construct SSA.
+  (when (and (find :jump (core-function-operations core) :key #'second)
+             (some (lambda (op)
+                     (and (member (second op) '(:branch-real-ge :branch-eq :exit-ge :exit-lt))
+                          (not (member (first op) (core-function-trip-tests core)))))
+                   (core-function-operations core)))
+    (handler-case
+        (multiple-value-bind (cfg loops) (build-loop-ssa core 1 1)
+          (declare (ignore cfg))
+          (dolist (region loops)
+            (dolist (edge (natural-loop-exits region))
+              (multiple-value-bind (counter site) (completed-trip-home region edge)
+                (when counter (setf (gethash site sites) counter))))))
+      (t2-decline () nil))))
+
 (defun mostly-long-loops-p (snapshot cfg test)
   ;; Branch samples are weighted by iterations. Require independent
   ;; evidence that a majority of completed invocations also ran long.
@@ -331,8 +383,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                       (setf (gethash (list definition 1 id kind) (profile-snapshot-sites view))
                             site)))))
            (case op
-             ((:branch-eq :branch-nil) (transfer egcl.abi::+profile-branch+))
-             ((:exit-ge :exit-lt)
+             (:branch-nil (transfer egcl.abi::+profile-branch+))
+             ((:exit-ge :exit-lt :branch-eq :branch-real-ge)
               (transfer egcl.abi::+profile-branch+)
               (transfer egcl.abi::+profile-trips+))
              (:aref (transfer egcl.abi::+profile-layout+))

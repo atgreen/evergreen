@@ -508,6 +508,20 @@ pub(super) unsafe extern "C" fn capture(
     }
 }
 
+// THE checks only the primary. Leave the entire packet rooted, including
+// the tail, until its actual consumer runs. Empty packets may have stale
+// prefix words, so never read the first word without checking the count.
+pub(super) unsafe extern "C" fn peek_primary(exec: *const Execution) -> usize {
+    let exec = unsafe { &*exec };
+    let packets = unsafe { &*exec.packets.cast::<Packets>() };
+    let slot = &packets.slots[packets.depth - 1];
+    if slot.prefix[0] == 0 {
+        exec.nil
+    } else {
+        slot.prefix[1]
+    }
+}
+
 // The caller consumes the prefix immediately before any slot can be reused.
 pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
     let exec = unsafe { &mut *exec };

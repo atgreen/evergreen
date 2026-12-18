@@ -4,7 +4,7 @@
 ;;; replaces or appends (GitHub #1003). SBCL loses the old file on an
 ;;; aborted :SUPERSEDE, so tests/asdf/close-abort.py checks that case.
 (progn
-  (defun close-test-path (label) (format nil "/tmp/egcl-close-abort-~(~a~).txt" label))
+  (defun close-test-path (label) (format nil "egcl-close-abort-~(~a~).txt" label))
   (defun close-test-contents (path)
     (if (probe-file path) (with-open-file (s path) (or (read-line s nil) :empty)) :no-file))
   (defun close-test (label if-exists abort)

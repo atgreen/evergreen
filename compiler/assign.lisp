@@ -271,15 +271,31 @@ lets the overflow edge invert an in-place operation modulo word size."
                      (push pred work))))))
   parts)
 
+(defun immediate-arithmetic-use-p (machine name use)
+  (when (and (eq (live-use-kind use) :input)
+             (eq (machine-function-target machine) :x64))
+    (let* ((op (live-use-owner use)) (inst (machine-op-source op)))
+      (and (eq (machine-op-opcode op) :generic-arithmetic)
+           (member (instruction-op inst) '(:add :sub))
+           ;; The mixed single-float stub reads two registers.
+           (null (instruction-tag-hint inst))
+           (eq name (second (machine-op-inputs op)))
+           (not (eq name (first (machine-op-inputs op))))
+           ;; The tagged value must fit a sign-extended imm32.
+           (typep (instruction-immediate (ssa-name-origin name)) '(signed-byte 31))))))
+
 (defun recovery-literal (machine range)
-  ;; The constant has no ordinary use left after immediate selection.
-  ;; Require one segment with no edge or canonical template dependency.
+  ;; A local literal needs no storage if every use can materialize it.
+  ;; Keep both SSA operands for fixnum proofs and the original snapshot.
   (let* ((name (live-interval-name range)) (origin (ssa-name-origin name))
          (segments (live-interval-segments range)) (part (first segments)))
     (when (and (instruction-p origin) (eq :constant (instruction-op origin))
                (gethash (instruction-id origin) (machine-function-sites machine))
                (null (rest segments)) (not (live-segment-stay-home part))
-               (every (lambda (u) (eq (live-use-kind u) :recovery)) (live-segment-uses part))
+               (every (lambda (u)
+                        (or (eq (live-use-kind u) :recovery)
+                            (immediate-arithmetic-use-p machine name u)))
+                      (live-segment-uses part))
                (let* ((blocks (live-plan-blocks (machine-function-liveness machine)))
                       (block (aref blocks (bb-index (live-segment-block part)))))
                  (not (loop for p in (live-block-barriers block)
@@ -292,7 +308,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun tie-preferences (machine allocation groups)
   ;; Keep the original coloring units and priorities for fallback. A chain
   ;; is only a preference, and must never make overlapping fragments alias.
-  (let ((owner (make-hash-table))
+  (let ((owner (make-hash-table)) result-ties
         (positions (live-plan-positions (machine-function-liveness machine))))
     (dolist (group groups)
       (let ((chain (cons (length (rest group)) (copy-list (rest group)))))
@@ -302,12 +318,19 @@ lets the overflow edge invert an in-place operation modulo word size."
         (when (or (eq :copy (machine-op-opcode op))
                   (machine-op-tie op)
                   (and (eq :x64 (machine-function-target machine))
-                       (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                       (or (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                           (and (eq (machine-op-opcode op) :generic-arithmetic)
+                                (member (instruction-op (machine-op-source op)) '(:add :sub))))
                        (not (eq (first (machine-op-inputs op)) (second (machine-op-inputs op))))))
           (let* ((p (gethash op positions))
                  (input (fragment-at allocation (first (machine-op-inputs op)) p))
                  (result (fragment-at allocation (first (machine-op-outputs op)) (+ p 2)))
                  (a (gethash input owner)) (b (gethash result owner)))
+            ;; A return-only output has no coloring group. Remember the
+            ;; input fragment until real demand has been assigned.
+            (when (and a (null b) (eq (machine-op-opcode op) :generic-arithmetic))
+              (unless result-ties (setf result-ties (make-hash-table)))
+              (setf (gethash (fragment-name result) result-ties) input))
             (when (and a b (not (eq a b))
                        (not (loop for x in (rest a) thereis
                               (some (lambda (y) (fragments-conflict-p x y)) (rest b)))))
@@ -316,7 +339,7 @@ lets the overflow edge invert an in-place operation modulo word size."
               (dolist (f (rest b)) (setf (gethash f owner) a))
               (incf (car a) (car b))
               (setf (cdr a) (nconc (rest b) (rest a))))))))
-    owner))
+    (values owner result-ties)))
 
 (defun color-spills (allocation blocks spills)
   ;; Process spills in start order. Only the latest end at each slot
@@ -362,11 +385,11 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let ((allowed (register-bank (machine-function-target machine))))
     (every (lambda (r) (member r allowed)) bank)))
 
-(defun retain-recovery-registers (machine allocation blocks available place)
-  ;; A reused operation may now need its former inputs only in its
-  ;; snapshot. Carry an existing register along a single edge if it is
-  ;; still free after all real demand. Never displace a spill or root.
-  (dolist (b (machine-function-reused-blocks machine))
+(defun retain-edge-registers (candidates allocation blocks available place)
+  ;; Snapshot-only inputs and terminal results carry no register demand.
+  ;; Keep an incoming register if still free after coloring real uses.
+  ;; Never displace a spill or a forced home.
+  (dolist (b candidates)
     (let ((edge (first (bb-incoming b))))
       (when (and edge (null (rest (bb-incoming b))))
         (let ((start (live-block-start (aref blocks (bb-index b))))
@@ -393,6 +416,7 @@ lets the overflow edge invert an in-place operation modulo word size."
          (allocation (make-assignment :bank bank :fragments table
                                       :splits (make-hash-table) :edges (make-hash-table)))
          (results (result-registers (machine-function-target machine)))
+         (retain (machine-function-reused-blocks machine))
          groups spills returns)
     (assert (and (valid-register-bank-p machine bank)
                  (= (length bank) (length (remove-duplicates bank)))))
@@ -452,11 +476,14 @@ lets the overflow edge invert an in-place operation modulo word size."
       ;; computed results spare registers only after ordinary uses have
       ;; been colored. Try secondary and tertiary ABI registers first,
       ;; including when one value also supplies the primary result.
-      (loop for block across (machine-function-blocks machine)
+      (loop for b in (cfg-blocks (machine-function-cfg machine))
+            for block = (aref (machine-function-blocks machine) (bb-index b))
             for op = (car (last block))
             when (and op (eq :return (instruction-op (machine-op-source op)))
                       (null (machine-op-clobbers op)))
-              do (push (machine-op-inputs op) returns))
+              do (push (machine-op-inputs op) returns)
+                 (when (and incoming (null (rest block)))
+                   (push b retain)))
       (dolist (family (allocation-families machine))
         (let* ((parts (loop for range in family
                             for pieces = (split-interval range live)
@@ -464,9 +491,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                             do (setf (gethash (live-interval-name range) table) pieces)
                                (index-fragments allocation (live-interval-name range) pieces)
                                (when literal
-                                 (assert (and (null (rest pieces))
-                                              (zerop (fragment-weight (first pieces)))))
-                                 (setf (fragment-location (first pieces)) literal))
+                                 (assert (null (rest pieces)))
+                                 (setf (fragment-weight (first pieces)) 0
+                                       (fragment-location (first pieces)) literal))
                             append pieces))
                (active (loop for part in (extend-register-demand parts live)
                              when (plusp (fragment-weight part)) collect part)))
@@ -479,7 +506,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                            (loop for f in active sum (- (fragment-end f) (fragment-start f))))
                         active)
                   groups))))
-      (let ((ties (when *prefer-ties* (tie-preferences machine allocation groups))))
+      (multiple-value-bind (ties result-ties)
+          (when *prefer-ties* (tie-preferences machine allocation groups))
         (loop for (priority . pieces) in (stable-sort (nreverse groups) #'higher-priority-p :key #'car)
               unless (fragment-location (first pieces)) do
                 (let* ((chain (and ties (gethash (first pieces) ties)))
@@ -490,12 +518,17 @@ lets the overflow edge invert an in-place operation modulo word size."
                   (when try (setf (car chain) 0))
                   (dolist (piece (if shared (rest chain) pieces))
                     (let ((loc (or common (choose (list piece)))))
-                      (if loc (place loc piece) (push piece spills)))))))
-      (dolist (args returns)
-        (loop for name in (rest args) for r in (rest results) do (try-result name r)))
-      (dolist (args returns) (mapc #'try-result args))
-      (when (machine-function-reused-blocks machine)
-        (retain-recovery-registers machine allocation blocks #'available #'place))
+                      (if loc (place loc piece) (push piece spills))))))
+        (dolist (args returns)
+          (loop for name in (rest args) for r in (rest results) do (try-result name r)))
+        (when result-ties
+          (dolist (args returns)
+            (dolist (name args)
+              (let* ((input (gethash name result-ties)) (loc (and input (fragment-location input))))
+                (when (eq (first loc) :reg) (try-result name (second loc)))))))
+        (dolist (args returns) (mapc #'try-result args)))
+      (when retain
+        (retain-edge-registers retain allocation blocks #'available #'place))
       (maphash (lambda (name parts)
                  (dolist (part parts)
                    (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
@@ -700,26 +733,28 @@ lets the overflow edge invert an in-place operation modulo word size."
                (assert (and (member code '(:guard-add :guard-sub))
                             (not (cfg-origins cfg))
                             (guarded-range-safe-p machine op block)))))
-            (when (eq code :octet-read)
+            (when (or (eq code :octet-read)
+                      (and (eq code :vector-read) (or (null checks) (consp (cdar checks)))
+                           (eq (instruction-op (machine-op-source op)) :aref)))
               (let* ((owner (copy-source (first args)))
                      (home (ssa-name-variable owner))
-                     (size (vector-loop-minimum machine block op))
+                     (size (sampled-read-minimum machine block op))
                      (check (first checks)))
                 (assert (and (eq (instruction-op (machine-op-source op)) :aref)
-                             (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)
-                             ;; On the guarded path the invariant length
-                             ;; is a nonnegative fixnum. The checked
-                             ;; stride cannot overflow on the last trip.
-                             ;; This proves the subscript even if generic
-                             ;; LENGTH lost its range at a list/vector join.
+                             (eql (machine-op-immediate op)
+                                  (if (eq code :octet-read) egcl.abi::+octet-vector-layout+
+                                      egcl.abi::+simple-vector-layout+))
+                             ;; Recompute the minimum from the mask or
+                             ;; checked induction, independently of the
+                             ;; subscript tag facts used by selection.
                              (member mask '(0 2)) size
                              (not (or (core-function-minimum (cfg-core cfg))
                                       (core-function-rest-p (cfg-core cfg))))
                              (< home (core-function-arity (cfg-core cfg)))
                              (= 1 (length checks)) (= home (first check))
-                             (eq (second check) :octets)
+                             (eq (second check) (if (eq code :octet-read) :octets :vector))
                              (let ((site (gethash (fourth check) (machine-function-sites machine))))
-                               (and site (eq (machine-op-opcode site) :octet-read)))
+                               (and site (eq (machine-op-opcode site) code)))
                              (<= size (third check) #x3fffffff)))))
             (when (and (eq code :vector-read) (eq (instruction-op (machine-op-source op)) :svref))
               (let* ((owner (copy-source (first args)))
@@ -903,7 +938,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                      bank))
 
 (defun assign-helper-cfg (cfg regions observations)
-  (when observations (apply-operand-observations cfg observations t))
+  (when observations
+    (apply-operand-observations
+     cfg observations
+     (lambda (block args)
+       (or (masked-index-minimum (second args))
+           (and regions (not (cfg-origins cfg)) (vector-index-minimum regions block args))))))
   (let* ((analysis (analyze-ranges cfg :regions regions :guard-counters t))
          (low (and (not (cfg-origins cfg)) (masked-arithmetic-sites cfg analysis (null regions))))
          (machine (select-machine-function cfg regions analysis :x64 (and observations :profile) low)))
@@ -921,7 +961,7 @@ lets the overflow edge invert an in-place operation modulo word size."
             (let* ((candidate (assign-helper-cfg moved loops observations))
                    (guard (assoc owner (machine-function-entry-checks candidate))))
               (when (and guard (or (eql (cdr guard) 0)
-                                   (and (consp (cdr guard)) (eq (second guard) :octets))))
+                                   (and (consp (cdr guard)) (member (second guard) '(:octets :vector)))))
                 (return-from build-helper-machine candidate)))))))
     (assign-helper-cfg cfg regions observations)))
 

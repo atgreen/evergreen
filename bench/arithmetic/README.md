@@ -609,10 +609,10 @@ a block. SPEED uses speed 3 and safety 1. TYPED adds type declarations
 and NOTINLINE with the same mutable simple vector.
 
 Run `python3 bench/parity.py build/parity.csv --archive build/parity.txt`.
-The analyzer checks each recorded loop address against its disassembly
-and compares installed text hashes across blocks before saving the
-compact archive. It keeps one disassembly per kernel and tier at entry
-offset zero and one verified common profile per kernel. Keep the full
+The analyzer runs objdump again at each recorded entry address, checks
+the saved disassembly and loop address, and compares installed text
+hashes across blocks. It keeps one disassembly per kernel, tier and
+placement and one verified common profile per kernel. Keep the full
 artifacts if the profiles or code vary. Omit `--archive` to recompute
 the timing decision from a saved CSV alone.
 
@@ -744,6 +744,49 @@ The expected exit status is 1 for the inconclusive comparison.
 To reproduce the aligned pilot from the repository root, run
 `PYTHONPATH=bench python3 -c 'import adaptive as a; a.KERNELS=("ARITHMETIC",); a.run(a.Path("build/aligned.csv"), 2, 0)'`.
 The complete gate still uses the default two kernels and 21 blocks.
+
+## Automatic promotion after binding guard reuse
+
+At `2dcc379b3` on Linux x86-64, Core Ultra 7 255H, CPU 3, powersave,
+SBCL 2.6.10, run `python3 bench/adaptive.py build/paired.csv --cpu 3`.
+Use the analyzer from `d3c21a6f` or later with
+`python3 bench/parity.py build/paired.csv --archive build/paired.txt`
+to retain disassembly for every placement. The [462 samples](parity-2dcc379b3.csv)
+cover 21 randomized blocks. The [archive](parity-2dcc379b3.txt) contains
+16 verified listings, text hashes and the two common T1 profiles.
+
+All 168 AUTO processes promoted after two training calls. There were
+zero steady exits across 15,676 timed AUTO calls and
+336 expected exits in separate AUTO recovery probes.
+Each cell gives the median paired ratio and 95% bootstrap interval.
+Values below one favor AUTO. Cycles help explain timing variation.
+Only wall and CPU time decide parity with SPEC.
+
+| Kernel | Offset | AUTO/SPEC wall | AUTO/SPEC CPU | AUTO/SPEC cycles | AUTO/TYPED wall |
+|---|---:|---:|---:|---:|---:|
+| ARITHMETIC | 0 | 1.0033 [0.9981, 1.3905] | 0.9987 [0.9978, 1.3913] | 0.9996 [0.9994, 1.0000] | 0.9536 [0.9451, 0.9599] |
+| ARITHMETIC | 16 | 0.9716 [0.9644, 0.9748] | 0.9720 [0.9680, 0.9737] | 0.9721 [0.9719, 0.9724] | 0.9539 [0.9509, 0.9556] |
+| ARITHMETIC | 32 | 0.9968 [0.9831, 1.0647] | 0.9970 [0.9811, 1.0631] | 0.9988 [0.9986, 0.9991] | 0.9575 [0.9456, 1.0247] |
+| ARITHMETIC | 48 | 1.0011 [0.9873, 1.0150] | 0.9992 [0.9892, 1.0016] | 0.9998 [0.9994, 1.0000] | 0.9546 [0.9459, 0.9570] |
+| NAMED | 0 | 0.6396 [0.6373, 0.6415] | 0.6390 [0.6372, 0.6398] | 0.6387 [0.6360, 0.6390] | 0.2833 [0.2806, 0.2852] |
+| NAMED | 16 | 0.6312 [0.6303, 0.6337] | 0.6322 [0.6305, 0.6342] | 0.6325 [0.6310, 0.6329] | 0.2825 [0.2805, 0.2837] |
+| NAMED | 32 | 0.6610 [0.6343, 0.6645] | 0.6618 [0.6346, 0.6664] | 0.6602 [0.6562, 0.6622] | 0.2941 [0.2922, 0.2962] |
+| NAMED | 48 | 0.6392 [0.6338, 0.6409] | 0.6386 [0.6368, 0.6403] | 0.6390 [0.6372, 0.6405] | 0.2827 [0.2817, 0.2860] |
+
+NAMED passes at every placement. Its four-element AUTO group checks
+the binding at the first element and again at the scalar tail entry.
+It retires 11.5 instructions per element against SPEC's 15. ARITHMETIC
+retires 10 in both tiers. Only offset 16 passes both timing bounds for
+ARITHMETIC. At offset zero the median cycle ratio is close to one,
+but effective cycles per CPU nanosecond range from 2.29 to 4.77 for
+AUTO and 4.65 to 4.76 for SPEC. The measurements leave the cause of
+the frequency variation unresolved.
+
+All placements beat default and speed-3 SBCL on wall time. The typed
+SBCL comparison is inconclusive for ARITHMETIC at offset 32. TYPED
+uses NOTINLINE for NAMED. Keep all samples and retain SPEC. Running
+`python3 bench/parity.py bench/arithmetic/parity-2dcc379b3.csv`
+returns 1 because the timing criteria remain unmet.
 
 ## Grouping after inlining
 
@@ -4808,3 +4851,73 @@ the guard, moving the two products from 0xa9/0xb2 to 0xb9/0xc2.
 
 The flag alternates predictably and both multipliers are constants.
 These timings do not estimate the cost of unpredictable branches.
+
+### Scalar double products and quotients
+
+Compare default builds of 37f768771 and the candidate on Linux x86-64
+(Core Ultra 7 255H, powersave, pinned to CPU 4 with taskset). Evaluate
+one definition per fresh REPL, substituting / for * in the second run.
+
+```lisp
+(defun reverse-add (n x y)
+  (dotimes (i n x) (setq x (* y x))))
+```
+
+For multiplication use x = 1d0 and y = 1.0000000000000002d0. For division
+use x = 2d0 and y = 6d0, so the result alternates between 3 and 2.
+Run 1,024 steps in T1, then ten calls of 30,780 steps separated by
+10 ms. Continue training until (egcl-ext:function-tier 'reverse-add)
+returns 2. Warm up with one million steps. Time repeated million-step
+calls with GET-INTERNAL-RUN-TIME, checking each result against
+1.0000000002220446d0 or 2d0 respectively. Use 12 calls for the baseline
+and 350 products or 110 quotients of one million steps each for the
+candidate. Confirm tier 2 again after timing.
+
+Median CPU ns per step over 21 randomized blocks. Intervals are the
+2.5th and 97.5th percentiles of 10,000 bootstrap resamples of the
+median paired ratio (seed 4321). The placement control inserts 16 NOPs
+before the step label in emit-double-reduction, shifting the arithmetic
+instruction from offset 19 to 35 modulo 64.
+
+| Operation | Before | After | Shifted | After / before (95% interval) |
+|---|---:|---:|---:|---:|
+| y * x | 76.46 | 0.853 | 0.854 | 0.01118 [0.01002, 0.01121] |
+| y / x | 43.41 | 2.119 | 2.120 | 0.05484 [0.04494, 0.05544] |
+
+The installed code grows from 320 to 1,054 bytes including recovery.
+For 513 steps with x = 2d0 and y = 1d0, allocation drops from 8,208
+to 16 bytes for either operation. These loops isolate repeated calls
+with stable bindings and double operands.
+
+### Repeated double operands
+
+Use the scalar protocol above with baseline 78fe1d986 and this body,
+substituting + for * for doubling.
+
+```lisp
+(defun self-step (n x)
+  (dotimes (i n x) (setq x (* x x))))
+```
+
+Start squaring at -1d0 and doubling at 0d0 so a million steps stay
+finite. Check 1d0 and 0d0 respectively. Use 12 baseline calls, 350
+candidate calls for squaring and 110 for doubling. The 513-step
+allocation probe starts both at 1d0. Each drops from 8,208 bytes to
+16. The arithmetic instruction reads XMM0 twice, with no loop spills.
+Including recovery, code grows from 307 to 980 bytes for squaring
+and from 424 to 1,059 bytes for doubling.
+
+| Operation | Before | After | Shifted | After / before (95% interval) |
+|---|---:|---:|---:|---:|
+| x * x | 29.00 | 0.642 | 0.643 | 0.02215 [0.02212, 0.02219] |
+| x + x | 21.82 | 0.442 | 0.444 | 0.02035 [0.02025, 0.02057] |
+
+CPU ns per step, 21 paired blocks on CPU 4. The 16-byte shift moves
+MULSD from offset 19 to 35 and ADDSD from 57 to 9 modulo 64. These
+stable inputs measure throughput. The worker tests use changing
+values across polls and check overflow recovery separately.
+
+A separate control with untyped SBCL 2.6.10 (speed 3, safety 1,
+debug 0) on CPU 4 used generic arithmetic calls. Five warmup and
+50 measured million-step calls per process gave median CPU times
+of 4.22 and 4.23 ns per step respectively over 21 processes.

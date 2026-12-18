@@ -94,6 +94,7 @@ fn native_pipeline() {
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
+    check_packed_reader(&files);
     check_native_cards(&files);
     check_octet_guard(&files);
     array::check(&mut Window::reserve(1).unwrap(), |w, id| {
@@ -110,6 +111,7 @@ fn native_pipeline() {
     check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
+    check_mixed_packing(&files);
     check_profile(&files);
     check_pruned_ssa(&files);
     check_assigned(&files);
@@ -189,6 +191,24 @@ fn native_pipeline() {
         .install_specialized(verify(&files["GROUP-PROFILE"]).unwrap(), base, &[])
         .unwrap();
     rotation::grouped(&mut loops, [base, profiled], true);
+    {
+        use iced_x86::{Decoder, DecoderOptions, Mnemonic::*};
+        let low = isize::MIN as usize;
+        let high = isize::MAX as usize - 1;
+        for (id, branch) in [(hot, Ja), (profiled, Jbe)] {
+            let ops = Decoder::new(64, loops.text(id).unwrap(), DecoderOptions::NONE)
+                .into_iter()
+                .map(|i| i.mnemonic())
+                .collect::<Vec<_>>();
+            assert!(ops.windows(4).any(|s| s == [Sub, Jge, Cmp, branch]));
+            // Either direction overflows signed subtraction. Only the
+            // ascending interval should enter the body and fault on AREF.
+            let v = loops.conses.vector(1, 2).unwrap();
+            let got = unsafe { loops.invoke(id, &[high, low, 0, v, 6]) }.unwrap();
+            assert_eq!(got, [3, 6, high, v]);
+            assert_eq!(unsafe { loops.invoke(id, &[low, high, 0, v, 6]) }, Err(2));
+        }
+    }
     let base = loops
         .install(verify(&files["SV-ENTRY-BASE"]).unwrap())
         .unwrap();
@@ -394,6 +414,11 @@ fn native_pipeline() {
     assert!(after.0 < before.0 && after.1 < before.1);
     // Run unspecialized arithmetic directly, without a guard exit to T1.
     let mut numbers = Window::reserve(1).unwrap();
+    // A returning declaration-error helper must still fail closed.
+    for name in ["NUMERIC-FAILURE", "NUMERIC-FAILURE-T2"] {
+        let body = numbers.install(verify(&files[name]).unwrap()).unwrap();
+        assert_eq!(unsafe { numbers.invoke(body, &[]) }, Err(4));
+    }
     let nil = numbers.conses.nil();
     let min = 1usize << 63;
     let max = min - 2;
@@ -658,6 +683,68 @@ fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(result, [24, 36, 2, 0]);
 }
 
+fn check_packed_reader(files: &HashMap<String, Vec<u8>>) {
+    // The guard needs a callable identity that does not exist yet
+    // when the caller is installed. Rebinding must take the slow call.
+    let caller = verify(&files["PACKED-CALLER"]).unwrap();
+    assert_eq!(caller.guard_definitions().collect::<Vec<_>>(), [2]);
+    let newer = verify(&files["PACKED-REPLACEMENT"]).unwrap();
+    assert!(matches!(
+        Window::link_compiler(vec![caller, newer], 0, &[], 0, &[]),
+        Err(LoadError::Fixup)
+    ));
+    let caller = verify(&files["PACKED-CALLER"]).unwrap();
+    let reader = verify(&files["PACKED-READER"]).unwrap();
+    let mut w = Window::link_compiler(vec![caller, reader], 0, &[], 0, &[]).unwrap();
+    check_rx(w.entry(0).unwrap());
+    let object = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[22, 44]).unwrap();
+    let next = w.install(verify(&files["PACKED-REPLACEMENT"]).unwrap()).unwrap();
+    // SAFETY: the caller accepts a tagged instance and both callees are unary.
+    unsafe {
+        assert_eq!(w.invoke(0, &[object]).unwrap()[1], 44);
+        w.bind(1, next).unwrap();
+        assert_eq!(w.invoke(0, &[object]).unwrap()[1], object);
+        w.bind(1, 1).unwrap();
+        assert_eq!(w.invoke(0, &[object]).unwrap()[1], 44);
+    }
+}
+
+fn check_mixed_packing(files: &HashMap<String, Vec<u8>>) {
+    // Give these fixtures consecutive definition numbers in the unit.
+    let objects: Vec<_> = ["add1", "caller", "PROFILE", "add1", "caller"]
+        .iter()
+        .enumerate()
+        .map(|(slot, key)| {
+            let mut bytes = files[*key].clone();
+            bytes[28..32].copy_from_slice(&(slot as u32 + 1).to_le_bytes());
+            bytes
+        })
+        .collect();
+    let bodies = objects.iter().map(|obj| verify(obj).unwrap()).collect();
+    let mut w = Window::link_compiler(bodies, 0, &[], 0, &[]).unwrap();
+    for slot in [0, 3] {
+        let first = w.entry(slot).unwrap();
+        assert_eq!(first % 4096, 0);
+        assert_eq!(
+            w.entry(slot + 1).unwrap() - first,
+            w.text(slot).unwrap().len().next_multiple_of(16)
+        );
+        assert!(!w.has_entry_profile(slot));
+        check_rx(first);
+    }
+    assert!(w.has_entry_profile(2));
+    check_rx(w.entry(2).unwrap());
+    // SAFETY: Both callers use the verified fixnum leaf in slot zero.
+    unsafe {
+        assert_eq!(w.invoke(2, &[0, 20]).unwrap()[..3], [2, 20, 20]);
+        assert_eq!(w.invoke(4, &[80]), Ok([3, 84, 82, 80]));
+    }
+    assert!(w.hot_sites().is_empty());
+    assert!(w.drain_profiles().iter().any(|(site, counts)| {
+        site.definition == 3 && site.kind == egcl_runtime::abi::PROFILE_ENTRY && counts.heat == 1
+    }));
+}
+
 fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact: bool) {
     // Fresh compiler units share RX pages. A later live install must start
     // on its own page and preserve both the old code and the linkage cell.
@@ -878,7 +965,20 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
     w.bind(0, leaf).unwrap();
     let caller = w.install(body("GROUP-CALLER")).unwrap();
     let hot = w.install_specialized(body(name), caller, &[leaf]).unwrap();
-    let checks = Decoder::new(64, w.text(hot).unwrap(), DecoderOptions::NONE)
+    // Skip the six descriptor words after each inline exit jump.
+    // Decoding these data bytes as instructions can consume the start
+    // of the next basic block, including its binding check.
+    let obj = &files[name];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let mut text = w.text(hot).unwrap().to_vec();
+    for fix in (60..60 + 12 * word(48)).step_by(12) {
+        let kind = word(fix + 4) as u32;
+        if matches!(kind, egcl_runtime::abi::INLINE_CALL | egcl_runtime::abi::INLINE_LEAF) {
+            let descriptor = word(fix) + 4;
+            text[descriptor..descriptor + 24].fill(0x90);
+        }
+    }
+    let checks = Decoder::new(64, &text, DecoderOptions::NONE)
         .into_iter()
         .filter(|i| {
             i.mnemonic() == Mnemonic::Cmp
@@ -1457,35 +1557,40 @@ fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_shared_pair(files: &HashMap<String, Vec<u8>>) {
-    for count in [2, 6] {
-        let mut w = Window::reserve(3).unwrap();
+    for count in [2, 3, 4, 6] {
+        let mut w = Window::reserve(4).unwrap();
         let object = |name: &str| verify(&files[&format!("SAME-{name}{count}")]).unwrap();
+        let poll = w.install(verify(&files["SAME-POLL"]).unwrap()).unwrap();
+        w.bind(0, poll).unwrap();
         let reader = w.install(object("READ")).unwrap();
-        w.bind(0, reader).unwrap();
+        w.bind(1, reader).unwrap();
         let caller = w.install(object("CALL")).unwrap();
-        w.bind(1, caller).unwrap();
+        w.bind(2, caller).unwrap();
         let before = w.conses.cons(0, 0).unwrap();
         let baseline = unsafe { w.invoke_values(caller, &[42, 84], None) }.unwrap();
-        assert_eq!(baseline, [2, 42]);
+        assert_eq!(baseline, [2, 42, 84]);
         assert_eq!(w.conses.cons(0, 0).unwrap() - before, 32);
-        let mut job = w.begin_compilation(1, caller, &[]).unwrap();
+        let mut job = w.begin_compilation(2, caller, &[]).unwrap();
         let obj = object("HOT");
         w.capture_linked_guards(&mut job, &obj).unwrap();
         let hot = w.install_compilation(&job, obj).unwrap();
         w.promote(job, hot).unwrap();
         let before = w.conses.cons(0, 0).unwrap();
         let got = unsafe { w.invoke_values(hot, &[42, 84], None) }.unwrap();
-        assert_eq!(got, [2, 42]);
+        assert_eq!(got, [2, 42, 84]);
         assert_eq!(w.conses.cons(0, 0).unwrap() - before, 16);
         let child = w.conses.cons(20, 40).unwrap();
-        let got = unsafe { w.invoke_values(hot, &[child, 84], Some(&mut [])) }.unwrap();
+        let tail = w.conses.cons(60, 80).unwrap();
+        let got = unsafe { w.invoke_values(hot, &[child, tail], Some(&mut [])) }.unwrap();
         assert_eq!(got[0], 2);
         assert_ne!(got[1], child);
+        assert_ne!(got[2], tail);
+        assert_eq!(w.conses.fields(got[2]), Some((60, 80)));
         assert_eq!(w.conses.fields(got[1]), Some((20, 40)));
 
         // A replacement may expose both aliases. Resume at the constructor.
         let escape = w.install(object("ESCAPE")).unwrap();
-        w.bind(0, escape).unwrap();
+        w.bind(1, escape).unwrap();
         let got = unsafe { w.invoke_values(hot, &[42, 84], Some(&mut [])) }.unwrap();
         assert_eq!(w.last_deopts, 1);
         assert_eq!(got[0], got[1]);
@@ -1656,6 +1761,19 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
     let obj = &files["PATH-HOT-0"];
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
     let start = obj.len() - word(44);
+    // A miss at each depth stages just the active prefix, ending at
+    // the final tagged home of the innermost resumed function.
+    let mut depths = [false; 3];
+    for fix in (60..60 + 12 * word(48)).step_by(12) {
+        if word(fix + 4) == egcl_runtime::abi::INLINE_LEAF as usize {
+            let jump = start + word(fix);
+            let homes = word(jump + 12);
+            let base = word(jump + 20);
+            assert_eq!(word(jump + 24), base + homes);
+            depths[word(jump + 4) - 31] = true;
+        }
+    }
+    assert_eq!(depths, [true; 3]);
     let fix = (60..60 + 12 * word(48))
         .step_by(12)
         .find(|i| word(i + 4) == egcl_runtime::abi::INLINE_CALL as usize)
@@ -2536,6 +2654,24 @@ fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
+    // The indexed error helper owns all three arguments through a GC.
+    {
+        let mut w = Window::reserve(2).unwrap();
+        for (slot, key) in ["ROOT-CHAR-HANDLER", "ROOT-HANDLER"].iter().enumerate() {
+            let handler = w.install(verify(&files[*key]).unwrap()).unwrap();
+            w.bind(slot as u32, handler).unwrap();
+        }
+        let access = w.install(verify(&files["ROOT-CHAR-ACCESS"]).unwrap()).unwrap();
+        assert_eq!(w.metadata(access).unwrap().return_masks, [0, 0]);
+        let text = w.conses.string("a").unwrap();
+        let ch = (90 << 4) | egcl_runtime::abi::CHARACTER_TAG as usize;
+        assert_eq!(unsafe { w.invoke(access, &[text, 0, ch]) }.unwrap()[1], ch);
+        let pair = w.conses.cons(84, w.conses.nil()).unwrap();
+        let args = [pair, 2, ch];
+        let got = unsafe { w.invoke_values(access, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(w.conses.fields(got[0]), Some((84, w.conses.nil())));
+        assert_eq!(got[1..], [2, ch]);
+    }
     // The only call from the large reader is a terminal failure.
     // Collect in its callee and check that the original arguments survive.
     {
@@ -2638,6 +2774,23 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.last_deopts, 1);
     assert_eq!(w.conses.fields(got[0]), Some((84, nil)));
     assert_eq!(&got[1..], &[10, 2]);
+    // The allocation poll owns both inputs. At the next call only
+    // the new pair survives. The terminal CAR failure has no roots.
+    let list = w.install(verify(&files["ROOT-LIST"]).unwrap()).unwrap();
+    assert_eq!(w.metadata(list).unwrap().poll_masks, [6]);
+    assert_eq!(w.metadata(list).unwrap().return_masks, [8, 0]);
+    let nil = w.conses.nil();
+    let head = w.conses.cons(42, nil).unwrap();
+    let x = w.conses.cons(head, nil).unwrap();
+    let tail = w.conses.cons(84, nil).unwrap();
+    let got = unsafe { w.invoke_values(list, &[x, tail], Some(&mut [])) }.unwrap();
+    let (first, rest) = w.conses.fields(got[0]).unwrap();
+    assert_eq!(w.conses.fields(first), Some((42, nil)));
+    assert_eq!(rest, got[1]);
+    assert_eq!(w.conses.fields(rest), Some((84, nil)));
+    let got = unsafe { w.invoke_values(list, &[42, nil], Some(&mut [])) }.unwrap();
+    assert_eq!(got, [42]);
+
     let wide = w.install(verify(&files["ROOT-WIDE"]).unwrap()).unwrap();
     let meta = w.metadata(wide).unwrap();
     assert_eq!(meta.return_masks, [1 << 63, 1 << 63]);
@@ -3313,6 +3466,14 @@ fn check_assigned(files: &HashMap<String, Vec<u8>>) {
 
 fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
+    for (name, replay, expected) in [("T1-LITERAL-RETURN", true, 84), ("T1-COPY-RETURN", false, 22)] {
+        let id = w.install(verify(&files[name]).unwrap()).unwrap();
+        let points = &w.metadata(id).unwrap().resumes;
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0].pc == points[1].pc, replay);
+        let result = unsafe { w.invoke_values(id, &[22], None) }.unwrap();
+        assert_eq!(result, [expected]);
+    }
     let [base, off, on, folded] =
         ["RANGES-T1", "RANGES-OFF", "RANGES-ON", "SELECT-FOLD"].map(|key| {
             let body = w.install(verify(&files[key]).unwrap()).unwrap();
@@ -4841,6 +5002,11 @@ fn check_profile(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(2).unwrap();
     let bounded = &files["BOUNDED-TAGS"];
     let target = w.install(verify(bounded).unwrap()).unwrap();
+    // Budget one tag probe and its private histogram stub against
+    // the same loop with only entry and backedge counters.
+    let heat = w.install(verify(&files["HEAT-ONLY"]).unwrap()).unwrap();
+    let extra = w.text(target).unwrap().len() - w.text(heat).unwrap().len();
+    assert!(extra <= 192, "single tag profile added {extra} bytes");
     // A hot helper must retain enough real observations for promotion,
     // then stop writing this counter while the loop continues running.
     for visits in [20000, 30000] {

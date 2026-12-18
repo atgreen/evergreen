@@ -1,5 +1,26 @@
 # EGCL native compiler preview
 
+EGCL has two native execution tiers. **T1** quickly emits machine code
+from templates. **T2** optimizes hot functions. In the ordinary Linux
+x86-64 REPL, the background compiler can promote a function from T1
+to T2. Use `(egcl-ext:function-tier 'my-function)` to see which tier
+handles new calls.
+
+“Preview” refers to the host-driven compiler interface in this guide.
+Its script driver lets you force a tier or compare ways of generating
+T2 code.
+
+| Forced option on Linux x86-64 | Code for user functions | Trace |
+|---|---|---|
+| `--tier T1` | Template compiler | `tier=T1` |
+| `--tier T2` | Older optimizing compiler | `tier=T2` |
+| `--tier allocated` | General T2 with register allocation | `tier=T2 mode=assigned` |
+| `--tier ssa` | General T2 with fixed stack locations | `tier=T2 mode=stack` |
+
+Use `--tier allocated` to inspect the general optimizer directly.
+To test automatic promotion and its profile-based decisions, run the
+ordinary REPL without a forced tier.
+
 On Linux x86-64 install Rust with Cargo and SBCL. From the repository root run
 
 ```sh
@@ -82,7 +103,7 @@ before committing the result. A miss resumes the matching T1 operation.
 The trace counts one guard per such site across the compilation unit.
 This policy applies without profile feedback. Both diagnostics use the shared templates for
 calls and polls. Neither diagnostic performs speculative inlining or
-OSR. The usual `--tier T2` still uses the preview optimizer.
+OSR.
 
 ```sh
 target/release/egcl --tier allocated --trace --script tests/preview/sum.lisp 100

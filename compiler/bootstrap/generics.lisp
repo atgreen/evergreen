@@ -145,12 +145,16 @@
          (dispatch (mop-symbol s "%DISPATCH")) (tail (gensym))
          (a (gensym)) (b (gensym)) (ap (gensym)) (bp (gensym)))
     (case (generic-plan-arity plan)
-      (1 `(lambda (&optional (,a nil ,ap) &rest ,tail)
-            (if ,ap
+      ;; Keep a supplied second argument in its own home. A generic
+      ;; with one required argument may accept it as an optional value.
+      (1 `(lambda (&optional (,a nil ,ap) (,b nil ,bp) &rest ,tail)
+            (if ,bp
                 (if ,tail
-                    (,dispatch ',name ',state (cons ,a ,tail) ',profile)
-                    ,(guarded-primary-call s name state profile a nil))
-                (,dispatch ',name ',state nil ',profile))))
+                    (,dispatch ',name ',state (list* ,a ,b ,tail) ',profile)
+                    (,(mop-symbol s "%DISPATCH-OPTIONAL") ',name ',state ,a ,b ',profile))
+                (if ,ap
+                    ,(guarded-primary-call s name state profile a nil)
+                    (,dispatch ',name ',state nil ',profile)))))
       (2 `(lambda (&optional (,a nil ,ap) (,b nil ,bp) &rest ,tail)
             (if ,bp
                 (if ,tail
@@ -319,7 +323,19 @@
           (environment-macros env))
     env))
 
-(defun install-method-row (s plan qualifier body specs signature early &optional reader fields)
+#+egcl
+(defun method-ignores-next-p (core)
+  ;; Method bodies receive the continuation in argument home zero.
+  ;; Inspect lowered operands so macros, default forms and captures in
+  ;; nested functions all count. Unknown bodies keep their continuation.
+  (and core (plusp (core-function-arity core))
+       (not (loop for op in (core-function-operations core)
+                  thereis (member 0 (egcl.abi::decode-operands
+                                     (egcl.abi::core-contract (second op))
+                                     (cddr op) (core-function-homes core)))))))
+
+(defun install-method-row (s plan qualifier body specs signature early
+                           &optional reader fields ignores-next)
   (check-combination-qualifier (generic-plan-name plan) (generic-plan-signature plan) qualifier)
   ;; Qualifiers and ordered specializers identify a method. Keep the
   ;; private body identity distinct even when replacing a prior method.
@@ -328,7 +344,8 @@
                            qualifier body specs signature))))
     (setf (car (generic-plan-state plan))
           (cons (list* qualifier body specs signature
-                       (cond (fields (list method reader fields))
+                       (cond (ignores-next (list method reader fields t))
+                             (fields (list method reader fields))
                              (method (if reader (list method reader) (list method)))))
                 (remove-if (lambda (row) (and (equal qualifier (first row))
                                               (equal specs (third row))))
@@ -365,7 +382,7 @@
                                     (method-specializer s type))
                                   t))))
          (w (session-world s))
-         (body nil) (fields nil)
+         (body nil) (fields nil) (ignores-next nil)
          (next (gensym))
          (*source-environment* (method-environment s next)))
     (unless (or (consp (fourth (generic-plan-signature plan)))
@@ -387,18 +404,18 @@
           (return-from register-method nil))
         (if early
             (if (and (world-resident w)
-                     (eq qualifier :primary) (not reader) (null extra)
+                     (eq qualifier :primary) (not reader)
                      (member (length specs) '(1 2)))
-                ;; Keep small live bodies with their immutable method row.
-                ;; Temporary compiler helpers must not enter *LOADED-CORE*.
-                (multiple-value-setq (body fields)
+                ;; Check default forms and nested captures in the lowered
+                ;; body too. Only fixed arity bodies can be inline targets.
+                (multiple-value-setq (body fields ignores-next)
                   (funcall (session-helper-installer s) s (list* 'lambda params forms)
-                           *source-environment* nil nil nil :method))
+                           *source-environment* nil nil nil (if extra :method-proof :method)))
                 (setf body (compile-helper s params forms *source-environment*)))
             (progn
               (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
-    (install-method-row s plan qualifier body specs signature early reader fields)))
+    (install-method-row s plan qualifier body specs signature early reader fields ignores-next)))
 
 ;;; Attach a method closure to the live plan, as loading a FASL does.
 #+egcl

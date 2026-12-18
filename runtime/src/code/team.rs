@@ -1354,17 +1354,14 @@ locked! {
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
 }
 
-/// Reading, writing or clearing the value of an image (pinned) symbol
-/// touches only this thread's bindings or an atomic global word, and the
-/// pinned index query is pure. Those skip the heap lock. Heap symbols
-/// keep their values in the object table and stay locked, as do the
-/// function-cell modes, which publish into shared tables.
+/// Reads use local bindings or a symbol's value word. Pinned writes
+/// update local bindings or atomic globals. Heap writes still need the
+/// lock for object tables and the generational barrier.
 unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
-    let first = (len > 0).then(|| unsafe { *args });
-    let pinned = first.is_some_and(|symbol| {
-        unsafe { &*(*exec).chain.cast::<Chain>() }.pinned(symbol)
-    });
-    if mode == 8 || (matches!(mode, 0..=2) && pinned) {
+    let pinned_write = matches!(mode, 1 | 2)
+        && len > 0
+        && unsafe { (&*(*exec).chain.cast::<Chain>()).pinned(*args) };
+    if matches!(mode, 0 | 8) || pinned_write {
         return unsafe { super::control::symbol_cell(exec, mode, args, len) };
     }
     // READ-FUNCTION (9, or 13 after a missed inline probe) of an image
@@ -1385,12 +1382,6 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
         && unsafe { &*(*exec).heap.cast::<ConsSpace>() }.store_in_nursery(unsafe { *args }, mode == 7, unsafe { *args.add(1) })
     {
         return unsafe { *args.add(1) };
-    }
-    if mode == 0
-        && len == 2
-        && let Some(value) = unsafe { heap_symbol_value(exec, *args, *args.add(1)) }
-    {
-        return value;
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap_named(super::lockstat::Site::Symbol(mode));
@@ -1417,34 +1408,6 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_key"));
     unsafe { super::key_operation(exec, mode, args, len) }
-}
-
-/// Read a heap symbol's value without the heap lock: this thread's PROGV
-/// binding if it has one, otherwise the symbol's value word. A heap
-/// object's tagged pointer is its storage address plus the tag, so no
-/// object-table lookup is needed. A thread running Lisp is InLisp, so
-/// no collection can move the symbol meanwhile. Returns None for any
-/// other object, leaving it to the locked path.
-unsafe fn heap_symbol_value(exec: *mut Execution, symbol: usize, default: usize) -> Option<usize> {
-    use crate::abi::{HEAP_TAG, MARKER_TAG, SYMBOL_LAYOUT, TAG_MASK};
-    if symbol & TAG_MASK as usize != HEAP_TAG as usize {
-        return None;
-    }
-    let chain = unsafe { &*(*exec).chain.cast::<Chain>() };
-    let value = match chain.fresh_binding(symbol) {
-        Some(cell) => cell,
-        None => {
-            let base = symbol - HEAP_TAG as usize;
-            let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
-            if header as u32 != SYMBOL_LAYOUT {
-                return None;
-            }
-            // Block 2, word 0: the value. Stores are word-sized.
-            let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(base + 32);
-            unsafe { &*cell }.load(Ordering::Acquire)
-        }
-    };
-    Some(if value == MARKER_TAG as usize { default } else { value })
 }
 
 /// Boxing a double or making a closure needs no index or lock: the
@@ -1580,7 +1543,7 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
 /// Dynamic bindings, catch and unwind records live in the thread's own
 /// chain, and global values are atomic words, so control operations
 /// need no lock. PROGV reads its packet through the shared object
-/// table and keeps the heap lock.
+/// table or snapshots list cells and keeps the heap lock.
 unsafe extern "C" fn locked_control(
     exec: *mut Execution,
     owner: usize,
@@ -1588,7 +1551,7 @@ unsafe extern "C" fn locked_control(
     landing: usize,
     key: usize,
 ) -> usize {
-    if op != crate::abi::CTRL_PROGV {
+    if !matches!(op, crate::abi::CTRL_PROGV | crate::abi::CTRL_PROGV_LISTS) {
         return unsafe { super::control::control(exec, owner, op, landing, key) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };

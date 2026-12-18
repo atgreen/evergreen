@@ -24,29 +24,44 @@
              thereis (and (eql (aref observations i) site)
                           (dominant-profile-p (aref observations (+ i 4)) samples 32)))))
 
-(defun apply-operand-observations (cfg observations &optional helper)
+(defun masked-index-minimum (index)
+  ;; LOGAND with a nonnegative constant bounds any successful result,
+  ;; even for negative or bignum inputs. The tagged size must fit imm32.
+  (let ((op (ssa-name-origin (copy-source index))))
+    (when (and (instruction-p op) (eq :logand (instruction-op op)))
+      (loop for arg in (instruction-inputs op)
+            for mask = (literal-step arg)
+            when (typep mask '(integer 0 #x3ffffffe)) return (1+ mask)))))
+
+(defun apply-operand-observations (cfg observations &optional helper-read-p)
   ;; IDs refer to one unchanged Core body. The opcode determines
-  ;; whether the eligible count means octet layouts or fixnum pairs.
+  ;; whether the first two hit counts represent octet and simple-vector
+  ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
   (when observations
     (let ((sites (make-hash-table)))
-      (loop for i from 0 below (length observations) by (if helper +helper-sample-width+ 3)
+      (loop for i from 0 below (length observations) by (if helper-read-p +helper-sample-width+ 3)
             for samples = (aref observations (+ i 2))
             for site = (aref observations i)
             do (cond ((dominant-profile-p (aref observations (1+ i)) samples)
                       (setf (gethash site sites) t))
-                     ((and helper (>= samples 32)
+                     ((and helper-read-p (dominant-profile-p (aref observations (+ i 3)) samples))
+                      (setf (gethash site sites) :secondary))
+                     ((and helper-read-p (>= samples 32)
                            (>= (* 4 (aref observations (+ i 3))) samples))
                       (setf (gethash site sites) :mixed-add))))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
-          (when (and helper (eq (instruction-op inst) :aref)
-                     (eq t (gethash (instruction-id inst) sites)))
+          (when (and helper-read-p (eq (instruction-op inst) :aref))
             ;; This selects an exiting guard, never an unchecked load.
-            (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+            (case (gethash (instruction-id inst) sites)
+              ((t) (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+              (:secondary
+               (when (funcall helper-read-p block (instruction-inputs inst))
+                 (setf (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+)))))
           (when (member (instruction-op inst) '(:add :sub))
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-tag-hint inst) '((0 0))))
-              (:mixed-add
+              ((:mixed-add :secondary)
                (when (eq (instruction-op inst) :add)
                  (setf (instruction-tag-hint inst)
                        (list (list 0 egcl.abi::+single-tag+) (list egcl.abi::+single-tag+ 0)))))))))
@@ -95,7 +110,7 @@
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
-                        :array-size :svref)))))
+                        :array-size :svref :char :schar)))))
 
 (defun singleton-integer (fact)
   (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))
@@ -143,6 +158,8 @@
       ;; consumes the frame recipe, so live values can span the hit.
       ((and (member target '(:x64 :s390x :aarch64)) (eq op :inline-guard))
        (make-machine-op :source inst :opcode :template :inputs inputs
+                        :interval-proof (and analysis (eq target :x64)
+                                             (gethash inst (range-analysis-inputs analysis)))
                         :clobbers (ecase target
                                     (:s390x '(:flags :r8))
                                     (:aarch64 '(:flags :x9))
@@ -540,6 +557,8 @@ All incoming values of a phi must qualify, including every backedge."
   (let ((op (machine-op-opcode selected))
         (inputs (machine-op-inputs selected))
         (imm (machine-op-immediate selected)))
+    ;; Pruning retains the Core site for recovery but removes its operands.
+    (when (eq op :dead) (return-from encode-stack-operation))
     (when (eq op :copy)
       (funcall load-home 0 (ssa-name-variable (first inputs)))
       (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)

@@ -53,3 +53,15 @@
 (rnd (list (sqrt -4d0) (sqrt -4) (log -1d0) (cis 0d0) (phase -1) (phase 1d0) (abs (complex 3 4))))
 (mapcar (lambda (x) (type-of x)) (list (sqrt 2) (sqrt 2d0) (exp 1/2) (sin 1d0) (atan 1 2d0) (log 8 2)))
 (handler-case (log 0) (division-by-zero () :division-by-zero))
+
+;;; Exercise both signs of zero and the boundaries of each exponent range.
+(defun decimal-round-trip (x) (eql x (read-from-string (prin1-to-string x))))
+(mapcar #'decimal-round-trip (list 0.0 -0.0 0d0 -0d0 least-positive-single-float least-positive-normalized-single-float most-positive-single-float least-positive-double-float least-positive-normalized-double-float most-positive-double-float))
+(mapcar #'prin1-to-string (list 0.9999999999999999d0 1d0 1.0000000000000002d0 1.25d0 -15.3d0 2.5d-12 1.0d20))
+;; A floating zero exponent returns one in the contagious format.
+(mapcar (lambda (base) (expt base 0.0)) '(0 -3 5/7 0.0 -0.0d0 7d0))
+(mapcar (lambda (base) (expt base -0d0)) '(0 -3 5/7 0.0 -0.0d0 7d0))
+(defun round-single-integer (n) (truncate (float n 1.0)))
+(let ((mid (+ (ash 1 56) (ash 1 32)))) (mapcar #'round-single-integer (list (1- mid) mid (1+ mid) (- (1+ mid)))))
+(let ((mid (+ (ash 1 80) (ash 1 56)))) (mapcar #'round-single-integer (list (1- mid) mid (1+ mid) (- (1+ mid)))))
+(handler-case (float (ash 1 128) 1.0) (error () :overflow))

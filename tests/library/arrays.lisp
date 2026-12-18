@@ -53,3 +53,9 @@
 (funcall 'fill-pointer (make-array 3 :fill-pointer 2))
 (funcall 'bit (make-array 1 :element-type 'bit :initial-element 1) 0)
 (funcall 'sbit (make-array 1 :element-type 'bit :initial-element 1) 0)
+
+;; SUBSEQ copies the checked active range, preserving element type.
+(let* ((a (make-array 12 :element-type '(unsigned-byte 8) :initial-element 42 :fill-pointer 10)) (b (subseq a 1))) (setf (aref b 0) 255) (list (length b) (typep b '(vector (unsigned-byte 8))) (aref a 1) (aref b 0) (length (subseq a 10))))
+(let* ((a (bv "101010101011")) (b (subseq a 2 11))) (list (bit-vector-p b) (coerce b 'list)))
+(let* ((a (list 1 2 3 4 5)) (b (subseq a 1 4))) (setf (car b) 9) (list a b (subseq a 5)))
+(let* ((a (make-string 8200 :initial-element #\a))) (setf (char a 4098) #\λ (char a 8195) #\!) (let ((b (subseq a 3 8196))) (list (length b) (char-code (char b 4095)) (char-code (char b 8192)))))

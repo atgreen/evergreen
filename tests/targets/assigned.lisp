@@ -76,8 +76,9 @@
     (emit 6 3 3 '((1 :save-call nil 0 0) (2 :constant 0 0)
                   (3 :add 1 1 2) (4 :poll) (5 :return-saved)))
     (emit 7 1 1 '((1 :return)))
-    (emit 8 1 6 '((1 :save-call nil 0 0) (2 :poll) (3 :bind-values 1 2 3 4 5)
-                  (4 :return 1 2 3 4 5)))
+    ;; The peeked primary and the unconsumed packet must survive a poll.
+    (emit 8 1 6 '((1 :save-call nil 0 0) (2 :peek-primary 0) (3 :poll)
+                  (4 :bind-values 1 2 3 4 5) (5 :return 0 2 3 4 5)))
     (emit 9 1 5 '((1 :save-values 0 0 0 0) (2 :constant 0 9)
                   (3 :save-values 0) (4 :poll) (5 :bind-values 1)
                   (6 :bind-values 0 2 3 4) (7 :return 1 0 4 3)))

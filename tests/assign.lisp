@@ -65,6 +65,8 @@
            m)))
   (let ((m (compile-ops '((1 :copy 2 0) (2 :copy 3 2) (3 :copy 4 3)
                           (4 :constant 4 7) (5 :return 4)))))
+    ;; Stack emission sees the same pruned sites with no operands.
+    (assert (plusp (length (emit-selected-stack m))))
     (dolist (id '(1 2 3))
       (let ((op (live-site m id)))
         (assert (and (eq :dead (machine-op-opcode op))
@@ -91,6 +93,8 @@
                                 (3 :copy 4 0) (4 :jump end) (5 :label left)
                                 (6 :copy 4 1) (7 :label end) (8 :copy 5 0)
                                 (9 :add 6 1 5) (10 :return 3 4 6)) 9)))
+  (dolist (op '(:char :schar))
+    (assert (eq :leaf (selected `((1 ,op 3 0 1 0) (2 :return 0 1 2 3)) 1))))
   (assert (eq :guard-sub (selected '((1 :sub 3 0 1) (2 :sub 4 1 0) (3 :return 3 4)) 2)))
   (assert (eq :copy (selected '((1 :sub 3 0 1) (2 :call 4 0 2)
                                 (3 :sub 5 0 1) (4 :return 3 4 5)) 3)))
@@ -168,6 +172,36 @@
                       (10 :save-invoke nil 7 9 8 2) (11 :return 2)))
       (assert (null (match (substitute change (first change) ops :key #'first)))))))
 
+;; A writer hit has only one primary result. Preserve argument order,
+;; typed and raw slot checks, and every additional operation on misses.
+(let* ((desc '(:write 1 ((21 nil))))
+       (ops `((1 :structure 2 ,desc 1 0) (2 :return 2))))
+  (assert (equal desc (x64-writer-descriptor (test-core 2 3 ops))))
+  (assert (equal desc (x64-writer-descriptor
+                       (test-core 2 4 `((1 :copy 2 1) (2 :structure 3 ,desc 2 0) (3 :return 3))))))
+  (assert (null (x64-writer-descriptor
+                 (test-core 2 4 `((1 :copy 2 0) (2 :structure 3 ,desc 2 0) (3 :return 3))))))
+  (dolist (bad '((:write 1 ((21 :read-only))) (:write 1 ((21 (0 10))))
+                 (:write 1 ((21 (:field 1 :double)))) (:write 1 ((21 nil) (22 nil)))
+                 (:write -1 ((21 nil))) (:read 1 ((21 nil)))))
+    (assert (null (x64-writer-descriptor
+                   (test-core 2 3 `((1 :structure 2 ,bad 1 0) (2 :return 2)))))))
+  (dolist (bad (list `((1 :structure 2 ,desc 0 1) (2 :return 2))
+                     `((1 :structure 2 ,desc 1 0) (2 :return 1))
+                     `((1 :structure 2 ,desc 1 0) (2 :poll) (3 :return 2))))
+    (assert (null (x64-writer-descriptor (test-core 2 3 bad))))))
+
+(let ((ops (quote ((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil))) 0 1)
+                    (3 :return 2)))))
+  (assert (equal (quote (:test 9 ((21 nil))))
+                 (x64-predicate-descriptor (test-core 1 3 ops))))
+  (dolist (bad (quote (((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil) (22 nil))) 0 1)
+                        (3 :return 2))
+                       ((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil))) 1 0) (3 :return 2))
+                       ((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil))) 0 1) (3 :return 1))
+                       ((1 :symbol 0 9) (2 :structure 2 (:test nil ((21 nil))) 0 0) (3 :return 2)))))
+    (assert (null (x64-predicate-descriptor (test-core 1 3 bad))))))
+
 ;; A nonmatching reader must emit nothing before the ordinary call.
 (dolist (ops '(((1 :structure 1 (:read 0 ((7 :double))) 0) (2 :return 1))
                ((1 :structure 1 (:read 0 ((7 nil) (8 nil))) 0) (2 :return 1))
@@ -191,6 +225,13 @@
                 (assert (and (= revision 1) (eq kind :structure)))
                 (test-core 1 2 `((1 :structure 1 (:read 0 ((,definition nil))) 0)
                                  (2 :return 1)))) imports)))))
+  (let ((optional '((1 :constant 3 2) (2 :branch-eq 3 2 done)
+                    (3 :nil 4) (4 :copy 1 4) (5 :label done)
+                    (6 :call 3 6 1) (7 :call 4 6 1) (8 :return 3 4))))
+    (assert (equal '((1 . 7)) (proofs optional nil nil 1)))
+    (assert (null (proofs (cons '(1 :constant 3 1) (cdr optional)) nil nil 1)))
+    (assert (null (proofs (list* (first optional) '(2 :branch-eq 3 0 done)
+                                 (cddr optional)) nil nil 1))))
   (let ((same '((1 :copy 2 0) (2 :call 3 6 0) (3 :poll)
                 (4 :call 4 6 2) (5 :return 3 4))))
     (assert (equal '((0 . 7)) (proofs same)))
@@ -327,20 +368,21 @@
     (assert (gethash 3 both))
     (assert (not (and keep-truth (gethash 1 keep-truth))))))
 
-(flet ((callable-branches (truth result)
+(flet ((tag-branches (kind truth result)
          (let* ((core (test-core 1 3
-                                 `((1 ,@truth) (2 :tag-test 2 0 1 :function)
+                                 `((1 ,@truth) (2 :tag-test 2 0 1 ,kind)
                                    (3 :branch-nil 2 miss) (4 :return 0)
                                    (5 :label miss) (6 :return ,result))))
                 (machine (build-assigned-machine core 938 1 :target :x64)))
            (x64-predicate-branches (machine-function-cfg machine)
                                    (schedule-assignment machine)))))
-  (let ((pairs (callable-branches '(:symbol 1 0) 0)))
-    (assert (eq (gethash 1 pairs) :omit))
-    (assert (eq (gethash 2 pairs) :omit))
-    (assert (eq (second (gethash 3 pairs)) :function)))
-  (assert (null (callable-branches '(:symbol 1 0) 2)))
-  (assert (null (callable-branches '(:nil 1) 0))))
+  (dolist (kind '(:function :null :cons :list :atom :character :string :symbol :single-float))
+    (let ((pairs (tag-branches kind '(:symbol 1 0) 0)))
+      (assert (eq (gethash 1 pairs) :omit))
+      (assert (eq (gethash 2 pairs) :omit))
+      (assert (eq (second (gethash 3 pairs)) kind)))
+    (assert (null (tag-branches kind '(:symbol 1 0) 2)))
+    (assert (null (tag-branches kind '(:nil 1) 0)))))
 
 (flet ((repeat-test (high)
          (let* ((core (test-core 1 3
@@ -522,15 +564,50 @@
   (setf (machine-op-fixnum-mask (live-site hot 1)) 2)
   (allocation-must-fail hot (machine-function-assignment hot)))
 
+;; A sampled simple-vector read must keep both its entry layout guard
+;; and enough room for every possible successful masked subscript.
 (let ((egcl.abi::*machine-target* :x64))
-  (flet ((walk (bound &optional (owner 0) (seed 0) (step 1) (test '(:exit-ge 3 2)))
+  (flet ((masked (mask samples)
+           (build-helper-machine
+            (test-core 2 5 `((1 :constant 2 ,mask) (2 :logand 3 1 2)
+                             (3 :aref 4 0 3) (4 :return 4)))
+            samples)))
+    (let* ((machine (masked 31 #(3 0 400 380 0)))
+           (check (first (machine-function-entry-checks machine))))
+      (assert (equal check '(0 :vector 32 3)))
+      (assert (eq :vector-read (machine-op-opcode (live-site machine 3))))
+      (setf (third check) 31)
+      (allocation-must-fail machine (machine-function-assignment machine))
+      (setf (third check) 32 (second check) :octets)
+      (allocation-must-fail machine (machine-function-assignment machine))
+      (setf (machine-function-entry-checks machine) nil)
+      (allocation-must-fail machine (machine-function-assignment machine)))
+    (dolist (mask '(-1 #x3fffffff))
+      (assert (not (machine-function-entry-checks (masked mask #(3 0 400 400 0))))))
+    (dolist (samples '(#(3 0 400 379 0) #(3 0 255 255 0) #(3 0 400 0 0)))
+      (assert (not (machine-function-entry-checks (masked 31 samples)))))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  (flet ((walk (bound &optional (owner 0) (seed 0) (step 1) (test '(:exit-ge 3 2))
+                       (samples #(6 400 400 0 0)))
            (build-helper-machine
             (test-core 2 6
                        `(,bound (2 :constant 3 ,seed)
                          (3 :label head) (4 :poll) (5 ,@test done)
                          (6 :aref 4 ,owner 3) (7 :constant 5 ,step)
                          (8 :add 3 3 5) (9 :jump head) (10 :label done) (11 :return 3)))
-            #(6 400 400 0 0))))
+            samples)))
+    (let* ((bound '(1 :vector-call 2 :length 0))
+           (samples #(6 0 400 400 0))
+           (simple (walk bound 0 1 2 '(:exit-ge 3 2) samples)))
+      (assert (equal '((0 :vector 0 6)) (machine-function-entry-checks simple)))
+      (assert (eq :vector-read (machine-op-opcode (live-site simple 6))))
+      (assert (eq :induction (machine-op-no-overflow (live-site simple 8))))
+      (dolist (unsafe (list (walk bound 1 0 1 '(:exit-ge 3 2) samples)
+                            (walk bound 0 0 2 '(:branch-eq 3 2) samples)
+                            (walk bound 0 -1 1 '(:exit-ge 3 2) samples)))
+        (assert (null (machine-function-entry-checks unsafe)))
+        (assert (null (instruction-layout-hint (machine-op-source (live-site unsafe 6)))))))
     (let* ((fixed (walk '(1 :constant 2 100)))
            (check (first (machine-function-entry-checks fixed))))
       (assert (eq :octet-read (machine-op-opcode (live-site fixed 6))))
@@ -760,6 +837,22 @@
   (assert (not (last-check '((1 :car 2 0) (2 :copy 0 1) (4 :cdr 4 0) (5 :return 2 4)))))
   (assert (not (last-check '((1 :branch-nil 1 join) (2 :car 2 0) (3 :label join)
                              (4 :cdr 4 0) (5 :return 4))))))
+
+;; The cache lookup can return NIL. Only its own non-NIL edge
+;; establishes a four-element vector, including through a copy.
+(flet ((line-read (index &optional (test 4) miss)
+         (let* ((ops `((1 :structure 3 (:primary-line nil ((82 nil))) 0 1 2)
+                       (2 :copy 4 3) (3 :branch-nil ,test other)
+                       ,@(when miss '((4 :return 0) (5 :label other)))
+                       (6 :constant 5 ,index) (7 :svref 6 3 5) (8 :return 6)
+                       ,@(unless miss '((9 :label other) (10 :return 0)))))
+                (machine (build-assigned-machine (test-core 3 7 ops) 929 1 :target :x64))
+                (proofs (x64-access-proofs machine (schedule-assignment machine))))
+           (and proofs (gethash 7 proofs)))))
+  (assert (eql 3 (line-read 3)))
+  (assert (eq :layout (line-read 4)))
+  (assert (not (line-read 1 0)))
+  (assert (not (line-read 1 4 t))))
 
 ;; Both arms must establish the layout of the exact vector selected at
 ;; the join. The shorter arm determines which indices need no check.
@@ -1275,6 +1368,11 @@
                                  (30 :return 0) (40 :label slow) (50 :poll) (60 :return 1)))
                 928 1))
 
+(egcl.abi::save-test "ROOT-CHAR-HANDLER" 975 1 3 3 '((1 :poll) (2 :return 0 1 2)))
+(save-assigned "ROOT-CHAR-ACCESS"
+               (build-assigned-machine
+                (test-core 3 5 '((1 :schar-store 3 0 1 2 0) (2 :schar 4 0 1 1) (3 :return 4)))
+                976 1))
 (egcl.abi::save-test "ROOT-HANDLER" 961 1 2 2 '((1 :poll) (2 :return 0 1)))
 (save-assigned "ROOT-LARGE-READ"
                (build-assigned-machine
@@ -1296,6 +1394,12 @@
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))
                 964 1))
+(save-assigned "ROOT-LIST"
+               (build-assigned-machine
+                (test-core 2 5 '((1 :car 2 0 0) (2 :cons 3 2 1)
+                                 (3 :call 4 0 1) (4 :return 3 4)))
+                1931 1))
+
 ;; Slot 63 must survive an ordinary call and a packet call, each of
 ;; which collects. The caller also polls between those calls.
 (save-assigned "ROOT-WIDE"
@@ -1835,6 +1939,21 @@
 (save-assigned "GROUP-T2" (group-machine :x64))
 (save-assigned "GROUP-PROFILE" (profiled-group :x64))
 
+;; Returning arithmetic retains the original literal in its snapshot.
+;; Out-of-range tagged operands must never be truncated to imm32.
+(dolist (value '(-1073741825 -1073741824 -64 0 63 1073741823 1073741824))
+  (dolist (kind '(:add :sub))
+    (let* ((core (test-core 1 3 `((1 :constant 1 ,value) (2 ,kind 2 0 1 0) (3 :return 2))))
+           (machine (build-assigned-machine core 226 1 :target :x64)))
+      (dolist (bank '(nil (2) (2 3 6 7)))
+        (let* ((plan (assign-machine machine :bank bank))
+               (rhs (second (allocated-inputs machine plan 2)))
+               (recipe (gethash '(226 1 2 :before) (assignment-recipes plan))))
+          (assert (equal rhs (second (assoc 1 (frame-recipe-sources recipe)))))
+          (if (<= -1073741824 value 1073741823)
+              (assert (equal rhs (list :immediate value 1)))
+              (assert (not (eq (first rhs) :immediate)))))))))
+
 ;; Both operands disappear from the folded addition. The pre-commit
 ;; exit still needs both tagged values, including a negative literal.
 (let* ((ops '((1 :constant 0 17) (2 :constant 1 -18) (3 :add 0 0 1) (4 :return 0)))
@@ -2195,6 +2314,23 @@
          (save-assigned (format nil "MV-T2-~A" name)
                         (build-assigned-machine (test-core 1 4 ops) id 1)))
 
+;; A generic operation can overwrite a dying input. Returning the
+;; original operand as a second value must prevent that reuse.
+(dolist (keep '(nil t))
+  (let* ((*prefer-ties* t)
+         (core (test-core 3 5 `((1 :sub 3 0 1 0) (2 :add 4 3 2 0)
+                                (3 :return 4 ,@(when keep '(0))))))
+         (machine (build-assigned-machine core 955 1 :target :x64))
+         (plan (machine-function-assignment machine))
+         (input (first (allocated-inputs machine plan 1)))
+         (difference (first (allocated-inputs machine plan 2)))
+         (sum (first (allocated-inputs machine plan 3))))
+    (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine 1))))
+    (assert (eq keep (not (equal input difference))))
+    (assert (equal difference sum))
+    (loop for n from 0 to 3 do
+      (assign-machine machine :bank (subseq (register-bank :x64) 0 n)))))
+
 ;; The helper can rejoin with a non-fixnum. Only the literal is known
 ;; on either side of (- 7 x) followed by (+ result 7).
 (let* ((core (test-core 1 3 '((1 :constant 1 7) (2 :sub 2 1 0 0)
@@ -2215,3 +2351,15 @@
   (save-assigned "SEVEN-PROVED" m)
   (dolist (id '(5 7)) (setf (machine-op-fixnum-mask (live-site m id)) 0))
   (save-assigned "SEVEN-CHECKED" m))
+
+;; The last signed byte displacement is -128. The adjacent slot must
+;; keep all four displacement bytes instead of wrapping to +120.
+(flet ((return-slot (slot)
+         (egcl.abi::emit-baseline 1 1 17 17 (list (list 1 :return slot)))))
+  (assert (search #(#x48 #x8b #x45 #x80 #xb9) (return-slot 15)))
+  (assert (search #(#x48 #x8b #x85 #x78 #xff #xff #xff #xb9) (return-slot 16))))
+
+;; A Before exit into RETURN must reconstruct RAX after forwarding.
+;; A COPY can read a dead source, so it must not be replayed.
+(egcl.abi::save-test "T1-LITERAL-RETURN" 960 1 1 2 '((1 :constant 1 42) (2 :return 1)))
+(egcl.abi::save-test "T1-COPY-RETURN" 961 1 1 2 '((1 :copy 1 0) (2 :return 1)))

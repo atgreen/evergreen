@@ -1,0 +1,25 @@
+;;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;;; Compare missing keys, one pair, and an optional plus missing keys.
+(in-package :cl-user)
+(declaim (notinline key-step optional-step))
+(defun key-step (x &key (step 1)) (+ x step))
+(defun optional-step (x &optional (y 2) &key (step y)) (+ x step))
+(defun keyword-loop (count)
+  (let ((x 0))
+    (dotimes (i count) (setq x (key-step x)))
+    (unless (= x count) (error "Wrong default"))))
+(defun supplied-loop (count)
+  (let ((x 0))
+    (dotimes (i count) (setq x (key-step x :step 3)))
+    (unless (= x (* 3 count)) (error "Wrong supplied key"))))
+(defun optional-loop (count)
+  (let ((x 0))
+    (dotimes (i count) (setq x (optional-step x)))
+    (unless (= x (* 2 count)) (error "Wrong optional default"))))
+(dotimes (i 6)
+  (time (keyword-loop 1000000))
+  (time (supplied-loop 1000000))
+  (time (optional-loop 1000000)))
+(write-line "KEYWORDS-PASSED")

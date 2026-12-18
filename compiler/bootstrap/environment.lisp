@@ -153,6 +153,12 @@
           ((and name (eq name (standard-name s "SETF")) (eq name (car form)))
            (let ((next (expand-assignment s form env)))
              (values next (not (eq form next)) name)))
+          ;; In test position OR need only report success. Preserve the
+          ;; ordinary expansion for local macros and all value contexts.
+          ((and macro (eq compiler-macros :predicate) (eq name 'or)
+                (not (assoc name (environment-macros env)))
+                (consp (cdr form)) (consp (cddr form)))
+           (values `(if ,(second form) t (or ,@(cddr form))) t name))
           (macro (values (invoke-expander macro form env) t name))
           (compiler
            (let ((next (invoke-expander compiler form env)))
@@ -782,6 +788,24 @@
 
 (defvar *format-plan* (make-symbol "FORMAT-PLAN"))
 
+(defun integer-format-plan (control i)
+  ;; Constant MINCOL and optional literal PADCHAR. Leave variable
+  ;; parameters, grouping and modifiers to the full directive parser.
+  (let ((n (length control)) (width 0) (pad #\Space))
+    (loop while (and (< i n) (digit-char-p (char control i))) do
+      (setf width (+ (* width 10) (digit-char-p (char control i))))
+      (unless (typep width 'fixnum) (return-from integer-format-plan nil))
+      (incf i))
+    (when (and (< (+ i 3) n) (char= (char control i) #\,)
+               (char= (char control (1+ i)) #\'))
+      (setf pad (char control (+ i 2)))
+      (incf i 3))
+    (when (< i n)
+      (let ((base (case (char control i)
+                    ((#\d #\D) 10) ((#\x #\X) 16)
+                    ((#\o #\O) 8) ((#\b #\B) 2))))
+        (when base (values (list :integer base width pad) i))))))
+
 (defun parse-format-plan (control)
   ;; NIL is a valid empty plan. The second value distinguishes a decline.
   ;; An empty ~{~} takes its body from an argument, which plans cannot.
@@ -794,7 +818,7 @@
               (literal i)
               (when (= (incf i) (length control)) (return-from parse-format-plan nil))
               (push (case (char control i)
-                      ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d)
+                      ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d) ((#\f #\F) :f)
                       (#\~ "~") (#\% (string #\Newline))
                       (#\@ (unless (and (< (incf i) (length control))
                                          (char= #\[ (char control i)))
@@ -814,7 +838,11 @@
                              (setf (cdr begin) (position begin ops))
                              :repeat))
                       (#\^ :escape)
-                      (otherwise (return-from parse-format-plan nil))) ops)
+                      (otherwise
+                       (multiple-value-bind (op end) (integer-format-plan control i)
+                         (unless op (return-from parse-format-plan nil))
+                         (setf i end)
+                         op))) ops)
               (setf start (1+ i)))
       (literal (length control)))
     (unless nest (values (nreverse ops) t))))
@@ -911,26 +939,155 @@
 
 (defvar *ash-right* (make-symbol "ASH-RIGHT"))
 
+(defun checked-bit-identity (numbers operand)
+  ;; Evaluate once. Bignums and invalid operands use the same integer
+  ;; validation as the library's unary bit operations.
+  (let ((value (gensym)))
+    `(let ((,value ,operand))
+       (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+           ,value
+           (,(intern "%BIT-OPERAND" numbers) ,value)))))
+
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
-    (if (and (= 2 (length args)) (typep (second args) '(integer -62 -1)))
-        (list *ash-right* (first args) (- (second args)))
+    (unless (= 2 (length args)) (return-from transform-ash form))
+    (let ((count (second args)) (numbers (world-number-package (session-world s))))
+      (cond ((and numbers (eql count 0)) (checked-bit-identity numbers (first args)))
+            ((typep count '(integer -62 -1))
+             (list *ash-right* (first args) (- count)))
+            ;; The checked product promotes overflow. Keep ASH's integer
+            ;; contract for other operands and quote the count on fallback
+            ;; so that this transform does not expand its own call.
+            ((and numbers (typep count '(integer 1 61)))
+             (let ((value (gensym)))
+               `(let ((,value ,(first args)))
+                  (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                      (,(intern "%PRODUCT" numbers) ,value ,(ash 1 count))
+                      (,(standard-name s "ASH") ,value ',count)))))
+            (t form)))))
+
+(defun mask-fixnum (env operand mask fallback &optional (shift 0))
+  ;; Bind once so neither the test nor the fallback repeats side effects.
+  (let ((op (standard-name (environment-session env) "LOGAND")) (value (gensym)))
+    (unless (or (member op (environment-shadowed env))
+                (member op (environment-notinline env))
+                (assoc op (environment-macros env)))
+      `(let ((,value ,operand))
+         (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+             (,op ,(if (zerop shift) value (list *ash-right* value shift)) ,mask)
+             ,(funcall fallback value))))))
+
+(defun transform-mod (form env)
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (divisor (second args)))
+    ;; MOD rounds down, so masking also works for negative dividends.
+    ;; Quote the divisor in the generic call to prevent re-expansion.
+    (or (and (world-number-package (session-world s)) (= (length args) 2)
+             (typep divisor '(integer 1 4611686018427387903))
+             (zerop (logand divisor (1- divisor)))
+             (mask-fixnum env (first args) (1- divisor)
+                          (lambda (value) (list (standard-name s "MOD") value (list 'quote divisor)))))
+        form)))
+
+(defun transform-ldb (form env)
+  ;; Target BYTE returns (size . position). Only LDB sees the literal
+  ;; and never mutates it. Leave dynamic or invalid fields to BYTE.
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (spec (first args)))
+    (if (and (world-number-package (session-world s)) (= (length args) 2)
+             (consp spec) (eq (car spec) (standard-name s "BYTE"))
+             (not (member (car spec) (environment-notinline env)))
+             (not (member (car spec) (environment-shadowed env)))
+             (not (assoc (car spec) (environment-macros env)))
+             (= (length spec) 3)
+             (typep (second spec) '(unsigned-byte 62))
+             (typep (third spec) '(unsigned-byte 62)))
+        (let ((width (second spec)) (pos (third spec))
+              (field (list 'quote (cons (second spec) (third spec)))))
+          ;; A fixnum shifted past its sign bit has only sign extension.
+          ;; Check the original operand once and keep it for the slow path.
+          (or (and (<= width 62)
+                   (mask-fixnum env (second args) (ash 4611686018427387903 (- width 62))
+                                (lambda (value) (list (standard-name s "LDB") field value))
+                                (min pos 62)))
+              (list (standard-name s "LDB") field (second args))))
         form)))
 
 (defun transform-binary-number (form env)
-  ;; Keep argument evaluation in the ordinary call path. Only the
-  ;; callee changes, so no temporary rest list is needed.
   (let* ((s (environment-session env))
          (numbers (world-number-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (op (call-name s form))
+         (equality (eq op (standard-name s "="))))
+    (when (and numbers (not equality) (consp args) (null (rest args)))
+      (return-from transform-binary-number (checked-bit-identity numbers (first args))))
+    (unless (and numbers (<= 2 (length args) (if equality 2 6)))
+      (return-from transform-binary-number form))
+    (let ((helper (intern (cond (equality "%NUMBER-EQUAL")
+                                ((eq op (standard-name s "LOGIOR")) "%BINARY-LOGIOR")
+                                (t "%BINARY-LOGXOR")) numbers)))
+      (if (null (cddr args))
+          (cons helper args)
+          ;; Evaluate every argument before the first type check.
+          (let ((temps (loop repeat (length args) collect (gensym))))
+            (list 'let (mapcar #'list temps args)
+                  (reduce (lambda (lhs rhs) (list helper lhs rhs)) temps)))))))
+
+(defun transform-fixed-arithmetic (form env)
+  (let* ((s (environment-session env))
+         (numbers (world-number-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (op (call-name s form)))
+    (cond ((or (not numbers) (/= 2 (length args))) form)
+          ((eq op (standard-name s "*")) (cons (intern "%PRODUCT" numbers) args))
+          ;; Keep the first argument on ties, including mixed representations.
+          ((or (member '< (environment-shadowed env))
+               (member '< (environment-notinline env))) form)
+          (t (let ((x (gensym)) (y (gensym)))
+               `(let ((,x ,(first args)) (,y ,(second args)))
+                  (if ,(if (eq op (standard-name s "MIN")) `(< ,y ,x) `(< ,x ,y))
+                      ,y ,x)))))))
+
+(defparameter *character-orders*
+  '(("CHAR/=" eq nil t) ("CHAR-NOT-EQUAL" eq t t) ("CHAR=" eq) ("CHAR<" <) ("CHAR>" >) ("CHAR<=" <=) ("CHAR>=" >=)
+    ("CHAR-EQUAL" eq t) ("CHAR-LESSP" < t) ("CHAR-GREATERP" > t)
+    ("CHAR-NOT-GREATERP" <= t) ("CHAR-NOT-LESSP" >= t)))
+
+(defun transform-character-order (form env)
+  (let* ((s (environment-session env))
+         (sequences (world-sequence-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (rule (assoc (symbol-name (call-name s form)) *character-orders* :test #'string=))
+         (op (second rule)) (code (standard-name s "CHAR-CODE")))
+    (unless (and sequences (<= 2 (length args) (if (fourth rule) 2 3))
+                 (not (member code (environment-shadowed env)))
+                 (not (member op (environment-shadowed env))))
+      (return-from transform-character-order form))
+    ;; Evaluate all operands before checking the first. Check the final
+    ;; character only if the first comparison succeeded, as in %CHAR-RELATION.
+    (let ((a (gensym)) (b (gensym)) (c (gensym)) (middle (gensym)) (left (gensym)))
+      (flet ((key (x)
+               (if (third rule)
+                   (list code (list (intern "%CHAR-UPCASE" sequences) x))
+                   (list code x))))
+        `(let ((,a ,(first args)) (,b ,(second args)) ,@(when (cddr args) `((,c ,(third args)))))
+           (let ((,left ,(key a)) (,middle ,(key b)))
+             ,(if (cddr args)
+                  `(if (,op ,left ,middle) (,op ,middle ,(key c)) nil)
+                  (if (fourth rule) `(if (,op ,left ,middle) nil t) `(,op ,left ,middle)))))))))
+
+(defun transform-ordered-triple (form env)
+  (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
-    (if (and numbers (= 2 (length args)))
-        (cons (intern (if (eq (call-name s form) (standard-name s "="))
-                          "%NUMBER-EQUAL" "%BINARY-LOGIOR")
-                      numbers)
-              args)
+    (if (and (= (length args) 3) (world-number-package (session-world s)))
+        (let ((op (call-name s form)) (a (gensym)) (b (gensym)) (c (gensym)))
+          `(let ((,a ,(first args)) (,b ,(second args)) (,c ,(third args)))
+             (if (,op ,a ,b) (,op ,b ,c) nil)))
         form)))
 
 (defun transform-parity (form env)
@@ -1089,6 +1246,21 @@
     (let ((cursors (loop for source in (cdr args) collect (make-symbol "CURSOR")))
           (head (make-symbol "HEAD")) (last (make-symbol "LAST"))
           (set (standard-name s "SETF")) (listp (standard-name s "LISTP")))
+      ;; A unary traversal starts the result with the first callback.
+      ;; An empty input neither calls the function nor allocates a cell.
+      (unless (cdr cursors)
+        (let ((cursor (car cursors)))
+          (return-from transform-mapcar
+            `(let* ((,cursor ,(second args)))
+               (,*require-result* (,listp ,cursor))
+               (,(standard-name s "WHEN") ,cursor
+                 (let* ((,head (list (,fn (car ,cursor)))) (,last ,head))
+                   (,set ,cursor (cdr ,cursor))
+                   (,(standard-name s "LOOP") :while ,cursor :do
+                     (progn
+                       (,set ,last (,(intern "%WRITE-CDR" pkg) ,last (list (,fn (car ,cursor)))))
+                       (,set ,cursor (cdr ,cursor))))
+                   ,head))))))
       `(let* (,@(mapcar #'list cursors (cdr args))
               (,head (cons nil nil)) (,last ,head))
          ,@(loop for x in cursors collect `(,*require-result* (,listp ,x)))
@@ -1137,7 +1309,16 @@
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
-  (dolist (name '("=" "LOGIOR"))
+  (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
+  (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
+  (dolist (name '("*" "MIN" "MAX"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-fixed-arithmetic))
+  (dolist (rule *character-orders*)
+    (setf (gethash (standard-name s (first rule)) (session-compiler-macros s))
+          #'transform-character-order))
+  (dolist (op '(< > <= >=))
+    (setf (gethash op (session-compiler-macros s)) #'transform-ordered-triple))
+  (dolist (name '("=" "LOGIOR" "LOGXOR"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-binary-number))
   (setf (gethash 'eql (session-compiler-macros s)) #'transform-eql)
   (dolist (name '("ODDP" "EVENP"))

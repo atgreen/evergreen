@@ -27,12 +27,13 @@
 (defun linked-core (definition revision &optional first-op)
   ;; Definition numbers are one-based and local to the original unit.
   ;; A replacement must supply its own Core even if the name is unchanged.
-  (when (and *linked-core* (= revision 1) (= (aref *linked-core* 0) 1)
+  (when (and *linked-core* (= revision 1) (member (aref *linked-core* 0) '(1 2))
              (<= 1 definition (length (aref *linked-core* 1))))
     ;; Reject unrelated callees before unpacking a whole function. The
     ;; packed first operation begins with its length, ID and opcode.
     (let* ((record (aref (aref *linked-core* 1) (1- definition)))
-           (words (aref (cdr record) 4)))
+           (words (and record (aref (cdr record) 4))))
+      (unless record (return-from linked-core nil))
       (when (or (not first-op) (and (> (length words) 2) (eq first-op (aref words 2)))
                 (and (eq first-op :reader-forwarder) (eql 4 (aref (cdr record) 0))
                      (eql 2 (aref (cdr record) 1)) (eql 10 (aref (cdr record) 3))))
@@ -427,11 +428,11 @@
          (*active-compile-session* s) (end (gensym)) (pending nil))
     (unless (eql step 2)
       ;; Select once, before init files can change the environment. The
-      ;; ordinary stepped REPL has a worker without a saved Core archive.
+      ;; ordinary stepped REPL may carry a sparse saved Core archive.
       (let ((mode (egcl-ext:getenv "EGCL_AUTO_T2")))
         (setf *sample-helper-operands*
               (and (eql step 1)
-                   (or (and (null mode) (null *linked-core*))
+                   (or (and (null mode) (or (null *linked-core*) (= (aref *linked-core* 0) 2)))
                        (equal mode "background") (equal mode "adaptive")))))
       (setf * nil ** nil *** nil + nil ++ nil +++ nil / nil // nil /// nil
             (session-root s) (apply-declarations (session-root s)

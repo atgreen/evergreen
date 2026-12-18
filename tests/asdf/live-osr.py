@@ -46,8 +46,27 @@ with tempfile.TemporaryDirectory() as home:
             assert call(f"({name} 6 1 1.5)") == "10.0"
             assert call("loop-worker::*calls*") == "2"
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
+            # Warm the lender without entering the saved loop. Both fields
+            # must survive while the reader suspends across OSR and GC.
+            call("(defun osr-reader (p n q) (values (when n (loop-worker::allocate-loop n (car p))) "
+                 "(cdr q) (eq p q)))")
+            call("(defun osr-lend (x y n) (declare (notinline osr-reader)) "
+                 "(let ((p (cons x y))) (declare (dynamic-extent p)) (osr-reader p n p)))")
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'osr-lend)") != "2":
+                assert time.monotonic() < deadline
+                call("(dotimes (i 10000) (osr-lend nil nil nil))")
+                time.sleep(.02)
+            allocated = call("(let ((n (egcl-prim:clock 5))) (osr-lend nil nil nil) "
+                             "(- (egcl-prim:clock 5) n))")
+            assert allocated == "0", allocated
+            assert call("(egcl-ext:function-tier 'loop-worker::allocate-loop)") == "1"
             assert call("(egcl-ext:events-start)") == "T"
-            assert call("(loop-worker::allocate-loop 5000000 (list :kept))") == "(4999999 :KEPT)"
+            result = call("(let ((x (list :kept)) (y (list :sibling))) "
+                          "(multiple-value-bind (a b same) (osr-lend x y 5000000) "
+                          "(list a (eq (cdr a) x) (eq b y) b same)))")
+            assert result == "((4999999 :KEPT) T T (:SIBLING) T)", result
+            assert call("(egcl-ext:function-tier 'osr-lend)") == "2"
             assert call("(egcl-ext:function-tier 'loop-worker::allocate-loop)") == "2"
             assert call("(egcl-ext:events-stop)") == "NIL"
             events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]

@@ -36,4 +36,7 @@ check('(format nil "~5D|~:D" 42 1234567)', '"   42|1,234,567"')
 check('(format nil "~@<~@<text~:>~@:>")', '"text"')
 check(r'(let ((p #P"a\"b.lisp")) (equal (namestring p) (format nil "~A" p)))', "T")
 check(r'(let ((p #P"a\"b.lisp")) (equal (namestring p) (namestring (read-from-string (format nil "~S" p)))))', "T")
+# Integer strings need no format plan, output stream or cycle tables.
+check("(let ((n (egcl-prim:clock 5))) (dotimes (i 1000) (princ-to-string i)) "
+      "(< (- (egcl-prim:clock 5) n) 128000))", "T")
 print("Native FORMAT delimiter, radix and cycle checks passed.")

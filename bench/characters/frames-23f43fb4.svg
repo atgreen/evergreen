@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="415" viewBox="0 0 940 415" font-family="sans-serif" fill="#143349"><title>Default T1 image with local stack slot reuse</title><rect width="940" height="415" fill="#f6f9fc"/>
+<text x="28" y="40" font-size="25" font-weight="700">Stack slot reuse across the compiler and library</text>
+<text x="28" y="70" font-size="16" font-weight="400">23f43fb4 vs f0b5bac3 · first application request · Linux x86-64 · all process threads</text>
+<text x="28" y="111" font-size="16" font-weight="700">Reduction in user cycles</text>
+<text x="650" y="111" font-size="15" font-weight="700">Median</text>
+<text x="778" y="111" font-size="15" font-weight="700">Instructions</text>
+<text x="28" y="159" font-size="17" font-weight="700">CL-JSON</text>
+<text x="650" y="159" font-size="17" font-weight="700">3.36%</text>
+<text x="778" y="159" font-size="17" font-weight="400">1.53%</text>
+<rect x="202" y="126" width="107.14798471791329" height="7" fill="#087f79"/>
+<rect x="202" y="136" width="121.33683904089992" height="7" fill="#087f79"/>
+<rect x="202" y="146" width="145.16078767638066" height="7" fill="#087f79"/>
+<rect x="202" y="156" width="95.84126866083562" height="7" fill="#087f79"/>
+<rect x="202" y="166" width="71.7743846391553" height="7" fill="#087f79"/>
+<rect x="202" y="176" width="123.73476442698558" height="7" fill="#087f79"/>
+<text x="28" y="246" font-size="17" font-weight="700">CL-PPCRE</text>
+<text x="650" y="246" font-size="17" font-weight="700">8.90%</text>
+<text x="778" y="246" font-size="17" font-weight="400">1.77%</text>
+<rect x="202" y="213" width="364.08044175782743" height="7" fill="#087f79"/>
+<rect x="202" y="223" width="362.9169331647149" height="7" fill="#087f79"/>
+<rect x="202" y="233" width="339.65017733586524" height="7" fill="#087f79"/>
+<rect x="202" y="243" width="257.12696305910254" height="7" fill="#087f79"/>
+<rect x="202" y="253" width="265.59489115837385" height="7" fill="#087f79"/>
+<rect x="202" y="263" width="209.23071845868492" height="7" fill="#087f79"/>
+<text x="28" y="333" font-size="17" font-weight="700">Babel</text>
+<text x="650" y="333" font-size="17" font-weight="700">3.24%</text>
+<text x="778" y="333" font-size="17" font-weight="400">1.23%</text>
+<rect x="202" y="300" width="115.67452035486212" height="7" fill="#087f79"/>
+<rect x="202" y="310" width="109.83354686062432" height="7" fill="#087f79"/>
+<rect x="202" y="320" width="111.22861038647949" height="7" fill="#087f79"/>
+<rect x="202" y="330" width="110.44649928153945" height="7" fill="#087f79"/>
+<rect x="202" y="340" width="106.68210951793878" height="7" fill="#087f79"/>
+<rect x="202" y="350" width="101.56855584842867" height="7" fill="#087f79"/>
+<path d="M202 120V362" stroke="#668499"/>
+<text x="28" y="393" font-size="14" font-weight="400">Each bar is one matched pair. Execution order alternates. Positive percentages mean less work.</text>
+</svg>

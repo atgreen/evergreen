@@ -251,7 +251,16 @@
                            (car state))))
     generic))
 
-(defun %classes-table ()
+;; Indexed by %PRIMITIVE-INDEX. The first name identifies the class
+;; used by receiver profiling.
+(defun %primitive-precedences ()
+  '#((null symbol list sequence) (cons list sequence)
+     (string vector array sequence) (symbol) (character)
+     (integer rational real number) (ratio rational real number)
+     (single-float float real number) (double-float float real number)
+     (complex number)))
+
+(defun %class-registry ()
   (or (%read-cell '*class-table* nil)
       (let ((table (%make-class-table (lambda (x) x))))
         (%install-class table 'standard-class 'egcl-ext:funcallable-standard-class
@@ -275,7 +284,15 @@
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(t))
                           (third row) nil))
-        (setf *class-table* table))))
+        ;; Publish the name table and its primitive identities together.
+        (let* ((names (%primitive-precedences))
+               (classes (make-array (length names) :initial-element nil)))
+          (dotimes (i (length names))
+            (setf (svref classes i) (gethash (car (svref names i)) table)))
+          (setf *class-table* (cons table classes))))))
+
+(defun %classes-table ()
+  (car (%class-registry)))
 
 ;;; The slots of the AMOP slot definition classes (AMOP 5.4.2), as
 ;;; DEFCLASS rows: (NAME INITARGS INITFUNCTION SHARED). Users subclass
@@ -319,10 +336,15 @@
 ;;; (SETF FIND-CLASS). The class keeps its own name; NIL removes the entry.
 (defun %set-find-class (name class)
   (%require (symbolp name))
-  (if class
-      (progn (%require (%meta-p class))
-             (setf (gethash name (%classes-table)) class))
-      (remhash name (%classes-table)))
+  (when class (%require (%meta-p class)))
+  (let* ((registry (%class-registry)) (table (car registry))
+         (names (%primitive-precedences)))
+    ;; A replaced or removed name must follow the live table from now
+    ;; on, including a later definition under the same name.
+    (dotimes (i (length names))
+      (when (eq name (car (svref names i)))
+        (setf (svref (cdr registry) i) nil)))
+    (if class (setf (gethash name table) class) (remhash name table)))
   class)
 
 (defun %forward-class (table name)
@@ -647,6 +669,23 @@
 (defun %stream-kind (stream)
   (or (and (fboundp '%stream-type) (funcall '%stream-type stream)) 'stream))
 
+(defun %primitive-index (object)
+  ;; The order also defines the slots in a unary dispatch table.
+  (cond ((null object) 0)
+        ((consp object) 1)
+        ((stringp object) 2)
+        ((symbolp object) 3)
+        ((characterp object) 4)
+        ((typep object 'integer) 5)
+        ((typep object 'ratio) 6)
+        ((typep object 'single-float) 7)
+        ((typep object 'double-float) 8)
+        ((complexp object) 9)))
+
+(defun %primitive-classes (object)
+  (let ((index (%primitive-index object)))
+    (when index (svref (%primitive-precedences) index))))
+
 ;;; The precedence names of METACLASS. Bootstrap metaclasses record none;
 ;;; compute theirs once from their superclasses.
 (defun %metaclass-precedence (metaclass)
@@ -665,6 +704,8 @@
       (or (%meta-precedence (%instance-class object))
           (when (%class-instance-p object 'standard-method)
             '(standard-method method standard-object)))))
+  (let ((names (%primitive-classes object)))
+    (when names (return-from %classes names)))
   (when (and (functionp object) (%generic-state object))
     (return-from %classes
       ;; DEFGENERIC :GENERIC-FUNCTION-CLASS may have named a subclass.
@@ -673,14 +714,14 @@
         (if class
             (%meta-precedence class)
             '(standard-generic-function generic-function function standard-object)))))
+  (when (functionp object) (return-from %classes '(function)))
   ;; A class is an instance of its metaclass, so methods on CLASS,
   ;; STANDARD-CLASS or a user metaclass apply to it.
   (when (%meta-p object)
     (return-from %classes (%metaclass-precedence (%meta-metaclass object))))
   (when (vectorp object)
     (return-from %classes
-      (cond ((stringp object) '(string vector array sequence))
-            ((bit-vector-p object) '(bit-vector vector array sequence))
+      (cond ((bit-vector-p object) '(bit-vector vector array sequence))
             ((simple-vector-p object) '(simple-vector vector array sequence))
             (t '(vector array sequence)))))
   (when (streamp object)
@@ -695,21 +736,14 @@
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
-  ;; Built-in objects list their class precedence (CLHS 4.3.7), so a
-  ;; method on NUMBER or SEQUENCE applies to them.
-  (if (%condition-p object) (%condition-classes object)
-      (if (null object) '(null symbol list sequence)
-          (if (symbolp object) '(symbol)
-              (if (consp object) '(cons list sequence)
-                  (if (characterp object) '(character)
-                      (if (functionp object) '(function)
-                          (cond ((typep object 'integer) '(integer rational real number))
-                                ((typep object 'ratio) '(ratio rational real number))
-                                ((typep object 'single-float) '(single-float float real number))
-                                ((typep object 'double-float) '(double-float float real number))
-                                ((complexp object) '(complex number))
-                                (t (or (%structure-lineage object)
-                                       (%thread-classes object)))))))))))
+  (cond ((%condition-p object) (%condition-classes object))
+        (t (or (%structure-lineage object) (%thread-classes object)))))
+
+(defun %class-member-p (spec classes)
+  (loop while classes do
+    (if (eq spec (car classes)) (return-from %class-member-p t)
+        (setf classes (cdr classes))))
+  nil)
 
 ;;; Mutexes, condition variables and threads are built-in classes of
 ;;; EGCL-THREAD. TYPE-OF names them; the thread library is another unit.
@@ -719,13 +753,9 @@
       (list type))))
 
 (defun %matches (spec object)
-  (if (eq spec t) t
-      (if (consp spec) (eql object (car (cdr spec)))
-          (let ((classes (%classes object)))
-            (loop while classes do
-              (if (eq spec (car classes)) (return-from %matches t)
-                  (setf classes (cdr classes))))
-            nil))))
+  (cond ((eq spec t) t)
+        ((consp spec) (eql object (second spec)))
+        (t (%class-member-p spec (%classes object)))))
 
 (defun %applicable (method args)
   (let ((specs (third method)))
@@ -737,7 +767,7 @@
         (setf args (cdr args))))
     t))
 
-(defun %earlier (left right args order)
+(defun %earlier (left right args order unary-classes)
   ;; Both methods apply. Compare the first differing specializers in
   ;; argument precedence order, using the actual object's class order.
   (loop while order do
@@ -746,7 +776,7 @@
           (if (consp a)
               (if (not (consp b)) (return-from %earlier t))
               (if (consp b) (return-from %earlier nil)
-                  (let ((classes (%classes (%at args i))))
+                  (let ((classes (or unary-classes (%classes (%at args i)))))
                     (loop while classes do
                       (progn
                         (if (eq (car classes) a) (return-from %earlier t))
@@ -755,11 +785,11 @@
       (setf order (cdr order))))
   nil)
 
-(defun %insert (method sorted args order)
+(defun %insert (method sorted args order unary-classes)
   (if sorted
-      (if (%earlier method (car sorted) args order)
+      (if (%earlier method (car sorted) args order unary-classes)
           (cons method sorted)
-          (cons (car sorted) (%insert method (cdr sorted) args order)))
+          (cons (car sorted) (%insert method (cdr sorted) args order unary-classes)))
       (list method)))
 
 (defun %check-arguments (signature sorted tail)
@@ -786,18 +816,83 @@
         (when (and unknown (not (car override)))
           (%program-error (format nil "Unknown method keyword ~S" (car unknown))))))))
 
-(defun %applicable-methods (methods args descriptor)
-  (let ((sorted nil) (order (cdr descriptor)))
+(defun %excluded-receiver-p (receiver values)
+  (dolist (value values)
+    (when (eql receiver value) (return t))))
+
+(defun %applicable-methods (methods args descriptor &optional profile)
+  ;; With one required argument, every class test and ordering comparison
+  ;; uses the same precedence list. A history contains only results
+  ;; for which every EQL specializer missed. Check those values before
+  ;; consulting a class entry, including when the value itself is NIL.
+  (let* ((sorted nil) (order (cdr descriptor))
+         (unary (and args order (null (cdr order))))
+         (history (and profile (svref profile 14)))
+         ;; A binary generic whose second specializers are all T has
+         ;; the same cache key. The immutable method list owns that
+         ;; proof. Recheck it on replacement and always validate the tail.
+         (binary (and (cdr order) (null (cddr order)) (cdr args)
+                      profile (cdr methods)
+                      (or (eq methods (car history))
+                          (%receiver-only-methods methods))))
+         (receiver-only (or unary binary))
+         (owner (and receiver-only profile (cdr methods) methods))
+         (current (and owner history (eq (car history) owner) (cdr history)))
+         (excluded (and current (car current)))
+         (entries (and current
+                       (not (and excluded (%excluded-receiver-p (car args) excluded)))
+                       (cddr current)))
+         (classes (and entries (%classes (car args))))
+         (known entries))
+    ;; Primitive precedence lists are shared. For a rebuilt list,
+    ;; compare the remaining lineage only after the class names match.
+    (dolist (entry entries)
+      (let ((key (car entry)))
+        (when (or (eq classes key)
+                  (and classes (eq (car classes) (car key))
+                       (equal (cdr classes) (cdr key))))
+          (%check-arguments (car descriptor) (cdr entry) (if unary (cdr args) (cddr args)))
+          (return-from %applicable-methods (cdr entry)))))
     (loop while methods do
       (progn
-        (when (%applicable (car methods) args)
+        (when (if receiver-only
+                  (let ((spec (car (third (car methods)))))
+                    (cond ((eq spec t) t)
+                          ((consp spec)
+                           (let ((value (second spec)))
+                             (cond ((eql (car args) value) (setf owner nil) t)
+                                   (t (when (and owner (not current))
+                                        (push value excluded))
+                                      nil))))
+                          (t (unless known
+                               (setf classes (%classes (car args)) known t))
+                             (%class-member-p spec classes))))
+                  (%applicable (car methods) args))
           ;; The last row is already a singleton list. Consumers only
           ;; traverse the result, so it can share the method list's tail.
           (setf sorted (if (or sorted (cdr methods))
-                           (%insert (car methods) sorted args order)
+                           (%insert (car methods) sorted args order classes)
                            methods)))
         (setf methods (cdr methods))))
-    (when sorted (%check-arguments (car descriptor) sorted (nthcdr (length order) args)))
+    (when sorted
+      (%check-arguments (car descriptor) sorted (nthcdr (length order) args))
+      ;; Publish one immutable snapshot. A concurrent replacement can
+      ;; lose a sample, but cannot use rows from a different method list.
+      (when (and owner classes (< (length entries) 8))
+        ;; Cache a callable only when standard combination needs no
+        ;; auxiliary or next method. Keep the rows for calls with a tail.
+        (let ((index (%primitive-index (car args)))
+              (table (second current)))
+          (when (and unary index (null (fourth (car descriptor)))
+                     (or (null (cdr sorted)) (eighth (car sorted)))
+                     (%only-primaries-p sorted))
+            (let ((new (make-array 10 :initial-element nil)))
+              (when table
+                (dotimes (i 10) (setf (svref new i) (svref table i))))
+              (setf (svref new index) (second (car sorted))
+                    table new)))
+          (setf (svref profile 14)
+                (list* owner excluded table (cons classes sorted) entries)))))
     sorted))
 
 (defun %select (methods qualifier)
@@ -840,6 +935,26 @@
       (push (apply fn nil args) parts))
     (apply #'append (nreverse parts))))
 
+(defun %only-primaries-p (rows)
+  (loop while rows do
+    (unless (eq (caar rows) :primary) (return-from %only-primaries-p nil))
+    (setf rows (cdr rows)))
+  t)
+
+;; Standard combination with no auxiliary methods can walk the sorted
+;; rows directly. Keep the complete ordering for replacement checks,
+;; even when a next method captures its continuation and calls it later.
+(defun %invoke-primaries (methods descriptor sorted rows args)
+  ;; Only a compiled body proven to ignore argument zero carries the
+  ;; eighth field. Older and dynamically attached methods default to NIL.
+  (let ((next (when (and (cdr rows) (not (eighth (car rows))))
+                (lambda (replacement)
+                  (%invoke-primaries methods descriptor sorted (cdr rows)
+                                     (if replacement
+                                         (%check-replacement methods descriptor sorted replacement)
+                                         args))))))
+    (apply (second (car rows)) next args)))
+
 (defun %invoke-chain (name methods descriptor sorted chain around args)
   (when (and (null chain) (fourth (car descriptor)))
     (return-from %invoke-chain
@@ -864,7 +979,8 @@
 ;; traced slots. A replacement method list starts a fresh profile.
 ;; 0 holds the method list, 1 and 2 the total and distinct counts,
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
-;; 13 the method-list generation, 14 reserved, 15 a bounded history of
+;; 13 the method-list generation, 14 the unary method history and its
+;; EQL exclusions, 15 a bounded history of
 ;; additional reader offsets. A line is an immutable #(class function offset
 ;; methods) published with one store, so a caller running in parallel
 ;; with a writer never pairs one class with another's function or slot.
@@ -894,16 +1010,22 @@
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
   (let ((class (if (%instance-p receiver) (%instance-class receiver)
-                   (ignore-errors (%class-of receiver)))))
-    (when class
-      (dotimes (i 4)
-        (let ((key (aref profile (+ 3 i))))
-          (when (or (null key) (eq key class))
-            (unless key
-              (setf (aref profile (+ 3 i)) class)
-              (incf (aref profile 2)))
-            ;; Offer the first two keys for validation only at the threshold.
-            (return (when (= (incf (aref profile (+ 7 i))) 32) i))))))))
+                   (let ((index (%primitive-index receiver)))
+                     (if index
+                         (or (svref (cdr (%class-registry)) index)
+                             (find-class (car (svref (%primitive-precedences) index)) nil))
+                         (ignore-errors (%class-of receiver)))))))
+    (when class (%observe-class profile class))))
+
+(defun %observe-class (profile class)
+  (dotimes (i 4)
+    (let ((key (svref profile (+ 3 i))))
+      (when (or (null key) (eq key class))
+        (unless key
+          (setf (svref profile (+ 3 i)) class)
+          (incf (svref profile 2)))
+        ;; Offer the first two keys for validation only at the threshold.
+        (return (when (= (incf (svref profile (+ 7 i))) 32) i))))))
 
 (defun %generic-receiver-profile-count (name)
   (let ((p (%receiver-profile name))) (if p (aref p 1) 0)))
@@ -1061,6 +1183,23 @@
                                          (second (car sorted)))
                        nil methods)))))
 
+(defun %primitive-primary (profile methods a)
+  ;; Dispatch directly by primitive type. Method replacement invalidates
+  ;; the table. EQL hits and unknown types still require full selection.
+  (let ((history (svref profile 14)))
+    (when (and history (eq methods (car history)) (third history)
+               (not (and (second history) (%excluded-receiver-p a (second history)))))
+      (let* ((index (%primitive-index a))
+             (fn (and index (svref (third history) index))))
+        (when fn
+          ;; A hit already classified A. Read the live class slot and
+          ;; fall back if SETF FIND-CLASS or method replacement invalidated it.
+          (let ((class (svref (cdr (%class-registry)) index)))
+            (if (and class (eq methods (svref profile 0)))
+                (progn (incf (svref profile 1)) (%observe-class profile class))
+                (%observe-receiver profile methods a)))
+          fn)))))
+
 (defun %dispatch (name state args profile)
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch (%combined-dispatch name state args)))
@@ -1079,7 +1218,7 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
-    (let ((sorted (%applicable-methods methods args descriptor)))
+    (let ((sorted (%applicable-methods methods args descriptor profile)))
       (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
@@ -1091,7 +1230,19 @@
               (%cache-selected-primary name methods descriptor profile index
                                        sorted (car args) (second args)))
             (apply (second (car sorted)) nil args))
-          (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))))
+          (if (and (null (fourth (car descriptor))) (%only-primaries-p sorted))
+              (%invoke-primaries methods descriptor sorted sorted args)
+              (%invoke-chain name methods descriptor sorted (%select sorted :around) t args))))))
+
+(defun %dispatch-optional (name state a b profile)
+  ;; Only the unary entry calls this helper. Check the live signature
+  ;; before skipping argument validation. A miss profiles in %DISPATCH.
+  (let ((methods (car state)) (signature (cadr state)))
+    (when (and (plusp (first signature)) (null (fourth signature)))
+      (let ((fn (%primitive-primary profile methods a)))
+        (when fn
+          (return-from %dispatch-optional (funcall fn nil a b))))))
+  (%dispatch name state (list a b) profile))
 
 (defun %receiver-class (object)
   (when (%instance-p object) (%instance-class object)))
@@ -1133,6 +1284,9 @@
       (when index (%cache-primary profile methods a index))
       (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
     (return-from %select-unary (funcall (second (car methods)) nil a)))
+  (let ((fn (%primitive-primary profile methods a)))
+    (when fn
+      (return-from %select-unary (funcall fn nil a))))
   (%dispatch name state (list a) profile))
 
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.

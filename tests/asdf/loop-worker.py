@@ -316,6 +316,22 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_scalar_chunks(call)
             check_double_join(call)
             check_double_inline(call)
+            check_helper_reduction(call)
+            check_affine_loop(call, work)
+            check_masked_aref(call, work)
+            check_octet_sum(call, work)
+            check_double_map(call, work)
+            check_product_reductions(call, work)
+            check_self_reductions(call)
+            check_shared_pair(call, work)
+            check_pair_boundaries(call, work)
+            check_pair_stores(call, work)
+            check_pair_identity(call, work)
+            check_unary_precedence(call)
+            check_primary_chain(call)
+            check_float_format(call)
+            check_rassoc(call)
+            check_indirect_order(call, work)
             check_masked_arithmetic(call)
             check_linkage(call)
             check_generic_entry(call)
@@ -332,6 +348,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_inline_globals(call, work)
             check_inline_values(call, work)
             check_inline_wrappers(call, work)
+            check_forward_values(call, work)
+            check_packet_type_assertion(call, work)
+            check_declared_leaf(call, work)
+            check_argument_guards(call, work)
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
             check_discarded_results(call, work)
@@ -546,11 +566,17 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     # their machine code and retained pools are independent.
     def slot(caller, tier="T2"):
         [(pc, body)] = installed(dump, "COMMON-LISP-USER::" + caller, tier, addresses=True)
-        [load] = [i for i, op in decode(body, work)
-                  if body[i:i + 3] == b"\x48\x8b\x05" and body[i+7:i+10] == b"\xff\x50\x05"]
-        return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
+        if tier == "T1":
+            # The bounded sample runs between the binding load and CALL.
+            [load] = [i for i, _ in decode(body, work) if body[i:i+3] == b"\x48\x8b\x05"]
+            assert body[load+28:load+31] == b"\xff\x50\x05"
+            return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
+        # Inlined T2 guards load the live cell by absolute address.
+        [load] = [i for i, _ in decode(body, work) if body[i:i+2] == b"\x48\xa1"]
+        assert b"\xff\x50\x05" not in body
+        return struct.unpack_from("<Q", body, load + 2)[0]
 
-    assert slot("READ-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
+    assert slot("READ-LINK", "T1") == slot("OTHER-LINK", "T1") == slot("READ-LINK") == slot("OTHER-LINK")
     # The resident caller reads the same mutable cell as the preloaded
     # SIGNAL-LOOP, even when the two code windows are over 2 GiB apart.
     [(pc, saved)] = installed(dump, "LOOP-WORKER::SIGNAL-LOOP", addresses=True)
@@ -571,6 +597,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
         assert [op.split()[0] for op in ops[start:start + 4]] == [opcode, "add", "cmp", "jb"]
         assert "%xmm1,%xmm0" in ops[start]
+        [body] = installed(dump, "COMMON-LISP-USER::RIGHT-" + suffix)
+        ops = [op for _, op in decode(body, work)]
+        start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
+        assert [op.split()[0] for op in ops[start - 1:start + 5]] == [
+            "movapd", opcode, "movapd", "add", "cmp", "jb"]
+        assert "%xmm0,%xmm2" in ops[start]
     [masked] = installed(dump, "COMMON-LISP-USER::MIX-WORD")
     ops = [op.split()[0] for _, op in decode(masked, work)]
     hot = ops[:ops.index("ret")]
@@ -618,6 +650,45 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert "imul" in signed_ops[:signed_ops.index("ret")]
     [opaque] = installed(dump, "COMMON-LISP-USER::OPAQUE-WORD")
     assert not any(op.startswith("imul") for _, op in decode(opaque, work))
+    [body] = installed(dump, "COMMON-LISP-USER::SUM-LOOP")
+    rows = decode(body, work)
+    add, = [i for i, (_, op) in enumerate(rows) if op.startswith("addsd")]
+    assert [op.split()[0] for _, op in rows[add - 4:add + 4]] == [
+        "movabs", "movabs", "cmp", "jne", "addsd", "add", "cmp", "jb"]
+    assert int(rows[add + 3][1].split()[1], 16) == rows[add - 4][0]
+    for fn, opcode in (("SCALE-LEFT", "mulsd"), ("SCALE-RIGHT", "mulsd"),
+                       ("DIVIDE-LEFT", "divsd"), ("DIVIDE-RIGHT", "divsd")):
+        [body] = installed(dump, "COMMON-LISP-USER::" + fn)
+        rows = decode(body, work)
+        step, = [i for i, (_, op) in enumerate(rows) if op.startswith(opcode)]
+        branch = next(op for _, op in rows[step:] if op.startswith("jb "))
+        start = int(branch.split()[1], 16)
+        hot = [op.split()[0] for pc, op in rows[:step] if pc >= start]
+        # Binary multiplication lowers directly. Division still calls a
+        # replaceable binding and must guard it on every iteration.
+        guard = ["movabs", "movabs", "cmp", "jne"] if opcode == "divsd" else []
+        assert hot == guard + (
+            ["movapd"] if fn.endswith("RIGHT") else []), (fn, hot)
+    for fn in ("LEND-LIVE", "LEND-FILE"):
+        [body] = installed(dump, "COMMON-LISP-USER::" + fn)
+        ops = [op for _, op in decode(body, work)]
+        pair = next(i for i, op in enumerate(ops) if op.endswith("0x1(%rsp),%rdi"))
+        assert ops[pair + 1].endswith("%rdi,%rsi")
+        assert ops[pair + 2].endswith("$0x2,%ecx")
+    for wrapper in ("UPDATE-CAR", "UPDATE-CDR"):
+        [body] = installed(dump, "COMMON-LISP-USER::" + wrapper)
+        ops = [op for _, op in decode(body, work)]
+        assert not any(op.startswith("call") and "*0x5(%rax)" in op for op in ops)
+        assert not any("0x1(%rsp)" in op for op in ops)
+    [body] = installed(dump, "COMMON-LISP-USER::MIXED-LEND")
+    pair_regs = [op.split(",")[-1] for _, op in decode(body, work)
+                 if op.startswith("lea ") and "0x1(%rsp)" in op]
+    assert pair_regs == ["%rdi", "%rdx"], pair_regs
+    for fn, opcode in (("REPEATED-SQUARE", "mulsd"), ("REPEATED-DOUBLE", "addsd"),
+                       ("SELF-DIVIDE", "divsd"), ("SELF-SUBTRACT", "subsd")):
+        [body] = installed(dump, "COMMON-LISP-USER::" + fn)
+        steps = [op for _, op in decode(body, work) if op.startswith(opcode)]
+        assert len(steps) == 1 and steps[0].endswith("%xmm0,%xmm0"), steps
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
     ops = [op.split()[0] for _, op in decode(joined, work)]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
@@ -1035,6 +1106,179 @@ def check_inline_values(call, work):
     assert call("(list (fold-pair 3 0) (fold-pair 4 0) (fold-pair 5 0))") == "(6 5 13)"
 
 
+def check_packet_type_assertion(call, work):
+    # A dynamic result count forces THE to inspect the saved packet.
+    # Keep both the register prefix and the overflow tail intact.
+    call("(defun packet-source (x) (values x :b x :d x))")
+    call("(defun checked-packet (x) (declare (notinline packet-source)) "
+         "(the fixnum (packet-source x)))")
+    measure = ("(let ((n (egcl-prim:clock 5))) (dotimes (i 1024) (checked-packet i)) "
+               "(- (egcl-prim:clock 5) n))")
+    assert call(measure) == "0"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'checked-packet)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 20000) (checked-packet i))") == "NIL"
+        time.sleep(.02)
+    assert call(measure) == "0"
+    assert call("(multiple-value-list (checked-packet 7))") == "(7 :B 7 :D 7)"
+    assert call("(handler-case (checked-packet :bad) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CHECKED-PACKET"))[-1]
+    calls = [op for _, op in decode(code, work) if op.startswith("call")]
+    assert any("0x1b8(%r15)" in op for op in calls), calls  # PEEK-PRIMARY
+    assert not any("0xe0(%r15)" in op for op in calls), calls  # POP-VALUE
+
+
+def check_forward_values(call, work):
+    for source, spec in (("live", None), ("file", None), ("opaque", None),
+                         ("typed", "fixnum"), ("typed-file", "(integer 0 100000)")):
+        leaf, wrap, walk = (source + "-forward-" + name for name in ("leaf", "wrap", "walk"))
+        decl = f"(declare (notinline {leaf}))" if source == "opaque" else ""
+        bound = f"(declare (type {spec} n))" if spec else ""
+        forms = [f"(defun {leaf} (x i) (values (+ i 1) (+ x i)))",
+                 f"(defun {wrap} (x i) {decl} ({leaf} x i))",
+                 f"(defun {walk} (n x) {bound} (dotimes (i n x) "
+                 f"(multiple-value-bind (a b) ({wrap} x i) (setf x (+ a b)))))"]
+        if source in ("file", "typed-file"):
+            (work / "forward.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "forward.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+
+        def reject(value):
+            assert call(f"(handler-case ({walk} {value} 0) (type-error (c) "
+                        "(list (type-error-datum c) (type-error-expected-type c))))") == (
+                            f"({value} {spec.upper()})")
+
+        if spec:
+            reject(":BAD")
+        for name, warm, expected in ((wrap, f"(dotimes (i 20000) ({wrap} i i))", "NIL"),
+                                     (walk, f"({walk} 20000 0)", "400000000")):
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{name})") != "2":
+                assert time.monotonic() < deadline, name
+                assert call(warm) == expected
+                time.sleep(.02)
+            code = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + name.upper()))[-1]
+            # Typed callers retain exactly the type-error call.
+            calls = sum(code[i:i+3] == b"\xff\x50\x05" for i, _ in decode(code, work))
+            if source == "opaque":
+                assert calls, name
+            else:
+                assert calls == int(bool(spec) and name == walk), name
+                assert code.count(bytes.fromhex("4d899f18010000")) >= (2 if name == walk else 1), name
+        call("(egcl-ext:gc :full t)")
+        if spec:
+            reject(":BAD")
+            reject("4611686018427387904" if spec == "fixnum" else "100001")
+            assert call(f"(egcl-ext:function-tier '{walk})") == "2"
+        # Leaf overflow preserves both results through the forwarding frame.
+        assert call(f"(multiple-value-list ({wrap} most-positive-fixnum 1))") == f"(2 {2**62})"
+        assert call(f"({walk} 4 (- most-positive-fixnum 1))") == str(2**62 + 14)
+        assert call(f"({walk} 4 0.5d0)") == "16.5d0"
+        call("(defparameter *forward-effects* 0)")
+        call(f"(defun {leaf} (x i) (incf *forward-effects*) (values x i :extra))")
+        assert call(f"(multiple-value-list ({wrap} 7 2))") == "(7 2 :EXTRA)"
+        if spec:
+            reject(":BAD")
+        assert call(f"(list ({walk} 4 0) *forward-effects*)") == "(6 5)"
+
+
+def check_declared_leaf(call, work):
+    for source, spec in (("live", "fixnum"), ("file", "(integer 0 50000)")):
+        leaf, wrap, walk = (source + "-checked-" + name for name in ("leaf", "wrap", "walk"))
+        forms = [f"(defun {leaf} (i) (declare (type {spec} i)) (values (+ i 1) i))",
+                 f"(defun {wrap} (i) ({leaf} i))",
+                 f"(defun {walk} (n start) (let ((s 0)) (dotimes (i n s) "
+                 f"(multiple-value-bind (a b) ({wrap} (+ start i)) (incf s (+ a b))))))"]
+        if source == "file":
+            (work / "leaf.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "leaf.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        for name, warm, answer in ((wrap, f"(dotimes (i 20000) ({wrap} i))", "NIL"),
+                                   (walk, f"({walk} 20000 0)", "400000000")):
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{name})") != "2":
+                assert time.monotonic() < deadline, name
+                assert call(warm) == answer
+                time.sleep(.02)
+            code = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + name.upper()))[-1]
+            assert not any(code[i:i+3] == b"\xff\x50\x05" for i, _ in decode(code, work)), name
+        call("(egcl-ext:gc :full t)")
+        # Cross the upper bound after two iterations. Only the callee
+        # owns the expected type and error handler.
+        limit = 2**62 - 1 if source == "live" else 50000
+        assert call(f"({walk} 2 {limit-1})") == str(4 * limit)
+        for form, bad in ((f"({wrap} :BAD)", ":BAD"), (f"({walk} 3 {limit-1})", limit+1)):
+            assert call(f"(handler-case {form} (type-error (c) "
+                        "(list (type-error-datum c) (type-error-expected-type c))))") == (
+                            f"({bad} {spec.upper()})")
+        call("(defparameter *checked-effects* 0)")
+        call(f"(defun {leaf} (i) (incf *checked-effects*) (values i i))")
+        assert call(f"(list ({walk} 3 -1) *checked-effects*)") == "(0 3)"
+
+
+def check_argument_guards(call, work):
+    def has_call(name, warm, answer):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline, name
+            assert call(warm) == answer
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + name.upper()))[-1]
+        return any(code[i:i+3] == b"\xff\x50\x05" for i, _ in decode(code, work))
+
+    # The two declarations have different ranges and error objects.
+    # The wrapper swaps its inputs, so each guard must use its own home.
+    call("(defun checked-add (x y) (declare (type fixnum x) (type (integer -5 50000) y)) "
+         "(values (+ x y) x))")
+    call("(defun checked-swap (a b) (checked-add b a))")
+    call("(defun guarded-argument-sum (n k) (let ((s 0)) (dotimes (i n s) "
+         "(multiple-value-bind (a b) (checked-swap i k) (incf s (+ a b))))))")
+    assert not has_call("checked-swap", "(dotimes (i 20000) (checked-swap i 1))", "NIL")
+    assert not has_call("guarded-argument-sum", "(guarded-argument-sum 20000 1)", "200030000")
+    call("(egcl-ext:gc :full t)")
+    assert call("(multiple-value-list (checked-swap 1 most-positive-fixnum))") == (
+        f"({2**62} {2**62-1})")
+    for form, error in (("(checked-swap :second :first)", "(:FIRST FIXNUM)"),
+                        ("(checked-swap -6 1)", "(-6 (INTEGER -5 50000))"),
+                        ("(guarded-argument-sum 50002 1)", "(50001 (INTEGER -5 50000))"),
+                        ("(guarded-argument-sum 1 1/2)", "(1/2 FIXNUM)")):
+        assert call(f"(handler-case {form} (type-error (c) "
+                    "(list (type-error-datum c) (type-error-expected-type c))))") == error
+    call("(defparameter *guard-effects* 0)")
+    call("(defun checked-add (x y) (incf *guard-effects*) (values x y))")
+    assert call("(list (guarded-argument-sum 4 2) *guard-effects*)") == "(14 4)"
+
+    # All six arguments need guards, including unused parameters.
+    call("(defun checked-six (a b c d e f) (declare (type fixnum a b c d e f)) (values a c f))")
+    call("(defun reverse-six (a b c d e f) (checked-six f e d c b a))")
+    assert not has_call("reverse-six", "(dotimes (i 20000) (reverse-six i 2 3 4 5 6))", "NIL")
+    assert call("(multiple-value-list (reverse-six 1 2 3 4 5 6))") == "(6 4 1)"
+    for index in range(6):
+        args = list("123456")
+        args[index] = f":BAD{index}"
+        assert call(f"(handler-case (reverse-six {' '.join(args)}) "
+                    "(type-error (c) (type-error-datum c)))") == args[index]
+
+    # Two general intervals plus ADD and RETURN fill the 16-unit budget.
+    # The enclosing loop must also charge the forwarding wrapper.
+    call("(defun budget-add (x y) (declare (type (integer -5 50000) x y)) (+ x y))")
+    call("(defun budget-wrap (x y) (budget-add x y))")
+    call("(defun budget-loop (n) (let ((s 0)) (dotimes (i n s) (incf s (budget-wrap i 1)))))")
+    assert not has_call("budget-wrap", "(dotimes (i 20000) (budget-wrap i 1))", "NIL")
+    assert has_call("budget-loop", "(budget-loop 20000)", "200010000")
+    assert call("(budget-loop 4)") == "10"
+
+
 def check_inline_wrappers(call, work):
     for source in ("live", "file", "opaque"):
         leaf, wrap, walk = (source + "-nested-" + name for name in ("leaf", "wrap", "walk"))
@@ -1124,7 +1368,9 @@ def check_repeated_vector(call, work):
 
 
 def check_strided_reads(call, work):
-    for name, op, kind in (("stride-typed", "svref", "t"),
+    for name, op, kind in (("stride-simple", "aref", "t"),
+                           ("repeat-simple", "aref", "t"),
+                           ("stride-typed", "svref", "t"),
                            ("repeat-typed", "svref", "t"),
                            ("repeat-vector", "svref", "t"),
                            ("repeat-octets", "aref", "'(unsigned-byte 8)"),
@@ -1146,7 +1392,7 @@ def check_strided_reads(call, work):
         rows = decode(body, work)
         ops = [text for _, text in rows]
         read = next(i for i, text in enumerate(ops) if "0x9(%" in text and ",%" in text
-                    and (",4)" in text if op == "svref" else "movzbl" in text))
+                    and (",4)" in text if kind == "t" else "movzbl" in text))
         poll = next(i for i in range(read, len(ops)) if "0x157(%r15)" in ops[i])
         back = poll + 3
         assert ops[poll + 1].startswith("jne ") and ops[poll + 2].startswith("cmp "), ops[poll:back]
@@ -1166,11 +1412,29 @@ def check_strided_reads(call, work):
         # An entry miss must preserve zero trips and the original access semantics.
         assert call(f"({name} nil)") == "0"
         if op == "aref":
+            assert call(f"({name} #*0101)") == "2"
             assert call(f"({name} #(0 10 0 20))") == "30"
             assert call(f"({name} (make-array 8 :element-type '(unsigned-byte 8) "
                         ":initial-element 2 :adjustable t :fill-pointer 3))") == "2"
-        else:
+        if kind == "t":
             assert call(f"({name} #(0 4611686018427387903 0 1))") == "4611686018427387904"
+
+    # A reloaded DOTIMES must use the same proof and resume a mixed
+    # addition after the prefix without replaying its side effect.
+    (work / "sum-simple.lisp").write_text(
+        "(defvar *sum-calls* 0)\n"
+        "(defun sum-simple (v) (incf *sum-calls*) "
+        "(let ((s 0)) (dotimes (i (length v) s) (incf s (aref v i)))))")
+    assert call('(load (compile-file "sum-simple.lisp" :verbose nil))') == "T"
+    call("(defparameter *steps* (make-array 20001 :initial-element 2))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'sum-simple)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(sum-simple *steps*)") == "40002"
+        time.sleep(.02)
+    body = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-SIMPLE"))[-1]
+    assert any("0x9(%" in op and ",4)" in op for _, op in decode(body, work))
+    assert call("(let ((*sum-calls* 0)) (list (sum-simple #(2 3 0.5 4)) *sum-calls*))") == "(9.5 1)"
 
     # An adjustable vector must miss at entry before the first effect.
     # The new fill pointer stops the loop immediately after that trip.
@@ -1881,6 +2145,95 @@ def check_integer_assertions(call):
                 "(the fixnum (values (incf x) (incf x)))))") == "(1 2)"
 
 
+def check_unary_precedence(call):
+    # A string stream needs a fresh precedence list. Adding inapplicable
+    # specializers must not allocate that list again for each method.
+    call("(defgeneric stream-cost (x &optional y))")
+    call("(defmethod stream-cost (x &optional y) 1)")
+    call("(defmethod stream-cost ((x stream) &optional y) 2)")
+    call("(defvar *probe-stream* (make-string-output-stream))")
+    call("(defun stream-test () (let ((n (egcl-prim:clock 5))) "
+         "(dotimes (i 100) (stream-cost *probe-stream* 2)) (- (egcl-prim:clock 5) n)))")
+    assert call("(stream-cost *probe-stream* 2)") == "2"
+    before = call("(stream-test)")
+    for spec in ("string", "character", "integer"):
+        call(f"(defmethod stream-cost ((x {spec}) &optional y) 3)")
+    assert call("(stream-cost *probe-stream* 2)") == "2"
+    after = call("(stream-test)")
+    assert before == after, (before, after)
+
+
+def check_primary_chain(call):
+    call("(defgeneric chain-cost (x &optional y))")
+    call("(defmethod chain-cost (x &optional y) (values y x))")
+    call("(defmethod chain-cost ((x number) &optional y) (values x y))")
+    call("(defmethod chain-cost ((x integer) &optional y) (call-next-method))")
+    assert call("(multiple-value-list (chain-cost 1 2))") == "(1 2)"
+    # Reusing the order drops the three conses from sorting (720 to
+    # 624 bytes per call). The next-method closure is still per call.
+    size = call("(let ((start (egcl-prim:clock 5))) (dotimes (i 100) (chain-cost 1 2)) "
+                "(- (egcl-prim:clock 5) start))")
+    assert int(size) < 100 * 700, size
+    # History starts with the method list, EQL exclusions and primitive table.
+    history = ("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'chain-cost)) 3) "
+               "when (and (simple-vector-p v) (= (length v) 16)) "
+               "return (length (cdddr (svref v 14))))")
+    assert call(history) == "1"
+    call("(dolist (x '(nil a (1) 1.5 2d0 #() #*10 \"abc\" #\\a)) (chain-cost x 3))")
+    assert call(history) == "8"
+    call("(egcl-ext:gc :full t)")
+    assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
+    call("(defmethod chain-cost ((x (eql 5)) &optional y) :five)")
+    # Replacement clears the history. An EQL hit cannot seed a class
+    # entry. A later miss can cache the class while excluding 5.
+    assert call("(chain-cost 5 4)") == ":FIVE"
+    assert call(history) == "0"
+    assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
+    assert call(history) == "1"
+    assert call("(chain-cost 5 4)") == ":FIVE"
+    assert call(history) == "1"
+
+
+def check_float_format(call):
+    # Zero skips significand conversion. The extra cost for a nonzero
+    # score must stay below the three former 100-word scratch vectors.
+    call('(defun print-score (x) (format nil "~F" x))')
+    assert call("(print-score 15.3d0)") == '"15.3"'
+
+    def allocated(value):
+        return int(call(f"(let ((x {value}) (start (egcl-prim:clock 5))) "
+                        "(dotimes (i 100) (print-score x)) (- (egcl-prim:clock 5) start))"))
+
+    assert allocated("15.3d0") - allocated("0d0") < 100 * 2400
+
+
+def check_rassoc(call):
+    # A character escape lookup must not allocate a predicate per character.
+    call(r"(defun escape-lookup (ch) (rassoc ch '((:a . #\a) nil (:b . #\b))))")
+    assert call(r"(car (escape-lookup #\b))") == ":B"
+    assert call(r"(let ((start (egcl-prim:clock 5))) (dotimes (i 1000) (escape-lookup #\z)) "
+                "(- (egcl-prim:clock 5) start))") == "0"
+
+
+def check_indirect_order(call, work):
+    # Take a callable as SORT does, bypassing direct comparison lowering.
+    call("(defun count-order (predicate n) (let ((count 0)) (dotimes (i n count) "
+         "(when (funcall predicate i n) (incf count)))))")
+    for op in ("<", ">", "<=", ">="):
+        expected = 1024 if op.startswith("<") else 0
+        assert call(f"(let* ((start (egcl-prim:clock 5)) (count (count-order #'{op} 1024))) "
+                    f"(list count (- (egcl-prim:clock 5) start)))") == f"({expected} 0)"
+
+    code = list(installed((work / "profile.dump").read_bytes(), "EGCL-NUMBERS::%<", "T1"))[-1]
+    ops = decode(code, work)
+    # The combined tag test must jump past the arithmetic helper to a
+    # signed comparison, even when subtracting the two values would overflow.
+    compare = next(pc for pc, op in ops if re.fullmatch(r"cmp\s+%rdx,%rsi", op))
+    guard = next(pc for pc, op in ops if re.fullmatch(rf"je\s+{compare:#x}", op))
+    assert any(guard < pc < compare and "call" in op and "*0x60(%r15)" in op
+               for pc, op in ops)
+
+
 def check_masked_arithmetic(call):
     call("(defun pick-word (flag x y z) (declare (type (unsigned-byte 32) x y z)) "
          "(logand #xffffffff (+ (if flag (* x y) (* x z)) z)))")
@@ -2035,6 +2388,790 @@ def check_double_inline(call):
     assert call("*helper-count*") == "1"
 
 
+def check_helper_reduction(call):
+    call("(defun sum-step (x y) (+ x y))")
+    for fn, decl in (("sum-loop", ""), ("opaque-sum-loop", "(declare (notinline sum-step))")):
+        call(f"(defun {fn} (n x y) {decl} (dotimes (i n x) (setq x (sum-step x y))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 1.5d0 2d0))")
+            time.sleep(.02)
+        assert call(f"({fn} 513 1.5d0 2d0)") == "1027.5d0"
+        allocated = call(f"(let ((x 1.5d0) (y 2d0) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x y) (- (egcl-prim:clock 5) start))")
+        assert allocated == ("16" if not decl else "8208"), (fn, allocated)
+    assert call("(sum-loop 0 :keep :unused)") == ":KEEP"
+    assert call("(sum-loop 3 15 2)") == "21"
+    assert call("(handler-case (sum-loop 300 0d0 6.25d305) "
+                "(floating-point-overflow (c) "
+                "(> (first (arithmetic-error-operands c)) 1.79d308)))") == "T"
+    assert call("(egcl-ext:function-tier 'sum-loop)") == "2"
+    call("(defvar *step-count* 0)")
+    call("(defun sum-step (x y) (incf *step-count*) (- x y))")
+    assert call("(sum-loop 513 1.5d0 2d0)") == "-1024.5d0"
+    assert call("*step-count*") == "513"
+
+
+def check_double_map(call, work):
+    def array(x, n=514):
+        return f"(make-array {n} :element-type 'double-float :initial-element {x})"
+
+    for name, x in (("a", "1.5d0"), ("b", "2d0"), ("out", "0d0")):
+        call(f"(defparameter *map-{name}* {array(x)})")
+    for fn, form, args, opcode in (
+            ("map-add", "(out a b n) (dotimes (i n out) (setf (aref out i) (+ (aref a i) (aref b i))))",
+             "*map-out* *map-a* *map-b*", "addpd"),
+            ("map-typed", "(out a b n) (declare (optimize (speed 3) (safety 1)) "
+             "(type (simple-array double-float (*)) out a b) (type fixnum n)) "
+             "(dotimes (i n out) (setf (aref out i) (+ (aref a i) (aref b i))))",
+             "*map-out* *map-a* *map-b*", "addpd"),
+            ("map-sub", "(a b n) (dotimes (i n a) (decf (aref a i) (aref b i)))",
+             "*map-out* *map-b*", "subpd")):
+        assert call(f"(defun {fn} {form})") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (k 60) ({fn} {args} 512))") == "NIL"
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        rows = decode(body, work)
+        i = next(i for i, (_, op) in enumerate(rows) if op.startswith(opcode))
+        assert [op.split()[0] for _, op in rows[i-2:i+5]] == [
+            "movupd", "movupd", opcode, "movupd", "add", "cmp", "jb"]
+        assert int(rows[i+4][1].split()[1], 16) == rows[i-2][0]
+        assert call(f"(let ((start (egcl-prim:clock 5))) ({fn} {args} 512) "
+                    "(- (egcl-prim:clock 5) start))") == "0"
+    for n in (0, 1, 2, 3, 255, 256, 257, 512, 513):
+        result = call(f"(let ((v {array('1d0')})) (and (eq v (map-add v v *map-b* {n})) "
+                      f"(loop for i below 514 always (= (aref v i) (if (< i {n}) 3d0 1d0))) "
+                      f"(eq v (map-sub v *map-b* {n})) (every (lambda (x) (= x 1d0)) v)))")
+        assert result == "T", (n, result)
+    # The declaration still checks N before a single store can occur.
+    assert call("(let ((v *map-out*)) (setf (aref v 0) 17d0) "
+                "(handler-case (map-typed v *map-a* *map-b* 2.5d0) "
+                "(type-error (c) (list (type-error-datum c) (aref v 0)))))") == "(2.5d0 17.0d0)"
+    assert call("(let ((v (map-typed *map-out* *map-a* *map-b* 513))) "
+                "(list (eq v *map-out*) (aref v 0) (aref v 512)))") == "(T 3.5d0 3.5d0)"
+    assert call("(map-add :keep nil nil -1)") == ":KEEP"
+    assert call("(map-add (vector nil nil nil) #(1 2 3) #(2 4 6) 3)") == "#(3 6 9)"
+    # A displaced write feeds the next read and must execute in order.
+    assert call(f"(let* ((a {array('1d0')}) (v (make-array 513 :element-type 'double-float "
+                ":displaced-to a :displaced-index-offset 1))) (map-add v a *map-b* 513) "
+                "(aref a 513))") == "1027.0d0"
+    assert call(f"(let ((v {array('0d0')})) (handler-case (map-add v *map-a* {array('2d0', 257)} 512) "
+                "(type-error (c) (list (type-error-datum c) (aref v 256) (aref v 257)))))") == "(257 3.5d0 0.0d0)"
+    # With an aliased destination, replaying any committed pair would
+    # add twice. The faulting lane and all following lanes stay unchanged.
+    for k in (256, 257):
+        result = call(f"(let ((a {array('1d0')}) (b {array('2d0')})) "
+                      f"(setf (aref a {k}) 1d308 (aref b {k}) 1d308) "
+                      "(handler-case (map-add a a b 514) (floating-point-overflow (c) "
+                      "(and (eq (arithmetic-error-operation c) '+) "
+                      "(equal (arithmetic-error-operands c) '(1d308 1d308)) "
+                      f"(loop for i below {k} always (= (aref a i) 3d0)) "
+                      f"(= (aref a {k}) 1d308) (= (aref a {k+1}) 1d0)))))")
+        assert result == "T", (k, result)
+    assert call(f"(let ((v {array('-0d0', 2)})) (map-add v v v 2) "
+                "(egcl-prim:double-high (aref v 0)))") == str(0x80000000)
+    assert call(f"(let ((a {array('1d0', 2)}) (b {array('2d0', 2)})) "
+                "(setf (aref b 1) (egcl-prim:words-double 1 #x7ff00000)) "
+                "(handler-case (map-add b a b 2) (floating-point-invalid-operation (c) "
+                "(list (arithmetic-error-operation c) (aref b 0) "
+                "(egcl-prim:double-low (aref b 1))))))") == "(+ 3.0d0 1)"
+    assert call("(egcl-ext:function-tier 'map-add)") == "2"
+    assert call(f"(let ((old (egcl-ext:float-traps)) (x {array('1d308', 2)})) "
+                "(unwind-protect (progn (egcl-ext:set-float-traps nil) (map-add x x x 2) "
+                "(egcl-prim:double-high (aref x 1))) (egcl-ext:set-float-traps old)))") == str(0x7ff00000)
+
+
+def check_masked_aref(call, work):
+    for name in ("masked-read", "loaded-masked-read"):
+        source = (f"(defun {name} (n v seed) (let ((sum seed)) "
+                  "(dotimes (i n sum) (incf sum (aref v (logand i 31))))))")
+        if name.startswith("loaded"):
+            (work / "masked.lisp").write_text(source)
+            assert call('(load (compile-file "masked.lisp" :verbose nil))') == "T"
+        else:
+            assert call(source) == name.upper()
+        call("(defparameter *ring* (make-array 32 :initial-element 2))")
+        tier = f"(egcl-ext:function-tier '{name})"
+        deadline = time.monotonic() + 30
+        while call(tier) != "2":
+            assert time.monotonic() < deadline, name
+            assert call(f"({name} 32768 *ring* 1)") == "65537"
+            time.sleep(.02)
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + name.upper()))[-1]
+        ops = [op for _, op in decode(code, work)]
+        guard = next(i for i, op in enumerate(ops) if op.startswith("cmpq") and "$0x40," in op)
+        poll = next(i for i, op in enumerate(ops) if "0x157(%r15)" in op)
+        read = next(i for i, op in enumerate(ops) if "0x9(%" in op and ",4)" in op)
+        assert guard < poll < read and not any("0x1(%" in op for op in ops[poll:read])
+        assert call("(setf (aref *ring* 0) 7)") == "7"
+        assert call(f"({name} 65 *ring* 0)") == "145"
+        assert call(f"({name} 1 *ring* most-positive-fixnum)") == str(2**62 + 6)
+        assert call(f"({name} 0 nil 7)") == "7"
+        assert call(f"({name} 2 #(7 9) 1)") == "17"
+        assert call(f"(handler-case ({name} 3 #(7 9) 0) (error () :bounds))") == ":BOUNDS"
+        assert call(f"({name} 33 (make-array 32 :element-type '(unsigned-byte 8) "
+                    ":initial-element 3) 0)") == "99"
+
+
+def check_octet_sum(call, work):
+    call("(defparameter *bytes-to-sum* (make-array 513 :element-type '(unsigned-byte 8) "
+         ":initial-element 255))")
+    for fn, args, init, extra in (("byte-sum", "a", "0", ""),
+                                  ("byte-prefix", "a n s", "s", " 513 0")):
+        limit = "n" if extra else "(length a)"
+        call(f"(defun {fn} ({args}) (let ((s {init})) (dotimes (i {limit} s) "
+             "(incf s (aref a i)))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (i 60) ({fn} *bytes-to-sum*{extra}))") == "NIL"
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        rows = decode(body, work)
+        i = next(i for i, (_, op) in enumerate(rows) if op.startswith("psadbw"))
+        assert [op.split()[0] for _, op in rows[i-1:i+5]] == [
+            "movdqu", "psadbw", "paddq", "add", "cmp", "jb"]
+        assert int(rows[i+4][1].split()[1], 16) == rows[i-1][0]
+    for n in (0, 1, 15, 16, 17, 31, 32, 255, 256, 257, 511, 512, 513):
+        assert call(f"(byte-prefix *bytes-to-sum* {n} -77)") == str(255*n - 77)
+    assert call("(byte-sum *bytes-to-sum*)") == "130815"
+    assert call("(byte-prefix *bytes-to-sum* 513 (- most-positive-fixnum 65280))") == str(2**62-1+65535)
+    assert call("(byte-prefix *bytes-to-sum* 257 0.5d0)") == "65535.5d0"
+    assert call("(handler-case (byte-prefix *bytes-to-sum* 514 0) "
+                "(type-error (c) (type-error-datum c)))") == "513"
+    assert call("(byte-sum #(1 2 3.5))") == "6.5"
+    assert call("(byte-sum (make-array 37 :element-type '(unsigned-byte 8) "
+                ":displaced-to *bytes-to-sum* :displaced-index-offset 3))") == "9435"
+    assert call("(byte-sum (make-array 50 :element-type '(unsigned-byte 8) "
+                ":fill-pointer 19 :initial-element 2))") == "38"
+    assert call("(let ((a (make-array 513 :element-type '(unsigned-byte 8)))) "
+                "(dotimes (i 513) (setf (aref a i) (mod (* 73 i) 256))) (byte-sum a))") == "65280"
+    # An overlapping destination feeds the next iteration. The stores
+    # must remain interleaved with reads even after warming on disjoint arrays.
+    call("(defun sum-and-shift (a b n) (let ((s 0)) (dotimes (i n s) "
+         "(incf s (aref a i)) (setf (aref b (1+ i)) (aref a i)))))")
+    call("(defparameter *shift-output* (make-array 513 :element-type '(unsigned-byte 8)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'sum-and-shift)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 60) (sum-and-shift *bytes-to-sum* *shift-output* 512))") == "NIL"
+        time.sleep(.02)
+    assert call("(let ((v *shift-output*)) (setf (aref v 0) 7) "
+                "(list (sum-and-shift v v 512) (aref v 512)))") == "(3584 7)"
+    body = list(installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-AND-SHIFT"))[-1]
+    assert not any(op.startswith("psadbw") for _, op in decode(body, work))
+
+
+def check_affine_loop(call, work):
+    for fn, expr in (("affine", "(+ (* x a) b)"),
+                     ("reverse-scale", "(- (* a x) b)"),
+                     ("square-shift", "(+ (* x x) b)")):
+        assert call(f"(defun {fn} (n x a b) (dotimes (i n x) (setq x {expr})))") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 1d0 1d0 0d0))")
+            time.sleep(.02)
+        allocated = call(f"(let ((x 1d0) (a 1d0) (b 0d0) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x a b) (- (egcl-prim:clock 5) start))")
+        assert allocated == "16", (fn, allocated)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        ops = [op.split()[0] for _, op in decode(body, work)]
+        i = ops.index("mulsd")
+        assert ops[i:i+6] == ["mulsd", "subsd" if fn == "reverse-scale" else "addsd",
+                              "movapd", "add", "cmp", "jb"], ops[i:i+6]
+    assert call("(affine 0 :keep nil nil)") == ":KEEP"
+    assert call("(affine 513 1.5d0 1d0 2d0)") == "1027.5d0"
+    assert call("(reverse-scale 3 2d0 3d0 1d0)") == "41.0d0"
+    assert call("(square-shift 3 1d0 nil 1d0)") == "26.0d0"
+    # The product rounds to one before adding -1. FMA would retain -2^-54.
+    assert call("(zerop (affine 1 (+ 1d0 (expt 2d0 -27)) (- 1d0 (expt 2d0 -27)) -1d0))") == "T"
+    assert call("(handler-case (affine 400 1d0 8d0 0d0) "
+                "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "*"
+    assert call("(handler-case (affine 1 5d307 2d0 1d308) "
+                "(floating-point-overflow (c) (list (arithmetic-error-operation c) "
+                "(= (first (arithmetic-error-operands c)) 1d308))))") == "(+ T)"
+    assert call("(affine 3 2 3 1)") == "67"
+    assert call("(affine 3 2d0 3d0 1)") == "67.0d0"
+    # The second operation must read the previous accumulator even on
+    # the first iteration following a poll.
+    for fn, expr, opcode, factor in (
+            ("changing-offset", "(+ (* x a) x)", "addsd", "-2d0"),
+            ("changing-sub", "(- (* a x) x)", "subsd", "0d0")):
+        call(f"(defun {fn} (n x a) (dotimes (i n x) (setq x {expr})))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 1.5d0 {factor}))")
+            time.sleep(.02)
+        for n in (0, 1, 255, 256, 257, 513):
+            result = call(f"(let ((x 1.5d0) (a {factor}) (start (egcl-prim:clock 5))) "
+                          f"(let ((v ({fn} {n} x a))) (list v (- (egcl-prim:clock 5) start))))")
+            assert result == f"({'-' if n % 2 else ''}1.5d0 {16 if n else 0})", (fn, n, result)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        ops = [op for _, op in decode(body, work)]
+        i = next(i for i, op in enumerate(ops) if op.startswith("mulsd"))
+        assert ops[i+1].split() == [opcode, "%xmm0,%xmm3"], ops[i:i+3]
+    assert call("(changing-offset 3 2d0 3d0)") == "128.0d0"
+    assert call("(changing-sub 3 2d0 3d0)") == "16.0d0"
+    assert call("(let ((e (expt 2d0 -27))) (= e (changing-offset 1 (+ 1d0 e) (+ -1d0 e))))") == "T"
+    assert call("(handler-case (changing-offset 1024 1d0 1d0) "
+                "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (= (first args) (second args) (ash 1 1023))))))") == "(+ T)"
+    assert call("(handler-case (changing-offset 2 8d307 1.5d0) "
+                "(floating-point-overflow (c) (list (arithmetic-error-operation c) "
+                "(= (second (arithmetic-error-operands c)) 8d307))))") == "(+ T)"
+    assert call("(changing-offset 3 2 3)") == "128"
+    assert call("(changing-offset 3 2d0 3)") == "128.0d0"
+
+
+def check_product_reductions(call, work):
+    for fn, op, args in (("scale-left", "*", "x y"), ("scale-right", "*", "y x"),
+                         ("divide-left", "/", "x y"), ("divide-right", "/", "y x"),
+                         ("opaque-scale", "*", "x y"), ("opaque-divide", "/", "y x")):
+        opaque = fn.startswith("opaque")
+        decl = f"(declare (notinline {op}))" if opaque else ""
+        form = f"(defun {fn} (n x y) {decl} (dotimes (i n x) (setq x ({op} {args}))))"
+        if fn == "divide-right":
+            (work / "divide.lisp").write_text(form)
+            assert call('(load (compile-file "divide.lisp" :verbose nil))') == "T"
+        else:
+            assert call(form) == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 2d0 1d0))")
+            time.sleep(.02)
+        expected = "0.5d0" if op == "/" and args == "y x" else "2.0d0"
+        assert call(f"({fn} 513 2d0 1d0)") == expected
+        allocated = call(f"(let ((x 2d0) (y 1d0) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x y) (- (egcl-prim:clock 5) start))")
+        assert allocated == ("8208" if opaque else "16"), (fn, allocated)
+    assert call("(scale-right 3 2d0 3d0)") == "54.0d0"
+    assert call("(divide-left 3 16d0 2d0)") == "2.0d0"
+    assert call("(divide-right 256 4d0 2d0)") == "4.0d0"
+    assert call("(divide-right 257 4d0 2d0)") == "0.5d0"
+    assert call("(divide-left 3 1 2)") == "1/8"
+    assert call("(divide-right 0 :keep 0d0)") == ":KEEP"
+    assert call("(handler-case (divide-right 1 0d0 1d0) "
+                "(division-by-zero (c) (arithmetic-error-operands c)))") == "(1.0d0 0.0d0)"
+    assert call("(handler-case (scale-right 400 1d0 8d0) "
+                "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (= (first args) 8d0) "
+                "(> (second args) 1d307)))))") == "(* T T)"
+
+
+def check_shared_pair(call, work):
+    for source in ("live", "file"):
+        reader = f"observe-{source}"
+        fn = f"lend-{source}"
+        decl = "(declare (dynamic-extent p))" if source == "file" else ""
+        forms = [f"(defun {reader} (p q) (values (eq p q) (car q)))",
+                 f"(defun {fn} (x) (declare (notinline {reader})) (let ((p (cons x nil))) "
+                 f"{decl} ({reader} p p)))"]
+        if source == "file":
+            (work / "lend.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "lend.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 10000) ({fn} i))")
+            time.sleep(.02)
+        assert call(f"(multiple-value-list ({fn} 42))") == "(T 42)"
+        allocated = call(f"(let ((n (egcl-prim:clock 5))) ({fn} 42) (- (egcl-prim:clock 5) n))")
+        assert allocated == "0", (fn, allocated)
+        assert call(f"(let ((x (list 5))) (egcl-ext:gc) (eq x (nth-value 1 ({fn} x))))") == "T"
+        if source == "live":
+            # Only the undeclared caller may legally return the fresh pair.
+            call(f"(defun {reader} (p q) (values p q))")
+            assert call(f"(multiple-value-bind (a b) ({fn} 7) (egcl-ext:gc) "
+                        "(list (eq a b) a b))") == "(T (7) (7))"
+        else:
+            call(f"(defun {reader} (p q) (values (car p) (cdr q)))")
+            assert call(f"(multiple-value-list ({fn} 7))") == "(7 NIL)"
+
+    call("(defun mixed-reader (p v q) (values (eq p q) v (car q)))")
+    call("(defun mixed-lend (x y) (declare (notinline mixed-reader)) "
+         "(let ((p (cons x nil))) (mixed-reader p y p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'mixed-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (mixed-lend i 8))")
+        time.sleep(.02)
+    assert call("(multiple-value-list (mixed-lend 7 8))") == "(T 8 7)"
+    assert call("(let ((n (egcl-prim:clock 5))) (mixed-lend 7 8) (- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((x (list 7)) (y (list 8))) "
+                "(multiple-value-bind (same v a) (mixed-lend x y) (egcl-ext:gc) "
+                "(and same (eq v y) (eq a x))))") == "T"
+    call("(defun mixed-reader (p v q) (values p v q))")
+    assert call("(multiple-value-bind (a x b) (mixed-lend 7 8) (egcl-ext:gc) "
+                "(list (eq a b) a x b))") == "(T (7) 8 (7))"
+
+    # A nested call may collect or leave the reader without returning.
+    # Its arguments must be independent of the borrowed pair.
+    call("(defun visit-field (v) (case v (:gc (egcl-ext:gc :full t)) "
+         "(:exit (throw 'done :left))) v)")
+    call("(defun nested-reader (p v q) (visit-field v) (values (car p) (cdr q) (eq p q)))")
+    call("(defun nested-lend (x y v) (declare (notinline nested-reader)) "
+         "(let ((p (cons x y))) (nested-reader p v p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'nested-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (nested-lend i i nil))")
+        time.sleep(.02)
+    assert call("(let ((n (egcl-prim:clock 5))) (nested-lend 1 2 nil) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((x (list 7)) (y (list 8))) "
+                "(multiple-value-bind (a b same) (nested-lend x y :gc) "
+                "(and same (eq a x) (eq b y) (= (car a) 7) (= (car b) 8))))") == "T"
+    assert call("(catch 'done (nested-lend 1 2 :exit))") == ":LEFT"
+    assert call("(multiple-value-list (nested-lend 3 4 nil))") == "(3 4 T)"
+    call("(defun nested-reader (p v q) (values p q))")
+    assert call("(multiple-value-bind (a b) (nested-lend 5 6 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (5 . 6))"
+
+    # A nested callee can retain a copied alias even when the reader
+    # itself returns only a field. Keep the constructor on the heap.
+    (work / "publish.lisp").write_text(
+        "(defvar *published* nil)\n"
+        "(defun publish (x) (setq *published* x))\n"
+        "(defun publish-reader (p q) (let ((a q)) (publish a) (car p)))\n"
+        "(defun publish-lend (x) (let ((p (cons x nil))) (publish-reader p p)))")
+    assert call('(load (compile-file "publish.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'publish-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (publish-lend i))")
+        time.sleep(.02)
+    assert call("(let ((n (egcl-prim:clock 5))) (publish-lend 17) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    assert call("(progn (egcl-ext:gc :full t) *published*)") == "(17)"
+
+    # The callback may retain a field and collect while the pair is live.
+    # Both the direct callable and the symbol resolver must still run.
+    call("(defun callback-reader (p f q) (funcall f (car p)) (values (car p) (cdr q) (eq p q)))")
+    call("(defun callback-lend (x y f) (declare (notinline callback-reader)) "
+         "(let ((p (cons x y))) (callback-reader p f p)))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'callback-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(let ((f #'visit-field)) (dotimes (i 10000) (callback-lend i i f)))")
+        time.sleep(.02)
+    assert call("(let* ((f #'visit-field) (n (egcl-prim:clock 5))) (callback-lend 1 2 f) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((x (list 7)) (y (list 8)) (seen nil)) "
+                "(multiple-value-bind (a b same) (callback-lend x y (lambda (v) "
+                "(setq seen v) (egcl-ext:gc :full t))) "
+                "(and same (eq a x) (eq b y) (eq seen a))))") == "T"
+    assert call("(catch 'done (callback-lend :exit nil 'visit-field))") == ":LEFT"
+    assert call("(multiple-value-list (callback-lend 3 4 'visit-field))") == "(3 4 T)"
+    call("(defun callback-reader (p f q) (funcall f q) (car p))")
+    assert call("(callback-lend 9 10 #'publish)") == "9"
+    assert call("(progn (egcl-ext:gc :full t) *published*)") == "(9 . 10)"
+
+    (work / "callback-publish.lisp").write_text(
+        "(defun pass-pair (p f q) (let ((a q)) (funcall f a) (car p)))\n"
+        "(defun call-publisher (x f) (let ((p (cons x nil))) (pass-pair p f p)))")
+    assert call('(load (compile-file "callback-publish.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'call-publisher)") != "2":
+        assert time.monotonic() < deadline
+        call("(let ((f #'publish)) (dotimes (i 10000) (call-publisher i f)))")
+        time.sleep(.02)
+    assert call("(let* ((f #'publish) (n (egcl-prim:clock 5))) (call-publisher 23 f) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    assert call("(progn (egcl-ext:gc :full t) *published*)") == "(23)"
+
+    # A single borrowed position in the last argument register, with
+    # the other parameters in reverse order, exercises the full shuffle.
+    (work / "wide-lend.lisp").write_text(
+        "(defun wide-reader (a b c d e p) (values a e (cdr p)))\n"
+        "(defun wide-lend (a b c d e x) (let ((p (cons a x))) (wide-reader e d c b a p)))")
+    assert call('(load (compile-file "wide-lend.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'wide-lend)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 10000) (wide-lend 1 2 3 4 5 i))")
+        time.sleep(.02)
+    assert call("(multiple-value-list (wide-lend 1 2 3 4 5 6))") == "(5 1 6)"
+    assert call("(let ((n (egcl-prim:clock 5))) (wide-lend 1 2 3 4 5 6) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+
+    # The selected arm reads a field, but the other arm can return the
+    # borrowed address. A hot reader with that path must keep heap storage.
+    for reader, params, result, args in (("may-leak", "p q", "(cdr p)", "p p"),
+                                         ("mixed-leak", "v p q", "v", "y p p")):
+        fn = "keep-" + reader
+        call(f"(defun {reader} ({params}) (if (eq (car p) :out) q {result}))")
+        call(f"(defun {fn} (x y) (let ((p (cons x y))) ({reader} {args})))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(dotimes (i 10000) ({fn} i 8))")
+            time.sleep(.02)
+        assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 8) (- (egcl-prim:clock 5) n))") == "16"
+        assert call(f"(let ((p ({fn} :out 8))) (egcl-ext:gc) p)") == "(:OUT . 8)"
+
+
+def check_pair_boundaries(call, work):
+    def promote(fn, args):
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 10000) ({fn} {args}))")
+            time.sleep(.02)
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        return [op for _, op in decode(body, work)]
+
+    # A cold arm can expose a pair to identity hashing and mutation even
+    # when its lifetime is explicitly limited to the call.
+    call("(defvar *pair-keys* (make-hash-table :test #'eq))")
+    call("(defun key-reader (p v q) (if v (progn (setf (gethash p *pair-keys*) (car p)) "
+         "(rplaca q v) (egcl-ext:gc :full t) (let ((old (gethash q *pair-keys*))) "
+         "(remhash p *pair-keys*) (values old (car p) (eq p q)))) (cdr q)))")
+    call("(defun key-lend (x y v) (let ((p (cons x y))) (declare (dynamic-extent p)) "
+         "(key-reader p v p)))")
+    ops = promote("key-lend", "i 1 nil")
+    assert not any("0x1(%rsp)" in op for op in ops)
+    assert call("(let ((n (egcl-prim:clock 5))) (key-lend 1 2 nil) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    assert call("(let ((x (list 7)) (v (list 9))) (multiple-value-bind (old new same) "
+                "(key-lend x nil v) (and same (eq old x) (eq new v))))") == "T"
+    assert call("(hash-table-count *pair-keys*)") == "0"
+
+    # Only a scalar field crosses into C. The sibling field must remain
+    # rooted while the helper calls foreign code and collects.
+    call('(defun field-abs (v) (when v (let ((a (egcl-ffi:foreign-call '
+         '(egcl-ffi:foreign-symbol-pointer "labs") :long (quote (:long)) (list v)))) '
+         '(egcl-ext:gc :full t) a)))')
+    call("(defun field-reader (p q) (values (field-abs (car p)) (cdr q) (eq p q)))")
+    call("(defun field-lend (x y) (declare (notinline field-reader)) "
+         "(let ((p (cons x y))) (declare (dynamic-extent p)) (field-reader p p)))")
+    ops = promote("field-lend", "nil i")
+    assert any(op.startswith("lea ") and "0x1(%rsp)" in op for op in ops)
+    assert call("(let ((n (egcl-prim:clock 5))) (field-lend nil 2) "
+                "(- (egcl-prim:clock 5) n))") == "0"
+    assert call("(let ((y (list 17))) (multiple-value-bind (a b same) (field-lend -42 y) "
+                "(and same (eq b y) (= (car b) 17) a)))") == "42"
+
+
+def check_pair_identity(call, work):
+    def promote(name, params, body, args, file=False, notinline=False):
+        reader, wrapper = "inspect-" + name, "construct-" + name
+        decl = f"(declare (notinline {reader}))" if notinline else ""
+        forms = [f"(defun {reader} ({params}) {body})",
+                 f"(defun {wrapper} (x y v) {decl} (let ((p (cons x y))) ({reader} {args})))"]
+        if file:
+            (work / "identity.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "identity.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{wrapper})") != "2":
+            assert time.monotonic() < deadline, wrapper
+            call(f"(dotimes (i 10000) ({wrapper} i 2 3))")
+            time.sleep(.02)
+        return wrapper
+
+    def allocated(fn):
+        return call(f"(let ((start (egcl-prim:clock 5))) ({fn} 1 2 3) "
+                    "(- (egcl-prim:clock 5) start))")
+
+    def check_conditional_allocation(fn):
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        ops = [op for _, op in decode(code, work)]
+        assert not any("*0x5(%rax)" in op for op in ops)
+        assert ops.index("ret") < next(i for i, op in enumerate(ops) if "0x28(%r15)" in op)
+
+    # Only the cons itself has a known tag. A field may be any object.
+    for name, body, expected in (
+            ("list-guard", "(if (listp p) (if (atom q) p (car p)) q)", "(1)"),
+            ("null-guard", "(if (null p) q (values (atom p) (listp q) (null q)))",
+             "(NIL T NIL)"),
+            ("copied-tag", "(let ((a p)) (if (atom a) q (cdr a)))", "(2)")):
+        fn = promote(name, "p v q", body, "p v p", file=name == "null-guard")
+        assert allocated(fn) == "0", name
+        assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+    fn = promote("unknown-tag", "p v q", "(if (atom (car p)) p (cdr q))", "p v p")
+    assert call(f"({fn} 1 2 3)") == "(1 . 2)"
+    assert call(f"({fn} '(1) 2 3)") == "2"
+    call("(defun inspect-list-guard (p v q) (values p q))")
+    assert call("(multiple-value-bind (a b) (construct-list-guard 4 5 nil) "
+                "(egcl-ext:gc :full t) (list (eq a b) a))") == "(T (4 . 5))"
+
+    # A self-link can be followed privately or broken before publication.
+    for field, other, value in (("cdr", "car", 1), ("car", "cdr", 2)):
+        fn = promote("ring-" + field, "p v q",
+                     f"(setf ({field} p) q) (if v ({other} ({field} p)) "
+                     f"(progn (setf ({field} p) nil) q))", "p v p", file=field == "car")
+        assert call(f"({fn} 1 2 t)") == str(value)
+        assert allocated(fn) == "0", fn
+        assert call(f"(let ((r ({fn} 1 2 nil))) (egcl-ext:gc :full t) "
+                    f"(list ({other} r) ({field} r)))") == f"({value} NIL)"
+        check_conditional_allocation(fn)
+        call(f"(defun inspect-ring-{field} (p v q) (values p q))")
+        assert call(f"(multiple-value-bind (a b) ({fn} 4 5 t) (egcl-ext:gc :full t) "
+                    "(list (eq a b) a))") == "(T (4 . 5))"
+
+    # Escaping self-links need one cell. The other path reads through
+    # the cycle privately and must not pay for that allocation.
+    for field, other, value in (("cdr", "car", 1), ("car", "cdr", 2)):
+        fn = promote("cycle-" + field, "p v q",
+                     f"(setf ({field} p) q) (if v ({other} ({field} p)) (values p q))",
+                     "p v p", file=field == "car")
+        assert allocated(fn) == "0", fn
+        assert call(f"({fn} 1 2 t)") == str(value)
+        check_conditional_allocation(fn)
+        assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 nil) "
+                    "(- (egcl-prim:clock 5) n))") == "16"
+        assert call(f"(let ((x (list 7))) (multiple-value-bind (p q) ({fn} x x nil) "
+                    f"(egcl-ext:gc :full t) (and (eq p q) (eq ({field} p) q) "
+                    f"(eq ({other} p) x))))") == "T"
+
+    # A direct tail EQ still compares the live fields when their
+    # identities cannot be decided until the call.
+    fn = promote("tail-eq", "p v q", "(eq (car p) (cdr q))", "p v p", file=True)
+    assert allocated(fn) == "0"
+    assert call(f"(let ((x (list 1))) (list (multiple-value-list ({fn} x x nil)) "
+                f"(multiple-value-list ({fn} x (list 1) nil))))") == "((T) (NIL))"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CONSTRUCT-TAIL-EQ"))[-1]
+    assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+
+    fn = promote("both-links", "p v q",
+                 "(setf (car p) q (cdr q) p) (if v (eq (car p) (cdr q)) (values p q))",
+                 "p v p")
+    assert allocated(fn) == "0"
+    assert call(f"({fn} 1 2 t)") == "T"
+    assert call(f"(dotimes (i 100000 :pass) (multiple-value-bind (p q) ({fn} i i nil) "
+                "(unless (and (eq p q) (eq (car p) q) (eq (cdr q) p)) "
+                '(error "broken self-links"))))') == ":PASS"
+    call("(defun inspect-both-links (p v q) (values p q))")
+    assert call(f"(multiple-value-bind (a b) ({fn} 4 5 t) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (4 . 5))"
+
+    # An unconditional escape still needs one heap cell.
+    fn = promote("cycle", "p v q", "(setf (cdr p) q) (values (cdr q) p)", "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"(multiple-value-bind (a b) ({fn} 1 2 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) (eq (cdr a) b) (car a)))") == "(T T 1)"
+
+    for name, body, expected in (
+            ("aliases", "(if (eq p q) (progn (setf (cdr p) v) (values (car q) (cdr q))) "
+                        "(values p q))", "(1 3)"),
+            ("disjoint", "(let ((a (if (eq v q) p (cdr p)))) (values v a))", "(3 2)"),
+            ("copied", "(let ((same (eq p v))) (if same p (car q)))", "(1)"),
+            ("clear", "(setf (cdr p) nil) (values (eq p q) (car q) (cdr q))", "(T 1 NIL)"),
+            ("literals", "(setf (car q) -77) (values (car p) #\\Z 42)", "(-77 #\\Z 42)"),
+            ("limits", "(values -4611686018427387904 4611686018427387903 (eq p v))",
+                       "(-4611686018427387904 4611686018427387903 NIL)"),
+            ("two-writes", "(if (eq p q) (progn (setf (cdr p) (eq p q)) (setf (car q) (car p)) "
+                           "(values (cdr q) (car p) (eq p v))) (values q p v))", "(T 1 NIL)"),
+            ("nonnull", "(if p (values (car q) v) p)", "(1 3)")):
+        fn = promote(name, "p v q", body, "p v p", file=name in ("disjoint", "clear", "two-writes"))
+        assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
+        assert allocated(fn) == "0", name
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work))
+    assert call("(let ((x (list 8))) (egcl-ext:gc :full t) "
+                "(multiple-value-list (construct-clear x 2 3)))") == "(T (8) NIL)"
+    call("(defun inspect-clear (p v q) (values p v q))")
+    assert call("(multiple-value-bind (a v b) (construct-clear 4 5 6) "
+                "(list (eq a b) v a))") == "(T 6 (4 . 5))"
+    # Four writes exceed the path budget. Six writes in a dead arm
+    # exceed the scan budget even when the proven path is short.
+    for name, body in (
+            ("long-path", "(setf (car p) (eq p q)) " * 4 + "(car q)"),
+            ("large-body", "(if (eq p q) (progn (setf (car p) t) (car q)) (progn "
+                           + "(setf (cdr p) v) " * 6 + "p))")):
+        fn = promote(name, "p v q", body, "p v p")
+        assert call(f"({fn} 1 2 3)") == "T"
+        assert allocated(fn) == "16", name
+    # Prove both arms, including private stores that differ across paths.
+    for name, body, yes, no in (
+            ("select", "(if v (values (eq p q) (car q)) (values nil (cdr p)))", "(T 1)", "(NIL 2)"),
+            ("mutate", "(if v (setf (car p) 7) (setf (cdr q) 8)) (values (car q) (cdr p))",
+             "(7 2)", "(1 8)"),
+            ("literal-eq", "(setf (car p) 1) (if (eq v (car q)) (cdr p) v)", "(2)", "(NIL)"),
+            ("truth-eq", "(if (eq v t) (cdr p) v)", "(1)", "(NIL)"),
+            ("same", "(if (eq v (car p)) (values v (cdr p)) (car q))", "(1 2)", "(1)"),
+            ("nested", "(if v (if (eq v (car q)) 42 43) (cdr p))", "(42)", "(2)")):
+        fn = promote(name, "p v q", body, "p v p", file=name == "select")
+        assert call(f"(multiple-value-list ({fn} 1 2 1))") == yes
+        assert call(f"(multiple-value-list ({fn} 1 2 nil))") == no
+        assert allocated(fn) == "0", name
+        code = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper()))[-1]
+        assert not any("0x1(%rsp)" in op or "*0x5(%rax)" in op for _, op in decode(code, work)), name
+    assert call("(progn (egcl-ext:gc :full t) (construct-truth-eq 1 2 t))") == "2"
+    assert call("(construct-nested 1 2 3)") == "43"
+    assert call("(let ((y (list 9))) (egcl-ext:gc :full t) "
+                "(eq y (nth-value 1 (construct-select 1 y nil))))") == "T"
+    call("(defun inspect-select (p v q) (values p q))")
+    assert call("(multiple-value-bind (a b) (construct-select 4 5 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (4 . 5))"
+    # The third runtime split exceeds the budget. An effect in a cold
+    # arm also rules out scalar replacement even after a private store.
+    fn = promote("deep", "p v q", "(if v (if (car p) (if (cdr q) (setf (car p) v) 4) 5) 6)",
+                 "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"({fn} 1 nil 3)") == "4"
+    call("(defparameter *published-pair* nil)")
+    fn = promote("cold-store", "p v q", "(if v (car p) (progn (setf (cdr p) 9) "
+                 "(setq *published-pair* q) (car q)))", "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"(progn ({fn} 1 2 nil) (egcl-ext:gc :full t) *published-pair*)") == "(1 . 9)"
+    # NOTINLINE still permits borrowing the pair in both argument slots.
+    fn = promote("choose", "p v q", "(if v (values (eq p q) (car q)) (values nil (cdr p)))",
+                 "p v p", file=True, notinline=True)
+    assert allocated(fn) == "0"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::CONSTRUCT-CHOOSE"))[-1]
+    assert [op.split(",")[-1] for _, op in decode(code, work)
+            if op.startswith("lea ") and "0x1(%rsp)" in op] == ["%rdi", "%rdx"]
+    assert call(f"(multiple-value-list ({fn} 1 2 3))") == "(T 1)"
+    assert call(f"(multiple-value-list ({fn} 1 2 nil))") == "(NIL 2)"
+    assert call(f"(let ((y (list 9))) (multiple-value-bind (same x) ({fn} 1 y nil) "
+                "(egcl-ext:gc :full t) (and (not same) (eq x y))))") == "T"
+    call("(defun inspect-choose (p v q) (values p q))")
+    assert call(f"(multiple-value-bind (a b) ({fn} 4 5 nil) (egcl-ext:gc :full t) "
+                "(list (eq a b) a))") == "(T (4 . 5))"
+    # Only the exit that returns a copied alias needs a heap cell.
+    for name, flag, body in (
+            ("early", "t", "(let ((a q)) (if v (values v a) (values nil (cdr p))))"),
+            ("late", "nil", "(let ((a p)) (if v (values v (car q)) (values nil a)))")):
+        fn = promote(name, "p v q", body, "p v p")
+        for v in ("t", "nil"):
+            assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 4 5 {v}) "
+                        "(- (egcl-prim:clock 5) n))") == ("16" if v == flag else "0")
+        assert call(f"(let ((p (nth-value 1 ({fn} 4 5 {flag})))) "
+                    "(egcl-ext:gc :full t) p)") == "(4 . 5)"
+    # When the proven arm itself escapes, the reader needs a heap pair.
+    fn = promote("escape", "p v q", "(if (eq p q) q v)", "p v p")
+    assert allocated(fn) == "16"
+    assert call(f"({fn} 1 2 3)") == "(1 . 2)"
+    call("(defparameter *alias-effects* 0)")
+    call("(defun inspect-aliases (p v q) (incf *alias-effects*) (values p q))")
+    assert call("(multiple-value-bind (a b) (construct-aliases 5 6 7) (egcl-ext:gc :full t) "
+                "(list (eq a b) a *alias-effects*))") == "(T (5 . 6) 1)"
+
+    # Distinct caller homes can still hold the same object. The hot
+    # branch must not hide the escaping path when the inputs change.
+    fn = promote("unknown", "p a b", "(if (eq a b) p (car p))", "p y v")
+    assert allocated(fn) == "0"
+    assert call(f"(let ((x (list 8))) (let ((p ({fn} 1 x x))) (egcl-ext:gc) "
+                "(list (car p) (eq (cdr p) x))))") == "(1 T)"
+
+    # Private writes on the escaping arm must reach one shared object.
+    fn = promote("partial", "p v q", "(if v (values (car p) (cdr q)) "
+                 "(progn (setf (cdr p) 99) (values p (car q) q)))", "p v p", file=True)
+    assert allocated(fn) == "0"
+    assert call(f"(multiple-value-list ({fn} 1 2 t))") == "(1 2)"
+    assert call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 nil) "
+                "(- (egcl-prim:clock 5) n))") == "16"
+    check_conditional_allocation(fn)
+    assert call(f"(let ((x (list 7))) (dotimes (i 100000 :pass) "
+                f"(multiple-value-bind (p v q) ({fn} x i nil) "
+                "(unless (and (eq p q) (eq v x) (eq x (car q)) (= (cdr p) 99)) "
+                '(error "bad materialization")))))') == ":PASS"
+    assert call(f"(egcl-ext:function-tier '{fn})") == "2"
+    call("(defun inspect-partial (p v q) (incf *alias-effects*) (values p v q))")
+    assert call(f"(multiple-value-bind (a v b) ({fn} 1 2 t) (egcl-ext:gc :full t) "
+                "(list (eq a b) a v *alias-effects*))") == "(T (1 . 2) T 2)"
+
+
+def check_pair_stores(call, work):
+    for field in ("car", "cdr"):
+        writer = f"change-{field}"
+        fn = f"update-{field}"
+        forms = [f"(defun {writer} (p v q) (let ((old ({field} p))) "
+                 f"(setf ({field} p) v) (values old (car q) (cdr q))))",
+                 f"(defun {fn} (x y v) (let ((p (cons x y))) ({writer} p v p)))"]
+        if field == "cdr":
+            (work / "update.lisp").write_text("\n".join(forms))
+            assert call('(load (compile-file "update.lisp" :verbose nil))') == "T"
+        else:
+            for form in forms:
+                call(form)
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(dotimes (i 10000) ({fn} 1 2 i))")
+            time.sleep(.02)
+        expected = "(1 3 2)" if field == "car" else "(2 1 3)"
+        assert call(f"(multiple-value-list ({fn} 1 2 3))") == expected
+        allocated = call(f"(let ((n (egcl-prim:clock 5))) ({fn} 1 2 3) (- (egcl-prim:clock 5) n))")
+        assert allocated == "0", (fn, allocated)
+        call(f"(defun {writer} (p v q) (values p v q))")
+        assert call(f"(multiple-value-bind (a v b) ({fn} 1 2 3) (egcl-ext:gc) "
+                    "(list (eq a b) a v))") == "(T (1 . 2) 3)"
+
+    # NOTINLINE, returning an alias and publishing through an external
+    # cell all require a heap pair.
+    for name, body in (("private", "(setf (car p) v) (car q)"),
+                       ("expose", "(setf (car p) v) q"),
+                       ("publish", "(setf (car v) p) (car q)")):
+        writer = "write-" + name
+        fn = "try-" + name
+        decl = f"(declare (notinline {writer}))" if name == "private" else ""
+        call(f"(defun {writer} (p v q) {body})")
+        call(f"(defun {fn} (x y v) {decl} (let ((p (cons x y))) ({writer} p v p)))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(let ((v (list 7))) (dotimes (i 10000) ({fn} 1 2 v)))")
+            time.sleep(.02)
+        assert call(f"(let ((v (list 7)) (n (egcl-prim:clock 5))) "
+                    f"({fn} 1 2 v) (- (egcl-prim:clock 5) n))") == "16"
+    assert call("(try-private 1 2 7)") == "7"
+    assert call("(try-expose 1 2 7)") == "(7 . 2)"
+    assert call("(let ((v (list 7))) (try-publish 1 2 v) (egcl-ext:gc) (car v))") == "(1 . 2)"
+
+
+def check_self_reductions(call):
+    for fn, op, value in (("repeated-square", "*", "-1d0"), ("repeated-double", "+", "0d0"),
+                          ("self-divide", "/", "2d0"), ("self-subtract", "-", "2d0")):
+        assert call(f"(defun {fn} (n x) (dotimes (i n x) (setq x ({op} x x))))") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            call(f"(dotimes (i 60) ({fn} 513 {value}))")
+            time.sleep(.02)
+        allocated = call(f"(let ((x {value}) (start (egcl-prim:clock 5))) "
+                         f"({fn} 513 x) (- (egcl-prim:clock 5) start))")
+        assert allocated == "16", (fn, allocated)
+    assert call("(self-subtract 513 3d0)") == "0.0d0"
+    assert call("(self-divide 513 3d0)") == "1.0d0"
+    assert call("(handler-case (self-divide 1 0d0) "
+                "(arithmetic-error (c) (arithmetic-error-operands c)))") == "(0.0d0 0.0d0)"
+    assert call("(repeated-square 0 :keep)") == ":KEEP"
+    assert call("(repeated-square 3 2d0)") == "256.0d0"
+    assert call("(repeated-square 3 1/2)") == "1/256"
+    assert call("(= (repeated-double 513 1d0) (ash 1 513))") == "T"
+    assert call("(handler-case (repeated-double 1024 1d0) "
+                "(floating-point-overflow (c) (let ((args (arithmetic-error-operands c))) "
+                "(and (= (first args) (second args)) (> (first args) 1d307)))))") == "T"
+
+
 def check_double_join(call):
     for fn, args, expr, inputs in (
             ("either-add", "flag x y", "(+ (if flag (+ x y) (- x y)) y)", "t 1.5d0 2d0"),
@@ -2070,7 +3207,9 @@ def check_double_join(call):
 def check_scalar_chunks(call):
     for fn, decl, update in (
             ("repeat-add", "(declare (type fixnum n) (type double-float x y))", "(incf x y)"),
-            ("repeat-sub", "", "(setq x (- x y))")):
+            ("repeat-sub", "", "(setq x (- x y))"),
+            ("right-add", "", "(setq x (+ y x))"),
+            ("right-sub", "", "(setq x (- y x))")):
         assert call(f"(defun {fn} (n x y) {decl} (dotimes (i n x) {update}))") == fn.upper()
         deadline = time.monotonic() + 30
         while call(f"(egcl-ext:function-tier '{fn})") != "2":
@@ -2080,11 +3219,20 @@ def check_scalar_chunks(call):
         for n in (-1, 0):
             assert call(f"(let ((x -0d0)) (eq x ({fn} {n} x 2d0)))") == "T"
         for n in (1, 255, 256, 257, 513):
-            result = 1.5 + n * (2 if fn == "repeat-add" else -2)
+            if fn == "right-sub":
+                result = 0.5 if n % 2 else 1.5
+            else:
+                result = 1.5 + n * (-2 if fn == "repeat-sub" else 2)
             assert call(f"(= ({fn} {n} 1.5d0 2d0) {result}d0)") == "T"
         assert call(f"(let ((x 1.5d0) (y 2d0) (n (egcl-prim:clock 5))) "
                     f"(dotimes (i 10) ({fn} 513 x y)) (- (egcl-prim:clock 5) n))") == "160"
 
+    assert call("(right-sub 3 15 2)") == "-13"
+    assert call("(handler-case (right-sub 1 -1d308 1d308) "
+                "(floating-point-overflow (c) "
+                "(let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (plusp (first args)) "
+                "(minusp (second args))))))") == "(- T T)"
     assert call("(repeat-sub 3 15 2)") == "9"
     assert call("(repeat-sub 3 15d0 2)") == "9.0d0"
     assert call("(repeat-sub 0 :keep :unused)") == ":KEEP"
@@ -2628,6 +3776,35 @@ def check_immediate_mask(call, work):
     assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
 
 
+def check_power_mod(call, work):
+    call("(defun power-mod (x) (mod x 1024))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'power-mod)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (power-mod i))") == "NIL"
+        time.sleep(.01)
+    [code] = installed((work / "reader.dump").read_bytes(), "COMMON-LISP-USER::POWER-MOD")
+    ops = [op for _, op in decode(code, work)]
+    assert any(op.startswith("and") and "$0x7fe," in op for op in ops), ops
+    for x in (-1025, -1, 0, 1024, -(1 << 62), (1 << 62) - 1, (1 << 90) + 3, -(1 << 90) - 3):
+        assert call(f"(power-mod {x})") == str(x % 1024)
+    assert call("(power-mod -3/2)") == "2045/2"
+    assert call("(= (power-mod -2.5d0) 1021.5d0)") == "T"
+    assert call("(handler-case (power-mod :bad) (type-error (c) (type-error-datum c)))") == ":BAD"
+    assert call("(power-mod -1)") == "1023"
+
+    # Overflow before MOD must preserve the exact dividend across recovery.
+    (work / "wrap.lisp").write_text("(defun wrap-next (x) (mod (1+ x) 1024))")
+    assert call('(load (compile-file "wrap.lisp" :verbose nil))') == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'wrap-next)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (wrap-next i))") == "NIL"
+        time.sleep(.01)
+    assert call("(wrap-next most-positive-fixnum)") == "0"
+    assert call("(wrap-next -2)") == "1023"
+
+
 def check_masked_index(call, work):
     call("(defun masked-index (v x) (svref v (logand x 7)))")
     call("(defparameter *octet-ids* #(0 1 2 3 4 5 6 7))")
@@ -2730,6 +3907,7 @@ def check_linked_reader(work):
             check_forwarders(call, work)
             check_immediate_shifts(call, work)
             check_immediate_mask(call, work)
+            check_power_mod(call, work)
             check_masked_index(call, work)
             check_call_prefix(call, work)
             out, err = proc.communicate(":quit\n", timeout=15)

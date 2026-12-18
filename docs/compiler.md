@@ -325,16 +325,135 @@ proves every actual is a copy of the constructor result. The callee may
 compare identities, branch, copy, load constants, poll and project fields
 directly from unchanged parameters. Any home reachable by copies from a
 formal is a possible alias, including through joins and backedges. No
-return value may be such an alias. A field cannot contain the new pair
-because both fields predate it and the reader cannot store into it.
-Mixed arguments, unknown readers, calls within the reader, mutation,
-hashing and foreign operations retain ordinary allocation. A declaration
-alone never authorizes exposing a frame address to arbitrary code.
+return value or argument to a nested call may be such an alias. For a
+computed FUNCALL, the designator and every input to its function test
+and symbol lookup must also be independent of the pair. This lets a
+callback retain a field without exposing a stack address.
+A field cannot contain the new pair because both fields predate it and
+the reader cannot store into it. The reader may pass a field or an
+independent value to another function. The suspended caller keeps both
+fields rooted while that function runs, including during collection.
+The reader still executes its calls and may unwind normally. Unknown
+readers, mutation, hashing the pair and passing it to foreign code
+preclude borrowing. A declaration alone never authorizes exposing a
+frame address to arbitrary code.
 
 The native fixtures measure 16 bytes per T1 construction and zero in
 the guarded T2 path. They force moving collections and then replace the
 reader with a function returning two aliases. A guard miss rebuilds the
 pair once on the heap and preserves EQ identity.
+
+The ordinary x86-64 background compiler also checks terminal calls
+to named readers with one to six copies of a fresh pair. The owner
+checks retained Core for the current binding and pins that callable
+on the compilation ticket. The worker gets a local import slot and
+rechecks the caller shape. Both analyses can skip an unreachable
+implicit DEFUN landing. A branch targeting the landing prevents
+that simplification. Publication validates the pinned reader and
+patches the guard to read the live cell. On a miss the caller restores
+the constructor inputs and resumes T1 before CONS.
+
+To measure the default build, define OBSERVE and OPAQUE above and
+run this driver in the REPL.
+
+```lisp
+(defun drive (n)
+  (let ((s 0))
+    (dotimes (i n s)
+      (multiple-value-bind (same x) (opaque i)
+        (incf s (if same x -1))))))
+```
+
+On Linux x86-64, Core Ultra 7 255H, CPU 4, compare c321be8c4 with the
+new compiler in 21 randomized blocks of fresh processes. Time 1,024
+iterations in T1, then run batches of 30,000 with 10 ms sleeps until
+all three functions report tier 2. Warm up with a million iterations.
+Time ten million with GET-INTERNAL-RUN-TIME, check 49,999,995,000,000
+and verify the tiers again. T1 medians were 14.65 CPU ns per call
+on both builds. T2 fell from 6.21 to 3.21 with a median paired ratio
+of 0.541 (95% bootstrap interval 0.512 to 0.551, 10,000 resamples,
+seed 4321). Moving LEA from offset 1 to 17 modulo 64 by inserting
+16 NOPs before the guard gave 3.19 ns. OPAQUE grew from 341 to 406
+bytes. A separate 1,000-call probe allocated 16,000 bytes before and
+zero after. An independent SBCL 2.6.10 control with speed 3, safety 1,
+debug 0 used two pushes and measured 3.40 ns with zero bytes consed
+over the timed loop (median of 21 processes).
+
+The background worker can also pass unchanged caller parameters
+alongside the pair. For example, replace the two definitions with
+
+```lisp
+(defun observe (p v q) (values (eq p q) v (car p)))
+(defun opaque (x)
+  (let ((p (cons x nil)))
+    (declare (dynamic-extent p))
+    (observe p x p)))
+```
+
+The owner tracks which arguments name the pair. Only these positions
+may be projected with CAR or CDR. A reader can return V because it
+predates the fresh pair. Returning P, Q or a copy of either requires
+heap allocation. On a guard hit the caller saves both fields in the
+traced frame before arranging the arguments. LEA then writes the same
+tagged address to RDI and RDX, leaving V in RSI. A miss still resumes
+at the original constructor.
+
+With the same driver and protocol, baseline 12145e1c6 took 9.32 CPU ns
+per step in T2 and allocated 16,000 bytes per 1,000 calls. The mixed
+call took 3.76 ns and allocated zero (median paired ratio 0.419,
+95% bootstrap interval 0.392 to 0.433). Moving the two LEAs from
+offsets 26 and 31 to 42 and 47 modulo 64 gave 3.93 ns. The wrapper
+grew from 367 to 433 bytes. T1 medians were 15.63 and 14.65 ns.
+The separate SBCL control took 4.25 ns and allocated zero.
+
+### Replacing private pair updates with field values
+
+T2 can sometimes remove both the pair and the call. In this example
+P and Q refer to the same fresh pair, so the second result is V.
+
+```lisp
+(defun observe (p v q)
+  (setf (cdr p) v)
+  (values (car q) (cdr q)))
+
+(defun opaque (x)
+  (let ((p (cons x nil)))
+    (declare (dynamic-extent p))
+    (observe p x p)))
+```
+
+The owner tracks CAR and CDR as two caller homes. A copy of a field
+keeps its previous value when a later write changes the field. A copy
+of the pair sees the change. For SETF, the CONSP test of the fresh
+pair succeeds, so the owner can skip the error arm. Only forward
+jumps and known tests are followed, with a limit of 64 operations in
+the callee. A poll or an unknown effect on that path ends the proof.
+
+All one to three results must come from the constructor inputs or
+unchanged caller parameters. The worker checks these home numbers
+and emits a binding guard before returning the values directly. No
+pair address reaches the runtime store or its write barrier. Returning
+the modified pair, writing into a caller-owned cell or declaring the
+writer NOTINLINE preserves the call and heap allocation. Rebinding
+the writer resumes T1 with the original field values before CONS.
+
+For this variant, use the same DRIVE protocol as above. After the T1
+measurement, train the writer directly before training the driver so
+the original callee can also reach T2.
+
+```lisp
+(let ((p (cons 1 nil)))
+  (dotimes (i 100000) (observe p i p)))
+```
+
+Against 097ac24f8, T1 measured 19.53 CPU ns per step on both builds.
+T2 fell from 11.65 to 1.97 ns (median paired ratio 0.184, 95% bootstrap
+interval 0.173 to 0.185). Moving the guard from offset 26 to 42 modulo
+64 gave 2.35 ns. OPAQUE shrank from 367 to 267 bytes. Allocation for
+1,000 calls fell from 16,000 bytes to zero. The independent SBCL
+control measured 3.61 ns and zero allocated bytes.
+
+### Inspecting the borrowing path
 
 To inspect the generated code, run the following after building.
 
@@ -426,8 +545,8 @@ pairs. The byte counts measure entry code size.
 
 With the declarations, SBCL 2.6.10 at speed 3, safety 1, debug 0
 reported zero bytes consed over a million warmed calls to each entry
-with fixnums. Its OPAQUE uses two pushes for a stack pair. EGCL still
-allocates 16 bytes there because the callee can observe the pair.
+with fixnums. Its OPAQUE uses two pushes for a stack pair. The earlier
+EGCL measurement predates the guarded reader optimization above.
 
 ## Baseline algorithm
 

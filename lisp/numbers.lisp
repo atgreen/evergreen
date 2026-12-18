@@ -80,18 +80,12 @@
   #-egcl (zerop x)
   #+egcl (if (typep x 'fixnum) (eq x 0) (%number-equal x 0)))
 
-;;; Only subtract like-signed fixnums. Opposite signs determine the
-;;; order even when the mathematical difference would require a bignum.
+;;; The primitive compares tagged fixnums directly, even at opposite limits.
 (defun %less (x y)
-  #+egcl
-  (unless (and (typep x 'fixnum) (typep y 'fixnum))
-    (return-from %less (eq (%real-compare x y) -1)))
-  (let ((negative-x (typep x '(integer -4611686018427387904 -1)))
-        (negative-y (typep y '(integer -4611686018427387904 -1))))
-    (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
+  #-egcl (< x y)
+  #+egcl (eq (%real-compare x y) -1))
 
 (defun %ordered (relation first more)
-  (unless more (%real-compare first first))
   (loop for next in more do
     (let ((order (%real-compare first next)))
       (unless (cond ((eq order 0) (not (or (eq relation :<) (eq relation :>))))
@@ -101,10 +95,28 @@
     (setf first next))
   t)
 
-(defun %< (x &rest xs) (%ordered :< x xs))
-(defun %> (x &rest xs) (%ordered :> x xs))
-(defun %<= (x &rest xs) (%ordered :<= x xs))
-(defun %>= (x &rest xs) (%ordered :>= x xs))
+;;; Indirect calls (for example SORT predicates) also need a binary
+;;; entry without a rest cons. Unary calls still validate the operand.
+(defun %< (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (eq (%real-compare x y) -1) (or (null more) (%ordered :< y more)))
+      (progn (%real-compare x x) t)))
+
+(defun %> (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (eq (%real-compare x y) 1) (or (null more) (%ordered :> y more)))
+      (progn (%real-compare x x) t)))
+
+(defun %<= (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (not (eq (%real-compare x y) 1)) (or (null more) (%ordered :<= y more)))
+      (progn (%real-compare x x) t)))
+
+(defun %>= (x &optional (y nil supplied) &rest more)
+  (if supplied
+      (and (not (eq (%real-compare x y) -1)) (or (null more) (%ordered :>= y more)))
+      (progn (%real-compare x x) t)))
+
 ;;; Equality accepts complex numbers, unlike ordered comparisons.
 (defun %number-equal (x y)
   (when (and (typep x 'fixnum) (typep y 'fixnum))
@@ -209,15 +221,19 @@
 (defun %lognot (x) (- -1 (%bit-operand x)))
 (defun %logandc2 (x y) (logand (%bit-operand x) (%lognot y)))
 
+(defun %binary-logxor (x y)
+  ;; The two sets of bits are disjoint, so addition has no carry.
+  (+ (%logandc2 x y) (%logandc2 y x)))
+
 (defun %logxor (&rest numbers)
   (let ((result 0))
-    ;; The two sets of bits are disjoint, so addition has no carry.
-    (dolist (x numbers)
-      (setf result (+ (%logandc2 result x) (%logandc2 x result))))
-    result))
+    (dolist (x numbers result) (setf result (%binary-logxor result x)))))
 
 (defun %binary-logior (x y)
-  (- -1 (logand (%lognot x) (%lognot y))))
+  ;; Add only the bits absent from X. No carry can overflow a fixnum.
+  (if (and (typep x 'fixnum) (typep y 'fixnum))
+      (+ x (logand y (- -1 x)))
+      (- -1 (logand (%lognot x) (%lognot y)))))
 
 (defun %logior (&rest numbers)
   (let ((inverse -1))
@@ -227,32 +243,24 @@
 (defun %logbitp (index number)
   (eq 1 (%ldb (%byte 1 index) number)))
 
+#+egcl
 (defun %ash (x count)
-  #+egcl
-  (progn
+  (unless (and (typep x 'fixnum) (typep count 'fixnum))
     (%require (and (%integerp x) (typep count 'fixnum)))
-    (if (and (typep x 'fixnum) (%less count 1))
-        (return-from %ash
-          (cond ((%less count -61) (if (%less x 0) -1 0))
-                (t (%ash-right x (- 0 count)))))
-        (return-from %ash (%integer-operation 4 x count))))
+    (return-from %ash (%integer-operation 4 x count)))
+  ;; Clamp before negation, including the most negative fixnum.
+  (if (eq (%real-compare count 0) -1)
+      (%ash-right x (if (eq (%real-compare count -62) -1) 62 (- 0 count)))
+      (%integer-operation 4 x count)))
+
+#-egcl
+(defun %ash (x count)
   (%require (and (typep x 'fixnum) (typep count 'fixnum)))
   (cond ((eq x 0) 0)
         ((%less count -61) (if (%less x 0) -1 0))
         ;; Saturate before negating the count, including MIN-FIXNUM.
         ((%less count 0) (%ash-right x (- 0 count)))
         (t (dotimes (i count) (setf x (+ x x))) x)))
-
-;;; Keep magnitudes negative so the most negative fixnum is representable.
-;;; Double the divisor until the next multiple would exceed the dividend,
-;;; then recover quotient bits while unwinding.
-(defun %negative-divide (n d)
-  (cond ((%less d n) (values 0 n))
-        ((not (%less d (- n d)))
-         (multiple-value-bind (q r) (%negative-divide n (+ d d))
-           (if (%less d r) (values (+ q q) r)
-               (values (- (+ q q) 1) (- r d)))))
-        (t (values -1 (- n d)))))
 
 ;;; Keep the public arguments until after validation. Reducing a ratio
 ;;; first would report cross products instead of the caller's operands.
@@ -265,13 +273,10 @@
 
 (defun %division (x y)
   (%require (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0))))
-  #+egcl
-  ;; The runtime's exact truncating division, in place of repeated
-  ;; doubling and subtraction (eg2-cq1l.13).
-  (multiple-value-bind (q r) (%integer-divide 2 x y)
-    (values (if (%plusp q) (- 0 q) q) (if (%plusp r) (- 0 r) r)))
-  #-egcl
-  (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
+  #-egcl (truncate x y)
+  ;; Return both signed values without allocating a quotient/remainder vector.
+  #+egcl (let ((q (%integer-operation 13 x y)))
+           (values q (- x (%product q y)))))
 
 (defun %ceiling (x &optional (y 1))
   #+egcl
@@ -279,10 +284,9 @@
     (%check-division 'ceiling x y)
     (return-from %ceiling (%ceiling-rational x y)))
   (multiple-value-bind (q r) (%division x y)
-    (let ((rem (if (%plusp x) (- 0 r) r)))
-      (cond ((eq (%less x 0) (%less y 0))
-             (if (eq r 0) (values (- 0 q) 0) (values (- 1 q) (- rem y))))
-            (t (values q rem))))))
+    (if (and (not (eq r 0)) (eq (%less r 0) (%less y 0)))
+        (values (+ q 1) (- r y))
+        (values q r))))
 
 (defun %mod (x y)
   #+egcl
@@ -291,8 +295,7 @@
     (return-from %mod (nth-value 1 (%floor x y))))
   (multiple-value-bind (q r) (%division x y)
     (declare (ignore q))
-    (let ((rem (if (%plusp x) (- 0 r) r)))
-      (if (or (eq r 0) (eq (%less x 0) (%less y 0))) rem (+ rem y)))))
+    (if (or (eq r 0) (eq (%less r 0) (%less y 0))) r (+ r y))))
 
 (defun %digit-char-p (character &optional (radix 10))
   (%require (typep radix '(integer 2 36)))

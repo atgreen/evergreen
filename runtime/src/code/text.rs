@@ -124,15 +124,19 @@ pub(super) unsafe extern "C" fn text_op(
         (1, [value, escape]) => {
             let escape = *escape != exec.nil;
             if *value == exec.nil {
-                Some("NIL".to_owned())
+                return super::allocation_result(exec, heap.objects.string("NIL"), heap.objects.due());
             } else if let Some((name, start)) = state.symbols.get(value) {
-                Some(if escape {
-                    name.clone()
-                } else {
-                    name[*start..].to_owned()
-                })
+                let word = heap.objects.string(if escape { name } else { &name[*start..] });
+                return super::allocation_result(exec, word, heap.objects.due());
+            } else if !escape {
+                // MAKE-SYMBOL and INTERN already own a private name.
+                // Return the traced string without a UTF-8 round trip.
+                if let Some([name, _]) = heap.objects.symbol_fields(*value) {
+                    return name;
+                }
+                None
             } else {
-                symbol_text(heap, *value, escape, string)
+                symbol_text(heap, *value, true, string)
             }
         }
         (2, [_]) => {

@@ -224,8 +224,14 @@
             (:nil
              (egcl.abi::a64-load-nil c 0)
              (move-one dst '(:reg 0)))
+            (:numeric-failure
+             (egcl.abi::a64-ldr c 0 egcl.abi::+a64-exec+ egcl.abi::+exec-number-error+)
+             (egcl.abi::a64-str c 0 egcl.abi::+a64-exec+ egcl.abi::+exec-pending+)
+             (branch :al transfer))
             (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch :al imm)))
-            (:exit-ge
+            ;; On a tag miss T1 compares the original real operands
+            ;; or signals through the linked condition handler.
+            ((:exit-ge :branch-real-ge)
              (if (eq mode :shuffle)
                  (when body (label body))
                  (progn
@@ -370,6 +376,9 @@
              (destructuring-bind (groups slot) imm
                (egcl.abi::a64-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
+            (:peek-primary
+             (egcl.abi::a64-peek-primary c)
+             (move-one dst '(:reg 0)))
             (:nth-value
              (assert (eq (car a) :slot))
              (egcl.abi::a64-nth-value c (lambda (r) (into r a)) (guard-target p))

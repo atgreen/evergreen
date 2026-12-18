@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="622" viewBox="0 0 1060 622">
+<title>CL-JSON instruction and cycle reductions by change</title>
+<rect width="1060" height="622" fill="#f6f9fb"/>
+<style>text{font:18px system-ui,sans-serif;fill:#19354a;font-variant-numeric:tabular-nums}.title{font-size:31px;font-weight:700}.head{font-size:20px;font-weight:650}.note{font-size:16px;fill:#456074}.num{font-weight:650}</style>
+<text class="title" x="36" y="54">CL-JSON · work saved by each change</text>
+<text class="note" x="36" y="87">Reduction from the previous build across five round trips. Each comparison used two pairs in reverse order.</text>
+<rect x="24" y="114" width="1012" height="415" rx="12" fill="white"/>
+<text class="head" x="47" y="155">Change</text>
+<text class="head" x="343" y="155">Instructions</text>
+<text class="head" x="708" y="155">Cycles</text>
+<text x="47" y="202">Stream buffers</text><text class="note" x="47" y="224">b508d3eb</text>
+<rect x="343" y="188" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="343" y="188" width="15.70" height="16" rx="3" fill="#00796a"/><text class="num" text-anchor="end" x="641" y="202">0.48%</text><text class="note" x="343" y="225">61.93 to 61.63 billion</text>
+<rect x="708" y="188" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="708" y="188" width="34.90" height="16" rx="3" fill="#4066a0"/><text class="num" text-anchor="end" x="1006" y="202">1.07%</text><text class="note" x="708" y="225">21.49 to 21.26 billion</text>
+<text x="47" y="270">Literal FORMAT</text><text class="note" x="47" y="292">dcd7ebec</text>
+<rect x="343" y="256" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="343" y="256" width="91.54" height="16" rx="3" fill="#00796a"/><text class="num" text-anchor="end" x="641" y="270">2.81%</text><text class="note" x="343" y="293">61.70 to 59.97 billion</text>
+<rect x="708" y="256" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="708" y="256" width="82.67" height="16" rx="3" fill="#4066a0"/><text class="num" text-anchor="end" x="1006" y="270">2.54%</text><text class="note" x="708" y="293">21.37 to 20.83 billion</text>
+<text x="47" y="338">Character comparisons</text><text class="note" x="47" y="360">cd3346e9</text>
+<rect x="343" y="324" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="343" y="324" width="141.16" height="16" rx="3" fill="#00796a"/><text class="num" text-anchor="end" x="641" y="338">4.33%</text><text class="note" x="343" y="361">59.92 to 57.32 billion</text>
+<rect x="708" y="324" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="708" y="324" width="202.56" height="16" rx="3" fill="#4066a0"/><text class="num" text-anchor="end" x="1006" y="338">6.22%</text><text class="note" x="708" y="361">20.57 to 19.29 billion</text>
+<text x="47" y="406">Decimal sign</text><text class="note" x="47" y="428">ccf3b64a</text>
+<rect x="343" y="392" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="343" y="392" width="43.51" height="16" rx="3" fill="#00796a"/><text class="num" text-anchor="end" x="641" y="406">1.34%</text><text class="note" x="343" y="429">57.50 to 56.73 billion</text>
+<rect x="708" y="392" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="708" y="392" width="54.07" height="16" rx="3" fill="#4066a0"/><text class="num" text-anchor="end" x="1006" y="406">1.66%</text><text class="note" x="708" y="429">19.51 to 19.19 billion</text>
+<text x="47" y="474">CLOS receiver lookup</text><text class="note" x="47" y="496">ccbf2560</text>
+<rect x="343" y="460" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="343" y="460" width="17.09" height="16" rx="3" fill="#00796a"/><text class="num" text-anchor="end" x="641" y="474">0.52%</text><text class="note" x="343" y="497">56.53 to 56.23 billion</text>
+<rect x="708" y="460" width="228" height="16" rx="3" fill="#eef2f6"/><rect x="708" y="460" width="25.38" height="16" rx="3" fill="#4066a0"/><text class="num" text-anchor="end" x="1006" y="474">0.78%</text><text class="note" x="708" y="497">19.47 to 19.32 billion</text>
+<text x="36" y="563" class="note">Bars span 0–7%. Each value compares mean user-mode counts in fresh EGCL processes, including worker threads.</text>
+<text x="36" y="592" class="note">Linux x86-64 · Intel Core Ultra 7 255H · First reference f01d8da1 · Run separately from elapsed-time measurements</text></svg>

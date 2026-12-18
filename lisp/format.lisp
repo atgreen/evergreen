@@ -63,24 +63,11 @@
       (nreverse ops))))
 
 (defun %integer-text (value base)
-  ;; The runtime converts bignums directly, using uppercase digits.
-  (when (typep value 'bignum)
-    (return-from %integer-text (%bignum-text value base)))
-  ;; CEILING of a nonpositive numerator never needs the positive magnitude
-  ;; of MOST-NEGATIVE-FIXNUM. Its remainder supplies the next digit.
-  (let* ((negative (minusp value)) (x (if negative value (- 0 value)))
-         (digits "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-         (buffer (make-string 64)) (pos 64))
-    (loop while x do
-      (multiple-value-bind (q r) (ceiling x base)
-        (decf pos)
-        (setf (char buffer pos) (char digits (- 0 r)))
-        (setf x (unless (zerop q) q))))
-    (when negative (decf pos) (setf (char buffer pos) #\-))
-    (subseq buffer pos)))
+  ;; The runtime accepts both integer representations and returns fresh digits.
+  (%bignum-text value base))
 
 (defun %quoted-text (text)
-  (let ((out (%open)))
+  (let ((out (%open-buffered)))
     (%write-char #\" out)
     (dotimes (i (length text))
       (let ((c (char text i)))
@@ -89,67 +76,40 @@
     (%write-char #\" out)
     (%get-output-stream-string out)))
 
-;;; Convert M*2^E to decimal integer digits with an implicit scale of
-;;; min(E,0). Binary64 needs at most 770 digits including midpoint bits.
-(defun %scaled-digits (m e)
-  (let ((words (make-array 100 :initial-element 0)) (used 0)
-        (power (abs e)) (base (if (minusp e) 5 2)))
-    (loop while (plusp m) do
-      (multiple-value-bind (q r) (ceiling (- m) 100000000)
-        (setf (aref words used) (- r) m (- q))
-        (incf used)))
-    (loop while (plusp power) do
-      ;; Multiply at most eight decimal digits by another eight.
-      (let* ((step (min power (if (minusp e) 11 26)))
-             (factor (expt base step)) (carry 0))
-        (decf power step)
-        (dotimes (i used)
-          (let ((x (+ carry (* factor (aref words i)))))
-            (multiple-value-bind (q r) (ceiling (- x) 100000000)
-              (setf (aref words i) (- r) carry (- q)))))
-        (when (plusp carry)
-          (setf (aref words used) carry)
-          (incf used))))
-    (let ((out (%open)))
-      (loop for i downfrom (1- used) to 0 do
-        (let ((text (%integer-text (aref words i) 10)))
-          (when (< i (1- used))
-            (dotimes (j (- 8 (length text))) (%write-char #\0 out)))
-          (%send out text)))
-      (%get-output-stream-string out))))
-
-(defun %float-prefix (text drop)
-  ;; Return the integer part, residual sign and comparison with half.
-  (let ((end (- (length text) drop)) (q 0) (tail nil))
-    (dotimes (i end) (setf q (+ (* q 10) (digit-char-p (char text i)))))
-    (if (zerop drop)
-        (values q nil -1)
-        (let ((first (digit-char-p (char text end))))
-          (loop for i from (1+ end) below (length text) do
-            (unless (eql #\0 (char text i)) (setf tail t) (return)))
-          (values q (or (plusp first) tail)
-                  (cond ((< first 5) -1) ((or (> first 5) tail) 1) (t 0)))))))
-
 (defun %float-significand (m e narrower)
-  ;; Search from one digit up for a decimal in the rounding interval.
-  ;; At a normal power of two the predecessor can be half as far away.
-  (let* ((center (* 4 m)) (power (- e 2)) (even (evenp m))
-         (digits (%scaled-digits center power))
-         (low (%scaled-digits (- center (if narrower 1 2)) power))
-         (high (%scaled-digits (+ center 2) power)))
-    (loop for drop downfrom (1- (length digits)) to 0 do
-      (multiple-value-bind (a rem) (%float-prefix low drop)
-        (multiple-value-bind (b more) (%float-prefix high drop)
-          (let ((lo (if (or rem (not even)) (1+ a) a))
-                (hi (if (or more even) b (1- b))))
-            (when (<= lo hi)
-              (multiple-value-bind (q rest half) (%float-prefix digits drop)
-                (declare (ignore rest))
-                (when (or (plusp half) (and (zerop half) (oddp q))) (incf q))
-                (let ((n (min hi (max lo q))) (scale (+ drop (min 0 power))))
-                  (when (and (= n 10) (= drop (1- (length digits))))
-                    (setf n 1) (incf scale))
-                  (return-from %float-significand (values (%integer-text n 10) scale)))))))))))
+  ;; Search for the shortest decimal that rounds back to M * 2^E.
+  ;; Work in quarter ulps. A normal power of two has half the usual
+  ;; distance to its predecessor. Even mantissas own both midpoints.
+  (let* ((even (evenp m))
+         (power (- e 2))
+         ;; Estimate the decimal position from an upper binary exponent
+         ;; using log10(2) approximated by 78913 / 2^18. For fractional
+         ;; spacing we can take all integer digits in one division.
+         (scale (if (and (minusp e) (>= power -61)) 0
+                    (ash (* (+ e (integer-length m)) 78913) -18)))
+         (unit (ash (if (minusp scale) (expt 10 (- scale)) 1) (max 0 power)))
+         (den (ash (if (plusp scale) (expt 10 scale) 1) (max 0 (- power))))
+         (num (* (* 4 m) unit))
+         (lower (if narrower unit (* 2 unit)))
+         (upper (* 2 unit))
+         (prefix 0))
+    (loop
+      (multiple-value-bind (q r) (truncate num den)
+        (let* ((next (- den r))
+               (down (or (< r lower) (and even (= r lower))))
+               (up (or (< next upper) (and even (= next upper)))))
+          (setf prefix (+ (* prefix 10) q))
+          (when (or down up)
+            ;; Both candidates fit at a decimal tie. Prefer even.
+            (when (and up (or (not down) (< next r) (and (= r next) (oddp prefix))))
+              (incf prefix))
+            (let* ((digits (%integer-text prefix 10)) (end (length digits)))
+              (loop while (and (> end 1) (eql (char digits (1- end)) #\0))
+                    do (decf end) (incf scale))
+              (return-from %float-significand
+                (values (if (= end (length digits)) digits (subseq digits 0 end)) scale))))
+          (setf num (* r 10) lower (* lower 10) upper (* upper 10))
+          (decf scale))))))
 
 (defun %float-text (x wide control)
   (let* ((hi (if wide (egcl-prim:double-high x) (egcl-prim:single-bits x)))
@@ -162,7 +122,7 @@
          (e (- (max field 1) bias (if wide 52 23)))
          (default-wide (member *read-default-float-format* '(double-float long-float)))
          (marker (if wide (unless default-wide "d") (when default-wide "f")))
-         (out (%open)))
+         (out (%open-buffered)))
     (when (= field (1+ (* bias 2))) (%invalid-format control))
     (when (logbitp 31 hi) (%write-char #\- out))
     (multiple-value-bind (digits scale)
@@ -470,6 +430,9 @@
 (defun %pp-level () (if (boundp '*%pp-level*) *%pp-level* 0))
 
 (defun %object-text (value escape base control &optional radix)
+  ;; Integer conversion produces fresh digits and cannot encounter a cycle.
+  (when (integerp value)
+    (return-from %object-text (%atom-text value escape base control radix)))
   (let* ((counts (and *print-circle* (or (%circle-counts) (%reference-counts value))))
          (level (and (not *print-readably*) *print-level*))
          (length (and (not *print-readably*) *print-length*))
@@ -600,6 +563,17 @@
     (%send out ">")
     (%get-output-stream-string out)))
 
+(defun %plan-text (op value control)
+  (when (eq op :f)
+    (let ((x (%fmt-float-arg value)))
+      (return-from %plan-text
+        (if x (%fmt-fixed-text x nil nil nil nil)
+            (%object-text value nil 10 control)))))
+  ;; ~D and explicit radices never print a radix marker.
+  (%object-text value (eq op :s)
+                (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
+                control (and *print-radix* (member op '(:s :a)) t)))
+
 (defun %render-plan (dest plan args control)
   (let ((out (%open)) (frames nil) (lower 0) (mid (%mid-line dest)))
     (labels ((bad () (%invalid-format control))
@@ -611,6 +585,15 @@
       (loop while plan do
         (let* ((op (pop plan)) (kind (if (consp op) (car op) op)))
           (case kind
+            (:integer
+             (let* ((value (take)) (base (second op)) (width (third op))
+                    (integer (integerp value))
+                    (text (if integer (%integer-text value base)
+                              (let ((*print-base* base) (*print-radix* nil))
+                                (%object-text value nil base control)))))
+               (when (and integer (< (length text) width))
+                 (emit (make-string (- width (length text)) :initial-element (fourth op))))
+               (emit text)))
             (:fresh (when mid (emit (string #\Newline))))
             (:lower (incf lower))
             (:upper-end (decf lower))
@@ -648,16 +631,29 @@
                             (setf plan (aref frame 1) args (aref frame 2)))))))
             (otherwise
              (if (stringp op) (emit op)
-                 (let ((v (take)))
-                   ;; ~D and explicit radices never print a radix marker.
-                   (emit (%object-text v (eq op :s)
-                                       (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
-                                       control
-                                       (and *print-radix* (member op '(:s :a)) t)))))))))
+                 (emit (%plan-text op (take) control)))))))
       (%send dest (%get-output-stream-string out)))))
 
+(defun %format-one (destination value op prefix suffix)
+  ;; Resolve the destination before printing, as in %RENDER-PLAN.
+  (%mid-line destination)
+  (let ((text (%plan-text op value nil)))
+    (unless (or prefix suffix) (return-from %format-one (%send destination text)))
+    (let* ((start (if prefix (length prefix) 0))
+           (end (+ start (length text)))
+           (result (make-string (+ end (if suffix (length suffix) 0)))))
+      (when prefix (%copy-into-buffer result 0 prefix 0 start))
+      (%copy-into-buffer result start text 0 (length text))
+      (when suffix (%copy-into-buffer result end suffix 0 (length suffix)))
+      (%send destination result))))
+
 (defun %run-plan (destination plan &rest args)
-  (%render-plan destination plan args nil))
+  ;; A single conversion already supplies fresh text. Resolve the
+  ;; destination before printing, as in the multi-operation renderer.
+  (if (and args plan (null (cdr plan)) (member (car plan) '(:d :f :a :s)))
+      (progn (%mid-line destination)
+             (%send destination (%plan-text (car plan) (car args) nil)))
+      (%render-plan destination plan args nil)))
 
 (defun %format (destination control &rest args)
   (if (functionp control)

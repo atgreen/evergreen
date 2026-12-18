@@ -265,21 +265,89 @@ cross multiplication, preserving exact priority and stable tie order.
 
 ### Default REPL promotion
 
-On Linux x86-64, plain `make` keeps the saved image in T1. Named
-functions defined in the REPL or loaded from FASLs already have
+On Linux x86-64, plain `make` starts the saved image in T1. Named
+functions defined in the REPL or loaded from FASLs have
 entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner
 feeds those counters to the [adaptive scheduler](#experimental-adaptive-scheduling)
 between inputs. Its unscaled thresholds are 1,024 calls, 16,384 total
 backedges, or at least 128 calls with 16,384 combined events. The
-ordinary build has no saved-unit profiles or live OSR checkpoints.
+ordinary bundle also retains Core and entry and backedge counters
+for selected library helpers. The builder selects small structure
+accessors, dispatch and table operations, stream functions with a
+character store and package functions that read a symbol value cell.
+Small fixed-arity sequence helpers with a CDR, an identity branch
+and a jump are also eligible, up to 64 Core operations. This includes
+the default RASSOC scan for characters, fixnums and other nonnumeric
+objects. A non-NIL key or a supplied test retains the general path.
+Each selected body has at most 192 Core operations.
+A saved CLOS helper needs at least 65,536 events at one site. Other
+saved helpers need 1,048,576 to avoid starting the worker for routine
+package lookup, FASL loading or short bursts of output.
+For selected helpers and named x86-64 REPL and FASL functions with
+more than 16 frame slots, the compiler reuses slots for temporaries
+with disjoint lifetimes before emitting T1 and saving Core. T2 uses
+the same slot numbers for recovery. Arguments, the environment and
+typed locals keep separate slots. A temporary read before its first
+write in any label region also keeps its own slot.
+Unselected saved definitions retain their original slot numbers and share
+packed executable pages between instrumented bodies. Only the full
+profile build adds saved arithmetic observations
+and live OSR checkpoints.
 Use `EGCL_AUTO_T2=0` for a T1 control.
 
-The first eligible job starts a single worker. Publication is quiet
-and happens only at a later input boundary. A failed compilation
-leaves the original entry active. An environment write joins the
-worker before changing libc state. An unpublished job can be retried
-at a subsequent boundary. The worker has its own heap and floating-point
-trap settings. The application keeps its trap settings across inputs.
+The first eligible job starts a single worker. During a long input,
+sampled entries can submit work and collect replies for saved library
+helpers and named REPL and FASL functions. Only subsequent calls use
+the new entry. The current call finishes in T1. For saved functions
+the worker looks up Core by definition number and revision.
+
+For application functions without a rest argument, the installer copies
+a snapshot of up to 4,096 Core words and 64 KiB of encoded metadata.
+This allows larger functions to tier up during a single long input.
+The limit for a lifted local leaf remains 32 words.
+It keeps the relocation indices of the original T1 slots. Once the
+entry count reaches 65,536, the owner can send the snapshot and operand
+counts to the worker at a non-collecting checkpoint. The counter address
+identifies the callable even when separate FASLs reuse object numbers.
+Replies must match the arena body, revision and generation. The owner
+verifies the code and reuses the traced T1 slots, including named
+bindings. For a profiled named call it can also send a wrapper and
+its callee, each with up to 4 KiB of encoded Core, even after either
+reaches T2. Each call needs at least 256 samples and 95% agreement.
+The worker respects NOTINLINE at both sites and applies the ordinary
+inline size and frame budgets to the whole path. The owner checks
+both generations and bindings before publication. The high bit on a
+nested guard selects the wrapper's import table, so identical local
+slot numbers in separate files still refer to independent bindings.
+Each guard reads its binding on every execution.
+
+A short caller with a single named call can collect a target profile
+even if it uses its own literal pool for an argument or type check.
+The inlined callee still has to pass the separate import and frame
+checks. A caller's literal slots cannot stand in for a callee's.
+
+At a profiled FUNCALL the worker can also inline a lifted closure
+that reads a captured cell or adds or subtracts a single argument.
+The owner retains a compact copy of the leaf's Core under its pinned
+body ID. The worker receives no environment pointers. The generated
+code checks the closure shape and definition and follows the current
+environment and cell on each hit. A guard miss invokes the original
+callable with its arguments intact.
+
+The application reserves recovery space before entering managed code.
+Straight-line arithmetic leaves without calls or polls initialize dead
+T1 homes on recovery, after restoring the live operands. Other paths
+retain the ordinary frame initialization. New imports, deeper paths
+and method selection still use the input boundary path.
+
+If a boundary job finishes while an input is running, the owner can
+keep its reply with the original compilation ticket until a boundary
+and use the free worker for a live entry. Only one compilation runs
+at a time. A failed compilation leaves T1 active.
+An environment write joins the worker before changing libc state.
+An unpublished job can be retried at a subsequent boundary. The
+worker has its own heap and floating-point trap settings. The
+application keeps its trap settings across inputs.
 
 Run `python3 tests/asdf/default-promotion.py` on a normal bundle.
 The separate profile build below additionally instruments saved
@@ -524,8 +592,9 @@ retain their own workload forecasts.
 
 Keep new maps visible to GC and diagnostics while the main body table
 is borrowed. Append them in placement order on return. Allow up to
-16 live entry installations per invocation, reserving the final eight
-for non-internal names. A successful OSR ends admission for that invocation.
+24 live entry installations per invocation. The first 16 slots are
+shared. Reserve the final eight for non-internal names. A successful
+OSR ends admission for that invocation.
 Only one compilation runs at a time. Any eligible sampled site can
 collect a completed reply and submit its own job. If the reply belongs
 to a different site, keep it on the owner until that site returns.
@@ -1180,7 +1249,7 @@ visited branch can still leave the first compilation undersampled.
 Individual samples can miss rare behavior. A zero edge count never
 proves that an edge is unreachable.
 
-For DOTIMES and counted LOOP, the front end marks an exhaustion test
+For DOTIMES and LOOP forms lowered to DOTIMES, the front end marks a test
 only when the body leaves its zero-based counter alone. A nested write
 to the same home disqualifies the outer test. The x86-64 and standalone
 AArch64 T1 samplers use the frame's tagged counter at the taken exit.
@@ -1189,6 +1258,20 @@ normal completion. Sample keys 1 through 4 represent zero, 1–3, 4–15
 and at least 16 completed iterations. Recursion and suspended callers
 need no shared current count. Early transfers supply no exhaustion
 sample, so retain independent branch and side-exit evidence.
+
+Full x86-64 profiling also recognizes DO, LOOP and TAGBODY loops when
+the first decision after the header poll exits on >= or EQ. The compiler
+follows copies in SSA to prove a constant fixnum seed and one
+backedge with a nonzero constant integer step. It skips alternate entries,
+unproven updates and thresholds outside the fixnum range. On the taken
+exit T1 reloads the counter from its frame because a generic comparison
+can leave an ordering in the result register. Only the sampled exit
+compares the counter against `seed + step * n` for n equal to 1, 4 and 16.
+Signed comparisons count thresholds reached in the direction of the step.
+A bignum counter has passed all three thresholds. Sites with the same
+thresholds in a function share the sampling code. Inlined copies
+inherit both branch and completion observations from the original site.
+Ordinary T1 and bounded sampling skip this graph analysis.
 
 The window drains its non-executable counters between invocations.
 The [Lisp policy](../compiler/profiles.lisp) halves the prior epoch once,
@@ -1510,6 +1593,12 @@ facts. Widen expanding bounds on non-forward edges, including irreducible
 cycles, then perform two narrowing sweeps. Check the resulting bounds
 against every propagated edge before using arithmetic proofs. An unknown
 generic sum may return a non-fixnum. Sampled tags provide no proof.
+
+A successful `CHAR-CODE` produces an integer from 0 through #x10ffff.
+String hashing masks the initial length and each subsequent hash to
+32 bits. The compiler can therefore prove that nine times the hash plus
+the next character code fits in a fixnum. An OSR entry after the
+conversion must establish its own bounds before using this proof.
 
 For a local call lowered to bindings, a successful integer test
 applies to every unchanged copy of the tested value. For example,
@@ -2379,7 +2468,10 @@ T1 before that call. A multiple-value caller reserves its result packet
 after the guard and before the child starts, just as T1 does.
 
 On a failed arithmetic guard, parallel moves restore tagged homes and
-the exit copies them into preallocated execution scratch. Relocation 22
+the exit copies them into preallocated execution scratch. Spill offsets
+still use the full physical frame. The copy ends at the last tagged
+home of the innermost active function, so a binding miss before a call
+skips the space reserved for that callee and its descendants. Relocation 22
 returns to the original parent's indirect CALL with a temporary entry
 point for the next frame. This pushes a real mapped return PC so the
 existing T1 result consumer and transfer branch run unchanged. The last
@@ -2730,6 +2822,119 @@ before the first step when hardware traps are unavailable. GC sees
 tagged halves and the index at chunk boundaries.
 The successful path allocates only the boxed return value.
 
+### Scalar double accumulators and named calls on x86-64
+
+A counted loop can update a double accumulator on either side of a
+binary operation. For `(setq x (- y x))`, T2 subtracts XMM0 from a copy
+of the invariant Y and updates XMM0 only after the instruction succeeds.
+The original operand order is visible if the subtraction traps.
+
+When both operands refer to the accumulator, as in `(setq x (* x x))`,
+the instruction reads XMM0 twice. After each poll the next chunk uses
+the restored accumulator for both operands. If an operation traps,
+the original loop resumes with the same boxed value in both positions.
+
+For a loop such as the following, the resident compiler samples the
+two argument tags at the call as well as the resolved callable.
+
+```lisp
+(defun sum-step (x y) (+ x y))
+(defun sum-loop (n x y)
+  (dotimes (i n x) (setq x (sum-step x y))))
+```
+
+With at least 32 samples and 95% agreement for each observation, the
+worker can inline a fixed binary helper whose only operation adds or
+subtracts its arguments and returns the result. NOTINLINE excludes the
+call. The generated loop checks the actual double layouts at entry and
+the current function binding on every iteration. A changed binding or
+a trapped operation resumes the original loop at the failing index.
+The completed prefix is boxed once when needed. Zero trips preserve
+the original object and skip the call entirely.
+
+Binary `*` and `/` in an accumulator loop use the same argument
+sampling and recovery path. For these calls the owner compares the
+actual imported function with the registered library function. Only
+the operation and local slot number travel to the worker. The linker
+checks the original definition and binds the guard to its live cell.
+This also works in the default image without the library's Core.
+NOTINLINE, unrelated functions and unsupported operand layouts keep
+the ordinary call. For `(setq x (/ y x))`, a zero divisor or other
+enabled trap leaves XMM0 unchanged for the original division, with Y
+as the numerator. Exact rational division stays in the library.
+
+A guarded binary call may feed an addition or subtraction before the
+accumulator is stored. For example, the following loop rounds the
+product before adding the offset.
+
+```lisp
+(defun affine (n x scale offset)
+  (dotimes (i n x) (setq x (+ (* x scale) offset))))
+```
+
+For an invariant double offset, each chunk loads the argument into
+XMM2. In `(setq x (+ (* x scale) x))`, the offset changes on every
+iteration. ADDSD reads it directly from XMM0, which holds the previous
+accumulator even on the first trip after a poll. Separate MULSD and
+ADDSD instructions compute the next value in XMM3. Only then does
+the loop replace XMM0. If ADDSD traps, the original iteration starts
+from the old accumulator and recomputes the product so the condition
+reports the correct operands.
+
+### Adding and subtracting double vectors with SSE2
+
+The x86-64 worker can process two consecutive indices together when
+a counted loop reads two elements at the current index, adds or
+subtracts them and stores the result at that same index.
+
+```lisp
+(defun add-array (out a b n)
+  (dotimes (i n out)
+    (setf (aref out i) (+ (aref a i) (aref b i)))))
+```
+
+Operand samples select the candidate. Each chunk checks that all
+three arrays are simple double vectors with at least N elements.
+Two such vectors either have separate storage or are the same object.
+Both MOVUPD loads precede the store, so OUT may be either input.
+Displaced arrays use the original scalar loop, where a write can
+affect the next read.
+
+The worker uses SSE2, part of the x86-64 baseline. Each chunk runs
+at most 128 pairs under the caller's floating-point trap policy.
+ADDPD or SUBPD completes before the store and index advance. On a
+trap the scalar loop resumes at the first element of that pair.
+If only the second lane faults, Lisp stores the first result before
+signaling the condition. Earlier pairs are never repeated. Scalar
+execution also handles an odd final element, short vectors, and
+hosts where the runtime cannot establish hardware trap recovery.
+
+### Summing octets with SSE2
+
+The resident x86-64 worker recognizes a counted loop that returns
+the sum of successive array elements. For example, the following
+function can run the same compiled body on octets and other numbers.
+
+```lisp
+(defun byte-sum (a)
+  (let ((s 0))
+    (dotimes (i (length a) s)
+      (incf s (aref a i)))))
+```
+
+The worker requires a dominant octet profile at AREF. The loop must
+advance by one, with no stores or other effects, and only the sum can
+escape. Each chunk checks for a simple octet vector and fixnum operands,
+checks the bounds and reserves room for 256 additions of 255. All
+prefix sums then fit because octets are nonnegative.
+
+SSE2 is part of the x86-64 baseline. MOVDQU loads 16 bytes, PSADBW
+against zero sums two groups of eight and PADDQ accumulates both
+lanes. The loop combines them and saves the tagged sum and next index
+before polling. Each chunk covers at most 256 bytes. The original
+scalar loop handles short tails and guard failures, starting at the
+first unread element. No interior address crosses a poll.
+
 ### Operand profiles for named x86-64 vector loops
 
 For a named helper containing a jump, T1 samples the layout at each
@@ -2754,8 +2959,10 @@ must still recover through T1. Linked code retains continuous sampling.
 At promotion the mutator copies five fields per helper site from
 the helper's code arena and revision. These are the Core operation ID,
 eligible hits, total samples, mixed fixnum/single-float pairs in
-either order, and pairs with two heap tags. AREF counts exact plain
-octet layouts as eligible and has zero mixed and heap pairs. Arithmetic counts fixnum pairs as eligible.
+either order, and pairs with two heap tags. Arithmetic counts fixnum
+pairs as eligible. For AREF, the second field counts plain octet
+vectors, the fourth counts simple vectors, and the fifth is zero.
+A retry suppresses both layout counts at a failed array site.
 Linked bodies still use the first three fields for arithmetic.
 The worker reconstructs a Lisp vector in its own heap.
 It discards observations if double reduction lowering replaces the
@@ -2763,7 +2970,8 @@ Core body. With at least 256 samples and at least 95% fixnum pairs,
 the shared selector can choose guarded arithmetic. A profile alone
 never proves an operand type.
 
-The same threshold selects a guarded AREF. On every read, check
+The same threshold selects a guarded AREF for plain octet vectors.
+For a local guard, check
 the heap tag, exact octet layout and unsigned bounds. Check the
 index tag unless the SSA facts already prove it. A miss reconstructs
 the frame before AREF and continues in T1. The only result reaching
@@ -2772,6 +2980,18 @@ the compiler remove the element tag check and prove that adding one
 cannot overflow. For a running sum, retain overflow recovery unless
 the entire accumulator range is proved. Descriptors, including those
 with fill pointers, still use the original physical AREF semantics.
+
+For a masked index such as `(aref v (logand i 8191))`, a dominant
+simple-vector profile also selects a guard. A successful LOGAND with
+a nonnegative literal mask M produces an index in [0, M], including
+when the other input is negative or a bignum. Require the tagged
+minimum length M+1 to fit a signed 32-bit immediate. When the owner
+traces to a fixed argument, check its exact layout and minimum length
+at entry. This applies to both sampled layouts. Reads continue to use
+the current owner after polls and fetch the current element on every
+iteration. A simple-vector element has no implied type. Keep arithmetic
+guards and overflow recovery. A miss resumes T1 before the first
+operation, so a short array can still complete a short loop.
 
 For an ordinary fixed-arity x86-64 helper, T2 can move the byte guard
 to function entry. The owner must trace through copies to an argument.

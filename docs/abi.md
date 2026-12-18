@@ -246,6 +246,40 @@ An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
 It does not decode machine code or provide an untrusted module sandbox.
 
+## Reading special variables on Linux x86-64
+
+The execution word at offset 168 points to the active control chain.
+Primitive version 68 reserves its first 128 bytes for eight pairs of
+64-bit words. An image symbol with index I selects slot I modulo 8.
+A key of I + 1 validates the address of the atomic global word. A
+dynamic binding invalidates that slot. Only a successful global
+lookup can repopulate it. A zero key, a mismatch or an unbound value
+takes the ordinary control path.
+
+Version 69 adds 32 pairs at offset 128. A movable symbol S selects
+slot (S >> 4) modulo 32. The first word must equal S and be nonzero.
+The second word holds the current local value or RESERVED-TAG (15)
+for a global. Global reads reload the aligned word 32 bytes from the
+untagged symbol base. Only a checked heap symbol can populate this
+table, so the x86 conditional move can always read its source. An
+unbound marker selects the default supplied to this particular read.
+
+Binding or writing a local updates its slot. Popping the binding
+clears it, including during non-local exit. The authoritative bindings
+remain in traced records. Every root walk and stack switch discards
+both tables. No poll or allocation can occur between validation and
+use. Rebuild saved code when changing these layout versions.
+
+## Checking the primary value of a saved packet
+
+Primitive version 67 adds PEEK-PRIMARY at execution offset 440 and
+moves the Linux x86-64 floating-point region helper to offset 448.
+Rebuild older objects and FASLs. The new noncollecting helper takes
+the execution pointer and returns one tagged value. It requires a
+saved packet and returns NIL for an empty packet. It leaves the count,
+prefix, tail and root set intact. This lets THE check a dynamic
+primary value while retaining every value for the eventual consumer.
+
 ## Adjacent result binding on Linux x86-64
 
 For T1 SAVE-CALL or SAVE-INVOKE immediately followed by BIND-VALUES,
@@ -511,6 +545,13 @@ an unbound cell, mode 1 stores and returns the supplied value, and mode
 transfer status explicitly because a successful result can be zero.
 The target library handles self-valued symbols and translates unbound
 reads to UNBOUND-VARIABLE with the original CELL-ERROR-NAME.
+
+Mode 0 resolves pinned symbols through the binding table and global
+array. For movable symbols the innermost PROGV binding takes precedence.
+Otherwise the noncollecting read checks the six-word symbol header and
+loads word 4 with acquire ordering. A global store to that word uses
+release ordering after the ordinary write barriers. The header check
+and load run without a safepoint, so the object cannot move between them.
 
 Primitive version 18 adds mode 3 to update the printable home. Pass a
 canonical package name or NIL. Pinned symbols update their window-local
@@ -799,8 +840,13 @@ count followed by symbol/value pairs. Control action 15 pushes a scope
 marker followed by bindings in list order. A trailing name gets the
 unbound marker, distinct from a supplied NIL. Indexed symbols use the
 same radix table as lexical SPECIAL bindings. Fresh symbol records hold
-two traced words. Only computed access to an unindexed symbol searches
-these records, newest first.
+two traced words. An unindexed symbol lookup searches these records
+newest first on a cache miss. Each active control chain caches eight
+symbol addresses and their binding positions. A zero position denotes
+the global cell. Reads and writes always use the current cell contents.
+A new binding replaces the cache entry, and removing it on return or
+unwind invalidates the entry. Root traversal and execution switches
+clear the cache, so the address keys never need tracing.
 
 Control action 16 restores records through the marker while leaving
 the saved result packet intact. The transfer dispatcher unwinds the
@@ -984,6 +1030,64 @@ Larger transfers poll between blocks in Lisp. Standalone compiled
 functions can use mode 2 with only the execution heap. It needs no
 installer context and grants no code installation rights. Mode 0 still
 requires the trusted installer arena. Rebuild images and FASLs.
+
+Primitive version 70 adds COPY-CHARACTERS through INSTALL-CODE mode 4.
+It takes a destination and starting character index, a source and
+starting character index, and a count of at most 4,096 characters.
+Both spans must fit. Indices and count are nonnegative fixnums.
+The source can be a flat Latin-1, BMP or full-width string. The
+destination must be a writable full-width string. Pool literals
+cannot be destinations. Unsupported layouts and invalid spans
+return NIL before writing. Success returns the destination.
+
+The noncollecting helper copies 32-bit lanes with memmove semantics
+or widens narrow lanes in memory order. There are no tagged references
+in the payload. Larger copies resume in Lisp between blocks and walk
+backward when moving a range up within one string. This operation
+works without an installer context. Rebuild images and FASLs.
+
+Primitive version 71 adds CTRL_BIND_SYMBOL (17). Resident x86-64
+code passes the relocated symbol in RCX and the tagged value in R8
+to EXEC_CONTROL. The frame owner stays in RSI. The helper reserves
+one record, then installs either an indexed image binding or a movable
+symbol binding. CTRL_UNBIND restores either kind. Nonlocal exits
+use the same records. No Lisp vector or PROGV group marker is needed.
+Explicit PROGV still accepts a packet with a supplied-value count.
+Rebuild images and FASLs.
+
+Primitive version 76 adds HASH-CHARACTERS through INSTALL-CODE mode 6.
+It takes a flat string and a prefix length of up to 4,096 characters.
+Starting at the prefix length, multiply by nine and add the character
+code modulo 2^32 for each lane. The result is one plus the hash as a
+fixnum because zero signals a pending transfer. Invalid spans, longer
+strings requested in full and unsupported layouts return NIL for the
+Lisp fallback. Rebuild images and FASLs.
+
+Primitive version 75 adds CTRL_PROGV_LISTS (18) on x86-64.
+RCX holds the values and R8 holds the validated symbol list or a
+vector packet. The runtime publishes the inline cons cursor and
+copies at most 32 names and their supplied values to stack storage
+under the same heap lock as CTRL_PROGV. No poll or Lisp call occurs
+before installation. A missing value uses the unbound marker.
+Longer scopes and other targets retain the vector packet. Both
+paths share the scope marker, undo records and CTRL_END_PROGV.
+Rebuild images and FASLs.
+
+Primitive version 74 adds mode 13 to the integer operation helper.
+It divides two signed fixnums with truncation toward zero and returns
+the quotient, promoting the most negative fixnum divided by minus one
+to a bignum. The caller checks for zero before entry and computes the
+remainder from the original operands. Rebuild images and FASLs.
+
+Primitive version 73 adds EQUAL-CHARACTERS through INSTALL-CODE mode 5.
+It takes two strings, each followed by a starting character index,
+and a count of at most 4,096 characters. Both ranges must fit the
+flat strings and use the same lane width. This includes literals.
+The helper returns fixnum one for equal ranges, fixnum two for a
+mismatch and NIL for an unsupported layout, mixed widths or invalid
+range. The caller handles these cases with CHAR. The helper reads at
+most 16 KiB per string without polling or allocating. It requires no
+installer context. Rebuild images and FASLs.
 
 Primitive version 49 adds U16LE. Both tiers read an unsigned
 little-endian word at a byte offset into a simple octet vector.

@@ -241,6 +241,15 @@
 
 (defun %map-lists (collect fn first more)
   (%require (listp first))
+  ;; With one input the only storage needed is the result itself.
+  (unless more
+    (unless (and collect first)
+      (dolist (item first) (funcall fn item))
+      (return-from %map-lists nil))
+    (let* ((head (list (funcall fn (car first)))) (tail head))
+      (dolist (item (cdr first))
+        (setf tail (%write-cdr tail (list (funcall fn item)))))
+      (return-from %map-lists head)))
   (let* ((width (length more)) (rest (make-array width))
          (head (cons nil nil)) (tail head))
     (dotimes (i width)
@@ -639,33 +648,73 @@
         (dotimes (i n out) (setf (aref out i) (aref seq (- (- n 1) i)))))))
 
 (defun %span (seq start end)
-  (let* ((n (length seq)) (stop (if end (%size end) n)))
+  (let* ((n (length seq)) (stop (or end n)))
+    ;; In-range indices make both differences representable. Keep the
+    ;; original checks on a miss so errors report the same operand.
+    (when (and (typep n '(integer 0 4294967293))
+               (typep start '(integer 0 4294967293))
+               (typep stop '(integer 0 4294967293))
+               (<= start stop) (<= stop n))
+      (return-from %span (- stop start)))
+    (when end (%size end))
     (%size (- n stop))
     (%size (- stop (%size start)))))
 
-(defun %replace (dest source &key (start1 0) end1 (start2 0) end2)
-  (let* ((n (%limit (%span dest start1 end1) (%span source start2 end2)))
-         (src (if (listp source) (%nthcdr start2 source)))
-         (dst (if (listp dest) (%nthcdr start1 dest)))
-         ;; Preserve overlap, including shared list tails.
-         (snapshot (if (or (eq dest source) (and src dst)) (make-array n))))
-    (when snapshot
-      (dotimes (i n)
-        (setf (aref snapshot i) (if src (car src) (aref source (+ start2 i))))
-        (when src (setf src (cdr src)))))
-    (dotimes (i n)
-      (let ((x (cond (snapshot (aref snapshot i)) (src (car src))
-                     (t (aref source (+ start2 i))))))
-        (if dst (setf (car dst) x dst (cdr dst)) (setf (aref dest (+ start1 i)) x))
-        (when src (setf src (cdr src)))))
+(defun %replace-long-string (dest to source from n)
+  ;; Each primitive call handles overlap within its own block. Walk
+  ;; backwards when a write could overwrite the next block's input.
+  (let ((backwards (and (eq dest source) (> to from)))
+        (left n))
+    (loop while (plusp left) do
+      (let* ((count (min 4096 left))
+             (offset (if backwards (- left count) (- n left))))
+        (unless (egcl-prim:copy-characters dest (+ to offset) source (+ from offset) count)
+          ;; Flat strings cannot change size. A failed first probe leaves
+          ;; both sequences untouched for the general path.
+          (return-from %replace-long-string nil))
+        (decf left count)))
     dest))
 
+(defun %replace (dest source &key (start1 0) end1 (start2 0) end2)
+  (let ((n (%limit (%span dest start1 end1) (%span source start2 end2))))
+    (when (and (>= n 8)
+               (if (<= n 4096)
+                   (egcl-prim:copy-characters dest start1 source start2 n)
+                   (%replace-long-string dest start1 source start2 n)))
+      (return-from %replace dest))
+    (let* ((src (if (listp source) (%nthcdr start2 source)))
+           (dst (if (listp dest) (%nthcdr start1 dest)))
+           ;; Preserve overlap, including shared list tails.
+           (snapshot (if (or (eq dest source) (and src dst)) (make-array n))))
+      (when snapshot
+        (dotimes (i n)
+          (setf (aref snapshot i) (if src (car src) (aref source (+ start2 i))))
+          (when src (setf src (cdr src)))))
+      (dotimes (i n)
+        (let ((x (cond (snapshot (aref snapshot i)) (src (car src))
+                       (t (aref source (+ start2 i))))))
+          (if dst (setf (car dst) x dst (cdr dst)) (setf (aref dest (+ start1 i)) x))
+          (when src (setf src (cdr src)))))
+      dest)))
+
 (defun %subseq (seq start &optional end)
-  (let* ((n (%span seq start end))
-         (kind (if (listp seq) :list (%vector-kind seq)))
-         (out (%allocate kind nil n)))
-    (%replace out seq :start2 start :end2 end)
-    (%finish kind out n)))
+  ;; The destination is fresh and the source range is already checked.
+  ;; No overlap snapshot, keyword parsing or second length scan is needed.
+  (let ((n (%span seq start end)))
+    (when (listp seq)
+      (let ((src (%nthcdr start seq)) (result nil))
+        (dotimes (i n)
+          (push (car src) result)
+          (setf src (cdr src)))
+        (return-from %subseq (%nreconc result nil))))
+    (let* ((kind (%vector-kind seq)) (out (%allocate kind nil n)))
+      (unless (and (eq kind :string)
+                   (if (<= n 4096)
+                       (egcl-prim:copy-characters out 0 seq start n)
+                       (%replace-long-string out 0 seq start n)))
+        (dotimes (i n)
+          (setf (aref out i) (aref seq (+ start i)))))
+      out)))
 
 (defun %copy-seq (seq)
   (%subseq seq 0))
@@ -796,6 +845,9 @@
 (defun %string= (left right &key (start1 0) end1 (start2 0) end2)
   (let* ((a (string left)) (b (string right)) (n (%span a start1 end1)))
     (unless (eq n (%span b start2 end2)) (return-from %string= nil))
+    ;; Both spans are validated, including on an early mismatch.
+    (let ((result (egcl-prim:equal-characters a start1 b start2 n)))
+      (when result (return-from %string= (eq result 1))))
     (dotimes (i n t)
       (unless (eq (char a (+ start1 i)) (char b (+ start2 i)))
         (return-from %string= nil)))))

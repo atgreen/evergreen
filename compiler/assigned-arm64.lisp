@@ -879,6 +879,9 @@
                                 (recover key recipe)
                                 (line "~A:" valid)))))))
                   (:jump (line "b ~A" (label (or target (first args)))))
+                  (:peek-primary
+                   (helper egcl.abi::+exec-peek-primary+)
+                   (move (list :slot (first args)) '(:reg 0)))
                   (:pop-value
                    (helper egcl.abi::+exec-pop-value+)
                    (move (list :slot (first args)) '(:reg 0))

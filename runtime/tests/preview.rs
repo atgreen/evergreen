@@ -7,6 +7,33 @@
 ))]
 use std::process::Command;
 
+// Interrupted runs can leave fixtures behind, and PID namespaces reuse IDs.
+// Claim a fresh directory atomically without touching another run's files.
+fn fixture_dir(name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let root = std::env::temp_dir();
+    let pid = std::process::id();
+    for attempt in 0..1024 {
+        let path = root.join(format!("egcl-{name}-{pid}-{attempt}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create {}: {e}", path.display()),
+        }
+    }
+    panic!("no free {name} fixture under {}", root.display());
+}
+
+#[test]
+fn fixture_directory_collision() {
+    let first = fixture_dir("collision");
+    let second = fixture_dir("collision");
+    assert_ne!(first, second);
+    std::fs::remove_dir(second).unwrap();
+    std::fs::remove_dir(first).unwrap();
+}
+
 const SUM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sum.lisp");
 const CONTROL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/control.lisp");
 
@@ -69,7 +96,8 @@ fn typed_early_return() {
             ],
             Ok("6765\n"),
         );
-        assert!(trace.contains("entry=FIB definitions=1 "), "{trace}");
+        // Checked declarations link the condition handler around FIB.
+        assert!(trace.contains("entry=EGCL-CONDITIONS::%RUN "), "{trace}");
         assert!(trace.contains("deoptimizations=0 "));
     }
     let listing = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
@@ -86,10 +114,32 @@ fn typed_early_return() {
         .unwrap();
     assert!(listing.status.success());
     let text = String::from_utf8(listing.stdout).unwrap();
-    let (early, _) = text.split_once("ret\n").unwrap();
+    let (early, framed) = text.split_once("ret\n").unwrap();
     assert!(early.contains("cmp rdi,4") && !early.contains("rbp") && !early.contains("rsp"));
     assert_eq!(early.matches("  +").count(), 9);
-    assert_eq!(text.matches("call qword").count(), 2);
+    // The checked declaration and arity stubs have separate cold calls.
+    assert!(text.starts_with("; FIB T2-assigned "), "{text}");
+    let recursive = framed.split("ret\n").nth(1).unwrap();
+    assert_eq!(recursive.matches("call qword").count(), 2, "{text}");
+    run(
+        &[
+            "--tier",
+            "allocated",
+            "--entry",
+            "fib",
+            "--script",
+            file,
+            "1/2",
+        ],
+        Err("TYPE-ERROR"),
+    );
+    run(
+        &[
+            "--tier", "allocated", "--eval",
+            "(let ((f (lambda (n) (declare (type (integer 2 9) n)) (if (< n 3) n 3)))) (funcall f 1))",
+        ],
+        Err("TYPE-ERROR"),
+    );
     run(
         &[
             "--tier",
@@ -787,6 +837,30 @@ fn format_plans_and_dynamic_controls() {
             ],
             Ok("\"3.3.7\"\n"),
         );
+        // Converting integers exercises fixed-point formatting without
+        // requiring the caller to materialize a double literal.
+        let trace = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(format nil "~F/~f" 20 -2)"#,
+            ],
+            Ok("\"20.0/-2.0\"\n"),
+        );
+        assert!(trace.contains("deoptimizations=0 format-parses=0\n"), "{trace}");
+        let trace = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(format nil "~X ~4,'0D" -255 3)"#,
+            ],
+            Ok("\"-FF 0003\"\n"),
+        );
+        assert!(trace.contains("format-parses=0"), "{trace}");
         // An unsupported static directive must still reach the dynamic parser.
         let trace = run(
             &[
@@ -794,7 +868,7 @@ fn format_plans_and_dynamic_controls() {
                 tier,
                 "--trace",
                 "--eval",
-                r#"(format nil "~X" -255)"#,
+                r#"(format nil "~@X" -255)"#,
             ],
             Ok("\"-FF\"\n"),
         );
@@ -870,15 +944,7 @@ fn generated_strings_survive_native_polls() {
     );
     // The Lisp renderer has its own mapped polls and temporary strings.
     // Check all aliases after forcing collections through both cleanups.
-    let moves: usize = trace
-        .split_once("string-moves=")
-        .unwrap()
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let moves = string_moves(&trace);
     assert!(moves >= 3, "{trace}");
 }
 
@@ -1356,8 +1422,7 @@ fn stack_arguments() {
 
 #[test]
 fn packed_arguments() {
-    let dir = std::env::temp_dir().join(format!("egcl-wide-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir("wide");
     let script = dir.join("wide.lisp");
     let words = |prefix: &str, start| {
         (start..257)
@@ -1718,6 +1783,20 @@ fn managed_simple_vectors() {
     }
 }
 
+// The runtime retains the working directory components as strings.
+// Compare with a control in the same process environment and directory.
+fn string_moves(trace: &str) -> usize {
+    trace
+        .split_once("string-moves=")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
 #[test]
 fn adjustable_vectors() {
     let script = concat!(
@@ -1742,9 +1821,9 @@ fn adjustable_vectors() {
         );
         assert!(trace.contains("deoptimizations=0"), "{trace}");
         let trace = call("hidden-child", Ok("0\n64\n\"live7\"\n63\n"));
-        // Printing links the vector library, and with it the sequence,
-        // number and condition libraries, whose strings also move.
-        assert!(trace.contains("string-moves=8 "), "{trace}");
+        // The hidden child survives two moves beyond the linked strings.
+        let baseline = call("string-control", Ok("NIL\n"));
+        assert_eq!(string_moves(&trace), string_moves(&baseline) + 2);
         call("pressure", Ok("T\n:LIVE\nT\n8194\nT\n254\n255\n2\n65537\n"));
         for entry in [
             "bad-fill",
@@ -1811,8 +1890,9 @@ fn mutable_strings() {
             )
         };
         let trace = call("main", Ok("#\\z\n\"abλ😀c\"\n\"xz\"\nT\n0\nT\n"));
-        // As above, the linked libraries' strings move too.
-        assert!(trace.contains("string-moves=10 "), "{trace}");
+        // Both mutable strings must survive two moves apiece.
+        let baseline = call("string-control", Ok("NIL\n"));
+        assert_eq!(string_moves(&trace), string_moves(&baseline) + 4);
         for entry in [
             "bad-element",
             "bad-init",
@@ -2018,6 +2098,7 @@ fn packed_octets() {
             ("bad-value", &["1/2"]),
             ("bad-index", &["17"]),
             ("bad-svref", &[]),
+            ("bad-reader", &[]),
             ("bad-field", &[]),
             ("bad-init", &[]),
         ] {
@@ -2027,6 +2108,100 @@ fn packed_octets() {
             }
         }
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn profile_source_loop_completions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-source-trips.lisp"
+    );
+    let log = run(
+        &["--profile", "--script", script],
+        Ok(concat!(
+            "4\n16\n4\n6\n8\n10\n7\n3\n8192\n7\n4611686018427387867\n51200\n",
+            "4611686018427387906\n4611686018427387900\n163\n",
+            "3\n-1\n-3\n-60\n-140\n-4611686018427387868\n",
+            "-4611686018427387907\n-4611686018427387900\n"
+        )),
+    );
+    let batch = log
+        .lines()
+        .find(|s| s.starts_with("(:egcl-profile"))
+        .unwrap();
+    // DO uses a floating bound. Its slow comparison returns an ordering,
+    // not the four iterations completed by the induction variable.
+    for row in [
+        "(1 1 8 25 1 0 (3 1))",
+        "(2 1 9 25 1 0 (4 1))",
+        "(3 1 6 25 1 0 (3 1))",
+        "(4 1 8 25 1 0 (2 1))",  // three trips from seed 3
+        "(5 1 8 25 1 0 (3 1))",  // four trips at stride 2
+        "(9 1 8 25 0 0)",        // early return bypasses exhaustion
+        "(10 1 6 25 1 0 (1 1))", // reversed equality, zero trips
+        "(11 1 8 25 1 0 (3 1))", // 64-bit thresholds, four trips
+        "(13 1 8 25 1 0 (4 1))", // bignum exit
+        "(15 1 8 25 1 0 (2 1))", // two threshold sets in one body
+        "(15 1 38 25 1 0 (4 1))",
+        "(16 1 8 25 1 0 (3 1))", // increasing through zero
+        "(17 1 8 25 1 0 (1 1))", // negative seed, zero trips
+        "(18 1 8 25 1 0 (2 1))", // descending through zero
+        "(19 1 8 25 1 0 (4 1))", // exactly sixteen decrements
+        "(20 1 6 25 1 0 (3 1))", // reversed equality, negative thresholds
+        "(21 1 8 25 1 0 (3 1))", // last threshold is the minimum fixnum
+        "(22 1 8 25 1 0 (4 1))", // negative bignum exit
+        "(24 1 37 25 1 0 (4 1))",
+        "(24 1 63 25 1 0 (4 1))",
+    ] {
+        assert!(batch.contains(row), "{batch}");
+    }
+    for site in ["(8 1 8 25 1024 0 ", "(12 1 8 25 1024 0 "] {
+        let nested = batch.split_once(site).unwrap().1;
+        let bins = nested.split_once("))").unwrap().0;
+        assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
+        assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
+    }
+    // Mutation, alternate entry and out-of-range thresholds
+    // must not introduce sites even with zero heat.
+    assert_eq!(
+        batch
+            .split(" (")
+            .filter(|row| row.split_whitespace().nth(3) == Some("25"))
+            .count(),
+        22,
+        "{batch}"
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn profile_inclusive_loop_completions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-inclusive-trips.lisp"
+    );
+    let log = run(
+        &["--profile", "--script", script],
+        Ok("16\n9\n18\n4\n2\n11\n2\n8192\n"),
+    );
+    let batch = log.lines().find(|s| s.starts_with("(:egcl-profile")).unwrap();
+    for row in [
+        "(1 1 10 14 17 0 (2 2))", // taken branch still means continue
+        "(1 1 10 25 1 0 (4 1))", // sixteen trips, one completion
+        "(2 1 8 25 1 0 (3 1))",  // floating bound, stride two
+        "(3 1 8 25 1 0 (2 1))",  // one descending iteration
+        "(4 1 25 25 1 0 (3 1))", // typed fixnum comparison
+        "(6 1 8 25 0 0)",        // early return bypasses exhaustion
+        "(8 1 10 25 1 0 (1 1))", // zero trips
+    ] {
+        assert!(batch.contains(row), "{batch}");
+    }
+    assert!(!batch.contains("(7 1 8 25 "), "{batch}"); // mutated counter
+    let nested = batch.split_once("(9 1 8 25 1024 0 ").unwrap().1;
+    let bins = nested.split_once("))").unwrap().0;
+    assert!(bins.contains("(2 ") && bins.contains("(4 "), "{bins}");
+    assert!(!bins.contains("(1 ") && !bins.contains("(3 "), "{bins}");
 }
 
 #[test]
@@ -2954,15 +3129,7 @@ fn lexical_function_bindings() {
                 Ok(expected),
             );
             assert!(trace.contains("deoptimizations=0 "), "{trace}");
-            trace
-                .split_once("string-moves=")
-                .unwrap()
-                .1
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .parse::<usize>()
-                .unwrap()
+            string_moves(&trace)
         };
         assert_eq!(moves("1", "\"kkkkk\"\n"), moves("0", "NIL\n") + 2);
     }
@@ -3045,8 +3212,7 @@ fn asdf_prefix_probe(name: &str, boundary: &str, probe: &str, expected: &str) {
     let (prefix, _) = include_str!("../../lisp/asdf.lisp")
         .split_once(boundary)
         .unwrap();
-    let dir = std::env::temp_dir().join(format!("egcl-{name}-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir(name);
     let script = dir.join(format!("{name}.lisp"));
     std::fs::write(&script, format!("{prefix}\n{probe}")).unwrap();
     for tier in ["T1", "allocated"] {
@@ -3205,8 +3371,7 @@ fn asdf_package_definition() {
         r#"(:SHADOWING-IMPORT-FROM "PD-ORIGIN" "SHARED") (:IMPORT-FROM "PD-ORIGIN" "BLUE" "RED") "#,
         r#"(:EXPORT "A" "PRIVATE" "Z") (:INTERN "INTERNAL"))"#,
     );
-    let dir = std::env::temp_dir().join(format!("egcl-asdf-definition-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir("asdf-definition");
     let script = dir.join("definition.lisp");
     for tier in ["T1", "allocated"] {
         let args = ["--tier", tier, "--script", script.to_str().unwrap()];
@@ -3245,8 +3410,7 @@ fn asdf_package_lookup() {
             "(eval-when (:load-toplevel :compile-toplevel :execute)\n  #+(or clisp clozure)\n  (defun get-setf-function-symbol ",
         )
         .unwrap();
-    let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = fixture_dir("asdf-condition");
     let provider = dir.join("provider.lisp");
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
@@ -3573,6 +3737,54 @@ fn target_packages_and_conditionals() {
             run(
                 &["--tier", tier, "--entry", entry, "--script", script],
                 Ok(output),
+            );
+        }
+    }
+}
+
+#[test]
+fn real_branch_recovery() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/real-branch.lisp"
+    );
+    for (x, answer, count) in [
+        ("2", "11\n1\n", 0),
+        ("0", "12\n1\n", 0),
+        ("3/2", "11\n1\n", 1),
+    ] {
+        let trace = run(
+            &["--tier", "T2", "--trace", "--script", script, x],
+            Ok(answer),
+        );
+        assert!(
+            trace.contains(&format!("deoptimizations={count} ")),
+            "{trace}"
+        );
+    }
+    run(
+        &["--tier", "T2", "--eval", "(if (< 0 :bad) 11 12)"],
+        Err("type error"),
+    );
+}
+
+#[test]
+fn checked_result_packets() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/checked-packet.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        for (entry, input, result) in [
+            ("main", "7", Ok("7\n:B\n7\n:D\n7\n")),
+            ("saved", "8", Ok("8\n:D\n8\n:B\n8\n")),
+            ("main", "0", Err("type error")),
+            ("saved", "1", Err("type error")),
+        ] {
+            checked_with_gc(
+                &["--tier", tier, "--entry", entry, "--script", file, input],
+                result,
+                true,
             );
         }
     }

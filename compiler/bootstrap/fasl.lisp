@@ -108,7 +108,7 @@
 (defun helper-reader-imports (core pools)
   ;; Probe only unary named calls. The owner keeps the pinned functions.
   ;; Only local import numbers and relocated numeric descriptors travel.
-  (let ((links (aref pools 0)) (seen nil) (readers nil) (pins nil))
+  (let* ((links (aref pools 0)) (seen nil) (readers (resident-read-imports links)) (pins nil))
     (dolist (op (core-function-operations core))
       (when (and (eq :call (second op)) (= 5 (length op))
                  (not (member (first op) (core-function-notinline core)))
@@ -153,7 +153,7 @@
                             (packed-core-fields core)))))))))))
 
 #+egcl
-(defun named-inline-core (original child &optional keep-pools)
+(defun without-block-landing (original)
   ;; A resident DEFUN ends with an implicit BLOCK landing. Only strip
   ;; an unreachable suffix. The retained T1 operation numbers stay fixed.
   (let* ((core (copy-core-function original))
@@ -164,17 +164,29 @@
       (loop while (eq :label (second (car tail))) do
         (let ((label (third (pop tail))))
           (when (some (lambda (op) (member label (cddr op))) tail)
-            (return-from named-inline-core nil))))
-      (setf ops (nreverse tail) (core-function-operations core) ops))
-    (when (and (eq (second (car (last ops))) :return)
+            (return-from without-block-landing nil))))
+      (setf (core-function-operations core) (nreverse tail)))
+    core))
+
+#+egcl
+(defun named-inline-call-p (op)
+  (member (second op) '(:call :save-call :forward-call)))
+
+#+egcl
+(defun named-inline-core (original child &optional keep-pools)
+  (let* ((core (without-block-landing original))
+         (ops (and core (if (and child (eq egcl.abi::*machine-target* :x64))
+                            (funcall 'integer-entry-checks core)
+                            (core-function-operations core)))))
+    (when (and (member (second (car (last ops))) '(:return :forward-call))
                (not (core-function-minimum core)) (not (core-function-rest-p core))
                (<= (core-function-arity core) 6)
                (loop for op in ops always
-                 (and (or (inline-operation-p (second op))
-                          (and keep-pools (member (second op) '(:symbol :tag-test))))
+                 (and (or (inline-operation-p (second op) keep-pools)
+                          (and (eq (second op) :forward-call) (eq op (car (last ops)))))
                       ;; Do not interpret a child's local pool in the parent.
                       (not (member (second op) '(:aref :read-special :write-special)))
-                      (not (and child (member (second op) '(:call :save-call)))))))
+                      (not (and child (named-inline-call-p op))))))
       core)))
 
 #+egcl
@@ -183,47 +195,277 @@
     (when (and target (symbolp (car target)) (vectorp link)
                (null (aref link 1))
                (eq callee (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
-               (named-inline-core core nil t))
-      (let* ((raw (unpack-fasl-body (car target) (cdr target)))
-             (body (named-inline-core raw (null nested)))
-             (ops (and body (core-function-operations body)))
-             (words (and body (+ (inline-frame-words core) (inline-frame-words body))))
-             (cost (length ops))
-             (extra nil) (pin nil))
-        (when (and outer (null nested) (eq (second call) :call)
-                   (eq egcl.abi::*machine-target* :x64)
-                   (null (core-function-minimum raw)) (not (core-function-rest-p raw))
-                   (= (length (cddddr call)) (core-function-arity raw))
-                   (funcall 'masked-integer-return raw t))
-          (return-from named-inline-candidate
-            (list (first call) definition (packed-core-fields raw) :masked)))
-        ;; Only the site-local masked replacement retains caller pools.
-        (unless (named-inline-core core nil) (return-from named-inline-candidate nil))
-        (when (and body nested)
-          (let* ((site (aref nested 3)) (edge (assoc site ops))
-                 (leaf (aref nested 5)) (imports (aref (cdr target) 0)))
-            (unless (and (dominant-profile-p (aref nested 2) (aref nested 1))
-                         (member (second edge) '(:call :save-call))
-                         (not (member site (core-function-notinline body)))
-                         (= 1 (count-if (lambda (op) (member (second op) '(:call :save-call))) ops)))
-              (return-from named-inline-candidate nil))
-            (setf extra (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
-                                                (aref nested 4) leaf nil nil))
-            (unless extra (return-from named-inline-candidate nil))
-            (let ((child (unpack-core-fields 'leaf (third extra))))
-              (incf cost (length (core-function-operations child)))
-              (incf words (inline-frame-words child)))
-            ;; Reserve one private guard index. Never overwrite the wrapper's
-            ;; original T1 slot or use its local index in the outer pools.
-            (setf pin (cons #x80000000 (cons (aref (aref (aref imports 0) (fourth edge)) 0) leaf))
-                  (core-function-operations body)
-                  (substitute (list* site (second edge) (third edge) #x80000000 (cddddr edge))
-                              edge ops))))
-        (when (and body (= (length (cddddr call)) (core-function-arity body))
-                   (<= cost
-                       (min 64 (max 16 (floor (length (core-function-operations core)) 4))))
-                   (<= words egcl.abi::+home-limit+))
-          (values (list (first call) definition (packed-core-fields body) :named extra) pin))))))
+               (named-inline-core core nil outer))
+      (named-inline-path core call definition (unpack-fasl-body (car target) (cdr target))
+                         outer target nested))))
+
+#+egcl
+(defun named-inline-path (core call definition raw outer &optional target nested)
+  (let* ((body (named-inline-core raw (null nested)))
+         (ops (and body (core-function-operations body)))
+         (words (and body (+ (inline-frame-words core) (inline-frame-words body))))
+         (budget (max 16 (floor (length (core-function-operations core)) 4)))
+         (size (length ops)) (leaf-body body)
+         (extra nil) (pin nil))
+    (when (and outer (null nested) (eq (second call) :call)
+               (eq egcl.abi::*machine-target* :x64)
+               (null (core-function-minimum raw)) (not (core-function-rest-p raw))
+               (= (length (cddddr call)) (core-function-arity raw))
+               (funcall 'masked-integer-return raw t))
+      (return-from named-inline-path
+        (list (first call) definition (packed-core-fields raw) :masked)))
+    (when (and body nested)
+      (let* ((site (aref nested 3)) (edge (assoc site ops))
+             (leaf (aref nested 5)) (imports (and target (aref (cdr target) 0))))
+        (unless (and (dominant-profile-p (aref nested 2) (aref nested 1))
+                     (named-inline-call-p edge)
+                     (not (member site (core-function-notinline body)))
+                     (= 1 (count-if #'named-inline-call-p ops)))
+          (return-from named-inline-path nil))
+        (setf extra
+              (if imports
+                  (named-inline-candidate body imports edge (gethash leaf *loaded-core*)
+                                          (aref nested 4) leaf nil nil)
+                  ;; Live jobs carry decoded Core in place of a callable.
+                  (named-inline-path body edge (aref nested 4) leaf nil)))
+        (unless extra (return-from named-inline-path nil))
+        (setf leaf-body (unpack-core-fields 'leaf (third extra)))
+        (incf size (length (core-function-operations leaf-body)))
+        (incf words (inline-frame-words leaf-body))
+        ;; Boundary jobs pin the symbol. Live jobs keep the wrapper's
+        ;; local slot under the high bit for the owner's second lookup.
+        (let ((index (if imports #x80000000 (logior #x80000000 (fourth edge)))))
+          (when imports
+            (setf pin (cons index (cons (aref (aref (aref imports 0) (fourth edge)) 0) leaf))))
+          (setf (core-function-operations body)
+                (substitute (list* site (second edge) (third edge) index (cddddr edge))
+                            edge ops)))))
+    (when (and body (= (length (cddddr call)) (core-function-arity body))
+               ;; Bound the original path as well as the inlined code.
+               (<= size 64)
+               (or (<= size budget)
+                   (and (eq egcl.abi::*machine-target* :x64)
+                        (eq :symbol (second (car (core-function-operations leaf-body))))
+                        (<= (+ (if nested (length ops) 0)
+                               (funcall 'x64-inline-leaf-cost leaf-body))
+                            budget)))
+               (<= words egcl.abi::+home-limit+))
+      (values (list (first call) definition (packed-core-fields body) :named extra) pin))))
+
+#+egcl
+(defun live-inline-candidate (world core envelope generic)
+  ;; Only the owner can match the original import to this profiled
+  ;; definition. The worker emits a padded guard for that exact slot.
+  (let* ((site (aref envelope 2))
+         (call (assoc site (core-function-operations core))))
+    (when (and (not (member site (core-function-notinline core)))
+               (if generic
+                   ;; The owner verifies dominance over all receivers.
+                   ;; Corroborate it at the sampled invocation as well.
+                   (and (eq (second call) :save-invoke) (>= (aref envelope 4) 16)
+                        (>= (* 100 (aref envelope 4)) (* 95 (aref envelope 5))))
+                   (and (member (second call) '(:call :save-call :forward-call :invoke))
+                        (dominant-profile-p (aref envelope 4) (aref envelope 5)))))
+      (let* ((child (aref envelope 1))
+             (nested (vectorp (aref child 0)))
+             (data (decode-metadata world (if nested (aref child 0) child)))
+             (raw (unpack-fasl-body 'callee (vector nil (car data))))
+             (definition (aref envelope 3)))
+        (cond (generic
+               (when (funcall 'x64-primary-operation raw (length (cddddr call)))
+                 (list site definition (packed-core-fields raw) :primary)))
+              ((eq (second call) :invoke)
+               ;; The capture template checks the callable version and
+               ;; reads the actual environment on each hit.
+               (when (and (eq (second data) :local)
+                          (funcall 'x64-capture-operation raw (length (cddddr call)) (third data)))
+                 (list site definition (packed-core-fields raw) :capture (third data))))
+              ((and (null (second data)) (eq (second call) :forward-call)
+                    (find :cons (core-function-operations core) :key #'second))
+               (live-pair-candidate core site raw))
+              ((and (null (second data)) (named-inline-core core nil t))
+               (let ((edge (when nested
+                             (let* ((fields (car (decode-metadata world (aref child 1))))
+                                    (leaf (unpack-fasl-body 'leaf (vector nil fields))))
+                               (vector nil (aref child 5) (aref child 4) (aref child 2)
+                                       (aref child 3) leaf)))))
+                 (named-inline-path core call definition raw t nil edge))))))))
+
+#+egcl
+(defun linked-double-candidate (core pools)
+  ;; The owner can identify fixed library imports even in a plain image
+  ;; without linked Core. Never infer the operator from a printed name.
+  (let* ((ops (core-function-operations core))
+         (site (inline-double-site ops))
+         (call (and site (assoc site ops))))
+    (when (and (eq (second call) :call) (= (length call) 6)
+               (not (member site (core-function-notinline core))))
+      (let* ((slot (fourth call)) (fn (aref (aref pools 0) slot))
+             (helpers (session-helpers (resident-session)))
+             (op (and (functionp fn)
+                      (cond ((eq fn (gethash '* helpers)) :rational-product)
+                            ((eq fn (gethash '/ helpers)) :rational-divide)))))
+        (when op (list site slot op :linked-double))))))
+
+#+egcl
+(defun pair-result-path (ops symbols homes head tail remaining splits)
+  ;; Only forward jumps are representable. Each unresolved test forks
+  ;; the private state. Two levels bound the summary to four leaves.
+  (loop while (and ops (plusp remaining))
+        for op = (pop ops) for dst = (third op) for src = (fourth op) do
+    (decf remaining)
+    (case (second op)
+      (:copy (setf (aref homes dst) (aref homes src)))
+      ((:car :cdr)
+       (unless (eq (aref homes src) :pair) (return nil))
+       (setf (aref homes dst) (if (eq (second op) :car) head tail)))
+      (:nil (setf (aref homes dst) :false))
+      ((:constant :character) (setf (aref homes dst) (list (second op) src)))
+      ;; SETF checks CONSP and branches to a type error on failure.
+      (:symbol
+       (unless (and symbols (eq (aref symbols src) t)) (return nil))
+       (setf (aref homes dst) :true))
+      (:tag-test
+       ;; Only the fresh object and its aliases are known non-NIL conses.
+       ;; Its fields still have the caller's unknown tags.
+       (unless (and (eq (aref homes src) :pair)
+                    (eq (aref homes (fifth op)) :true)) (return nil))
+       (setf (aref homes dst)
+             (case (sixth op)
+               ((:cons :list) :true)
+               ((:atom :null) :false)
+               (otherwise (return nil)))))
+      ((:branch-nil :branch-eq :jump)
+       (let* ((test nil)
+              (target
+                (case (second op)
+                  (:jump dst)
+                  (:branch-nil
+                   (let ((a (aref homes dst)))
+                     (cond ((eq a :false) src)
+                           ((integerp a) (setf test (list :branch-nil a)) src)
+                           ((null a) (return nil)))))
+                  (:branch-eq
+                   (let ((a (aref homes dst)) (b (aref homes src)))
+                     ;; A fresh pair cannot equal a pre-allocation value.
+                     (cond ((or (null a) (null b)) (return nil))
+                           ((eql a b) (fifth op))
+                           ((or (eq a :pair) (eq b :pair)) nil)
+                           (t (setf test (list :branch-eq a b)) (fifth op))))))))
+         (when target
+           (let ((fallthrough ops))
+             (loop while ops until (and (eq (second (car ops)) :label)
+                                        (eq (third (car ops)) target)) do (pop ops))
+             (when test
+               (unless (and ops (plusp splits)) (return nil))
+               (let* ((left (pair-result-path fallthrough symbols (copy-seq homes)
+                                              head tail remaining (1- splits)))
+                      (right (and left (pair-result-path ops symbols homes
+                                                         head tail remaining (1- splits)))))
+                 (return (and right (list :if test left right)))))))))
+      (:label)
+      (:symbol-cell
+       ;; %WRITE-CAR and %WRITE-CDR return the stored value. A
+       ;; write through any other argument could affect the caller.
+       (unless (and (= (length op) 6) (member src '(6 7))
+                    (eq (aref homes (fifth op)) :pair)) (return nil))
+       (let ((value (aref homes (sixth op))))
+         ;; A self-link denotes the same private identity on subsequent reads.
+         (unless value (return nil))
+         (if (= src 6) (setf head value) (setf tail value))
+         (setf (aref homes dst) value)))
+      (:return
+       (let ((results (mapcar (lambda (h) (aref homes h)) (cddr op))))
+         ;; A visible pair needs one shared cell with the final fields on
+         ;; this path. No operation above can publish an intermediate state.
+         (return (and (<= 1 (length results) 3) (not (member nil results))
+                      (if (member :pair results)
+                          (list* :cons head tail results)
+                          results)))))
+      (otherwise (return nil)))))
+
+#+egcl
+(defun pair-result-homes (reader symbols fields count actuals)
+  ;; Evaluate a bounded, effect-free path with a private mutable pair.
+  ;; Integers denote original caller homes, never immediate Lisp values.
+  (when (and (= count (core-function-arity reader))
+             (not (core-function-minimum reader)) (not (core-function-rest-p reader))
+             ;; SETF emits cold type-error arms. Bound the entire scan
+             ;; separately from the 64 operations we actually interpret.
+             (null (nthcdr 128 (core-function-operations reader))))
+    (let ((homes (make-array (core-function-homes reader) :initial-element nil))
+          (ops (core-function-operations reader)))
+      (dotimes (i count)
+        (setf (aref homes i) (if actuals (nth i actuals) :pair)))
+      (pair-result-path ops symbols homes (first fields) (second fields) 64 2))))
+
+#+egcl
+(defun pair-result-uses-t-p (results)
+  (if (eq (first results) :if)
+      (or (member :true (second results))
+          (pair-result-uses-t-p (third results))
+          (pair-result-uses-t-p (fourth results)))
+      (member :true results)))
+
+#+egcl
+(defun pair-result-operands (fn record results)
+  ;; A proven T needs a traced symbol relocation in the caller. Extend
+  ;; only its retained pools, preserving every existing index and the
+  ;; original FASL body. Publication reads these pools again on the owner.
+  (let* ((pools (aref (cdr record) 0)) (symbols (aref pools 1))
+         (needs-t (pair-result-uses-t-p results))
+         (index (and needs-t (position t symbols))))
+    (when (and needs-t (null index))
+      (let ((body (copy-seq (cdr record))) (extended (copy-seq pools)))
+        (setf index (length symbols)
+              (aref extended 1) (concatenate 'simple-vector symbols (vector t))
+              (aref body 0) extended)
+        (retain-loaded-core fn (car record) body)))
+    (subst (list :nil) :false
+           (if needs-t (subst (list :symbol index) :true results) results))))
+
+#+egcl
+(defun helper-pair-site (core)
+  (when (find :cons (core-function-operations core) :key #'second)
+    (let ((body (without-block-landing core)))
+      (when body
+        (multiple-value-bind (allocation call shape actuals) (funcall 'aggregate-call-site body nil)
+          (declare (ignore shape))
+          (when (and (eq (second allocation) :cons) (eq (second call) :forward-call))
+            (values call allocation actuals)))))))
+
+#+egcl
+(defun live-pair-candidate (core site reader)
+  ;; Live jobs have no symbol pools. Decline paths that need a symbol
+  ;; and leave stack borrowing to the owner at an input boundary.
+  (multiple-value-bind (call allocation actuals) (helper-pair-site core)
+    (when (eql site (first call))
+      (let ((results (pair-result-homes reader nil (cdddr allocation)
+                                        (length (cddddr call)) actuals)))
+        (when results
+          (list site (fourth call) (subst (list :nil) :false results) :pair))))))
+
+#+egcl
+(defun helper-pair-candidate (core pools)
+  ;; Keep reader pools on the owner. Export the slot and any proven
+  ;; result homes. The ticket pins the callable until publication.
+  (multiple-value-bind (call allocation actuals) (helper-pair-site core)
+    (when call
+      (let* ((slot (fourth call)) (link (aref (aref pools 0) slot))
+             (fn (and (vectorp link) (null (aref link 1))
+                      (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil)))
+             (record (and fn (gethash fn *loaded-core*)))
+             ;; Nested IFs can leave an unreachable jump to the block
+             ;; landing. Scalar analysis rejects any reachable saved
+             ;; return. Stack borrowing still checks the whole body.
+             (reader (and record (unpack-fasl-body (car record) (cdr record))))
+             (count (length (cddddr call)))
+             (results (and reader (not (member (first call) (core-function-notinline core)))
+                           (pair-result-homes reader (aref (aref (cdr record) 0) 1)
+                                              (cdddr allocation) count actuals))))
+        (when (and reader (or results (funcall 'shared-pair-reader-p
+                                               (without-block-landing reader) count actuals)))
+          (values (list (first call) slot results :pair) (cons slot fn)))))))
 
 #+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
@@ -252,7 +494,10 @@
                                     (assoc site (core-function-operations core))))
                          (target (and call (gethash callee *loaded-core*)))
                          (candidate
-                           (cond ((and (member (second call) '(:call :save-call))
+                           (cond ((and (named-inline-call-p call)
+                                       ;; A pair reader needs the owner's symbol pools
+                                       ;; and a pinned binding even at a hot call site.
+                                       (not (helper-pair-site core))
                                        (or (dominant-profile-p hits samples)
                                            ;; Early evidence only buys a local double fast path.
                                            ;; Keep the general inline threshold unchanged.
@@ -270,21 +515,40 @@
                                  ((and (eq (second call) :invoke) (dominant-profile-p hits samples)
                                        (consp (car target)) (eq :local (caar target)))
                                   (let ((body (unpack-fasl-body (car target) (cdr target))))
-                                    (when (<= (length (core-function-operations body)) 5)
-                                      (list site definition (packed-core-fields body)))))
+                                    (when (<= (length (core-function-operations body)) 6)
+                                      (list site definition (packed-core-fields body) :capture
+                                            (fixed-product-import-p (aref (cdr target) 0))))))
                                  ;; Dispatch counts every receiver. Use that full
                                  ;; population for the usual 256/95% gate and
                                  ;; corroborate the selected callable at this site.
                                  ((and (eq (second call) :save-invoke)
                                        (>= hits 16) (>= (* hits 100) (* samples 95)))
                                   (let ((fields (primary-inline-fields fn name callee)))
-                                    (when fields (list site definition fields :primary)))))))
+                                    (when fields (list site definition fields :primary))))
+                                 ((eq egcl.abi::*machine-target* :x64)
+                                  (or (linked-double-candidate core (aref (cdr record) 0))
+                                      (multiple-value-bind (pair pin)
+                                          (helper-pair-candidate core (aref (cdr record) 0))
+                                        (when (third pair)
+                                          (setf (third pair) (pair-result-operands fn record (third pair))))
+                                        (when pin (push pin pins))
+                                        pair))))))
                     (values (coerce (encode-metadata (session-world (resident-session))
                                                      (list* (packed-core-fields core) candidate readers))
                                     'simple-vector)
                             pins))))
             (error () nil))
           (aref (cdr record) 0)))))
+
+#+egcl
+(defun inline-double-operation (callee)
+  ;; Only a pure binary body returning its sole result.
+  (let* ((steps (core-function-operations callee)) (op (first steps)))
+    (and (= (core-function-arity callee) 2)
+         (= (length steps) 2) (member (second op) '(:add :sub))
+         (eql (fourth op) 0) (eql (fifth op) 1)
+         (equal (cdr (second steps)) (list :return (third op)))
+         (second op))))
 
 #+egcl
 (defun compile-helper-t2 (bytes observations imports)
@@ -295,11 +559,19 @@
       (let* ((world (if (member egcl.abi::*target-architecture* '(:aarch64 :ppc64le))
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
-             (input (decode-metadata world bytes))
-             (fields (car input)) (indirect (second input)) (readers (cddr input))
-             (original (unpack-core-fields 'helper fields))
+             (live (vectorp (aref bytes 0)))
+             (input (decode-metadata world (if live (aref bytes 0) bytes)))
+             (fields (car input)) (readers (cddr input))
+             (original (unpack-fasl-body 'helper (vector nil fields)))
+             (generic (eq (second input) :generic))
+             (indirect (cond (generic (or (and live (live-inline-candidate world original bytes t))
+                                          (return-from compile-helper-t2 nil)))
+                             (live (live-inline-candidate world original bytes nil))
+                             (t (second input))))
              (core (or (and (eq egcl.abi::*machine-target* :x64)
-                            (or (funcall 'lower-double-reduction original)
+                            (or (and observations (funcall 'lower-double-map original observations))
+                                (and observations (funcall 'lower-octet-sum original observations))
+                                (funcall 'lower-double-reduction original)
                                 (funcall 'lower-double-accumulator original)
                                 (and observations
                                      (profiled-heap-pair-p (double-choice-site (core-function-operations original))
@@ -308,6 +580,22 @@
                        original)))
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))
+          (when (eq (fourth indirect) :pair)
+            (let ((body (funcall 'emit-helper-pair (without-block-landing original)
+                                 (second indirect) (third indirect))))
+              (when body (return-from compile-helper-t2 (coerce body 'simple-vector))))
+            (setf indirect nil))
+          (when (eq (fourth indirect) :linked-double)
+            ;; The publisher verifies the definition against the original
+            ;; callable and patches the guard to read its live binding.
+            (let* ((slot (second indirect))
+                   (definition (and (< slot (length imports)) (aref imports slot))))
+              (when (and (eq core original) definition (plusp definition)
+                         (profiled-heap-pair-p (first indirect) observations))
+                (setf core (or (funcall 'lower-double-accumulator original (first indirect)
+                                       (third indirect) definition)
+                               original))))
+            (setf indirect nil))
           (when (and (eq core original) (eq (fourth indirect) :masked))
             (let* ((call (assoc (first indirect) (core-function-operations core)))
                    (raw (unpack-core-fields 'callee (third indirect))))
@@ -321,17 +609,22 @@
               (setf indirect nil)))
           (when (and (eq core original) (member (fourth indirect) '(:named :early-double)))
             (let* ((nested (fifth indirect))
-                   (caller (named-inline-core core nil))
+                   (caller (named-inline-core core nil t))
+                   (callee (unpack-core-fields 'callee (third indirect)))
                    (path (list* (list 1 caller (first indirect))
-                                (list (second indirect) (unpack-core-fields 'callee (third indirect))
-                                      (first nested))
+                                (list (second indirect) callee (first nested))
                                 (when nested
                                   (list (list (second nested)
                                               (unpack-core-fields 'leaf (third nested)) nil)))))
                    (double (and (null nested) observations
+                                ;; Double lowering consumes Core without the
+                                ;; inline job's argument guard descriptors.
+                                (not (eq :symbol (second (car (core-function-operations callee)))))
                                 (profiled-heap-pair-p (inline-double-site (core-function-operations core))
                                                       observations)
-                                (funcall 'lower-double-run (flatten-inline-path path t) nil caller)))
+                                (or (funcall 'lower-double-accumulator caller (first indirect)
+                                             (inline-double-operation callee))
+                                    (funcall 'lower-double-run (flatten-inline-path path t) nil caller))))
                    (result (handler-case
                                (cond (double
                                       (funcall 'emit-assigned-x64 (build-helper-machine double nil)
@@ -606,7 +899,7 @@
 
 (defun fasl-link (s link installed)
   (case link
-    (:read #'symbol-value)
+    (:read (egcl-prim::library-helper "%RESIDENT-VALUE"))
     (:bind #'helper-binding)
     (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
                        (session-helpers s)))
@@ -803,10 +1096,11 @@
     (dotimes (j (length links))
       (setf (aref links j) (fasl-link s (aref links j) installed)))
     (let* ((bytes (when (= (length body) 3) (relocate-fasl-structures s name body)))
-           (fn (if bytes (egcl-prim:install-code bytes pools 0 (length bytes))
-                   (egcl-prim:install-code data pools (car span) (cdr span)))))
+           (input (live-helper-pools pools (aref body 1) localp))
+           (fn (if bytes (egcl-prim:install-code bytes input 0 (length bytes))
+                   (egcl-prim:install-code data input (car span) (cdr span)))))
       (setf (aref installed i) fn)
-      (if localp (retain-local-core fn name i body)
+      (if localp (retain-local-core fn (or name :initializer) i body)
           (retain-loaded-core fn name body)))))
 
 (defun apply-fasl-action (s root objects data)
@@ -823,8 +1117,14 @@
                ;; Nested bodies are emitted before the defining function.
                (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i
                               (and (< (1+ i) (length bodies))
-                                   (= (aref code (1- (length code)))
-                                      (+ 64 (position :function (fasl-effects))))))
+                                   ;; Initializers can publish closures too.
+                                   ;; Only their nested bodies lack a global
+                                   ;; binding. Use the pinned callable as key.
+                                   (let ((effect (- (aref code (1- (length code))) 64)))
+                                     (or (= effect (position :function (fasl-effects)))
+                                         (= effect (position :special (fasl-effects)))
+                                         (= effect (position :constant-init (fasl-effects)))
+                                         (= effect (position :execute (fasl-effects)))))))
                (incf i))
               (t (return-from apply-fasl-action
                    (apply-fasl-effect s (aref (fasl-effects) (- op 64))
@@ -858,7 +1158,9 @@
       ((:method :reader-method)
        (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))
-           (install-method-row s plan qualifier fn specs signature t reader))))
+           (install-method-row s plan qualifier fn specs signature t reader nil
+                               (and (eq qualifier :primary)
+                                    (method-ignores-next-p (loaded-core fn)))))))
       (:constant
        ;; Decoding a container literal creates a fresh object even when
        ;; the source initializer returned the original constant. Preserve

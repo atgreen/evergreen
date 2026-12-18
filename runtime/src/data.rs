@@ -148,6 +148,45 @@ pub unsafe fn exact(v: usize) -> Option<Rat> {
     Some(Rat { num, den })
 }
 
+/// Exact operands with no heap limbs. The products of two signed
+/// 63-bit components and the sum of two such products fit in i128.
+///
+/// # Safety
+/// Both operands must be live tagged values.
+pub(crate) unsafe fn small_ratio_op(l: usize, r: usize, op: usize) -> Option<(usize, usize)> {
+    unsafe fn parts(v: usize) -> Option<(i128, i128)> {
+        let unpack = |word: usize| (word as i64 >> 1) as i128;
+        if v & 1 == 0 {
+            return Some((unpack(v), 1));
+        }
+        let p = unsafe { heap_words(v, RATIO_LAYOUT) }?;
+        if unsafe { p.read() } != header(RATIO_LAYOUT, 3).ok()? as usize {
+            return None;
+        }
+        let (n, d) = unsafe { (p.add(1).read(), p.add(2).read()) };
+        ((n | d) & 1 == 0 && unpack(d) > 0).then(|| (unpack(n), unpack(d)))
+    }
+
+    let (a, b) = unsafe { parts(l) }?;
+    let (c, d) = unsafe { parts(r) }?;
+    let (mut num, mut den) = match op {
+        0 => (a * d + b * c, b * d),
+        1 => (a * d - b * c, b * d),
+        2 if c != 0 => (a * d, b * c),
+        5 => (a * c, b * d),
+        _ => return None,
+    };
+    if den < 0 {
+        num = -num;
+        den = -den;
+    }
+    let (mut x, mut y) = (num.abs(), den);
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    Some((fixnum(num / x)?, fixnum(den / x)?))
+}
+
 /// Numerator and denominator of an exact rational whose components fit
 /// i128. Larger values are reported as None, as are non-rationals.
 ///
@@ -174,15 +213,17 @@ pub(crate) fn integer_value(objects: &mut Objects, n: &Int) -> Option<usize> {
     objects.bignum(n)
 }
 
-/// Canonical rational: an integer when the denominator is one. Ratios
-/// of fixnums stay in the pinned arena. Wider components need managed
-/// bignums. The helpers never collect, so fresh components stay valid.
-pub(crate) fn rational_value(objects: &mut Objects, numbers: &mut Numbers, r: &Rat) -> Option<usize> {
+/// The host can request pinned fixnum ratios for input arguments.
+/// Arithmetic results live in the managed heap. These helpers never
+/// collect, so fresh components stay valid throughout construction.
+pub(crate) fn rational_value(objects: &mut Objects, pins: Option<&mut Numbers>, r: &Rat) -> Option<usize> {
     if r.is_integer() {
         return integer_value(objects, &r.num);
     }
-    let pair = r.num.to_i128().and_then(fixnum).zip(r.den.to_i128().and_then(fixnum));
-    if let Some((num, den)) = pair {
+    if let Some(numbers) = pins
+        && let Some(num) = r.num.to_i128().and_then(fixnum)
+        && let Some(den) = r.den.to_i128().and_then(fixnum)
+    {
         return numbers.pinned(num, den);
     }
     let num = integer_value(objects, &r.num)?;

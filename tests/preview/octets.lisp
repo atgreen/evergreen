@@ -20,6 +20,7 @@
   (setf (aref (buffer-bytes (make-buffer)) 0) x))
 (defun bad-index (x)
   (aref (buffer-bytes (make-buffer)) x))
+(defun bad-reader () (buffer-bytes nil))
 (defun bad-field () (setf (buffer-bytes (make-buffer)) (vector 1)))
 (defun bad-init () (make-array 1 :element-type '(unsigned-byte 8) :initial-element nil))
 (defun bad-svref () (setf (svref (buffer-bytes (make-buffer)) 0) 1))

@@ -109,8 +109,15 @@
 
 ;;; An integer in the format of PROTOTYPE. Native conversion rounds.
 (defun %float-of-integer (n prototype)
-  (let ((d (* 1d0 n)))
-    (if (%double-p prototype) d (%double-to-single d))))
+  ;; Going through double can round a large integer onto a single
+  ;; midpoint. Let the runtime round once in the requested format.
+  (if (%double-p prototype)
+      (* 1d0 n)
+      (let ((x (* 1.0 n)))
+        (when (and (not (typep n 'fixnum))
+                   (eql (ldb (byte 8 23) (egcl-prim:single-bits x)) 255))
+          (error "Floating-point overflow converting ~S to SINGLE-FLOAT" n))
+        x)))
 
 (defun %float (x &optional (prototype nil prototype-p))
   (when prototype-p (%check-float prototype))
@@ -426,10 +433,12 @@
             (%in-format proto (%pi-double))
             (%in-format proto 0d0)))))
 
-;;; EXPT with a non-integer power goes through EXP and LOG.
+;;; A floating zero power needs only the result format, even for a
+;;; zero or negative real base. Other real powers use EXP and LOG.
 (defun %real-expt (base power)
   (let ((proto (if (or (typep base 'double-float) (typep power 'double-float)) 1d0 1.0)))
-    (cond ((zerop base)
+    (cond ((and (floatp power) (zerop power) (realp base)) proto)
+          ((zerop base)
            (if (plusp power) (%in-format proto 0d0)
                (error 'division-by-zero :operation 'expt :operands (list base power))))
           ((minusp base) (error "EXPT of negative ~S to ~S needs a complex result" base power))

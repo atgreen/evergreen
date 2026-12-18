@@ -306,27 +306,46 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defstruct local-target push depth exits keep)
 
-(defun forward-local-results (ops)
+(defun forward-local-results (ops fresh-id)
   ;; Walk backwards so only forward jumps through labels can qualify.
   ;; Any effect, including a poll or cleanup, stops propagation. Keep
   ;; shared landing pads for predecessors that still carry a packet.
   (let ((labels (make-hash-table)) (returning nil) (result nil))
     (dolist (op (nreverse ops) result)
+      (push op result)
       (case (second op)
-        (:label (when returning (setf (gethash (third op) labels) t)))
+        (:label (when returning (setf (gethash (third op) labels) returning)))
         (:jump (setf returning (gethash (third op) labels)))
         (:return-saved (setf returning t))
+        (:bind-values
+         ;; A single destination consumes only the primary. Retain the
+         ;; binding for packet-bearing predecessors, including nonlocal
+         ;; exits. Share a new label just beyond it for direct edges.
+         (setf returning (and (third op) (null (cdddr op)) (list result nil))))
         ((:save-values :save-call)
-         (when returning
-           (setf (second op) (if (eq (second op) :save-values) :return :forward-call))
-           ;; No other path can enter an unlabeled successor.
-           (when (member (second (car result)) '(:jump :return-saved))
-             (pop result)))
+         (cond
+           ((and (consp returning) (eq (second (second result)) :jump))
+            (let* ((bind (first returning)) (dst (third (car bind))))
+              (unless (second returning)
+                (let ((label (gensym)))
+                  (setf (second returning) label)
+                  (push (list (funcall fresh-id) :label label)
+                        (cdr bind))))
+              (setf (third (second result)) (second returning))
+              (if (eq (second op) :save-call)
+                  (setf (second op) :call (third op) dst)
+                  ;; Every source has already run, even the ignored ones.
+                  (setf (cdr op) (if (cddr op) (list :copy dst (third op))
+                                     (list :nil dst))))))
+           ((eq returning t)
+            (setf (second op) (if (eq (second op) :save-values) :return :forward-call))
+            ;; No other path can enter an unlabeled successor.
+            (when (member (second (second result)) '(:jump :return-saved))
+              (pop (cdr result)))))
          (setf returning nil))
-        (otherwise (setf returning nil)))
-      (push op result))))
+        (otherwise (setf returning nil))))))
 
-(defun lower-local-exits (ops)
+(defun lower-local-exits (ops fresh-id)
   ;; Only run on freshly lowered code, before home reuse. Each target has
   ;; a private home. LIFT-LAMBDA closes over it by consing the token into
   ;; an environment. Imported tokens have no target in this function.
@@ -368,7 +387,7 @@ slots. Assign each ID before following any edge, including backedges."
             ((:push-cleanup :push-catch)
              (push nil stack)
              (edge (if (eq kind :push-cleanup) arg (fourth op)) (and depth (1+ depth))))
-            ((:bind-special :bind-progv) (push nil stack))
+            ((:bind-special :bind-symbol :bind-lists :bind-progv) (push nil stack))
             ((:pop-catch :end-cleanup :unbind-special :end-progv) (pop stack))
             (:cons
              (let ((frame (owner (fourth op))))
@@ -393,7 +412,7 @@ slots. Assign each ID before following any edge, including backedges."
             ((:combine-values :invoke-packet)
              (when depth (setf depth (1+ (- depth arg))))))))
       (assert (null stack))
-      (forward-local-results (delete-if-not #'second ops)))))
+      (forward-local-results (delete-if-not #'second ops) fresh-id))))
 
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
@@ -857,7 +876,7 @@ slots. Assign each ID before following any edge, including backedges."
               (local-rest-site root packet reads)))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
-                                      outer-vars outer-blocks outer-tags local-name file-body)
+                                      outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (setf body (definition-body body))
@@ -898,6 +917,9 @@ slots. Assign each ID before following any edge, including backedges."
            (inflate (find-symbol "INFLATE" primitives))
            (clock (find-symbol "CLOCK" primitives))
            (copy-octets (find-symbol "COPY-OCTETS" primitives))
+           (copy-characters (find-symbol "COPY-CHARACTERS" primitives))
+           (hash-characters (find-symbol "HASH-CHARACTERS" primitives))
+           (equal-characters (find-symbol "EQUAL-CHARACTERS" primitives))
            ;; The thread primitive is private to the package and hash
            ;; table libraries; synchronized tables lock through it.
            (thread-ops (remove nil (list (when packages (intern "%THREAD-OP" packages))
@@ -1392,6 +1414,7 @@ slots. Assign each ID before following any edge, including backedges."
            (binding-body (form vars save &optional homes named)
              (destructuring-bind (op bindings &rest body) form
                (let* ((extended vars) (raw nil) (bound 0) (specials (binding-specials body bindings))
+                      (packet (and helper-slot (not (eq egcl.abi::*target-architecture* :x86-64))))
                       (decls (type-declarations body))
                       ;; Bound declarations apply before the next LET* initializer.
                       ;; Only the check itself uses the body's optimization policy.
@@ -1407,11 +1430,13 @@ slots. Assign each ID before following any edge, including backedges."
                           (if (member (car pair) specials)
                               (progn
                                 (let ((index (symbol-index s (car pair))))
-                                  (if helper-slot
-                                      (emit :bind-progv
-                                            (new :call (funcall helper-slot :bind)
-                                                 (new :symbol index) (cdr pair)))
-                                      (emit :bind-special (cdr pair) index)))
+                                  (cond (packet
+                                         (emit :bind-progv
+                                               (new :call (funcall helper-slot :bind)
+                                                    (new :symbol index) (cdr pair))))
+                                        (helper-slot
+                                         (emit :bind-symbol (new :symbol index) (cdr pair)))
+                                        (t (emit :bind-special (cdr pair) index))))
                                 (incf bound)
                                 (setf extended (dynamic-vars (list (car pair)) extended)))
                               (progn
@@ -1436,7 +1461,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (let ((xs (declarations body extended raw))
                        (scope (dynamic-vars specials extended)))
                    (prog1 (if named (named-body xs scope save) (in-context xs scope save))
-                     (loop repeat bound do (emit (if helper-slot :end-progv :unbind-special))))))))
+                     (loop repeat bound do (emit (if packet :end-progv :unbind-special))))))))
            (simple-fixnum-p (x vars)
              (or (typep x '(signed-byte 63))
                  (let ((home (and (symbolp x) (cdr (assoc x vars)))))
@@ -1470,11 +1495,53 @@ slots. Assign each ID before following any edge, including backedges."
                (when yes
                  (emit :jump else)
                  (emit :label yes))))
+           (inline-eq-p (name)
+             (and (eq name 'eq)
+                  (not (member name (environment-shadowed env)))
+                  (not (member name (environment-notinline env)))))
            (branch-if-false (test vars else)
              ;; EXIT-GE checks both tags but cannot handle general reals.
              ;; Only lexical reads and literals can bypass argument copies.
-             (let ((x (expand-for-core test env)))
+             (let ((x (expand-for-core test env :compiler-macros :predicate)))
                (cond
+                 ;; Negating a condition swaps the two edges. Preserve
+                 ;; primary-value evaluation and expand the operand once.
+                 ((and (consp x) (consp (cdr x)) (null (cddr x))
+                       (or (eq (car x) 'not) (eq (car x) (standard-name s "NULL")))
+                       (not (member (car x) (environment-shadowed env)))
+                       (not (member (car x) (environment-notinline env))))
+                  (let ((yes (gensym)))
+                    (branch-if-false (second x) vars yes)
+                    (emit :jump else)
+                    (emit :label yes)))
+                 ;; Nested IF consumes only the primary truth value.
+                 ;; AND can share its failure edge and OR its success
+                 ;; edge. Neither needs a materialized result at a join.
+                 ((and (consp x) (eq (car x) 'if))
+                  (destructuring-bind (op predicate yes &optional no) x
+                    (declare (ignore op))
+                    (if (null no)
+                        (progn (branch-if-false predicate vars else)
+                               (branch-if-false yes vars else))
+                        (let ((alternative (gensym)) (done (gensym)))
+                          (branch-if-false predicate vars alternative)
+                          (unless (eq yes t) (branch-if-false yes vars else))
+                          (emit :jump done)
+                          (emit :label alternative)
+                          (branch-if-false no vars else)
+                          (emit :label done)))))
+                 ;; A sign predicate in branch position needs only the
+                 ;; checked real comparison. Evaluate its argument once.
+                 ((and (consp x) (consp (cdr x)) (null (cddr x))
+                       (or (eq (car x) (standard-name s "PLUSP"))
+                           (eq (car x) (standard-name s "MINUSP")))
+                       (not (member (car x) (environment-shadowed env)))
+                       (not (member (car x) (environment-notinline env)))
+                       (world-number-package (session-world s)))
+                  (let ((value (expr (second x) vars)) (zero (constant 0)))
+                    (if (eq (car x) (standard-name s "PLUSP"))
+                        (compare-branch zero value else)
+                        (compare-branch value zero else))))
                  ;; Only tagged fixnums can use word equality here.
                  ;; Save the operand once for the ordinary ZEROP call
                  ;; on floats, bignums, ratios, complex values and errors.
@@ -1495,9 +1562,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (emit :label yes)))
                  ;; Branch on the words directly. Materializing T or NIL
                  ;; for every CASE key consumes two extra frame homes.
-                 ((and (consp x) (eq (car x) 'eq)
-                       (not (member 'eq (environment-shadowed env)))
-                       (not (member 'eq (environment-notinline env))))
+                 ((and (consp x) (inline-eq-p (car x)))
                   (destructuring-bind (left right) (cdr x)
                     ;; A lexical read cannot change the left operand. For
                     ;; effectful right operands, snapshot it before evaluation.
@@ -1784,7 +1849,7 @@ slots. Assign each ID before following any edge, including backedges."
                                   (and primitive-slot (funcall primitive-slot name)))))
                     (unless slot (error "Unknown function object ~S" name))
                     (new :function (cdr slot)))))
-               ((eq (call-name s x) 'eq)
+               ((inline-eq-p (call-name s x))
                 (destructuring-bind (left right)
                     (inputs (if (eq (car x) 'eq) (cdr x) (cddr x)) vars)
                   (let ((yes (gensym)) (done (gensym)) (result (constant nil)))
@@ -1851,10 +1916,21 @@ slots. Assign each ID before following any edge, including backedges."
                   (emit :poll)
                   (apply #'new :format (second x) homes)))
                ((eq (car x) *format-plan*)
-                ;; The literal graph owns the parsed control, just as it
-                ;; owns any other quoted list in the compilation unit.
-                (expr (list* (intern "%RUN-PLAN" streams) (third x)
-                             (list 'quote (second x)) (cdddr x)) vars))
+                ;; With exactly one conversion and one argument, pass
+                ;; its literal surroundings directly without a rest list.
+                (let* ((plan (second x))
+                       (prefix (and (stringp (car plan)) (car plan)))
+                       (tail (if prefix (cdr plan) plan))
+                       (suffix (cdr tail))
+                       (one (and (cdddr x) (null (cddddr x))
+                                 (member (car tail) '(:d :f :a :s))
+                                 (or (null suffix) (and (stringp (car suffix)) (null (cdr suffix))))
+                                 (intern "%FORMAT-ONE" streams))))
+                  (if (and one (slot-for (list one)))
+                      (expr (list one (third x) (fourth x) (list 'quote (car tail))
+                                  prefix (car suffix)) vars)
+                      (expr (list* (intern "%RUN-PLAN" streams) (third x)
+                                   (list 'quote plan) (cdddr x)) vars))))
                ((eq (car x) *tag-test*)
                 (new :tag-test (expr (second x) vars) (constant t) (third x)))
                ((predicate-kind x)
@@ -1935,10 +2011,17 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :process-env 38 (inputs (cdr x) vars)))
                ((and clock (eq (car x) clock))
                 (apply #'new :process-env 37 (inputs (cdr x) vars)))
-               ((eq (car x) copy-octets)
+               ((and hash-characters (eq (car x) hash-characters))
+                (unless (= (length x) 3)
+                  (error "HASH-CHARACTERS needs a string and a count"))
+                (apply #'new :install-code 6 (inputs (cdr x) vars)))
+               ((or (eq (car x) copy-octets) (eq (car x) copy-characters) (eq (car x) equal-characters))
                 (unless (= (length x) 6)
-                  (error "COPY-OCTETS needs target, offset, source, offset and count"))
-                (apply #'new :install-code 2 (inputs (cdr x) vars)))
+                  (error "~S needs two sequences with offsets and a count" (car x)))
+                (apply #'new :install-code (cond ((eq (car x) copy-octets) 2)
+                                                  ((eq (car x) copy-characters) 4)
+                                                  (t 5))
+                       (inputs (cdr x) vars)))
                ((member (car x) thread-ops)
                 (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
                   (when (member (second x) '(6 17 25)) (emit :poll))
@@ -2253,11 +2336,12 @@ slots. Assign each ID before following any edge, including backedges."
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
            (result-slot (form)
-             ;; Direct arithmetic, array and list operations produce one
+             ;; Direct comparisons, arithmetic, array and list operations produce one
              ;; value when a function reference installs a callable body.
              ;; Keep their specialized lowering in result position too.
              (unless (and (consp form)
                           (or (binary-order-p form)
+                              (and (inline-eq-p (car form)) (= (length form) 3))
                               (member (car form) '(+ - car cdr))
                               (member (car form) array-operators)
                               (and (eq (car form) (standard-name s "LOGAND"))
@@ -2272,7 +2356,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
                (when (and name (not (member name thread-ops)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer))
-                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture crypto-block inflate clock copy-octets adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture crypto-block inflate clock copy-octets copy-characters equal-characters hash-characters adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
@@ -2318,9 +2402,17 @@ slots. Assign each ID before following any edge, including backedges."
            (computed-call (x vars save)
              ;; Snapshot the designator before any argument can rebind it.
              (let* ((call (if (consp (car x)) x (cdr x)))
-                    (designator (new :copy (expr (first call) vars)))
-                    (args (inputs (rest call) vars))
-                    (target (resolve-designator designator)))
+                    ;; LIVE-GENERIC-ENTRY calls a cached function with
+                    ;; NIL and unmodified lexical arguments. No subsequent
+                    ;; form can rebind an earlier operand. INVOKE still
+                    ;; checks the callable tag on the indirect path.
+                    (direct (and generic-entry (every #'symbolp call)))
+                    (fn (expr (first call) vars))
+                    (designator (if direct fn (new :copy fn)))
+                    (args (if direct
+                              (loop for arg in (rest call) collect (expr arg vars))
+                              (inputs (rest call) vars)))
+                    (target (if direct designator (resolve-designator designator))))
                (cond ((> (length args) egcl.abi::+stack-argument-limit+)
                       (apply #'emit :save-values args)
                       (dispatch-packets 1 nil target)
@@ -2512,10 +2604,10 @@ slots. Assign each ID before following any edge, including backedges."
                                  (assert-interval (or (car homes) (constant nil)) check)
                                  (apply #'emit (if (eq context :return) :return :save-values) homes)))
                               (t
-                               (let ((results (packet-list 1)))
-                                 (assert-interval (new :car results) check)
-                                 (spread-homes nil results)
-                                 (when (eq context :return) (emit :return-saved))))))))))
+                               ;; Keep unknown counts and secondary values in the
+                               ;; published packet across the primary type check.
+                               (assert-interval (new :peek-primary) check)
+                               (when (eq context :return) (emit :return-saved)))))))))
            (save-expanded (x vars)
              ;; Every normal successor has exactly one published packet.
              ;; A transfer bypasses the normal pop through the cold dispatcher.
@@ -2559,10 +2651,28 @@ slots. Assign each ID before following any edge, including backedges."
                       (emit :throw key))))
                  ((eq op (standard-name s "PROGV"))
                   (destructuring-bind (symbols values &rest body) (cdr x)
-                    (emit :bind-progv
-                          (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))
-                    (save-forms body vars)
-                    (emit :end-progv)))
+                    (let ((slot (and (eq egcl.abi::*target-architecture* :x86-64)
+                                     (slot-for (list (intern "%PROGV-NAMES" packages))))))
+                      (if slot
+                          (destructuring-bind (names vals) (inputs (list symbols values) vars)
+                            ;; INPUTS snapshots names before evaluating vals.
+                            ;; With no names, only the list check remains.
+                            (let ((empty (gensym)) (start (gensym)) (done (gensym)))
+                              (emit :branch-nil names empty)
+                              (emit :bind-lists vals (new :call (cdr slot) names vals))
+                              (emit :jump start)
+                              (emit :label empty)
+                              (new :vector-call :require (new :tag-test vals (constant t) :list))
+                              (emit :label start)
+                              (save-forms body vars)
+                              (emit :branch-nil names done)
+                              (emit :end-progv)
+                              (emit :label done)))
+                          (progn
+                            (emit :bind-progv
+                                  (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))
+                            (save-forms body vars)
+                            (emit :end-progv))))))
                  ((eq op (standard-name s "UNWIND-PROTECT"))
                   (destructuring-bind (protected &rest cleanup) (cdr x)
                     (let ((landing (gensym)))
@@ -2802,7 +2912,7 @@ slots. Assign each ID before following any edge, including backedges."
         (setf ops (nreverse ops))
         ;; Resolve implicit DEFUN blocks before classifying terminal
         ;; uses. The resident compiler sees saved packets until this step.
-        (when targets (setf ops (lower-local-exits ops)))
+        (when targets (setf ops (lower-local-exits ops (lambda () (incf id)))))
         (when (or pairs vectors rest-home)
           (multiple-value-bind (rewritten size site peeled)
               (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors
@@ -2993,10 +3103,13 @@ slots. Assign each ID before following any edge, including backedges."
                    (setf (cdr (nthcdr (length roles) op)) (list slot))))))))))))
 
 (defun trip-profile-sites (core)
-  (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))
+  (when (eq egcl.abi::*profile-t1* t)
     (let ((sites (make-hash-table)))
-      (dolist (test (core-function-trip-tests core) sites)
-        (setf (gethash test sites) t)))))
+      (when (and (eq egcl.abi::*machine-target* :x64) (fboundp 'add-completed-trip-sites))
+        (funcall 'add-completed-trip-sites core sites))
+      (dolist (test (core-function-trip-tests core))
+        (setf (gethash test sites) t))
+      (and (plusp (hash-table-count sites)) sites))))
 
 (defun profiled-loop-headers (core)
   ;; A fixed frame without saved packets has a known import depth even
@@ -3022,13 +3135,161 @@ slots. Assign each ID before following any edge, including backedges."
                             op)))
         ops)))
 
+;; Shared x86-64 accessor checks for the image builder and live T2.
+(defun fixed-core-p (core arity)
+  (and core (eql arity (core-function-arity core))
+       (not (core-function-minimum core)) (not (core-function-rest-p core))))
+
+(defun instance-reader-descriptor (reader)
+  (when (and reader (eql 1 (core-function-arity reader))
+             (not (core-function-minimum reader)) (not (core-function-rest-p reader)))
+    (let* ((ops (core-function-operations reader)) (op (first ops))
+           (desc (fourth op)))
+      (when (and (= 2 (length ops)) (eq :structure (second op))
+                 (equal '(0) (cddddr op)) (eq :read (first desc))
+                 (<= 0 (second desc))
+                 (equal (cdadr ops) (list :return (third op))))
+        desc))))
+
+(defun x64-guard-binding (c slot miss &optional imported)
+  ;; Compare the current callable in R11 with the original pinned by
+  ;; the linker. Keep this sequence paired for the object verifier.
+  ;; The helper arena can be outside RIP range. Reserve nine bytes for
+  ;; the owner to expand this pair into two absolute loads and a CMP.
+  (when imported (egcl.abi::octets c #x66 #x0f #x1f #x84 0 0 0 0 0))
+  (egcl.abi::octets c #x4c #x8b #x1d)
+  (egcl.abi::reference c 5 slot)
+  (egcl.abi::octets c #x4c #x3b #x1d)
+  (egcl.abi::reference c 6 (or imported (1+ slot)))
+  (egcl.abi::octets c #x0f #x85)
+  (egcl.abi::reference c 0 miss))
+
+(defun x64-reader-layout (desc)
+  (let ((variants (third desc)))
+    (when (and variants (null (cdr variants)) (null (second (car variants))))
+      (caar variants))))
+
+(defun x64-writer-descriptor (core)
+  ;; Admit only (SETF accessor) with an unrestricted, tagged slot.
+  ;; A mixed layout, bounds check or read-only field has a payload.
+  (when (and (fixed-core-p core 2) (null (core-function-types core)))
+    (let* ((body (core-function-operations core))
+           ;; The front end may snapshot the receiver before the value.
+           (copy (and (eq (second (first body)) :copy) (first body)))
+           (ops (if copy (cdr body) body)) (op (first ops)) (desc (fourth op)))
+      (when (and (or (not copy) (and (eql (fourth copy) 1) (>= (third copy) 2)))
+                 (= (length ops) 2) (eq (second op) :structure)
+                 (equal (cddddr op) (list (if copy (third copy) 1) 0))
+                 (eq (first desc) :write)
+                 (typep (second desc) '(unsigned-byte 27))
+                 (x64-reader-layout desc)
+                 (equal (cdadr ops) (list :return (third op))))
+        desc))))
+
+(defun x64-linked-writer (c slot desc checked-layout)
+  ;; All failure edges precede the store and preserve RDI (new value)
+  ;; and RSI (receiver) for the original mapped call.
+  (let ((miss (gensym)) (hit (gensym)) (index (second desc)))
+    (x64-guard-binding c slot miss)
+    (egcl.abi::octets c #x48 #x89 #xf0)
+    (unless (eql checked-layout (x64-reader-layout desc))
+      (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
+      (egcl.abi::octets c #x81 #x78 (- 256 egcl.abi::+instance-tag+))
+      (egcl.abi::little c (x64-reader-layout desc) 4)
+      (egcl.abi::octets c #x0f #x85)
+      (egcl.abi::reference c 0 miss))
+    ;; As in STORE-FIELD, a negative header size denotes a raw suffix.
+    (egcl.abi::octets c #x81 #x78 (- 260 egcl.abi::+instance-tag+))
+    (egcl.abi::little c (+ 2 index) 4)
+    (egcl.abi::octets c #x0f #x8c)
+    (egcl.abi::reference c 0 miss)
+    (egcl.abi::octets c #x48 #x89 #xfa)
+    (egcl.abi::emit-tagged-store c (- (* 8 (1+ index)) egcl.abi::+instance-tag+) nil)
+    (egcl.abi::octets c #x48 #x89 #xd0 #xe9)
+    (egcl.abi::reference c 0 hit)
+    (egcl.abi::mark-label c miss)
+    (cons :result hit)))
+
+(defun x64-predicate-descriptor (core)
+  ;; Return the actual symbol constant on a layout hit. Any miss must
+  ;; take the original call, including tests for inherited layouts.
+  (when (and (fixed-core-p core 1) (= (length (core-function-operations core)) 3))
+    (destructuring-bind (truth test ret) (core-function-operations core)
+      (let ((desc (fourth test)))
+        (when (and (eq (second truth) :symbol) (plusp (third truth))
+                   (eq (second test) :structure) (eq (first desc) :test)
+                   (equal (cddddr test) (list 0 (third truth)))
+                   (equal (cdr ret) (list :return (third test)))
+                   (x64-reader-layout desc))
+          (list :test (fourth truth) (third desc)))))))
+
+(defun x64-linked-reader (c slot desc &optional checked-layout imported)
+  ;; Only a single ordinary tagged field. Other layouts, raw fields
+  ;; and redefinitions take the original mapped call with RDI untouched.
+  (when (equal desc '(:read))
+    (return-from x64-linked-reader (egcl.abi::emit-resident-read c)))
+  (let ((layout (x64-reader-layout desc)))
+    (when layout
+      (let ((miss (gensym)) (hit (gensym)))
+        (x64-guard-binding c slot miss imported)
+        (unless (eql layout checked-layout)
+          ;; LEA EAX,[RDI-tag] / TEST AL,mask
+          (egcl.abi::octets c #x8d #x47 (- 256 egcl.abi::+instance-tag+)
+                            #xa8 egcl.abi::+tag-mask+ #x0f #x85)
+          (egcl.abi::reference c 0 miss)
+          (egcl.abi::octets c #x81 #x7f (- 256 egcl.abi::+instance-tag+))
+          (egcl.abi::little c layout 4)
+          (egcl.abi::octets c #x0f #x85)
+          (egcl.abi::reference c 0 miss))
+        (if (eq (first desc) :test)
+            (progn
+              ;; After the last miss edge RDI is free. Load the symbol
+              ;; into this tagged register before returning it in RAX.
+              (egcl.abi::octets c #x48 #x8b #x3d)
+              (egcl.abi::reference c 2 (second desc))
+              (egcl.abi::octets c #x48 #x89 #xf8))
+            (let ((offset (- (* 8 (1+ (second desc))) egcl.abi::+instance-tag+)))
+              (if (< offset 128)
+                  (egcl.abi::octets c #x48 #x8b #x47 offset)
+                  (progn
+                    (egcl.abi::octets c #x48 #x8b #x87)
+                    (egcl.abi::little c offset 4)))))
+        (egcl.abi::octets c #xe9)
+        (egcl.abi::reference c 0 hit)
+        (egcl.abi::mark-label c miss)
+        hit))))
+
+(defvar *image-accessors* nil)
+
+(defun image-accessor-guard (core)
+  ;; Only ordinary primary-result calls. An indirect call uses the same
+  ;; operand position for a home, and a saved result needs a value count.
+  ;; Prebuilt callers have no recovery entry. Miss at the actual call.
+  (when (and *image-accessors* (not egcl.abi::*profile-t1*))
+    (let ((sites nil))
+      (dolist (op (core-function-operations core))
+        (when (and (eq (second op) :call)
+                   (not (member (first op) (core-function-notinline core))))
+          (let* ((slot (fourth op)) (desc (aref *image-accessors* slot)))
+            (when (and desc (= (length op) (if (eq :write (first desc)) 6 5)))
+              (push (list (first op) slot desc) sites)))))
+      (when sites
+        (lambda (c id slot count &optional load)
+          (let ((site (assoc id sites)))
+            (when (and site (not load) (eql (second site) slot))
+              (let ((desc (third site)))
+                (if (eq (first desc) :write)
+                    (when (= count 2) (x64-linked-writer c slot desc nil))
+                    (when (= count 1) (x64-linked-reader c slot desc)))))))))))
+
 (defun emit-core-t1 (core id revision &optional local-rest)
   (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (profiled-loop-headers core)
                             (core-function-minimum core) (core-function-rest-p core)
                             nil nil nil nil nil nil nil nil nil nil
-                            (and local-rest (core-function-stack-rest-site core)))))
+                            (and local-rest (core-function-stack-rest-site core))
+                            nil nil nil t nil (image-accessor-guard core))))
 
 (defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region

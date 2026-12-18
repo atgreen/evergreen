@@ -84,13 +84,13 @@
 
 #-egcl
 (defun branch-target (node)
-  (when (member (ssa-node-op node) '(:jump :exit-ge :branch-nil :branch-eq :fixnum-add))
+  (when (member (ssa-node-op node) '(:jump :exit-ge :branch-real-ge :branch-nil :branch-eq :fixnum-add))
     (ssa-node-immediate node)))
 
 (defun clobbers-registers-p (op)
-  (member op '(:bind-progv :end-progv :bind-special :read-special :write-special :unbind-special
+  (member op '(:bind-symbol :bind-lists :bind-progv :end-progv :bind-special :read-special :write-special :unbind-special
                :call :format :structure :key-call :process-env :install-code :symbol-cell :vector-call
-               :store :svstore :char-store :schar-store :forward-call :save-call :bind-values :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
+               :store :svstore :char-store :schar-store :forward-call :save-call :bind-values :peek-primary :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
 
 #-egcl
 (defun solve-liveness (g nodes)

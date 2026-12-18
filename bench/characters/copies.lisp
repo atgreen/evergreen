@@ -1,0 +1,36 @@
+;;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(in-package :cl-user)
+
+;; Time the complete write and drain cycle. Check the last extraction
+;; outside the timer and observe every result inside it.
+(defun copy-sample (width count)
+  (let* ((source (make-string width :initial-element #\λ))
+         (dest (make-string width))
+         (stream (make-string-output-stream))
+         (sum 0) (last nil))
+    (setf (char source (1- width)) #\😀)
+    (let ((start (get-internal-real-time)))
+      (dotimes (i count)
+        (write-string source stream)
+        (setf last (get-output-stream-string stream))
+        (incf sum (length last)))
+      (let ((ticks (- (get-internal-real-time) start)))
+        (unless (and (= sum (* count width)) (string= last source)
+                     (zerop (length (get-output-stream-string stream))))
+          (error "Incorrect stream contents"))
+        (format t "~&STREAM ~D ~D ~D ~D~%" width count ticks internal-time-units-per-second)))
+    (setf sum 0)
+    (let ((start (get-internal-real-time)))
+      (dotimes (i count)
+        (replace dest source)
+        (incf sum (char-code (char dest (1- width)))))
+      (let ((ticks (- (get-internal-real-time) start)))
+        (unless (and (= sum (* count (char-code #\😀))) (string= source dest))
+          (error "Incorrect replacement"))
+        (format t "~&REPLACE ~D ~D ~D ~D~%" width count ticks internal-time-units-per-second)))))
+
+(dotimes (i 6)
+  (copy-sample 16 62500)
+  (copy-sample 1024 4096))
+(write-line "COPIES-PASSED")

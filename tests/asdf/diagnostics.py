@@ -16,6 +16,16 @@ binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 with tempfile.TemporaryDirectory() as tmp:
     cwd = Path(tmp)
     (cwd / "cached.lisp").write_text("(defun cached (x) (+ 2 x))\n")
+    # A method can retain the next method across both return and
+    # replacement. The capture here only becomes visible after expansion.
+    (cwd / "method-case.lisp").write_text("""(defgeneric describe-item (x))
+(defmethod describe-item ((x t)) (list :base x))
+(defmethod describe-item ((x number)) (values :number x))
+(defmacro capture-next () '(lambda (x) (call-next-method x)))
+(defmethod describe-item ((x integer)) (capture-next))
+(defmethod describe-item ((x string)) (next-method-p))
+(defmethod describe-item ((x symbol)) (list :symbol x))
+""")
     probe = """(defun sq (x) (* x x))
 (sq 3)
 (sq 4)
@@ -28,6 +38,41 @@ with tempfile.TemporaryDirectory() as tmp:
 (load (compile-file "cached.lisp" :verbose nil))
 (cached 40)
 (egcl-ext:function-invoke-count 'cached)
+(defgeneric observe-primitive (x))
+(defmethod observe-primitive ((x t)) t)
+(dolist (x '(nil (a) 1 "hello" nil)) (observe-primitive x))
+(egcl-ext:generic-receiver-profile 'observe-primitive)
+(load (compile-file "method-case.lisp" :verbose nil))
+(defparameter *resume* (describe-item 7))
+(list (multiple-value-list (funcall *resume* 9)) (describe-item "x") (describe-item :x))
+(defmethod describe-item ((x integer)) (list :new x))
+(list (multiple-value-list (funcall *resume* 11)) (describe-item 7))
+(defmethod describe-item ((x integer)) (call-next-method))
+(multiple-value-list (describe-item 19))
+(defgeneric choose-primitive (x))
+(defmethod choose-primitive ((x t)) :other)
+(defmethod choose-primitive ((x integer)) (values :int x))
+(defmethod choose-primitive ((x (eql 7))) :seven)
+(dotimes (i 64) (choose-primitive i))
+(list (multiple-value-list (choose-primitive 9)) (choose-primitive 7) (egcl-ext:generic-receiver-profile 'choose-primitive))
+(defmethod choose-primitive ((x integer)) (if (next-method-p) (list :new (call-next-method)) :bad))
+(list (choose-primitive 8) (choose-primitive 9) (choose-primitive 7) (egcl-ext:generic-receiver-profile 'choose-primitive))
+(defgeneric observe-identity (x))
+(defmethod observe-identity ((x t)) :ok)
+(observe-identity 0)
+(defparameter *integer-class* (find-class 'integer))
+(progn (setf (find-class 'integer) (find-class 'symbol)) (observe-identity 1))
+(progn (setf (find-class 'integer) nil) (observe-identity 2))
+(progn (setf (find-class 'integer) *integer-class*) (observe-identity 3))
+(list (egcl-ext:generic-receiver-profile 'observe-identity) (egcl-ext:generic-receiver-profile-count 'observe-identity))
+(defgeneric observe-optional (x &optional y))
+(defmethod observe-optional ((x t) &optional y) y)
+(defmethod observe-optional ((x integer) &optional y) (+ x y))
+(dotimes (i 64) (observe-optional i 2))
+(progn (setf (find-class 'integer) (find-class 'symbol)) (observe-optional 1 2))
+(progn (setf (find-class 'integer) nil) (observe-optional 2 2))
+(progn (setf (find-class 'integer) *integer-class*) (observe-optional 3 2))
+(list (egcl-ext:generic-receiver-profile 'observe-optional) (egcl-ext:generic-receiver-profile-count 'observe-optional))
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -54,7 +99,7 @@ with tempfile.TemporaryDirectory() as tmp:
 """
     p = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True,
-                         env=dict(HOME=tmp, PATH="/nonexistent", EGCL_PERF_MAP="profile.map",
+                         env=dict(HOME=tmp, TMPDIR=tmp, PATH="/nonexistent", EGCL_PERF_MAP="profile.map",
                                   EGCL_PERF_JITDUMP="1"))
     stdout, stderr = p.communicate(probe, timeout=60)
     assert not p.returncode and not stderr, (p.returncode, stderr)
@@ -62,6 +107,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[:3] == ["SQ", "9", "16"], lines
     assert lines[4:11] == ["(1 2)", "*OLD*", "SQ", "6", "(2 1)", "T", "42"], lines
     assert lines[11] == "1", lines
+    assert lines[15] == "((NULL 2) (CONS 1) (INTEGER 1) (STRING 1))", lines
+    assert lines[18] == "((:NUMBER 9) T (:SYMBOL :X))", lines
+    assert lines[20] == "((:NUMBER 11) (:NEW 7))", lines
+    assert lines[22] == "(:NUMBER 19)", lines
+    assert lines[28] == "((:INT 9) :SEVEN ((INTEGER 66)))", lines
+    assert lines[30] == "((:NEW :OTHER) (:NEW :OTHER) :SEVEN ((INTEGER 3)))", lines
+    # The alias contributes a symbol hit. Removal only increments the
+    # total. Restoring the original class must reuse the first bin.
+    assert lines[38] == "(((INTEGER 2) (SYMBOL 1)) 4)", lines
+    assert lines[43:47] == ["3", "4", "5", "(((INTEGER 65) (SYMBOL 1)) 67)"], lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.

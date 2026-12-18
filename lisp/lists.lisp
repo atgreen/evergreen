@@ -123,10 +123,21 @@
 (defun %rassoc-if (pred alist &key key) (%assoc-scan pred alist key t nil))
 (defun %rassoc-if-not (pred alist &key key) (%assoc-scan pred alist key t t))
 
+(defun %rassoc-eq (item alist)
+  (dolist (entry alist)
+    (when (and (consp entry) (eq item (cdr entry)))
+      (return-from %rassoc-eq entry))))
+
 (defun %rassoc (item alist &key key (test #'eql supplied) (test-not nil negate))
+  ;; EGCL gives each character and fixnum one immediate representation.
+  ;; Only other numbers can be EQL without sharing the same tagged word.
+  (when (and (not supplied) (not negate) (not key)
+             (or (characterp item) (typep item 'fixnum) (not (numberp item))))
+    (return-from %rassoc (%rassoc-eq item alist)))
   (let ((fn (%choose-test test supplied test-not negate)))
-    (%assoc-scan (lambda (v) (let ((hit (funcall fn item v))) (if negate (not hit) hit)))
-                 alist key t nil)))
+    (dolist (entry alist)
+      (when (and (consp entry) (%test-match item (cdr entry) key fn negate))
+        (return-from %rassoc entry)))))
 
 (defun %member-if-not (pred list &key key)
   (loop while list do

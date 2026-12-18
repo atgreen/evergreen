@@ -1,0 +1,9 @@
+alexandria, git+https://github.com/atgreen/alexandria@ec09d2346f2314fe799cd76002e465b88623417d#ref=ec09d2346f2314fe799cd76002e465b88623417d, alexandria-ec09d23/alexandria.asd
+babel, git+https://github.com/atgreen/babel@75fc2911f83711278d1717e5786bbc7cc4a5da7c#ref=75fc2911f83711278d1717e5786bbc7cc4a5da7c, babel-75fc291/babel.asd
+trivial-features, git+https://github.com/atgreen/trivial-features@651e8ea90db0b143d39b9a414ee382ec62efad2f, trivial-features-651e8ea/trivial-features.asd
+cl-json, ghcr.io/ocicl/cl-json@sha256:54c4d00901c2c5b0ea9da11eed8f0104fc5819e1ed9a29d1f3364503a720a868, cl-json-20240907-994dd38/cl-json.asd
+cl-ppcre, ghcr.io/ocicl/cl-ppcre@sha256:bf073924cf4fd5957a4fd961a95d446ed0e53fa32a5002cbd2d52182874f45e5, cl-ppcre-20250606-a2ea581/cl-ppcre.asd
+global-vars, ghcr.io/ocicl/global-vars@sha256:d197e871c9c9abc4bf31b1186f5fd28f0ca848ebe2e9dddf2d82ecee01dbdc65, global-vars-20240503-c749f32/global-vars.asd
+trivial-garbage, ghcr.io/ocicl/trivial-garbage@sha256:a85dcf4110ad60ae9f6c70970acceb2bf12402ce5326891643d35506059afb1d, trivial-garbage-20240503-3474f64/trivial-garbage.asd
+bordeaux-threads, git+https://github.com/atgreen/bordeaux-threads@2f736ed7ef61d1856f2c6a5aefde9a5ee7b3b66f#ref=2f736ed7ef61d1856f2c6a5aefde9a5ee7b3b66f, bordeaux-threads-2f736ed/bordeaux-threads.asd
+ironclad, git+https://github.com/sharplispers/ironclad@f6519450b47a7648f837126e9f269857033e352a#ref=f6519450b47a7648f837126e9f269857033e352a, ironclad-f651945/ironclad.asd

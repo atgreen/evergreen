@@ -324,7 +324,8 @@
   canonical aliases uses index shadows users)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
-  names home-index packages docs pending macro-query standard-macros adopted-keyword-p)
+  names home-index packages docs pending macro-query standard-macros adopted-keyword-p
+  keyword-package)
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -409,7 +410,11 @@
               (push parent parents)
               (push pkg (%package-users parent))))
           (setf (%package-uses pkg) parents)))
-      (%new-registry table homes packages docs pending))))
+      (let ((registry (%new-registry table homes packages docs pending)))
+        ;; %REGISTER and %DELETE-PACKAGE reject changes to KEYWORD.
+        ;; Cache its identity per registry. Symbol homes can still change.
+        (setf (%registry-keyword-package registry) (gethash "KEYWORD" table))
+        registry))))
 
 ;;; Evergreen lib/boot.lisp uses one EQUAL table for all documentation
 ;;; kinds. Scope it to this registry and release keys on removal.
@@ -468,7 +473,9 @@
   (string symbol))
 
 (defun %keywordp (object)
-  (and (symbolp object) (eq (symbol-package object) (find-package "KEYWORD"))))
+  (and (symbolp object)
+       (eq (symbol-package object)
+           (or (%registry-keyword-package *registry*) (find-package "KEYWORD")))))
 
 (defun %copy-name (name)
   (%require (stringp name))
@@ -499,12 +506,20 @@
       (values symbol nil))))
 
 (defun %self-valued-p (symbol)
-  (or (eq symbol nil) (eq symbol t) (keywordp symbol)))
+  ;; As in %CURRENT-VALUE, a bound cell rules out a fresh keyword.
+  ;; Once a symbol has been adopted, always consult the live home.
+  (or (eq symbol nil) (eq symbol t)
+      (and (or (%registry-adopted-keyword-p *registry*)
+               (eq (%read-cell symbol '%unbound) '%unbound))
+           (keywordp symbol))))
 
 ;;; Validate before installing any bindings. The leading count of supplied
 ;;; values distinguishes missing entries from an explicit NIL.
 (defun %progv-bindings (symbols values)
   (%require (and (listp symbols) (listp values)))
+  ;; The runtime only reads the packet. With no symbols its sole
+  ;; element is the supplied count, even when extra values were given.
+  (unless symbols (return-from %progv-bindings #(0)))
   (let* ((n (length symbols))
          (packet (make-array (+ 1 (+ n n))))
          (i 1) (supplied 0))
@@ -518,6 +533,17 @@
       (setf i (+ 2 i)))
     (setf (aref packet 0) supplied)
     packet))
+
+;;; Short scopes can use the original lists. Validate before the first
+;;; binding and bound the runtime traversal between safepoints.
+(defun %progv-names (symbols values)
+  (%require (and (listp symbols) (listp values)))
+  (let ((n 0))
+    (dolist (symbol symbols)
+      (when (eq n 32) (return-from %progv-names (%progv-bindings symbols values)))
+      (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+      (incf n)))
+  symbols)
 
 (defun %current-value (symbol)
   (%require (symbolp symbol))
@@ -638,6 +664,15 @@
   (let ((value (%current-value symbol)))
     (if (eq value '%unbound)
         (error 'unbound-variable :name symbol)
+        value)))
+
+;; Resident variable references supply a known symbol. Keep the common
+;; read in a single frame. The full reader handles unbound cells and
+;; symbols whose previous binding might be hidden by keyword adoption.
+(defun %resident-value (symbol)
+  (let ((value (%read-cell symbol '%unbound)))
+    (if (or (eq value '%unbound) (%registry-adopted-keyword-p *registry*))
+        (%symbol-value symbol)
         value)))
 
 (defun %set (symbol value)
@@ -789,9 +824,10 @@
 
 (defun %adopt (pkg symbol)
   (unless (symbol-package symbol)
-    (when (eq pkg (find-package "KEYWORD"))
-      (setf (%registry-adopted-keyword-p *registry*) t))
-    (%change-home symbol (%package-canonical pkg))
+    (let ((keyword (eq pkg (find-package "KEYWORD"))))
+      (when keyword (setf (%registry-adopted-keyword-p *registry*) t))
+      ;; Disable compiled ordinary reads before publishing a keyword home.
+      (%change-home symbol (%package-canonical pkg) keyword))
     (setf (gethash symbol (%registry-homes *registry*)) pkg)))
 
 (defun %detach (pkg symbol)
@@ -1225,7 +1261,13 @@
   (let ((seen nil))
     (loop
       (when (member stream seen) (error 'stream-error :stream stream))
-      (cond ((%synonym-stream-p stream)
+      ;; A built-in output stream is already an endpoint. Its closed
+      ;; flag also covers string streams reached through a synonym.
+      (cond ((and (not input) (%output-p stream))
+             (when (and (not probe) (%output-closed stream))
+               (error 'stream-error :stream stream))
+             (return stream))
+            ((%synonym-stream-p stream)
              (when (%synonym-stream-closed stream) (error 'stream-error :stream stream))
              (push stream seen)
              (setf stream (symbol-value (%synonym-stream-symbol stream))))
@@ -1241,7 +1283,7 @@
             ((if (%input-p stream)
                  (not (eq (%input-direction stream) (if input :output :input)))
                  (if input (or (%concatenated-stream-p stream) (%echo-stream-p stream))
-                     (or (%output-p stream) (%broadcast-stream-p stream))))
+                     (%broadcast-stream-p stream)))
              (unless (or probe (%open-stream-p stream)) (error 'stream-error :stream stream))
              (return stream))
             ((%gray-stream-p stream)

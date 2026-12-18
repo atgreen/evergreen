@@ -378,6 +378,10 @@
   (a64-mov c 0 +a64-exec+)
   (a64-call-helper c +exec-capture+))
 
+(defun a64-peek-primary (c)
+  (a64-mov c 0 +a64-exec+)
+  (a64-call-helper c +exec-peek-primary+))
+
 (defun a64-restore (c)
   ;; restore(exec) returns the saved prefix: count, then three results.
   (a64-mov c 0 +a64-exec+)
@@ -1756,6 +1760,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (assert (null operands))
            (a64-saved-results c)
            (a64-epilogue c +status-normal+))
+          (:peek-primary
+           (a64-peek-primary c)
+           (store-home (first operands) 0))
           (:take-primary
            (destructuring-bind (dst) operands
              (a64-restore c)

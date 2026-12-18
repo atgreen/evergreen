@@ -9,7 +9,7 @@
 (defstruct (ssa-value (:constructor value (home kind producer)))
   home kind producer)
 (defstruct (ssa-node (:constructor node (id op)))
-  id op inputs output packet-outputs prior-effect next-effect immediate before after)
+  id op inputs output packet-outputs prior-effect next-effect immediate failure before after)
 (defstruct (join (:constructor join (node phis effect)))
   node phis effect (edges nil))
 (defstruct (edge (:constructor edge (source direction homes effect)))
@@ -77,7 +77,7 @@ Unknown operations are malformed Core and must remain compiler errors."
                (kind (egcl.abi::core-contract-effect contract)))
           (when (member (egcl.abi::core-contract-support contract) '(:t1 :general))
             (error "No SSA lowering for ~S at ~D" op id))
-          (multiple-value-bind (inputs dst outputs immediate)
+          (multiple-value-bind (inputs dst outputs immediate failure)
               (egcl.abi::decode-operands contract args size)
             (when (eq control :label)
               (let ((j (gethash immediate joins)))
@@ -88,6 +88,7 @@ Unknown operations are malformed Core and must remain compiler errors."
                       (ssa-node-before n) (snapshot id :before))))
             (setf previous id
                   (ssa-node-immediate n) immediate
+                  (ssa-node-failure n) failure
                   (ssa-node-inputs n) (mapcar #'operand inputs))
             ;; Checked arithmetic branches before committing its result.
             (when (eq control :miss) (edge-to immediate :miss))
@@ -198,7 +199,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
             (push (list* id op
                          (egcl.abi::encode-operands
                           (egcl.abi::core-contract op) args dst
-                          (mapcar #'home (ssa-node-packet-outputs n)) imm))
+                          (mapcar #'home (ssa-node-packet-outputs n)) imm (ssa-node-failure n)))
                   result)))))
     (values (nreverse result) plan)))
 

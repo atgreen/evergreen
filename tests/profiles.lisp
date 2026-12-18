@@ -131,3 +131,24 @@
       (compile-hot-entry core 1 1 '(:egcl-profile 1)
                          (lambda (def rev) (and (= 1 def rev) core)))
     (assert (and (null body) (eq reason :checkpoint)))))
+
+;; An inlined exhaustion test needs both iteration-weighted branch
+;; evidence and invocation-weighted trips from the original callee.
+(dolist (op '(:branch-real-ge :branch-eq))
+  (let* ((sites (make-hash-table))
+         (branch egcl.abi::+profile-branch+)
+         (trips egcl.abi::+profile-trips+)
+         (snapshot (merge-profile-epoch
+                    (make-profile-snapshot)
+                    `((:egcl-profile 1 (2 1 8 ,branch 1024 0 (1 1020) (2 4))
+                                       (2 1 8 ,trips 4 0 (2 3) (4 1))))
+                    (constantly t))))
+    (setf (gethash 42 sites)
+          (list (make-inline-frame :definition 1 :site 3)
+                (make-inline-frame :definition 2 :site 8
+                                   :instruction (make-instruction :id 8 :op op))))
+    (let ((view (inline-operand-snapshot snapshot 1 sites)))
+      (dolist (kind (list branch trips))
+        (let ((site (gethash (list 1 1 42 kind) (profile-snapshot-sites view))))
+          (assert site)
+          (assert (eq site (gethash (list 2 1 8 kind) (profile-snapshot-sites snapshot)))))))))

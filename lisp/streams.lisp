@@ -1,20 +1,27 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; Store completed writes in reverse order. Drain into a single fresh
-;;; string, copying from the end so no temporary reversal is needed.
-(defstruct (%output (:constructor %open (&optional target)) (:copier nil))
-  chunks (size 0) target closed mid-line)
+;;; Store completed strings and partial (string . count) chunks in
+;;; reverse order. SIZE excludes the current buffer. Terminal streams
+;;; and printers that only send whole strings need no initial buffer.
+(defstruct (%output (:constructor %open (&optional target))
+                    (:constructor %open-buffered (&aux (buffer (make-string 16)) (capacity 16)))
+                    (:copier nil))
+  chunks (size 0) target mid-line buffer (cursor 0) (capacity 0))
 
-;;; Standard output and error have a keyword target; they are not
-;;; string streams.
+;;; NIL denotes a live private buffer. Closed streams retain their
+;;; type without retaining the destination or needing a separate flag.
+(defun %output-closed (stream)
+  (let ((target (%output-target stream)))
+    (or (eq target :closed-string) (eq target :closed-terminal))))
+
 (defun %output-stream-type (stream)
   (let ((target (%output-target stream)))
-    (if (or (null target) (stringp target)) 'string-stream 'stream)))
+    (if (or (null target) (eq target :closed-string) (stringp target)) 'string-stream 'stream)))
 
 (defun %make-string-output-stream (&key (element-type 'character))
   (%require (eq element-type 'character))
-  (%open))
+  (%open-buffered))
 
 (defun %open-on-string (target &key (element-type 'character))
   (%require (and (stringp target) (array-has-fill-pointer-p target)
@@ -22,7 +29,9 @@
   (%open target))
 
 (defun %close-output (stream)
-  (setf (%output-closed stream) t))
+  (setf (%output-target stream)
+        (if (eq (%output-stream-type stream) 'string-stream) :closed-string :closed-terminal))
+  t)
 
 (declaim (special *standard-output*))
 (defun %mid-line (destination)
@@ -33,7 +42,10 @@
              (let ((target (%output-target stream)))
                (if (stringp target)
                    (and (plusp (length target)) (not (eql (char target (1- (length target))) #\Newline)))
-                   (%output-mid-line stream))))
+                   (let ((pos (%output-cursor stream)))
+                     (if (zerop pos)
+                         (%output-mid-line stream)
+                         (not (eql (schar (%output-buffer stream) (1- pos)) #\Newline)))))))
             ((%input-p stream) (%input-mid-line stream))
             ((%gray-stream-p stream) (not (%gray :start-line-p stream)))
             (t (some #'%mid-line (broadcast-stream-streams stream)))))))
@@ -41,25 +53,44 @@
 (defun %fresh-line (&optional stream)
   (let ((out (if (eq stream t) *terminal-io* (or stream *standard-output*))))
     (let ((end (%stream-endpoint out nil)))
-      (when (%gray-stream-p end)
+      (when (and (not (%output-p end)) (%gray-stream-p end))
         (return-from %fresh-line (if (%gray :fresh-line end) t nil))))
     (when (%mid-line out) (%terpri out) t)))
+
+(defun %save-chunk (stream text count)
+  (setf (%output-chunks stream) (cons (cons text count) (%output-chunks stream))
+        (%output-size stream) (+ (%output-size stream) count)))
+
+(defun %grow-buffer (stream needed)
+  (let* ((used (%output-cursor stream))
+         ;; Bound growth after a long string by twice the current capacity.
+         (capacity (if (zerop used) (max needed 16)
+                       (max needed 16 (min 1024 (* 2 (%output-capacity stream))
+                                           (+ (%output-size stream) used)))))
+         (buffer (make-string capacity)))
+    (unless (zerop used) (%save-chunk stream (%output-buffer stream) used))
+    (setf (%output-buffer stream) buffer (%output-cursor stream) 0
+          (%output-capacity stream) capacity)))
 
 (defun %send (destination text)
   (when (eq destination t) (setf destination *standard-output*))
   (unless destination (return-from %send text))
   (unless (%output-p destination)
-    (setf destination (%stream-endpoint destination nil)))
-  (when (%input-p destination)
-    (%send-file destination text nil)
-    (return-from %send nil))
-  (when (%gray-stream-p destination)
-    (%gray :write-string destination text)
-    (return-from %send nil))
-  (unless (%output-p destination)
-    (dolist (stream (broadcast-stream-streams destination)) (%send stream text))
-    (return-from %send nil))
+    (setf destination (%stream-endpoint destination nil))
+    (unless (%output-p destination)
+      (cond ((%input-p destination) (%send-file destination text nil))
+            ((%gray-stream-p destination) (%gray :write-string destination text))
+            (t (dolist (stream (broadcast-stream-streams destination)) (%send stream text))))
+      (return-from %send nil)))
   (when (%output-closed destination) (error 'stream-error :stream destination))
+  ;; A short completed string need not end the current buffer.
+  (let ((buffer (%output-buffer destination)))
+    (when buffer
+      (let* ((used (%output-cursor destination)) (n (length text)) (end (+ used n)))
+        (when (and (< n 16) (<= end (%output-capacity destination)))
+          (dotimes (i n) (setf (schar buffer (+ used i)) (char text i)))
+          (setf (%output-cursor destination) end)
+          (return-from %send nil)))))
   (when (plusp (length text))
     (setf (%output-mid-line destination) (not (eql (char text (1- (length text))) #\Newline))))
   (let ((target (%output-target destination)))
@@ -74,23 +105,60 @@
     ;; Write through immediately, including before a non-local exit.
     (if target
         (dotimes (i (length text)) (vector-push-extend (char text i) target))
-        (let ((size (+ (%output-size destination) (length text))))
-          (setf (%output-chunks destination) (cons text (%output-chunks destination)))
-          (setf (%output-size destination) size))))
+        (when (plusp (length text))
+          (let ((used (%output-cursor destination)))
+            (unless (zerop used)
+              (%save-chunk destination (%output-buffer destination) used)
+              (setf (%output-buffer destination) nil (%output-capacity destination) 0
+                    (%output-cursor destination) 0))
+            (setf (%output-chunks destination) (cons text (%output-chunks destination))
+                  (%output-size destination) (+ (%output-size destination) (length text)))))))
   nil)
 
-(defun %get-output-stream-string (stream)
-  (%require (not (or (%output-closed stream) (%output-target stream))))
-  (let* ((pos (%output-size stream)) (result (make-string pos))
-         (chunks (%output-chunks stream)))
+;; DEST is always a private, freshly allocated string. Keep the scalar
+;; path for arrays with a fill pointer or displacement.
+(defun %copy-into-buffer (dest to source from count)
+  ;; Most writes fit one bounded copy. The primitive checks both spans.
+  (when (egcl-prim:copy-characters dest to source from count)
+    (return-from %copy-into-buffer nil))
+  (let ((i 0))
+    (loop while (< i count) do
+      (let ((n (min 4096 (- count i))))
+        (unless (egcl-prim:copy-characters dest (+ to i) source (+ from i) n)
+          (dotimes (j n)
+            (setf (char dest (+ to i j)) (char source (+ from i j)))))
+        (incf i n)))))
+
+(defun %drain-output-chunks (stream chunks buffer used)
+  (let* ((pos (%output-size stream)) (result (make-string (+ pos used))))
+    (unless (zerop used) (%copy-into-buffer result pos buffer 0 used))
     (loop while chunks do
-      (let* ((text (car chunks)) (n (length text)))
+      (let* ((chunk (car chunks))
+             (text (if (consp chunk) (car chunk) chunk))
+             (n (if (consp chunk) (cdr chunk) (length chunk))))
         (setf pos (- pos n))
-        (dotimes (i n) (setf (char result (+ pos i)) (char text i)))
+        (%copy-into-buffer result pos text 0 n)
         (setf chunks (cdr chunks))))
-    (setf (%output-chunks stream) nil)
-    (setf (%output-size stream) 0 (%output-mid-line stream) nil)
+    (setf (%output-chunks stream) nil (%output-size stream) 0
+          (%output-buffer stream) nil (%output-capacity stream) 0
+          (%output-cursor stream) 0 (%output-mid-line stream) nil)
     result))
+
+(defun %get-output-stream-string (stream)
+  (%require (null (%output-target stream)))
+  (let* ((used (%output-cursor stream)) (buffer (%output-buffer stream))
+         (chunks (%output-chunks stream)))
+    ;; A single buffer belongs exclusively to the stream until detached.
+    (unless chunks
+      (when (and buffer (eq used (%output-capacity stream)))
+        (setf (%output-buffer stream) nil (%output-capacity stream) 0
+              (%output-cursor stream) 0)
+        (return-from %get-output-stream-string buffer))
+      (let ((result (make-string used)))
+        (%copy-into-buffer result 0 buffer 0 used)
+        (setf (%output-cursor stream) 0)
+        (return-from %get-output-stream-string result)))
+    (%drain-output-chunks stream chunks buffer used)))
 
 (defun %write-string (string &optional stream &key (start 0) end)
   ;; The caller may modify the source as soon as WRITE-STRING returns.
@@ -99,8 +167,20 @@
     (%require (typep start '(integer 0 4294967293)))
     (%require (typep n '(integer 0 4294967293)))
     (%require (typep (- (length string) limit) '(integer 0 4294967293)))
+    ;; Keep short writes and characters in the same growing chunks.
+    ;; A separately copied string would also end the current character run.
+    (when (and (%output-p stream) (null (%output-target stream))
+               (plusp n) (<= n 1024))
+      (let ((pos (%output-cursor stream)))
+        (when (> (+ pos n) (%output-capacity stream))
+          (%grow-buffer stream n)
+          (setf pos 0))
+        (let ((buffer (%output-buffer stream)))
+          (%copy-into-buffer buffer pos string start n))
+        (setf (%output-cursor stream) (+ pos n))
+        (return-from %write-string string)))
     (let ((copy (make-string n)))
-      (dotimes (i n) (setf (char copy i) (char string (+ start i))))
+      (%copy-into-buffer copy 0 string start n)
       (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
   string)
 
@@ -109,8 +189,22 @@
   (%terpri stream)
   string)
 
+;; Terminal, redirected and user streams need a one-character string.
+;; Keep its allocation and dynamic stream lookup off the buffer path.
+(defun %send-character (stream ch)
+  (%send (if (eq stream t) *terminal-io* (or stream t))
+         (make-string 1 :initial-element ch)))
+
 (defun %write-char (ch &optional stream)
-  (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch))
+  (if (and (%output-p stream) (null (%output-target stream))
+           (characterp ch))
+      (let ((pos (%output-cursor stream)))
+        (when (eq pos (%output-capacity stream))
+          (%grow-buffer stream 1)
+          (setf pos 0))
+        (setf (schar (%output-buffer stream) pos) ch)
+        (setf (%output-cursor stream) (1+ pos)))
+      (%send-character stream ch))
   ch)
 
 (defun %terpri (&optional stream)
@@ -119,7 +213,7 @@
 
 (defun %write-sequence (seq stream &key (start 0) end)
   (let ((target (if (%output-p stream) stream (%stream-endpoint stream nil))))
-    (when (%gray-stream-p target)
+    (when (and (not (%output-p target)) (%gray-stream-p target))
       (%gray :write-sequence target seq start (or end (length seq)))
       (return-from %write-sequence seq)))
   (let ((limit (or end (length seq))))
@@ -171,16 +265,24 @@
     (%format (%print-destination stream) "~%~S" object))
   (values))
 
-(defun %prin1-to-string (object) (%format nil "~S" object))
-(defun %princ-to-string (object) (%format nil "~A" object))
-
 (declaim (special *print-circle* *print-readably* *print-base* *print-radix*
                   *print-length* *print-level* *print-array* *print-case* *print-gensym*
                   *print-pretty* *print-right-margin* *print-lines* *print-miser-width*
                   *print-pprint-dispatch*))
 
+;;; The object printer already returns a fresh string. Keep the control
+;;; string for diagnostics without parsing it or copying through FORMAT.
+(defun %prin1-to-string (object)
+  (if *print-pretty*
+      (%format-control nil "~S" (list object))
+      (%object-text object t *print-base* "~S" *print-radix*)))
+
+(defun %princ-to-string (object)
+  (if *print-pretty*
+      (%format-control nil "~A" (list object))
+      (%object-text object nil *print-base* "~A" *print-radix*)))
+
 ;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
-;;; The pretty-printer keywords are accepted and ignored.
 (defun %write (object &key (stream nil) (escape *print-escape*) (circle *print-circle*)
                       (readably *print-readably*) (base *print-base*) (radix *print-radix*)
                       (length *print-length*) (level *print-level*) (array *print-array*)
@@ -210,7 +312,7 @@
         (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
         (*print-pretty* pretty) (*print-right-margin* right-margin) (*print-lines* lines)
         (*print-miser-width* miser-width) (*print-pprint-dispatch* pprint-dispatch))
-    (%format nil (if (or escape readably) "~S" "~A") object)))
+    (if (or escape readably) (%prin1-to-string object) (%princ-to-string object))))
 
 ;;; Output is unbuffered, so there is nothing to discard.
 (defun %clear-output (&optional stream)

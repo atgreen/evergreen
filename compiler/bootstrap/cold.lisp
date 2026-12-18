@@ -75,15 +75,77 @@
     (when (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
       (error "Release definition ~D needs ~D homes and ~D spills"
              id (core-function-homes core) spills))
-    (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core))))
+    (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core)
+                       :reader-guard (image-accessor-guard core))))
+
+(defun profile-library-helper-p (world name core)
+  ;; Keep Core only for bounded library helpers. Heat
+  ;; decides which of these helpers justify compilation at run time.
+  (when (symbolp name)
+    (let ((package (symbol-package name)) (ops (core-function-operations core)))
+      (cond ((eq package (world-mop-package world))
+             (and (<= (length ops) 192)
+                  (or (and (<= (length ops) 4) (find :structure ops :key #'second))
+                      (find :svref ops :key #'second)
+                      (find :save-invoke ops :key #'second))))
+            ((eq package (world-package-library world))
+             (and (<= (length ops) 192)
+                  (loop for op in ops
+                        thereis (and (eq (second op) :symbol-cell) (eql (fourth op) 0)))))
+            ((eq package (world-number-package world))
+             ;; Retain bounded bit operations with no rest list.
+             (and (not (core-function-rest-p core))
+                  (<= (length ops) 128)
+                  (loop for op in ops
+                        thereis (member (second op)
+                                        '(:ash-right :logand)))))
+            ((eq package (world-sequence-package world))
+             ;; Small fixed-arity list scans with an identity test.
+             (and (not (core-function-rest-p core))
+                  (null (core-function-minimum core))
+                  (<= (length ops) 64)
+                  (find :cdr ops :key #'second)
+                  (find :branch-eq ops :key #'second)
+                  (find :jump ops :key #'second)))
+            ((eq package (world-input-package world))
+             (and (<= (length ops) 256)
+                  (find :char ops :key #'second)))
+            ((eq package (world-stream-package world))
+             (and (<= (length ops) 192)
+                  ;; String builders also fill fresh buffers by block copy.
+                  (or (loop for op in ops
+                            thereis (and (eq (second op) :vector-call)
+                                         (eq (fourth op) :string)))
+                      (find :char-store ops :key #'second)
+                      (find :schar-store ops :key #'second))))
+            ((eq package (world-hash-package world))
+             (and (<= (length ops) 192)
+                  (or (find :logand ops :key #'second)
+                      (find :svref ops :key #'second))))))))
+
+(defun retain-accessor-callees (records bodies caller)
+  ;; The T1 linker has no optimizing backend. Only filter candidates
+  ;; here. T2 verifies the complete accessor and guards its binding.
+  (dolist (op (core-function-operations caller))
+    (when (and (eq (second op) :call) (<= 5 (length op) 6))
+      (let* ((slot (fourth op)) (callee (aref bodies slot))
+             (body (core-function-operations callee))
+             (test (and (= (length op) 5) (eq (second (car body)) :symbol)))
+             (ops (if (or test (and (= (length op) 6) (eq (second (car body)) :copy)))
+                      (cdr body) body)))
+        (when (and (null (aref records slot)) (eq (second (first ops)) :structure)
+                   (eq (first (fourth (first ops))) (cond (test :test) ((= (length op) 5) :read) (t :write)))
+                   (eq (second (second ops)) :return) (null (cddr ops)))
+          (setf (aref records slot) (pack-linked-core callee)))))))
 
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
         (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
+        (sparse-heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "sparse") #-egcl nil)
         (release #+egcl (equal (egcl-ext:getenv "EGCL_IMAGE_T2") "1") #-egcl nil)
-        (archive nil)
+        (archive nil) (*image-accessors* nil)
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil) (entry nil) (serial 0) (source-session s)
@@ -239,8 +301,8 @@
                                             (list (standard-name s "SETF")
                                                   (intern "*LINKED-SPECIALS*" (lookup-package world "EGCL.XC"))
                                                   (list 'quote specials)) nil)))
-                                 (when heat
-                                   (setf archive (vector 1 nil))
+                                 (when (or heat (and sparse-heat (gethash repl slots)))
+                                   (setf archive (vector (if heat 1 2) nil))
                                    (define (initializer
                                             (list (standard-name s "SETF")
                                                   (intern "*LINKED-CORE*" (lookup-package world "EGCL.XC"))
@@ -373,17 +435,44 @@
                   (error "Undefined function ~S" name)))))
         (link-structures s bodies (lambda (name) (cdr (gethash name slots))))
         ;; Count only the linked unit. Transient helpers reuse definition 1.
-        (when archive (setf (aref archive 1) (make-array (length names))))
-        (let ((egcl.abi::*profile-t1* (when heat :arithmetic)))
+        ;; A sparse archive uses the same definition numbers as the
+        ;; complete unit. Keep direct structure accessors of profiled
+        ;; helpers available for inlining without profiling each accessor.
+        ;; Do this before the emission loop releases earlier callees.
+        (when (and (or release (and sparse-heat archive)) (eq egcl.abi::*machine-target* :x64))
+          (setf *image-accessors* (make-array (length names) :initial-element nil))
           (dotimes (i (length names))
             (let ((core (aref bodies i)))
-              (setf (aref objects i)
-                    (coerce (if release
-                                (emit-release-body core (1+ i))
-                                (emit-seed core (1+ i) 1))
-                            'simple-vector)))
-            (when archive
-              (setf (aref (aref archive 1) i) (pack-linked-core (aref bodies i))))
+              (setf (aref *image-accessors* i)
+                    (or (instance-reader-descriptor core)
+                        (x64-predicate-descriptor core)
+                        (x64-writer-descriptor core))))))
+        (when archive
+          (let ((records (make-array (length names) :initial-element nil)))
+            (setf (aref archive 1) records)
+            (when (and sparse-heat (eq egcl.abi::*machine-target* :x64))
+              (dotimes (i (length names))
+                (when (profile-library-helper-p world (aref names i) (aref bodies i))
+                  (retain-accessor-callees records bodies (aref bodies i)))))))
+        (dotimes (i (length names))
+          (let* ((core (aref bodies i)) (name (aref names i))
+                 (egcl.abi::*profile-t1*
+                   (cond (heat :arithmetic)
+                         ((and archive (profile-library-helper-p world name core)) :heat))))
+            ;; Compact before emitting T1 and retaining Core so both tiers
+            ;; agree on recovery homes. Beyond 16 words frame references
+            ;; also need a full displacement on x86-64.
+            (when (and (or (eq egcl.abi::*profile-t1* :heat)
+                           (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
+                       (> (core-function-homes core) 16))
+              (pack-local-homes core))
+            (setf (aref objects i)
+                  (coerce (if release
+                              (emit-release-body core (1+ i))
+                              (emit-seed core (1+ i) 1))
+                          'simple-vector))
+            (when (and archive egcl.abi::*profile-t1*)
+              (setf (aref (aref archive 1) i) (pack-linked-core core)))
             (setf (aref bodies i) nil)))
         ;; Direct references can call a signaling stub, but a stub does
         ;; not establish a global function binding.

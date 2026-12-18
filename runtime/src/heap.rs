@@ -311,7 +311,7 @@ impl ConsSpace {
         numbers: &mut crate::data::Numbers,
         r: &crate::bignum::Rat,
     ) -> Option<usize> {
-        crate::data::rational_value(&mut self.objects, numbers, r)
+        crate::data::rational_value(&mut self.objects, Some(numbers), r)
     }
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.objects.string(text)
@@ -440,10 +440,12 @@ impl ConsSpace {
         if token == self.nil()
             || value == self.nil()
             || self.fields(token).is_none()
-            || self.identity_hash(value).is_none()
+            // A live Lisp argument may still be a thread-private closure.
+            || (self.objects.view(value).is_none() && self.fields(value).is_none())
         {
             return false;
         }
+        self.ensure_hash(value);
         self.ensure_hash(token);
         self.weak.insert(token, value);
         true
@@ -454,7 +456,7 @@ impl ConsSpace {
     }
 
     pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
-        if self.objects.view(v).is_none() {
+        if !self.objects.owns(v) {
             self.fields(v)?;
         }
         Some(self.ensure_hash(v))

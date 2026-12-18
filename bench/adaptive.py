@@ -36,14 +36,18 @@ def loop_pc(assembly, entry):
     return min(int(dst, 16) for src, dst in jumps if entry <= int(dst, 16) <= poll < int(src, 16))
 
 
+def disassemble(binary, entry):
+    return sp.check_output(["objdump", "-D", "-b", "binary", "-mi386:x86-64",
+                            "--no-show-raw-insn", f"--adjust-vma={entry}", binary.name],
+                           cwd=binary.parent, text=True)
+
+
 def archive(directory, dest, kernel, tier, offset):
     entry = int((directory / "entry.pc").read_text())
     if entry % 4096 != offset:
         raise ValueError("Wrong entry placement")
     binary = directory / f"BENCH-{kernel}-{tier}.bin"
-    assembly = sp.check_output(["objdump", "-D", "-b", "binary", "-mi386:x86-64",
-                                "--no-show-raw-insn", f"--adjust-vma={entry}", binary.name],
-                               cwd=directory, text=True)
+    assembly = disassemble(binary, entry)
     loop = loop_pc(assembly, entry)
     if not entry <= loop < entry + binary.stat().st_size:
         raise ValueError("Loop outside installed text")

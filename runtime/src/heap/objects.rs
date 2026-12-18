@@ -650,7 +650,10 @@ fn place_instance(p: &mut impl Place, layout: u32, count: u32, slots: &[usize]) 
     let head = header(layout, count).ok()? as usize;
     let words = Object::instance_words(count)?.0;
     p.place(words.div_ceil(2), INSTANCE_TAG, |w| {
-        w.fill(Block::default());
+        // The header and slots overwrite every word except odd-length padding.
+        if words % 2 != 0 {
+            w[words / 2].0[1] = 0;
+        }
         w[0].0[0] = head;
         for (i, &value) in (1..).zip(slots) {
             w[i / 2].0[i % 2] = value;
@@ -700,7 +703,6 @@ impl Eden {
         self.space.as_ptr().addr()
     }
 
-    /// Whether a tagged value is an object in eden's allocated prefix.
     /// Whether a tagged value points into eden. Every such pointer is an
     /// object start. This reads only the space's bounds, which are set
     /// before threads start and fixed after, so it needs no lock.
@@ -1073,6 +1075,12 @@ impl Objects {
     /// Both components are canonical integers and the pair is reduced.
     pub(crate) fn ratio(&mut self, num: usize, den: usize) -> Option<usize> {
         let h = header(RATIO_LAYOUT, 3).ok()? as usize;
+        if let Some(value) = self.place(2, HEAP_TAG, |words| {
+            words[0] = Block([h, num]);
+            words[1] = Block([den, 0]);
+        }) {
+            return Some(value);
+        }
         self.insert(Object::Slots(
             vec![Block([h, num]), Block([den, 0])]
                 .into_boxed_slice()
@@ -1298,12 +1306,18 @@ impl Objects {
         raw: u32,
     ) -> Option<usize> {
         let count = instance_count(layout, slots.len(), raw)?;
-        if self.sizes.get(&layout).is_some_and(|&n| n != count) {
-            return None;
-        }
-        self.sizes.try_reserve(1).ok()?;
+        let new_layout = match self.sizes.get(&layout) {
+            Some(&known) if known != count => return None,
+            Some(_) => false,
+            None => {
+                self.sizes.try_reserve(1).ok()?;
+                true
+            }
+        };
         if let Some(value) = place_instance(self, layout, count, slots) {
-            self.sizes.insert(layout, count);
+            if new_layout {
+                self.sizes.insert(layout, count);
+            }
             return Some(value);
         }
         let len = (slots.len() + 1).div_ceil(2);
@@ -1314,9 +1328,10 @@ impl Objects {
         for (i, &value) in (1..).zip(slots) {
             words[i / 2].0[i % 2] = value;
         }
-        self.sizes.try_reserve(1).ok()?;
         let value = self.insert(Object::Slots(words.into_boxed_slice().into()))?;
-        self.sizes.insert(layout, count);
+        if new_layout {
+            self.sizes.insert(layout, count);
+        }
         Some(value)
     }
 
@@ -1418,6 +1433,15 @@ impl Objects {
 
     pub(super) fn is_young(&self, value: usize) -> bool {
         (Self::object_tag(value) && self.eden.contains(value)) || self.young(value).is_some()
+    }
+
+    // A handle from a previous collection may already be stale. Never
+    // fall back to reading a private or stack closure through that address.
+    pub(super) fn owns(&self, value: usize) -> bool {
+        let address = value & !(TAG_MASK as usize);
+        Self::object_tag(value)
+            && (address.wrapping_sub(self.eden.base()) < self.eden.next * size_of::<Block>()
+                || self.get(value).is_some())
     }
 
     pub(super) fn view(&self, value: usize) -> Option<View<'_>> {
@@ -1552,6 +1576,21 @@ impl Objects {
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[1])
     }
 
+    /// Borrow the tagged elements without exposing the header or final padding.
+    pub(crate) fn vector_elements(&self, value: usize) -> Option<impl ExactSizeIterator<Item = usize> + '_> {
+        if value & TAG_MASK as usize != HEAP_TAG as usize {
+            return None;
+        }
+        let View::Slots(words) = self.view(value)? else {
+            return None;
+        };
+        let header = words[0].0[0];
+        if header as u32 != SIMPLE_VECTOR_LAYOUT {
+            return None;
+        }
+        Some(Object::slot_bounds(header).map(move |i| words[i / 2].0[i % 2]))
+    }
+
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.view(value)?;
         if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
@@ -1666,6 +1705,7 @@ impl Objects {
             }
             return text.set(index, crate::data::character(new)?).map(|()| new);
         }
+        let symbol_value = matches!(field, Field::SymbolValue);
         let index = match (obj.header()? as u32, field) {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
             (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
@@ -1693,7 +1733,14 @@ impl Objects {
             );
         }
         let old = *field;
-        *field = new;
+        if symbol_value {
+            // Writers hold the heap lock, but SYMBOL-VALUE readers do
+            // not. Publish only after the card and SATB barriers above.
+            let cell = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) };
+            cell.store(new, Ordering::Release);
+        } else {
+            *field = new;
+        }
         Some(old)
     }
 
@@ -1706,6 +1753,10 @@ impl Objects {
     ) -> u128 {
         let mut live = live_cons_bytes;
         let mut prefix = 0;
+        // Marks also include young objects, so this bounds the number
+        // of surviving owners from above. Reuse the buckets when most
+        // owners die instead of looking up every dead address.
+        let rebuild = marked.len() < self.old.owners.len() / 2;
         let mut compacting = false;
         self.old.owners.retain(|object| {
             let key = object.tagged();
@@ -1717,7 +1768,9 @@ impl Objects {
                 return true;
             }
             compacting = true;
-            self.old.index.remove(&key);
+            if !rebuild {
+                self.old.index.remove(&key);
+            }
             hashes.remove(key);
             false
         });
@@ -1725,6 +1778,12 @@ impl Objects {
         // Only owners after the first deletion have changed ordinals.
         let started = trace.then(std::time::Instant::now);
         if compacting {
+            if rebuild {
+                self.old.index.clear();
+                for (i, obj) in self.old.owners[..prefix].iter().enumerate() {
+                    self.old.index.insert(obj.tagged(), i);
+                }
+            }
             self.reindex_from(prefix);
         }
         let reindex = started.map_or(0, |t| t.elapsed().as_micros());
@@ -2007,6 +2066,25 @@ mod tests {
     }
 
     #[test]
+    fn sparse_sweep_keeps_prefix_and_moved_owners() {
+        let mut heap = crate::heap::ConsSpace::new(32);
+        let mut roots = (0..32).map(|_| heap.vector(2, 0).unwrap()).collect::<Vec<_>>();
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let owners = &heap.objects.old.owners;
+        let mut keep = [owners[0].tagged(), owners[1].tagged(), owners[31].tagged()];
+        heap.collect(&mut keep, true).unwrap();
+        assert_eq!(heap.objects.old.index.len(), keep.len());
+        for (i, obj) in heap.objects.old.owners.iter().enumerate() {
+            assert!(keep.contains(&obj.tagged()));
+            assert_eq!(heap.objects.old.index[&obj.tagged()], i);
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert!(heap.objects.old.index.is_empty());
+    }
+
+    #[test]
     fn wide_owner_and_compact_links_share_a_mark() {
         let mut table = super::SlotCards::default();
         let wide = u32::MAX as usize + 1;
@@ -2081,6 +2159,19 @@ mod tests {
         heap.objects.slot_cards.marks[card(boundary)] = 1;
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.slot_cards.regions.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn vector_elements_exclude_padding_across_collections() {
+        let mut heap = ConsSpace::new(32);
+        let mut roots = [heap.vector(3, 42).unwrap(), heap.vector(0, 0).unwrap(), heap.octets(3, 0).unwrap()];
+        assert!(heap.objects.vector_elements(0).is_none());
+        for _ in 0..3 {
+            assert!(heap.objects.vector_elements(roots[0]).unwrap().eq([42, 42, 42]));
+            assert_eq!(heap.objects.vector_elements(roots[1]).unwrap().len(), 0);
+            assert!(heap.objects.vector_elements(roots[2]).is_none());
+            heap.collect(&mut roots, false).unwrap();
+        }
     }
 
     #[test]
@@ -2195,6 +2286,26 @@ mod tests {
                 assert!(heap.objects.fresh.owners.is_empty());
                 assert!(heap.objects.fresh.index.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn instance_initializes_reused_blocks_including_padding() {
+        use super::{Block, FIRST_INSTANCE_LAYOUT, Place, instance_count, place_instance};
+        struct Reused;
+        impl Place for Reused {
+            fn place(&mut self, blocks: usize, _: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
+                let mut storage = vec![Block([usize::MAX; 2]); blocks];
+                fill(&mut storage);
+                assert!(storage.iter().all(|b| !b.0.contains(&usize::MAX)));
+                Some(storage.last()?.0[1])
+            }
+        }
+        for n in 0..=4 {
+            let layout = FIRST_INSTANCE_LAYOUT;
+            let count = instance_count(layout, n, 0).unwrap();
+            let last = place_instance(&mut Reused, layout, count, &vec![42; n]);
+            assert_eq!(last, Some(if n % 2 == 0 { 0 } else { 42 }));
         }
     }
 
@@ -2351,6 +2462,18 @@ mod tests {
     }
 
     #[test]
+    fn identity_hash_requires_a_closure_owned_by_this_heap() {
+        let mut heap = ConsSpace::new(16);
+        let mut other = ConsSpace::new(16);
+        let foreign = other.objects.closure(1, 2, 3, 4).unwrap();
+        assert_eq!(heap.identity_hash(foreign), None);
+        let local = heap.objects.closure(1, 2, 3, 4).unwrap();
+        assert!(heap.identity_hash(local).is_some());
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.identity_hash(local), None);
+    }
+
+    #[test]
     fn closure_reuse_resets_forwarding_and_identity() {
         let mut heap = ConsSpace::new(16);
         let first = heap.objects.closure(1, 2, 3, 4).unwrap();
@@ -2440,6 +2563,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn computed_fixnum_ratio_is_counted_and_collectible() {
+        use crate::bignum::{Int, Rat};
+        let mut heap = ConsSpace::new(4);
+        let r = Rat::new(Int::from_i128(-5), Int::from_i128(7)).unwrap();
+        let before = heap.allocated_bytes();
+        let mut roots = [crate::data::rational_value(&mut heap.objects, None, &r).unwrap()];
+        assert_eq!(heap.allocated_bytes() - before, 2 * size_of::<super::Block>());
+        for _ in 0..2 {
+            let old = roots[0];
+            heap.collect(&mut roots, false).unwrap();
+            assert_ne!(roots[0], old);
+            assert_eq!(unsafe { crate::data::exact(roots[0]) }, Some(r.clone()));
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert!(!heap.objects.owns(roots[0]));
+    }
+
     /// A ratio traces its bignum components. The bignum payload is a
     /// leaf, so limb words that look like tagged pointers are never roots.
     #[test]
@@ -2450,7 +2591,7 @@ mod tests {
         let den = Int::new(false, vec![0x2_0000_0001, 0x5]);
         let value = Rat::new(num, den).unwrap();
         let mut numbers = crate::data::Numbers::default();
-        let ratio = crate::data::rational_value(&mut heap.objects, &mut numbers, &value);
+        let ratio = crate::data::rational_value(&mut heap.objects, Some(&mut numbers), &value);
         let mut roots = [ratio.unwrap()];
         for pass in 0..3 {
             let prior = roots[0];

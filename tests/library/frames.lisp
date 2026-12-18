@@ -4,3 +4,43 @@
 (progn (defmacro fr-many-calls (f n) `(+ ,@(loop for i below n collect `(funcall ,f ,i)))) t)
 (progn (defun fr-sum (f) (fr-many-calls f 300)) t)
 (list (fr-sum '1+) (fr-sum #'identity))
+(let ((n 0)) (multiple-value-list (progv (progn (incf n) nil) (progn (incf n) '(42)) (values n :empty))))
+(progv '(fr-dynamic) '(17) (list (progv nil nil (symbol-value 'fr-dynamic)) (catch 'fr-exit (progv nil '(unused) (throw 'fr-exit 23))) (symbol-value 'fr-dynamic)))
+(let ((names nil)) (list (multiple-value-list (progv names nil (setq names (list (quote fr-dynamic))) (values 1 2))) (progv names (list 9) (setq names nil) (symbol-value (quote fr-dynamic))) (boundp (quote fr-dynamic))))
+
+;; Mix single bindings, PROGV groups and nonlocal exits. The cleanup
+;; runs before the inner bindings disappear. The catch sees the outer ones.
+(progn (defparameter *fr-state* :global) t)
+(progn (defun fr-observe () (list *fr-state* *print-base*)) t)
+(progn (defun fr-bind (x) (let ((*fr-state* x) (*print-base* 8)) (setq *fr-state* (list *fr-state*)) (values (fr-observe) :done))) t)
+(list (multiple-value-list (fr-bind :local)) (fr-observe))
+(let ((*fr-state* :outer) (seen nil)) (list (catch 'fr-exit (let* ((*fr-state* :inner) (*fr-state* (list *fr-state*))) (progv '(*print-base*) '(9) (unwind-protect (throw 'fr-exit :exit) (setq seen (fr-observe)))))) seen (fr-observe)))
+(progv '(*fr-state*) '(:dynamic) (list (fr-bind :nested) (fr-observe)))
+(fr-observe)
+
+;; A callee with no keyword arguments must leave any caller packet
+;; intact. Supplied NIL, duplicate keys and rest lists still participate.
+(progn (defun fr-key (x &optional (y (+ x 1) yp) &rest args &key (z (+ y 2) zp)) (values x y yp z zp args)) t)
+(multiple-value-list (fr-key 7))
+(multiple-value-list (fr-key 7 9))
+(multiple-value-list (fr-key 7 9 :z nil :z 2))
+(multiple-value-list (fr-key 7 9 :other 0 :allow-other-keys t))
+(multiple-value-list (multiple-value-prog1 (values 1 2 3 4 5) (fr-key 10)))
+(progn (defun fr-key-zero (&key (x 5) (y (+ x 2))) (values x y)) t)
+(list (multiple-value-list (fr-key-zero)) (multiple-value-list (fr-key-zero :x 3)))
+
+;; Missing values unbind, supplied NIL binds, and later duplicates shadow.
+(let ((x (make-symbol "X")) (y (make-symbol "Y"))) (set x 8) (list (progv (list x y) '(nil) (list (boundp x) (symbol-value x) (boundp y))) (progv (list x x) '(1 2 3) (symbol-value x)) (progv (list x) nil (boundp x)) (symbol-value x)))
+
+;; The two sides of the direct-list limit must install and undo identically.
+(loop for n in '(1 2 31 32 33 64) collect (let ((names (loop repeat n collect (make-symbol "LOCAL")))) (list (progv names (loop for i below n collect i) (mapcar #'symbol-value names)) (some #'boundp names))))
+(let ((x (make-symbol "X"))) (set x 3) (list (catch 'out (progv (list x x) '(4 5) (throw 'out (symbol-value x)))) (symbol-value x)))
+(let ((x (make-symbol "X")) (y (make-symbol "Y"))) (set y 3) (list (progv (list x y) '(nil) (list (boundp x) (symbol-value x) (boundp y))) (boundp x) (symbol-value y)))
+(let ((x (make-symbol "X")) (n 0)) (list (progv (progn (incf n) (list x)) (list (incf n) 100) (symbol-value x)) n))
+
+;; Primary-only local exits may bypass the packet join. An escaping
+;; closure and an unwind cleanup still need the full transfer protocol.
+(progn (defun fr-two (x) (values x :unused)) t)
+(progn (defun fr-join (k) (let ((n 0)) (list (block b (case k (0 (return-from b (values))) (1 (return-from b (values 7 (incf n)))) (2 (return-from b (fr-two 9))) (3 (unwind-protect (return-from b (fr-two 11)) (incf n))) (t 13))) n))) t)
+(mapcar #'fr-join '(0 1 2 3 4))
+(list (block b (funcall (lambda () (return-from b (values 7 8))))))

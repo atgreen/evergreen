@@ -22,7 +22,7 @@ pub use helpers::HelperRetry;
 mod inflate;
 mod image;
 mod live;
-pub use live::{LiveRequest, LiveWorker};
+pub use live::{LiveCallee, LiveRequest, LiveWorker};
 mod packets;
 mod perf;
 mod publication;
@@ -198,6 +198,7 @@ fn protection_granule() -> usize {
     }
 }
 const NONE: i32 = 0;
+const RO: i32 = 1;
 const RW: i32 = 3;
 const RX: i32 = 5;
 const PRIVATE_ANONYMOUS: i32 = 0x22;
@@ -286,6 +287,7 @@ struct Execution {
     // at a poll-shaped site. Before every target-dependent field, so its
     // offset is the same on all targets.
     runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
+    peek_primary: unsafe extern "C" fn(*const Execution) -> usize,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
@@ -312,6 +314,7 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
+    assert!(offset_of!(Execution, peek_primary) == EXEC_PEEK_PRIMARY as usize);
     assert!(offset_of!(Execution, satb) == EXEC_SATB as usize);
     assert!(offset_of!(Execution, runtime_error) == EXEC_RUNTIME_ERROR as usize);
     assert!(offset_of!(Execution, slot_cards) == EXEC_SLOT_CARDS as usize);
@@ -391,6 +394,11 @@ unsafe fn local_divide(
     use crate::bignum::Round;
     let &[op, x, y] = args else { return None };
     let small = |v: usize| (v & 1 == 0).then_some(v as i64 as i128 >> 1);
+    // Quotient-only truncation needs neither a result pair nor the
+    // heap lock unless the quotient overflows the fixnum range.
+    if op == 13 << 1 {
+        return crate::data::fixnum(small(x)?.checked_div(small(y)?)?);
+    }
     let mode = match op >> 1 {
         0 => Round::Floor,
         1 => Round::Ceiling,
@@ -619,6 +627,44 @@ unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[u
     let int = |v: usize| unsafe { crate::data::integer(v) };
     let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
     let result = (|| {
+        // A 63-bit operand shifted by up to 62 bits fits in i128.
+        // Keep the limb path for results that need a bignum.
+        if op >> 1 == 4
+            && let Some(n) = small(x)
+            && let Some(count @ 0..=62) = rest.first().copied().and_then(small)
+            && let Some(word) = crate::data::fixnum((n as i128) << count)
+        {
+            return Some(word);
+        }
+        // Signed fixnums have one spare bit in i64, including MIN / -1.
+        if op >> 1 == 13 {
+            let q = small(x)?.checked_div(small(*rest.first()?)?)? as i128;
+            return crate::data::fixnum(q).or_else(|| integer_value(objects, &Int::from_i128(q)));
+        }
+        if op >> 1 == 10 && let Some(n) = small(x) {
+            let radix = small(*rest.first()?)?;
+            if !(2..=36).contains(&radix) {
+                return None;
+            }
+            // Even MIN-FIXNUM needs at most 63 binary digits and a sign.
+            let mut buf = [0u8; 64];
+            let mut pos = buf.len();
+            let mut magnitude = n.unsigned_abs();
+            loop {
+                pos -= 1;
+                let digit = magnitude % radix as u64;
+                buf[pos] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit as usize];
+                magnitude /= radix as u64;
+                if magnitude == 0 {
+                    break;
+                }
+            }
+            if n < 0 {
+                pos -= 1;
+                buf[pos] = b'-';
+            }
+            return objects.string(std::str::from_utf8(&buf[pos..]).ok()?);
+        }
         let a = int(x)?;
         let b = || rest.first().copied();
         Some(match op >> 1 {
@@ -796,7 +842,15 @@ unsafe extern "C" fn arithmetic(
         let result = integer_value(objects, &value);
         return allocation_result(ctx, result, objects.due());
     }
-    if matches!(operation, 0..=2 | 5 | 6) {
+    if matches!(operation, 0..=2 | 5)
+        && let Some((num, den)) = unsafe { crate::data::small_ratio_op(l, r, operation) }
+    {
+        if den == 2 {
+            return num;
+        }
+        return allocation_result(ctx, objects.ratio(num, den), objects.due());
+    }
+    let result = if matches!(operation, 0..=2 | 5 | 6) {
         let pair = if operation == 6 {
             unsafe { Real::decode(l).zip(Real::decode(r)) }
         } else {
@@ -882,29 +936,27 @@ unsafe extern "C" fn arithmetic(
             );
             return ((bits as usize) << 32) | SINGLE_TAG as usize;
         }
-    }
-    let result = (|| {
-        let x = unsafe { exact(l) }?;
-        Some(match operation {
-            3 => Rat::integer(x.num),
-            4 => Rat::integer(x.den),
-            _ => {
-                let y = unsafe { exact(r) }?;
-                match operation {
-                    0 => x.add(&y),
-                    1 => x.sub(&y),
-                    2 => x.div(&y)?,
-                    5 => x.mul(&y),
-                    _ => return None,
-                }
-            }
+        // Both operands are already decoded. Reuse their limbs.
+        let (Real::Rational(x), Real::Rational(y)) = (x, y) else {
+            unreachable!()
+        };
+        match operation {
+            0 => Some(x.add(&y)),
+            1 => Some(x.sub(&y)),
+            2 => x.div(&y),
+            5 => Some(x.mul(&y)),
+            _ => unreachable!(),
+        }
+    } else {
+        unsafe { exact(l) }.and_then(|x| match operation {
+            3 => Some(Rat::integer(x.num)),
+            4 => Some(Rat::integer(x.den)),
+            _ => None,
         })
-    })();
+    };
     match result {
         Some(value) => {
-            // The host entry retains exclusive ownership of this arena.
-            let numbers = unsafe { &mut *ctx.numbers.cast::<Numbers>() };
-            let word = rational_value(objects, numbers, &value);
+            let word = rational_value(objects, None, &value);
             allocation_result(ctx, word, objects.due())
         }
         None => {
@@ -1450,6 +1502,7 @@ pub struct Window {
     pool_capacity: usize,
     literal_roots: *mut [usize],
     text_state: text::TextState,
+    keyword_adoption: AtomicUsize,
     globals: Box<[AtomicUsize]>,
     plists: Box<[usize]>,
     pub conses: ConsSpace,
@@ -1515,7 +1568,7 @@ enum LinkMode {
     Helper,
     Unit,
     // The unpublished compiler window owns the writable span up to end.
-    Packed { end: usize },
+    Packed { end: usize, originals: Option<usize> },
 }
 
 impl Window {
@@ -1595,6 +1648,7 @@ impl Window {
             dependents: Default::default(),
             strings,
             text_state: text::TextState::default(),
+            keyword_adoption: AtomicUsize::new(0),
             globals: (0..symbols)
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
@@ -1992,39 +2046,79 @@ impl Window {
             0,
             compiler,
         )?;
-        // Only a fresh, unpublished unit can share one W^X transition.
-        // Instrumented T1 bodies need interleaved writable counter pages.
-        let first = w.next;
-        let mode = if compiler
-            && cfg!(target_arch = "x86_64")
-            && objects.iter().all(|obj| {
-                obj.patches
-                    .iter()
-                    .all(|(_, d)| !matches!(d, Destination::Profile { .. }))
-            }) {
-            let end = objects
-                .iter()
-                .try_fold(first, |at, obj| {
-                    at.checked_add(obj.text.len().next_multiple_of(16))
-                        .filter(|&end| end <= WINDOW)
-                        .ok_or(LoadError::Memory)
-                })?
-                .next_multiple_of(PAGE);
-            w.protect(first, end - first, RW)?;
-            LinkMode::Packed { end }
-        } else {
-            LinkMode::Unit
-        };
-        for (slot, obj) in objects.into_iter().enumerate() {
-            if obj.metadata.definition as usize != slot + 1 {
-                return Err(LoadError::Format);
+        // Pack each uninterrupted run in this unpublished unit. Instrumented
+        // bodies keep their own text and writable counter pages in slot order.
+        let pack = compiler && cfg!(target_arch = "x86_64");
+        // Prebuilt callers may guard a later definition. Reserve one
+        // immutable identity table for the entire unpublished image.
+        let originals = if pack && objects.iter().any(|obj| obj.guard_definitions().next().is_some()) {
+            for def in objects.iter().flat_map(|obj| obj.guard_definitions()) {
+                let index = def.checked_sub(1).ok_or(LoadError::Fixup)? as usize;
+                if objects.get(index).ok_or(LoadError::Fixup)?.metadata.revision != 1 {
+                    return Err(LoadError::Fixup);
+                }
             }
-            let id = w.install_body(obj, None, &[], mode, 0)?;
-            w.bind(slot as u32, id)?;
+            let start = w.next;
+            let bytes = (objects.len() * size_of::<usize>()).next_multiple_of(PAGE);
+            if bytes > WINDOW - start {
+                return Err(LoadError::Memory);
+            }
+            w.protect(start, bytes, RW)?;
+            w.next += bytes;
+            Some(start)
+        } else {
+            None
+        };
+        let mut pending = objects.into_iter();
+        let mut slot = 0;
+        while !pending.as_slice().is_empty() {
+            let first = w.next;
+            let mut end = first;
+            let mut count = 0;
+            if pack {
+                for obj in pending.as_slice() {
+                    if obj
+                        .patches
+                        .iter()
+                        .any(|(_, d)| matches!(d, Destination::Profile { .. }))
+                    {
+                        break;
+                    }
+                    end = end
+                        .checked_add(obj.text.len().next_multiple_of(16))
+                        .filter(|&end| end <= WINDOW)
+                        .ok_or(LoadError::Memory)?;
+                    count += 1;
+                }
+            }
+            let mode = if count == 0 {
+                count = 1;
+                LinkMode::Unit
+            } else {
+                end = end.next_multiple_of(PAGE);
+                w.protect(first, end - first, RW)?;
+                LinkMode::Packed { end, originals }
+            };
+            for obj in pending.by_ref().take(count) {
+                if obj.metadata.definition as usize != slot + 1 {
+                    return Err(LoadError::Format);
+                }
+                let id = w.install_body(obj, None, &[], mode, 0)?;
+                w.bind(slot as u32, id)?;
+                slot += 1;
+            }
+            if let LinkMode::Packed { end, .. } = mode {
+                w.protect(first, end - first, RX)?;
+                w.next = end;
+            }
         }
-        if let LinkMode::Packed { end } = mode {
-            w.protect(first, end - first, RX)?;
-            w.next = end;
+        if let Some(start) = originals {
+            for id in 0..slot {
+                let identity = w.callable(id)?;
+                // SAFETY: this private table has one aligned word per body.
+                unsafe { w.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
+            }
+            w.protect(start, (slot * size_of::<usize>()).next_multiple_of(PAGE), RO)?;
         }
         Ok(w)
     }
@@ -2171,7 +2265,7 @@ impl Window {
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     if label.primary_register.is_some()
-                        || label.live_results
+                        || (label.live_results && !t.descend)
                         || label.packet != t.packet
                         || label.direct_bind != t.direct_bind
                     {
@@ -2222,6 +2316,15 @@ impl Window {
                         }
                     }
                     body.start + pc as usize
+                }
+                Destination::Expected(def, slot) if packed => {
+                    let LinkMode::Packed { originals: Some(start), .. } = mode else {
+                        return Err(LoadError::Fixup);
+                    };
+                    if def.checked_sub(1) != Some(slot) || slot as usize >= self.slots {
+                        return Err(LoadError::Fixup);
+                    }
+                    start + slot as usize * size_of::<usize>()
                 }
                 Destination::Expected(def, slot) => {
                     let i = expected
@@ -2276,7 +2379,7 @@ impl Window {
                 .map_err(|_| LoadError::Memory)?;
             self.inline_data.resize(staging, 0);
         }
-        if let LinkMode::Packed { end } = mode {
+        if let LinkMode::Packed { end, .. } = mode {
             if data_start > end || guard_bytes != 0 || data_size != 0 {
                 return Err(LoadError::Bounds);
             }
@@ -2567,6 +2670,11 @@ impl Window {
         mode: PollMode,
         worker: Option<&mut dyn LiveWorker>,
     ) -> Result<[usize; 4], usize> {
+        // A live helper may install an inline exit while Execution borrows
+        // this buffer. Reserve the full verified bound before taking its pointer.
+        if worker.is_some() && self.inline_data.len() < crate::abi::HOME_LIMIT as usize {
+            self.inline_data.resize(crate::abi::HOME_LIMIT as usize, 0);
+        }
         let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
             return Err(1);
@@ -2636,6 +2744,7 @@ impl Window {
         };
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(
+            &self.keyword_adoption,
             &mut self.globals,
             &self.symbols,
             &mut self.plists,
@@ -2684,6 +2793,7 @@ impl Window {
             capture: packets::capture,
             restore: packets::restore,
             combine: packets::combine,
+            peek_primary: packets::peek_primary,
             pop_value: packets::pop_value,
             extend_values: packets::extend_values,
             pack: packets::pack,

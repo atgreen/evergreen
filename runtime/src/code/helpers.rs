@@ -81,7 +81,60 @@ impl Preflight {
 
 type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 
+const MAX_LIVE_CALLEE_BYTES: usize = 4096;
+
+struct LiveDispatch {
+    profile: u32,
+    state: u32,
+    observed: std::cell::Cell<Option<(usize, usize)>>,
+}
+
+impl LiveDispatch {
+    // Mirror %OBSERVE-RECEIVER in lisp/mop.lisp. Reload both roots
+    // after any collection. Only a bin and generation survive the poll.
+    fn primary(&self, code: &Window, heap: &ConsSpace, callable: usize) -> Option<(usize, usize)> {
+        let profile = code.slot(self.profile).ok()?.load(Ordering::Acquire);
+        let state = code.slot(self.state).ok()?.load(Ordering::Acquire);
+        let methods = heap.fields(state)?.0;
+        let get = |i| heap.element(profile, i);
+        let count = |i| {
+            let word = get(i)?;
+            (word & 1 == 0 && word as isize >= 0).then_some(word >> 1)
+        };
+        let total = count(1)?;
+        if total < 256 || get(0)? != methods {
+            return None;
+        }
+        for bin in 0..2 {
+            if (count(7 + bin)? as u128) * 100 < (total as u128) * 95 {
+                continue;
+            }
+            let line = get(11 + bin)?;
+            if heap.element(line, 0)? == get(3 + bin)?
+                && heap.element(line, 1)? == callable
+                && heap.element(line, 3)? == methods
+            {
+                return Some((bin, count(13)?));
+            }
+        }
+        None
+    }
+}
+
+struct LiveInput {
+    dispatch: Option<LiveDispatch>,
+    // Keep both generations on the owner until the caller's reply.
+    path: std::cell::Cell<[Option<(usize, u64)>; 2]>,
+    bytes: Vec<u8>,
+    slots: std::collections::BTreeMap<(usize, u32), u32>,
+}
+
 pub(super) struct Arena {
+    // Keyed by the pinned entry counter, independent of FASL-local IDs.
+    live_inputs: std::collections::BTreeMap<usize, (usize, LiveInput)>,
+    // Lifted leaves have no standalone promotion request. Their Core
+    // is indexed by pinned body, never by a moving closure address.
+    live_leaves: std::collections::BTreeMap<usize, Vec<u8>>,
     preflight: Preflight,
     // Pinned image functions can be imported directly, without a symbol
     // vector. Index their identities lazily on the first such promotion.
@@ -129,7 +182,10 @@ impl Window {
             arena.code.tiering_counts().filter_map(|(site, heat)| {
                 let id = (site.definition as usize).checked_sub(1)?;
                 let body = arena.code.bodies.get(id)?;
-                if body.specialized {
+                if body.specialized
+                    || body.callable.entry.load(Ordering::Acquire)
+                        != arena.code.base.as_ptr().addr() + body.start
+                {
                     return None;
                 }
                 Some((site, heat, body.name.as_deref()?))
@@ -445,17 +501,7 @@ impl Window {
                     children.push(id);
                 }
                 let text = linked.get_or_insert_with(|| obj.text.to_vec());
-                let end = *cmp as usize + 4;
-                let start = end.checked_sub(23).ok_or(LoadError::Fixup)?;
-                let code = &mut text[start..end];
-                if !code.starts_with(&[0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0]) {
-                    return Err(LoadError::Fixup);
-                }
-                code[..2].copy_from_slice(&[0x48, 0xa1]); // mov rax, [cell]
-                code[2..10].copy_from_slice(&cell.to_le_bytes());
-                code[10..12].copy_from_slice(&[0x49, 0xbb]); // mov r11, original
-                code[12..20].copy_from_slice(&callable.to_le_bytes());
-                code[20..].copy_from_slice(&[0x4c, 0x39, 0xd8]); // cmp rax, r11
+                patch_guard(text, *cmp, cell, callable)?;
                 guards.extend([*load, *cmp]);
             }
             obj.patches.retain(|&(pos, ref dest)| {
@@ -509,7 +555,10 @@ impl Window {
             Some(ticket.owner),
             &children,
         )?;
-        arena.code.promote(ticket, id)
+        let owner = ticket.owner;
+        arena.code.promote(ticket, id)?;
+        arena.retire_input(owner);
+        Ok(())
     }
 
     /// Grant a trusted cold compiler the ability to install native code.
@@ -522,6 +571,8 @@ impl Window {
             code.next = POOL_BYTES;
             self.helpers = Some(Box::new(Arena {
                 preflight: Preflight::default(),
+                live_inputs: Default::default(),
+                live_leaves: Default::default(),
                 originals: Default::default(),
                 code,
                 functions: Default::default(),
@@ -561,7 +612,251 @@ impl MissLog {
     }
 }
 
+fn patch_guard(text: &mut [u8], cmp: u32, cell: usize, callable: usize) -> Result<(), LoadError> {
+    let end = cmp as usize + 4;
+    let start = end.checked_sub(23).ok_or(LoadError::Fixup)?;
+    let code = text.get_mut(start..end).ok_or(LoadError::Fixup)?;
+    if !code.starts_with(&[0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0]) {
+        return Err(LoadError::Fixup);
+    }
+    code[..2].copy_from_slice(&[0x48, 0xa1]); // mov rax, [cell]
+    code[2..10].copy_from_slice(&cell.to_le_bytes());
+    code[10..12].copy_from_slice(&[0x49, 0xbb]); // mov r11, original
+    code[12..20].copy_from_slice(&callable.to_le_bytes());
+    code[20..].copy_from_slice(&[0x4c, 0x39, 0xd8]); // cmp rax, r11
+    Ok(())
+}
+
 impl Arena {
+    fn retire_input(&mut self, owner: usize) {
+        let Some(counter) = self.code.bodies[owner].counter else {
+            return;
+        };
+        let key = counter.as_ptr().addr();
+        if let Some((_, input)) = self.live_inputs.get_mut(&key) {
+            // A promoted wrapper may still be inlined into its caller.
+            // Keep only import indices for validating its own call.
+            if input.bytes.len() <= MAX_LIVE_CALLEE_BYTES {
+                input.slots.retain(|&(pool, _), _| pool == 0);
+                input.path.set([None; 2]);
+            } else {
+                self.live_inputs.remove(&key);
+            }
+        }
+    }
+
+    fn live_source(&self, id: usize) -> Option<&LiveInput> {
+        let key = self.code.bodies.get(id)?.counter?.as_ptr().addr();
+        let (child, source) = self.live_inputs.get(&key)?;
+        (*child == id && source.bytes.len() <= MAX_LIVE_CALLEE_BYTES).then_some(source)
+    }
+
+    fn live_path(&self, owner: usize, input: &LiveInput) -> Vec<LiveCallee> {
+        let mut current = owner;
+        let mut path = [None; 2];
+        let mut targets = Vec::new();
+        for edge in &mut path {
+            let Some(sample) = self.code.helper_invoke(current) else {
+                break;
+            };
+            // helper_invoke verifies a distinct helper in this arena.
+            let id = sample.definition - HELPER_DEFINITION_BIT as usize - 1;
+            if id == owner {
+                break;
+            }
+            let leaf = self.live_leaves.get(&id);
+            let Some(bytes) = leaf.or_else(|| self.live_source(id).map(|s| &s.bytes)) else {
+                break;
+            };
+            let Ok(ticket) = self.code.body_ticket(id) else {
+                break;
+            };
+            *edge = Some((id, ticket.generation));
+            targets.push(LiveCallee {
+                core: bytes.clone(),
+                site: sample.site,
+                definition: sample.definition,
+                hits: sample.hits,
+                total: sample.total,
+            });
+            if leaf.is_some() {
+                break;
+            }
+            current = id;
+        }
+        input.path.set(path);
+        targets
+    }
+
+    fn live_import(&self, input: &LiveInput, index: u32) -> Option<(usize, usize, usize)> {
+        let [outer, nested] = input.path.get();
+        let (source, slot, (child, generation)) = if index & NESTED_HELPER_IMPORT != 0 {
+            (
+                self.live_source(outer?.0)?,
+                index & !NESTED_HELPER_IMPORT,
+                nested?,
+            )
+        } else {
+            (input, index, outer?)
+        };
+        let dep = self.code.body_ticket(child).ok()?;
+        if dep.generation != generation || self.code.validate_compilation(&dep).is_err() {
+            return None;
+        }
+        let callable = self.code.callable(child).ok()?;
+        let cell = self.code.slot(*source.slots.get(&(0, slot))?).ok()?;
+        (cell.load(Ordering::Acquire) == callable).then_some((
+            child,
+            cell.as_ptr().addr(),
+            callable,
+        ))
+    }
+
+    // At a non-collecting entry the owner can reuse the exact T1 slots,
+    // including live named bindings. Only a verified child using the
+    // preallocated recovery buffer may extend the logical frame stack.
+    pub(super) fn live_entry(
+        &mut self,
+        worker: &mut dyn LiveWorker,
+        heap: &ConsSpace,
+        counter: usize,
+        definition: usize,
+    ) -> Option<()> {
+        let (id, input) = self.live_inputs.get(&counter)?;
+        let id = *id;
+        let body = self.code.bodies.get(id)?;
+        let meta = &body.metadata;
+        if meta.definition as usize != definition
+            || body.counter?.as_ptr().addr() != counter
+            || body.callable.entry.load(Ordering::Acquire)
+                != self.code.base.as_ptr().addr() + body.start
+            || body.version.retry != HelperRetry::Initial
+            || (meta.rest_start.is_some() && input.dispatch.is_none())
+        {
+            return None;
+        }
+        // SAFETY: the sole owner stopped at this pinned entry counter.
+        let heat = unsafe { (*body.counter?.as_ptr()).heat };
+        if heat < 65536 {
+            return None;
+        }
+        let ticket = self.code.body_ticket(id).ok()?;
+        let local = u32::try_from(id + 1).ok()?;
+        let request = LiveRequest {
+            definition: HELPER_DEFINITION_BIT | local,
+            revision: meta.revision,
+            epoch: ticket.generation,
+            operation: None,
+        };
+        let bytes = worker.check_helper(request, &input.bytes, &|| {
+            let mut path = self.live_path(id, input);
+            if let Some(dispatch) = &input.dispatch {
+                let observed = input.path.get()[0].and_then(|(child, _)| {
+                    dispatch.primary(&self.code, heap, self.code.callable(child).ok()?)
+                });
+                dispatch.observed.set(observed);
+                if observed.is_none() {
+                    path.clear();
+                }
+            }
+            (
+                self.code
+                    .operand_rows(local, meta.revision, Some(&body.version)),
+                path,
+            )
+        })?;
+        if let Some(dispatch) = &input.dispatch {
+            let (child, generation) = input.path.get()[0]?;
+            let dep = self.code.body_ticket(child).ok()?;
+            let current = dispatch.primary(&self.code, heap, self.code.callable(child).ok()?)?;
+            if generation != dep.generation || dispatch.observed.get()? != current {
+                return None;
+            }
+            self.code.validate_compilation(&dep).ok()?;
+        }
+        let mut obj = crate::object::verify(&bytes).ok()?;
+        let m = &obj.metadata;
+        if obj.target != Target::LinuxX64
+            || m.definition != meta.definition
+            || m.revision != meta.revision
+            || m.arity != meta.arity
+            || m.rest_start != meta.rest_start
+            || !m.osr_entries.is_empty()
+        {
+            return None;
+        }
+        let mut text = None;
+        let mut children = Vec::new();
+        if obj
+            .patches
+            .iter()
+            .any(|(_, p)| matches!(p, Destination::Expected(..)))
+        {
+            let mut guards = std::collections::HashSet::new();
+            for pair in obj.patches.windows(2) {
+                let [
+                    (load, Destination::Slot(index)),
+                    (cmp, Destination::Expected(0, slot)),
+                ] = pair
+                else {
+                    continue;
+                };
+                if index != slot || load.checked_add(7)? != *cmp {
+                    return None;
+                }
+                let (child, cell, callable) = self.live_import(input, *index)?;
+                patch_guard(
+                    text.get_or_insert_with(|| obj.text.to_vec()),
+                    *cmp,
+                    cell,
+                    callable,
+                )
+                .ok()?;
+                if !children.contains(&child) {
+                    children.push(child);
+                }
+                guards.extend([*load, *cmp]);
+            }
+            // Never admit a guard on a private import without also
+            // checking the outer binding that owns that import.
+            if !children.contains(&input.path.get()[0]?.0) {
+                return None;
+            }
+            obj.patches.retain(|(pos, _)| !guards.contains(pos));
+            obj.text = text.as_deref()?;
+        }
+        for (_, patch) in &mut obj.patches {
+            let key = match *patch {
+                Destination::Inline(ref target)
+                    if !children.is_empty()
+                        && target.total as usize <= crate::abi::HOME_LIMIT as usize =>
+                {
+                    continue;
+                }
+                Destination::Local(_) => continue,
+                Destination::Resume(_, Phase::Before, Some(bytes))
+                    if bytes == meta.frame.tagged_end =>
+                {
+                    continue;
+                }
+                Destination::Slot(i) => (0, i),
+                Destination::Symbol(i) => (1, i),
+                Destination::String(i) => (2, i),
+                Destination::Literal(i) => (3, i),
+                _ => return None,
+            };
+            *patch = Destination::Slot(*input.slots.get(&key)?);
+        }
+        self.code.validate_compilation(&ticket).ok()?;
+        let candidate = self
+            .code
+            .install_body(obj, Some(id), &children, super::LinkMode::Helper, 0)
+            .ok()?;
+        self.code.promote(ticket, candidate).ok()?;
+        self.retire_input(id);
+        Some(())
+    }
+
     // Code in the helper arena is append-only. The site PC identifies
     // this exact installed candidate, independent of shared Core IDs.
     fn record_miss(&mut self, pc: usize, operation: u32) {
@@ -860,6 +1155,7 @@ impl Arena {
                         if let Some(slot) =
                             self.named_slot(heap, value, resolver, &mut pending, &mut next)?
                         {
+                            indices.insert(key, slot);
                             *patch = Destination::Slot(slot);
                             continue;
                         }
@@ -883,6 +1179,45 @@ impl Arena {
         let id = self
             .code
             .install_body(obj, baseline, children, super::LinkMode::Helper, 0)?;
+        if baseline.is_none()
+            && self.recording.is_none()
+            && let Some((heap, pools)) = source
+            && let Some(data) = heap.element(pools, 5)
+            && let Some(bytes) = heap.objects.octet_slice(data)
+            && bytes.len() <= MAX_LIVE_CALLEE_BYTES
+        {
+            self.live_leaves.insert(id, bytes.to_vec());
+        } else if baseline.is_none()
+            && self.recording.is_none()
+            && let Some(counter) = self.code.bodies[id].counter
+            && let Some((heap, pools)) = source
+            && let Some(data) = heap.element(pools, 4)
+            && let Some(bytes) = heap.objects.octet_slice(data)
+            && bytes.len() <= 64 * 1024
+        {
+            let literal = |i| {
+                let word = heap.element(pools, i)?;
+                let index = u32::try_from(word >> 1).ok()?;
+                indices.get(&(3, index)).copied()
+            };
+            let dispatch = literal(6).zip(literal(7)).map(|(profile, state)| LiveDispatch {
+                profile,
+                state,
+                observed: Default::default(),
+            });
+            self.live_inputs.insert(
+                counter.as_ptr().addr(),
+                (
+                    id,
+                    LiveInput {
+                        dispatch,
+                        path: Default::default(),
+                        bytes: bytes.to_vec(),
+                        slots: indices,
+                    },
+                ),
+            );
+        }
         self.named_slots.extend(pending);
         self.used = next;
         Ok(id)
@@ -908,6 +1243,131 @@ fn copy_octets(heap: &mut ConsSpace, args: &[usize]) -> Option<usize> {
         .get_mut(to >> 1..)?
         .get_mut(..n)?;
     out.copy_from_slice(&block[..n]);
+    Some(dst)
+}
+
+/// Check the layout before reading the tagged length. Callers supply
+/// live tagged values and must finish using the payload before polling.
+unsafe fn character_span(
+    value: usize,
+    start: usize,
+    n: usize,
+    write: bool,
+) -> Option<(*mut usize, u32)> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE, STRING_LAYOUT};
+    if value & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let base = std::ptr::with_exposed_provenance_mut::<usize>(value - HEAP_TAG as usize);
+    let header = unsafe { base.read() };
+    let layout = header as u32;
+    if !matches!(
+        layout,
+        STRING_LAYOUT | LATIN1_STRING_LAYOUT | BMP_STRING_LAYOUT
+    ) || (write
+        && (layout != STRING_LAYOUT || (header >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0))
+    {
+        return None;
+    }
+    let len = unsafe { base.add(1).read() } >> 1;
+    (start.checked_add(n)? <= len).then(|| (unsafe { base.add(2) }, layout))
+}
+
+/// Hash a flat prefix using the EQUAL table's 32-bit recurrence. Live
+/// tagged inputs remain pinned for the duration of this nonpolling call.
+unsafe fn hash_characters(args: &[usize]) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
+    let &[string, count] = args else {
+        return None;
+    };
+    if count & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let n = count >> 1;
+    let (ptr, layout) = unsafe { character_span(string, 0, n, false)? };
+    fn hash<T: Copy + Into<u32>>(lanes: &[T]) -> u32 {
+        lanes.iter().fold(lanes.len() as u32, |h, &c| {
+            h.wrapping_mul(9).wrapping_add(c.into())
+        })
+    }
+    // The payload starts on a word boundary and contains at least n lanes.
+    let h = unsafe {
+        match layout {
+            LATIN1_STRING_LAYOUT => hash(std::slice::from_raw_parts(ptr.cast::<u8>(), n)),
+            BMP_STRING_LAYOUT => hash(std::slice::from_raw_parts(ptr.cast::<u16>(), n)),
+            STRING_LAYOUT => hash(std::slice::from_raw_parts(ptr.cast::<u32>(), n)),
+            _ => unreachable!(),
+        }
+    };
+    // INSTALL-CODE reserves zero for a pending transfer.
+    Some((h as usize + 1) << 1)
+}
+
+/// Compare equally encoded spans without decoding individual characters.
+/// Return fixnum one for equal, two for different and NIL for fallback.
+/// INSTALL-CODE reserves a zero return word for a pending transfer.
+unsafe fn equal_characters(args: &[usize]) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
+    let &[left, a, right, b, count] = args else {
+        return None;
+    };
+    if (a | b | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let (a, b, n) = (a >> 1, b >> 1, count >> 1);
+    let (x, layout) = unsafe { character_span(left, a, n, false)? };
+    let (y, other) = unsafe { character_span(right, b, n, false)? };
+    if layout != other {
+        return None;
+    }
+    let width = match layout {
+        LATIN1_STRING_LAYOUT => 1,
+        BMP_STRING_LAYOUT => 2,
+        STRING_LAYOUT => 4,
+        _ => unreachable!(),
+    };
+    // Both ranges are within initialized payloads. Shared slices can overlap.
+    unsafe {
+        let x = std::slice::from_raw_parts(x.cast::<u8>().add(a * width), n * width);
+        let y = std::slice::from_raw_parts(y.cast::<u8>().add(b * width), n * width);
+        Some(if x == y { 2 } else { 4 })
+    }
+}
+
+/// Copy at most 16 KiB without polling. The caller supplies live tagged
+/// arguments. No pointer into either object escapes this noncollecting call.
+unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
+    let &[dst, to, src, from, count] = args else {
+        return None;
+    };
+    if (to | from | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let (to, from, n) = (to >> 1, from >> 1, count >> 1);
+    let (out, _) = unsafe { character_span(dst, to, n, true)? };
+    let (input, layout) = unsafe { character_span(src, from, n, false)? };
+    // Lanes are in memory order on both endian targets. Only full-width
+    // strings can overlap, and ptr::copy has memmove semantics.
+    unsafe {
+        let out = out.cast::<u32>().add(to);
+        match layout {
+            STRING_LAYOUT => std::ptr::copy(input.cast::<u32>().add(from), out, n),
+            LATIN1_STRING_LAYOUT => {
+                for i in 0..n {
+                    out.add(i)
+                        .write(input.cast::<u8>().add(from + i).read() as u32);
+                }
+            }
+            BMP_STRING_LAYOUT => {
+                for i in 0..n {
+                    out.add(i)
+                        .write(input.cast::<u16>().add(from + i).read() as u32);
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
     Some(dst)
 }
 
@@ -955,8 +1415,17 @@ pub(super) unsafe extern "C" fn install(
         return 0;
     }
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
-    // Bounded leaf copies also serve standalone compiled Lisp. They
+    // Bounded leaf operations also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
+    if mode == 6 {
+        return unsafe { hash_characters(args) }.unwrap_or(exec.nil);
+    }
+    if mode == 5 {
+        return unsafe { equal_characters(args) }.unwrap_or(exec.nil);
+    }
+    if mode == 4 {
+        return unsafe { copy_characters(args) }.unwrap_or(exec.nil);
+    }
     if mode == 2 {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return copy_octets(heap, args).unwrap_or_else(|| heap.nil());
@@ -996,6 +1465,87 @@ pub(super) unsafe extern "C" fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn character_hashes_match_the_lisp_recurrence() {
+        use crate::data::PackedString;
+        for ch in ['é', '水', '😀'] {
+            let text = ch.to_string().repeat(4097);
+            let literal = PackedString::literal(&text).unwrap();
+            let full = PackedString::filled(4097, ch).unwrap();
+            for s in [literal.tagged(), full.tagged()] {
+                for n in [0, 1, 11, 4096] {
+                    let mut h = n;
+                    for _ in 0..n {
+                        h = ((h << 3) + h + ch as usize) & 0xffff_ffff;
+                    }
+                    assert_eq!(unsafe { hash_characters(&[s, n << 1]) }, Some((h + 1) << 1));
+                }
+                assert_eq!(unsafe { hash_characters(&[s, 8194]) }, None);
+                assert_eq!(unsafe { hash_characters(&[s, 1]) }, None);
+            }
+        }
+        let short = PackedString::literal("abc").unwrap();
+        assert_eq!(unsafe { hash_characters(&[short.tagged(), 8]) }, None);
+        assert_eq!(unsafe { hash_characters(&[0, 0]) }, None);
+    }
+
+    #[test]
+    fn bounded_character_comparisons_check_widths_and_offsets() {
+        use crate::data::PackedString;
+        for sample in ["aéa", "a水a", "a😀a"] {
+            let literal = PackedString::literal(sample).unwrap();
+            let s = literal.tagged();
+            let compare = |a, b, n| unsafe { equal_characters(&[s, a, s, b, n]) };
+            assert_eq!(compare(0, 4, 2), Some(2));
+            assert_eq!(compare(2, 0, 2), Some(4));
+            assert_eq!(compare(0, 0, 6), Some(2));
+            assert_eq!(compare(6, 6, 0), Some(2));
+            assert_eq!(compare(2, 0, 6), None);
+            assert_eq!(compare(0, usize::MAX - 1, 2), None);
+            assert_eq!(compare(1, 0, 2), None);
+        }
+        let full = PackedString::filled(4097, 'a').unwrap();
+        let narrow = PackedString::literal("a").unwrap();
+        let s = full.tagged();
+        assert_eq!(
+            unsafe { equal_characters(&[s, 0, narrow.tagged(), 0, 2]) },
+            None
+        );
+        assert_eq!(unsafe { equal_characters(&[s, 2, s, 0, 8192]) }, Some(2));
+        assert_eq!(unsafe { equal_characters(&[s, 0, s, 0, 8194]) }, None);
+    }
+
+    #[test]
+    fn bounded_character_copies_check_spans_and_preserve_overlap() {
+        use crate::data::PackedString;
+        let mut dest = PackedString::filled(4097, '!').unwrap();
+        let d = dest.tagged();
+        let copy = |args: [usize; 5]| unsafe { copy_characters(&args) };
+        for sample in ["abé", "a水λ", "a😀π"] {
+            let literal = PackedString::literal(sample).unwrap();
+            let s = literal.tagged();
+            assert_eq!(copy([d, 0, s, 0, 6]), Some(d));
+            assert_eq!(copy([s, 0, d, 0, 6]), None);
+            assert_eq!(copy([d, 0, s, 2, 6]), None);
+            assert_eq!(copy([d, 2, d, 0, 8192]), Some(d));
+            assert!(dest.text().starts_with(&format!("a{sample}")));
+            assert_eq!(copy([d, 0, d, 2, 8192]), Some(d));
+            assert!(dest.text().starts_with(sample));
+        }
+        for args in [
+            [d, 0, d, 0, 8194],
+            [d, 4, d, 0, 8192],
+            [d, 0, d, usize::MAX - 1, 2],
+            [d, 1, d, 0, 2],
+            [d, 0, 0, 0, 2],
+        ] {
+            assert_eq!(copy(args), None);
+        }
+        assert_eq!(copy([d, 8194, d, 8194, 0]), Some(d));
+        dest.set(0, 'X').unwrap();
+        assert!(dest.text().starts_with('X'));
+    }
 
     #[test]
     fn primary_import_separates_reader_writer_and_arena_bindings() {
@@ -1122,6 +1672,122 @@ mod tests {
         cell.store(replacement, Ordering::Release);
         assert_eq!(w.reader_import(pools, 0, &ticket), None);
         assert_eq!(w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn live_primary_requires_a_current_dominant_cache_line() {
+        let mut w = Window::reserve(2).unwrap();
+        let dispatch = LiveDispatch {
+            profile: 0,
+            state: 1,
+            observed: Default::default(),
+        };
+        let methods = w.conses.cons(2, 0).unwrap();
+        let state = w.conses.cons(methods, 0).unwrap();
+        let line = w.conses.objects.vector([4, 6, 0, methods].into_iter()).unwrap();
+        let profile = w.conses.vector(16, 0).unwrap();
+        for (i, value) in [(0, methods), (1, 800), (4, 4), (8, 760), (12, line), (13, 2)] {
+            assert!(w.conses.store_element(profile, i, value));
+        }
+        w.slot(0).unwrap().store(profile, Ordering::Release);
+        w.slot(1).unwrap().store(state, Ordering::Release);
+        let primary = |w: &Window| dispatch.primary(w, &w.conses, 6);
+        assert_eq!(primary(&w), Some((1, 1)));
+        assert_eq!(dispatch.primary(&w, &w.conses, 8), None);
+        for (i, value) in [(8, 758), (4, 8), (0, 0), (1, 400)] {
+            let saved = w.conses.element(profile, i).unwrap();
+            assert!(w.conses.store_element(profile, i, value));
+            assert_eq!(primary(&w), None);
+            assert!(w.conses.store_element(profile, i, saved));
+        }
+        assert!(w.conses.store_element(profile, 13, 4));
+        assert_eq!(primary(&w), Some((1, 2)));
+        assert!(w.conses.store_element(line, 3, 0));
+        assert_eq!(primary(&w), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn live_import_checks_both_binding_and_generation() {
+        let mut w = Window::reserve(1).unwrap();
+        w.enable_compiler().unwrap();
+        let arena = w.helpers.as_mut().unwrap();
+        let bytes = object(1, 0);
+        let original = arena.link(&bytes, None).unwrap();
+        let replacement = arena.link(&bytes, None).unwrap();
+        let cell = arena.code.slot(0).unwrap();
+        let input = LiveInput {
+            dispatch: None,
+            bytes: Vec::new(),
+            slots: [((0, 7), 0)].into(),
+            path: std::cell::Cell::new([
+                Some((0, arena.code.body_ticket(0).unwrap().generation)),
+                None,
+            ]),
+        };
+        cell.store(original, Ordering::Release);
+        assert_eq!(arena.live_import(&input, 7), Some((0, cell.as_ptr().addr(), original)));
+        assert_eq!(arena.live_import(&input, 8), None);
+        cell.store(replacement, Ordering::Release);
+        assert_eq!(arena.live_import(&input, 7), None);
+        cell.store(original, Ordering::Release);
+        arena.code.bodies[0].version.advance();
+        assert_eq!(arena.live_import(&input, 7), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn live_nested_import_uses_wrapper_slots_and_leaf_generation() {
+        let mut counter = profile::Counts::default();
+        let mut w = Window::reserve(1).unwrap();
+        w.enable_compiler().unwrap();
+        let arena = w.helpers.as_mut().unwrap();
+        let bytes = object(1, 0);
+        let wrapper = arena.link(&bytes, None).unwrap();
+        let leaf = arena.link(&bytes, None).unwrap();
+        let key = NonNull::from(&mut counter);
+        arena.code.bodies[0].counter = Some(key);
+        arena.live_inputs.insert(
+            key.as_ptr().addr(),
+            (
+                0,
+                LiveInput {
+                    dispatch: None,
+                    bytes: Vec::new(),
+                    slots: [((0, 7), 1)].into(),
+                    path: Default::default(),
+                },
+            ),
+        );
+        arena.retire_input(0);
+        let input = LiveInput {
+            dispatch: None,
+            bytes: Vec::new(),
+            slots: [((0, 7), 0)].into(),
+            path: std::cell::Cell::new(
+                [0, 1].map(|id| Some((id, arena.code.body_ticket(id).unwrap().generation))),
+            ),
+        };
+        arena
+            .code
+            .slot(0)
+            .unwrap()
+            .store(wrapper, Ordering::Release);
+        let cell = arena.code.slot(1).unwrap();
+        cell.store(leaf, Ordering::Release);
+        let index = NESTED_HELPER_IMPORT | 7;
+        assert_eq!(
+            arena.live_import(&input, index),
+            Some((1, cell.as_ptr().addr(), leaf))
+        );
+        assert_eq!(arena.live_import(&input, NESTED_HELPER_IMPORT), None);
+        cell.store(wrapper, Ordering::Release);
+        assert_eq!(arena.live_import(&input, index), None);
+        cell.store(leaf, Ordering::Release);
+        arena.code.bodies[1].version.advance();
+        assert_eq!(arena.live_import(&input, index), None);
+        assert_eq!(arena.live_import(&input, 7).unwrap().2, wrapper);
     }
 
     #[cfg(target_arch = "x86_64")]

@@ -3,6 +3,7 @@
 
 //! A trusted native file unit followed by its relocatable heap.
 use super::*;
+use egcl_runtime::code::LiveCallee;
 use std::{
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hasher},
@@ -142,16 +143,10 @@ use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 enum Request {
     Osr(LiveRequest),
     Linked(u32, u32, Vec<usize>),
-    Helper(Vec<u8>, Vec<usize>, Vec<usize>),
+    Helper(Vec<u8>, Vec<usize>, Vec<usize>, Vec<LiveCallee>),
 }
 
-fn emit_helper(
-    w: &mut Window,
-    compiler: usize,
-    bytes: Vec<u8>,
-    samples: &[usize],
-    imports: &[usize],
-) -> Response {
+fn core_vector(w: &mut Window, bytes: Vec<u8>) -> Result<usize, String> {
     let data = w
         .conses
         .vector(bytes.len(), 0)
@@ -161,6 +156,47 @@ fn emit_helper(
             return Err("Core write failed".into());
         }
     }
+    Ok(data)
+}
+
+// The path has at most two edges. Element zero holds caller Core,
+// element one holds either callee Core or another call profile.
+fn live_core_vector(
+    w: &mut Window,
+    bytes: Vec<u8>,
+    path: &mut std::vec::IntoIter<LiveCallee>,
+) -> Result<usize, String> {
+    let data = core_vector(w, bytes)?;
+    let Some(target) = path.next() else {
+        return Ok(data);
+    };
+    let child = live_core_vector(w, target.core, path)?;
+    let envelope = profile_vector(
+        w,
+        &[
+            0,
+            0,
+            target.site,
+            target.definition,
+            target.hits,
+            target.total,
+        ],
+    )?;
+    if !w.conses.store_element(envelope, 0, data) || !w.conses.store_element(envelope, 1, child) {
+        return Err("call profile write failed".into());
+    }
+    Ok(envelope)
+}
+
+fn emit_helper(
+    w: &mut Window,
+    compiler: usize,
+    bytes: Vec<u8>,
+    samples: &[usize],
+    imports: &[usize],
+    path: Vec<LiveCallee>,
+) -> Response {
+    let data = live_core_vector(w, bytes, &mut path.into_iter())?;
     let observations = profile_vector(w, samples)?;
     let imports = profile_vector(w, imports)?;
     // SAFETY: all vectors belong to the worker. No collection runs
@@ -233,9 +269,9 @@ impl Worker {
                     &names[definition as usize - 1],
                     &samples,
                 ),
-                Request::Helper(bytes, samples, imports) => helper
+                Request::Helper(bytes, samples, imports, callee) => helper
                     .ok_or_else(|| "missing helper compiler".to_owned())
-                    .and_then(|slot| emit_helper(w, slot, bytes, &samples, &imports)),
+                    .and_then(|slot| emit_helper(w, slot, bytes, &samples, &imports, callee)),
             };
             if let Some((id, start)) = entry {
                 let us = start.elapsed().as_micros() as u64;
@@ -253,6 +289,7 @@ impl Worker {
 }
 
 struct Pending {
+    reply: Option<Response>,
     helper: Option<(usize, String)>,
     ticket: egcl_runtime::code::Compilation,
     definition: u32,
@@ -277,8 +314,7 @@ struct Background {
 }
 
 impl Background {
-    // The thread is created outside managed code. The first eligible
-    // checkpoint only sends a timestamp through a one-shot channel.
+    // The wake signal lets the worker start restoring its own image.
     fn ensure_started(&mut self) {
         if let Some(wake) = self.wake.take() {
             let _ = wake.send(Instant::now());
@@ -369,6 +405,7 @@ impl Background {
             ))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
+            reply: None,
             helper: None,
             ticket,
             definition,
@@ -411,9 +448,10 @@ impl Background {
         self.sender
             .as_ref()
             .unwrap()
-            .send(Request::Helper(bytes, samples, imports))
+            .send(Request::Helper(bytes, samples, imports, Vec::new()))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
+            reply: None,
             helper: Some((input, name)),
             ticket,
             definition: site.definition,
@@ -422,6 +460,55 @@ impl Background {
             trigger,
         });
         Ok(())
+    }
+
+    // Only the input boundary can validate the ticket and publish.
+    // Retain its reply there while freeing the worker for a live entry.
+    fn awaiting_boundary_reply(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        if pending.reply.is_none() {
+            debug_assert!(self.live.is_none());
+            pending.reply = Some(match self.results.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
+            });
+        }
+        false
+    }
+
+    fn take_completed(&mut self, request: LiveRequest) -> Option<Response> {
+        let index = self.completed.iter().position(|(key, _)| *key == request)?;
+        Some(self.completed.remove(index).1)
+    }
+
+    // A response can only be installed at the matching checkpoint.
+    // Stash replies for other entries so they cannot block this one.
+    fn poll_live(&mut self, request: LiveRequest) -> Option<Response> {
+        if let Some(old) = self.live {
+            let result = match self.results.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.live = None;
+                    return None;
+                }
+                Ok(result) => result,
+            };
+            self.live = None;
+            if old == request {
+                return Some(result);
+            }
+            // Bound unlinked objects even if no sampled site ever returns.
+            // Eviction leaves T1 intact and allows a later retry.
+            if self.completed.len() == 8 {
+                drop(self.completed.remove(0));
+            }
+            self.completed.push((old, result));
+        }
+        None
     }
 
     fn busy(&mut self, w: &mut Window, names: &[String], report: bool) -> bool {
@@ -436,7 +523,7 @@ impl Background {
                     if w.arithmetic_heat(definition, revision) == heat {
                         return true;
                     }
-                    if w.demote(candidate).is_ok() {
+                    if w.demote(candidate).is_ok() && report {
                         let name = &names[definition as usize - 1];
                         eprintln!("T2-backoff\t{definition}\t{revision}\t{name:?}");
                     }
@@ -452,22 +539,21 @@ impl Background {
             }
             self.live = None;
         }
-        if self.pending.is_none() {
-            return false;
+        if self.awaiting_boundary_reply() {
+            return true;
         }
-        let result = match self.results.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return true,
-            Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
-        };
-        let Pending {
+        let Some(Pending {
+            reply: Some(result),
             helper,
             ticket,
             definition,
             revision,
             heat,
             trigger,
-        } = self.pending.take().unwrap();
+        }) = self.pending.take()
+        else {
+            return false;
+        };
         if let Some((input, name)) = helper {
             match result.and_then(|bytes| {
                 let body = verify(&bytes).map_err(load_error)?;
@@ -493,11 +579,18 @@ impl Background {
                         revision,
                         w.arithmetic_heat(definition, revision),
                     ));
-                    eprintln!("T2-guards\t{definition}\t{revision}\t{exits}\t{name:?}");
+                    if report {
+                        eprintln!("T2-guards\t{definition}\t{revision}\t{exits}\t{name:?}");
+                    }
                 }
-                eprintln!("T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}")
+                if report {
+                    eprintln!(
+                        "T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}"
+                    )
+                }
             }
-            Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            Err(reason) if report => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            Err(_) => (),
         }
         false
     }
@@ -513,17 +606,92 @@ impl Drop for Background {
     }
 }
 
-/// Ordinary bundles already count named REPL and FASL definitions. They
-/// don't archive the saved unit's Core or need its profiling tables.
+/// Ordinary bundles count named REPL and FASL definitions and a
+/// subset of saved library helpers. Both use the same lazy worker.
 pub(super) struct AutomaticHelpers {
     policy: Policy,
     input: usize,
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
-    pending: Option<(u32, Origin)>,
+    pending: Option<((u32, Origin), u32)>,
+}
+
+impl LiveWorker for AutomaticHelpers {
+    // The ordinary image has no OSR sources.
+    fn check(&mut self, _: LiveRequest, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
+        let key = (request.definition, Origin::Saved);
+        if request.operation.is_some() || !eligible_library(name, heat) {
+            return None;
+        }
+        self.exchange(request, key, || {
+            Request::Linked(request.definition, request.revision, Vec::new())
+        })
+    }
+
+    fn check_helper(
+        &mut self,
+        request: LiveRequest,
+        core: &[u8],
+        samples: &dyn Fn() -> (Vec<usize>, Vec<LiveCallee>),
+    ) -> Option<Vec<u8>> {
+        self.exchange(request, (request.definition, Origin::Helper), || {
+            let (operands, path) = samples();
+            Request::Helper(core.to_vec(), operands, Vec::new(), path)
+        })
+    }
+
+    fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
+    fn admitted(&mut self, _: LiveRequest, _: &str) {}
+    fn published(&mut self, _: usize, _: u32, _: u32, _: u64) {}
 }
 
 impl AutomaticHelpers {
+    fn exchange(
+        &mut self,
+        request: LiveRequest,
+        key: (u32, Origin),
+        job: impl FnOnce() -> Request,
+    ) -> Option<Vec<u8>> {
+        if self.attempted.contains(&key) {
+            return None;
+        }
+        // The owner is stopped at a non-collecting entry. Never pass
+        // managed data to the worker or wait for compilation here.
+        let mut slot = self.worker.try_lock().ok()?;
+        if slot.is_none() {
+            // An environment write can cancel a boundary ticket in
+            // this same input. Retire it before replacing the worker.
+            if let Some((key, revision)) = self.pending.take() {
+                self.attempted.remove(&key);
+                self.policy.retry_cancelled(key, revision, Instant::now());
+            }
+            let Ok(worker) = Background::start() else {
+                self.attempted.insert(key);
+                return None;
+            };
+            *slot = Some(worker);
+        }
+        let bg = slot.as_mut()?;
+        if bg.awaiting_boundary_reply() {
+            return None;
+        }
+        bg.ensure_started();
+        let reply = bg.take_completed(request).or_else(|| bg.poll_live(request));
+        if let Some(result) = reply {
+            self.attempted.insert(key);
+            return result.ok();
+        }
+        if bg.live.is_none() {
+            bg.sender.as_ref()?.send(job()).ok()?;
+            bg.live = Some(request);
+        }
+        None
+    }
+
     pub(super) fn new(w: &mut Window, names: &[String]) -> Option<Self> {
         let input = names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT")?;
         let worker = Arc::new(std::sync::Mutex::new(None::<Background>));
@@ -554,40 +722,61 @@ impl AutomaticHelpers {
             return;
         };
         if slot.is_none()
-            && let Some(key) = self.pending.take()
+            && let Some((key, revision)) = self.pending.take()
         {
             // An environment change cancelled this compilation.
             self.attempted.remove(&key);
+            self.policy.retry_cancelled(key, revision, Instant::now());
         }
         let busy = slot.as_mut().is_some_and(|bg| bg.busy(w, names, false));
         if !busy {
             self.pending = None;
         }
+        let saved = w.tiering_counts().filter_map(|(site, heat)| {
+            let name = names
+                .get(site.definition.checked_sub(1)? as usize)?
+                .as_str();
+            (!self.attempted.contains(&(site.definition, Origin::Saved))
+                && eligible_library(name, heat))
+            .then_some((Origin::Saved, site, heat, name))
+        });
         let rows = w.named_helper_counts().filter_map(|(site, heat, name)| {
             let key = helper_attempt(w, site.definition);
             (!self.attempted.contains(&key)).then_some((key.1, site, heat, name))
         });
-        let Some(choice) = self.policy.choose(Instant::now(), busy, rows, |_| true) else {
+        let Some(choice) = self
+            .policy
+            .choose(Instant::now(), busy, saved.chain(rows), |_| true)
+        else {
             return;
         };
         let key = (choice.site.definition, choice.origin);
+        let revision = choice.site.revision;
         self.attempted.insert(key);
         if slot.is_none() {
             *slot = Background::start().ok();
         }
-        if let Some(bg) = slot.as_mut()
-            && bg
-                .submit_helper(
-                    w,
-                    self.input,
-                    choice.site,
-                    choice.heat,
-                    choice.trigger,
-                    choice.name.to_owned(),
-                )
-                .is_ok()
-        {
-            self.pending = Some(key);
+        let Some(bg) = slot.as_mut() else {
+            return;
+        };
+        let result = match choice.origin {
+            Origin::Saved => bg.submit(
+                w,
+                choice.site.definition as usize - 1,
+                choice.trigger,
+                choice.heat,
+            ),
+            _ => bg.submit_helper(
+                w,
+                self.input,
+                choice.site,
+                choice.heat,
+                choice.trigger,
+                choice.name.to_owned(),
+            ),
+        };
+        if result.is_ok() {
+            self.pending = Some((key, revision));
         }
     }
 }
@@ -621,6 +810,74 @@ fn eligible(name: &str) -> bool {
 // synchronous promotion on the existing application-only policy.
 fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
     eligible(name) || (background && heat >= 65_536 && name.starts_with("EGCL-CLOS::"))
+}
+
+// FASL loading and symbol resolution use hash probes. Short output
+// bursts can also finish before the worker has restored its image.
+fn eligible_library(name: &str, heat: u32) -> bool {
+    (heat >= 65_536 && name.starts_with("EGCL-CLOS::"))
+        || (heat >= 131_072 && name.starts_with("EGCL-INPUT::"))
+        || (heat >= 1_048_576
+            && (name.starts_with("EGCL-HASH::")
+                || name.starts_with("EGCL-NUMBERS::")
+                || name.starts_with("EGCL-SEQUENCE::")
+                || name.starts_with("EGCL-STREAMS::")
+                || name.starts_with("EGCL-PACKAGES::")))
+}
+
+#[test]
+fn saved_numeric_helpers_need_sustained_heat() {
+    let shift = "EGCL-NUMBERS::%ASH";
+    assert!(!eligible_library(shift, 1_048_575));
+    assert!(eligible_library(shift, 1_048_576));
+    assert!(!eligible_library("EGCL-NUMBERS-TEST::F", u32::MAX));
+    assert!(!eligible_saved(shift, u32::MAX, true));
+}
+
+#[test]
+fn saved_list_scans_need_sustained_heat() {
+    let scan = "EGCL-SEQUENCE::%RASSOC-EQ";
+    assert!(!eligible_library(scan, 1_048_575));
+    assert!(eligible_library(scan, 1_048_576));
+    assert!(!eligible_library("EGCL-SEQUENCE-TEST::F", u32::MAX));
+    assert!(!eligible_saved(scan, u32::MAX, true));
+}
+
+#[test]
+fn saved_package_reads_need_sustained_heat() {
+    let read = "EGCL-PACKAGES::%CURRENT-VALUE";
+    assert!(!eligible_library(read, 1_048_575));
+    assert!(eligible_library(read, 1_048_576));
+    assert!(!eligible_library("EGCL-PACKAGES-TEST::F", u32::MAX));
+    assert!(!eligible_saved(read, u32::MAX, true));
+}
+
+#[test]
+fn saved_stream_reads_need_sustained_heat() {
+    let stream = "EGCL-INPUT::%READ-CHAR";
+    assert!(!eligible_library(stream, 131_071));
+    assert!(eligible_library(stream, 131_072));
+    assert!(!eligible_library("EGCL-INPUT-TEST::F", u32::MAX));
+    assert!(!eligible_saved(stream, u32::MAX, true));
+}
+
+#[test]
+fn saved_stream_writes_need_sustained_heat() {
+    let stream = "EGCL-STREAMS::%WRITE-CHAR";
+    assert!(!eligible_library(stream, 1_048_575));
+    assert!(eligible_library(stream, 1_048_576));
+    assert!(!eligible_library("EGCL-STREAMS-TEST::F", u32::MAX));
+    assert!(!eligible_saved(stream, u32::MAX, true));
+}
+
+#[test]
+fn saved_table_probes_need_sustained_heat() {
+    let hash = "EGCL-HASH::%EQUAL-HASH";
+    assert!(!eligible_library(hash, 1_048_575));
+    assert!(eligible_library(hash, 1_048_576));
+    assert!(!eligible_library("EGCL-HASH-TEST::F", u32::MAX));
+    assert!(!eligible_library("EGCL.XC::F", u32::MAX));
+    assert!(!eligible_saved(hash, u32::MAX, true));
 }
 
 #[test]
@@ -814,8 +1071,7 @@ impl ResidentTiering {
         bg.ensure_started();
         // Only the matching callback may link a reply. A different hot
         // site can still free the compiler slot when a burst ends.
-        if let Some(i) = bg.completed.iter().position(|(key, _)| *key == request) {
-            let (_, result) = bg.completed.remove(i);
+        if let Some(result) = bg.take_completed(request) {
             return self.take_live(request, name, result);
         }
         if request.operation.is_none() {
@@ -831,25 +1087,11 @@ impl ResidentTiering {
                 return None;
             }
         }
-        if let Some(old) = bg.live {
-            let result = match bg.results.try_recv() {
-                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    bg.live = None;
-                    return None;
-                }
-                Ok(result) => result,
-            };
-            bg.live = None;
-            if old == request {
-                return self.take_live(request, name, result);
-            }
-            // Bound unlinked objects even if no sampled site ever returns.
-            // Eviction leaves T1 intact and allows a later retry.
-            if bg.completed.len() == 8 {
-                drop(bg.completed.remove(0));
-            }
-            bg.completed.push((old, result));
+        if let Some(result) = bg.poll_live(request) {
+            return self.take_live(request, name, result);
+        }
+        if bg.live.is_some() {
+            return None;
         }
         // Drain the previous reply before admission. An unprofitable
         // checkpoint can still dispatch a hotter site. OSR always goes first.
@@ -933,15 +1175,7 @@ impl ResidentTiering {
         self.adaptive.is_some()
     }
 
-    pub(super) fn new(
-        w: &Window,
-        names: &[String],
-        background: bool,
-        adaptive: bool,
-    ) -> Result<Self, String> {
-        if !w.has_profiles() {
-            return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
-        }
+    pub(super) fn new(names: &[String], background: bool, adaptive: bool) -> Result<Self, String> {
         Ok(Self {
             compiler: compiler_slot(names)?,
             internal: Default::default(),

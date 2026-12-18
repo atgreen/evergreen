@@ -130,33 +130,116 @@
 
 #+egcl
 (defun inline-double-site (ops)
-  ;; Sample the arithmetic consuming a named call's primary value.
+  ;; A loop update samples its own arguments. A straight-line call
+  ;; instead uses the arithmetic consuming its primary value.
+  (when (and (eq (second (third ops)) :label)
+             (eq (second (fourth ops)) :poll)
+             (eq (second (fifth ops)) :exit-ge)
+             (eq (second (sixth ops)) :copy)
+             (eq (second (seventh ops)) :call))
+    (return-from inline-double-site (first (seventh ops))))
   (loop while (eq (second (car ops)) :copy) do (pop ops))
   (let ((call (first ops)) (use (second ops)))
     (and (eq (second call) :call) (member (second use) '(:add :sub))
          (member (third call) (cdddr use)) (first use))))
 
 #+egcl
+(defun fixed-product-import-p (pools)
+  ;; Only a direct library callable is immutable. Late-bound imports
+  ;; have a descriptor instead, even when their current value is *.
+  (let ((links (aref pools 0)))
+    (and (= 1 (length links)) (functionp (aref links 0))
+         (eq (aref links 0) (gethash '* (session-helpers (resident-session)))))))
+
+#+egcl
+(defun resident-read-imports (links)
+  ;; :READ links directly to the immutable image helper. Only local
+  ;; slot numbers cross to the worker, never the owner's callable.
+  (let ((reader (egcl-prim::library-helper "%RESIDENT-VALUE")))
+    (loop for slot below (length links)
+          when (eq (aref links slot) reader) collect (list slot :read))))
+
+#+egcl
+(defun live-helper-pools (pools fields &optional localp profile-index state-index)
+  ;; An entry checkpoint cannot allocate in the managed heap. Hand the
+  ;; installer only relocatable Core. A lifted leaf can be inlined at
+  ;; its call site but cannot be entered without its environment.
+  ;; Keep the ordinary four pools unchanged for boundary compilation.
+  (when (and *sample-helper-operands* (eq egcl.abi::*machine-target* :x64)
+             fields (or profile-index (not (aref fields 2))))
+    (handler-case
+        (let ((words (aref fields 4)))
+          ;; Keep packed FASLs compact. A named body can be optimized on
+          ;; its own, while a local leaf is retained only for inlining.
+          (when (<= (if (consp words) (ash (length (car words)) -1) (length words))
+                    (if localp 32 4096))
+            (let* ((data (encode-metadata (session-world (resident-session))
+                                          (cond (profile-index (list fields :generic))
+                                                (localp (list fields :local (fixed-product-import-p pools)))
+                                                (t (list* fields nil (resident-read-imports (aref pools 0)))))))
+                   (bytes (fasl-octets data)))
+              (return-from live-helper-pools
+                (cond (profile-index
+                       ;; Only literal indices survive installation. Both
+                       ;; live objects remain in the owner's traced slots.
+                       (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3)
+                               bytes nil profile-index state-index))
+                      (localp
+                       (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) nil bytes))
+                      (t (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) bytes)))))))
+      (error () nil)))
+  pools)
+
+#+egcl
+(defun arithmetic-chain-site (ops)
+  ;; A successful fixnum guard proves both inputs and the result on
+  ;; the normal edge. Sample one producer in short arithmetic leaves.
+  ;; This scan only chooses a profile site. SSA verifies actual reuse.
+  (let (site results candidate)
+    (dolist (op ops)
+      (case (second op)
+        (:copy
+         (when site
+           (let ((alias (member (fourth op) results)))
+             (setf results (remove (third op) results))
+             (when alias (push (third op) results)))))
+        ((:add :sub)
+         (when (and (null candidate)
+                    (or (member (fourth op) results) (member (fifth op) results)))
+           (setf candidate site))
+         (setf site (first op) results (list (third op))))
+        (:return (return candidate))
+        (otherwise (return nil))))))
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
+    ;; Select a single binding or operand profile for short helpers.
+    (when (and name (eq egcl.abi::*machine-target* :x64)
+               (or filep *sample-helper-operands*) (<= (length ops) 16)
+               (null (core-function-notinline core)))
+      (let ((site (or (first (helper-pair-site core))
+                      (arithmetic-chain-site ops))))
+        (when site (return-from helper-profile-mode (list site)))))
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
-                 ;; Small wrappers supply the second edge of an inline path.
+                 ;; A short caller may use its own literals even when it
+                 ;; would be ineligible as the second edge of an inline path.
                  (and (<= (length ops) 16)
-                      (= 1 (count-if (lambda (op) (member (second op) '(:call :save-call))) ops))
-                      (named-inline-core core nil)))
+                      (= 1 (count-if #'named-inline-call-p ops))
+                      (named-inline-core core nil t)))
              (or filep *sample-helper-operands*)
              ;; The index and length increments need no operand profile.
              (loop with choice = (double-choice-site ops)
-                   with named = (and (or (find :call ops :key #'second)
-                                         (find :save-call ops :key #'second))
+                   with named = (and (some #'named-inline-call-p ops)
                                      (named-inline-core core nil t))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (eq (second read) :aref)
-                            (and (or (and named (member (second read) '(:call :save-call)))
+                            (and (or (and named (named-inline-call-p read)
+                                          (not (eq (second next) :numeric-failure)))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
                      collect (first read)
@@ -211,7 +294,12 @@
                    pool))
                (install (core &optional name)
                  ;; Pack before T1 emission so retained Core and T2 agree on homes.
-                 (when (or (and name (eq kind :generic))
+                 ;; Beyond 16 slots even a temporary needs a wide x64
+                 ;; displacement. Use the same layout in compiled files
+                 ;; regardless of the loading session's tiering policy.
+                 (when (or (and name (or (eq kind :generic)
+                                         (and (eq egcl.abi::*machine-target* :x64)
+                                              (> (core-function-homes core) 16))))
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
                    (pack-local-homes core))
@@ -221,6 +309,11 @@
                         (egcl.abi::*structure-error-link*
                           (when descriptors (structure-error-links unit links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
+                        (egcl.abi::*resident-read-slot*
+                          (and (eq egcl.abi::*machine-target* :x64)
+                               (position (if collect-body :read
+                                             (egcl-prim::library-helper "%RESIDENT-VALUE"))
+                                         links)))
                         (egcl.abi::*profile-t1*
                           (or (and (eq kind :generic) *sample-helper-operands*
                                    (eq egcl.abi::*machine-target* :x64)
@@ -238,17 +331,19 @@
                    (when (and name (eq kind :generic))
                      (return-from install (list bytes pools (packed-core-fields core))))
                    (if collect-body (funcall collect-body bytes pools core descriptors)
-                       (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
+                       (let* ((method (and (eq kind :method)
+                                           (<= (length (core-function-operations core)) 5)))
+                              (fields (and (or name published-name method) (packed-core-fields core)))
+                              (input (live-helper-pools pools fields (null name)))
+                              (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
-                         (cond (name (retain-loaded-core fn name (vector pools (packed-core-fields core))))
+                         (cond (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
-                                (retain-local-core fn published-name local-index
-                                                   (vector pools (packed-core-fields core)))
+                                (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))
-                         (if (and (eq kind :method)
-                                  (<= (length (core-function-operations core)) 5))
-                             (values fn (packed-core-fields core))
+                         (if (member kind '(:method :method-proof))
+                             (values fn fields (method-ignores-next-p core))
                              fn)))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
@@ -278,9 +373,10 @@
                              (t (ecase kind
                                   (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
                                                      (session-helpers s)))
-                                  (:read #'symbol-value)
+                                  (:read (egcl-prim::library-helper "%RESIDENT-VALUE"))
                                   (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body
+                             :generic-entry (eq kind :generic)
                              :helper-slot (unless closed-layouts #'special-slot))
                  published-name))))))
 
@@ -323,7 +419,10 @@
                   (aref roots profile-index) profile)
             ;; Install separately for independent heat counters, publication,
             ;; debugging and T2 replacement. Packed Core refers to pool indices.
-            (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
+            (let* ((input (if (member arity '(1 2))
+                              (live-helper-pools pools core nil profile-index state-index)
+                              pools))
+                   (fn (egcl-prim:install-code bytes input 0 (length bytes))))
               (retain-loaded-core fn name (vector pools core))
               fn)))))))
 

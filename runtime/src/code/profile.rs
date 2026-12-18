@@ -148,8 +148,17 @@ impl Window {
             .collect()
     }
 
-    pub fn has_profiles(&self) -> bool {
-        !self.profiles.is_empty()
+    /// Full instrumentation covers the saved entry itself. A sparse
+    /// archive instruments library helpers only.
+    pub fn has_entry_profile(&self, slot: usize) -> bool {
+        self.metadata(slot).is_some_and(|meta| {
+            self.profiles.contains_key(&Site {
+                definition: meta.definition,
+                revision: meta.revision,
+                operation: 0,
+                kind: PROFILE_ENTRY,
+            })
+        })
     }
 
     // Each loader checks site uniqueness within the object. Reinstalling
@@ -258,8 +267,9 @@ impl Window {
                 site.kind == PROFILE_TAGS || (layouts && site.kind == PROFILE_LAYOUT)
             })
             .filter_map(|(&site, &offset)| {
-                // SAFETY: the owner is between invocations. The loader
-                // aligned and initialized each record before publishing it.
+                // SAFETY: the sole owner is stopped at a sampled entry or
+                // between invocations. The loader aligned and initialized
+                // each record before publishing it.
                 let counts = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
                 (counts.heat != 0).then_some((site, counts))
             })
@@ -304,22 +314,24 @@ impl Window {
             });
             let mut total = counts.other as usize;
             let mut eligible = 0;
-            let mut mixed = 0;
+            let mut secondary = 0;
             let mut heap_pairs = 0;
             for (&key, hits) in counts.keys.iter().zip(counts.hits) {
                 let hits = hits as usize;
                 // Each operation has one opcode. The same row carries
-                // plain octet hits for AREF and fixnum pairs for +/-.
+                // octet/simple-vector hits for AREF and fixnum/mixed pairs for +/-.
                 if site.kind == PROFILE_LAYOUT {
                     if key == 1 + u64::from(OCTET_VECTOR_LAYOUT) && !suppress {
                         eligible += hits;
+                    } else if key == 1 + u64::from(SIMPLE_VECTOR_LAYOUT) && !suppress {
+                        secondary += hits;
                     }
                 } else if key == 1 && !suppress {
                     eligible += hits;
                 } else if key == 1 + u64::from(SINGLE_TAG)
                     || key == 1 + (u64::from(SINGLE_TAG) << 4)
                 {
-                    mixed += hits;
+                    secondary += hits;
                 } else if !suppress && key == 1 + 17 * u64::from(HEAP_TAG) {
                     // Both nibbles name heap objects. Only the emitted
                     // layout checks can prove these are doubles.
@@ -329,7 +341,7 @@ impl Window {
             }
             rows.extend([site.operation as usize, eligible, total]);
             if helper.is_some() {
-                rows.extend([mixed, heap_pairs]);
+                rows.extend([secondary, heap_pairs]);
             }
         }
         rows

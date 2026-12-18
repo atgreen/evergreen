@@ -74,3 +74,12 @@
     (make-array 8192)
     (values (length v) (setf (fill-pointer v) 64)
             (svref (vector-pop v) 0) (length v))))
+
+;; Match the collections with only the image and path strings live.
+(defun string-control ()
+  (make-array 8192)
+  (make-array 8192)
+  (make-array 8192)
+  (make-array 8192)
+  (make-array 8192)
+  nil)
