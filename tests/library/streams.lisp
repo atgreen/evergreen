@@ -15,3 +15,8 @@
 (let ((s (make-string-output-stream)) (x (copy-seq "ab"))) (write-char #\a s) (write-string x s) (setf (char x 0) #\z) (write-char #\λ s) (write-char #\Newline s) (list (fresh-line s) (get-output-stream-string s)))
 (let ((s (make-string-output-stream))) (write-char #\a s) (close s) (handler-case (write-char #\b s) (stream-error () :closed)))
 (let ((s (make-string-output-stream))) (write-char #\! s) (write-string "0123456789" s :start 2 :end 9) (write-char #\λ s) (write-string (string #\Newline) s) (list (fresh-line s) (get-output-stream-string s)))
+(let ((s (make-string-input-stream "xλ水y" 1 3))) (list (char-code (peek-char nil s)) (char-code (peek-char nil s)) (char-code (read-char s)) (char-code (read-char s)) (peek-char nil s nil :end) (read-char s nil :end)))
+(let ((s (make-string-input-stream "x"))) (close s) (handler-case (read-char s) (stream-error () :closed)))
+(let ((s (make-string-input-stream ""))) (list (peek-char nil s nil :empty) (handler-case (read-char s) (end-of-file () :end))))
+(let ((s (make-string-input-stream "   abcx" 1 6))) (list (peek-char t s) (read-char s) (peek-char #\c s) (read-char s) (peek-char t s nil :end)))
+(let ((s (make-string-input-stream "  "))) (list (peek-char t s nil :end) (read-char s nil :end)))
