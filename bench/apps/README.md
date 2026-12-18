@@ -1,5 +1,23 @@
 # Application comparison with SBCL
 
+## Full suite at d0977504
+
+![Application times and retained memory](comparison-d0977504.svg)
+
+All 28 [rows](comparison-d0977504.tsv) passed three runs on Linux
+x86-64. EGCL led on five workloads. CL-JSON took 3.328 versus
+0.970 s (3.43×), leaving 1.388 s to reach twice SBCL. Retained
+memory was 355 versus 35 MiB. Both implementations took longer
+than in the previous suite, so the smaller ratio alone does not
+establish an improvement.
+
+Compared with the previous sequential run, Fibonacci rose from
+14 to 54 ms, hash from 173 to 282 ms and Babel from 211 to 252 ms.
+CL-JSON and CL-PPCRE each rose about 7%. Sort fell from 295 to
+246 ms, while SBCL sort rose from 183 to 362 ms. These runs
+shared a host with other tests. The alternating measurements below
+separate the collector change from some of this variation.
+
 ## Garbage collection at d0977504
 
 ![CPU cycle changes by workload and pair](identity-d0977504.svg)
@@ -10,8 +28,8 @@ even when the object had never received one. In [four alternating
 pairs](identity-d0977504.csv) against 2aabcfa9, CL-JSON and CL-PPCRE
 used fewer cycles in every pair. Babel varied from −14.36% to +5.97%.
 JSON instructions increased 0.25%. These are user-mode process
-counters on CPUs 4 and 5 after one warmup per process. The matched
-SBCL suite below predates this change.
+counters on CPUs 4 and 5 after one warmup per process. The previous
+matched stack profiles below predate this change.
 
 ## Full suite and matched profiles at 2aabcfa9
 
@@ -35,6 +53,17 @@ The median within-pair increase was 8.5% for TAK, 1.2% for sort and
 2.7% for warmed brightness. TAK ranged from 31 to 65 ms, including
 one pair that went from 32 to 65 ms and another from 40 to 33 ms.
 The six pairs leave the size and cause of these changes uncertain.
+
+[Twenty-four more TAK runs](tak-promotion-2aabcfa9.csv) alternated the
+same revisions and switched automatic promotion on and off. The JIT
+map showed only T1 for TAK at request completion and after process
+exit in every run. With default settings the medians were 37.4 and
+38.3 ms. With promotion disabled they were 36.6 and 37.2 ms, with
+outliers of 59 and 63 ms. A switch to T2 cannot explain those outliers.
+The matched profiles were short (23 EGCL and 21 SBCL samples), so
+we compared the generated function bodies. T1 emitted 994 bytes
+with 76 frame references versus SBCL’s 269 bytes with 23. These
+are static counts and include cold paths.
 
 ![CL-JSON main thread stacks at the same time scale](flame-2aabcfa9.svg)
 
