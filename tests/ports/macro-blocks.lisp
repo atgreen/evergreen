@@ -1,0 +1,43 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; serapeum's compiler macro for FNIL (functions.lisp) returns from the
+;;; implicit block named after the definition. DEFMACRO, DEFINE-COMPILER-
+;;; MACRO and DEFTYPE establish it when loaded from source and when
+;;; compiled to a FASL. tests/ports/run.sh expects MACRO-BLOCKS-PASS.
+
+(defpackage :macro-blocks-test (:use :cl))
+(in-package :macro-blocks-test)
+
+(defvar *source* "target/macro-blocks-source.lisp")
+(defvar *fasl* "target/macro-blocks-source.fasl")
+(with-open-file (out *source* :direction :output :if-exists :supersede)
+  (write-string "(defpackage :macro-blocks-probe (:use :cl))
+(in-package :macro-blocks-probe)
+(defmacro early (x) (when (integerp x) (return-from early `(quote (:early ,x)))) `(quote (:late ,x)))
+(defun fnil (x) (list :function x))
+(define-compiler-macro fnil (&whole form x)
+  (if (constantp x) (return-from fnil `(list :compiler ,x)) form))
+(deftype small (&optional n) (when (eql n 0) (return-from small 'null)) 'integer)
+(defun probe ()
+  (list (early 1) (early a)
+        (funcall (compiler-macro-function 'fnil) '(fnil 5) nil)
+        (typep nil '(small 0)) (typep 3 '(small))))
+" out))
+(defvar *expected* "((:EARLY 1) (:LATE A) (LIST :COMPILER 5) T T)")
+(defvar *failures* 0)
+(defun check (name actual)
+  (unless (equal (let ((*package* (find-package "MACRO-BLOCKS-PROBE"))) (prin1-to-string actual))
+                 *expected*)
+    (incf *failures*)
+    (format t "FAIL ~A: ~S~%" name actual)))
+
+(load *source*)
+(check "load" (funcall (find-symbol "PROBE" "MACRO-BLOCKS-PROBE")))
+(compile-file *source* :output-file (merge-pathnames *fasl*))
+(delete-package "MACRO-BLOCKS-PROBE")
+(load *fasl*)
+(check "fasl" (funcall (find-symbol "PROBE" "MACRO-BLOCKS-PROBE")))
+(delete-file *source*)
+(delete-file *fasl*)
+(format t (if (zerop *failures*) "MACRO-BLOCKS-PASS~%" "MACRO-BLOCKS-FAIL ~D~%") *failures*)

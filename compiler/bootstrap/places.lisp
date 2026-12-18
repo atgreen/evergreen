@@ -301,7 +301,7 @@
   (let ((next (expansion-step form env nil)))
     (if (eq next form) (cons 'setf (cdr form)) next)))
 
-(defun make-defsetf-expander (s args)
+(defun make-defsetf-expander (s args &optional name)
   (if (and (symbolp (car args)) (car args))
       (destructuring-bind (update &optional doc) args
         (declare (ignore doc))
@@ -312,8 +312,11 @@
                     `(,update ,@vars ,store) (cons (car place) vars)))))
       (destructuring-bind (parameters stores &rest body) args
         (when (stringp (first body)) (pop body))
+        ;; The long form's body has an implicit block named ACCESS-FN.
         (let ((builder (build-expander s parameters
-                                       `((function (lambda ,stores ,@body))) nil)))
+                                       `((function (lambda ,stores
+                                                     ,@(named-function-body name body 'block))))
+                                       nil)))
           (lambda (place env)
             ;; Leave literal keywords visible to the &KEY parser.
             (let* ((vars nil) (forms nil) (news (place-temps stores))
@@ -332,8 +335,8 @@
       (error "Invalid target SETF expander name ~S" name))
     (setf (gethash name (session-place-expanders s))
           (if (eq op (standard-name s "DEFSETF"))
-              (make-defsetf-expander s args)
-              (build-expander s (first args) (rest args) nil)))
+              (make-defsetf-expander s args name)
+              (build-expander s (first args) (rest args) nil nil name)))
     (when loadp (record-action s form))))
 
 (defun modify-binder-lambda (s definition)

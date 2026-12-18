@@ -125,7 +125,7 @@
               (destructuring-bind (name args &rest forms) binding
                 (setf (environment-local-functions next)
                       (remove name (environment-local-functions next) :key #'car))
-                (push (cons name (build-expander s args forms nil env))
+                (push (cons name (build-expander s args forms nil env name))
                       (environment-macros next)))
               (destructuring-bind (name expansion) binding
                 (when (or (globally-special-p s name)
