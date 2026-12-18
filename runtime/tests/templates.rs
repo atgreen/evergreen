@@ -2774,6 +2774,23 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.last_deopts, 1);
     assert_eq!(w.conses.fields(got[0]), Some((84, nil)));
     assert_eq!(&got[1..], &[10, 2]);
+    // The allocation poll owns both inputs. At the next call only
+    // the new pair survives. The terminal CAR failure has no roots.
+    let list = w.install(verify(&files["ROOT-LIST"]).unwrap()).unwrap();
+    assert_eq!(w.metadata(list).unwrap().poll_masks, [6]);
+    assert_eq!(w.metadata(list).unwrap().return_masks, [8, 0]);
+    let nil = w.conses.nil();
+    let head = w.conses.cons(42, nil).unwrap();
+    let x = w.conses.cons(head, nil).unwrap();
+    let tail = w.conses.cons(84, nil).unwrap();
+    let got = unsafe { w.invoke_values(list, &[x, tail], Some(&mut [])) }.unwrap();
+    let (first, rest) = w.conses.fields(got[0]).unwrap();
+    assert_eq!(w.conses.fields(first), Some((42, nil)));
+    assert_eq!(rest, got[1]);
+    assert_eq!(w.conses.fields(rest), Some((84, nil)));
+    let got = unsafe { w.invoke_values(list, &[42, nil], Some(&mut [])) }.unwrap();
+    assert_eq!(got, [42]);
+
     let wide = w.install(verify(&files["ROOT-WIDE"]).unwrap()).unwrap();
     let meta = w.metadata(wide).unwrap();
     assert_eq!(meta.return_masks, [1 << 63, 1 << 63]);

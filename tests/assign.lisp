@@ -1394,6 +1394,12 @@
                (build-assigned-machine
                 (test-core 2 4 '((1 :call 2 0 0 1) (2 :svref 3 2 1 0) (3 :return 3)))
                 964 1))
+(save-assigned "ROOT-LIST"
+               (build-assigned-machine
+                (test-core 2 5 '((1 :car 2 0 0) (2 :cons 3 2 1)
+                                 (3 :call 4 0 1) (4 :return 3 4)))
+                1931 1))
+
 ;; Slot 63 must survive an ordinary call and a packet call, each of
 ;; which collects. The caller also polls between those calls.
 (save-assigned "ROOT-WIDE"

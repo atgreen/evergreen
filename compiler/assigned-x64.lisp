@@ -1520,21 +1520,23 @@
                (every (lambda (name) (< (ssa-name-variable name) arity))
                       (tagged-operands (cfg-initial cfg)))
                (every (lambda (form)
-                        ;; Hashing a key cannot poll or call Lisp, including
-                        ;; the identity-table fallback for heap objects.
-                        (or (and (eq (second form) :key-call) (eql (fourth form) 0)
-                                 (= (length form) 5))
-                            (member (second form)
-                                '(:constant :copy :nil :symbol :branch-nil :svref
-                                  ;; Tag tests and character accesses do not
-                                  ;; collect. An indexed failure is terminal.
-                                  :tag-test :fixnum-test :char :schar :char-store :schar-store
-                                  :add :sub :logand :branch-real-ge
-                                  ;; DEFUN can leave a packet epilogue after
-                                  ;; explicit returns. RESTORE has no GC point.
-                                  :exit-ge :exit-lt :branch-eq :label :jump :call
-                                  :return :return-saved :poll :ash-right
-                                  :save-call :bind-values :forward-call))))
+                        ;; Pure and checked operations have no collecting
+                        ;; continuation. Terminal type errors transfer their
+                        ;; inputs to Lisp. Keep local landing pads dense.
+                        (let* ((kind (second form))
+                               (contract (egcl.abi::core-contract kind)))
+                          (or (and (member (egcl.abi::core-contract-effect contract)
+                                           '(:pure :checked :consume))
+                                   (not (eq (egcl.abi::core-contract-support contract) :canonical))
+                                   (null (egcl.abi::core-safepoint contract (cddr form))))
+                              (and (eq kind :key-call) (eql (fourth form) 0)
+                                   (= (length form) 5))
+                              (member kind
+                                      '(:vector-call :function :structure :symbol-cell
+                                        :store :svstore :char-store :schar-store
+                                        :branch-real-ge :call :save-call :invoke
+                                        :return-saved :poll :cons :save-values
+                                        :bind-values :forward-call)))))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
@@ -1547,7 +1549,7 @@
                 (:forward-call
                  ;; The callee owns its arguments. Only the epilogue follows.
                  (setf (gethash id roots) 0))
-                ((:call :save-call)
+                ((:call :save-call :invoke)
                  (assert (member :all (machine-op-clobbers op)))
                  (let ((point (1+ (gethash op (live-plan-positions live)))))
                    (loop for (name . segment) in
@@ -1557,14 +1559,21 @@
                                 (assert (not (eql home (and forwards (gethash id forwards)))))
                                 (mark home))))
                  (setf (gethash id roots) mask))
-                (:poll
+                ((:poll :cons)
                  ;; SAVE-POLL writes register values to their own homes.
                  ;; Spilled values stay in the allocator's spill area.
                  (let* ((plan (machine-function-assignment machine))
                         (key (resume-state-key (instruction-before inst)))
                         (recipe (gethash key (assignment-recipes plan)))
                         (homes (core-function-homes (cfg-core cfg))))
-                   (assert (and recipe (member :slow-poll (machine-op-clobbers op))))
+                   ;; CONS polls before consuming either operand. Its
+                   ;; full clobber has already materialized the snapshot.
+                   (unless (and recipe
+                                (or (member :slow-poll (machine-op-clobbers op))
+                                    (and (member :all (machine-op-clobbers op))
+                                         (not (find :reg (frame-recipe-sources recipe)
+                                                    :key #'caadr)))))
+                     (return-from x64-return-roots nil))
                    (loop for (home src) in (frame-recipe-sources recipe)
                          do (mark (if (eq :reg (first src)) home (x64-assigned-slot src homes)))))
                  (setf (gethash id roots) mask)))))))
@@ -1574,7 +1583,7 @@
       ;; The empty table still requests dense T1 homes on guard exits.
       (when (= (hash-table-count roots)
                (count-if (lambda (form)
-                           (member (second form) '(:call :save-call :forward-call :poll)))
+                           (member (second form) '(:call :save-call :invoke :forward-call :poll :cons)))
                          ops))
         roots))))
 

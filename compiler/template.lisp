@@ -945,7 +945,6 @@
 ;; require canonical frame homes.
 (defun emit-unary-failures (c transfer return-roots)
   (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
-    (assert (null return-roots))
     (mark-label c label)
     (unless (= reg +x64-args-0+)
       (octets-3 c (if (> reg 7) #x4c #x48) #x89 (+ #xc7 (* 8 (mod reg 8)))))
@@ -956,6 +955,7 @@
       (reference c 2 (cdr slot)))
     (octets-5 c #xb9 (if (consp slot) 2 1) 0 0 0)
     (emit-named-dispatch c (if (consp slot) (car slot) slot) transfer)
+    (when return-roots (push 0 (body-code-site-masks c)))
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
 (defun emit-control-call (c action index load-key)
