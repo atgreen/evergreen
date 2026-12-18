@@ -490,19 +490,28 @@
 (defun %stream-kind (stream)
   (or (and (fboundp '%stream-type) (funcall '%stream-type stream)) 'stream))
 
+(defun %primitive-index (object)
+  ;; The order also defines the slots in a unary dispatch table.
+  (cond ((null object) 0)
+        ((consp object) 1)
+        ((stringp object) 2)
+        ((symbolp object) 3)
+        ((characterp object) 4)
+        ((typep object 'integer) 5)
+        ((typep object 'ratio) 6)
+        ((typep object 'single-float) 7)
+        ((typep object 'double-float) 8)
+        ((complexp object) 9)))
+
 (defun %primitive-classes (object)
-  ;; These representations cannot be instances, structures or streams.
-  ;; The first name is also the class used to profile the receiver.
-  (cond ((null object) '(null symbol list sequence))
-        ((consp object) '(cons list sequence))
-        ((stringp object) '(string vector array sequence))
-        ((symbolp object) '(symbol))
-        ((characterp object) '(character))
-        ((typep object 'integer) '(integer rational real number))
-        ((typep object 'ratio) '(ratio rational real number))
-        ((typep object 'single-float) '(single-float float real number))
-        ((typep object 'double-float) '(double-float float real number))
-        ((complexp object) '(complex number))))
+  (let ((index (%primitive-index object)))
+    (when index
+      (svref '#((null symbol list sequence) (cons list sequence)
+                (string vector array sequence) (symbol) (character)
+                (integer rational real number) (ratio rational real number)
+                (single-float float real number) (double-float float real number)
+                (complex number))
+             index))))
 
 (defun %classes (object)
   (when (functionp object) (setq object (%instance-storage object)))
@@ -621,7 +630,7 @@
          (excluded (and current (car current)))
          (entries (and current
                        (not (and excluded (%excluded-receiver-p (car args) excluded)))
-                       (cdr current)))
+                       (cddr current)))
          (classes (and entries (%classes (car args))))
          (known entries))
     ;; Primitive precedence lists are shared. For a rebuilt list,
@@ -659,8 +668,20 @@
       ;; Publish one immutable snapshot. A concurrent replacement can
       ;; lose a sample, but cannot use rows from a different method list.
       (when (and owner classes (< (length entries) 8))
-        (setf (svref profile 14)
-              (list* owner excluded (cons classes sorted) entries))))
+        ;; Cache a callable only when standard combination needs no
+        ;; auxiliary or next method. Keep the rows for calls with a tail.
+        (let ((index (%primitive-index (car args)))
+              (table (second current)))
+          (when (and index (null (fourth (car descriptor)))
+                     (or (null (cdr sorted)) (eighth (car sorted)))
+                     (%only-primaries-p sorted))
+            (let ((new (make-array 10 :initial-element nil)))
+              (when table
+                (dotimes (i 10) (setf (svref new i) (svref table i))))
+              (setf (svref new index) (second (car sorted))
+                    table new)))
+          (setf (svref profile 14)
+                (list* owner excluded table (cons classes sorted) entries)))))
     sorted))
 
 (defun %select (methods qualifier)
@@ -1010,6 +1031,17 @@
       (when index (%cache-primary profile methods a index))
       (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
     (return-from %select-unary (funcall (second (car methods)) nil a)))
+  ;; Dispatch directly by primitive type, without building an argument
+  ;; list. Method replacement invalidates the entire table. EQL hits
+  ;; and unknown types still need full selection and profiling.
+  (let ((history (svref profile 14)))
+    (when (and history (eq methods (car history)) (third history)
+               (not (and (second history) (%excluded-receiver-p a (second history)))))
+      (let* ((index (%primitive-index a))
+             (fn (and index (svref (third history) index))))
+        (when fn
+          (%observe-receiver profile methods a)
+          (return-from %select-unary (funcall fn nil a))))))
   (%dispatch name state (list a) profile))
 
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.

@@ -49,6 +49,14 @@ with tempfile.TemporaryDirectory() as tmp:
 (list (multiple-value-list (funcall *resume* 11)) (describe-item 7))
 (defmethod describe-item ((x integer)) (call-next-method))
 (multiple-value-list (describe-item 19))
+(defgeneric choose-primitive (x))
+(defmethod choose-primitive ((x t)) :other)
+(defmethod choose-primitive ((x integer)) (values :int x))
+(defmethod choose-primitive ((x (eql 7))) :seven)
+(dotimes (i 64) (choose-primitive i))
+(list (multiple-value-list (choose-primitive 9)) (choose-primitive 7) (egcl-ext:generic-receiver-profile 'choose-primitive))
+(defmethod choose-primitive ((x integer)) (if (next-method-p) (list :new (call-next-method)) :bad))
+(list (choose-primitive 8) (choose-primitive 9) (choose-primitive 7) (egcl-ext:generic-receiver-profile 'choose-primitive))
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -87,6 +95,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[18] == "((:NUMBER 9) T (:SYMBOL :X))", lines
     assert lines[20] == "((:NUMBER 11) (:NEW 7))", lines
     assert lines[22] == "(:NUMBER 19)", lines
+    assert lines[28] == "((:INT 9) :SEVEN ((INTEGER 66)))", lines
+    assert lines[30] == "((:NEW :OTHER) (:NEW :OTHER) :SEVEN ((INTEGER 3)))", lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.

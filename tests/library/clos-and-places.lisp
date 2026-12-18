@@ -99,3 +99,15 @@
 (multiple-value-list (lib-render 0))
 (progn (defmethod lib-render ((x integer) &optional out) (call-next-method)) t)
 (multiple-value-list (lib-render 3 :again))
+
+;; A class hit must still respect exact values, multiple values,
+;; changed methods and auxiliary effects on every call.
+(progn (defgeneric lib-primitive (x)) t)
+(progn (defmethod lib-primitive ((x t)) :other) t)
+(progn (defmethod lib-primitive ((x integer)) (values :integer x)) t)
+(progn (defmethod lib-primitive ((x (eql 0))) :zero) t)
+(list (lib-primitive 1) (multiple-value-list (lib-primitive 2)) (lib-primitive 0) (lib-primitive 3))
+(progn (defmethod lib-primitive ((x integer)) (list :new (call-next-method))) t)
+(list (lib-primitive 3) (lib-primitive 4) (lib-primitive 0))
+(progn (defmethod lib-primitive :before ((x integer)) (push x *lib-events*)) t)
+(let ((*lib-events* nil)) (list (lib-primitive 3) (lib-primitive 4) (lib-primitive 0) *lib-events*))
