@@ -65,6 +65,14 @@ with tempfile.TemporaryDirectory() as tmp:
 (progn (setf (find-class 'integer) nil) (observe-identity 2))
 (progn (setf (find-class 'integer) *integer-class*) (observe-identity 3))
 (list (egcl-ext:generic-receiver-profile 'observe-identity) (egcl-ext:generic-receiver-profile-count 'observe-identity))
+(defgeneric observe-optional (x &optional y))
+(defmethod observe-optional ((x t) &optional y) y)
+(defmethod observe-optional ((x integer) &optional y) (+ x y))
+(dotimes (i 64) (observe-optional i 2))
+(progn (setf (find-class 'integer) (find-class 'symbol)) (observe-optional 1 2))
+(progn (setf (find-class 'integer) nil) (observe-optional 2 2))
+(progn (setf (find-class 'integer) *integer-class*) (observe-optional 3 2))
+(list (egcl-ext:generic-receiver-profile 'observe-optional) (egcl-ext:generic-receiver-profile-count 'observe-optional))
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -91,7 +99,7 @@ with tempfile.TemporaryDirectory() as tmp:
 """
     p = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True,
-                         env=dict(HOME=tmp, PATH="/nonexistent", EGCL_PERF_MAP="profile.map",
+                         env=dict(HOME=tmp, TMPDIR=tmp, PATH="/nonexistent", EGCL_PERF_MAP="profile.map",
                                   EGCL_PERF_JITDUMP="1"))
     stdout, stderr = p.communicate(probe, timeout=60)
     assert not p.returncode and not stderr, (p.returncode, stderr)
@@ -108,6 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The alias contributes a symbol hit. Removal only increments the
     # total. Restoring the original class must reuse the first bin.
     assert lines[38] == "(((INTEGER 2) (SYMBOL 1)) 4)", lines
+    assert lines[43:47] == ["3", "4", "5", "(((INTEGER 65) (SYMBOL 1)) 67)"], lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.

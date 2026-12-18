@@ -814,23 +814,23 @@
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
-  ;; A missing class is just an unrecorded sample. Reuse the initial
-  ;; primitive identities until SETF FIND-CLASS invalidates a slot.
   (let ((class (if (%instance-p receiver) (%instance-class receiver)
                    (let ((index (%primitive-index receiver)))
                      (if index
                          (or (svref (cdr (%class-registry)) index)
                              (find-class (car (svref (%primitive-precedences) index)) nil))
                          (ignore-errors (%class-of receiver)))))))
-    (when class
-      (dotimes (i 4)
-        (let ((key (aref profile (+ 3 i))))
-          (when (or (null key) (eq key class))
-            (unless key
-              (setf (aref profile (+ 3 i)) class)
-              (incf (aref profile 2)))
-            ;; Offer the first two keys for validation only at the threshold.
-            (return (when (= (incf (aref profile (+ 7 i))) 32) i))))))))
+    (when class (%observe-class profile class))))
+
+(defun %observe-class (profile class)
+  (dotimes (i 4)
+    (let ((key (svref profile (+ 3 i))))
+      (when (or (null key) (eq key class))
+        (unless key
+          (setf (svref profile (+ 3 i)) class)
+          (incf (svref profile 2)))
+        ;; Offer the first two keys for validation only at the threshold.
+        (return (when (= (incf (svref profile (+ 7 i))) 32) i))))))
 
 (defun %generic-receiver-profile-count (name)
   (let ((p (%receiver-profile name))) (if p (aref p 1) 0)))
@@ -981,8 +981,16 @@
   (let ((history (svref profile 14)))
     (when (and history (eq methods (car history)) (third history)
                (not (and (second history) (%excluded-receiver-p a (second history)))))
-      (let ((index (%primitive-index a)))
-        (when index (svref (third history) index))))))
+      (let* ((index (%primitive-index a))
+             (fn (and index (svref (third history) index))))
+        (when fn
+          ;; A hit already classified A. Read the live class slot and
+          ;; fall back if SETF FIND-CLASS or method replacement invalidated it.
+          (let ((class (svref (cdr (%class-registry)) index)))
+            (if (and class (eq methods (svref profile 0)))
+                (progn (incf (svref profile 1)) (%observe-class profile class))
+                (%observe-receiver profile methods a)))
+          fn)))))
 
 (defun %dispatch (name state args profile)
   (when (consp (fourth (car (cdr state))))
@@ -1025,7 +1033,6 @@
     (when (and (plusp (first signature)) (null (fourth signature)))
       (let ((fn (%primitive-primary profile methods a)))
         (when fn
-          (%observe-receiver profile methods a)
           (return-from %dispatch-optional (funcall fn nil a b))))))
   (%dispatch name state (list a b) profile))
 
@@ -1071,7 +1078,6 @@
     (return-from %select-unary (funcall (second (car methods)) nil a)))
   (let ((fn (%primitive-primary profile methods a)))
     (when fn
-      (%observe-receiver profile methods a)
       (return-from %select-unary (funcall fn nil a))))
   (%dispatch name state (list a) profile))
 
