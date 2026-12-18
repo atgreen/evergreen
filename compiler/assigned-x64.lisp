@@ -1526,6 +1526,9 @@
                                  (= (length form) 5))
                             (member (second form)
                                 '(:constant :copy :nil :symbol :branch-nil :svref
+                                  ;; Tag tests and character accesses do not
+                                  ;; collect. An indexed failure is terminal.
+                                  :tag-test :fixnum-test :char :schar :char-store :schar-store
                                   :add :sub :logand :branch-real-ge
                                   ;; DEFUN can leave a packet epilogue after
                                   ;; explicit returns. RESTORE has no GC point.

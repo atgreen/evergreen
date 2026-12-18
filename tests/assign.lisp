@@ -1368,6 +1368,11 @@
                                  (30 :return 0) (40 :label slow) (50 :poll) (60 :return 1)))
                 928 1))
 
+(egcl.abi::save-test "ROOT-CHAR-HANDLER" 975 1 3 3 '((1 :poll) (2 :return 0 1 2)))
+(save-assigned "ROOT-CHAR-ACCESS"
+               (build-assigned-machine
+                (test-core 3 5 '((1 :schar-store 3 0 1 2 0) (2 :schar 4 0 1 1) (3 :return 4)))
+                976 1))
 (egcl.abi::save-test "ROOT-HANDLER" 961 1 2 2 '((1 :poll) (2 :return 0 1)))
 (save-assigned "ROOT-LARGE-READ"
                (build-assigned-machine

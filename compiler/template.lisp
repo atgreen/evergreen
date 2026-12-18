@@ -1714,7 +1714,6 @@
   ;; tagged operands only on failure and share dispatch for each link.
   (let ((targets nil))
     (loop for (label slot owner index value) in (body-code-indexed-failures c) do
-      (assert (null return-roots))
       (mark-label c label)
       (funcall load-home +x64-args-0+ owner)
       (funcall load-home +x64-args-1+ index)
@@ -1729,6 +1728,9 @@
               (mark-label c call)
               (octets-5 c #xb9 count 0 0 0)
               (emit-named-dispatch c slot transfer)
+              ;; Sparse frames have no local handlers. As for SVREF,
+              ;; the error helper owns the arguments and cannot resume.
+              (when return-roots (push 0 (body-code-site-masks c)))
               (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))))))
 
 (defun emit-satb-deletion (c displacement indexed)

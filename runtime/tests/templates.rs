@@ -2627,6 +2627,24 @@ fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
+    // The indexed error helper owns all three arguments through a GC.
+    {
+        let mut w = Window::reserve(2).unwrap();
+        for (slot, key) in ["ROOT-CHAR-HANDLER", "ROOT-HANDLER"].iter().enumerate() {
+            let handler = w.install(verify(&files[*key]).unwrap()).unwrap();
+            w.bind(slot as u32, handler).unwrap();
+        }
+        let access = w.install(verify(&files["ROOT-CHAR-ACCESS"]).unwrap()).unwrap();
+        assert_eq!(w.metadata(access).unwrap().return_masks, [0, 0]);
+        let text = w.conses.string("a").unwrap();
+        let ch = (90 << 4) | egcl_runtime::abi::CHARACTER_TAG as usize;
+        assert_eq!(unsafe { w.invoke(access, &[text, 0, ch]) }.unwrap()[1], ch);
+        let pair = w.conses.cons(84, w.conses.nil()).unwrap();
+        let args = [pair, 2, ch];
+        let got = unsafe { w.invoke_values(access, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(w.conses.fields(got[0]), Some((84, w.conses.nil())));
+        assert_eq!(got[1..], [2, ch]);
+    }
     // The only call from the large reader is a terminal failure.
     // Collect in its callee and check that the original arguments survive.
     {

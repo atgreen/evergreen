@@ -179,6 +179,12 @@
   (%terpri stream)
   string)
 
+;; Terminal, redirected and user streams need a one-character string.
+;; Keep its allocation and dynamic stream lookup off the buffer path.
+(defun %send-character (stream ch)
+  (%send (if (eq stream t) *terminal-io* (or stream t))
+         (make-string 1 :initial-element ch)))
+
 (defun %write-char (ch &optional stream)
   (if (and (%output-p stream) (null (%output-target stream))
            (not (%output-closed stream)) (characterp ch))
@@ -188,7 +194,7 @@
           (setf pos 0))
         (setf (schar (%output-buffer stream) pos) ch)
         (setf (%output-cursor stream) (1+ pos)))
-      (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch)))
+      (%send-character stream ch))
   ch)
 
 (defun %terpri (&optional stream)
