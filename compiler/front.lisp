@@ -887,6 +887,7 @@ slots. Assign each ID before following any edge, including backedges."
            (inflate (find-symbol "INFLATE" primitives))
            (clock (find-symbol "CLOCK" primitives))
            (copy-octets (find-symbol "COPY-OCTETS" primitives))
+           (copy-characters (find-symbol "COPY-CHARACTERS" primitives))
            ;; The thread primitive is private to the package and hash
            ;; table libraries; synchronized tables lock through it.
            (thread-ops (remove nil (list (when packages (intern "%THREAD-OP" packages))
@@ -1904,10 +1905,11 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :process-env 38 (inputs (cdr x) vars)))
                ((and clock (eq (car x) clock))
                 (apply #'new :process-env 37 (inputs (cdr x) vars)))
-               ((eq (car x) copy-octets)
+               ((or (eq (car x) copy-octets) (eq (car x) copy-characters))
                 (unless (= (length x) 6)
-                  (error "COPY-OCTETS needs target, offset, source, offset and count"))
-                (apply #'new :install-code 2 (inputs (cdr x) vars)))
+                  (error "~S needs target, offset, source, offset and count" (car x)))
+                (apply #'new :install-code (if (eq (car x) copy-octets) 2 4)
+                       (inputs (cdr x) vars)))
                ((member (car x) thread-ops)
                 (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
                   (when (member (second x) '(6 17 25)) (emit :poll))
@@ -2237,7 +2239,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
                (when (and name (not (member name thread-ops)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer))
-                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture crypto-block inflate clock copy-octets adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture crypto-block inflate clock copy-octets copy-characters adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure

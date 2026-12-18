@@ -1246,6 +1246,64 @@ fn copy_octets(heap: &mut ConsSpace, args: &[usize]) -> Option<usize> {
     Some(dst)
 }
 
+/// Copy at most 16 KiB without polling. The caller supplies live tagged
+/// arguments. No pointer into either object escapes this noncollecting call.
+unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE, STRING_LAYOUT};
+    let &[dst, to, src, from, count] = args else {
+        return None;
+    };
+    if (to | from | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let (to, from, n) = (to >> 1, from >> 1, count >> 1);
+    // As in native CHAR, check the layout before reading the tagged length.
+    // Displaced and adjustable strings use the general Lisp path.
+    let span = |value: usize, start: usize, write: bool| {
+        if value & TAG_MASK as usize != HEAP_TAG as usize {
+            return None;
+        }
+        let base = std::ptr::with_exposed_provenance_mut::<usize>(value - HEAP_TAG as usize);
+        let header = unsafe { base.read() };
+        let layout = header as u32;
+        if !matches!(
+            layout,
+            STRING_LAYOUT | LATIN1_STRING_LAYOUT | BMP_STRING_LAYOUT
+        ) || (write
+            && (layout != STRING_LAYOUT
+                || (header >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0))
+        {
+            return None;
+        }
+        let len = unsafe { base.add(1).read() } >> 1;
+        (start.checked_add(n)? <= len).then(|| (unsafe { base.add(2) }, layout))
+    };
+    let (out, _) = span(dst, to, true)?;
+    let (input, layout) = span(src, from, false)?;
+    // Lanes are in memory order on both endian targets. Only full-width
+    // strings can overlap, and ptr::copy has memmove semantics.
+    unsafe {
+        let out = out.cast::<u32>().add(to);
+        match layout {
+            STRING_LAYOUT => std::ptr::copy(input.cast::<u32>().add(from), out, n),
+            LATIN1_STRING_LAYOUT => {
+                for i in 0..n {
+                    out.add(i)
+                        .write(input.cast::<u8>().add(from + i).read() as u32);
+                }
+            }
+            BMP_STRING_LAYOUT => {
+                for i in 0..n {
+                    out.add(i)
+                        .write(input.cast::<u16>().add(from + i).read() as u32);
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+    Some(dst)
+}
+
 fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
     let &[vector, start, end, state] = args else {
         return None;
@@ -1292,6 +1350,9 @@ pub(super) unsafe extern "C" fn install(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     // Bounded leaf copies also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
+    if mode == 4 {
+        return unsafe { copy_characters(args) }.unwrap_or(exec.nil);
+    }
     if mode == 2 {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return copy_octets(heap, args).unwrap_or_else(|| heap.nil());
@@ -1331,6 +1392,37 @@ pub(super) unsafe extern "C" fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn bounded_character_copies_check_spans_and_preserve_overlap() {
+        use crate::data::PackedString;
+        let mut dest = PackedString::filled(4097, '!').unwrap();
+        let d = dest.tagged();
+        let copy = |args: [usize; 5]| unsafe { copy_characters(&args) };
+        for sample in ["abé", "a水λ", "a😀π"] {
+            let literal = PackedString::literal(sample).unwrap();
+            let s = literal.tagged();
+            assert_eq!(copy([d, 0, s, 0, 6]), Some(d));
+            assert_eq!(copy([s, 0, d, 0, 6]), None);
+            assert_eq!(copy([d, 0, s, 2, 6]), None);
+            assert_eq!(copy([d, 2, d, 0, 8192]), Some(d));
+            assert!(dest.text().starts_with(&format!("a{sample}")));
+            assert_eq!(copy([d, 0, d, 2, 8192]), Some(d));
+            assert!(dest.text().starts_with(sample));
+        }
+        for args in [
+            [d, 0, d, 0, 8194],
+            [d, 4, d, 0, 8192],
+            [d, 0, d, usize::MAX - 1, 2],
+            [d, 1, d, 0, 2],
+            [d, 0, 0, 0, 2],
+        ] {
+            assert_eq!(copy(args), None);
+        }
+        assert_eq!(copy([d, 8194, d, 8194, 0]), Some(d));
+        dest.set(0, 'X').unwrap();
+        assert!(dest.text().starts_with('X'));
+    }
 
     #[test]
     fn primary_import_separates_reader_writer_and_arena_bindings() {

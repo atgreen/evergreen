@@ -174,10 +174,12 @@ def check_saved_streams(call, dump, disabled):
     output(256)
     assert not any(installed(dump, m) for m in markers)
     # WRITE-CHAR reaches the entry threshold during a single input.
-    # The extraction loop accumulates backedges well before its entry
-    # gets hot, so allow the worker to publish it at the next boundary.
+    # Bulk extraction loops over chunks, so it no longer executes a
+    # backedge per character. Heat that entry independently below.
     output(32768)
     assert installed(dump, markers[0]) != disabled
+    assert call("(let ((s (make-string-output-stream))) (loop repeat 1100000 sum "
+                "(length (get-output-stream-string s))))") == "0"
     if not disabled:
         deadline = time.monotonic() + 15
         while not installed(dump, markers[1]):

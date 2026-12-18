@@ -1031,6 +1031,21 @@ functions can use mode 2 with only the execution heap. It needs no
 installer context and grants no code installation rights. Mode 0 still
 requires the trusted installer arena. Rebuild images and FASLs.
 
+Primitive version 70 adds COPY-CHARACTERS through INSTALL-CODE mode 4.
+It takes a destination and starting character index, a source and
+starting character index, and a count of at most 4,096 characters.
+Both spans must fit. Indices and count are nonnegative fixnums.
+The source can be a flat Latin-1, BMP or full-width string. The
+destination must be a writable full-width string. Pool literals
+cannot be destinations. Unsupported layouts and invalid spans
+return NIL before writing. Success returns the destination.
+
+The noncollecting helper copies 32-bit lanes with memmove semantics
+or widens narrow lanes in memory order. There are no tagged references
+in the payload. Larger copies resume in Lisp between blocks and walk
+backward when moving a range up within one string. This operation
+works without an installer context. Rebuild images and FASLs.
+
 Primitive version 49 adds U16LE. Both tiers read an unsigned
 little-endian word at a byte offset into a simple octet vector.
 The offset must be a nonnegative fixnum and both bytes must fall

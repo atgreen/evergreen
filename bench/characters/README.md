@@ -84,3 +84,64 @@ The difference of medians was 0.37 seconds. This is preliminary
 evidence on a shared machine with other tests running. Frequency,
 input mix and interactions with the rest of the application can
 change the result. Compare within this run only.
+
+## Copying strings and draining output streams
+
+Run [copies.lisp](copies.lisp) after building the bundle.
+
+```sh
+taskset -c 4,5 target/release/egcl <bench/characters/copies.lisp
+EGCL_AUTO_T2=0 taskset -c 4,5 target/release/egcl <bench/characters/copies.lisp
+taskset -c 4,5 sbcl --noinform --non-interactive \
+  --eval '(declaim (optimize (speed 3) (safety 1)))' --load bench/characters/copies.lisp
+```
+
+Each row reports the operation, string length, repetitions, ticks and
+ticks per second. STREAM includes both WRITE-STRING and extraction.
+REPLACE reuses the destination. The source ends in a non-BMP character.
+Both operations check the result outside the timer. Divide elapsed
+nanoseconds by length times repetitions. Discard the first sample
+and take the median of five per process.
+
+The table compares 7a3e756c and the bounded character copy primitive
+on a shared Intel Core Ultra 7 255H running Linux x86-64. Each pair of
+numbers gives the first and second processes, reversing engine order.
+SBCL 2.6.10 ran once between them. Its timer rounded some short samples
+to zero, so small differences near one tick are inconclusive.
+
+| Operation | Length | Auto before | Auto after | T1 before | T1 after | SBCL |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| STREAM | 16 | 27.00 / 26.71 | 22.60 / 22.75 | 26.59 / 26.68 | 22.59 / 22.60 | 3.00 |
+| STREAM | 1024 | 11.89 / 11.96 | 1.93 / 1.96 | 11.87 / 11.82 | 1.89 / 1.82 | 1.91 |
+| REPLACE | 16 | 16.24 / 16.32 | 7.19 / 7.18 | 16.21 / 16.21 | 6.85 / 6.95 | 1.00 |
+| REPLACE | 1024 | 9.33 / 9.42 | 0.17 / 0.17 | 9.34 / 9.34 | 0.17 / 0.17 | 0.24 |
+
+In a separate instrumented build, subtracting setup-only counts left
+909,402 successful block copies in five CL-JSON rounds. These copied
+7,987,366 characters in blocks under 32 characters, 6,505,681 in
+blocks of 32 to 511 and 19,802,365 in larger blocks. A STREAM cycle
+copies its input twice. Applying half its 10 ns per character saving
+to the 19.8 million large-block characters predicts about 0.10 seconds
+from those blocks alone. A REPLACE call copies its input once.
+The counters combine those paths so the estimate is approximate.
+YASON copied only 480,324 characters, almost all in short blocks.
+
+Application times in seconds used automatic promotion, fresh processes
+and alternating order. CL-JSON used CPUs 0 and 1, and YASON used
+CPUs 2 and 3. Other validation ran concurrently.
+
+| Run | JSON before | JSON after | JSON SBCL | YASON before | YASON after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 15.1822 | 14.6670 | 1.6876 | 2.4427 | 2.3484 |
+| 2 | 14.6447 | 14.6711 | 1.7071 | 2.4126 | 2.4157 |
+| 3 | 15.0251 | 14.7767 | 1.6728 | 2.3858 | 2.4589 |
+| 4 | 14.9530 | 15.4547 | 1.6662 | 2.3758 | 2.3740 |
+
+CL-JSON fell from 14.989 to 14.724 seconds by median (1.8%).
+The median paired saving was 0.111 seconds. Both applications split
+two wins and two losses. YASON moved from 2.399 to 2.395 seconds.
+The focused copy gains are clear. The shared host limits confidence
+in the application effect. CL-JSON still took 8.76 times the SBCL
+median of 1.680 seconds. In an earlier four-pair experiment before
+the scheduler fix and multi-block REPLACE, CL-JSON fell 1.2% and
+YASON rose 0.3%.

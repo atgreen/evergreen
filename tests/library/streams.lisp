@@ -21,3 +21,5 @@
 (let ((s (make-string-input-stream "   abcx" 1 6))) (list (peek-char t s) (read-char s) (peek-char #\c s) (read-char s) (peek-char t s nil :end)))
 (let ((s (make-string-input-stream "  "))) (list (peek-char t s nil :end) (read-char s nil :end)))
 (let ((s (make-string-input-stream (coerce '(#\Tab #\Space #\Newline #\Return #\Page #\a) 'string)))) (list (peek-char t s) (read-char s) (read-char s nil :end)))
+(let ((s (make-string-output-stream)) (x (make-string 8197 :initial-element #\λ))) (setf (char x 4097) #\😀) (write-string x s :start 1 :end 8195) (setf (char x 4097) #\!) (write-string "0123456789" s) (let ((v (get-output-stream-string s))) (write-string "abcdefgh" s) (list (length v) (subseq v 4095 4098) (subseq v 8193) (get-output-stream-string s))))
+(let* ((s (make-string-output-stream)) (x (make-array 11 :element-type 'character :displaced-to (copy-seq "ab0123456789!") :displaced-index-offset 2 :fill-pointer 9))) (write-string x s :start 1) (get-output-stream-string s))

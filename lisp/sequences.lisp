@@ -652,22 +652,42 @@
     (%size (- n stop))
     (%size (- stop (%size start)))))
 
-(defun %replace (dest source &key (start1 0) end1 (start2 0) end2)
-  (let* ((n (%limit (%span dest start1 end1) (%span source start2 end2)))
-         (src (if (listp source) (%nthcdr start2 source)))
-         (dst (if (listp dest) (%nthcdr start1 dest)))
-         ;; Preserve overlap, including shared list tails.
-         (snapshot (if (or (eq dest source) (and src dst)) (make-array n))))
-    (when snapshot
-      (dotimes (i n)
-        (setf (aref snapshot i) (if src (car src) (aref source (+ start2 i))))
-        (when src (setf src (cdr src)))))
-    (dotimes (i n)
-      (let ((x (cond (snapshot (aref snapshot i)) (src (car src))
-                     (t (aref source (+ start2 i))))))
-        (if dst (setf (car dst) x dst (cdr dst)) (setf (aref dest (+ start1 i)) x))
-        (when src (setf src (cdr src)))))
+(defun %replace-long-string (dest to source from n)
+  ;; Each primitive call handles overlap within its own block. Walk
+  ;; backwards when a write could overwrite the next block's input.
+  (let ((backwards (and (eq dest source) (> to from)))
+        (left n))
+    (loop while (plusp left) do
+      (let* ((count (min 4096 left))
+             (offset (if backwards (- left count) (- n left))))
+        (unless (egcl-prim:copy-characters dest (+ to offset) source (+ from offset) count)
+          ;; Flat strings cannot change size. A failed first probe leaves
+          ;; both sequences untouched for the general path.
+          (return-from %replace-long-string nil))
+        (decf left count)))
     dest))
+
+(defun %replace (dest source &key (start1 0) end1 (start2 0) end2)
+  (let ((n (%limit (%span dest start1 end1) (%span source start2 end2))))
+    (when (and (>= n 8)
+               (if (<= n 4096)
+                   (egcl-prim:copy-characters dest start1 source start2 n)
+                   (%replace-long-string dest start1 source start2 n)))
+      (return-from %replace dest))
+    (let* ((src (if (listp source) (%nthcdr start2 source)))
+           (dst (if (listp dest) (%nthcdr start1 dest)))
+           ;; Preserve overlap, including shared list tails.
+           (snapshot (if (or (eq dest source) (and src dst)) (make-array n))))
+      (when snapshot
+        (dotimes (i n)
+          (setf (aref snapshot i) (if src (car src) (aref source (+ start2 i))))
+          (when src (setf src (cdr src)))))
+      (dotimes (i n)
+        (let ((x (cond (snapshot (aref snapshot i)) (src (car src))
+                       (t (aref source (+ start2 i))))))
+          (if dst (setf (car dst) x dst (cdr dst)) (setf (aref dest (+ start1 i)) x))
+          (when src (setf src (cdr src)))))
+      dest)))
 
 (defun %subseq (seq start &optional end)
   (let* ((n (%span seq start end))

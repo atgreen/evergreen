@@ -73,6 +73,17 @@
           (setf (%output-size destination) size))))
   nil)
 
+;; DEST is always a private, freshly allocated string. Keep the scalar
+;; path for arrays with a fill pointer or displacement.
+(defun %copy-into-buffer (dest to source from count)
+  (let ((i 0))
+    (loop while (< i count) do
+      (let ((n (min 4096 (- count i))))
+        (unless (egcl-prim:copy-characters dest (+ to i) source (+ from i) n)
+          (dotimes (j n)
+            (setf (char dest (+ to i j)) (char source (+ from i j)))))
+        (incf i n)))))
+
 (defun %get-output-stream-string (stream)
   (%require (not (or (%output-closed stream) (%output-target stream))))
   (let* ((pos (%output-size stream)) (result (make-string pos))
@@ -82,7 +93,9 @@
              (text (if (consp chunk) (car chunk) chunk))
              (n (if (consp chunk) (cdr chunk) (length text))))
         (setf pos (- pos n))
-        (dotimes (i n) (setf (char result (+ pos i)) (char text i)))
+        (if (< n 8)
+            (dotimes (i n) (setf (char result (+ pos i)) (char text i)))
+            (%copy-into-buffer result pos text 0 n))
         (setf chunks (cdr chunks))))
     (setf (%output-chunks stream) nil)
     (setf (%output-size stream) 0 (%output-mid-line stream) nil)
@@ -105,14 +118,16 @@
             (setf chunk (cons (make-string (max capacity n)) 0))
             (setf (%output-chunks stream) (cons chunk chunks))))
         (let ((buffer (car chunk)) (pos (cdr chunk)))
-          (dotimes (i n)
-            (setf (char buffer (+ pos i)) (char string (+ start i))))
+          (if (< n 8)
+              (dotimes (i n)
+                (setf (char buffer (+ pos i)) (char string (+ start i))))
+              (%copy-into-buffer buffer pos string start n))
           (rplacd chunk (+ pos n))
           (setf (%output-size stream) (+ (%output-size stream) n))
           (setf (%output-mid-line stream) (not (eql (char buffer (1- (+ pos n))) #\Newline)))
           (return-from %write-string string))))
     (let ((copy (make-string n)))
-      (dotimes (i n) (setf (char copy i) (char string (+ start i))))
+      (%copy-into-buffer copy 0 string start n)
       (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
   string)
 

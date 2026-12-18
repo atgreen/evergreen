@@ -25,3 +25,7 @@
 (let ((s (copy-seq "MiXeD"))) (list (nstring-upcase s) s))
 (let ((s (copy-seq "MiXeD"))) (nstring-downcase s :start 1 :end 3))
 (nstring-capitalize (copy-seq "one TWO"))
+(let ((s (copy-seq "0123456789λ😀"))) (replace s s :start1 2 :end2 10) (list (copy-seq s) (replace s s :start2 1)))
+(let ((s (make-string 13 :initial-element #\!))) (list (copy-seq (replace s "ABCDEFGHIJK" :start1 1 :start2 2)) (copy-seq (replace s "λ水λ水λ水λ水" :start1 2)) (replace s "😀abcdef😀" :start1 3)))
+(let* ((s (copy-seq "0123456789abcdef")) (x (make-array 12 :element-type 'character :displaced-to s :displaced-index-offset 2 :fill-pointer 9))) (replace x "ABCDEFGHIJKL") (list s (subseq x 1)))
+(let ((s (make-string 8200 :initial-element #\A))) (setf (char s 4095) #\λ (char s 4096) #\😀 (char s 8192) #\!) (replace s s :start1 3) (let ((x (subseq s 4097 4101))) (replace s s :start2 3) (list x (subseq s 4094 4098) (char s 8192))))
