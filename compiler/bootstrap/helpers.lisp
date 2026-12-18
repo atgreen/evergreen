@@ -721,6 +721,7 @@
         (extension 'egcl-thread:condition-wait #'egcl-thread:condition-wait)
         (extension 'egcl-thread:condition-notify #'egcl-thread:condition-notify)
         (extension 'egcl-thread:condition-broadcast #'egcl-thread:condition-broadcast)
+        (extension 'egcl-thread:thread-p #'egcl-thread:thread-p)
         (extension 'egcl-ffi:embed-foreign-library #'egcl-ffi:embed-foreign-library)
         (extension 'egcl-ffi:embedded-foreign-libraries #'egcl-ffi:embedded-foreign-libraries)
         (extension 'egcl-ffi:embedded-foreign-library-p #'egcl-ffi:embedded-foreign-library-p)

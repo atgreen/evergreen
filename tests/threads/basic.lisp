@@ -173,6 +173,26 @@
                                           (incf sum (apply #'+ k (loop for j below 70 collect j)))))))))))
                        (mapcar #'egcl-thread:join-thread ts)))
 
+;; Mutexes, condition variables and threads are built-in classes of
+;; EGCL-THREAD: CLASS-OF, TYPE-OF and TYPEP agree, and methods dispatch
+;; on them, including by a class object read with #. (serapeum).
+(defgeneric thread-object-kind (x))
+(defmethod thread-object-kind ((x #.(class-of (egcl-thread:make-mutex :recursive t)))) :mutex)
+(defmethod thread-object-kind ((x egcl-thread:condition-variable)) :condition-variable)
+(defmethod thread-object-kind ((x egcl-thread:thread)) :thread)
+(defmethod thread-object-kind ((x t)) :other)
+(check "thread-classes"
+       (let ((m (egcl-thread:make-mutex :name "m")) (cv (egcl-thread:make-condition-variable))
+             (th (egcl-thread:make-thread (lambda () 1))))
+         (egcl-thread:join-thread th)
+         (list (mapcar #'type-of (list m cv th))
+               (mapcar (lambda (o) (class-name (class-of o))) (list m cv th))
+               (eq (class-of m) (find-class 'egcl-thread:mutex))
+               (typep (class-of th) 'built-in-class)
+               (list (typep m 'egcl-thread:mutex) (typep cv 'egcl-thread:mutex)
+                     (egcl-thread:thread-p th) (egcl-thread:thread-p m))
+               (mapcar #'thread-object-kind (list m cv th (egcl-thread:current-thread) 7)))))
+
 ;; Atomic updates of an old vector's fixnum, which need no barrier and
 ;; so no heap lock, lose no increments.
 (defvar *old-counter* (vector 0 0))

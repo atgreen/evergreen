@@ -802,9 +802,12 @@
                    (let ((id (format nil "~A-~D" (second state) (incf (third state))))
                          (maker (standard-name s "MAKE-LOAD-FORM")))
                      (setf (gethash x (fourth state)) id)
-                     (unless (fboundp maker)
+                     (unless (or (named-class-p x) (fboundp maker))
                        (error "~S has no MAKE-LOAD-FORM method to put it in a compiled file" x))
-                     (multiple-value-bind (create initialize) (funcall maker x)
+                     (multiple-value-bind (create initialize)
+                         (if (named-class-p x)
+                             (list (standard-name s "FIND-CLASS") (list 'quote (class-name x)))
+                             (funcall maker x))
                        ;; Registered before the form that refers to it. The
                        ;; objects the initialization form refers to are made
                        ;; before it runs (CLHS 3.2.4.4).
@@ -829,6 +832,8 @@
                      ((consp x) (list (standard-name s "CONS") (data (car x)) (data (cdr x))))
                      (t (cons (standard-name s "VECTOR") (map 'list #'data x)))))
              (walk (x top)
+               (when (and (consp x) (eq (car x) (standard-name s "DEFMETHOD")))
+                 (setf x (method-class-specializers x)))
                (cond ((load-form-object-p x) (ref x top))
                      ((atom x) x)
                      ((eq (car x) 'quote)
@@ -845,6 +850,8 @@
       (walk form t))))
 
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
+  (when (and (consp input) (eq (car input) (standard-name s "DEFMETHOD")))
+    (setf input (method-class-specializers input)))
   ;; A compiled file rebuilds the objects in it with MAKE-LOAD-FORM.
   #+egcl
   (when (and loadp (session-native-file-p s) (load-form-tree-p input))
