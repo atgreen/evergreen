@@ -1417,6 +1417,24 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
             return value;
         }
     }
+    // Other integer kernels (2) and a bignum's printed digits (3) read
+    // their operands raw; their results fit this thread's buffer.
+    if matches!(mode, 2 | 3)
+        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
+    {
+        unsafe { refill_if_low(exec, local) };
+        let words = unsafe { std::slice::from_raw_parts(args, len) };
+        let operation = match (mode, words) {
+            (2, &[op, x, ref rest @ ..]) => Some((op, x, rest)),
+            (3, &[x, ref radix @ ..]) => Some((20, x, radix)),
+            _ => None,
+        };
+        if let Some((op, x, rest)) = operation
+            && let Some(value) = unsafe { super::local_integer(&mut *exec, local, op, x, rest) }
+        {
+            return value;
+        }
+    }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_key"));
     unsafe { super::key_operation(exec, mode, args, len) }
@@ -1546,6 +1564,13 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
     {
         unsafe { refill_if_low(exec, local) };
         return unsafe { super::arithmetic(exec, l, r, operation) };
+    }
+    // Integer results, bignums included, fit this thread's buffer.
+    if let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() } {
+        unsafe { refill_if_low(exec, local) };
+        if let Some(value) = unsafe { super::local_exact(&mut *exec, local, l, r, operation) } {
+            return value;
+        }
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_arithmetic"));

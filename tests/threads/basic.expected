@@ -31,3 +31,4 @@ private-closures ((1799970000 1800030000 1800090000 1800150000 1800210000 180027
 load (0)
 load-package "THREAD-TESTS"
 displaced-image-function ((T :CALLED) (NIL :UNDEFINED))
+bignum-kernels (T T T T)
