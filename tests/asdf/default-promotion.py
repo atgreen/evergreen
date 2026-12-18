@@ -196,13 +196,16 @@ def check_saved_streams(call, dump, disabled):
         # linked binding guards even when the accessors never tier up.
         code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
-                   for i in range(len(code) - 9)) >= 6
-        # Four readers and two setters. Only CHUNKS and SIZE are written.
+                   for i in range(len(code) - 9)) >= 7
+        # One predicate, four readers and two setters. Only CHUNKS and SIZE are written.
         assert code.count(bytes.fromhex("c6 04 0e 01")) >= 2
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\x s) '
                 r'(write-string "" s) (egcl-ext:gc :full t) '
                 r'(list (fresh-line s) (fresh-line s) (length (get-output-stream-string s)) '
                 r'(fresh-line s)))') == "(T NIL 2 NIL)"
+    # A predicate miss must pass the original stream to the ordinary call.
+    assert call(r'(let* ((s (make-string-output-stream)) (b (make-broadcast-stream s))) '
+                r'(write-char #\x b) (get-output-stream-string s))') == '"x"'
     # A young chunk must stay reachable through an older stream after
     # the last temporary reference has disappeared.
     assert call(r'(let ((s (make-string-output-stream))) (egcl-ext:gc :full t) '

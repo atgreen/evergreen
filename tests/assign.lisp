@@ -191,6 +191,17 @@
                      `((1 :structure 2 ,desc 1 0) (2 :poll) (3 :return 2))))
     (assert (null (x64-writer-descriptor (test-core 2 3 bad))))))
 
+(let ((ops (quote ((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil))) 0 1)
+                    (3 :return 2)))))
+  (assert (equal (quote (:test 9 ((21 nil))))
+                 (x64-predicate-descriptor (test-core 1 3 ops))))
+  (dolist (bad (quote (((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil) (22 nil))) 0 1)
+                        (3 :return 2))
+                       ((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil))) 1 0) (3 :return 2))
+                       ((1 :symbol 1 9) (2 :structure 2 (:test nil ((21 nil))) 0 1) (3 :return 1))
+                       ((1 :symbol 0 9) (2 :structure 2 (:test nil ((21 nil))) 0 0) (3 :return 2)))))
+    (assert (null (x64-predicate-descriptor (test-core 1 3 bad))))))
+
 ;; A nonmatching reader must emit nothing before the ordinary call.
 (dolist (ops '(((1 :structure 1 (:read 0 ((7 :double))) 0) (2 :return 1))
                ((1 :structure 1 (:read 0 ((7 nil) (8 nil))) 0) (2 :return 1))

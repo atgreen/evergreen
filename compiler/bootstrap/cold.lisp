@@ -114,10 +114,11 @@
     (when (and (eq (second op) :call) (<= 5 (length op) 6))
       (let* ((slot (fourth op)) (callee (aref bodies slot))
              (body (core-function-operations callee))
-             (ops (if (and (= (length op) 6) (eq (second (car body)) :copy))
+             (test (and (= (length op) 5) (eq (second (car body)) :symbol)))
+             (ops (if (or test (and (= (length op) 6) (eq (second (car body)) :copy)))
                       (cdr body) body)))
         (when (and (null (aref records slot)) (eq (second (first ops)) :structure)
-                   (eq (first (fourth (first ops))) (if (= (length op) 5) :read :write))
+                   (eq (first (fourth (first ops))) (cond (test :test) ((= (length op) 5) :read) (t :write)))
                    (eq (second (second ops)) :return) (null (cddr ops)))
           (setf (aref records slot) (pack-linked-core callee)))))))
 

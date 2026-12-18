@@ -3869,6 +3869,19 @@
     (egcl.abi::mark-label c miss)
     (cons :result hit)))
 
+(defun x64-predicate-descriptor (core)
+  ;; Return the actual symbol constant on a layout hit. Any miss must
+  ;; take the original call, including tests for inherited layouts.
+  (when (and (fixed-core-p core 1) (= (length (core-function-operations core)) 3))
+    (destructuring-bind (truth test ret) (core-function-operations core)
+      (let ((desc (fourth test)))
+        (when (and (eq (second truth) :symbol) (plusp (third truth))
+                   (eq (second test) :structure) (eq (first desc) :test)
+                   (equal (cddddr test) (list 0 (third truth)))
+                   (equal (cdr ret) (list :return (third test)))
+                   (x64-reader-layout desc))
+          (list :test (fourth truth) (third desc)))))))
+
 (defun x64-linked-reader-plan (machine resolve &optional imports dynamic)
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
   ;; copies and collections. Never infer identity from a reused slot.
@@ -3897,6 +3910,9 @@
                                         (instance-reader-descriptor
                                          (funcall resolve definition 1 :structure)))))
                    (layout (x64-reader-layout desc)))
+              (when (and unary (not imports) (not desc))
+                (let ((test (x64-predicate-descriptor (funcall resolve definition 1 :symbol))))
+                  (when test (setf (gethash id sites) (list slot test)))))
               (when (equal local '(:read))
                 (let ((origin (ssa-name-origin (copy-source (first (machine-op-inputs op))))))
                   (when (and (instruction-p origin) (eq (instruction-op origin) :symbol))
@@ -3974,12 +3990,19 @@
           (egcl.abi::little c layout 4)
           (egcl.abi::octets c #x0f #x85)
           (egcl.abi::reference c 0 miss))
-        (let ((offset (- (* 8 (1+ (second desc))) egcl.abi::+instance-tag+)))
-          (if (< offset 128)
-              (egcl.abi::octets c #x48 #x8b #x47 offset)
-              (progn
-                (egcl.abi::octets c #x48 #x8b #x87)
-                (egcl.abi::little c offset 4))))
+        (if (eq (first desc) :test)
+            (progn
+              ;; After the last miss edge RDI is free. Load the symbol
+              ;; into this tagged register before returning it in RAX.
+              (egcl.abi::octets c #x48 #x8b #x3d)
+              (egcl.abi::reference c 2 (second desc))
+              (egcl.abi::octets c #x48 #x89 #xf8))
+            (let ((offset (- (* 8 (1+ (second desc))) egcl.abi::+instance-tag+)))
+              (if (< offset 128)
+                  (egcl.abi::octets c #x48 #x8b #x47 offset)
+                  (progn
+                    (egcl.abi::octets c #x48 #x8b #x87)
+                    (egcl.abi::little c offset 4)))))
         (egcl.abi::octets c #xe9)
         (egcl.abi::reference c 0 hit)
         (egcl.abi::mark-label c miss)
