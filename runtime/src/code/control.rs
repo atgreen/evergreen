@@ -888,26 +888,30 @@ pub(super) unsafe extern "C" fn control(
             // Lisp validated the names and constructed a private packet.
             // On failure the normal transfer dispatcher unwinds any prefix.
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-            let Some(supplied) = heap.element(key, 0) else {
+            // No poll or Lisp call while the packet is borrowed. Reserve the
+            // scope marker and one undo record per pair before binding.
+            let Some(mut packet) = heap.objects.vector_elements(key) else {
                 exec.pending = exec.type_error;
                 return 0;
             };
+            if packet.len() % 2 == 0 {
+                exec.pending = exec.type_error;
+                return 0;
+            }
+            if chain.records.try_reserve(1 + packet.len() / 2).is_err() {
+                exec.pending = exec.storage_error;
+                return 0;
+            }
+            let supplied = packet.next().unwrap();
             let mut i = 0;
             loop {
-                if chain.records.try_reserve(1).is_err() {
-                    exec.pending = exec.storage_error;
-                    return 0;
-                }
                 let kind = if i == 0 {
                     Kind::Progv
                 } else {
-                    let Some(symbol) = heap.element(key, i) else {
+                    let Some(symbol) = packet.next() else {
                         break;
                     };
-                    let Some(value) = heap.element(key, i + 1) else {
-                        exec.pending = exec.type_error;
-                        return 0;
-                    };
+                    let value = packet.next().unwrap();
                     // I is the odd slot number, SUPPLIED is already tagged.
                     let value = if i < supplied {
                         value

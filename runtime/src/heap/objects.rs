@@ -1465,6 +1465,21 @@ impl Objects {
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[1])
     }
 
+    /// Borrow the tagged elements without exposing the header or final padding.
+    pub(crate) fn vector_elements(&self, value: usize) -> Option<impl ExactSizeIterator<Item = usize> + '_> {
+        if value & TAG_MASK as usize != HEAP_TAG as usize {
+            return None;
+        }
+        let View::Slots(words) = self.view(value)? else {
+            return None;
+        };
+        let header = words[0].0[0];
+        if header as u32 != SIMPLE_VECTOR_LAYOUT {
+            return None;
+        }
+        Some(Object::slot_bounds(header).map(move |i| words[i / 2].0[i % 2]))
+    }
+
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.view(value)?;
         if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
@@ -1958,6 +1973,19 @@ mod tests {
         heap.objects.slot_cards.marks[card(boundary)] = 1;
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.slot_cards.regions.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn vector_elements_exclude_padding_across_collections() {
+        let mut heap = ConsSpace::new(32);
+        let mut roots = [heap.vector(3, 42).unwrap(), heap.vector(0, 0).unwrap(), heap.octets(3, 0).unwrap()];
+        assert!(heap.objects.vector_elements(0).is_none());
+        for _ in 0..3 {
+            assert!(heap.objects.vector_elements(roots[0]).unwrap().eq([42, 42, 42]));
+            assert_eq!(heap.objects.vector_elements(roots[1]).unwrap().len(), 0);
+            assert!(heap.objects.vector_elements(roots[2]).is_none());
+            heap.collect(&mut roots, false).unwrap();
+        }
     }
 
     #[test]

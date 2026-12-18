@@ -247,6 +247,11 @@ pub fn doubles(w: &mut Window, bodies: &[usize]) {
 pub fn progv(w: &mut Window, bodies: &[usize]) {
     let name = w.symbol(0).unwrap();
     for &id in bodies {
+        // Reject missing counts and dangling names before binding a prefix.
+        for len in [0, 2, 4] {
+            let bad = w.conses.vector(len, name).unwrap();
+            assert_eq!(unsafe { w.invoke(id, &[bad, 66]) }, Err(2));
+        }
         let args = w.conses.vector(5, 0).unwrap();
         for (i, value) in [4, name, 22, name, 44].into_iter().enumerate() {
             assert!(w.conses.store_element(args, i, value));
