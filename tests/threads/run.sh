@@ -54,4 +54,29 @@ for site in locked_key locked_arithmetic locked_store_slot symbol-6 symbol-7 sym
         status=1
     fi
 done
+
+# Worker threads keeping many conses live, in several processes at once,
+# so collections land at varied moments. A poll that returned to compiled
+# code with no cons buffer made the worker fail with a storage error
+# ("Native thread failed") about one run in three (eg2-85x4).
+alloc_program='(progn
+  (defun build (n tag) (let ((l nil)) (dotimes (i n) (push (cons tag i) l)) (reduce (function +) l :key (function cdr))))
+  (print (mapcar (function egcl-thread:join-thread)
+                 (loop for k below 4 collect (let ((k k)) (egcl-thread:make-thread (lambda () (build 200000 k)))))))
+  (uiop:quit))'
+alloc_dir=$(mktemp -d "${TMPDIR:-target}/egcl-alloc.XXXXXX")
+for round in 1 2 3; do
+    for j in 1 2 3 4 5 6; do
+        timeout 300 "$egcl" --no-init --eval "$alloc_program" >"$alloc_dir/$round-$j" 2>&1 &
+    done
+    wait
+done
+alloc_good=$(grep -l "^(19999900000 19999900000 19999900000 19999900000)" "$alloc_dir"/* | wc -l)
+rm -rf "$alloc_dir"
+if (( alloc_good == 18 )); then
+    echo "PASS concurrent allocation in 18 processes"
+else
+    echo "FAIL concurrent allocation: $alloc_good of 18 processes succeeded"
+    status=1
+fi
 exit $status

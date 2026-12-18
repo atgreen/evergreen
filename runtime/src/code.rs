@@ -1241,9 +1241,10 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             if let Ok(report) = heap.collect(&mut roots, std::mem::take(&mut exec.full_gc)) {
                 context.moved = report.moved();
                 // A completely live nursery needs immediate promotion to
-                // make room. Even if promotion fails, publish the first move.
-                let (next, end) = heap.allocation_range();
-                if next == end {
+                // make room, or, with threads running, one with too little
+                // left to grant each thread a buffer. Even if promotion
+                // fails, publish the first move.
+                if heap.starved(unsafe { team::parallel(exec) }.is_some()) {
                     match heap.collect(&mut roots, false) {
                         Ok(report) => context.moved += report.moved(),
                         Err(_) => failure = exec.storage_error,

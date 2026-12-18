@@ -1746,6 +1746,20 @@ pub(super) unsafe fn parallel<'a>(exec: &Execution) -> Option<&'a Team> {
 /// buffer, collect with every other thread stopped when the nursery or
 /// object budget is exhausted, then schedule.
 pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize, pc: usize) -> usize {
+    // Compiled code polls when its cons buffer is empty, then raises a
+    // storage error if it still is. Never return to it without room: a
+    // collection by another thread while this one parked resets its grant,
+    // and a full nursery grants nothing. Poll again until it has room or a
+    // collection fails.
+    loop {
+        let status = unsafe { parallel_poll_once(exec, team, fp, pc) };
+        if status != 0 || exec.cons_next < exec.cons_end {
+            return status;
+        }
+    }
+}
+
+unsafe fn parallel_poll_once(exec: &mut Execution, team: &Team, fp: usize, pc: usize) -> usize {
     loop {
         if !team.stopping() {
             if team.installs_ready.load(Ordering::Acquire) && unsafe { team.install_entries(exec) } {
