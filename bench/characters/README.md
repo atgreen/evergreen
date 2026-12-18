@@ -746,3 +746,30 @@ million. SBCL used 99 million. Whole-process counts include compiler
 startup and verification and overstate the gap for this short probe.
 In isolated CL-JSON comparisons, both string span changes increased
 instructions by 0.07% each.
+
+### Earlier input promotion, numeric helpers and sparse GC sweeps
+
+[Application counters](numeric-b19580ab.svg) · [18 observations](numeric-b19580ab.csv)
+
+Two reversed groups compared 7cc66c7b, b19580ab and SBCL 2.6.11
+using the same application phase counters on CPUs 2 and 3. Validation
+was running on other CPUs. These measurements include promotion during
+the first run. They do not establish a change in elapsed time.
+
+| Application | Instructions | Cycles | New instructions / SBCL | New cycles / SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | +0.39% | +0.47% | 5.82× | 6.41× |
+| CL-PPCRE | +0.24% | −0.60% | 12.24× | 14.47× |
+| Babel | −7.39% | −9.96% | 16.67× | 11.38× |
+
+Babel benefited most from promoting sustained bit operations. In a
+separate comparison of 4b2b0bc5 and d3b699a3, five numeric helpers
+reached T2. After two warmup runs, application thread cycles per run
+fell from 2.23 billion to 1.89 billion over two groups of three runs.
+SBCL used 0.15 billion.
+
+In a ten-decode profile at 956e4774, PEEK-CHAR reached T2 only 212 ms
+before the end of a 7.13 s recording. Lowering input heat to 131072
+moved the sampled work to T2. Five repeated decodes after two warmups
+used 2.38% fewer instructions across two pairs, with split cycle results.
+The combined changes above leave CL-JSON slightly more expensive.
