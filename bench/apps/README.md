@@ -1,5 +1,28 @@
 # Application comparison with SBCL
 
+## Does a larger nursery close the gap?
+
+The [CL-JSON profiles](flame-join.csv) put 739 ms in EGCL collection
+and 139 ms in SBCL. A private build of 545c29d3 varied cons space and
+the collection threshold inside the existing 16 MiB object space.
+Separate traced runs counted which allocation triggered collection
+during the checked request. [Two untraced runs per setting](nursery-screen.csv)
+used reversed order on CPUs 2 and 3, with verification on other cores.
+
+| Cons / object trigger (MiB) | Cons triggers | Object triggers | GC seconds | Peak process MiB |
+|---|---:|---:|---:|---:|
+| 4 / 8 (default) | 73 | 55 | 0.750, 0.727 | 363, 361 |
+| 4 / 14 | 118 | 5 | 0.696, 0.700 | 364, 364 |
+| 8 / 8 | 6 | 94 | 0.666, 0.694 | 373, 374 |
+| 8 / 14 | 37 | 31 | 0.771, 0.632 | 381, 381 |
+
+Doubling cons space shifted most collections to object allocation.
+Increasing both limits nearly halved the trigger count, but collection
+time still exceeded 630 ms. At 8 / 8, CL-PPCRE matching took 698–731 ms
+versus 614–623 ms by default. At 4 / 14, Babel took 456–492 ms versus
+226–363 ms. These short runs are noisy. They give little reason to
+increase the default heap for every application.
+
 ## Reusing argument lists in APPLY and CONCATENATE
 
 On the decode path through ACCUMULATOR-ADD-KEY, CL-JSON already has
