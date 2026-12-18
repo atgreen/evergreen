@@ -646,6 +646,15 @@
         (error 'unbound-variable :name symbol)
         value)))
 
+;; Resident variable references supply a known symbol. Keep the common
+;; read in a single frame. The full reader handles unbound cells and
+;; symbols whose previous binding might be hidden by keyword adoption.
+(defun %resident-value (symbol)
+  (let ((value (%read-cell symbol '%unbound)))
+    (if (or (eq value '%unbound) (%registry-adopted-keyword-p *registry*))
+        (%symbol-value symbol)
+        value)))
+
 (defun %set (symbol value)
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
   (%write-cell symbol value))

@@ -303,11 +303,14 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
-def check_saved_cells(call, dump, disabled, promoted):
-    marker = b"T2:EGCL-PACKAGES::%CURRENT-VALUE\0"
+def check_saved_cells(work, call, dump, disabled, promoted):
+    marker = b"T2:EGCL-PACKAGES::%RESIDENT-VALUE\0"
     assert call("(defvar *sample-cell* 7)") == "*SAMPLE-CELL*"
     assert call("(loop repeat 4000000 sum *sample-cell*)") == "28000000"
     assert installed(dump, marker) != disabled
+    # Explicit SYMBOL-VALUE still uses the checked general reader.
+    assert call("(loop repeat 4000000 sum (symbol-value '*sample-cell*))") == "28000000"
+    assert installed(dump, b"T2:EGCL-PACKAGES::%CURRENT-VALUE\0") != disabled
     # A single LET can bind an image symbol and a relocated symbol.
     # Cross a moving collection before both normal and nonlocal exit.
     assert call("(defun bind-sample (x f) (let ((*sample-cell* x) (*print-base* 8)) "
@@ -321,6 +324,20 @@ def check_saved_cells(call, dump, disabled, promoted):
     assert call("(catch 'out (bind-sample (list 43) (lambda () (egcl-ext:gc :full t) "
                 "(throw 'out (read-sample)))))") == "(43)"
     assert call("(list *print-base* *sample-cell*)") == "(10 7)"
+    # Saved imports and live references both observe changes after
+    # compilation, including unbound slots in an enclosing PROGV.
+    (work / "saved-cell.lisp").write_text(
+        "(declaim (special *sample-cell*))\n(defun saved-cell () *sample-cell*)\n")
+    assert call('(load (compile-file "saved-cell.lisp" :verbose nil))') == "T"
+    for reader in ("read-sample", "saved-cell"):
+        assert call(f"(dotimes (i 12000) ({reader}))") == "NIL"
+        if not disabled:
+            promoted(reader)
+        assert call(f"(progv '(*sample-cell*) nil (handler-case ({reader}) "
+                    "(unbound-variable (c) (eq (cell-error-name c) '*sample-cell*))))") == "T"
+        assert call(f"(let ((*sample-cell* nil)) (list ({reader}) "
+                    f"(progn (setq *sample-cell* 9) (egcl-ext:gc :full t) ({reader}))))") == "(NIL 9)"
+        assert call(f"({reader})") == "7"
     # Both an image symbol and a movable symbol can have local bindings.
     for name in ("*print-base*", "*sample-cell*"):
         assert call(f"(progv '({name}) '(11) (egcl-ext:gc :full t) "
@@ -827,7 +844,7 @@ def check(work, disabled, dump=None):
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
-                check_saved_cells(call, dump, disabled, promoted)
+                check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:

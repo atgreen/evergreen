@@ -102,6 +102,8 @@
       (progv (list moved) '(7)
         (unless (eql 7 (symbol-value moved)) (error "Missing temporary value")))
       (import moved :keyword)
+      (unless (eq moved (funcall (egcl-prim::library-helper "%RESIDENT-VALUE") moved))
+        (error "Resident read missed adopted keyword"))
       (when (handler-case (progv (list moved) '(9) t) (error () nil))
         (error "Bound an adopted keyword"))
       (unless (eq moved (symbol-value moved)) (error "Lost keyword value"))

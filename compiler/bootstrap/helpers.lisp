@@ -360,7 +360,7 @@
                              (t (ecase kind
                                   (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
                                                      (session-helpers s)))
-                                  (:read #'symbol-value)
+                                  (:read (egcl-prim::library-helper "%RESIDENT-VALUE"))
                                   (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift :file-body collect-body
                              :generic-entry (eq kind :generic)

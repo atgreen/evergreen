@@ -890,7 +890,7 @@
 
 (defun fasl-link (s link installed)
   (case link
-    (:read #'symbol-value)
+    (:read (egcl-prim::library-helper "%RESIDENT-VALUE"))
     (:bind #'helper-binding)
     (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
                        (session-helpers s)))
