@@ -2570,11 +2570,24 @@ slots. Assign each ID before following any edge, including backedges."
                                      (slot-for (list (intern "%PROGV-NAMES" packages))))))
                       (if slot
                           (destructuring-bind (names vals) (inputs (list symbols values) vars)
-                            (emit :bind-lists vals (new :call (cdr slot) names vals)))
-                          (emit :bind-progv
-                                (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))))
-                    (save-forms body vars)
-                    (emit :end-progv)))
+                            ;; INPUTS snapshots names before evaluating vals.
+                            ;; With no names, only the list check remains.
+                            (let ((empty (gensym)) (start (gensym)) (done (gensym)))
+                              (emit :branch-nil names empty)
+                              (emit :bind-lists vals (new :call (cdr slot) names vals))
+                              (emit :jump start)
+                              (emit :label empty)
+                              (new :vector-call :require (new :tag-test vals (constant t) :list))
+                              (emit :label start)
+                              (save-forms body vars)
+                              (emit :branch-nil names done)
+                              (emit :end-progv)
+                              (emit :label done)))
+                          (progn
+                            (emit :bind-progv
+                                  (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))
+                            (save-forms body vars)
+                            (emit :end-progv))))))
                  ((eq op (standard-name s "UNWIND-PROTECT"))
                   (destructuring-bind (protected &rest cleanup) (cdr x)
                     (let ((landing (gensym)))

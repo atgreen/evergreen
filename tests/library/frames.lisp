@@ -6,6 +6,7 @@
 (list (fr-sum '1+) (fr-sum #'identity))
 (let ((n 0)) (multiple-value-list (progv (progn (incf n) nil) (progn (incf n) '(42)) (values n :empty))))
 (progv '(fr-dynamic) '(17) (list (progv nil nil (symbol-value 'fr-dynamic)) (catch 'fr-exit (progv nil '(unused) (throw 'fr-exit 23))) (symbol-value 'fr-dynamic)))
+(let ((names nil)) (list (multiple-value-list (progv names nil (setq names (list (quote fr-dynamic))) (values 1 2))) (progv names (list 9) (setq names nil) (symbol-value (quote fr-dynamic))) (boundp (quote fr-dynamic))))
 
 ;; Mix single bindings, PROGV groups and nonlocal exits. The cleanup
 ;; runs before the inner bindings disappear. The catch sees the outer ones.
