@@ -49,3 +49,29 @@ These are inclusive stacks. Adding hash lookup time again would count
 some samples twice. JSON fell from 13.355 to 12.750 seconds (4.5%).
 About 0.21 seconds of that difference remains unexplained. The probe,
 profile and application measurements are separate estimates.
+
+## Checking temporary bindings
+
+Run `target/release/egcl <bench/packages/progv.lisp` and require
+BIND-PASSED. Each sample binds an existing symbol one million times
+and checks the sum and the restored value. Until a symbol is imported
+into the keyword package, an existing writable cell rules out a keyword.
+After an import, validation must check the live package even for symbols
+that already had a value before the import.
+
+Here the reference is ae5935ac. Pair order alternated as above. The
+probe used CPUs 10 and 11 and the fourth timed sample. Each timed
+sample allocated 48 MB with either build. JSON used CPUs 0 and 1.
+
+| Pair | Probe before | Probe after | JSON before | JSON after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 0.3732 | 0.1667 | 12.848 | 13.147 |
+| 2 | 0.4340 | 0.1680 | 13.608 | 12.378 |
+| 3 | 0.2746 | 0.1701 | 13.479 | 12.536 |
+| 4 | 0.2753 | 0.1664 | 12.923 | 12.623 |
+
+The probe median fell from 324 to 167 ms. The JSON median fell from
+13.201 to 12.579 seconds, including one slower pair. Only 102 of
+4,138 reference samples had %SELF-VALUED-P on the stack, equivalent
+to about 0.33 seconds. The measured difference exceeds that estimate.
+Shared load and sampling variability limit attribution.

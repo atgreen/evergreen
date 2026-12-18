@@ -497,7 +497,12 @@
       (values symbol nil))))
 
 (defun %self-valued-p (symbol)
-  (or (eq symbol nil) (eq symbol t) (keywordp symbol)))
+  ;; As in %CURRENT-VALUE, a bound cell rules out a fresh keyword.
+  ;; Once a symbol has been adopted, always consult the live home.
+  (or (eq symbol nil) (eq symbol t)
+      (and (or (%registry-adopted-keyword-p *registry*)
+               (eq (%read-cell symbol '%unbound) '%unbound))
+           (keywordp symbol))))
 
 ;;; Validate before installing any bindings. The leading count of supplied
 ;;; values distinguishes missing entries from an explicit NIL.

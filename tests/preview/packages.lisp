@@ -99,7 +99,11 @@
     ;; Self-evaluation masks the old value until it loses that home.
     (let ((moved (make-symbol "ADOPTED-CELL")))
       (set moved 42)
+      (progv (list moved) '(7)
+        (unless (eql 7 (symbol-value moved)) (error "Missing temporary value")))
       (import moved :keyword)
+      (when (handler-case (progv (list moved) '(9) t) (error () nil))
+        (error "Bound an adopted keyword"))
       (unless (eq moved (symbol-value moved)) (error "Lost keyword value"))
       (unintern moved :keyword)
       (unless (eql 42 (symbol-value moved)) (error "Lost original cell")))
