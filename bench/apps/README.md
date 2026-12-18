@@ -1,5 +1,26 @@
 # Application comparison with SBCL
 
+## Performance branch at ccbf2560
+
+All fourteen workloads passed three times on both systems. On this
+Intel Core Ultra 7 255H running Linux x86-64, EGCL was faster on
+warm pixel sums and audio mixing, recursive Fibonacci and Ironclad
+compilation. CL-PPCRE compilation was within 1%. SBCL used less idle
+memory throughout. First calls remained expensive. The audio mix
+took 2.41 seconds on EGCL and 34 ms on SBCL before warming up.
+
+![Application time and memory at ccbf2560](comparison-ccbf2560.svg)
+
+[Suite medians](comparison-ccbf2560.tsv) use CPUs 2 and 3 and three
+fresh processes per workload with SBCL 2.6.11. The runner completed
+EGCL before starting SBCL. CL-JSON took 5.24 vs 0.81 seconds (6.46×).
+The [21 randomized CL-JSON groups](../characters/json-ccbf2560.svg)
+used fresh matched controls and gave 5.04 vs 0.92 seconds (5.47×).
+The different gaps show the uncertainty of a short sequential run.
+Babel and CL-PPCRE matching remain 35.5× and 22.1× slower, respectively.
+
+## Earlier comparison at a2d16d3d5
+
 EGCL summed grayscale pixels **14.2× faster** and mixed audio blocks
 **1.5× faster** on the second call. First-call latency matters for
 short jobs. EGCL took 1.95 s for the first audio mix against SBCL's
