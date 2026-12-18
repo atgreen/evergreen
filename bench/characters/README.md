@@ -1016,3 +1016,26 @@ specific. Subtracting reported GC leaves a median 3.276 s on default
 EGCL versus 0.819 s on default SBCL. Background work can overlap the
 timed interval. The 32 + 64 MiB setting ranged from 2.87 to 3.94 s,
 so small differences between larger budgets remain uncertain.
+
+### Matched wall times at e7b8832f
+
+[Median times and individual observations](json-e7b8832f.svg) · [All 81 measurements](json-e7b8832f.csv)
+
+Fresh processes on Linux x86-64, Core Ultra 7 255H, CPUs 2 and 3,
+automatic T2. These runs reused the eeef5066 binary. Verification
+and builds shared the host on CPUs 0 and 1. Compare within groups.
+Differences from e036784d do not isolate the effect of any change.
+
+| Workload | eeef5066 | e7b8832f | SBCL 2.6.11 | Reduction | Gap closed | EGCL / SBCL |
+|---|---:|---:|---:|---:|---:|---:|
+| CL-JSON | 12.2205 s | 4.1308 s | 1.0196 s | 66.20% | 72.22% | 4.05× |
+| YASON | 1.8027 s | 0.9070 s | 0.0295 s | 49.68% | 50.51% | 30.75× |
+
+CL-JSON improved in all 21 randomized groups. The median paired
+reduction was 66.99% (95% bootstrap interval 64.85–67.59%). Median
+CPU fell from 12.99 to 4.79 seconds. Median peak RSS rose by 160 KiB
+from 356,328 KiB. Another 2.09 seconds would bring elapsed time to
+twice SBCL's. YASON improved in all six alternating groups. The
+median paired reduction was 51.30% (95% interval 35.66–63.16%).
+See the [matched CL-JSON stacks](../apps/flame-e7b8832f.svg) for
+a separate breakdown after warmup.
