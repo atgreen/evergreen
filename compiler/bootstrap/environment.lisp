@@ -800,7 +800,7 @@
               (literal i)
               (when (= (incf i) (length control)) (return-from parse-format-plan nil))
               (push (case (char control i)
-                      ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d)
+                      ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d) ((#\f #\F) :f)
                       (#\~ "~") (#\% (string #\Newline))
                       (#\@ (unless (and (< (incf i) (length control))
                                          (char= #\[ (char control i)))

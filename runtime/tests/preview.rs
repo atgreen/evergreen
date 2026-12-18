@@ -805,6 +805,7 @@ fn format_plans_and_dynamic_controls() {
             ("dynamic", "\"n=19\"\n", 20),
             ("ordered", "\"20 21 21 22\"\n", 0),
             ("generic", "\"20\"\n", 1),
+            ("fixed", "\"20.0/-2.5\"\n", 0),
             (
                 "iteration",
                 "\"1,20/3!\"\n\"1,20/3!\"\n\",20,\"\n\"20\"\n",

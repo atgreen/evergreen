@@ -503,6 +503,17 @@
     (%send out ">")
     (%get-output-stream-string out)))
 
+(defun %plan-text (op value control)
+  (when (eq op :f)
+    (let ((x (%fmt-float-arg value)))
+      (return-from %plan-text
+        (if x (%fmt-fixed-text x nil nil nil nil)
+            (%object-text value nil 10 control)))))
+  ;; ~D and explicit radices never print a radix marker.
+  (%object-text value (eq op :s)
+                (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
+                control (and *print-radix* (member op '(:s :a)) t)))
+
 (defun %render-plan (dest plan args control)
   (let ((out (%open)) (frames nil) (lower 0) (mid (%mid-line dest)))
     (labels ((bad () (%invalid-format control))
@@ -551,16 +562,16 @@
                             (setf plan (aref frame 1) args (aref frame 2)))))))
             (otherwise
              (if (stringp op) (emit op)
-                 (let ((v (take)))
-                   ;; ~D and explicit radices never print a radix marker.
-                   (emit (%object-text v (eq op :s)
-                                       (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
-                                       control
-                                       (and *print-radix* (member op '(:s :a)) t)))))))))
+                 (emit (%plan-text op (take) control)))))))
       (%send dest (%get-output-stream-string out)))))
 
 (defun %run-plan (destination plan &rest args)
-  (%render-plan destination plan args nil))
+  ;; A single conversion already supplies fresh text. Resolve the
+  ;; destination before printing, as in the multi-operation renderer.
+  (if (and args plan (null (cdr plan)) (member (car plan) '(:d :f :a :s)))
+      (progn (%mid-line destination)
+             (%send destination (%plan-text (car plan) (car args) nil)))
+      (%render-plan destination plan args nil)))
 
 (defun %format (destination control &rest args)
   (if (functionp control)
