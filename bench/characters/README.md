@@ -920,3 +920,26 @@ and builds. Below are medians of the paired changes.
 Cycles fell in all 18 pairs. CL-PPCRE instructions increased in three
 pairs by 0.34–1.28%. This series isolates the change against the
 preceding compiler. The preceding section contains the SBCL control.
+
+### Guarded field access and precise stack maps at e036784d
+
+[Paired changes](access-e036784d.svg) · [All 60 counter rows](access-e036784d.csv)
+
+The default and release images use different compiler configurations.
+Compare each row with its own baseline. Each pair reversed the previous
+order on CPUs 2 and 3, with tests and builds on other cores. The two-pair
+estimates are preliminary.
+
+In warmed CL-JSON branch traces, calls originating in the release
+writer fell from 11.47% to 0.02% of sampled calls. The reader accounted
+for 6.30% before and had no sampled calls afterward. Guarded field
+access cut median release cycles by 5.97% on CL-JSON and 3.39% on
+CL-PPCRE. Babel used 0.64% more cycles across six pairs, including one
+12.76% increase. The default already optimized hot readers and writers
+after promotion. Its CL-JSON cycle reduction was 1.77%.
+
+Precise stack maps then cut default CL-JSON cycles by another 1.79%.
+WRITE-JSON-CHARS shrank from 3,030 to 2,937 bytes. SBCL emitted 446
+bytes. READ-JSON-STRING-CHAR still cleared 28 stack words on entry.
+These counters isolate individual changes. The last 21-group wall
+time comparison against SBCL at ccbf2560 showed a 5.47× gap.
