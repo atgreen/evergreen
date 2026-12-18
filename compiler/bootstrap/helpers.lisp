@@ -303,6 +303,7 @@
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
                    (pack-local-homes core))
+                 (fit-home-limit core)
                  (let* ((descriptors (loop for op in (core-function-operations core)
                                            when (eq (second op) :structure)
                                              collect (fourth op)))
