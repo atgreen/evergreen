@@ -35,7 +35,13 @@
              (let ((target (%output-target stream)))
                (if (stringp target)
                    (and (plusp (length target)) (not (eql (char target (1- (length target))) #\Newline)))
-                   (%output-mid-line stream))))
+                   ;; An extensible chunk ends at the stream position.
+                   ;; Complete strings and terminal writes use the flag.
+                   (let ((chunk (car (%output-chunks stream))))
+                     (if (consp chunk)
+                         (not (eql (char (car chunk) (1- (- (%output-size stream) (cdr chunk))))
+                                   #\Newline))
+                         (%output-mid-line stream))))))
             ((%input-p stream) (%input-mid-line stream))
             ((%gray-stream-p stream) (not (%gray :start-line-p stream)))
             (t (some #'%mid-line (broadcast-stream-streams stream)))))))
@@ -68,9 +74,10 @@
     ;; Write through immediately, including before a non-local exit.
     (if target
         (dotimes (i (length text)) (vector-push-extend (char text i) target))
-        (let ((size (+ (%output-size destination) (length text))))
-          (setf (%output-chunks destination) (cons text (%output-chunks destination)))
-          (setf (%output-size destination) size))))
+        (when (plusp (length text))
+          (let ((size (+ (%output-size destination) (length text))))
+            (setf (%output-chunks destination) (cons text (%output-chunks destination)))
+            (setf (%output-size destination) size)))))
   nil)
 
 ;; DEST is always a private, freshly allocated string. Keep the scalar
@@ -124,7 +131,6 @@
                 (setf (char buffer (+ pos i)) (char string (+ start i))))
               (%copy-into-buffer buffer pos string start n))
           (setf (%output-size stream) (+ size n))
-          (setf (%output-mid-line stream) (not (eql (char buffer (1- (+ pos n))) #\Newline)))
           (return-from %write-string string))))
     (let ((copy (make-string n)))
       (%copy-into-buffer copy 0 string start n)
@@ -147,8 +153,7 @@
             (setf chunk (cons (make-string capacity) size))
             (setf (%output-chunks stream) (cons chunk chunks))))
         (setf (char (car chunk) (- size (cdr chunk))) ch)
-        (setf (%output-size stream) (1+ size))
-        (setf (%output-mid-line stream) (not (eql ch #\Newline))))
+        (setf (%output-size stream) (1+ size)))
       (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch)))
   ch)
 
