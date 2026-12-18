@@ -1,5 +1,31 @@
 # Generic function dispatch
 
+## Printing integers at 47966821
+
+![First-batch YASON and offset timings with CPU stacks](dispatch-47966821.svg)
+
+EGCL's 512-byte T1 PRINC entry delegated to FORMAT and its 9,556-byte
+control interpreter. SBCL's 316-byte PRINC reached its integer output
+routine through OUTPUT-OBJECT. EGCL now sends fresh digits directly
+for non-pretty integer output. It still checks the stream and honors
+the current print base and radix. The [inclusive profiles](paths-47966821.csv)
+put first-batch PRINC at 290 ms before and 27 ms after. No samples
+remained under the control interpreter. On the second batch PRINC
+fell from 233 to 30 ms, versus about 13 ms on SBCL.
+
+[Six fresh groups](dispatch-47966821.csv) alternated bee2031e, 47966821,
+SBCL 2.6.11 and the reverse on CPUs 2 and 3. YASON fell from 437 to
+269 ms, still 12.8× the SBCL median of 21 ms. The independent
+[hexadecimal listing](output.lisp) fell from 136 to 18 ms. Feed it
+to each executable and check OUTPUT-PASSED. Paired median ratios were
+0.617 [0.442, 0.896] and 0.193 [0.120, 0.208] using the bootstrap
+procedure below. Both improvements held in all six groups.
+
+[Four alternating control pairs](controls-47966821.csv) gave mean cycle
+changes of −1.63% for JSON and +2.20% for CL-PPCRE. The Babel mean
+of −13.0% includes a −43% outlier. The host was shared.
+
+
 ## Simple vectors and string streams at bee2031e
 
 ![Elapsed times and matched first-batch YASON stacks](dispatch-bee2031e.svg)

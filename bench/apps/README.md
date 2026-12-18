@@ -1,5 +1,21 @@
 # Application comparison with SBCL
 
+## Full suite at bee2031e
+
+![Application elapsed times and retained memory](comparison-bee2031e.svg)
+
+All 28 [application and runtime pairs](comparison-bee2031e.tsv) passed
+three times with concurrent tests on other cores. EGCL led on seven
+rows. First brightness and mix remained at 8 and 15 ms. Retained memory
+was higher throughout, with JSON at 356 versus 35 MiB.
+
+JSON took 3.710 versus 0.833 s (4.45×), leaving 2.043 s to reach 2×.
+CL-PPCRE matching took 765 versus 147 ms. Ironclad compilation rose
+from 7.20 to 9.48 s and Tak rose from 32 to 64 ms. SBCL compilation
+times also varied widely. The [alternating comparisons](../dispatch/README.md)
+show a smaller CL-PPCRE regression and no clear JSON difference.
+
+
 ## Full suite and CL-JSON at 9a925807
 
 ![Time and retained memory for both systems](comparison-9a925807.svg)
