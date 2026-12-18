@@ -101,3 +101,8 @@
 (let ((x 0)) (list (ldb (byte 8 4) (progn (incf x) -17)) (ldb (byte 5 81) (progn (incf x) (ash 3 82))) x))
 (list (ldb (byte 62 1) -1) (ldb (byte 8 100) -99) (ldb (byte 62 62) -4611686018427387904) (ldb (byte 9 70) 4611686018427387903))
 (handler-case (ldb (byte 8 3) 'bad) (type-error () :type))
+(defun sign-check (x) (if (plusp x) :pos (if (minusp x) :neg :zero)))
+(mapcar #'sign-check (list 0 1 -1 -4611686018427387904 4611686018427387903 1/3 -1/7 1.5d0 -0.0d0 -0.4 (ash 1 91) (- (ash 1 91))))
+(let ((i 0)) (list (if (plusp (incf i)) i :fail) (if (minusp (decf i 2)) i :fail) i))
+(handler-case (sign-check 'bad) (type-error () :type))
+(handler-case (if (minusp (complex 1 2)) :negative :other) (type-error () :type))

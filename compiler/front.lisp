@@ -1519,6 +1519,18 @@ slots. Assign each ID before following any edge, including backedges."
                           (emit :label alternative)
                           (branch-if-false no vars else)
                           (emit :label done)))))
+                 ;; A sign predicate in branch position needs only the
+                 ;; checked real comparison. Evaluate its argument once.
+                 ((and (consp x) (consp (cdr x)) (null (cddr x))
+                       (or (eq (car x) (standard-name s "PLUSP"))
+                           (eq (car x) (standard-name s "MINUSP")))
+                       (not (member (car x) (environment-shadowed env)))
+                       (not (member (car x) (environment-notinline env)))
+                       (world-number-package (session-world s)))
+                  (let ((value (expr (second x) vars)) (zero (constant 0)))
+                    (if (eq (car x) (standard-name s "PLUSP"))
+                        (compare-branch zero value else)
+                        (compare-branch value zero else))))
                  ;; Only tagged fixnums can use word equality here.
                  ;; Save the operand once for the ordinary ZEROP call
                  ;; on floats, bignums, ratios, complex values and errors.
