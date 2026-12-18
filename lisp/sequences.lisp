@@ -823,6 +823,8 @@
              (unless (%equalp (aref a i) (aref b i)) (return-from %equalp nil)))
            t))
         ((or (vectorp a) (symbolp a) (stringp a)) nil)
+        ;; EQUALP compares pathnames as EQUAL does.
+        ((equal a b) t)
         ;; Structures of one type with EQUALP slots. The MOP library reads
         ;; them; a unit without it has no structures to compare.
         (t (let ((parts (and (fboundp 'find-symbol)
