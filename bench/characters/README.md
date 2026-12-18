@@ -618,3 +618,31 @@ instructions, branches and branch misses from just before GO through
 BENCH-DONE. The second pair reverses order. Counts include compiler
 work. The two pairs help identify work saved while verification runs
 on other CPUs. Separate elapsed trials are needed to quantify speed.
+
+### Verified 50% checkpoint at ccbf2560
+
+[Elapsed time chart](json-ccbf2560.svg) · [All 81 samples in run order](json-ccbf2560.csv)
+
+Five CL-JSON round trips took **5.0447 seconds** at ccbf2560, down
+54.65% from 11.1230 at eeef5066. The new build was faster in all
+21 randomized groups. The median paired reduction was 54.64% with
+a 95% bootstrap interval of **52.12–57.02%**. CPU time fell from
+11.87 to 5.76 seconds. Median peak RSS increased by 1.6 MiB from
+348.1 to 349.7 MiB. SBCL used 132.8 MiB at peak.
+
+SBCL took 0.9218 seconds. EGCL closed 59.58% of the original time
+difference and still took **5.47×** as long. Reaching twice SBCL's
+time on this workload requires another 3.20 seconds of savings.
+
+The independent YASON integer and string encoder improved in all six
+groups. Elapsed medians fell 39.77% from 1.2948 to 0.7799 seconds,
+with a paired reduction of 39.95% (95% interval 30.94–44.20%).
+CPU medians fell from 1.3681 to 0.8578 seconds. SBCL took 0.021
+seconds, leaving a 37.14× gap. SBCL CPU and memory for YASON were
+unavailable. Empty CSV fields indicate missing measurements.
+
+The machine, dependencies, affinity, warmup, sampling and bootstrap
+procedure match the 4e2bc06a comparison above. We finished the
+previous preview tests before starting the new groups. Both workloads
+ran without concurrent builds. Machine speed varied between sessions,
+so compare each candidate with the controls in its own groups.

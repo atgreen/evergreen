@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="824" viewBox="0 0 1080 824">
+<title>Evergreen Common Lisp • ccbf2560 compared with eeef5066 and SBCL</title>
+<rect width="1080" height="824" fill="#f6f9fb"/>
+<style>text{font:18px system-ui,sans-serif;fill:#19354a;font-variant-numeric:tabular-nums}.title{font-size:34px;font-weight:700}.head{font-size:22px;font-weight:650}.note{font-size:16px;fill:#456074}.gain{font-size:23px;font-weight:700;fill:#096857}</style>
+<text class="title" x="44" y="60">Evergreen Common Lisp · JSON performance</text>
+<text class="note" x="44" y="94">Median elapsed seconds on Linux x86-64. Each panel has its own scale. Dots show individual runs.</text>
+<rect x="28" y="126" width="1024" height="310" rx="12" fill="white"/><text class="head" x="52" y="168">CL-JSON · five round trips</text><text class="gain" x="1026" y="168" text-anchor="end">54.6% less time</text>
+<text x="52" y="219">EGCL eeef5066</text><rect x="229" y="203" width="555.16" height="20" rx="3" fill="#75899d"/><text x="1026" y="219" text-anchor="end">11.1230 s</text>
+<circle cx="675.15" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="750.89" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="758.11" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="836.38" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="784.16" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="826.95" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="804.01" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="763.85" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="811.91" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="807.83" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="799.11" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="869.00" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="858.77" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="741.08" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="757.74" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="836.93" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="808.27" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="716.32" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="716.78" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="729.03" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="674.28" cy="230" r="3" fill="#75899d" opacity=".6"/>
+<text x="52" y="271">EGCL ccbf2560</text><rect x="229" y="255" width="251.79" height="20" rx="3" fill="#00796a"/><text x="1026" y="271" text-anchor="end">5.0447 s</text>
+<circle cx="463.09" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="447.42" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="482.35" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="533.45" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="485.26" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="483.68" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="511.93" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="470.13" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="480.79" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="481.81" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="473.49" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="484.71" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="531.54" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="441.95" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="539.44" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="490.26" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="460.14" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="452.31" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="478.09" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="457.07" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="431.00" cy="282" r="3" fill="#00796a" opacity=".6"/>
+<text x="52" y="323">SBCL 2.6.11</text><rect x="229" y="307" width="46.01" height="20" rx="3" fill="#b66219"/><text x="1026" y="323" text-anchor="end">0.9218 s</text>
+<circle cx="268.50" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="273.88" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="273.09" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="282.80" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="283.24" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="268.93" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="275.92" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="285.61" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="282.35" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="268.99" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="287.00" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="279.56" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="275.01" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="269.15" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="278.23" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="278.08" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="272.82" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="268.64" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="268.50" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="287.22" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="268.72" cy="334" r="3" fill="#b66219" opacity=".6"/>
+<text class="note" x="52" y="379">21 groups · 21 faster with ccbf2560 · 59.6% of the gap closed · 5.47× SBCL time remaining</text>
+<text class="note" x="52" y="408">Median paired time ratio 0.454 · 95% bootstrap interval 0.430–0.479</text>
+<rect x="28" y="459" width="1024" height="310" rx="12" fill="white"/><text class="head" x="52" y="501">YASON · three encodes of integers and strings</text><text class="gain" x="1026" y="501" text-anchor="end">39.8% less time</text>
+<text x="52" y="552">EGCL eeef5066</text><rect x="229" y="536" width="553.33" height="20" rx="3" fill="#75899d"/><text x="1026" y="552" text-anchor="end">1.2948 s</text>
+<circle cx="767.07" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="790.60" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="776.03" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="779.21" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="785.44" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<circle cx="869.00" cy="563" r="3" fill="#75899d" opacity=".6"/>
+<text x="52" y="604">EGCL ccbf2560</text><rect x="229" y="588" width="333.28" height="20" rx="3" fill="#00796a"/><text x="1026" y="604" text-anchor="end">0.7799 s</text>
+<circle cx="643.96" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="564.00" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="562.72" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="560.69" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="561.84" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<circle cx="561.53" cy="615" r="3" fill="#00796a" opacity=".6"/>
+<text x="52" y="656">SBCL 2.6.11</text><rect x="229" y="640" width="8.97" height="20" rx="3" fill="#b66219"/><text x="1026" y="656" text-anchor="end">0.0210 s</text>
+<circle cx="239.26" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="237.55" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="237.97" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="238.40" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="237.97" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<circle cx="237.97" cy="667" r="3" fill="#b66219" opacity=".6"/>
+<text class="note" x="52" y="712">6 groups · 6 faster with ccbf2560 · 40.4% of the gap closed · 37.14× SBCL time remaining</text>
+<text class="note" x="52" y="741">Median paired time ratio 0.600 · 95% bootstrap interval 0.558–0.691</text>
+<text class="note" x="44" y="805">Intel Core Ultra 7 255H · CPUs 2 and 3 · Default EGCL tiering · Fresh processes · December 2026</text></svg>
