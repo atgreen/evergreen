@@ -1002,11 +1002,14 @@
 (defun %ensure-receiver-profile (name)
   ;; The application's symbol plist can be replaced independently.
   ;; EQUAL keeps separately read (SETF name) keys together.
+  ;; EMIT-PRIMARY-LINE checks for exactly 16 slots. Required arity
+  ;; is fixed for a generic, so slot 15 holds either unary reader
+  ;; offsets or a binary primary. Changing methods clears both uses.
   (unless (%read-cell '*receiver-profiles* nil)
     (setf *receiver-profiles* (make-hash-table :test 'equal)))
   (or (gethash name *receiver-profiles*)
       (setf (gethash name *receiver-profiles*)
-            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil nil))))
+            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil))))
 
 (defun %observe-receiver (profile methods receiver &optional receiver-classes)
   ;; The live entry roots this same profile in its literal pool. Keep
@@ -1014,7 +1017,7 @@
   (unless (eq methods (aref profile 0))
     (setf (aref profile 11) nil (aref profile 12) nil
           (aref profile 13) (1+ (or (aref profile 13) 0))
-          (aref profile 14) nil (aref profile 15) nil (aref profile 16) nil
+          (aref profile 14) nil (aref profile 15) nil
           (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
@@ -1203,7 +1206,7 @@
              (null (fourth (car descriptor))) (%class-pair-methods methods))
     (let ((left (%primitive-index a)) (right (%primitive-index b)))
       (when (and left right)
-        (setf (svref profile 16)
+        (setf (svref profile 15)
               (vector methods left right (second (car sorted)))))))
   (cond ((%receiver-only-methods methods)
          (%cache-primary profile sorted a index methods))
@@ -1345,7 +1348,7 @@
 (defun %dispatch-two (name state a b profile)
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch-two (%combined-dispatch name state (list a b))))
-  (let ((methods (car state)) (pair (svref profile 16)))
+  (let ((methods (car state)) (pair (svref profile 15)))
     (when (and pair (eq methods (svref pair 0))
                (null (fourth (cadr state)))
                (eql (svref pair 1) (%primitive-index a))
