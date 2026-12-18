@@ -3,13 +3,19 @@
 high-performance, self-hosting implementation of ANSI Common Lisp,
 following the architecture and implementation plan in this repository.
 
-Make ordinary Common Lisp applications faster on x86-64 Linux.
-Start with the CL-JSON round trip in bench/apps. Find where the
-default build spends time and allocates memory. Fix the largest
-avoidable cost wherever it lives in EGCL's Lisp library, runtime,
-T1 or T2. Compare with optimized SBCL and demonstrate that the
-improvement transfers to other programs.
+Explain and close the order-of-magnitude execution gap with optimized
+SBCL on x86-64 Linux. Start with ordinary, undeclared Common Lisp.
+Find out what EGCL does for every character, call and dynamic variable
+access that SBCL can avoid. Measure how much each difference costs in
+a real application. Fix the largest demonstrated cause wherever it
+lives in the library, runtime, native calling convention, T1 or T2.
 
+The first milestone is to halve the default CL-JSON round-trip time
+relative to eeef5066 and demonstrate a measurable gain from the same
+changes in an independent application. Then bring the round trip
+within 2x of matched SBCL and continue toward parity and beyond.
+These are interim engineering targets. Preserve the release criteria
+below and report the remaining gap at every checkpoint.
 Continue autonomously toward the release criteria below.
 
 PROJECT IDENTITY
@@ -165,6 +171,83 @@ Preserve the following fundamental design decisions.
    GDB JIT integration, platform unwind information and the facilities
    needed by SLIME and SLY.
 
+EXPLAIN THE EXECUTION GAP
+
+Start with the evidence at eeef5066. One Linux x86-64 application
+run took 8.80 seconds in EGCL and 0.80 seconds in SBCL for CL-JSON.
+A separate diagnostic run measured the following totals over five
+rounds. The two runs have different timing conditions. Reproduce
+both on the current machine before drawing conclusions.
+
+    Phase          EGCL      EGCL GC       SBCL    EGCL / SBCL
+    Build records  0.356 s   0.155 s    0.029 s       12.3x
+    Encode         7.166 s   0.457 s    0.759 s        9.4x
+    Decode         7.158 s   0.493 s    0.535 s       13.4x
+
+GC accounted for about 7.5% of measured EGCL time. Even subtracting
+all reported EGCL GC time leaves decoding over 12x slower. Allocation
+itself, initialization, barriers and cache effects remain possible
+costs. Telling both encoders the row type still left a large gap.
+Treat these observations as leads. No single cause is established.
+
+FIRST EXPERIMENT
+
+Follow one hot path from DECODE-JSON-STRING down to character access.
+Use the same source, data and observable result on both systems.
+Build a small executable comparison in bench/ that anyone can rerun.
+
+1. Begin with a checksum over a string using CHAR. Compare a direct
+   loop with a separately compiled helper called once per character.
+   Use a matched NOTINLINE control and verify the call survived.
+   Vary string length and invocation count independently to separate
+   fixed setup cost from cost per character. Include non-ASCII data.
+
+2. Measure one change at a time. Compare lexical and special access,
+   moving a dynamic binding outside versus inside the loop, direct
+   calls versus FUNCALL, and string indexing versus READ-CHAR on a
+   string stream. Add PEEK-CHAR and the decoder's actual control flow
+   incrementally. Verify the checksum and final stream position.
+   Keep each variant's semantics identical across implementations.
+
+3. Compare default EGCL, T1 alone and optimized SBCL. Record the
+   installed tier of each hot caller and callee after warmup. Where
+   useful, isolate T1-to-T2 and T2-to-T1 calls and compare them with
+   same-tier calls. Check what happens when definitions change.
+
+4. Place the executed loop and callee disassemblies side by side.
+   Trace argument passing, frame setup, stack checks, safepoints,
+   dynamic lookup, multiple-value handling, boxing, indirect calls,
+   Rust transitions and spills. Distinguish operations executed on
+   every iteration from cold branches. Count instructions and cycles
+   per character with hardware counters where available. Otherwise
+   report elapsed time per character and the limits of static counts.
+
+5. Test whether the largest difference also occurs in the real
+   decoder. Count executions in a separate instrumented run. Multiply
+   the measured extra cost per operation by its frequency to estimate
+   seconds lost, then test that prediction with a controlled change.
+   Avoid adding overlapping caller and callee costs. Record predicted
+   savings, observed savings and unexplained time. If the experiment
+   explains little, follow the next measured path in decode or encode.
+
+SELECTING AND VERIFYING FIXES
+
+Rank candidates by avoidable application seconds and reach across
+programs. Prefer removing repeated work at its source. If the evidence
+points to a shared ABI or representation cost, prototype a compatible
+change and measure it across both tiers before committing to a redesign.
+Check library algorithms and temporary objects with equal care. Use
+the T2 coverage inventory below to select relevant tools. Completing
+that inventory is secondary to reducing measured application costs.
+
+For each milestone rebuild the baseline and candidate under matched
+conditions. Report median time for each, the ratio to contemporaneous
+SBCL and the fraction of the original time gap closed, computed as
+(baseline - candidate) / (baseline - SBCL) when baseline exceeds SBCL.
+Select an independent application that exercises the same operation
+before tuning. Explain any regressions. Retain inconclusive results.
+Keep the standard JSON workload, validation and dependencies unchanged.
+
 APPLICATION PERFORMANCE
 
 Use Beads for dependencies, current status and evidence. Keep the
@@ -173,7 +256,8 @@ Use these steps to choose the next change.
 
 1. Reproduce the gap. Run make and then
    python3 bench/apps/run.py --runs 3 json
-   as a first check. Record the revision, machine, versions, inputs
+   python3 bench/apps/diagnose-json.py
+   as separate checks. Record the revision, machine, versions, inputs
    and results. Keep the original workload and its checksum intact.
    It builds 20,000 records, encodes and decodes them, then sums
    their IDs, five times. Measure these phases separately in a
@@ -668,7 +752,7 @@ Use the existing design as a strong starting point while remaining
 willing to revise decisions when implementation evidence warrants it.
 
 When blocked on one task, pursue independent ready work in the
-application performance cycle above. Ask for guidance when a product
+execution gap investigation above. Ask for guidance when a product
 decision, unavailable resource or irreversible action requires user
 involvement.
 
@@ -710,6 +794,8 @@ self-hosting, independently usable Common Lisp implementation that:
 - Loads and runs substantial real-world Common Lisp software.
 - Provides practical interactive development and debugging tools.
 - Meets the documented performance acceptance criteria.
+- Demonstrates the CL-JSON milestones above with reproducible evidence
+  linking reduced execution costs to gains in a second application.
 - Has reproducible benchmark evidence supporting its performance
   claims.
 - Has accurate user, developer, build and architecture documentation.
