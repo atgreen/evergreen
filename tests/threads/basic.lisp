@@ -177,6 +177,19 @@
                (progn (egcl-ext:gc :full t)
                       (loop for x across *old-floats* always (typep x 'double-float))))))
 
+;; Single floats are immediates: threads compute with them, mixed with
+;; fixnums, without the heap lock, and get the same results as one thread.
+(check "single-floats"
+       (let ((ts (loop for k below 4 collect
+                   (let ((k k))
+                     (egcl-thread:make-thread
+                      (lambda ()
+                        (let ((x 0.0) (above 0))
+                          (dotimes (i 20000 (list x above))
+                            (setq x (+ x (* 0.5 (mod i 4))))
+                            (when (> (* 1.5 i) (+ k 29000)) (incf above))))))))))
+         (mapcar #'egcl-thread:join-thread ts)))
+
 ;; Closures made on a thread's private pages survive collections, work
 ;; from other threads and can start new threads.
 (defvar *old-closures* (make-array 500 :initial-element nil))

@@ -20,6 +20,7 @@ socket-wait (T 7)
 cas (0 1 1 NIL :TAIL :A :B 1 0 #(-3 :B))
 atomic-incf (120000 -120000)
 private-floats ((50000.0d0 50000.0d0 50000.0d0 50000.0d0 50000.0d0 50000.0d0) T)
+single-floats ((15000.0 666) (15000.0 665) (15000.0 665) (15000.0 664))
 private-closures ((1799970000 1800030000 1800090000 1800150000 1800210000 1800270000) T 42)
 load (0)
 load-package "THREAD-TESTS"

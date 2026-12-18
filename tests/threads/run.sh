@@ -18,20 +18,32 @@ for file in tests/threads/*.lisp; do
     fi
 done
 
-# Fixnum division in parallel threads boxes its result in each thread's
-# buffer without the heap lock (eg2-ynwn.23). EGCL_LOCK_TRACE counts the
-# locked fallbacks; a buffer that is never refilled makes it one per call.
+# While threads run, these need no heap lock (eg2-ynwn.21, .23): fixnum
+# division, whose result goes in the thread's buffer; single-float
+# arithmetic; exact fixnum operations that cannot allocate; and stores
+# into nursery conses. EGCL_LOCK_TRACE counts the locked fallbacks.
 trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(progn
   (mapc (function egcl-thread:join-thread)
         (loop repeat 4 collect
           (egcl-thread:make-thread
-            (lambda () (let ((s 0)) (dotimes (i 300000 s) (incf s (mod i 7))))))))
+            (lambda ()
+              (let ((s 0) (f 0.0))
+                (dotimes (i 300000 s)
+                  (incf s (mod i 7))
+                  (setq f (* 1.5 (mod i 3)))
+                  (let ((c (list 0 0)))
+                    (setf (car c) i)
+                    (rplacd c i))
+                  (incf s (numerator i))
+                  (incf s (/ (* 2 i) 2)))))))))
   (uiop:quit))' 2>&1)
-locked=$(awk '$NF == "locked_key" {n += $2} END {print n + 0}' <<<"$trace")
-if (( locked < 1000 )); then
-    echo "PASS fixnum division without the heap lock ($locked locked)"
-else
-    echo "FAIL fixnum division took the heap lock $locked times for 1.2M divisions"
-    status=1
-fi
+for site in locked_key locked_arithmetic locked_store_slot locked_symbol_cell; do
+    locked=$(awk -v site=$site '$NF == site {n += $2} END {print n + 0}' <<<"$trace")
+    if (( locked < 1000 )); then
+        echo "PASS $site without the heap lock ($locked locked)"
+    else
+        echo "FAIL $site took the heap lock $locked times for 1.2M operations"
+        status=1
+    fi
+done
 exit $status
