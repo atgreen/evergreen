@@ -3282,14 +3282,14 @@ slots. Assign each ID before following any edge, including backedges."
                     (when (= count 2) (x64-linked-writer c slot desc nil))
                     (when (= count 1) (x64-linked-reader c slot desc)))))))))))
 
-(defun emit-core-t1 (core id revision &optional local-rest double-map-encoder)
+(defun emit-core-t1 (core id revision &optional local-rest packed-loop-encoder)
   (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (profiled-loop-headers core)
                             (core-function-minimum core) (core-function-rest-p core)
                             nil nil nil nil nil nil nil nil nil nil
                             (and local-rest (core-function-stack-rest-site core))
-                            nil nil nil t nil (image-accessor-guard core) nil double-map-encoder)))
+                            nil nil nil t nil (image-accessor-guard core) nil packed-loop-encoder)))
 
 (defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region

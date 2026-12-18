@@ -2368,7 +2368,7 @@
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
                         (forward-joins (not (or shuffle selected))) wide-named-loads reader-guard
-                        unused-store-results double-map-encoder)
+                        unused-store-results packed-loop-encoder)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -2635,8 +2635,8 @@
              (if shuffle
                  (funcall shuffle op id c #'load-home #'store-home operands)
                  (progn
-                   (assert (eq op :double-map))
-                   (funcall double-map-encoder c operands #'load-home #'store-home))))
+                   (assert (member op '(:double-map :octet-sum)))
+                   (funcall packed-loop-encoder c operands #'load-home #'store-home))))
             (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))

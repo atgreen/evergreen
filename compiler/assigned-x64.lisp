@@ -1985,7 +1985,7 @@
         (funcall store out-sum 6)))))
 
 #+egcl
-(defun lower-octet-sum (core observations)
+(defun lower-octet-sum (core)
   ;; Only the terminal counted reduction can discard its temporaries.
   ;; Keep the prefix (including LENGTH) and the entire scalar loop.
   (let* ((ops (core-function-operations core))
@@ -1995,11 +1995,8 @@
              (take (op)
                (let ((row (pop tail))) (check (eq (second row) op)) row))
              (new (op &rest args) (list* (incf id) op args)))
-      (check (and suffix
-                  (loop for k from 0 below (length observations) by +helper-sample-width+
-                        thereis (and (eql (aref observations k) (caar suffix))
-                                     (dominant-profile-p (aref observations (1+ k))
-                                                         (aref observations (+ k 2)))))))
+      ;; The packed path checks layout, range and accumulator on every chunk.
+      (check suffix)
       (let* ((n (- (length ops) (length suffix)))
              (read (take :aref)) (flag (third read)) (add (take :add)) (copy (take :copy))
              (write (if (eq (second (car tail)) :copy) (take :copy) copy))
