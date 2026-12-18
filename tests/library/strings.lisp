@@ -43,3 +43,5 @@
 (defun distinct-pair (x y) (list (char/= x y) (funcall #'char-not-equal x y)))
 (list (distinct-pair #\a #\A) (distinct-pair #\a #\a) (distinct-pair #\a #\b))
 (let ((i 0)) (list (handler-case (char/= nil (progn (incf i) #\a)) (type-error () :bad)) i))
+(loop for i in '(4095 4096 8191 8192 8193) collect (let ((a (make-string 8197 :initial-element #\水)) (b (make-string 8201 :initial-element #\水))) (setf (char b (+ 5 i)) #\x) (string= a b :start1 1 :end1 8194 :start2 5 :end2 8198)))
+(let* ((s (make-string 8200 :initial-element #\λ)) (view (make-array 8194 :element-type 'character :displaced-to s :displaced-index-offset 2)) (flat (copy-seq view))) (setf (char s 8195) #\a) (list (string= view flat :end1 8192 :end2 8192) (string= view flat) (string= view s :start2 2 :end2 8196)))
