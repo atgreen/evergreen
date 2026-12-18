@@ -1,4 +1,21 @@
 # Application comparison with SBCL
+
+## Full suite at 57637722
+
+![Time and memory before first-call vector maps](comparison-57637722.svg)
+
+All 28 [application and runtime pairs](comparison-57637722.tsv) passed
+three times. CL-JSON took 3.093 s versus 0.799 s with SBCL 2.6.11.
+Both clocks improved from df71baa8 while the ratio stayed at 3.87×.
+Reaching 2× here requires saving 1.495 s. Idle memory after JSON
+remained 356 versus 35 MiB, with higher EGCL retention on every row.
+
+EGCL led on five rows. Alexandria compilation moved behind SBCL
+(406 versus 363 ms). CL-PPCRE matching was 4.43× and Babel 6.16×.
+First audio mix took 2.164 s versus 34 ms despite a warm advantage
+of 30 versus 49 ms. Other tests ran concurrently on separate cores.
+Use paired measurements for attribution across revisions.
+
 ## Full suite at df71baa8
 
 ![Time and memory for EGCL and SBCL](comparison-df71baa8.svg)
