@@ -547,7 +547,8 @@
                    (compile-file-pathname input)))
          (symbols (make-hash-table :test #'equal))
          (data (make-array 64 :adjustable t :fill-pointer 0))
-         (root (copy-environment (session-root s))))
+         (root (copy-environment (session-root s)))
+         (warnings-p nil) (failure-p nil))
     (when (and (probe-file path)
                (equal (namestring *compile-file-truename*) (namestring (truename path))))
       (error "Output would replace the input"))
@@ -580,12 +581,17 @@
     (maphash (lambda (name state)
                (when state (setf (gethash name (session-functions s)) t)))
              (session-functions parent))
-    (call-with-source-reader
-     s (lambda ()
-         (with-open-file (file input :element-type '(unsigned-byte 8))
-           (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-           (with-input-from-string (in (source-text file))
-             (process-source s in print)))))
+    ;; WARNINGS-P and FAILURE-P (CLHS COMPILE-FILE): any warning, and any
+    ;; warning other than a STYLE-WARNING. The handler only notes them.
+    (handler-bind ((warning (lambda (c)
+                              (setf warnings-p t)
+                              (unless (typep c 'style-warning) (setf failure-p t)))))
+      (call-with-source-reader
+       s (lambda ()
+           (with-open-file (file input :element-type '(unsigned-byte 8))
+             (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
+             (with-input-from-string (in (source-text file))
+               (process-source s in print))))))
     (write-native-file path data)
     (let ((output (truename path)))
       (when verbose
@@ -596,7 +602,7 @@
                   (namestring output) (floor seconds 3600) (mod (floor seconds 60) 60)
                   (mod seconds 60) (mod ms 1000))
           (finish-output)))
-      (values output nil nil))))
+      (values output warnings-p failure-p))))
 
 (defun fasl-link (s link installed)
   (case link
