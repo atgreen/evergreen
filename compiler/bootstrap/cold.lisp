@@ -107,6 +107,18 @@
                   (or (find :logand ops :key #'second)
                       (find :svref ops :key #'second))))))))
 
+(defun retain-reader-callees (records bodies caller)
+  ;; The T1 linker has no optimizing backend. Only filter candidates
+  ;; here. T2 verifies the complete reader and guards its binding.
+  (dolist (op (core-function-operations caller))
+    (when (and (eq (second op) :call) (= (length op) 5))
+      (let* ((slot (fourth op)) (reader (aref bodies slot))
+             (ops (core-function-operations reader)))
+        (when (and (null (aref records slot)) (eq (second (first ops)) :structure)
+                   (eq (first (fourth (first ops))) :read)
+                   (eq (second (second ops)) :return) (null (cddr ops)))
+          (setf (aref records slot) (pack-linked-core reader)))))))
+
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
@@ -404,8 +416,16 @@
         (link-structures s bodies (lambda (name) (cdr (gethash name slots))))
         ;; Count only the linked unit. Transient helpers reuse definition 1.
         ;; A sparse archive uses the same definition numbers as the
-        ;; complete unit. Unselected definitions have no counters or Core.
-        (when archive (setf (aref archive 1) (make-array (length names) :initial-element nil)))
+        ;; complete unit. Keep direct structure readers of profiled
+        ;; helpers available for inlining without profiling each reader.
+        ;; Do this before the emission loop releases earlier callees.
+        (when archive
+          (let ((records (make-array (length names) :initial-element nil)))
+            (setf (aref archive 1) records)
+            (when (and sparse-heat (eq egcl.abi::*machine-target* :x64))
+              (dotimes (i (length names))
+                (when (profile-library-helper-p world (aref names i) (aref bodies i))
+                  (retain-reader-callees records bodies (aref bodies i)))))))
         (dotimes (i (length names))
           (let* ((core (aref bodies i)) (name (aref names i))
                  (egcl.abi::*profile-t1*

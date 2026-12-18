@@ -191,6 +191,12 @@ def check_saved_streams(call, dump, disabled):
         check_frame(dump, marker.replace(b"T2:", b"T1:"))
         if not disabled:
             check_frame(dump, marker)
+    if not disabled:
+        # Sparse bundles keep accessor Core for the caller. Check the
+        # linked binding guards even when the accessors never tier up.
+        code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
+        assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
+                   for i in range(len(code) - 9)) >= 4
     # Survive buffer growth and a collection with earlier chunks live.
     assert call(r'(let ((s (make-string-output-stream)) (expected (make-string 4097))) '
                 r'(dotimes (i 4097) (let ((c (if (evenp i) #\λ #\x))) '
