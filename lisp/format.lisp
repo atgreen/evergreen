@@ -67,7 +67,7 @@
   (%bignum-text value base))
 
 (defun %quoted-text (text)
-  (let ((out (%open)))
+  (let ((out (%open-buffered)))
     (%write-char #\" out)
     (dotimes (i (length text))
       (let ((c (char text i)))
@@ -122,7 +122,7 @@
          (e (- (max field 1) bias (if wide 52 23)))
          (default-wide (member *read-default-float-format* '(double-float long-float)))
          (marker (if wide (unless default-wide "d") (when default-wide "f")))
-         (out (%open)))
+         (out (%open-buffered)))
     (when (= field (1+ (* bias 2))) (%invalid-format control))
     (when (logbitp 31 hi) (%write-char #\- out))
     (multiple-value-bind (digits scale)
