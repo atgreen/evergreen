@@ -804,3 +804,43 @@ tested it again. Lowering negative conditions as branches removed
 43 bytes from the 896-byte scan. A separate DOLIST rewrite reduced
 it further to 758 bytes but increased cycles across all three
 applications, so the measurements above exclude that rewrite.
+
+### Instance allocation, dynamic scopes and T1 reads at be4dd948
+
+[Chart](numeric-be4dd948.svg) · [All 18 counter rows](numeric-be4dd948.csv)
+
+The two groups ran in opposite order on CPUs 0 and 1 with automatic
+promotion. Counters start after the application signals readiness.
+The table shows means in billions on Linux x86-64. Other validation
+ran on separate cores. These counts measure work. Elapsed time and
+memory need a separate comparison.
+
+| Application | 1aa11c72 cycles | be4dd948 cycles | Change | Instruction change | Cycles vs SBCL 2.6.11 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 17.273 | 16.616 | −3.80% | −2.65% | 5.85× |
+| CL-PPCRE | 7.720 | 7.621 | −1.28% | −2.43% | 13.93× |
+| Babel | 2.002 | 1.997 | −0.22% | −0.53% | 11.33× |
+
+Instance allocation now checks known sizes without reinserting them
+and clears only padding before filling a reused block. PROGV still
+evaluates both lists. An empty names list needs no control record.
+SBCL tests for NIL in the caller. EGCL formerly called a validator
+and entered the runtime twice even when there was nothing to bind.
+
+To isolate that case, use the loop in `bench/packages/progv.lisp`
+with both lists NIL and the outer value and restoration check set
+to 1. Four alternating groups gave median costs of 68.4 ns per
+iteration before e52dd5ed, 17.6 ns after and 5.5 ns on SBCL. The
+loop includes a special read and addition. SBCL reads a thread slot
+and conditionally selects the global word. At 6bf1e107 EGCL T1
+checks keyword adoption and the cached symbol identity in the
+caller. Each inline site adds 75 bytes. The T2 reader's share of
+CL-JSON samples fell from 109/6908 at 1aa11c72 to 44/7420, though
+CL-JSON cycles rose 1.07% in the isolated two-pair comparison.
+PPCRE cycles fell 0.97% and Babel cycles rose 0.63% in that test.
+
+T1 can now pass a literal directly from RAX to the next operation.
+An earlier experiment also forwarded computed values. After callee
+redefinition the runtime restored stack slots alone and the caller
+read a stale register. The retained version can reconstruct RAX by
+repeating a literal load. Copies still read their source normally.

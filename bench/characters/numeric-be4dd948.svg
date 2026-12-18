@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="910" height="494" viewBox="0 0 910 494" font-family="sans-serif" fill="#132b43"><title>User instructions and cycles in three application workloads</title><rect width="910" height="494" fill="#fafbfd"/>
+<text x="24" y="34" font-size="23" font-weight="700">Application work after allocation, dynamic binding and T1 changes</text>
+<text x="24" y="60" font-size="14" font-weight="400">Mean of two reversed runs on Linux x86-64 · billions of user instructions and cycles</text>
+<text x="220" y="95" font-size="16" font-weight="700">Instructions</text>
+<text x="572" y="95" font-size="16" font-weight="700">Cycles</text>
+<text x="24" y="125" font-size="15" font-weight="700">CL-JSON</text>
+<text x="112" y="125" font-size="13" font-weight="400">1aa11c72</text>
+<rect x="220" y="111" width="235.00" height="17" rx="2" fill="#8fa6bd"/>
+<text x="462.0" y="125" font-size="14" font-weight="400">48.794</text>
+<rect x="572" y="111" width="235.00" height="17" rx="2" fill="#8fa6bd"/>
+<text x="814.0" y="125" font-size="14" font-weight="400">17.273</text>
+<text x="112" y="154" font-size="13" font-weight="400">be4dd948</text>
+<rect x="220" y="140" width="228.78" height="17" rx="2" fill="#00776f"/>
+<text x="455.78283828448946" y="154" font-size="14" font-weight="400">47.503</text>
+<rect x="572" y="140" width="226.06" height="17" rx="2" fill="#00776f"/>
+<text x="805.0645438061257" y="154" font-size="14" font-weight="400">16.616</text>
+<text x="112" y="183" font-size="13" font-weight="400">SBCL 2.6.11</text>
+<rect x="220" y="169" width="42.42" height="17" rx="2" fill="#ae5626"/>
+<text x="269.41979266146194" y="183" font-size="14" font-weight="400">8.808</text>
+<rect x="572" y="169" width="38.64" height="17" rx="2" fill="#ae5626"/>
+<text x="617.6360650480912" y="183" font-size="14" font-weight="400">2.840</text>
+<text x="24" y="239" font-size="15" font-weight="700">CL-PPCRE</text>
+<text x="112" y="239" font-size="13" font-weight="400">1aa11c72</text>
+<rect x="220" y="225" width="235.00" height="17" rx="2" fill="#8fa6bd"/>
+<text x="462.0" y="239" font-size="14" font-weight="400">27.309</text>
+<rect x="572" y="225" width="235.00" height="17" rx="2" fill="#8fa6bd"/>
+<text x="814.0" y="239" font-size="14" font-weight="400">7.720</text>
+<text x="112" y="268" font-size="13" font-weight="400">be4dd948</text>
+<rect x="220" y="254" width="229.29" height="17" rx="2" fill="#00776f"/>
+<text x="456.2882223730734" y="268" font-size="14" font-weight="400">26.645</text>
+<rect x="572" y="254" width="231.98" height="17" rx="2" fill="#00776f"/>
+<text x="810.9827423949174" y="268" font-size="14" font-weight="400">7.621</text>
+<text x="112" y="297" font-size="13" font-weight="400">SBCL 2.6.11</text>
+<rect x="220" y="283" width="19.25" height="17" rx="2" fill="#ae5626"/>
+<text x="246.25106946253453" y="297" font-size="14" font-weight="400">2.237</text>
+<rect x="572" y="283" width="16.65" height="17" rx="2" fill="#ae5626"/>
+<text x="595.6476881214904" y="297" font-size="14" font-weight="400">0.547</text>
+<text x="24" y="353" font-size="15" font-weight="700">Babel</text>
+<text x="112" y="353" font-size="13" font-weight="400">1aa11c72</text>
+<rect x="220" y="339" width="235.00" height="17" rx="2" fill="#8fa6bd"/>
+<text x="462.0" y="353" font-size="14" font-weight="400">12.886</text>
+<rect x="572" y="339" width="235.00" height="17" rx="2" fill="#8fa6bd"/>
+<text x="814.0" y="353" font-size="14" font-weight="400">2.002</text>
+<text x="112" y="382" font-size="13" font-weight="400">be4dd948</text>
+<rect x="220" y="368" width="233.76" height="17" rx="2" fill="#00776f"/>
+<text x="460.76343593598824" y="382" font-size="14" font-weight="400">12.818</text>
+<rect x="572" y="368" width="234.49" height="17" rx="2" fill="#00776f"/>
+<text x="813.4946537527179" y="382" font-size="14" font-weight="400">1.997</text>
+<text x="112" y="411" font-size="13" font-weight="400">SBCL 2.6.11</text>
+<rect x="220" y="397" width="14.26" height="17" rx="2" fill="#ae5626"/>
+<text x="241.25701878123726" y="411" font-size="14" font-weight="400">0.782</text>
+<rect x="572" y="397" width="20.70" height="17" rx="2" fill="#ae5626"/>
+<text x="599.7003710012726" y="411" font-size="14" font-weight="400">0.176</text>
+<text x="24" y="474" font-size="13" font-weight="400">Each row group scales to its own starting build. Counters cover the application phase only.</text>
+</svg>
