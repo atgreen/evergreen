@@ -181,7 +181,16 @@ pub(super) struct Team {
     stopping: AtomicBool,
     // Heat of each primary-window profile site before parallel mode.
     frozen: Mutex<Vec<(usize, u32)>>,
+    // Hot entry counters with a T2 request, by when it was first made.
+    requests: Mutex<std::collections::HashMap<usize, Instant>>,
+    // Compiled T2 entries waiting for a safepoint to install them.
+    installs: Mutex<Vec<super::live::EntryCandidate>>,
+    installs_ready: AtomicBool,
 }
+
+/// How long a hot entry counter keeps counting while its T2 code is
+/// requested, before it freezes as one that cannot be promoted.
+const PROMOTION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Team {
     pub fn busy(&self) -> bool {
@@ -364,8 +373,14 @@ impl Team {
     }
 
     pub(super) fn end_collection(&self) {
-        let mut state = self.state.lock().unwrap();
         EPOCH.fetch_add(1, Ordering::AcqRel);
+        self.end_stop();
+    }
+
+    /// Restart the other threads after a stop that moved no object, so
+    /// they keep their allocation buffers.
+    fn end_stop(&self) {
+        let mut state = self.state.lock().unwrap();
         state.stop = false;
         self.stopping.store(false, Ordering::SeqCst);
         self.wake.notify_all();
@@ -702,9 +717,13 @@ impl Worker {
 
 unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if fp & 1 != 0 {
-        // A hot entry counter, every 16K calls. Freeze it while other
-        // threads may run the same code; thaw restores this heat.
+        // A hot entry counter, every 16K calls: request T2 code for it.
+        // Freeze one that cannot be promoted while other threads may run
+        // the same code; thaw restores this heat.
         if let Some(team) = unsafe { parallel(&*exec) } {
+            if unsafe { team.request_entry(&mut *exec, fp - 1, pc) } {
+                return 0;
+            }
             let heat = std::ptr::with_exposed_provenance_mut::<u32>(fp - 1);
             let mut frozen = team.frozen.lock().unwrap();
             let value = unsafe { heat.read() };
@@ -716,6 +735,65 @@ unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> u
         0
     } else {
         unsafe { super::poll(exec, fp, pc) }
+    }
+}
+
+impl Team {
+    /// Request T2 code for a hot entry counter from any thread, as a lone
+    /// thread's checkpoint does, and queue code that is ready for the next
+    /// safepoint. False once promotion is out of reach.
+    unsafe fn request_entry(&self, exec: &mut Execution, counter: usize, definition: usize) -> bool {
+        if unsafe { exec.context.cast::<PollContext>().as_ref() }.is_none_or(|c| c.live.is_none()) {
+            return false;
+        }
+        if exec.pending != 0
+            || unsafe { (*exec.chain.cast::<super::control::Chain>()).suspended_transfer() }
+        {
+            return true;
+        }
+        let first = *self.requests.lock().unwrap().entry(counter).or_insert_with(Instant::now);
+        if first.elapsed() > PROMOTION_WAIT {
+            return false;
+        }
+        // Every thread shares the poll context. Its live state changes
+        // only under the heap lock, or with the other threads stopped.
+        let candidate = {
+            let _heap = self.lock_heap();
+            let ctx = unsafe { &mut *exec.context.cast::<PollContext>() };
+            super::live::entry_candidate(ctx, counter, definition)
+        };
+        if let Some(candidate) = candidate {
+            self.installs.lock().unwrap().push(candidate);
+            self.installs_ready.store(true, Ordering::Release);
+            exec.poll = Some(super::poll);
+            exec.poll_requested = true;
+        }
+        true
+    }
+
+    /// Install queued T2 entries with every other thread stopped, so no
+    /// thread walks the code registry while it grows. Called at a poll.
+    /// False when another thread holds a stop; the caller parks for it.
+    unsafe fn install_entries(&self, exec: &mut Execution) -> bool {
+        if !self.begin_collection(exec.thread_id) {
+            return false;
+        }
+        {
+            let _heap = self.lock_heap();
+            unsafe { self.install_now(exec) };
+        }
+        self.end_stop();
+        true
+    }
+
+    /// Install queued T2 entries. Only with no other thread running Lisp.
+    unsafe fn install_now(&self, exec: &mut Execution) {
+        let ctx = unsafe { &mut *exec.context.cast::<PollContext>() };
+        let mut installs = self.installs.lock().unwrap();
+        self.installs_ready.store(false, Ordering::Release);
+        for candidate in installs.drain(..) {
+            super::live::install_entry(ctx, candidate);
+        }
     }
 }
 
@@ -1484,18 +1562,25 @@ unsafe fn enter_parallel(exec: &mut Execution) {
         // already frozen values.
         let fresh = frozen.is_empty();
         // Code loaded at run time lives in the helper arena's window.
-        let windows = std::iter::once((ctx.profiles, ctx.profile_base)).chain(
+        let windows = std::iter::once((ctx.profiles, ctx.profile_base, ctx.bodies)).chain(
             ctx.helpers
                 .as_deref()
-                .map(|arena| (&arena.code.profiles, arena.code.base.as_ptr())),
+                .map(|arena| (&arena.code.profiles, arena.code.base.as_ptr(), &arena.code.bodies[..])),
         );
         // Entry counters keep counting until their checkpoint finds them
-        // hot, so moderate use during parallel phases still informs
-        // promotion. Other sites sit in loops and freeze at once.
-        for (profiles, base) in windows.filter(|_| fresh) {
-            let looping = profiles
+        // hot and requests T2 code. Other sites sit in loops and freeze at
+        // once, as do the entries of functions with a rest list: T1 has no
+        // checkpoint there, so every call from every thread would write
+        // the counter (a generic * through %* did, 6x slower on 4 threads).
+        for (profiles, base, bodies) in windows.filter(|_| fresh) {
+            let rest: std::collections::HashSet<(u32, u32)> = bodies
                 .iter()
-                .filter(|(site, _)| site.kind != crate::abi::PROFILE_ENTRY);
+                .filter(|b| b.metadata.rest_start.is_some())
+                .map(|b| (b.metadata.definition, b.metadata.revision))
+                .collect();
+            let looping = profiles.iter().filter(|(site, _)| {
+                site.kind != crate::abi::PROFILE_ENTRY || rest.contains(&(site.definition, site.revision))
+            });
             for (_, &offset) in looping {
                 let heat = unsafe { base.add(offset).cast::<u32>() };
                 frozen.push((heat.expose_provenance(), unsafe { heat.read() }));
@@ -1523,12 +1608,18 @@ pub(super) unsafe fn leave_parallel_if_idle(exec: &mut Execution) {
 /// Restore direct helpers and counter heat once no worker remains.
 unsafe fn leave_parallel(exec: &mut Execution) {
     exec.parallel = false;
+
     if !exec.local_objects.is_null() {
         let mut local = unsafe { Box::from_raw(exec.local_objects.cast::<crate::heap::objects::LocalObjects>()) };
         exec.local_objects = std::ptr::null_mut();
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.adopt(&mut local);
     }
     if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
+        // The last worker has gone: install what it left queued.
+        if !exec.context.is_null() {
+            unsafe { team.install_now(exec) };
+        }
+        team.requests.lock().unwrap().clear();
         for (address, heat) in team.frozen.lock().unwrap().drain(..).rev() {
             unsafe { std::ptr::with_exposed_provenance_mut::<u32>(address).write(heat) };
         }
@@ -1562,6 +1653,9 @@ pub(super) unsafe fn parallel<'a>(exec: &Execution) -> Option<&'a Team> {
 pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize, pc: usize) -> usize {
     loop {
         if !team.stopping() {
+            if team.installs_ready.load(Ordering::Acquire) && unsafe { team.install_entries(exec) } {
+                continue;
+            }
             let needed = {
                 let _heap = team.lock_heap();
                 let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };

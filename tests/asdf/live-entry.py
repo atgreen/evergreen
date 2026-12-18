@@ -70,6 +70,38 @@ if platform.machine() == "x86_64":
                for row in log), log[:5]
 
 
+# Hot code on worker threads reaches T2 while they run: an entry
+# counter's checkpoint requests the code and the next safepoint installs
+# it. Workers stop once the leaf is promoted (eg2-ynwn.11).
+def drive(n):
+    s = 0
+    for i in range(n):
+        s = ((s + i) * 7 + 3) & 65535
+    return s
+
+
+if platform.machine() == "x86_64":
+    leaf = "'loop-worker::parallel-leaf"
+    out, log = run(f"""(egcl-ext:function-tier {leaf})
+(defun chunks () (loop repeat 2000 do (loop-worker::parallel-drive 100000) until (= 2 (egcl-ext:function-tier {leaf}))) (egcl-ext:function-tier {leaf}))
+(mapcar #'egcl-thread:join-thread (loop repeat 4 collect (egcl-thread:make-thread #'chunks)))
+(mapcar #'egcl-thread:join-thread (loop for n in '(1000 54321 100000) collect (let ((n n)) (egcl-thread:make-thread (lambda () (loop-worker::parallel-drive n))))))
+""")
+    assert out == ["1", "CHUNKS", "(2 2 2 2)", str([drive(n) for n in (1000, 54321, 100000)]).replace(",", "").replace("[", "(").replace("]", ")")], (out, log[:5])
+    assert any(row.startswith("T2\t") and "live-entry" in row and row.endswith('"LOOP-WORKER::PARALLEL-LEAF"')
+               for row in log), [row for row in log if not row.startswith("T1")][:10]
+
+    # T1 has no entry checkpoint in a function with a rest list. Its
+    # counter freezes for the parallel phase, so workers never write it.
+    rest = "'loop-worker::parallel-rest"
+    out, log = run(f"""(loop-worker::parallel-rest-drive 1000)
+(egcl-ext:function-invoke-count {rest})
+(mapcar #'egcl-thread:join-thread (loop repeat 4 collect (egcl-thread:make-thread (lambda () (loop-worker::parallel-rest-drive 100000)))))
+(egcl-ext:function-invoke-count {rest})
+""", mode="")
+    assert out[0] == "999" and out[2] == "(99999 99999 99999 99999)" and out[1] == out[3], (out, log[:5])
+
+
 out, log = run(f"""{tiers}
 (let ((x 0) (v nil)) (dotimes (i 2000000) (setq v ({version}) x ({step} x))) (list x (stringp v) {tiers}))
 {tiers}
