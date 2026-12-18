@@ -1,4 +1,46 @@
 # Application comparison with SBCL
+## Constant bit masks at a5f67632
+
+The compiler uses the complement of a constant mask to select the
+bits to keep. The remaining bits are disjoint, so adding them cannot
+carry. Other operand types still use the library. The [Babel stacks](flame-bitmask.svg)
+show no samples under binary LOGXOR, down from 90 ms. Binary LOGIOR
+still accounts for 45 ms. The [profile totals](flame-bitmask.csv)
+rose from 1.21 to 1.35 s in EGCL while SBCL fell from 0.39 to 0.29 s.
+The new profiles have 660 and 147 samples with no unknown leaves.
+Use the interleaved runs below to compare builds.
+
+[Mean main-thread cycles](bitmask-counters.csv) on CPUs 2 and 3
+compared both experiments with f5ef1e48. The broader experiment
+expanded both operators even when neither argument was constant.
+
+| Workload | All binary calls | Constant mask only |
+|---|---:|---:|
+| Babel, second request | +2.07% | −4.45% |
+| Babel, six runs after twelve warmups | −13.65% | −10.45% |
+| CL-JSON, second request | — | −0.43% |
+| CL-PPCRE, second request | — | −1.04% |
+
+The six-run rows use two pairs, the other rows four. In [ten alternating
+six-run pairs](bitmask-alternating.csv) on CPUs 0 and 1, the constant
+version won eight. Median elapsed fell from 1.399 to 1.237 s. The median
+paired ratio was 0.9272 with a 95% bootstrap interval of 0.8148–1.0031.
+Allocation matched. The elapsed file also includes the first five
+individual requests for each build.
+Two fresh CL-JSON comparisons on CPUs 0 and 1 disagreed. The
+[first seven groups](bitmask-json.csv) gave medians of 3.675 s before,
+3.887 s after and 0.924 s for SBCL, a **4.21× gap**. The paired ratio
+was 1.0569 with a 95% bootstrap interval of 0.9801–1.0814. The
+[repeat](bitmask-repeat.csv) gave 3.685, 3.648 and 1.160 s, a **3.14×
+gap**, with a paired ratio of 0.9829 and interval of 0.8920–1.0438.
+Neither series establishes a CL-JSON speedup.
+
+[CL-JSON after twelve warmups](flame-json-promoted.svg) still shows
+1.129 s of excess CPU time in decoding, 0.826 s in encoding and
+0.549 s in GC. [Within decoding](flame-json-promoted.csv), strings
+account for 315 ms, key processing 287 ms and number parsing 226 ms.
+EGCL had 15 unresolved leaves in 1,649 samples and SBCL five in 459.
+
 ## Babel after automatic promotion at f5ef1e48
 
 The [steady-state flamegraphs](flame-babel-steady.svg) cover six checked

@@ -1,0 +1,1995 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1250" viewBox="0 0 1440 1250" font-family="sans-serif" fill="#152c41"><rect width="1440" height="1250" fill="#fafbfc"/>
+<text x="35.0" y="43" font-size="26" font-weight="700">CL-JSON    /    Where the main thread spends its time</text>
+<text x="35.0" y="73" font-size="16" font-weight="400">Five batches after twelve warmups   ·   Linux x86-64, CPUs 4 and 5   ·   EGCL a5f67632 with frame pointers   ·   SBCL 2.6.11</text>
+<text x="35.0" y="110" font-size="19" font-weight="700">Excess user CPU time by operation</text>
+<text x="35.0" y="138" font-size="15" font-weight="400">Widths show EGCL minus SBCL in seconds. GC is separate. Negative differences are in the CSV. The full stacks below include GC under its callers.</text>
+<g><title>Decode   EGCL 1.404 s   SBCL 0.275 s   difference +1.129 s</title><rect x="35.00" y="197" width="377.61" height="18" fill="#ef9e70"/>
+<text x="38.0" y="210" font-size="11" font-weight="400">Decode +1.13</text>
+</g>
+<g><title>Decode/Read string   EGCL 0.409 s   SBCL 0.094 s   difference +0.315 s</title><rect x="35.00" y="178" width="105.17" height="18" fill="#ffc087"/>
+<text x="38.0" y="191" font-size="11" font-weight="400">Read string</text>
+</g>
+<g><title>Decode/Key   EGCL 0.380 s   SBCL 0.094 s   difference +0.287 s</title><rect x="140.67" y="178" width="95.52" height="18" fill="#ffc087"/>
+<text x="143.7" y="191" font-size="11" font-weight="400">Key +0.29</text>
+</g>
+<g><title>Decode/Key/Convert   EGCL 0.255 s   SBCL 0.066 s   difference +0.189 s</title><rect x="140.67" y="159" width="62.93" height="18" fill="#ffdab0"/>
+<text x="143.7" y="172" font-size="11" font-weight="400">Convert</text>
+</g>
+<g><title>Decode/Key/Intern   EGCL 0.099 s   SBCL 0.022 s   difference +0.076 s</title><rect x="204.10" y="159" width="25.03" height="18" fill="#ffdab0"/>
+<text x="207.1" y="172" font-size="11" font-weight="400">In…</text>
+</g>
+<g><title>Decode/Key/Other   EGCL 0.027 s   SBCL 0.006 s   difference +0.021 s</title><rect x="229.62" y="159" width="6.57" height="18" fill="#ffdab0"/>
+</g>
+<g><title>Decode/Parse number   EGCL 0.249 s   SBCL 0.022 s   difference +0.226 s</title><rect x="236.69" y="178" width="75.30" height="18" fill="#ffc087"/>
+<text x="239.7" y="191" font-size="11" font-weight="400">Parse num…</text>
+</g>
+<g><title>Decode/Token   EGCL 0.210 s   SBCL 0.015 s   difference +0.195 s</title><rect x="312.49" y="178" width="64.73" height="18" fill="#ffc087"/>
+<text x="315.5" y="191" font-size="11" font-weight="400">Token</text>
+</g>
+<g><title>Decode/Other   EGCL 0.156 s   SBCL 0.051 s   difference +0.106 s</title><rect x="377.71" y="178" width="34.89" height="18" fill="#ffc087"/>
+<text x="380.7" y="191" font-size="11" font-weight="400">Oth…</text>
+</g>
+<g><title>Encode   EGCL 1.262 s   SBCL 0.437 s   difference +0.826 s</title><rect x="413.11" y="197" width="276.11" height="18" fill="#ef9e70"/>
+<text x="416.1" y="210" font-size="11" font-weight="400">Encode +0.83</text>
+</g>
+<g><title>Encode/Alist   EGCL 0.822 s   SBCL 0.221 s   difference +0.601 s</title><rect x="413.11" y="178" width="200.91" height="18" fill="#ffc087"/>
+<text x="416.1" y="191" font-size="11" font-weight="400">Alist +0.60</text>
+</g>
+<g><title>Encode/Other   EGCL 0.259 s   SBCL 0.060 s   difference +0.199 s</title><rect x="614.52" y="178" width="66.19" height="18" fill="#ffc087"/>
+<text x="617.5" y="191" font-size="11" font-weight="400">Other</text>
+</g>
+<g><title>Encode/Error   EGCL 0.181 s   SBCL 0.156 s   difference +0.025 s</title><rect x="681.21" y="178" width="8.01" height="18" fill="#ffc087"/>
+</g>
+<g><title>GC   EGCL 0.676 s   SBCL 0.127 s   difference +0.549 s</title><rect x="689.72" y="197" width="183.40" height="18" fill="#ef9e70"/>
+<text x="692.7" y="210" font-size="11" font-weight="400">GC +0.55</text>
+</g>
+<g><title>Other   EGCL 0.041 s   SBCL 0.015 s   difference +0.026 s</title><rect x="873.61" y="197" width="8.25" height="18" fill="#ef9e70"/>
+</g>
+<text x="35.0" y="250" font-size="19" font-weight="700">Call stacks    /    Read from the bottom up</text>
+<text x="35.0" y="276" font-size="15" font-weight="400">Both charts use 335 pixels per user CPU second. Hover for full names and inclusive times. T1 is blue, T2 teal, native frames gray and unresolved frames pink.</text>
+<text x="35.0" y="331" font-size="17" font-weight="700">EGCL     3.390 s</text>
+<g><title>BENCH-APP::RUN   3.390 s</title><rect x="35.00" y="710" width="1135.15" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="723" font-size="11" font-weight="400">RUN</text>
+</g>
+<g><title>T1:JSON::DECODE-JSON-FROM-STRING   1.690 s</title><rect x="35.00" y="691" width="565.60" height="18" fill="#86c5ee"/>
+<text x="38.0" y="704" font-size="11" font-weight="400">DECODE-JSON-FROM-STRING</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON   1.690 s</title><rect x="35.00" y="672" width="565.60" height="18" fill="#7bdac6"/>
+<text x="38.0" y="685" font-size="11" font-weight="400">DECODE-JSON</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON-ARRAY   1.690 s</title><rect x="35.00" y="653" width="565.60" height="18" fill="#7bdac6"/>
+<text x="38.0" y="666" font-size="11" font-weight="400">DECODE-JSON-ARRAY</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON   1.675 s</title><rect x="35.00" y="634" width="560.78" height="18" fill="#7bdac6"/>
+<text x="38.0" y="647" font-size="11" font-weight="400">DECODE-JSON</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON-OBJECT   1.663 s</title><rect x="35.00" y="615" width="556.65" height="18" fill="#7bdac6"/>
+<text x="38.0" y="628" font-size="11" font-weight="400">DECODE-JSON-OBJECT</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON   0.627 s</title><rect x="35.00" y="596" width="209.55" height="18" fill="#7bdac6"/>
+<text x="38.0" y="609" font-size="11" font-weight="400">DECODE-JSON</text>
+</g>
+<g><title>T2:JSON::READ-JSON-TOKEN   0.319 s</title><rect x="35.00" y="577" width="106.25" height="18" fill="#7bdac6"/>
+<text x="38.0" y="590" font-size="11" font-weight="400">READ-JSON-TOK…</text>
+</g>
+<g><title>T2:JSON::READ-JSON-NUMBER-TOKEN   0.296 s</title><rect x="35.00" y="558" width="98.67" height="18" fill="#7bdac6"/>
+<text x="38.0" y="571" font-size="11" font-weight="400">READ-JSON-NU…</text>
+</g>
+<g><title>T2:JSON::READ-JSON-NUMBER-TOKEN/LOCAL-0   0.123 s</title><rect x="35.00" y="539" width="40.82" height="18" fill="#7bdac6"/>
+<text x="38.0" y="552" font-size="11" font-weight="400">READ…</text>
+</g>
+<g><title>code::service_poll   0.093 s</title><rect x="35.00" y="520" width="30.49" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="533" font-size="11" font-weight="400">se…</text>
+</g>
+<g><title>code::collect_at_poll   0.093 s</title><rect x="35.00" y="501" width="30.49" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="514" font-size="11" font-weight="400">co…</text>
+</g>
+<g><title>walk::Homes::visit   0.093 s</title><rect x="35.00" y="482" width="30.49" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="495" font-size="11" font-weight="400">vi…</text>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.093 s</title><rect x="35.00" y="463" width="30.49" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="476" font-size="11" font-weight="400">ca…</text>
+</g>
+<g><title>heap::ConsSpace::collect   0.088 s</title><rect x="35.00" y="444" width="29.11" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="457" font-size="11" font-weight="400">co…</text>
+</g>
+<g><title>heap::ConsSpace::reclaim   0.025 s</title><rect x="35.00" y="425" width="7.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::sweep   0.010 s</title><rect x="35.00" y="406" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::retain   0.008 s</title><rect x="35.00" y="387" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::raw::RawTable&lt;T,A&gt;::remove_entry   0.004 s</title><rect x="35.00" y="368" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::raw::RawTable&lt;T,A&gt;::remove_entry   0.008 s</title><rect x="38.44" y="406" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.023 s</title><rect x="43.26" y="425" width="7.08" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.010 s</title><rect x="43.26" y="406" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Owners::insert   0.004 s</title><rect x="43.26" y="387" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::map::HashMap&lt;K,V,S,A&gt;::insert   0.004 s</title><rect x="43.26" y="368" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::trace   0.012 s</title><rect x="50.84" y="425" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::view   0.008 s</title><rect x="50.84" y="406" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::young   0.004 s</title><rect x="50.84" y="387" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::forward_slot   0.010 s</title><rect x="54.97" y="425" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.010 s</title><rect x="58.42" y="425" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::SlotCards::drain   0.004 s</title><rect x="61.86" y="425" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.006 s</title><rect x="65.99" y="520" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::store_slot   0.006 s</title><rect x="68.06" y="520" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::store   0.006 s</title><rect x="68.06" y="501" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::service_poll   0.109 s</title><rect x="76.32" y="539" width="36.00" height="18" fill="#cdd9e7"/>
+<text x="79.3" y="552" font-size="11" font-weight="400">ser…</text>
+</g>
+<g><title>code::collect_at_poll   0.109 s</title><rect x="76.32" y="520" width="36.00" height="18" fill="#cdd9e7"/>
+<text x="79.3" y="533" font-size="11" font-weight="400">col…</text>
+</g>
+<g><title>walk::Homes::visit   0.109 s</title><rect x="76.32" y="501" width="36.00" height="18" fill="#cdd9e7"/>
+<text x="79.3" y="514" font-size="11" font-weight="400">vis…</text>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.109 s</title><rect x="76.32" y="482" width="36.00" height="18" fill="#cdd9e7"/>
+<text x="79.3" y="495" font-size="11" font-weight="400">cal…</text>
+</g>
+<g><title>heap::ConsSpace::collect   0.093 s</title><rect x="76.32" y="463" width="30.49" height="18" fill="#cdd9e7"/>
+<text x="79.3" y="476" font-size="11" font-weight="400">co…</text>
+</g>
+<g><title>heap::Evacuation::scan_old   0.031 s</title><rect x="76.32" y="444" width="9.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.016 s</title><rect x="76.32" y="425" width="5.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Owners::insert   0.012 s</title><rect x="76.32" y="406" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::map::HashMap&lt;K,V,S,A&gt;::insert   0.012 s</title><rect x="76.32" y="387" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__libc_malloc2   0.004 s</title><rect x="80.45" y="406" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.029 s</title><rect x="86.65" y="444" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms   0.008 s</title><rect x="86.65" y="425" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::forward_slot   0.025 s</title><rect x="96.29" y="444" width="7.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::SlotCards::drain   0.004 s</title><rect x="104.56" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared   0.006 s</title><rect x="107.31" y="463" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms   0.004 s</title><rect x="109.38" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-INPUT::%UNREAD-CHAR   0.019 s</title><rect x="112.82" y="539" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-GRAY-STREAMS::GRAY-DISPATCH   0.012 s</title><rect x="112.82" y="520" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CLOS::%CLASS-INSTANCE-P   0.010 s</title><rect x="112.82" y="501" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CLOS::%STRUCTURE-LINEAGE   0.004 s</title><rect x="112.82" y="482" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CLOS::%STRUCTURE-ROW   0.004 s</title><rect x="114.20" y="482" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::packets::prepare   0.004 s</title><rect x="119.02" y="539" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.004 s</title><rect x="120.40" y="539" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>egcl_closure_entry   0.006 s</title><rect x="134.17" y="558" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-INPUT::%PEEK-CHAR   0.006 s</title><rect x="136.24" y="558" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.004 s</title><rect x="138.30" y="558" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::DECODE-JSON-ARRAY   0.230 s</title><rect x="141.75" y="577" width="76.63" height="18" fill="#7bdac6"/>
+<text x="144.7" y="590" font-size="11" font-weight="400">DECODE-JS…</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON   0.140 s</title><rect x="141.75" y="558" width="46.33" height="18" fill="#7bdac6"/>
+<text x="144.7" y="571" font-size="11" font-weight="400">DECOD…</text>
+</g>
+<g><title>T2:JSON::DECODE-JSON-STRING   0.121 s</title><rect x="141.75" y="539" width="40.13" height="18" fill="#7bdac6"/>
+<text x="144.7" y="552" font-size="11" font-weight="400">DECO…</text>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-GET   0.023 s</title><rect x="141.75" y="520" width="7.08" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-INPUT::%CLOSE   0.012 s</title><rect x="141.75" y="501" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%CLOSE-WRAPPER   0.012 s</title><rect x="141.75" y="482" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%CLOSE-OUTPUT   0.004 s</title><rect x="141.75" y="463" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.008 s</title><rect x="145.88" y="501" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::allocate_vector   0.004 s</title><rect x="145.88" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::filled_string   0.004 s</title><rect x="145.88" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::INIT-STRING-STREAM-ACCUMULATOR   0.014 s</title><rect x="149.32" y="520" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.012 s</title><rect x="149.32" y="501" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.010 s</title><rect x="149.32" y="482" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::aggregate_instance   0.008 s</title><rect x="149.32" y="463" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.006 s</title><rect x="149.32" y="444" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%SYMBOL-VALUE   0.012 s</title><rect x="154.14" y="520" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%CURRENT-VALUE   0.004 s</title><rect x="154.14" y="501" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="154.14" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%PROGV-NAMES   0.010 s</title><rect x="158.28" y="520" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%SELF-VALUED-P   0.006 s</title><rect x="158.28" y="501" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::control   0.010 s</title><rect x="161.72" y="520" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-ADD   0.008 s</title><rect x="165.16" y="520" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.008 s</title><rect x="165.16" y="501" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::READ-JSON-STRING-CHAR   0.008 s</title><rect x="167.92" y="520" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.006 s</title><rect x="167.92" y="501" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.004 s</title><rect x="170.67" y="520" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::READ-JSON-TOKEN   0.014 s</title><rect x="182.38" y="539" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.008 s</title><rect x="182.38" y="520" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%PEEK-CHAR   0.004 s</title><rect x="185.13" y="520" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::READ-JSON-TOKEN   0.021 s</title><rect x="188.58" y="558" width="6.39" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%PEEK-CHAR   0.012 s</title><rect x="188.58" y="539" width="3.63" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-INPUT::%NONSPACE-P   0.004 s</title><rect x="188.58" y="520" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.008 s</title><rect x="192.71" y="539" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ACCUMULATOR-GET-SEQUENCE   0.019 s</title><rect x="195.46" y="558" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%COERCE   0.016 s</title><rect x="195.46" y="539" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%RESULT-TYPE   0.008 s</title><rect x="195.46" y="520" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MEMBER   0.004 s</title><rect x="198.22" y="520" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::ACCUMULATOR-ADD   0.010 s</title><rect x="201.66" y="558" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="201.66" y="539" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.010 s</title><rect x="205.11" y="558" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%PROGV-NAMES   0.006 s</title><rect x="208.55" y="558" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%SYMBOL-VALUE   0.006 s</title><rect x="210.62" y="558" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%CURRENT-VALUE   0.006 s</title><rect x="210.62" y="539" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::PEEK-JSON-TOKEN   0.004 s</title><rect x="212.68" y="558" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::DECODE-JSON-STRING   0.070 s</title><rect x="218.88" y="577" width="22.92" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-ADD   0.021 s</title><rect x="218.88" y="558" width="6.39" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.016 s</title><rect x="218.88" y="539" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::READ-JSON-STRING-CHAR   0.010 s</title><rect x="225.77" y="558" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.006 s</title><rect x="225.77" y="539" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%SYMBOL-VALUE   0.008 s</title><rect x="229.21" y="558" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::INIT-STRING-STREAM-ACCUMULATOR   0.006 s</title><rect x="231.97" y="558" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.006 s</title><rect x="231.97" y="539" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.006 s</title><rect x="231.97" y="520" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::aggregate_instance   0.004 s</title><rect x="231.97" y="501" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.004 s</title><rect x="231.97" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-GET   0.006 s</title><rect x="234.03" y="558" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-INPUT::%CLOSE   0.004 s</title><rect x="234.03" y="539" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%CLOSE-WRAPPER   0.004 s</title><rect x="234.03" y="520" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.004 s</title><rect x="236.10" y="558" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::control   0.004 s</title><rect x="237.47" y="558" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%PROGV-NAMES   0.004 s</title><rect x="238.85" y="558" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::ACCUMULATOR-ADD-KEY   0.465 s</title><rect x="245.05" y="596" width="155.14" height="18" fill="#7bdac6"/>
+<text x="248.1" y="609" font-size="11" font-weight="400">ACCUMULATOR-ADD-KEY</text>
+</g>
+<g><title>T2:JSON::CAMEL-CASE-TO-LISP   0.310 s</title><rect x="245.05" y="577" width="103.49" height="18" fill="#7bdac6"/>
+<text x="248.1" y="590" font-size="11" font-weight="400">CAMEL-CASE-TO…</text>
+</g>
+<g><title>T2:JSON::CAMEL-CASE-TRANSFORM   0.146 s</title><rect x="245.05" y="558" width="48.40" height="18" fill="#7bdac6"/>
+<text x="248.1" y="571" font-size="11" font-weight="400">CAMEL…</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%STRING-UPCASE   0.072 s</title><rect x="245.05" y="539" width="23.60" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CONVERT-CASE   0.064 s</title><rect x="245.05" y="520" width="20.85" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CHAR-UPCASE   0.023 s</title><rect x="245.05" y="501" width="7.08" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:CHAR   0.008 s</title><rect x="245.05" y="482" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%COPY-SEQ   0.019 s</title><rect x="252.63" y="501" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ   0.019 s</title><rect x="252.63" y="482" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN   0.010 s</title><rect x="252.63" y="463" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::helpers::install   0.004 s</title><rect x="256.07" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SIZE   0.008 s</title><rect x="258.82" y="501" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%LIST*   0.060 s</title><rect x="269.15" y="539" width="19.47" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.029 s</title><rect x="269.15" y="520" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.029 s</title><rect x="269.15" y="501" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.029 s</title><rect x="269.15" y="482" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.029 s</title><rect x="269.15" y="463" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.029 s</title><rect x="269.15" y="444" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.012 s</title><rect x="269.15" y="425" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.006 s</title><rect x="273.29" y="425" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::forward_slot   0.006 s</title><rect x="275.35" y="425" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPLICE-TAIL   0.016 s</title><rect x="278.80" y="520" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%NRECONC   0.014 s</title><rect x="278.80" y="501" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::control::symbol_cell   0.006 s</title><rect x="278.80" y="482" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::store   0.004 s</title><rect x="278.80" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::save_rest   0.006 s</title><rect x="284.31" y="520" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::pop_value   0.004 s</title><rect x="286.37" y="520" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CONVERT-CASE   0.004 s</title><rect x="289.13" y="539" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ENDP   0.004 s</title><rect x="290.50" y="539" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPLICE-TAIL   0.004 s</title><rect x="291.88" y="539" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::CAMEL-CASE-SPLIT   0.119 s</title><rect x="293.95" y="558" width="39.44" height="18" fill="#7bdac6"/>
+<text x="296.9" y="571" font-size="11" font-weight="400">CAME…</text>
+</g>
+<g><title>code::service_poll   0.029 s</title><rect x="293.95" y="539" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.029 s</title><rect x="293.95" y="520" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.029 s</title><rect x="293.95" y="501" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.029 s</title><rect x="293.95" y="482" width="9.14" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.025 s</title><rect x="293.95" y="463" width="7.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.012 s</title><rect x="293.95" y="444" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.004 s</title><rect x="293.95" y="425" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Owners::insert   0.004 s</title><rect x="293.95" y="406" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::map::HashMap&lt;K,V,S,A&gt;::insert   0.004 s</title><rect x="293.95" y="387" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.004 s</title><rect x="298.08" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::forward_slot   0.004 s</title><rect x="299.46" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%LOWER-CASE-P   0.019 s</title><rect x="303.59" y="539" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CHAR-UPCASE   0.014 s</title><rect x="303.59" y="520" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:CHAR   0.006 s</title><rect x="303.59" y="501" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ   0.019 s</title><rect x="309.79" y="539" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ALLOCATE   0.010 s</title><rect x="309.79" y="520" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%UPPER-CASE-P   0.012 s</title><rect x="315.99" y="539" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CHAR-DOWNCASE   0.012 s</title><rect x="315.99" y="520" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.008 s</title><rect x="320.12" y="539" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%VECTOR-KIND   0.004 s</title><rect x="322.87" y="539" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%APPLY-JOIN   0.037 s</title><rect x="333.89" y="558" width="11.90" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%JOIN   0.029 s</title><rect x="333.89" y="539" width="9.14" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::JSON-INTERN   0.099 s</title><rect x="349.04" y="577" width="32.56" height="18" fill="#7bdac6"/>
+<text x="352.0" y="590" font-size="11" font-weight="400">JSO…</text>
+</g>
+<g><title>T1:#:LAMBDA2382   0.095 s</title><rect x="349.04" y="558" width="31.18" height="18" fill="#86c5ee"/>
+<text x="352.0" y="571" font-size="11" font-weight="400">T1…</text>
+</g>
+<g><title>T1:EGCL.XC::TARGET-INTERN   0.093 s</title><rect x="349.04" y="539" width="30.49" height="18" fill="#86c5ee"/>
+<text x="352.0" y="552" font-size="11" font-weight="400">TA…</text>
+</g>
+<g><title>T1:EGCL.XC::FIND-IN-TARGET-PACKAGE   0.090 s</title><rect x="349.04" y="520" width="29.80" height="18" fill="#86c5ee"/>
+<text x="352.0" y="533" font-size="11" font-weight="400">FI…</text>
+</g>
+<g><title>T1:EGCL-PACKAGES::%FIND-SYMBOL   0.051 s</title><rect x="349.04" y="501" width="16.72" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.035 s</title><rect x="349.04" y="482" width="11.21" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH-SYNCHRONIZED   0.031 s</title><rect x="349.04" y="463" width="9.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%GETHASH-UNLOCKED   0.027 s</title><rect x="349.04" y="444" width="8.45" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-HASH::%MATCHES   0.010 s</title><rect x="349.04" y="425" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%EQUAL   0.010 s</title><rect x="349.04" y="406" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%EQUAL-STRING-BLOCKS   0.004 s</title><rect x="349.04" y="387" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%HASH   0.004 s</title><rect x="352.49" y="425" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%PACKAGE-ENTRIES   0.006 s</title><rect x="360.75" y="482" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.039 s</title><rect x="366.26" y="501" width="12.59" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%GETHASH-UNLOCKED   0.031 s</title><rect x="366.26" y="482" width="9.83" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-HASH::%MATCHES   0.014 s</title><rect x="366.26" y="463" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%EQUAL   0.012 s</title><rect x="366.26" y="444" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%HASH   0.008 s</title><rect x="371.08" y="463" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%EQUAL-HASH   0.008 s</title><rect x="371.08" y="444" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::helpers::install   0.004 s</title><rect x="371.08" y="425" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::service_poll   0.027 s</title><rect x="382.10" y="577" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.027 s</title><rect x="382.10" y="558" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.027 s</title><rect x="382.10" y="539" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.027 s</title><rect x="382.10" y="520" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.025 s</title><rect x="382.10" y="501" width="7.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::forward_slot   0.008 s</title><rect x="382.10" y="482" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.008 s</title><rect x="384.85" y="482" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.008 s</title><rect x="384.85" y="463" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Owners::insert   0.008 s</title><rect x="384.85" y="444" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::map::HashMap&lt;K,V,S,A&gt;::insert   0.008 s</title><rect x="384.85" y="425" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.004 s</title><rect x="387.61" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::symbol_cell   0.008 s</title><rect x="391.05" y="577" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.004 s</title><rect x="393.81" y="577" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="393.81" y="558" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::PARSE-NUMBER   0.249 s</title><rect x="400.69" y="596" width="82.83" height="18" fill="#7bdac6"/>
+<text x="403.7" y="609" font-size="11" font-weight="400">PARSE-NUMB…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%PARSE-INTEGER   0.060 s</title><rect x="400.69" y="577" width="19.47" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%LESS   0.021 s</title><rect x="400.69" y="558" width="6.39" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%DIGIT-CHAR-P   0.019 s</title><rect x="407.58" y="558" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%LESS   0.012 s</title><rect x="407.58" y="539" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::PARSE-NUMBER/LOCAL-0   0.043 s</title><rect x="420.67" y="577" width="13.96" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%FLOAT   0.037 s</title><rect x="420.67" y="558" width="11.90" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::arithmetic   0.019 s</title><rect x="420.67" y="539" width="5.70" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>bignum::Rat::to_float_bits   0.014 s</title><rect x="420.67" y="520" width="4.32" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>bignum::mag_shl   0.008 s</title><rect x="420.67" y="501" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>malloc   0.004 s</title><rect x="423.42" y="501" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-NUMBERS::%FLOAT-OF-INTEGER   0.008 s</title><rect x="426.86" y="539" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::arithmetic   0.008 s</title><rect x="426.86" y="520" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>data::Real::decode_pair   0.004 s</title><rect x="426.86" y="501" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.006 s</title><rect x="433.06" y="558" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%EXPT   0.033 s</title><rect x="435.13" y="577" width="10.52" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::arithmetic   0.014 s</title><rect x="435.13" y="558" width="4.32" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>malloc   0.004 s</title><rect x="435.13" y="539" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%REAL-EXPT   0.008 s</title><rect x="439.95" y="558" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%ZEROP   0.008 s</title><rect x="439.95" y="539" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%NUMBER-EQUAL   0.006 s</title><rect x="439.95" y="520" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%ZEROP   0.004 s</title><rect x="442.70" y="558" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%STRING-LEFT-TRIM   0.029 s</title><rect x="446.15" y="577" width="9.14" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%TRIM-STRING   0.029 s</title><rect x="446.15" y="558" width="9.14" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ   0.006 s</title><rect x="446.15" y="539" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%NEW-RESTART   0.014 s</title><rect x="455.79" y="577" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::aggregate_instance   0.012 s</title><rect x="455.79" y="558" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.010 s</title><rect x="455.79" y="539" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::hash::BuildHasher::hash_one   0.008 s</title><rect x="455.79" y="520" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::arithmetic   0.012 s</title><rect x="460.61" y="577" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>data::small_ratio_op   0.004 s</title><rect x="460.61" y="558" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CHAR-UPCASE   0.010 s</title><rect x="464.74" y="577" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ   0.006 s</title><rect x="468.19" y="577" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::DECODE-JSON-STRING   0.218 s</title><rect x="484.03" y="596" width="72.50" height="18" fill="#7bdac6"/>
+<text x="487.0" y="609" font-size="11" font-weight="400">DECODE-JS…</text>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-GET   0.029 s</title><rect x="484.03" y="577" width="9.14" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-INPUT::%CLOSE   0.016 s</title><rect x="484.03" y="558" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%CLOSE-WRAPPER   0.006 s</title><rect x="484.03" y="539" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%CONCATENATED-STREAM-P   0.004 s</title><rect x="486.09" y="539" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.008 s</title><rect x="489.54" y="558" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%COPY-INTO-BUFFER   0.004 s</title><rect x="489.54" y="539" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::INIT-STRING-STREAM-ACCUMULATOR   0.025 s</title><rect x="493.67" y="577" width="7.76" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.019 s</title><rect x="493.67" y="558" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.016 s</title><rect x="493.67" y="539" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::aggregate_instance   0.008 s</title><rect x="493.67" y="520" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.008 s</title><rect x="493.67" y="501" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::hash::BuildHasher::hash_one   0.004 s</title><rect x="493.67" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="499.87" y="558" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.023 s</title><rect x="501.93" y="577" width="7.08" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::READ-JSON-STRING-CHAR   0.023 s</title><rect x="509.51" y="577" width="7.08" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.021 s</title><rect x="509.51" y="558" width="6.39" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-ADD   0.023 s</title><rect x="517.08" y="577" width="7.08" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.016 s</title><rect x="517.08" y="558" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%SYMBOL-VALUE   0.021 s</title><rect x="524.66" y="577" width="6.39" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%CURRENT-VALUE   0.010 s</title><rect x="524.66" y="558" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="524.66" y="539" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.019 s</title><rect x="531.55" y="577" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.014 s</title><rect x="531.55" y="558" width="4.32" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%PROGV-NAMES   0.012 s</title><rect x="537.74" y="577" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%SELF-VALUED-P   0.006 s</title><rect x="537.74" y="558" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::packets::prepare   0.004 s</title><rect x="541.88" y="577" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.004 s</title><rect x="543.25" y="577" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::READ-JSON-TOKEN   0.047 s</title><rect x="557.03" y="596" width="15.34" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-INPUT::%PEEK-CHAR   0.029 s</title><rect x="557.03" y="577" width="9.14" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-INPUT::%NONSPACE-P   0.006 s</title><rect x="557.03" y="558" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-INPUT::%READ-CHAR   0.008 s</title><rect x="566.67" y="577" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ACCUMULATOR-ADD-VALUE   0.014 s</title><rect x="572.87" y="596" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="572.87" y="577" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.010 s</title><rect x="577.69" y="596" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::STRING-STREAM-ACCUMULATOR-ADD   0.004 s</title><rect x="581.13" y="596" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.004 s</title><rect x="582.51" y="596" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::READ-JSON-TOKEN   0.006 s</title><rect x="592.15" y="615" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ACCUMULATOR-ADD   0.006 s</title><rect x="596.28" y="634" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="596.28" y="615" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::READ-JSON-TOKEN   0.004 s</title><rect x="598.35" y="634" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-TO-STRING   1.585 s</title><rect x="601.10" y="691" width="530.48" height="18" fill="#7bdac6"/>
+<text x="604.1" y="704" font-size="11" font-weight="400">ENCODE-JSON-TO-STRING</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   1.569 s</title><rect x="601.10" y="672" width="524.97" height="18" fill="#7bdac6"/>
+<text x="604.1" y="685" font-size="11" font-weight="400">ENCODE-JSON</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   1.569 s</title><rect x="601.10" y="653" width="524.97" height="18" fill="#7bdac6"/>
+<text x="604.1" y="666" font-size="11" font-weight="400">ENCODE-JSON-LIST-GUESSING-ENCODER</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAPCAR   1.550 s</title><rect x="601.10" y="634" width="518.77" height="18" fill="#86c5ee"/>
+<text x="604.1" y="647" font-size="11" font-weight="400">%MAPCAR</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAP-LISTS   1.550 s</title><rect x="601.10" y="615" width="518.77" height="18" fill="#86c5ee"/>
+<text x="604.1" y="628" font-size="11" font-weight="400">%MAP-LISTS</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   1.534 s</title><rect x="601.10" y="596" width="513.26" height="18" fill="#7bdac6"/>
+<text x="604.1" y="609" font-size="11" font-weight="400">ENCODE-JSON</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   1.525 s</title><rect x="601.10" y="577" width="510.51" height="18" fill="#7bdac6"/>
+<text x="604.1" y="590" font-size="11" font-weight="400">ENCODE-JSON-LIST-GUESSING-ENCODER</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER/LOCAL-5   0.981 s</title><rect x="601.10" y="558" width="328.01" height="18" fill="#7bdac6"/>
+<text x="604.1" y="571" font-size="11" font-weight="400">ENCODE-JSON-LIST-GUESSING-ENCODER/LOCAL-5</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-ALIST   0.981 s</title><rect x="601.10" y="539" width="328.01" height="18" fill="#7bdac6"/>
+<text x="604.1" y="552" font-size="11" font-weight="400">ENCODE-JSON-ALIST</text>
+</g>
+<g><title>T2:JSON::ENCODE-OBJECT-MEMBER   0.913 s</title><rect x="601.10" y="520" width="305.28" height="18" fill="#7bdac6"/>
+<text x="604.1" y="533" font-size="11" font-weight="400">ENCODE-OBJECT-MEMBER</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   0.343 s</title><rect x="601.10" y="501" width="114.51" height="18" fill="#7bdac6"/>
+<text x="604.1" y="514" font-size="11" font-weight="400">ENCODE-JSON</text>
+</g>
+<g><title>[unknown]   0.169 s</title><rect x="601.10" y="482" width="55.97" height="18" fill="#f8b5ba"/>
+<text x="604.1" y="495" font-size="11" font-weight="400">[unkno…</text>
+</g>
+<g><title>T2:JSON::WRITE-JSON-NUMBER   0.115 s</title><rect x="601.10" y="463" width="38.07" height="18" fill="#7bdac6"/>
+<text x="604.1" y="476" font-size="11" font-weight="400">WRI…</text>
+</g>
+<g><title>T2:EGCL-STREAMS::%FORMAT-ONE   0.109 s</title><rect x="601.10" y="444" width="36.00" height="18" fill="#7bdac6"/>
+<text x="604.1" y="457" font-size="11" font-weight="400">%FO…</text>
+</g>
+<g><title>T1:EGCL-STREAMS::%PLAN-TEXT   0.082 s</title><rect x="601.10" y="425" width="27.05" height="18" fill="#86c5ee"/>
+<text x="604.1" y="438" font-size="11" font-weight="400">%P…</text>
+</g>
+<g><title>T1:EGCL-STREAMS::%FMT-FIXED-TEXT   0.058 s</title><rect x="601.10" y="406" width="18.78" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%FMT-FLOAT-DIGITS   0.035 s</title><rect x="601.10" y="387" width="11.21" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%FLOAT-SIGNIFICAND   0.016 s</title><rect x="601.10" y="368" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%INTEGER-TEXT   0.004 s</title><rect x="601.10" y="349" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%INTEGER-DECODE-FLOAT   0.014 s</title><rect x="606.61" y="368" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%FLOAT-PARTS   0.012 s</title><rect x="606.61" y="349" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%FMT-SHORTEST-FIXED   0.014 s</title><rect x="612.81" y="387" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.008 s</title><rect x="612.81" y="368" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.008 s</title><rect x="612.81" y="349" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%OBJECT-TEXT   0.023 s</title><rect x="620.39" y="406" width="7.08" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%ATOM-TEXT   0.021 s</title><rect x="620.39" y="387" width="6.39" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%INTEGER-TEXT   0.010 s</title><rect x="620.39" y="368" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::key_operation   0.010 s</title><rect x="620.39" y="349" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%SEND   0.016 s</title><rect x="628.65" y="425" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MID-LINE   0.006 s</title><rect x="634.16" y="425" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%STREAM-ENDPOINT   0.004 s</title><rect x="634.16" y="406" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::control::control   0.004 s</title><rect x="637.60" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::WRITE-JSON-STRING   0.051 s</title><rect x="639.67" y="463" width="16.72" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::WRITE-JSON-CHARS   0.049 s</title><rect x="639.67" y="444" width="16.03" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.019 s</title><rect x="639.67" y="425" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GROW-BUFFER   0.010 s</title><rect x="639.67" y="406" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%MIN   0.004 s</title><rect x="639.67" y="387" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%MAX   0.004 s</title><rect x="641.05" y="387" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:#:LAMBDA2362   0.016 s</title><rect x="645.87" y="425" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%RASSOC   0.014 s</title><rect x="645.87" y="406" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-SEQUENCE::%RASSOC-EQ   0.014 s</title><rect x="645.87" y="387" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   0.132 s</title><rect x="657.58" y="482" width="43.58" height="18" fill="#7bdac6"/>
+<text x="660.6" y="495" font-size="11" font-weight="400">ENCO…</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAPCAR   0.068 s</title><rect x="657.58" y="463" width="22.23" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAP-LISTS   0.066 s</title><rect x="657.58" y="444" width="21.54" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   0.045 s</title><rect x="657.58" y="425" width="14.65" height="18" fill="#7bdac6"/>
+</g>
+<g><title>[unknown]   0.027 s</title><rect x="657.58" y="406" width="8.45" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>T2:JSON::WRITE-JSON-STRING   0.025 s</title><rect x="657.58" y="387" width="7.76" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::WRITE-JSON-CHARS   0.016 s</title><rect x="657.58" y="368" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA2362   0.006 s</title><rect x="657.58" y="349" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.008 s</title><rect x="663.09" y="368" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL   0.019 s</title><rect x="666.53" y="406" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY   0.006 s</title><rect x="666.53" y="387" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%OBSERVE-CLASS   0.004 s</title><rect x="666.53" y="368" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER/LOCAL-0   0.010 s</title><rect x="672.73" y="425" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::NEXT-AGGREGATE-MEMBER   0.008 s</title><rect x="672.73" y="406" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.006 s</title><rect x="672.73" y="387" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="676.17" y="425" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER   0.019 s</title><rect x="680.30" y="463" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA1857   0.019 s</title><rect x="680.30" y="444" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL.XC::TARGET-FDEFINITION   0.014 s</title><rect x="680.30" y="425" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.006 s</title><rect x="680.30" y="406" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%GETHASH-UNLOCKED   0.006 s</title><rect x="680.30" y="387" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-HASH::%HASH   0.004 s</title><rect x="680.30" y="368" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%EQUAL-HASH   0.004 s</title><rect x="680.30" y="349" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%FDEFINITION   0.004 s</title><rect x="682.37" y="406" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%WRITE-STRING   0.010 s</title><rect x="686.50" y="463" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GROW-BUFFER   0.006 s</title><rect x="686.50" y="444" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::control   0.008 s</title><rect x="689.94" y="463" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.004 s</title><rect x="692.70" y="463" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%NEW-RESTART   0.004 s</title><rect x="694.08" y="463" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::aggregate_instance   0.004 s</title><rect x="694.08" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.004 s</title><rect x="694.08" y="425" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::capture   0.004 s</title><rect x="695.45" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL   0.031 s</title><rect x="701.65" y="482" width="9.83" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY   0.025 s</title><rect x="701.65" y="463" width="7.76" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-CLOS::%PRIMITIVE-INDEX   0.012 s</title><rect x="701.65" y="444" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-CLOS::%CLASS-REGISTRY   0.004 s</title><rect x="705.78" y="444" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER   0.004 s</title><rect x="711.98" y="482" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-TO-STRING   0.278 s</title><rect x="716.11" y="501" width="92.47" height="18" fill="#7bdac6"/>
+<text x="719.1" y="514" font-size="11" font-weight="400">ENCODE-JSON…</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   0.218 s</title><rect x="716.11" y="482" width="72.50" height="18" fill="#7bdac6"/>
+<text x="719.1" y="495" font-size="11" font-weight="400">ENCODE-JS…</text>
+</g>
+<g><title>[unknown]   0.185 s</title><rect x="716.11" y="463" width="61.48" height="18" fill="#f8b5ba"/>
+<text x="719.1" y="476" font-size="11" font-weight="400">[unknow…</text>
+</g>
+<g><title>T2:JSON::WRITE-JSON-STRING   0.076 s</title><rect x="716.11" y="444" width="24.98" height="18" fill="#7bdac6"/>
+<text x="719.1" y="457" font-size="11" font-weight="400">WR…</text>
+</g>
+<g><title>T2:JSON::WRITE-JSON-CHARS   0.060 s</title><rect x="716.11" y="425" width="19.47" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA2362   0.021 s</title><rect x="716.11" y="406" width="6.39" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%RASSOC   0.014 s</title><rect x="716.11" y="387" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-SEQUENCE::%RASSOC-EQ   0.012 s</title><rect x="716.11" y="368" width="3.63" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.014 s</title><rect x="723.00" y="406" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.012 s</title><rect x="727.82" y="406" width="3.63" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.006 s</title><rect x="727.82" y="387" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.008 s</title><rect x="736.09" y="425" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA2362   0.004 s</title><rect x="738.84" y="425" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::LISP-TO-CAMEL-CASE   0.058 s</title><rect x="741.60" y="444" width="18.78" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ   0.025 s</title><rect x="741.60" y="425" width="7.76" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ALLOCATE   0.006 s</title><rect x="741.60" y="406" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN   0.004 s</title><rect x="743.66" y="406" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%CHAR-DOWNCASE   0.016 s</title><rect x="749.86" y="425" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:CHAR   0.006 s</title><rect x="749.86" y="406" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::allocate_vector   0.008 s</title><rect x="755.37" y="425" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%SYMBOL-NAME   0.019 s</title><rect x="760.88" y="444" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%STRING   0.019 s</title><rect x="760.88" y="425" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::text::text_op   0.016 s</title><rect x="760.88" y="406" width="5.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::symbol_fields   0.004 s</title><rect x="760.88" y="387" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::view   0.004 s</title><rect x="760.88" y="368" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::string   0.004 s</title><rect x="762.26" y="387" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.010 s</title><rect x="767.08" y="444" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA2362   0.004 s</title><rect x="770.52" y="444" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL   0.027 s</title><rect x="778.10" y="463" width="8.45" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY   0.023 s</title><rect x="778.10" y="444" width="7.08" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%CLASS-REGISTRY   0.012 s</title><rect x="778.10" y="425" width="3.63" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.008 s</title><rect x="778.10" y="406" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::Chain::special   0.006 s</title><rect x="778.10" y="387" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-CLOS::%OBSERVE-CLASS   0.008 s</title><rect x="782.23" y="425" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.031 s</title><rect x="789.12" y="482" width="9.83" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.027 s</title><rect x="789.12" y="463" width="8.45" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.012 s</title><rect x="789.12" y="444" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.012 s</title><rect x="789.12" y="425" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.012 s</title><rect x="789.12" y="406" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.012 s</title><rect x="789.12" y="387" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.008 s</title><rect x="789.12" y="368" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.006 s</title><rect x="789.12" y="349" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared   0.004 s</title><rect x="791.87" y="368" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::aggregate_instance   0.006 s</title><rect x="793.25" y="444" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.004 s</title><rect x="793.25" y="425" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::instance   0.004 s</title><rect x="798.07" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.012 s</title><rect x="799.45" y="482" width="3.63" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%COPY-INTO-BUFFER   0.006 s</title><rect x="799.45" y="463" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::allocate_vector   0.004 s</title><rect x="801.51" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::restore   0.004 s</title><rect x="803.58" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.004 s</title><rect x="804.96" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.224 s</title><rect x="809.09" y="501" width="74.57" height="18" fill="#7bdac6"/>
+<text x="812.1" y="514" font-size="11" font-weight="400">%WRITE-CH…</text>
+</g>
+<g><title>T2:EGCL-STREAMS::%GROW-BUFFER   0.220 s</title><rect x="809.09" y="482" width="73.19" height="18" fill="#7bdac6"/>
+<text x="812.1" y="495" font-size="11" font-weight="400">%GROW-BUF…</text>
+</g>
+<g><title>T1:EGCL-NUMBERS::%MIN   0.220 s</title><rect x="809.09" y="463" width="73.19" height="18" fill="#86c5ee"/>
+<text x="812.1" y="476" font-size="11" font-weight="400">%MIN</text>
+</g>
+<g><title>code::service_poll   0.220 s</title><rect x="809.09" y="444" width="73.19" height="18" fill="#cdd9e7"/>
+<text x="812.1" y="457" font-size="11" font-weight="400">service_p…</text>
+</g>
+<g><title>code::collect_at_poll   0.220 s</title><rect x="809.09" y="425" width="73.19" height="18" fill="#cdd9e7"/>
+<text x="812.1" y="438" font-size="11" font-weight="400">collect_a…</text>
+</g>
+<g><title>walk::Homes::visit   0.220 s</title><rect x="809.09" y="406" width="73.19" height="18" fill="#cdd9e7"/>
+<text x="812.1" y="419" font-size="11" font-weight="400">visit</text>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.220 s</title><rect x="809.09" y="387" width="73.19" height="18" fill="#cdd9e7"/>
+<text x="812.1" y="400" font-size="11" font-weight="400">call_once</text>
+</g>
+<g><title>heap::ConsSpace::collect   0.216 s</title><rect x="809.09" y="368" width="71.81" height="18" fill="#cdd9e7"/>
+<text x="812.1" y="381" font-size="11" font-weight="400">collect</text>
+</g>
+<g><title>heap::ConsSpace::reclaim   0.105 s</title><rect x="809.09" y="349" width="34.62" height="18" fill="#cdd9e7"/>
+<text x="812.1" y="362" font-size="11" font-weight="400">rec…</text>
+</g>
+<g><title>heap::ConsSpace::trace   0.076 s</title><rect x="844.21" y="349" width="24.98" height="18" fill="#cdd9e7"/>
+<text x="847.2" y="362" font-size="11" font-weight="400">tr…</text>
+</g>
+<g><title>heap::Evacuation::scan_old   0.021 s</title><rect x="869.69" y="349" width="6.39" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.004 s</title><rect x="876.58" y="349" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%WRITE-STRING   0.049 s</title><rect x="884.15" y="501" width="16.03" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GROW-BUFFER   0.029 s</title><rect x="884.15" y="482" width="9.14" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%MAX   0.021 s</title><rect x="884.15" y="463" width="6.39" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.016 s</title><rect x="884.15" y="444" width="5.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.016 s</title><rect x="884.15" y="425" width="5.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.016 s</title><rect x="884.15" y="406" width="5.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.016 s</title><rect x="884.15" y="387" width="5.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.012 s</title><rect x="884.15" y="368" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.006 s</title><rect x="884.15" y="349" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%MIN   0.006 s</title><rect x="891.04" y="463" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::packets::pop_value   0.004 s</title><rect x="891.04" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::NEXT-AGGREGATE-MEMBER   0.008 s</title><rect x="900.68" y="501" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.004 s</title><rect x="900.68" y="482" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::symbol_cell   0.004 s</title><rect x="903.44" y="501" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.014 s</title><rect x="906.88" y="520" width="4.32" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.008 s</title><rect x="911.70" y="520" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.008 s</title><rect x="914.46" y="520" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%DRAIN-OUTPUT-CHUNKS   0.008 s</title><rect x="914.46" y="501" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%COPY-INTO-BUFFER   0.004 s</title><rect x="914.46" y="482" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.006 s</title><rect x="917.21" y="520" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.006 s</title><rect x="917.21" y="501" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::aggregate_instance   0.004 s</title><rect x="917.21" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.004 s</title><rect x="917.21" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::hash::BuildHasher::hash_one   0.004 s</title><rect x="917.21" y="444" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::service_poll   0.006 s</title><rect x="919.28" y="520" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.006 s</title><rect x="919.28" y="501" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.006 s</title><rect x="919.28" y="482" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.006 s</title><rect x="919.28" y="463" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.006 s</title><rect x="919.28" y="444" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%WRITE-STRING   0.004 s</title><rect x="921.34" y="520" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ENDP   0.004 s</title><rect x="922.72" y="520" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAPCAR   0.460 s</title><rect x="929.61" y="558" width="153.77" height="18" fill="#86c5ee"/>
+<text x="932.6" y="571" font-size="11" font-weight="400">%MAPCAR</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAP-LISTS   0.458 s</title><rect x="929.61" y="539" width="153.08" height="18" fill="#86c5ee"/>
+<text x="932.6" y="552" font-size="11" font-weight="400">%MAP-LISTS</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   0.450 s</title><rect x="929.61" y="520" width="150.32" height="18" fill="#7bdac6"/>
+<text x="932.6" y="533" font-size="11" font-weight="400">ENCODE-JSON</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   0.438 s</title><rect x="929.61" y="501" width="146.19" height="18" fill="#7bdac6"/>
+<text x="932.6" y="514" font-size="11" font-weight="400">ENCODE-JSON-LIST-GU…</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAPCAR   0.249 s</title><rect x="929.61" y="482" width="82.83" height="18" fill="#86c5ee"/>
+<text x="932.6" y="495" font-size="11" font-weight="400">%MAPCAR</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%MAP-LISTS   0.249 s</title><rect x="929.61" y="463" width="82.83" height="18" fill="#86c5ee"/>
+<text x="932.6" y="476" font-size="11" font-weight="400">%MAP-LISTS</text>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%LIST-TYPE-ERROR   0.189 s</title><rect x="929.61" y="444" width="62.86" height="18" fill="#86c5ee"/>
+<text x="932.6" y="457" font-size="11" font-weight="400">%LIST-T…</text>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%ERROR   0.189 s</title><rect x="929.61" y="425" width="62.86" height="18" fill="#86c5ee"/>
+<text x="932.6" y="438" font-size="11" font-weight="400">%ERROR</text>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%DISPATCH   0.127 s</title><rect x="929.61" y="406" width="42.20" height="18" fill="#86c5ee"/>
+<text x="932.6" y="419" font-size="11" font-weight="400">%DIS…</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER/LOCAL-4   0.117 s</title><rect x="929.61" y="387" width="38.76" height="18" fill="#7bdac6"/>
+<text x="932.6" y="400" font-size="11" font-weight="400">ENCO…</text>
+</g>
+<g><title>T2:JSON::UNENCODABLE-VALUE-ERROR   0.117 s</title><rect x="929.61" y="368" width="38.76" height="18" fill="#7bdac6"/>
+<text x="932.6" y="381" font-size="11" font-weight="400">UNEN…</text>
+</g>
+<g><title>T1:#:LAMBDA4172   0.109 s</title><rect x="929.61" y="349" width="36.00" height="18" fill="#86c5ee"/>
+<text x="932.6" y="362" font-size="11" font-weight="400">T1:…</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER/LOCAL-1   0.006 s</title><rect x="968.86" y="387" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%MATCH   0.006 s</title><rect x="968.86" y="368" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%COERCE-CONDITION   0.049 s</title><rect x="972.31" y="406" width="16.03" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%MAKE-CONDITION   0.045 s</title><rect x="972.31" y="387" width="14.65" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%CONDITION-14   0.010 s</title><rect x="972.31" y="368" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::packets::pop_value   0.004 s</title><rect x="972.31" y="349" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::extend_values   0.006 s</title><rect x="975.75" y="368" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::packets::save_rest   0.004 s</title><rect x="988.84" y="406" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON   0.053 s</title><rect x="992.97" y="444" width="17.41" height="18" fill="#7bdac6"/>
+</g>
+<g><title>[unknown]   0.047 s</title><rect x="992.97" y="425" width="15.34" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>T2:JSON::LISP-TO-CAMEL-CASE   0.021 s</title><rect x="992.97" y="406" width="6.39" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ   0.010 s</title><rect x="992.97" y="387" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN   0.004 s</title><rect x="992.97" y="368" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::WRITE-JSON-STRING   0.014 s</title><rect x="999.85" y="406" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::WRITE-JSON-CHARS   0.010 s</title><rect x="999.85" y="387" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA2362   0.006 s</title><rect x="999.85" y="368" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%RASSOC   0.006 s</title><rect x="999.85" y="349" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.004 s</title><rect x="1003.30" y="387" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%SYMBOL-NAME   0.010 s</title><rect x="1004.68" y="406" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%STRING   0.010 s</title><rect x="1004.68" y="387" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::text::text_op   0.010 s</title><rect x="1004.68" y="368" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL   0.006 s</title><rect x="1008.81" y="425" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY   0.004 s</title><rect x="1008.81" y="406" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER/LOCAL-5   0.119 s</title><rect x="1012.94" y="482" width="39.44" height="18" fill="#7bdac6"/>
+<text x="1015.9" y="495" font-size="11" font-weight="400">ENCO…</text>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-ALIST   0.119 s</title><rect x="1012.94" y="463" width="39.44" height="18" fill="#7bdac6"/>
+<text x="1015.9" y="476" font-size="11" font-weight="400">ENCO…</text>
+</g>
+<g><title>T2:JSON::UNENCODABLE-VALUE-ERROR   0.082 s</title><rect x="1012.94" y="444" width="27.05" height="18" fill="#7bdac6"/>
+<text x="1015.9" y="457" font-size="11" font-weight="400">UN…</text>
+</g>
+<g><title>T1:#:LAMBDA4172   0.078 s</title><rect x="1012.94" y="425" width="25.67" height="18" fill="#86c5ee"/>
+<text x="1015.9" y="438" font-size="11" font-weight="400">T1…</text>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%ERROR   0.051 s</title><rect x="1012.94" y="406" width="16.72" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%DISPATCH   0.047 s</title><rect x="1012.94" y="387" width="15.34" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER/LOCAL-3   0.043 s</title><rect x="1012.94" y="368" width="13.96" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA4167   0.014 s</title><rect x="1012.94" y="349" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%INVOKE-RESTART   0.012 s</title><rect x="1017.76" y="349" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%TYPE-ERROR-DATUM   0.006 s</title><rect x="1021.89" y="349" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%HANDLERS   0.004 s</title><rect x="1023.96" y="349" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::control::control   0.004 s</title><rect x="1025.34" y="349" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.016 s</title><rect x="1030.16" y="406" width="5.01" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>T1:#:LAMBDA1857   0.010 s</title><rect x="1030.16" y="387" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL.XC::TARGET-FDEFINITION   0.010 s</title><rect x="1030.16" y="368" width="2.94" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.008 s</title><rect x="1030.16" y="349" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.004 s</title><rect x="1035.67" y="406" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%GETHASH-SIMPLE   0.004 s</title><rect x="1035.67" y="387" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.019 s</title><rect x="1040.49" y="444" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.014 s</title><rect x="1040.49" y="425" width="4.32" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.008 s</title><rect x="1040.49" y="406" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.008 s</title><rect x="1040.49" y="387" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.008 s</title><rect x="1040.49" y="368" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.008 s</title><rect x="1040.49" y="349" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::aggregate_instance   0.004 s</title><rect x="1043.24" y="406" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.004 s</title><rect x="1043.24" y="387" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::control::control   0.010 s</title><rect x="1046.69" y="444" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.004 s</title><rect x="1050.13" y="444" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::control   0.031 s</title><rect x="1052.88" y="482" width="9.83" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER   0.012 s</title><rect x="1063.21" y="482" width="3.63" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA1857   0.008 s</title><rect x="1063.21" y="463" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL.XC::TARGET-FDEFINITION   0.008 s</title><rect x="1063.21" y="444" width="2.25" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.004 s</title><rect x="1067.35" y="482" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%NEW-RESTART   0.004 s</title><rect x="1068.72" y="482" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-CLOS::%DISPATCH-OPTIONAL   0.010 s</title><rect x="1076.30" y="501" width="2.94" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%PRIMITIVE-PRIMARY   0.008 s</title><rect x="1076.30" y="482" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-CLOS::%OBSERVE-CLASS   0.004 s</title><rect x="1076.30" y="463" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER/LOCAL-0   0.004 s</title><rect x="1080.43" y="520" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::control::control   0.027 s</title><rect x="1083.88" y="558" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::specials::Table::bind   0.004 s</title><rect x="1083.88" y="539" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER   0.019 s</title><rect x="1092.83" y="558" width="5.70" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:#:LAMBDA1857   0.019 s</title><rect x="1092.83" y="539" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL.XC::TARGET-FDEFINITION   0.019 s</title><rect x="1092.83" y="520" width="5.70" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-HASH::%GETHASH   0.012 s</title><rect x="1092.83" y="501" width="3.63" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-HASH::%GETHASH-UNLOCKED   0.008 s</title><rect x="1092.83" y="482" width="2.25" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.006 s</title><rect x="1092.83" y="463" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.006 s</title><rect x="1092.83" y="444" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.006 s</title><rect x="1092.83" y="425" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.006 s</title><rect x="1092.83" y="406" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%MAKE-STRING-OUTPUT-STREAM   0.016 s</title><rect x="1099.03" y="558" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%OPEN-BUFFERED   0.016 s</title><rect x="1099.03" y="539" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.008 s</title><rect x="1099.03" y="520" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.008 s</title><rect x="1099.03" y="501" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.008 s</title><rect x="1099.03" y="482" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.008 s</title><rect x="1099.03" y="463" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.006 s</title><rect x="1099.03" y="444" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::aggregate_instance   0.006 s</title><rect x="1101.78" y="520" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::instance_with_raw   0.006 s</title><rect x="1101.78" y="501" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%NEW-RESTART   0.006 s</title><rect x="1104.54" y="558" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::aggregate_instance   0.004 s</title><rect x="1104.54" y="539" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%WRITE-CHAR   0.006 s</title><rect x="1106.60" y="558" width="1.57" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-CONDITIONS::%RESTARTS   0.004 s</title><rect x="1108.67" y="558" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T2:JSON::STREAM-ARRAY-MEMBER-ENCODER/LOCAL-0   0.004 s</title><rect x="1114.87" y="596" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:JSON::NEXT-AGGREGATE-MEMBER   0.004 s</title><rect x="1114.87" y="577" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-PACKAGES::%RESIDENT-VALUE   0.004 s</title><rect x="1114.87" y="558" width="0.88" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.004 s</title><rect x="1116.24" y="596" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.004 s</title><rect x="1116.24" y="577" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.016 s</title><rect x="1120.38" y="634" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%DRAIN-OUTPUT-CHUNKS   0.016 s</title><rect x="1120.38" y="615" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.010 s</title><rect x="1120.38" y="596" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.010 s</title><rect x="1120.38" y="577" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.010 s</title><rect x="1120.38" y="558" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.010 s</title><rect x="1120.38" y="539" width="2.94" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.008 s</title><rect x="1120.38" y="520" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING   0.016 s</title><rect x="1126.57" y="672" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%DRAIN-OUTPUT-CHUNKS   0.016 s</title><rect x="1126.57" y="653" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>code::service_poll   0.008 s</title><rect x="1126.57" y="634" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.008 s</title><rect x="1126.57" y="615" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.008 s</title><rect x="1126.57" y="596" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.008 s</title><rect x="1126.57" y="577" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.008 s</title><rect x="1126.57" y="558" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.006 s</title><rect x="1126.57" y="539" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms   0.006 s</title><rect x="1126.57" y="520" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::allocate_vector   0.006 s</title><rect x="1129.33" y="634" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Objects::filled_string   0.006 s</title><rect x="1129.33" y="615" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>data::PackedString::filled   0.006 s</title><rect x="1129.33" y="596" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:BENCH-APP::RECORDS   0.107 s</title><rect x="1132.08" y="691" width="35.31" height="18" fill="#86c5ee"/>
+<text x="1135.1" y="704" font-size="11" font-weight="400">REC…</text>
+</g>
+<g><title>T1:EGCL-STREAMS::%PRINC-TO-STRING   0.037 s</title><rect x="1132.08" y="672" width="11.90" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%OBJECT-TEXT   0.037 s</title><rect x="1132.08" y="653" width="11.90" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%ATOM-TEXT   0.037 s</title><rect x="1132.08" y="634" width="11.90" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.033 s</title><rect x="1132.08" y="615" width="10.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.033 s</title><rect x="1132.08" y="596" width="10.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.033 s</title><rect x="1132.08" y="577" width="10.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.033 s</title><rect x="1132.08" y="558" width="10.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.033 s</title><rect x="1132.08" y="539" width="10.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.025 s</title><rect x="1132.08" y="520" width="7.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.012 s</title><rect x="1132.08" y="501" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Owners::insert   0.006 s</title><rect x="1132.08" y="482" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>hashbrown::map::HashMap&lt;K,V,S,A&gt;::insert   0.004 s</title><rect x="1132.08" y="463" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__libc_malloc2   0.004 s</title><rect x="1134.15" y="482" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%INTEGER-TEXT   0.004 s</title><rect x="1143.10" y="615" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::key_operation   0.004 s</title><rect x="1143.10" y="596" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::service_poll   0.027 s</title><rect x="1144.48" y="672" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.027 s</title><rect x="1144.48" y="653" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.027 s</title><rect x="1144.48" y="634" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.027 s</title><rect x="1144.48" y="615" width="8.45" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.025 s</title><rect x="1144.48" y="596" width="7.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.006 s</title><rect x="1144.48" y="577" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot   0.006 s</title><rect x="1146.55" y="577" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::forward_slot   0.004 s</title><rect x="1148.61" y="577" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%FORMAT-ONE   0.016 s</title><rect x="1153.43" y="672" width="5.01" height="18" fill="#7bdac6"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%PLAN-TEXT   0.016 s</title><rect x="1153.43" y="653" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%OBJECT-TEXT   0.016 s</title><rect x="1153.43" y="634" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%ATOM-TEXT   0.016 s</title><rect x="1153.43" y="615" width="5.01" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::service_poll   0.008 s</title><rect x="1153.43" y="596" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::collect_at_poll   0.008 s</title><rect x="1153.43" y="577" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>walk::Homes::visit   0.008 s</title><rect x="1153.43" y="558" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once   0.008 s</title><rect x="1153.43" y="539" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::ConsSpace::collect   0.006 s</title><rect x="1153.43" y="520" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap::Evacuation::scan_old   0.004 s</title><rect x="1153.43" y="501" width="0.88" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-STREAMS::%INTEGER-TEXT   0.006 s</title><rect x="1156.19" y="596" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::key_operation   0.006 s</title><rect x="1156.19" y="577" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::integer_operation   0.006 s</title><rect x="1156.19" y="558" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%/   0.014 s</title><rect x="1158.94" y="672" width="4.32" height="18" fill="#86c5ee"/>
+</g>
+<g><title>code::arithmetic   0.012 s</title><rect x="1158.94" y="653" width="3.63" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>code::float::calculate   0.008 s</title><rect x="1158.94" y="634" width="2.25" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%MOD   0.006 s</title><rect x="1163.76" y="672" width="1.57" height="18" fill="#86c5ee"/>
+</g>
+<g><title>T1:EGCL-NUMBERS::%DIVISION   0.004 s</title><rect x="1163.76" y="653" width="0.88" height="18" fill="#86c5ee"/>
+</g>
+<g><title>Missing RUN   0.006 s</title><rect x="1167.90" y="691" width="1.57" height="18" fill="#cdd9e7"/>
+</g>
+<text x="35.0" y="756" font-size="17" font-weight="700">SBCL     0.860 s</text>
+<g><title>BENCH-APP::RUN   0.860 s</title><rect x="35.00" y="1135" width="287.60" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1148" font-size="11" font-weight="400">RUN</text>
+</g>
+<g><title>JSON:ENCODE-JSON-TO-STRING   0.502 s</title><rect x="35.00" y="1116" width="167.72" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1129" font-size="11" font-weight="400">ENCODE-JSON-TO-STRING</text>
+</g>
+<g><title>JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   0.483 s</title><rect x="35.00" y="1097" width="161.44" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1110" font-size="11" font-weight="400">ENCODE-JSON-LIST-GUESS…</text>
+</g>
+<g><title>JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   0.461 s</title><rect x="35.00" y="1078" width="153.91" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1091" font-size="11" font-weight="400">ENCODE-JSON-LIST-GUE…</text>
+</g>
+<g><title>JSON:ENCODE-JSON-ALIST   0.240 s</title><rect x="35.00" y="1059" width="79.84" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1072" font-size="11" font-weight="400">ENCODE-JSO…</text>
+</g>
+<g><title>JSON:ENCODE-OBJECT-MEMBER   0.219 s</title><rect x="35.00" y="1040" width="72.94" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1053" font-size="11" font-weight="400">ENCODE-OB…</text>
+</g>
+<g><title>JSON:ENCODE-JSON-TO-STRING   0.111 s</title><rect x="35.00" y="1021" width="36.53" height="18" fill="#cdd9e7"/>
+<text x="38.0" y="1034" font-size="11" font-weight="400">ENC…</text>
+</g>
+<g><title>(SB-PCL::FAST-METHOD JSON:ENCODE-JSON (SYMBOL))   0.052 s</title><rect x="35.00" y="1002" width="17.07" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.022 s</title><rect x="35.00" y="983" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.022 s</title><rect x="35.00" y="964" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.022 s</title><rect x="35.00" y="945" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.022 s</title><rect x="35.00" y="926" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.022 s</title><rect x="35.00" y="907" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.022 s</title><rect x="35.00" y="888" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.022 s</title><rect x="35.00" y="869" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.022 s</title><rect x="35.00" y="850" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.022 s</title><rect x="35.00" y="831" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.022 s</title><rect x="35.00" y="812" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.022 s</title><rect x="35.00" y="793" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.017 s</title><rect x="35.00" y="774" width="5.15" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:LISP-TO-CAMEL-CASE   0.015 s</title><rect x="42.53" y="983" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>CHAR-DOWNCASE   0.004 s</title><rect x="42.53" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS   0.004 s</title><rect x="43.79" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:VECTOR-SUBSEQ   0.007 s</title><rect x="47.55" y="983" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY   0.007 s</title><rect x="47.55" y="964" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:%RASSOC-EQ   0.004 s</title><rect x="50.06" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-STRING   0.032 s</title><rect x="52.57" y="1002" width="10.17" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-CHARS   0.030 s</title><rect x="52.57" y="983" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:%RASSOC-EQ   0.021 s</title><rect x="52.57" y="964" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS   0.004 s</title><rect x="59.48" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.013 s</title><rect x="63.25" y="1002" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.013 s</title><rect x="63.25" y="983" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.013 s</title><rect x="63.25" y="964" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.013 s</title><rect x="63.25" y="945" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.013 s</title><rect x="63.25" y="926" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.013 s</title><rect x="63.25" y="907" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.013 s</title><rect x="63.25" y="888" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.013 s</title><rect x="63.25" y="869" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.013 s</title><rect x="63.25" y="850" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.013 s</title><rect x="63.25" y="831" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.013 s</title><rect x="63.25" y="812" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.011 s</title><rect x="63.25" y="793" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>newspace_full_scavenge   0.011 s</title><rect x="63.25" y="774" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LAMBDA (SB-PCL::.ARG0. &amp;REST SB-PCL::.REST.) :IN &quot;SYS:SRC;PCL;DLISP3.LISP&quot;)   0.009 s</title><rect x="67.64" y="1002" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>GET-OUTPUT-STREAM-STRING   0.004 s</title><rect x="70.78" y="1002" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-NUMBER   0.037 s</title><rect x="72.03" y="1021" width="12.05" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>FORMAT   0.037 s</title><rect x="72.03" y="1002" width="12.05" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>FORMAT   0.034 s</title><rect x="72.03" y="983" width="10.80" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>&quot;fmt$SLHNTOAQVYF9&quot;   0.032 s</title><rect x="72.03" y="964" width="10.17" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-FORMAT::FORMAT-FIXED-AUX   0.030 s</title><rect x="72.03" y="945" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::FLONUM-TO-STRING   0.024 s</title><rect x="72.03" y="926" width="7.66" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::FLONUM-TO-DIGITS   0.006 s</title><rect x="72.03" y="907" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::FLONUM-TO-DIGITS   0.004 s</title><rect x="72.03" y="888" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.006 s</title><rect x="73.92" y="907" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.006 s</title><rect x="73.92" y="888" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.006 s</title><rect x="73.92" y="869" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.006 s</title><rect x="73.92" y="850" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.006 s</title><rect x="73.92" y="831" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.006 s</title><rect x="73.92" y="812" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.006 s</title><rect x="73.92" y="793" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.006 s</title><rect x="73.92" y="774" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%WRITE-STRING   0.004 s</title><rect x="75.80" y="907" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%MAKE-CHARACTER-STRING-OSTREAM   0.004 s</title><rect x="77.05" y="907" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.004 s</title><rect x="77.05" y="888" width="0.76" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>WRITE-STRING   0.004 s</title><rect x="78.31" y="907" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%WRITE-STRING   0.004 s</title><rect x="80.19" y="926" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   0.017 s</title><rect x="84.59" y="1021" width="5.15" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-STRING   0.007 s</title><rect x="84.59" y="1002" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-CHARS   0.006 s</title><rect x="84.59" y="983" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:%RASSOC-EQ   0.004 s</title><rect x="84.59" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LAMBDA (JSON::OBJECT) :IN JSON:STREAM-ARRAY-MEMBER-ENCODER)   0.004 s</title><rect x="87.10" y="1002" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::NEXT-AGGREGATE-MEMBER   0.004 s</title><rect x="87.10" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%WRITE-STRING   0.011 s</title><rect x="90.23" y="1021" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::STRING-SOUT   0.011 s</title><rect x="90.23" y="1002" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM)   0.009 s</title><rect x="90.23" y="983" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY   0.004 s</title><rect x="90.23" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::NEXT-AGGREGATE-MEMBER   0.011 s</title><rect x="94.00" y="1021" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHARACTER-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM)   0.011 s</title><rect x="94.00" y="1002" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.007 s</title><rect x="94.00" y="983" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.007 s</title><rect x="94.00" y="964" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.007 s</title><rect x="94.00" y="945" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.007 s</title><rect x="94.00" y="926" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.007 s</title><rect x="94.00" y="907" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.007 s</title><rect x="94.00" y="888" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.007 s</title><rect x="94.00" y="869" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.007 s</title><rect x="94.00" y="850" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.007 s</title><rect x="94.00" y="831" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.007 s</title><rect x="94.00" y="812" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.007 s</title><rect x="94.00" y="793" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.006 s</title><rect x="94.00" y="774" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::STRING-OUTPUT-STREAM-NEW-BUFFER   0.004 s</title><rect x="96.51" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-STRING   0.007 s</title><rect x="97.77" y="1021" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::WRITE-JSON-CHARS   0.006 s</title><rect x="97.77" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:%RASSOC-EQ   0.006 s</title><rect x="97.77" y="983" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>FORMAT   0.006 s</title><rect x="100.28" y="1021" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>FORMAT   0.006 s</title><rect x="100.28" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>&quot;fmt$SLHNTOA6WR1B&quot;   0.006 s</title><rect x="100.28" y="983" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>PRINC   0.006 s</title><rect x="100.28" y="964" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:OUTPUT-OBJECT   0.006 s</title><rect x="100.28" y="945" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>WRITE-CHAR   0.006 s</title><rect x="102.16" y="1021" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LAMBDA (SB-PCL::.ARG0. &amp;REST SB-PCL::.REST.) :IN &quot;SYS:SRC;PCL;DLISP3.LISP&quot;)   0.004 s</title><rect x="104.04" y="1021" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%WRITE-STRING   0.007 s</title><rect x="108.44" y="1040" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::STRING-SOUT   0.007 s</title><rect x="108.44" y="1021" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM)   0.006 s</title><rect x="108.44" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms   0.004 s</title><rect x="108.44" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>GET-OUTPUT-STREAM-STRING   0.006 s</title><rect x="110.95" y="1040" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.163 s</title><rect x="115.34" y="1059" width="54.11" height="18" fill="#cdd9e7"/>
+<text x="118.3" y="1072" font-size="11" font-weight="400">__rest…</text>
+</g>
+<g><title>low_level_handle_now_handler   0.161 s</title><rect x="115.34" y="1040" width="53.48" height="18" fill="#cdd9e7"/>
+<text x="118.3" y="1053" font-size="11" font-weight="400">low_le…</text>
+</g>
+<g><title>interrupt_internal_error   0.159 s</title><rect x="115.34" y="1021" width="52.85" height="18" fill="#cdd9e7"/>
+<text x="118.3" y="1034" font-size="11" font-weight="400">interr…</text>
+</g>
+<g><title>call_into_lisp_   0.154 s</title><rect x="115.34" y="1002" width="50.97" height="18" fill="#cdd9e7"/>
+<text x="118.3" y="1015" font-size="11" font-weight="400">call_…</text>
+</g>
+<g><title>SB-KERNEL:INTERNAL-ERROR   0.154 s</title><rect x="115.34" y="983" width="50.97" height="18" fill="#cdd9e7"/>
+<text x="118.3" y="996" font-size="11" font-weight="400">SB-KE…</text>
+</g>
+<g><title>SB-KERNEL:FIND-INTERRUPTED-FRAME   0.064 s</title><rect x="115.34" y="964" width="20.84" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::COMPUTE-CALLING-FRAME   0.060 s</title><rect x="115.34" y="945" width="19.59" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::MAKE-COMPILED-DEBUG-FUN   0.017 s</title><rect x="115.34" y="926" width="5.15" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::GETHASH/WEAK   0.007 s</title><rect x="115.34" y="907" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD::CALL-WITH-RECURSIVE-SYSTEM-LOCK   0.007 s</title><rect x="115.34" y="888" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD::CALL-WITH-RECURSIVE-SYSTEM-LOCK   0.007 s</title><rect x="115.34" y="869" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(FLET SB-IMPL::BODY :IN SB-IMPL::GETHASH/WEAK)   0.004 s</title><rect x="115.34" y="850" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::FINDHASH-WEAK   0.004 s</title><rect x="115.34" y="831" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::FIND-ESCAPED-FRAME   0.015 s</title><rect x="120.99" y="926" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::ESCAPED-FRAME-FROM-CONTEXT   0.013 s</title><rect x="120.99" y="907" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::CODE-HEADER-FROM-PC   0.007 s</title><rect x="120.99" y="888" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::CODE-HEADER-FROM-PC   0.007 s</title><rect x="120.99" y="869" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>lisp_component_ptr_from_pc   0.007 s</title><rect x="120.99" y="850" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>brothertree_find_lesseql   0.007 s</title><rect x="120.99" y="831" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::DEBUG-FUN-FROM-PC   0.015 s</title><rect x="126.01" y="926" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::COMPILED-DEBUG-FUN-FROM-PC   0.011 s</title><rect x="126.01" y="907" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::GET-DEBUG-INFO-FUN-MAP   0.011 s</title><rect x="126.01" y="888" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::GETHASH/WEAK   0.011 s</title><rect x="126.01" y="869" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD::CALL-WITH-RECURSIVE-SYSTEM-LOCK   0.011 s</title><rect x="126.01" y="850" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD::CALL-WITH-RECURSIVE-SYSTEM-LOCK   0.009 s</title><rect x="126.01" y="831" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::CODE-LOCATION-FROM-PC   0.009 s</title><rect x="131.03" y="926" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::BREAKPOINT-DATA   0.006 s</title><rect x="131.03" y="907" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::GETHASH/STATE/LOCK   0.006 s</title><rect x="131.03" y="888" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD::CALL-WITH-RECURSIVE-SYSTEM-LOCK   0.006 s</title><rect x="131.03" y="869" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD::CALL-WITH-RECURSIVE-SYSTEM-LOCK   0.004 s</title><rect x="131.03" y="850" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-THREAD:GRAB-MUTEX   0.004 s</title><rect x="131.03" y="831" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:OBJECT-NOT-TYPE-ERROR   0.049 s</title><rect x="136.68" y="964" width="15.82" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>ERROR   0.034 s</title><rect x="136.68" y="945" width="10.80" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::%SIGNAL   0.030 s</title><rect x="136.68" y="926" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:UNENCODABLE-VALUE-ERROR   0.026 s</title><rect x="136.68" y="907" width="8.29" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>ERROR   0.026 s</title><rect x="136.68" y="888" width="8.29" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::%SIGNAL   0.015 s</title><rect x="136.68" y="869" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>INVOKE-RESTART   0.007 s</title><rect x="136.68" y="850" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-INT:FIND-RESTART-OR-CONTROL-ERROR   0.007 s</title><rect x="136.68" y="831" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LAMBDA (JSON::E) :IN JSON::ENCODE-JSON-LIST-GUESSING-ENCODER)   0.006 s</title><rect x="139.19" y="850" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:COERCE-TO-CONDITION   0.011 s</title><rect x="141.70" y="869" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>MAKE-CONDITION   0.011 s</title><rect x="141.70" y="850" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>MAKE-CONDITION   0.011 s</title><rect x="141.70" y="831" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::FIND-SLOT-DEFAULT   0.004 s</title><rect x="141.70" y="812" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::FIND-SLOT-DEFAULT-INITARG   0.004 s</title><rect x="141.70" y="793" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:CLASSOID-CELL-TYPEP   0.004 s</title><rect x="145.47" y="907" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:CLASSOID-TYPEP   0.004 s</title><rect x="145.47" y="888" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::%ENSURE-CLASSOID-VALID   0.004 s</title><rect x="145.47" y="869" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>MAKE-CONDITION   0.013 s</title><rect x="147.98" y="945" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>MAKE-CONDITION   0.011 s</title><rect x="147.98" y="926" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:ALLOCATE-CONDITION   0.009 s</title><rect x="147.98" y="907" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:FIND-CLASSOID   0.006 s</title><rect x="147.98" y="888" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI:CODE-LOCATION-CONTEXT   0.032 s</title><rect x="153.00" y="964" width="10.17" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI:CODE-LOCATION-UNKNOWN-P   0.032 s</title><rect x="153.00" y="945" width="10.17" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::FILL-IN-CODE-LOCATION   0.024 s</title><rect x="153.00" y="926" width="7.66" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::SUB-COMPILED-CODE-LOCATION=   0.009 s</title><rect x="153.00" y="907" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-DI::SUB-COMPILED-CODE-LOCATION=   0.004 s</title><rect x="161.16" y="926" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::DECODE-INTERNAL-ERROR-ARGS   0.006 s</title><rect x="163.67" y="964" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::ERROR-LENGTH   0.006 s</title><rect x="163.67" y="945" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>assert_blockables_blocked.lto_priv.0   0.004 s</title><rect x="166.81" y="1002" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>pthread_sigmask@GLIBC_2.2.5   0.004 s</title><rect x="166.81" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::ENCODE-JSON-LIST-GUESSING-ENCODER   0.039 s</title><rect x="169.95" y="1059" width="12.68" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:ENCODE-JSON-ALIST   0.030 s</title><rect x="169.95" y="1040" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:UNENCODABLE-VALUE-ERROR   0.022 s</title><rect x="169.95" y="1021" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>ERROR   0.022 s</title><rect x="169.95" y="1002" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::%SIGNAL   0.015 s</title><rect x="169.95" y="983" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LAMBDA (JSON::E) :IN JSON::ENCODE-JSON-LIST-GUESSING-ENCODER)   0.009 s</title><rect x="169.95" y="964" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:CONDITION-SLOT-VALUE   0.004 s</title><rect x="169.95" y="945" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SET-CONDITION-SLOT-VALUE   0.004 s</title><rect x="169.95" y="926" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>INVOKE-RESTART   0.004 s</title><rect x="173.09" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:COERCE-TO-CONDITION   0.006 s</title><rect x="174.97" y="983" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>MAKE-CONDITION   0.006 s</title><rect x="174.97" y="964" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>MAKE-CONDITION   0.006 s</title><rect x="174.97" y="945" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(SB-PCL::FAST-METHOD JSON:ENCODE-JSON (SYMBOL))   0.004 s</title><rect x="179.99" y="1040" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.013 s</title><rect x="183.13" y="1059" width="3.89" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%WRITE-STRING   0.009 s</title><rect x="189.41" y="1078" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::STRING-SOUT   0.009 s</title><rect x="189.41" y="1059" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM)   0.007 s</title><rect x="189.41" y="1040" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms   0.007 s</title><rect x="189.41" y="1021" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>GET-OUTPUT-STREAM-STRING   0.004 s</title><rect x="192.54" y="1078" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.015 s</title><rect x="196.94" y="1097" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.015 s</title><rect x="196.94" y="1078" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.015 s</title><rect x="196.94" y="1059" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.015 s</title><rect x="196.94" y="1040" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.015 s</title><rect x="196.94" y="1021" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.015 s</title><rect x="196.94" y="1002" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.015 s</title><rect x="196.94" y="983" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.015 s</title><rect x="196.94" y="964" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.015 s</title><rect x="196.94" y="945" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.015 s</title><rect x="196.94" y="926" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.015 s</title><rect x="196.94" y="907" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.011 s</title><rect x="196.94" y="888" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>newspace_full_scavenge   0.011 s</title><rect x="196.94" y="869" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap_scavenge   0.009 s</title><rect x="196.94" y="850" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>from_space_p   0.004 s</title><rect x="196.94" y="831" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scav_other_pointer.lto_priv.0   0.004 s</title><rect x="198.19" y="831" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>copy_potential_large_object   0.004 s</title><rect x="198.19" y="812" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>GET-OUTPUT-STREAM-STRING   0.004 s</title><rect x="201.96" y="1097" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:DECODE-JSON-FROM-STRING   0.337 s</title><rect x="203.22" y="1116" width="112.48" height="18" fill="#cdd9e7"/>
+<text x="206.2" y="1129" font-size="11" font-weight="400">DECODE-JSON-FR…</text>
+</g>
+<g><title>JSON::DECODE-JSON-ARRAY   0.337 s</title><rect x="203.22" y="1097" width="112.48" height="18" fill="#cdd9e7"/>
+<text x="206.2" y="1110" font-size="11" font-weight="400">DECODE-JSON-AR…</text>
+</g>
+<g><title>JSON::DECODE-JSON-OBJECT   0.337 s</title><rect x="203.22" y="1078" width="112.48" height="18" fill="#cdd9e7"/>
+<text x="206.2" y="1091" font-size="11" font-weight="400">DECODE-JSON-OB…</text>
+</g>
+<g><title>JSON::ACCUMULATOR-ADD-KEY   0.105 s</title><rect x="203.22" y="1059" width="34.65" height="18" fill="#cdd9e7"/>
+<text x="206.2" y="1072" font-size="11" font-weight="400">ACC…</text>
+</g>
+<g><title>JSON:CAMEL-CASE-TO-LISP   0.062 s</title><rect x="203.22" y="1040" width="20.21" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::CAMEL-CASE-SPLIT   0.049 s</title><rect x="203.22" y="1021" width="15.82" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:VECTOR-SUBSEQ   0.011 s</title><rect x="203.22" y="1002" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>LOWER-CASE-P   0.006 s</title><rect x="206.98" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>UPPER-CASE-P   0.004 s</title><rect x="208.86" y="1002" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS   0.004 s</title><rect x="210.12" y="1002" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.011 s</title><rect x="219.53" y="1021" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.011 s</title><rect x="219.53" y="1002" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.011 s</title><rect x="219.53" y="983" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.011 s</title><rect x="219.53" y="964" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.011 s</title><rect x="219.53" y="945" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.011 s</title><rect x="219.53" y="926" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.011 s</title><rect x="219.53" y="907" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.011 s</title><rect x="219.53" y="888" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.011 s</title><rect x="219.53" y="869" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.011 s</title><rect x="219.53" y="850" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.011 s</title><rect x="219.53" y="831" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.009 s</title><rect x="219.53" y="812" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>newspace_full_scavenge   0.009 s</title><rect x="219.53" y="793" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap_scavenge   0.006 s</title><rect x="219.53" y="774" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scav1.lto_priv.0   0.004 s</title><rect x="221.42" y="774" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-INT:%INTERN   0.022 s</title><rect x="223.93" y="1040" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%FIND-SYMBOL   0.021 s</title><rect x="223.93" y="1021" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%LOOKUP-SYMBOL   0.019 s</title><rect x="223.93" y="1002" width="5.78" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:STRING=*   0.004 s</title><rect x="223.93" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>CONCATENATE   0.015 s</title><rect x="231.46" y="1040" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:%CONCATENATE-TO-STRING   0.009 s</title><rect x="231.46" y="1021" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY   0.006 s</title><rect x="231.46" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::DECODE-JSON-STRING   0.096 s</title><rect x="238.36" y="1059" width="31.51" height="18" fill="#cdd9e7"/>
+<text x="241.4" y="1072" font-size="11" font-weight="400">DE…</text>
+</g>
+<g><title>JSON::INIT-STRING-STREAM-ACCUMULATOR   0.028 s</title><rect x="238.36" y="1040" width="8.92" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.021 s</title><rect x="238.36" y="1021" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.021 s</title><rect x="238.36" y="1002" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.021 s</title><rect x="238.36" y="983" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.021 s</title><rect x="238.36" y="964" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.021 s</title><rect x="238.36" y="945" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.021 s</title><rect x="238.36" y="926" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.021 s</title><rect x="238.36" y="907" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.021 s</title><rect x="238.36" y="888" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.021 s</title><rect x="238.36" y="869" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.021 s</title><rect x="238.36" y="850" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.021 s</title><rect x="238.36" y="831" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.015 s</title><rect x="238.36" y="812" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>newspace_full_scavenge   0.015 s</title><rect x="238.36" y="793" width="4.52" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scav1.lto_priv.0   0.011 s</title><rect x="238.36" y="774" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>heap_scavenge   0.004 s</title><rect x="242.13" y="774" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::%MAKE-CHARACTER-STRING-OSTREAM   0.007 s</title><rect x="245.27" y="1021" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.004 s</title><rect x="245.27" y="1002" width="0.76" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>lisp_alloc   0.004 s</title><rect x="245.27" y="983" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>gc_alloc_new_region.lto_priv.0   0.004 s</title><rect x="245.27" y="964" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms   0.004 s</title><rect x="245.27" y="945" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::STRING-STREAM-ACCUMULATOR-ADD   0.021 s</title><rect x="247.78" y="1040" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHARACTER-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM)   0.011 s</title><rect x="247.78" y="1021" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>WRITE-CHAR   0.004 s</title><rect x="251.55" y="1021" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::ASSERT-DYNBINDABLE-SAFE   0.011 s</title><rect x="254.68" y="1040" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::GET-INFO-VALUE   0.009 s</title><rect x="254.68" y="1021" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::STRING-STREAM-ACCUMULATOR-GET   0.007 s</title><rect x="258.45" y="1040" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>GET-OUTPUT-STREAM-STRING   0.004 s</title><rect x="258.45" y="1021" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::READ-JSON-STRING-CHAR   0.007 s</title><rect x="260.96" y="1040" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>[unknown]   0.004 s</title><rect x="263.47" y="1040" width="0.76" height="18" fill="#f8b5ba"/>
+</g>
+<g><title>JSON::DECODE-JSON-ARRAY   0.067 s</title><rect x="270.38" y="1059" width="22.10" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::DECODE-JSON-STRING   0.049 s</title><rect x="270.38" y="1040" width="15.82" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::INIT-STRING-STREAM-ACCUMULATOR   0.032 s</title><rect x="270.38" y="1021" width="10.17" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>__restore_rt   0.030 s</title><rect x="270.38" y="1002" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>low_level_handle_now_handler   0.030 s</title><rect x="270.38" y="983" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>interrupt_handle_pending   0.030 s</title><rect x="270.38" y="964" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>maybe_gc   0.030 s</title><rect x="270.38" y="945" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>call_into_lisp_   0.030 s</title><rect x="270.38" y="926" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.030 s</title><rect x="270.38" y="907" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.030 s</title><rect x="270.38" y="888" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC   0.030 s</title><rect x="270.38" y="869" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE   0.030 s</title><rect x="270.38" y="850" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>collect_garbage   0.030 s</title><rect x="270.38" y="831" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>garbage_collect_generation   0.030 s</title><rect x="270.38" y="812" width="9.54" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scavenge_newspace   0.022 s</title><rect x="270.38" y="793" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>newspace_full_scavenge   0.022 s</title><rect x="270.38" y="774" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>bindingstack_vals_visit   0.004 s</title><rect x="277.91" y="793" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>scav_list_pointer.lto_priv.0   0.004 s</title><rect x="277.91" y="774" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::STRING-STREAM-ACCUMULATOR-ADD   0.007 s</title><rect x="281.05" y="1021" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>(LABELS SB-IMPL::CHARACTER-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM)   0.006 s</title><rect x="281.05" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::STRING-STREAM-ACCUMULATOR-GET   0.004 s</title><rect x="283.56" y="1021" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:DECODE-JSON   0.007 s</title><rect x="286.70" y="1040" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::READ-JSON-TOKEN   0.004 s</title><rect x="286.70" y="1021" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON:DECODE-JSON   0.022 s</title><rect x="292.97" y="1059" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::READ-JSON-NUMBER-TOKEN   0.021 s</title><rect x="292.97" y="1040" width="6.40" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>REPLACE   0.007 s</title><rect x="292.97" y="1021" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::READ-JSON-NUMBER-TOKEN   0.006 s</title><rect x="295.48" y="1021" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>UNREAD-CHAR   0.006 s</title><rect x="297.37" y="1021" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-IMPL::STRING-IN-MISC   0.006 s</title><rect x="297.37" y="1002" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::PARSE-NUMBER   0.022 s</title><rect x="300.50" y="1059" width="7.03" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL:%FIND-POSITION   0.009 s</title><rect x="300.50" y="1040" width="2.64" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>IDENTITY   0.004 s</title><rect x="300.50" y="1021" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>SB-KERNEL::INTEGER-/-INTEGER   0.004 s</title><rect x="303.64" y="1040" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>JSON::READ-JSON-TOKEN   0.007 s</title><rect x="308.04" y="1059" width="2.01" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>PEEK-CHAR   0.004 s</title><rect x="308.04" y="1040" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>BENCH-APP::RECORDS   0.011 s</title><rect x="316.20" y="1116" width="3.27" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>Missing RUN   0.006 s</title><rect x="319.96" y="1116" width="1.38" height="18" fill="#cdd9e7"/>
+</g>
+<g><title>REDUCE   0.004 s</title><rect x="321.84" y="1116" width="0.76" height="18" fill="#cdd9e7"/>
+</g>
+<text x="35.0" y="1195" font-size="15" font-weight="400">Thirteenth request. Frame stacks show up to 19 levels above RUN. Frames narrower than one pixel are omitted. Compiler threads are excluded.</text>
+<text x="35.0" y="1220" font-size="15" font-weight="400">Requested 997 Hz. The comparison groups corresponding operations by their visible ancestors. Sampling and inlining limit attribution for small branches.</text>
+</svg>
