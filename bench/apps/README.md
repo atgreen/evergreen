@@ -20,6 +20,36 @@ with 098953d4, CL-JSON was slower on both implementations and the
 ratio rose from 3.66× to 3.87×. These separate suite runs cannot
 isolate the cause. Use paired measurements for individual changes.
 
+## Follow-up experiments at 0fa060fc
+
+None of these private changes improved CL-JSON and a second workload
+consistently. The table gives the mean of four paired changes in
+main-thread user cycles. Negative means fewer cycles. See the
+[raw counters](trials-0fa060fc.csv) for instructions and branches.
+
+| Trial | CL-JSON | CL-PPCRE | Babel |
+|---|---:|---:|---:|
+| Direct primitives in result position | +0.86% | +0.87% | −0.41% |
+| Local exits across bindings | +1.19% | −3.69% | +4.72% |
+| Same exit change with T2 disabled | +1.14% | −1.77% | — |
+| ASCII case checks and single-pass string conversion | +0.88% | +0.57% | +1.10% |
+| Precise T2 stack maps across dynamic bindings | −0.76% | +1.74% | +1.81% |
+
+The return trial removed the indirect CHAR call at offset 0x12f
+in %CHAR-UPCASE but grew that body from 701 to 903 bytes. The exit
+trial removed four RETURN-FROM operations in PARSE-NUMBER and two
+in the guessing encoder. The maps trial removed stack clearing
+at entry to DECODE-JSON-STRING, shortening it from 5,846 to 5,757
+bytes. In each case the change appeared in the generated code.
+
+The return trial used new processes for each pair and timed the
+second request. Other trials alternated requests two through five
+in one process per build. CPU affinity was 4 and 5 except for the
+T1 control on 2 and 3. The first build alternated by pair.
+Automatic promotion during the sample makes Babel particularly
+variable. Its individual cycle changes in the local exit trial
+ranged from −11.77% to +24.36%.
+
 ## Where CL-JSON spends time at 63e53d7f
 
 ![Matched CL-JSON profiles and excess time](flame-json-callables.svg)
