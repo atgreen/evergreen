@@ -1,5 +1,28 @@
 # Generic function dispatch
 
+## Two-argument method selection at c07a5414
+
+![First-batch timings and CPU stacks](dispatch-c07a5414.svg)
+
+Following WRITE-DELIMITER down the [YASON stacks](paths-c07a5414.csv)
+showed repeated searches for applicable methods. EGCL now reuses a
+single primary method when both primitive types and the method list
+still match. On the second batch, dispatch for two arguments fell from
+94 to 38 ms. The method search went from 51 ms to zero observed samples.
+Receiver observation rose from 4 to 19 ms. These inclusive times overlap.
+
+[Six fresh groups](dispatch-c07a5414.csv) alternated the previous build,
+this build and SBCL with the reverse order. On CPUs 4 and 5, YASON fell
+from 378 to 263 ms, still 6.9× SBCL at 38 ms. Five groups improved.
+The independent [field count](pair.lisp) on CPUs 6 and 7 fell from 85
+to 42 ms versus 5.5 ms for SBCL. All six groups improved. Paired median
+ratios and bootstrap intervals were 0.686 [0.502, 0.970] and
+0.434 [0.390, 0.877]. Compare within each run because host load varied.
+
+[Four alternating pairs](controls-c07a5414.csv) showed mean cycle changes
+of −0.09% for CL-JSON, −1.21% for CL-PPCRE and −2.72% for Babel.
+One Babel pair fell 12.86%, so the mean gives weak evidence of a gain.
+
 ## Printing integers at 47966821
 
 ![First-batch YASON and offset timings with CPU stacks](dispatch-47966821.svg)

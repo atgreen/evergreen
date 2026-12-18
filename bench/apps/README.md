@@ -1,5 +1,27 @@
 # Application comparison with SBCL
 
+## CL-JSON CPU profile at c07a5414
+
+![CPU stacks after one warmup](flame-c07a5414.svg)
+
+The [matched CPU profile](flame-c07a5414.csv) puts the largest measured
+excess under association-list encoding (888 ms), followed by garbage
+collection (488 ms) and key decoding (352 ms). Stacks with unresolved
+frames account for 522 ms within association-list encoding. These are
+inclusive samples and can overlap named callees.
+
+## Full suite at 47966821
+
+![Application elapsed times and retained memory](comparison-47966821.svg)
+
+All 28 [rows](comparison-47966821.tsv) passed three runs. JSON took
+3.248 versus 0.799 s (4.07×), leaving 1.650 s to reach twice SBCL.
+It retained 356 versus 35 MiB. CL-PPCRE took 742 versus 117 ms.
+Startup rose from 195 to 265 ms since bee2031e. Other tests ran on
+separate cores and the host was shared, so these comparisons describe
+the suite under load. The [paired measurements](../dispatch/README.md)
+isolate the change to integer printing.
+
 ## Full suite at bee2031e
 
 ![Application elapsed times and retained memory](comparison-bee2031e.svg)
