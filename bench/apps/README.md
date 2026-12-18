@@ -1,5 +1,47 @@
 # Application comparison with SBCL
 
+## CL-JSON on merged main at 038e0aed
+
+The [matched flamegraphs](flame-038e0aed.svg) and [operation totals](flame-038e0aed.csv)
+cover the second checked round trip after one warmup. On CPUs 2 and 3,
+EGCL with frame pointers used 4.04 seconds of main-thread user CPU,
+4.54× the 0.89 seconds used by SBCL 2.6.11. These samples measure CPU
+time. The earlier grouped measurements below estimate elapsed time.
+
+| Operation | EGCL user s | SBCL user s | Excess s |
+|---|---:|---:|---:|
+| Decode | 1.723 | 0.328 | 1.395 |
+| Encode | 1.486 | 0.408 | 1.077 |
+| Collection | 0.773 | 0.134 | 0.638 |
+
+The table charges collection separately. Key processing accounts for
+0.450 seconds of the decode gap and association lists for 0.811 seconds
+of the encode gap. RUN appeared in 4,048 of 4,052 EGCL samples and 898
+of 900 SBCL samples. There were 27 and 22 unresolved leaves respectively.
+
+Of 196 samples in EGCL’s old-pair scanner, 184 came from the promotion
+worklist, 11 from dirty cards and one lacked a resolved caller in the
+collector. The x86-64 loop takes a 48-byte work item for each 16-byte
+pair. This includes space for the larger variable-sized object case.
+
+### Pair scanning experiment
+
+The [raw results](pairscan-038e0aed.csv) compare the merged runtime with
+a prototype that scanned contiguous survivor pairs in place and queued
+only indices for promoted pairs. Both builds used the default release
+flags. Four timed requests per process followed one warmup, alternating
+the two processes on CPUs 2 and 3. The first timed pair ran the prototype
+first. Separate user counters cover two fresh-process pairs in reverse orders.
+
+| Workload | Median elapsed before → after | Median GC before → after | Mean cycle change |
+|---|---:|---:|---:|
+| CL-JSON | 3.705 → 3.914 s | 712 → 684 ms | −1.09% |
+| CL-PPCRE | 0.814 → 0.795 s | 17.7 → 17.9 ms | +0.42% |
+
+Allocation was unchanged in every pair. Elapsed times varied widely
+and the smaller worklist produced no consistent application speedup.
+The prototype was set aside.
+
 ## CL-JSON after integrating main at 6976bc70
 
 The [matched flamegraphs](flame-6976bc70.svg) and [operation totals](flame-6976bc70.csv)
