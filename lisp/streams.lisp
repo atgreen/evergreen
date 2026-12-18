@@ -108,6 +108,9 @@
 ;; DEST is always a private, freshly allocated string. Keep the scalar
 ;; path for arrays with a fill pointer or displacement.
 (defun %copy-into-buffer (dest to source from count)
+  ;; Most writes fit one bounded copy. The primitive checks both spans.
+  (when (egcl-prim:copy-characters dest to source from count)
+    (return-from %copy-into-buffer nil))
   (let ((i 0))
     (loop while (< i count) do
       (let ((n (min 4096 (- count i))))
@@ -142,9 +145,7 @@
               (%output-cursor stream) 0)
         (return-from %get-output-stream-string buffer))
       (let ((result (make-string used)))
-        (if (< used 8)
-            (dotimes (i used) (setf (schar result i) (schar buffer i)))
-            (%copy-into-buffer result 0 buffer 0 used))
+        (%copy-into-buffer result 0 buffer 0 used)
         (setf (%output-cursor stream) 0)
         (return-from %get-output-stream-string result)))
     (%drain-output-chunks stream chunks buffer used)))
@@ -165,10 +166,7 @@
           (%grow-buffer stream n)
           (setf pos 0))
         (let ((buffer (%output-buffer stream)))
-          (if (< n 8)
-              (dotimes (i n)
-                (setf (schar buffer (+ pos i)) (char string (+ start i))))
-              (%copy-into-buffer buffer pos string start n)))
+          (%copy-into-buffer buffer pos string start n))
         (setf (%output-cursor stream) (+ pos n))
         (return-from %write-string string)))
     (let ((copy (make-string n)))
