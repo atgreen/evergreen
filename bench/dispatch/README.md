@@ -163,3 +163,44 @@ reduction. With SBCL at 0.0375 seconds, that closes 17.5% of the gap
 and leaves EGCL at 47.2 times SBCL. These results measure the combined
 effect of the changes. Individual savings from different runs cannot
 be added together.
+
+## Sharing primitive classification within a call
+
+An experiment against 0c367678 reused the primitive class list for
+receiver profiling and method selection, looked up the live class
+directly and skipped %INVOKE-PRIMARIES when the first primary ignored
+the next method. We dropped this change after the application runs.
+
+In the baseline profile, 2,608 samples under BENCH-APP::RUN included
+%DISPATCH. Below the innermost dispatch, 1,767 still had JSON frames.
+Among the other 841, the first nested MOP function was %OBSERVE-RECEIVER
+in 345, %INVOKE-PRIMARIES in 169 and %APPLICABLE-METHODS in 151.
+Missing frames make this split approximate.
+
+The mixed probe fell from 107.7 to 88.3 ms per 120,000 calls
+(ten samples per build) and from 9.92 to 1.92 MB allocated.
+Extrapolating that saving to 1,400,005 ENCODE-JSON calls predicts
+0.23 seconds saved if the mix were identical. The actual workload
+has optional arguments and a different receiver mix. Separate TIME
+runs showed allocation falling from 1,972,082,704 to 1,860,082,304
+bytes for CL-JSON and from 396,247,504 to 391,447,504 for YASON.
+
+Fresh processes on shared x86-64 Linux ran in alternating order
+starting with baseline, experiment, SBCL. CL-JSON used CPUs 0 and 1,
+YASON CPUs 2 and 3. Times are seconds with automatic EGCL promotion.
+
+| Workload | Baseline | Experiment | SBCL |
+| --- | ---: | ---: | ---: |
+| CL-JSON | 13.6041 | 13.5671 | 1.6862 |
+| CL-JSON | 13.5338 | 13.6652 | 1.6879 |
+| CL-JSON | 13.7174 | 14.1276 | 1.7134 |
+| CL-JSON | 13.5408 | 14.0947 | 1.6941 |
+| YASON | 2.4598 | 2.3665 | 0.047 |
+| YASON | 2.3757 | 2.4135 | 0.046 |
+| YASON | 2.3818 | 2.4167 | 0.044 |
+| YASON | 2.3851 | 2.3761 | 0.045 |
+
+CL-JSON rose from 13.572 to 13.880 seconds at the median, 8.21×
+SBCL. Its gap widened by 2.6%. YASON split evenly and rose from
+2.383 to 2.395 seconds, 52.6× SBCL. Its gap widened by 0.5%.
+The lower allocation did not translate into a reliable time saving.

@@ -86,3 +86,16 @@
 (progn (defmethod lib-retain :before ((x integer) &optional y) (push (list :before x y) *lib-events*)) t)
 (progn (defmethod lib-retain :after ((x integer) &optional y) (push (list :after x y) *lib-events*)) t)
 (let ((*lib-events* nil)) (lib-retain 1 :one) (lib-retain 2 :two) (reverse *lib-events*))
+
+;; Exercise optional arguments after warming a generic. A primary
+;; that ignores NEXT can return multiple values directly. Replacing it
+;; with one that calls the next method must restore the continuation.
+(progn (defgeneric lib-render (x &optional out)) t)
+(progn (defmethod lib-render ((x t) &optional out) (values :base out)) t)
+(progn (defmethod lib-render ((x integer) &optional out) (values x out)) t)
+(progn (defmethod lib-render ((x (eql 0)) &optional out) (values :zero out)) t)
+(dotimes (i 40) (lib-render i :warm))
+(multiple-value-list (lib-render 3 :fresh))
+(multiple-value-list (lib-render 0))
+(progn (defmethod lib-render ((x integer) &optional out) (call-next-method)) t)
+(multiple-value-list (lib-render 3 :again))
