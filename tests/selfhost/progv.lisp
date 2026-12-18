@@ -18,6 +18,14 @@
     (set k :global)
     (values
      (compile-bindings)
+     ;; Warm the global read before each kind of binding and store.
+     (list (look)
+           (let ((*dynamic* :local)) (look))
+           (look)
+           (progv '(*dynamic*) '(:temporary) (look))
+           (look)
+           (progn (setf (symbol-value '*dynamic*) :changed) (look))
+           (progn (setf (symbol-value '*dynamic*) :outer) (look)))
      (multiple-value-list
       (progv (progn (push 1 order) (list '*dynamic* k k))
              (progn (push 2 order) '(10 20 30 40))

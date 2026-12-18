@@ -3,7 +3,7 @@
 
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 6) (call-version 5) (map-version 1)
- (primitive-version 67) (primitive-invalid 0) (install-helper-miss 3)
+ (primitive-version 68) (primitive-invalid 0) (install-helper-miss 3)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -31,6 +31,8 @@
  (exec-poll 80) (exec-poll-requested 343) (exec-host-fp 88)
  (exec-arithmetic 96) (exec-deopts 104)
  (exec-prepare 128) (exec-capture 136) (exec-restore 144)
+ ;; Chain starts with direct-mapped pairs of symbol index + 1 and global address.
+ (global-read-slots 8) (global-read-stride 16) (global-read-address 8)
  (exec-control 160) (exec-chain 168) (exec-checkpoint 176)
  (exec-format 184) (exec-combine 216) (exec-pop-value 224) (exec-extend-values 232) (exec-pack 240) (exec-save-rest 248)
  (exec-instance 256) (exec-store-slot 264) (exec-vector 272)

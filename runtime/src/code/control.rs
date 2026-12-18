@@ -99,8 +99,27 @@ pub(super) struct Local {
     propagate: bool,
 }
 
+// An address points into the fixed atomic globals slice, never into the
+// moving heap or the binding table. Zero keys always miss, even for index 0.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct GlobalRead {
+    key: usize,
+    address: *const AtomicUsize,
+}
+
+const _: () = {
+    use std::mem::offset_of;
+    assert!(offset_of!(Chain<'static>, global_reads) == 0);
+    assert!(offset_of!(GlobalRead, key) == 0);
+    assert!(offset_of!(GlobalRead, address) == GLOBAL_READ_ADDRESS as usize);
+    assert!(size_of::<GlobalRead>() == GLOBAL_READ_STRIDE as usize);
+};
+
+#[repr(C)]
 #[derive(Default)]
 pub(super) struct Chain<'a> {
+    global_reads: [GlobalRead; GLOBAL_READ_SLOTS as usize],
     tokens: Tokens,
     bindings: Table,
     globals: &'a mut [AtomicUsize],
@@ -154,6 +173,7 @@ impl<'a> Chain<'a> {
     // Only one native stack owns the shared chain at a time. Leave the
     // globals and property lists in place when switching execution.
     pub(super) fn swap_local(&mut self, local: &mut Local) {
+        self.global_reads.fill(GlobalRead::default());
         self.fresh_heads = None;
         std::mem::swap(&mut self.tokens, &mut local.tokens);
         std::mem::swap(&mut self.bindings, &mut local.bindings);
@@ -280,6 +300,17 @@ impl<'a> Chain<'a> {
         pinned_index(self.symbols, symbol)
     }
 
+    fn bind_pinned(
+        &mut self,
+        index: u32,
+        value: usize,
+    ) -> Result<Undo, std::collections::TryReserveError> {
+        // Both PROGV and ordinary bindings shadow globals. Only a global
+        // lookup can refill the slot, so restoring a binding needs no work.
+        self.global_reads[index as usize % GLOBAL_READ_SLOTS as usize].key = 0;
+        self.bindings.bind(index, value)
+    }
+
     fn special(&mut self, index: usize, store: Option<usize>) -> Option<usize> {
         let global = self.globals.get(index)?;
         Some(match (self.bindings.lookup(index as u32), store) {
@@ -292,7 +323,13 @@ impl<'a> Chain<'a> {
                 value
             }
             (Some(cell), None) => *cell,
-            (None, None) => global.load(Ordering::Acquire),
+            (None, None) => {
+                self.global_reads[index % GLOBAL_READ_SLOTS as usize] = GlobalRead {
+                    key: index + 1,
+                    address: global,
+                };
+                global.load(Ordering::Acquire)
+            }
         })
     }
 
@@ -303,6 +340,7 @@ impl<'a> Chain<'a> {
     }
 
     pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.global_reads.fill(GlobalRead::default());
         self.fresh_heads = None;
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
     }
@@ -323,6 +361,7 @@ impl<'a> Chain<'a> {
     }
 
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.global_reads.fill(GlobalRead::default());
         self.fresh_heads = None;
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
             .chain(self.plists.iter_mut())
@@ -824,7 +863,7 @@ pub(super) unsafe extern "C" fn control(
                         MARKER_TAG as usize
                     };
                     if let Some(index) = chain.index(symbol) {
-                        let Ok(undo) = chain.bindings.bind(index as u32, value) else {
+                        let Ok(undo) = chain.bind_pinned(index as u32, value) else {
                             exec.pending = exec.storage_error;
                             return 0;
                         };
@@ -867,7 +906,7 @@ pub(super) unsafe extern "C" fn control(
                 let Ok(undo) = chain
                     .records
                     .try_reserve(1)
-                    .and_then(|_| chain.bindings.bind(index, key))
+                    .and_then(|_| chain.bind_pinned(index, key))
                 else {
                     exec.pending = exec.storage_error;
                     return 0;
@@ -991,4 +1030,35 @@ pub(super) unsafe extern "C" fn control(
         _ => unreachable!(),
     }
     0
+}
+
+#[test]
+fn global_read_slots_follow_the_active_bindings() {
+    let mut globals = [const { AtomicUsize::new(10) }; GLOBAL_READ_SLOTS as usize + 1];
+    let mut chain = Chain::new(&mut globals, &[], &mut [], &[]);
+    assert_eq!(chain.global_reads[0].key, 0);
+    assert_eq!(chain.special(0, None), Some(10));
+    assert_eq!(chain.global_reads[0].key, 1);
+    assert_eq!(chain.special(0, Some(20)), Some(20));
+    assert!(std::ptr::eq(chain.global_reads[0].address, &chain.globals[0]));
+    let outer = chain.bind_pinned(0, 30).unwrap();
+    let inner = chain.bind_pinned(0, 40).unwrap();
+    assert_eq!(chain.special(0, None), Some(40));
+    chain.bindings.restore(inner);
+    assert_eq!(chain.special(0, None), Some(30));
+    assert_eq!(chain.global_reads[0].key, 0);
+
+    let mut other = Local::default();
+    chain.swap_local(&mut other);
+    assert_eq!(chain.special(0, None), Some(20));
+    chain.swap_local(&mut other);
+    assert_eq!(chain.global_reads[0].key, 0);
+    assert_eq!(chain.special(0, None), Some(30));
+    chain.bindings.restore(outer);
+    assert_eq!(chain.special(0, None), Some(20));
+    let collision = GLOBAL_READ_SLOTS as usize;
+    assert_eq!(chain.special(collision, None), Some(10));
+    assert_eq!(chain.global_reads[0].key, collision + 1);
+    chain.roots().for_each(|_| {});
+    assert_eq!(chain.global_reads[0].key, 0);
 }
