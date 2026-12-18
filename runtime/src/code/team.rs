@@ -1351,7 +1351,6 @@ macro_rules! locked {
 
 locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
-    locked_extend_values = super::packets::extend_values: (a: usize) -> usize;
     locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
 }
 
@@ -1382,7 +1381,7 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
         return value;
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
-    let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_symbol_cell"));
+    let _heap = team.lock_heap_named(super::lockstat::Site::Symbol(mode));
     unsafe { super::control::symbol_cell(exec, mode, args, len) }
 }
 
@@ -1623,7 +1622,7 @@ unsafe fn enter_parallel(exec: &mut Execution) {
     exec.arithmetic = locked_arithmetic;
     exec.control = locked_control;
     exec.format = locked_format;
-    exec.extend_values = locked_extend_values;
+    exec.extend_values = super::packets::extend_values_unlocked;
     exec.instance = locked_instance;
     exec.store_slot = locked_store_slot;
     exec.vector = locked_vector;

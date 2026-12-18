@@ -159,6 +159,20 @@
                        (mapc #'egcl-thread:join-thread ts)
                        (list (car cell) (svref v 0))))
 
+;; APPLY spreads a list into the thread's own value packet without the
+;; heap lock: young and old lists, longer than one 32-cell step.
+(defvar *old-list* (loop for i below 100 collect i))
+(egcl-ext:gc :full t)
+(check "apply-lists" (let ((ts (loop for k below 4 collect
+                                 (let ((k k))
+                                   (egcl-thread:make-thread
+                                    (lambda ()
+                                      (let ((sum 0))
+                                        (dotimes (i 2000 sum)
+                                          (incf sum (apply #'+ *old-list*))
+                                          (incf sum (apply #'+ k (loop for j below 70 collect j)))))))))))
+                       (mapcar #'egcl-thread:join-thread ts)))
+
 ;; Atomic updates of an old vector's fixnum, which need no barrier and
 ;; so no heap lock, lose no increments.
 (defvar *old-counter* (vector 0 0))

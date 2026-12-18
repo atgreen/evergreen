@@ -18,6 +18,8 @@ pub(super) enum Site {
     Caller(&'static Location<'static>),
     /// An environment access: its mode and first argument.
     Access(u32, usize),
+    /// A symbol cell operation: its mode.
+    Symbol(u32),
 }
 
 impl std::fmt::Display for Site {
@@ -26,6 +28,7 @@ impl std::fmt::Display for Site {
             Site::Named(name) => f.write_str(name),
             Site::Caller(at) => write!(f, "{}:{}", at.file(), at.line()),
             Site::Access(mode, first) => write!(f, "access-{mode}/{first:#x}"),
+            Site::Symbol(mode) => write!(f, "symbol-{mode}"),
         }
     }
 }
