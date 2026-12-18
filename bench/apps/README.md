@@ -1,5 +1,34 @@
 # Application comparison with SBCL
 
+## First-request byte sums at 9a925807
+
+![Brightness and independent checksum timings and matched profiles](brightness-9a925807.svg)
+
+The [paired first-request stacks](brightness-profiles-9a925807.csv)
+put 464 of 470 ms inside T1 PIXEL-SUM, versus 186 ms for the entire
+SBCL scan. EGCL loaded one byte at +0x399 in a 2,037-byte function.
+SBCL loaded one at +0x3c in 116 bytes. EGCL already had a packed T2
+loop. The 2,359-byte T1 body now uses PSADBW at +0x32b to sum groups
+of 16 bytes after checking layout, bounds, accumulator and overflow.
+The main-thread scan dropped to about 12 ms. Only 13 EGCL samples
+remained, down from 236. SBCL had 27 of 91 and 43 of 93 unresolved
+leaves, so compare the enclosing scan.
+
+[Six fresh groups](brightness-9a925807.csv) used the audio protocol
+below with 3f176cce, 9a925807 and SBCL 2.6.11, substituting the
+brightness prelude and either brightness/run.lisp or the independent
+[packet checksum](checksum.lisp). The latter varies the limit and
+starts with a negative or zero accumulator. Paired first-call ratios
+were 0.0174 [0.0155, 0.0182] and 0.0256 [0.0233, 0.0275] respectively.
+Warm ratios were inconclusive at 0.981 [0.670, 1.026] and 0.992
+[0.936, 1.032]. Intervals use the same paired bootstrap as audio.
+
+[Four alternating pairs](brightness-controls-9a925807.csv) after one
+warmup gave mean cycle changes of −0.47% on JSON, −1.23% on CL-PPCRE
+and −0.61% on Babel. The profile and control jobs shared CPUs for part
+of the run. These small differences do not establish independent gains.
+
+
 ## Full suite at 3f176cce
 
 ![Application medians after first-call vector maps](comparison-3f176cce.svg)
