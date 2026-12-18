@@ -1,5 +1,29 @@
 # Application comparison with SBCL
 
+## Comparing long string spans at 384aeb52
+
+![String comparison and three application controls](string-384aeb52.svg)
+
+Babel checks its UTF-8 and UTF-16LE round trips with STRING=. In
+the second request, 20 of 210 EGCL main-thread samples landed in
+that function (about 40 ms). T1 emitted a 2,887-byte body containing
+the scalar comparison loop. SBCL emitted a 474-byte STRING= entry
+and a separate 1,440-byte SB-KERNEL:STRING=* body. EGCL's primitive
+declines more than 4,096 characters to bound work between safepoints.
+Previously that meant the entire long comparison ran character by
+character. Comparing in blocks left zero of 195 samples in STRING=.
+The sample count cannot resolve the remaining time.
+
+[Four pairs](string-384aeb52.csv) on CPUs 4 and 5 alternated d0977504
+and 384aeb52 after one warmup per process. Babel cycles fell 8.16%
+and instructions fell 9.44%. CL-JSON cycles fell 0.39% and CL-PPCRE
+cycles rose 0.40%, both with mixed signs. For an independent check,
+feed [compare-long.lisp](compare-long.lisp) to fresh processes on
+CPUs 0 and 1. A mismatch in the final block must be detected before
+timing 512 equal comparisons. [All six orders](string-384aeb52-long.csv)
+gave median times of 149.20 ms before, 5.42 ms after and 7 ms for
+SBCL. The shared host and SBCL's millisecond timer limit precision.
+
 ## Full suite at d0977504
 
 ![Application times and retained memory](comparison-d0977504.svg)
