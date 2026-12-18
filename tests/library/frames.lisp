@@ -37,3 +37,10 @@
 (let ((x (make-symbol "X"))) (set x 3) (list (catch 'out (progv (list x x) '(4 5) (throw 'out (symbol-value x)))) (symbol-value x)))
 (let ((x (make-symbol "X")) (y (make-symbol "Y"))) (set y 3) (list (progv (list x y) '(nil) (list (boundp x) (symbol-value x) (boundp y))) (boundp x) (symbol-value y)))
 (let ((x (make-symbol "X")) (n 0)) (list (progv (progn (incf n) (list x)) (list (incf n) 100) (symbol-value x)) n))
+
+;; Primary-only local exits may bypass the packet join. An escaping
+;; closure and an unwind cleanup still need the full transfer protocol.
+(progn (defun fr-two (x) (values x :unused)) t)
+(progn (defun fr-join (k) (let ((n 0)) (list (block b (case k (0 (return-from b (values))) (1 (return-from b (values 7 (incf n)))) (2 (return-from b (fr-two 9))) (3 (unwind-protect (return-from b (fr-two 11)) (incf n))) (t 13))) n))) t)
+(mapcar #'fr-join '(0 1 2 3 4))
+(list (block b (funcall (lambda () (return-from b (values 7 8))))))

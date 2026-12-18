@@ -295,27 +295,46 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defstruct local-target push depth exits keep)
 
-(defun forward-local-results (ops)
+(defun forward-local-results (ops fresh-id)
   ;; Walk backwards so only forward jumps through labels can qualify.
   ;; Any effect, including a poll or cleanup, stops propagation. Keep
   ;; shared landing pads for predecessors that still carry a packet.
   (let ((labels (make-hash-table)) (returning nil) (result nil))
     (dolist (op (nreverse ops) result)
+      (push op result)
       (case (second op)
-        (:label (when returning (setf (gethash (third op) labels) t)))
+        (:label (when returning (setf (gethash (third op) labels) returning)))
         (:jump (setf returning (gethash (third op) labels)))
         (:return-saved (setf returning t))
+        (:bind-values
+         ;; A single destination consumes only the primary. Retain the
+         ;; binding for packet-bearing predecessors, including nonlocal
+         ;; exits. Share a new label just beyond it for direct edges.
+         (setf returning (and (third op) (null (cdddr op)) (list result nil))))
         ((:save-values :save-call)
-         (when returning
-           (setf (second op) (if (eq (second op) :save-values) :return :forward-call))
-           ;; No other path can enter an unlabeled successor.
-           (when (member (second (car result)) '(:jump :return-saved))
-             (pop result)))
+         (cond
+           ((and (consp returning) (eq (second (second result)) :jump))
+            (let* ((bind (first returning)) (dst (third (car bind))))
+              (unless (second returning)
+                (let ((label (gensym)))
+                  (setf (second returning) label)
+                  (push (list (funcall fresh-id) :label label)
+                        (cdr bind))))
+              (setf (third (second result)) (second returning))
+              (if (eq (second op) :save-call)
+                  (setf (second op) :call (third op) dst)
+                  ;; Every source has already run, even the ignored ones.
+                  (setf (cdr op) (if (cddr op) (list :copy dst (third op))
+                                     (list :nil dst))))))
+           ((eq returning t)
+            (setf (second op) (if (eq (second op) :save-values) :return :forward-call))
+            ;; No other path can enter an unlabeled successor.
+            (when (member (second (second result)) '(:jump :return-saved))
+              (pop (cdr result)))))
          (setf returning nil))
-        (otherwise (setf returning nil)))
-      (push op result))))
+        (otherwise (setf returning nil))))))
 
-(defun lower-local-exits (ops)
+(defun lower-local-exits (ops fresh-id)
   ;; Only run on freshly lowered code, before home reuse. Each target has
   ;; a private home. LIFT-LAMBDA closes over it by consing the token into
   ;; an environment. Imported tokens have no target in this function.
@@ -382,7 +401,7 @@ slots. Assign each ID before following any edge, including backedges."
             ((:combine-values :invoke-packet)
              (when depth (setf depth (1+ (- depth arg))))))))
       (assert (null stack))
-      (forward-local-results (delete-if-not #'second ops)))))
+      (forward-local-results (delete-if-not #'second ops) fresh-id))))
 
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
@@ -2827,7 +2846,7 @@ slots. Assign each ID before following any edge, including backedges."
         (setf ops (nreverse ops))
         ;; Resolve implicit DEFUN blocks before classifying terminal
         ;; uses. The resident compiler sees saved packets until this step.
-        (when targets (setf ops (lower-local-exits ops)))
+        (when targets (setf ops (lower-local-exits ops (lambda () (incf id)))))
         (when (or pairs vectors rest-home)
           (multiple-value-bind (rewritten size site peeled)
               (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors

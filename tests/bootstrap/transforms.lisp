@@ -97,8 +97,9 @@
     (assert (member :jump (ops "(defun f () (tagbody start (go start)))")))
     (assert (member :save-values
                     (ops "(defun f (x) (block b (unwind-protect (return-from b x) (car x))))")))
-    (assert (member :save-values
-                    (ops "(defun f (x) (car (block b (return-from b x))))")))
+    (let ((code (ops "(defun f (x) (car (block b (return-from b x))))")))
+      (assert (member :copy code))
+      (assert (not (member :save-values code))))
     (let ((code (ops "(defun f (x) (if (eql x (quote :key)) 1 2))")))
       (assert (not (member :branch-nil code)))
       (assert (= 1 (count :branch-eq code)))
