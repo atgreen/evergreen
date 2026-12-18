@@ -65,3 +65,5 @@
 (let ((mid (+ (ash 1 56) (ash 1 32)))) (mapcar #'round-single-integer (list (1- mid) mid (1+ mid) (- (1+ mid)))))
 (let ((mid (+ (ash 1 80) (ash 1 56)))) (mapcar #'round-single-integer (list (1- mid) mid (1+ mid) (- (1+ mid)))))
 (handler-case (float (ash 1 128) 1.0) (error () :overflow))
+;; The first integer beyond each precision boundary rounds down on conversion.
+(loop for (n f) in '((16777217 16777216.0) (-16777217 -16777216.0) (9007199254740993 9007199254740992d0) (-9007199254740993 -9007199254740992d0) (0 -0d0) (0 1d-310) (1/10 0.1d0)) collect (list (= n f) (< n f) (> n f) (= f n) (< f n) (> f n)))
