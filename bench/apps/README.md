@@ -1,5 +1,49 @@
 # Application comparison with SBCL
 
+## Exact mixed comparisons in the number parser
+
+A floating zero exponent led from PARSE-NUMBER to EXPT, ZEROP and a
+generic real comparison. EGCL converted the float to an exact rational
+just to compare it with the integer zero. At 098953d4 the runtime uses
+the existing lossless integer conversion when the entire fixnum value
+fits the precision of the other operand. It keeps exact comparisons for
+larger integers and ratios. SBCL's PARSE-NUMBER code calls 10EXPT and
+its EXPT implementation includes native floating comparisons.
+
+[Matched stacks](flame-mixed.svg) and [CPU totals](flame-mixed.csv) on
+CPUs 6 and 7 show time in %REAL-EXPT below PARSE-NUMBER dropping from
+37 to 2 ms. The parser took 302 ms before and 233 ms after, compared
+with 19 ms in SBCL. These are estimates for the second checked request
+with GC charged separately. Total main-thread user time was 4.50, 3.98
+and 0.89 s. The frame-pointer builds yielded 2,204 and 1,950 samples,
+including 15 and 25 unknown leaves. SBCL yielded 481 with five unknown.
+
+[Seven fresh-process groups](mixed-json.csv) on CPUs 0 and 1 used the
+default 001b03c8 and 098953d4 builds, with verification on other cores.
+The median paired ratio was 0.9320 with a 95% bootstrap interval of
+0.9105–0.9573. Six pairs improved. In [five alternating requests](mixed-alternating.csv)
+within two persistent processes, the median paired ratio instead rose
+to 1.0589. Allocation matched every time. The size and consistency of
+the full application gain remain uncertain. In [four alternating
+counter pairs](mixed-counters.csv) on CPUs 2 and 3, second-request
+median application-thread user cycles fell 1.03% from 12.490 to
+12.361 billion. Retired instructions fell 0.89% from 36.291 to 35.968
+billion. Those smaller changes fit the size of the removed branch.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.1273 | 2.9148 | 0.9608 | 3.03× | 9.81% |
+| Zero powers | 0.01526 | 0.00501 | 0.00200 | 2.51× | 77.29% |
+| YASON decimals | 0.18343 | 0.18297 | 0.04450 | 4.11× | 0.33% |
+
+The [control samples](mixed-controls.csv) used four groups with reversed
+order on alternating runs. The [power probe](../numbers/zero-power.lisp)
+used the third 100,000-call sample on CPUs 6 and 7. SBCL's millisecond
+resolution limits the comparison. [YASON](../numbers/yason-decimals.lisp)
+validated three encodings of 20,000 prices on CPUs 8 and 9. It changed
+little. The host was Linux x86-64 on an Intel Core Ultra 7 255H with
+SBCL 2.6.11.
+
 ## Short dynamic bindings in PROGV
 
 CL-JSON uses PROGV to give each decoded aggregate its own dynamic
