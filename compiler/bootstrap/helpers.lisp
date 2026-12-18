@@ -323,7 +323,15 @@
                               (helper-profile-mode core name collect-body)))
                         (bytes (progn
                                  (when descriptors (link-resident-structures unit core))
-                                 (emit-seed core 1 1)))
+                                 ;; Preserve the original Core for promotion and FASLs.
+                                 (let ((mapped (and (eq egcl.abi::*machine-target* :x64)
+                                                    (>= (core-function-arity core) 2)
+                                                    (find :store (core-function-operations core) :key #'second)
+                                                    (fboundp 'lower-double-map)
+                                                    (funcall 'lower-double-map core))))
+                                   (if mapped
+                                       (emit-core-t1 mapped 1 1 nil 'emit-double-map)
+                                       (emit-seed core 1 1)))))
                        (pools (vector (coerce links 'simple-vector)
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)

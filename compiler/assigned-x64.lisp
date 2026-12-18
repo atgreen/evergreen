@@ -1864,7 +1864,9 @@
         (funcall store next 2)))))
 
 #+egcl
-(defun lower-double-map (core observations)
+(defun lower-double-map (core)
+  ;; The generated loop verifies all three layouts and lengths before
+  ;; touching the destination. A miss takes the original scalar loop.
   ;; Keep declaration checks before the loop. Track the current value of
   ;; each temporary because the frontend may reuse a dead home for STORE
   ;; or the induction step. Never allow a write to an argument or bound.
@@ -1903,8 +1905,7 @@
         (bind (third right) :right)
         (check (and (eql (third test) i) (eql (fourth test) limit)
                     (member (second op) '(:add :sub))
-                    (eq (source (fourth op)) :left) (eq (source (fifth op)) :right)
-                    (profiled-heap-pair-p (first op) observations)))
+                    (eq (source (fourth op)) :left) (eq (source (fifth op)) :right)))
         (bind (third op) :result)
         (copies)
         (let* ((store (take :store)) (out (array-input store))

@@ -2429,20 +2429,25 @@ def check_double_map(call, work):
             ("map-sub", "(a b n) (dotimes (i n a) (decf (aref a i) (aref b i)))",
              "*map-out* *map-b*", "subpd")):
         assert call(f"(defun {fn} {form})") == fn.upper()
-        deadline = time.monotonic() + 30
-        while call(f"(egcl-ext:function-tier '{fn})") != "2":
-            assert time.monotonic() < deadline, fn
-            assert call(f"(dotimes (k 60) ({fn} {args} 512))") == "NIL"
-            time.sleep(.02)
-        body = list(installed((work / "profile.dump").read_bytes(),
-                              "COMMON-LISP-USER::" + fn.upper()))[-1]
-        rows = decode(body, work)
-        i = next(i for i, (_, op) in enumerate(rows) if op.startswith(opcode))
-        assert [op.split()[0] for _, op in rows[i-2:i+5]] == [
-            "movupd", "movupd", opcode, "movupd", "add", "cmp", "jb"]
-        assert int(rows[i+4][1].split()[1], 16) == rows[i-2][0]
-        assert call(f"(let ((start (egcl-prim:clock 5))) ({fn} {args} 512) "
-                    "(- (egcl-prim:clock 5) start))") == "0"
+        # A direct call must use the guarded loop before any hot samples.
+        for tier in ("T1", "T2"):
+            if tier == "T2":
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline, fn
+                    assert call(f"(dotimes (k 60) ({fn} {args} 512))") == "NIL"
+                    time.sleep(.02)
+            else:
+                assert call(f"(egcl-ext:function-tier '{fn})") == "1"
+            body = list(installed((work / "profile.dump").read_bytes(),
+                                  "COMMON-LISP-USER::" + fn.upper(), tier))[-1]
+            rows = decode(body, work)
+            i = next(i for i, (_, op) in enumerate(rows) if op.startswith(opcode))
+            assert [op.split()[0] for _, op in rows[i-2:i+5]] == [
+                "movupd", "movupd", opcode, "movupd", "add", "cmp", "jb"]
+            assert int(rows[i+4][1].split()[1], 16) == rows[i-2][0]
+            assert call(f"(let ((start (egcl-prim:clock 5))) ({fn} {args} 512) "
+                        "(- (egcl-prim:clock 5) start))") == "0"
     for n in (0, 1, 2, 3, 255, 256, 257, 512, 513):
         result = call(f"(let ((v {array('1d0')})) (and (eq v (map-add v v *map-b* {n})) "
                       f"(loop for i below 514 always (= (aref v i) (if (< i {n}) 3d0 1d0))) "
