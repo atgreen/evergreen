@@ -1,5 +1,32 @@
 # Application comparison with SBCL
 
+## Full suite and matched profiles at 2aabcfa9
+
+![Application times and retained memory](comparison-2aabcfa9.svg)
+
+All 28 [rows](comparison-2aabcfa9.tsv) passed three runs on Linux
+x86-64. EGCL led on six workloads. CL-JSON took 3.119 s versus
+0.756 s (4.13×), leaving 1.607 s to reach twice SBCL. After the
+request EGCL retained 356 MiB versus 35 MiB. CL-PPCRE took 674 ms
+versus 114 ms. First mix and brightness still took 15 and 8 ms.
+
+Compared with the c07a5414 suite, CL-JSON fell 27% while TAK rose
+66%, sort rose 11% and warmed brightness rose 6%. TAK ranged from
+32 to 65 ms and JSON ranged from 2.751 to 3.422 s. The sequential
+suites shared the machine with verification on other cores. Use
+paired runs to attribute differences to code changes.
+
+![CL-JSON main thread stacks at the same time scale](flame-2aabcfa9.svg)
+
+In the [second-request CPU profiles](flame-2aabcfa9.csv), decoding
+accounted for 932 ms of excess time, encoding 678 ms and collection
+467 ms. Object keys, reading strings and parsing numbers contributed
+267, 224 and 195 ms of the decode gap. Association lists accounted
+for 509 ms of the encode gap. The collector spent about 42 ms in
+hash table removals under reclamation and sweep. Collection is
+counted separately from its callers. These are sampled main-thread
+times, so their sum differs from elapsed time.
+
 ## Full suite at c07a5414
 
 ![Application times and retained memory](comparison-c07a5414.svg)
