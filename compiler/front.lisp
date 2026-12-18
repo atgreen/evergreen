@@ -1826,10 +1826,21 @@ slots. Assign each ID before following any edge, including backedges."
                   (emit :poll)
                   (apply #'new :format (second x) homes)))
                ((eq (car x) *format-plan*)
-                ;; The literal graph owns the parsed control, just as it
-                ;; owns any other quoted list in the compilation unit.
-                (expr (list* (intern "%RUN-PLAN" streams) (third x)
-                             (list 'quote (second x)) (cdddr x)) vars))
+                ;; With exactly one conversion and one argument, pass
+                ;; its literal surroundings directly without a rest list.
+                (let* ((plan (second x))
+                       (prefix (and (stringp (car plan)) (car plan)))
+                       (tail (if prefix (cdr plan) plan))
+                       (suffix (cdr tail))
+                       (one (and (cdddr x) (null (cddddr x))
+                                 (member (car tail) '(:d :f :a :s))
+                                 (or (null suffix) (and (stringp (car suffix)) (null (cdr suffix))))
+                                 (intern "%FORMAT-ONE" streams))))
+                  (if (and one (slot-for (list one)))
+                      (expr (list one (third x) (fourth x) (list 'quote (car tail))
+                                  prefix (car suffix)) vars)
+                      (expr (list* (intern "%RUN-PLAN" streams) (third x)
+                                   (list 'quote plan) (cdddr x)) vars))))
                ((eq (car x) *tag-test*)
                 (new :tag-test (expr (second x) vars) (constant t) (third x)))
                ((predicate-kind x)

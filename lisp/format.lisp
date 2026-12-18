@@ -565,6 +565,19 @@
                  (emit (%plan-text op (take) control)))))))
       (%send dest (%get-output-stream-string out)))))
 
+(defun %format-one (destination value op prefix suffix)
+  ;; Resolve the destination before printing, as in %RENDER-PLAN.
+  (%mid-line destination)
+  (let ((text (%plan-text op value nil)))
+    (unless (or prefix suffix) (return-from %format-one (%send destination text)))
+    (let* ((start (if prefix (length prefix) 0))
+           (end (+ start (length text)))
+           (result (make-string (+ end (if suffix (length suffix) 0)))))
+      (when prefix (%copy-into-buffer result 0 prefix 0 start))
+      (%copy-into-buffer result start text 0 (length text))
+      (when suffix (%copy-into-buffer result end suffix 0 (length suffix)))
+      (%send destination result))))
+
 (defun %run-plan (destination plan &rest args)
   ;; A single conversion already supplies fresh text. Resolve the
   ;; destination before printing, as in the multi-operation renderer.

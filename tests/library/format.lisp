@@ -73,3 +73,7 @@
 (format nil "~{~f~^,~}" '(1.0 0.25d0 4))
 (let* ((x (copy-seq "abc")) (a (format nil "~A" x)) (f (format nil "~F" 0.25d0)) (d (format nil "~D" 42))) (setf (char a 0) #\X (char f 0) #\Y (char d 0) #\Z) (list x a f d (format nil "~F" 0.25d0) (format nil "~D" 42)))
 (format nil "~F ~F ~F ~F ~,2F ~$" -0.0 0.0 -0.0d0 0d0 -0d0 -0.0)
+(let ((x (format nil "λ~D!" -42))) (setf (char x 0) #\X) (list x (format nil "λ~D!" -42) (format nil "~F units" 2.5d0) (format nil "value ~S" "abc")))
+(with-output-to-string (out) (format out "[~A]" "x") (format out "~D~%" 7) (format out "~D:~A" 2 "y"))
+(let ((i 0) (out (make-string-output-stream))) (format (progn (incf i) out) "v=~D" (incf i)) (list i (get-output-stream-string out)))
+(let ((i 0)) (list (format nil "v=~D" (incf i) (incf i)) i))
