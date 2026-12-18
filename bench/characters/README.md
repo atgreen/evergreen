@@ -559,3 +559,62 @@ after. Four alternating elapsed pairs split for both CL-JSON (5.66 to
 allocated 15.21 MB more in total. The smaller writer has a measurable
 cost for short-lived streams. These data support a reduction in work
 for repeated writes. The application timings remain inconclusive.
+
+### CL-JSON work by change through ccbf2560
+
+[Instruction and cycle chart](work-ccbf2560.svg) · [All 20 counter rows](work-ccbf2560.csv)
+
+Character comparisons saved the most cycles of the five changes.
+In READ-JSON-NUMBER-TOKEN a range test executes once per digit.
+In PARSE-NUMBER the parser also compares characters ignoring case.
+With dcd7ebec, 43 of 4,276 CPU samples included CHAR<=, 68 included
+CHAR-EQUAL and 28 included CHAR=. Of all samples, 789 had just a leaf
+and thread name and 19 had an unmapped leaf. These caller counts can
+miss work when unwinding stops early.
+
+Run the separate mixed-character probe with
+
+```sh
+target/release/egcl <bench/characters/relations.lisp
+sbcl --noinform --no-userinit --no-sysinit --non-interactive \
+  --load bench/characters/relations.lisp \
+  --eval "(mapc #'disassemble '(in-range same-case exact))"
+```
+
+After 40,000 warmup iterations, two million iterations allocated
+128,000,000 bytes at dcd7ebec and zero at cd3346e9 and SBCL 2.6.11.
+One instrumented run per EGCL build took 221 and 57 ms, respectively.
+SBCL took 16 ms. Those single timings are illustrative. SBCL's 51-byte
+IN-RANGE checks the tag and compares the code with both limits. EGCL
+originally called the 563-byte T1 CHAR<= wrapper and constructed two
+cons cells. The compiler now checks codes directly and reuses the
+middle code. The caller grew from 306 to 829 T1 bytes. In the JSON
+diagnostic, decode allocation per round fell from 129,257,056 to
+112,828,944 bytes and encode saved another 1,280,000 bytes.
+
+| Build | Record creation (bytes) | Encode (bytes) | Decode (bytes) |
+| --- | ---: | ---: | ---: |
+| f01d8da1 | 21,904,016 | 197,026,720 | 129,257,056 |
+| b508d3eb | 19,664,016 | 192,851,024 | 129,257,056 |
+| dcd7ebec | 19,664,016 | 153,331,024 | 129,257,056 |
+| cd3346e9 | 19,664,016 | 152,051,024 | 112,828,944 |
+| ccf3b64a | 19,664,016 | 151,091,344 | 112,828,944 |
+
+These are steady diagnostic rounds. Checking IDs used 640,000 bytes
+throughout. At dcd7ebec, literal fixed-point output bypassed the
+dynamic parser. A single conversion supplies a fresh string that can
+go straight to the destination. The YASON decimal probe's four elapsed
+pairs in seconds were 0.885/0.549, 0.778/0.577, 0.752/0.654 and
+0.766/0.672. SBCL took 0.111, 0.043, 0.060 and 0.044. Reusing the
+decoded sign at ccf3b64a also removed a T2 exit in FLOAT-SIGN.
+YASON decimals then won three pairs against cd3346e9, with one
+regression from 0.642 to 1.020 seconds under concurrent load.
+
+The chart compares each build with its immediate implementation
+predecessor. For each pair, load the standard bench/apps JSON workload
+in fresh processes using the default tiering policy. Attach perf stat
+to the process after BENCH-READY, then count user-mode core cycles,
+instructions, branches and branch misses from just before GO through
+BENCH-DONE. The second pair reverses order. Counts include compiler
+work. The two pairs help identify work saved while verification runs
+on other CPUs. Separate elapsed trials are needed to quantify speed.
