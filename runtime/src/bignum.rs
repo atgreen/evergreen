@@ -226,6 +226,32 @@ fn from_twos(mut v: Vec<u64>) -> Int {
     Int::new(neg, v)
 }
 
+/// Divide machine integers as `Int::divide` does, without allocating.
+/// `b` is nonzero. Fixnum operands cannot overflow i128.
+pub fn divide_small(a: i128, b: i128, mode: Round) -> (i128, i128) {
+    let (mut q, mut r) = (a / b, a % b);
+    let away = match mode {
+        Round::Truncate => false,
+        Round::Floor => r != 0 && (r < 0) != (b < 0),
+        Round::Ceiling => r != 0 && (r < 0) == (b < 0),
+        Round::Nearest => {
+            let (twice, d) = (2 * r.unsigned_abs(), b.unsigned_abs());
+            twice > d || (twice == d && q & 1 != 0)
+        }
+    };
+    if away {
+        // Step the quotient away from zero in the direction of a/b.
+        if (a < 0) == (b < 0) {
+            q += 1;
+            r -= b;
+        } else {
+            q -= 1;
+            r += b;
+        }
+    }
+    (q, r)
+}
+
 /// Rounding for the CL integer division family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Round {
@@ -624,6 +650,21 @@ impl Rat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_division_matches_int() {
+        let values = [0i128, 1, 2, 3, 5, 6, 7, 10, 999, 1000, 1001, (1 << 62) - 1, 1 << 62];
+        let signed: Vec<i128> = values.iter().flat_map(|&v| [v, -v]).collect();
+        for mode in [Round::Floor, Round::Ceiling, Round::Truncate, Round::Nearest] {
+            for &a in &signed {
+                for &b in signed.iter().filter(|&&b| b != 0) {
+                    let (q, r) = Int::from_i128(a).divide(&Int::from_i128(b), mode).unwrap();
+                    let want = (q.to_i128().unwrap(), r.to_i128().unwrap());
+                    assert_eq!(divide_small(a, b, mode), want, "{a} {b} {mode:?}");
+                }
+            }
+        }
+    }
 
     struct Rng(u64);
     impl Rng {

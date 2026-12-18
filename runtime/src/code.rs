@@ -376,6 +376,37 @@ unsafe fn local_instance(
     Some(allocation_result(unsafe { &mut *exec }, Some(value), due))
 }
 
+/// FLOOR, CEILING, TRUNCATE or ROUND of two fixnums, as
+/// `integer_operation` computes them, with the #(quotient remainder)
+/// pair in this thread's buffer. No heap lock: the arithmetic is pure.
+/// None sends anything else, or a full buffer, to the locked path.
+unsafe fn local_divide(
+    exec: *mut Execution,
+    local: &mut crate::heap::objects::LocalObjects,
+    args: &[usize],
+) -> Option<usize> {
+    use crate::bignum::Round;
+    let &[op, x, y] = args else { return None };
+    let small = |v: usize| (v & 1 == 0).then_some(v as i64 as i128 >> 1);
+    let mode = match op >> 1 {
+        0 => Round::Floor,
+        1 => Round::Ceiling,
+        2 => Round::Truncate,
+        3 => Round::Nearest,
+        _ => return None,
+    };
+    let (a, b) = (small(x)?, small(y)?);
+    if op & 1 != 0 || b == 0 {
+        return None;
+    }
+    let (q, r) = crate::bignum::divide_small(a, b, mode);
+    // MOST-NEGATIVE-FIXNUM / -1 needs a bignum: take the locked path.
+    let pair = [crate::data::fixnum(q)?, crate::data::fixnum(r)?];
+    let value = local.vector(pair.into_iter())?;
+    let due = local.due();
+    Some(allocation_result(unsafe { &mut *exec }, Some(value), due))
+}
+
 /// Simple vectors and filled strings in this thread's buffer, without
 /// the heap lock. Other vector kinds take the locked path.
 unsafe fn local_vector(
@@ -662,6 +693,14 @@ unsafe extern "C" fn allocate_vector(
         _ => None,
     };
     allocation_result(exec, result, objects.due())
+}
+
+/// Arm the next mapped poll, as an allocation that exhausts a budget does.
+fn request_poll(exec: &mut Execution) {
+    if !exec.context.is_null() {
+        exec.poll = Some(poll);
+        exec.poll_requested = true;
+    }
 }
 
 fn allocation_result(exec: &mut Execution, result: Option<usize>, due: bool) -> usize {
@@ -1098,6 +1137,12 @@ unsafe extern "C" fn service_poll(
     status
 }
 
+/// EGCL_GC_TRACE also reports which condition triggers each collection.
+fn gc_trace() -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some())
+}
+
 unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: bool) -> usize {
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1172,6 +1217,17 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
             roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
+            if gc_trace() {
+                eprintln!(
+                    "gc trigger thread={} req={} force={} cons={} objects={:?} due={}",
+                    exec.thread_id,
+                    exec.requested_gc,
+                    context.force,
+                    exec.cons_next >= exec.cons_end,
+                    heap.objects.trigger(),
+                    heap.objects.due(),
+                );
+            }
             exec.requested_gc = false;
             if let Ok(report) = heap.collect(&mut roots, std::mem::take(&mut exec.full_gc)) {
                 context.moved = report.moved();

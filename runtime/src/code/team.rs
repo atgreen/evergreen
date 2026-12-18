@@ -1381,6 +1381,13 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
     if mode <= 1 {
         return unsafe { super::key_operation(exec, mode, args, len) };
     }
+    // Fixnum division is pure: only its result pair needs a buffer.
+    if mode == 2
+        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
+        && let Some(value) = unsafe { super::local_divide(exec, local, std::slice::from_raw_parts(args, len)) }
+    {
+        return value;
+    }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
     unsafe { super::key_operation(exec, mode, args, len) }
@@ -1433,7 +1440,7 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     let _heap = team.lock_heap();
     let objects = unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects };
     if let Some(local) = unsafe { local.as_mut() } {
-        objects.refill(local);
+        unsafe { refill_buffer(exec, objects, local) };
     }
     let value = unsafe { super::instance(exec, layout, args, len) };
     if let Some(local) = unsafe { local.as_mut() } {
@@ -1448,7 +1455,16 @@ unsafe fn refill_if_low(exec: *mut Execution, local: &mut LocalObjects) {
     if local.needs_refill() {
         let team = unsafe { &*(*exec).team.cast::<Team>() };
         let _heap = team.lock_heap();
-        unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects }.refill(local);
+        unsafe { refill_buffer(exec, &mut (*(*exec).heap.cast::<ConsSpace>()).objects, local) };
+    }
+}
+
+/// Refill a thread's buffer under the heap lock. If eden cannot grant
+/// one, arm the next poll so this thread stops the world to collect.
+unsafe fn refill_buffer(exec: *mut Execution, objects: &mut crate::heap::objects::Objects, local: &mut LocalObjects) {
+    objects.refill(local);
+    if local.due() {
+        unsafe { super::request_poll(&mut *exec) };
     }
 }
 
@@ -1464,7 +1480,7 @@ unsafe extern "C" fn locked_vector(exec: *mut Execution, mode: u32, args: *const
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap();
     if let Some(local) = unsafe { local.as_mut() } {
-        unsafe { &mut (*(*exec).heap.cast::<ConsSpace>()).objects }.refill(local);
+        unsafe { refill_buffer(exec, &mut (*(*exec).heap.cast::<ConsSpace>()).objects, local) };
     }
     unsafe { super::allocate_vector(exec, mode, args, len) }
 }
@@ -1674,6 +1690,21 @@ pub(super) unsafe fn parallel_poll(exec: &mut Execution, team: &Team, fp: usize,
             };
             if !needed {
                 break;
+            }
+            if super::gc_trace() {
+                let _heap = team.lock_heap();
+                let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+                let local = unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_ref() };
+                eprintln!(
+                    "gc trigger parallel thread={} req={} cons={} objects={:?} due={} local={:?} local_due={}",
+                    exec.thread_id,
+                    exec.requested_gc,
+                    exec.cons_next >= exec.cons_end,
+                    heap.objects.trigger(),
+                    heap.objects.due(),
+                    local.map(|l| l.trigger()),
+                    local.is_some_and(|l| l.due()),
+                );
             }
             if team.begin_collection(exec.thread_id) {
                 let status = {
