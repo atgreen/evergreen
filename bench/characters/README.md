@@ -646,3 +646,37 @@ procedure match the 4e2bc06a comparison above. We finished the
 previous preview tests before starting the new groups. Both workloads
 ran without concurrent builds. Machine speed varied between sessions,
 so compare each candidate with the controls in its own groups.
+
+### Comparing string keys in blocks
+
+Run [equal.lisp](equal.lisp) through the ordinary REPLs. The six
+timed sections alternate between an equality check with a last-character
+miss and a successful lookup with a distinct, equal string. Inputs
+have four ASCII, nine mixed or 128 non-ASCII characters. Use the
+same file with SBCL and disassemble EQUAL and SB-KERNEL:STRING=*.
+SBCL reaches memcmp for equal-width spans. At ccbf2560 the installed
+T1 EQUAL was 4,100 bytes with 16 static calls. Checking simple strings
+once per span reduced it to 3,029 bytes with 13 static calls.
+
+Four fresh alternating groups on Linux x86-64 CPUs 2 and 3 gave these
+medians. Times include warmup only where stated.
+
+| Measurement | ccbf2560 | Block comparison | SBCL 2.6.11 |
+| --- | ---: | ---: | ---: |
+| Process instructions including warmup, billions | 15.10 | 7.28 | 1.84 |
+| Process cycles including warmup, billions | 2.70 | 1.58 | 0.28 |
+| Four-character EQUAL batch, ms | 62.6 | 37.5 | 18 |
+| Four-character lookup batch, ms | 69.5 | 75.2 | 17 |
+| Nine-character EQUAL batch, ms | 59.9 | 20.9 | 8 |
+| Nine-character lookup batch, ms | 47.9 | 43.5 | 8 |
+| 128-character EQUAL batch, ms | 79.7 | 2.7 | 1 |
+| 128-character lookup batch, ms | 56.7 | 16.4 | 1 |
+
+The short lookup regressed. The independent hash application improved
+in all four pairs, with elapsed seconds of 0.2902/0.2407, 0.2687/0.2417,
+0.2642/0.2552 and 0.2621/0.2419. SBCL took 0.0668, 0.0665, 0.0677
+and 0.0668 seconds. CL-JSON took 6.2025/5.4380, 5.2327/5.2796,
+5.6024/4.3106 and 5.5929/5.2177 seconds. SBCL took 0.8249, 1.1512,
+0.9728 and 0.8018 seconds. In two separate CL-JSON counter pairs
+cycles fell only from 18.91/19.17 to 18.85/19.06 billion. The timings
+are too variable to establish a CL-JSON speedup from this change.

@@ -1055,6 +1055,16 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 73 adds EQUAL-CHARACTERS through INSTALL-CODE mode 5.
+It takes two strings, each followed by a starting character index,
+and a count of at most 4,096 characters. Both ranges must fit the
+flat strings and use the same lane width. This includes literals.
+The helper returns fixnum one for equal ranges, fixnum two for a
+mismatch and NIL for an unsupported layout, mixed widths or invalid
+range. The caller handles these cases with CHAR. The helper reads at
+most 16 KiB per string without polling or allocating. It requires no
+installer context. Rebuild images and FASLs.
+
 Primitive version 49 adds U16LE. Both tiers read an unsigned
 little-endian word at a byte offset into a simple octet vector.
 The offset must be a nonnegative fixnum and both bytes must fall

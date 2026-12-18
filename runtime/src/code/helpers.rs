@@ -1246,10 +1246,68 @@ fn copy_octets(heap: &mut ConsSpace, args: &[usize]) -> Option<usize> {
     Some(dst)
 }
 
+/// Check the layout before reading the tagged length. Callers supply
+/// live tagged values and must finish using the payload before polling.
+unsafe fn character_span(
+    value: usize,
+    start: usize,
+    n: usize,
+    write: bool,
+) -> Option<(*mut usize, u32)> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE, STRING_LAYOUT};
+    if value & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let base = std::ptr::with_exposed_provenance_mut::<usize>(value - HEAP_TAG as usize);
+    let header = unsafe { base.read() };
+    let layout = header as u32;
+    if !matches!(
+        layout,
+        STRING_LAYOUT | LATIN1_STRING_LAYOUT | BMP_STRING_LAYOUT
+    ) || (write
+        && (layout != STRING_LAYOUT || (header >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0))
+    {
+        return None;
+    }
+    let len = unsafe { base.add(1).read() } >> 1;
+    (start.checked_add(n)? <= len).then(|| (unsafe { base.add(2) }, layout))
+}
+
+/// Compare equally encoded spans without decoding individual characters.
+/// Return fixnum one for equal, two for different and NIL for fallback.
+/// INSTALL-CODE reserves a zero return word for a pending transfer.
+unsafe fn equal_characters(args: &[usize]) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
+    let &[left, a, right, b, count] = args else {
+        return None;
+    };
+    if (a | b | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let (a, b, n) = (a >> 1, b >> 1, count >> 1);
+    let (x, layout) = unsafe { character_span(left, a, n, false)? };
+    let (y, other) = unsafe { character_span(right, b, n, false)? };
+    if layout != other {
+        return None;
+    }
+    let width = match layout {
+        LATIN1_STRING_LAYOUT => 1,
+        BMP_STRING_LAYOUT => 2,
+        STRING_LAYOUT => 4,
+        _ => unreachable!(),
+    };
+    // Both ranges are within initialized payloads. Shared slices can overlap.
+    unsafe {
+        let x = std::slice::from_raw_parts(x.cast::<u8>().add(a * width), n * width);
+        let y = std::slice::from_raw_parts(y.cast::<u8>().add(b * width), n * width);
+        Some(if x == y { 2 } else { 4 })
+    }
+}
+
 /// Copy at most 16 KiB without polling. The caller supplies live tagged
 /// arguments. No pointer into either object escapes this noncollecting call.
 unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
-    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE, STRING_LAYOUT};
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
     let &[dst, to, src, from, count] = args else {
         return None;
     };
@@ -1257,29 +1315,8 @@ unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
         return None;
     }
     let (to, from, n) = (to >> 1, from >> 1, count >> 1);
-    // As in native CHAR, check the layout before reading the tagged length.
-    // Displaced and adjustable strings use the general Lisp path.
-    let span = |value: usize, start: usize, write: bool| {
-        if value & TAG_MASK as usize != HEAP_TAG as usize {
-            return None;
-        }
-        let base = std::ptr::with_exposed_provenance_mut::<usize>(value - HEAP_TAG as usize);
-        let header = unsafe { base.read() };
-        let layout = header as u32;
-        if !matches!(
-            layout,
-            STRING_LAYOUT | LATIN1_STRING_LAYOUT | BMP_STRING_LAYOUT
-        ) || (write
-            && (layout != STRING_LAYOUT
-                || (header >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0))
-        {
-            return None;
-        }
-        let len = unsafe { base.add(1).read() } >> 1;
-        (start.checked_add(n)? <= len).then(|| (unsafe { base.add(2) }, layout))
-    };
-    let (out, _) = span(dst, to, true)?;
-    let (input, layout) = span(src, from, false)?;
+    let (out, _) = unsafe { character_span(dst, to, n, true)? };
+    let (input, layout) = unsafe { character_span(src, from, n, false)? };
     // Lanes are in memory order on both endian targets. Only full-width
     // strings can overlap, and ptr::copy has memmove semantics.
     unsafe {
@@ -1348,8 +1385,11 @@ pub(super) unsafe extern "C" fn install(
         return 0;
     }
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
-    // Bounded leaf copies also serve standalone compiled Lisp. They
+    // Bounded leaf operations also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
+    if mode == 5 {
+        return unsafe { equal_characters(args) }.unwrap_or(exec.nil);
+    }
     if mode == 4 {
         return unsafe { copy_characters(args) }.unwrap_or(exec.nil);
     }
@@ -1392,6 +1432,32 @@ pub(super) unsafe extern "C" fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn bounded_character_comparisons_check_widths_and_offsets() {
+        use crate::data::PackedString;
+        for sample in ["aéa", "a水a", "a😀a"] {
+            let literal = PackedString::literal(sample).unwrap();
+            let s = literal.tagged();
+            let compare = |a, b, n| unsafe { equal_characters(&[s, a, s, b, n]) };
+            assert_eq!(compare(0, 4, 2), Some(2));
+            assert_eq!(compare(2, 0, 2), Some(4));
+            assert_eq!(compare(0, 0, 6), Some(2));
+            assert_eq!(compare(6, 6, 0), Some(2));
+            assert_eq!(compare(2, 0, 6), None);
+            assert_eq!(compare(0, usize::MAX - 1, 2), None);
+            assert_eq!(compare(1, 0, 2), None);
+        }
+        let full = PackedString::filled(4097, 'a').unwrap();
+        let narrow = PackedString::literal("a").unwrap();
+        let s = full.tagged();
+        assert_eq!(
+            unsafe { equal_characters(&[s, 0, narrow.tagged(), 0, 2]) },
+            None
+        );
+        assert_eq!(unsafe { equal_characters(&[s, 2, s, 0, 8192]) }, Some(2));
+        assert_eq!(unsafe { equal_characters(&[s, 0, s, 0, 8194]) }, None);
+    }
 
     #[test]
     fn bounded_character_copies_check_spans_and_preserve_overlap() {

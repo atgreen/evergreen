@@ -33,3 +33,7 @@
 (let ((c #\a)) (list (funcall #'char<= c (setf c #\b) (setf c #\c)) c (char= c #\c #\c)))
 (list (char-equal #\λ #\Λ) (char-not-lessp #\Z #\z #\x) (char-not-greaterp #\a #\A #\Z) (char-lessp #\a #\B) (char-greaterp #\b #\A))
 (let ((n 0)) (list (handler-case (char< (identity 1) (progn (incf n) #\a)) (type-error () :bad)) n))
+(let ((s (make-array 8 :element-type 'character :fill-pointer 3 :initial-contents "λ水😀abcde"))) (list (equal s "λ水😀") (equal "λ水😀" s) (equal s "λ水😀abcde") (equal (cons 1 s) (cons 1 "λ水😀"))))
+(let* ((a (copy-seq "xλ水abcy")) (b (make-array 5 :element-type 'character :displaced-to a :displaced-index-offset 1))) (list (equal b "λ水abc") (equal (copy-seq b) b) (equal b "水λabc")))
+(let* ((a (make-string 8193 :initial-element #\水)) (b (copy-seq a)) (h (make-hash-table :test 'equal))) (setf (gethash a h) 99) (let ((hit (gethash b h))) (setf (char b 8192) #\λ) (list hit (gethash b h) (equal a b))))
+(list (equal "" "") (equal "A" (copy-seq "A")) (equal "ab" "ba") (equal "π" "Π") (equal '(1 . 2) '(1 . 3)) (equal '(1 2) '(1 2)))
