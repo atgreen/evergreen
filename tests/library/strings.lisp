@@ -29,3 +29,7 @@
 (let ((s (make-string 13 :initial-element #\!))) (list (copy-seq (replace s "ABCDEFGHIJK" :start1 1 :start2 2)) (copy-seq (replace s "λ水λ水λ水λ水" :start1 2)) (replace s "😀abcdef😀" :start1 3)))
 (let* ((s (copy-seq "0123456789abcdef")) (x (make-array 12 :element-type 'character :displaced-to s :displaced-index-offset 2 :fill-pointer 9))) (replace x "ABCDEFGHIJKL") (list s (subseq x 1)))
 (let ((s (make-string 8200 :initial-element #\A))) (setf (char s 4095) #\λ (char s 4096) #\😀 (char s 8192) #\!) (replace s s :start1 3) (let ((x (subseq s 4097 4101))) (replace s s :start2 3) (list x (subseq s 4094 4098) (char s 8192))))
+(let ((i 0)) (list (char< (char "cba" (1- (incf i))) (char "cba" (1- (incf i))) (char "cba" (1- (incf i)))) i))
+(let ((c #\a)) (list (funcall #'char<= c (setf c #\b) (setf c #\c)) c (char= c #\c #\c)))
+(list (char-equal #\λ #\Λ) (char-not-lessp #\Z #\z #\x) (char-not-greaterp #\a #\A #\Z) (char-lessp #\a #\B) (char-greaterp #\b #\A))
+(let ((n 0)) (list (handler-case (char< (identity 1) (progn (incf n) #\a)) (type-error () :bad)) n))
