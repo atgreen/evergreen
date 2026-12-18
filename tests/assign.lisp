@@ -172,6 +172,25 @@
                       (10 :save-invoke nil 7 9 8 2) (11 :return 2)))
       (assert (null (match (substitute change (first change) ops :key #'first)))))))
 
+;; A writer hit has only one primary result. Preserve argument order,
+;; typed and raw slot checks, and every additional operation on misses.
+(let* ((desc '(:write 1 ((21 nil))))
+       (ops `((1 :structure 2 ,desc 1 0) (2 :return 2))))
+  (assert (equal desc (x64-writer-descriptor (test-core 2 3 ops))))
+  (assert (equal desc (x64-writer-descriptor
+                       (test-core 2 4 `((1 :copy 2 1) (2 :structure 3 ,desc 2 0) (3 :return 3))))))
+  (assert (null (x64-writer-descriptor
+                 (test-core 2 4 `((1 :copy 2 0) (2 :structure 3 ,desc 2 0) (3 :return 3))))))
+  (dolist (bad '((:write 1 ((21 :read-only))) (:write 1 ((21 (0 10))))
+                 (:write 1 ((21 (:field 1 :double)))) (:write 1 ((21 nil) (22 nil)))
+                 (:write -1 ((21 nil))) (:read 1 ((21 nil)))))
+    (assert (null (x64-writer-descriptor
+                   (test-core 2 3 `((1 :structure 2 ,bad 1 0) (2 :return 2)))))))
+  (dolist (bad (list `((1 :structure 2 ,desc 0 1) (2 :return 2))
+                     `((1 :structure 2 ,desc 1 0) (2 :return 1))
+                     `((1 :structure 2 ,desc 1 0) (2 :poll) (3 :return 2))))
+    (assert (null (x64-writer-descriptor (test-core 2 3 bad))))))
+
 ;; A nonmatching reader must emit nothing before the ordinary call.
 (dolist (ops '(((1 :structure 1 (:read 0 ((7 :double))) 0) (2 :return 1))
                ((1 :structure 1 (:read 0 ((7 nil) (8 nil))) 0) (2 :return 1))

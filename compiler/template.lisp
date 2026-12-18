@@ -2899,8 +2899,12 @@
                  (emit #x48 #x89 #xf8 #x48 #x89 #xf2)
                  (emit-profile c +profile-tags+ id))
                (let* ((cleanup (and (> (length inputs) 6) frame))
-                      (guard (or early-guard
+                      (probe (or early-guard
                                  (and reader-guard (funcall reader-guard c id slot (length inputs)))))
+                      ;; A writer returns the stored value directly. A
+                      ;; projected callable still needs the CALL below.
+                      (writer (and (consp probe) (eq (car probe) :result)))
+                      (guard (if writer (cdr probe) probe))
                       ;; A delayed hit joins after the verified result
                       ;; publication and the miss-only reload.
                       (delayed (and guard (= 1 (length inputs)) shuffle
@@ -2926,8 +2930,9 @@
                         ;; A projected callable joins just before CALL, so
                         ;; both paths use one return PC and one root map.
                         (emit-named-dispatch c slot transfer cleanup (invoke-sample-site id)
-                                             (and (/= 1 (length inputs)) guard))))
-                 (when (and guard (or (member op '(:invoke :save-invoke)) (= 1 (length inputs))) (not delayed))
+                                             (and (not writer) (/= 1 (length inputs)) guard))))
+                 (when (and guard (or writer (member op '(:invoke :save-invoke)) (= 1 (length inputs)))
+                            (not delayed))
                    (mark-label c guard)))
                (ecase op
                  (:forward-call

@@ -107,17 +107,19 @@
                   (or (find :logand ops :key #'second)
                       (find :svref ops :key #'second))))))))
 
-(defun retain-reader-callees (records bodies caller)
+(defun retain-accessor-callees (records bodies caller)
   ;; The T1 linker has no optimizing backend. Only filter candidates
-  ;; here. T2 verifies the complete reader and guards its binding.
+  ;; here. T2 verifies the complete accessor and guards its binding.
   (dolist (op (core-function-operations caller))
-    (when (and (eq (second op) :call) (= (length op) 5))
-      (let* ((slot (fourth op)) (reader (aref bodies slot))
-             (ops (core-function-operations reader)))
+    (when (and (eq (second op) :call) (<= 5 (length op) 6))
+      (let* ((slot (fourth op)) (callee (aref bodies slot))
+             (body (core-function-operations callee))
+             (ops (if (and (= (length op) 6) (eq (second (car body)) :copy))
+                      (cdr body) body)))
         (when (and (null (aref records slot)) (eq (second (first ops)) :structure)
-                   (eq (first (fourth (first ops))) :read)
+                   (eq (first (fourth (first ops))) (if (= (length op) 5) :read :write))
                    (eq (second (second ops)) :return) (null (cddr ops)))
-          (setf (aref records slot) (pack-linked-core reader)))))))
+          (setf (aref records slot) (pack-linked-core callee)))))))
 
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
@@ -416,8 +418,8 @@
         (link-structures s bodies (lambda (name) (cdr (gethash name slots))))
         ;; Count only the linked unit. Transient helpers reuse definition 1.
         ;; A sparse archive uses the same definition numbers as the
-        ;; complete unit. Keep direct structure readers of profiled
-        ;; helpers available for inlining without profiling each reader.
+        ;; complete unit. Keep direct structure accessors of profiled
+        ;; helpers available for inlining without profiling each accessor.
         ;; Do this before the emission loop releases earlier callees.
         (when archive
           (let ((records (make-array (length names) :initial-element nil)))
@@ -425,7 +427,7 @@
             (when (and sparse-heat (eq egcl.abi::*machine-target* :x64))
               (dotimes (i (length names))
                 (when (profile-library-helper-p world (aref names i) (aref bodies i))
-                  (retain-reader-callees records bodies (aref bodies i)))))))
+                  (retain-accessor-callees records bodies (aref bodies i)))))))
         (dotimes (i (length names))
           (let* ((core (aref bodies i)) (name (aref names i))
                  (egcl.abi::*profile-t1*

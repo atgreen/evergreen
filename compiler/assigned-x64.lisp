@@ -3829,6 +3829,46 @@
       (egcl.abi::mark-label c miss)
       selected)))
 
+(defun x64-writer-descriptor (core)
+  ;; Admit only (SETF accessor) with an unrestricted, tagged slot.
+  ;; A mixed layout, bounds check or read-only field has a payload.
+  (when (and (fixed-core-p core 2) (null (core-function-types core)))
+    (let* ((body (core-function-operations core))
+           ;; The front end may snapshot the receiver before the value.
+           (copy (and (eq (second (first body)) :copy) (first body)))
+           (ops (if copy (cdr body) body)) (op (first ops)) (desc (fourth op)))
+      (when (and (or (not copy) (and (eql (fourth copy) 1) (>= (third copy) 2)))
+                 (= (length ops) 2) (eq (second op) :structure)
+                 (equal (cddddr op) (list (if copy (third copy) 1) 0))
+                 (eq (first desc) :write)
+                 (typep (second desc) '(unsigned-byte 27))
+                 (x64-reader-layout desc)
+                 (equal (cdadr ops) (list :return (third op))))
+        desc))))
+
+(defun x64-linked-writer (c slot desc)
+  ;; All failure edges precede the store and preserve RDI (new value)
+  ;; and RSI (receiver) for the original mapped call.
+  (let ((miss (gensym)) (hit (gensym)) (index (second desc)))
+    (x64-guard-binding c slot miss)
+    (egcl.abi::octets c #x48 #x89 #xf0)
+    (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
+    (egcl.abi::octets c #x81 #x78 (- 256 egcl.abi::+instance-tag+))
+    (egcl.abi::little c (x64-reader-layout desc) 4)
+    (egcl.abi::octets c #x0f #x85)
+    (egcl.abi::reference c 0 miss)
+    ;; As in STORE-FIELD, a negative header size denotes a raw suffix.
+    (egcl.abi::octets c #x81 #x78 (- 260 egcl.abi::+instance-tag+))
+    (egcl.abi::little c (+ 2 index) 4)
+    (egcl.abi::octets c #x0f #x8c)
+    (egcl.abi::reference c 0 miss)
+    (egcl.abi::octets c #x48 #x89 #xfa)
+    (egcl.abi::emit-tagged-store c (- (* 8 (1+ index)) egcl.abi::+instance-tag+) nil)
+    (egcl.abi::octets c #x48 #x89 #xd0 #xe9)
+    (egcl.abi::reference c 0 hit)
+    (egcl.abi::mark-label c miss)
+    (cons :result hit)))
+
 (defun x64-linked-reader-plan (machine resolve &optional imports dynamic)
   ;; Only immutable DEFSTRUCT layouts follow an entry SSA value through
   ;; copies and collections. Never infer identity from a reused slot.
@@ -3861,7 +3901,15 @@
                 (let ((origin (ssa-name-origin (copy-source (first (machine-op-inputs op))))))
                   (when (and (instruction-p origin) (eq (instruction-op origin) :symbol))
                     (setf (gethash id sites) (list slot local)))))
-              (when (and (not unary) definition (plusp definition))
+              ;; Only primary-result calls to the linked image. Saved
+              ;; calls need a value count and their own packet handling.
+              (when (and (not imports) (eq (instruction-op inst) :call)
+                         (= (length (machine-op-inputs op)) 2))
+                (let ((writer (x64-writer-descriptor
+                               (or (funcall resolve definition 1 :structure)
+                                   (funcall resolve definition 1 :copy)))))
+                  (when writer (setf (gethash id sites) (list slot writer)))))
+              (when (and (not unary) definition (plusp definition) (not (gethash id sites)))
                 (let ((projection (x64-reader-forwarder
                                    (funcall resolve definition 1 :reader-forwarder) resolve)))
                   (when projection
@@ -4126,7 +4174,9 @@
                     (if (= count 1)
                         (x64-linked-reader c slot (second site) (cdr (assoc (third site) layouts))
                                            (fourth site))
-                        (x64-forwarded-call c slot (second site) count (fourth site)))))))))
+                        (if (eq (first (second site)) :write)
+                            (x64-linked-writer c slot (second site))
+                            (x64-forwarded-call c slot (second site) count (fourth site))))))))))
       (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts :reader-sites readers
                          :helper-backoff (not (null imports))))))
 
