@@ -71,6 +71,20 @@ impl Policy {
         }
     }
 
+    // An environment change discards an accepted job and joins its worker.
+    // Give that revision a fresh scheduling window even if the join took
+    // longer than STALE. Preserve the measured work and rate.
+    pub fn retry_cancelled(
+        &mut self,
+        (definition, origin): (u32, Origin),
+        revision: u32,
+        now: Instant,
+    ) {
+        if let Some(h) = self.history.get_mut(&(origin, definition, revision)) {
+            h.last = now;
+        }
+    }
+
     // Iterate sorted site records from each arena. The worker can be busy
     // across multiple snapshots. Track activity even while it is occupied.
     pub fn choose<'a>(
@@ -214,6 +228,29 @@ mod tests {
             .choose(t + STALE, false, rows.into_iter(), |_| true)
             .unwrap();
         assert_eq!(c.origin, Helper);
+    }
+
+    #[test]
+    fn cancellation_refreshes_only_the_accepted_revision() {
+        let t = Instant::now();
+        let mut p = Policy::new(t);
+        let mut old = row(Helper, 1, 20_000);
+        old.1.revision = 2;
+        let rows = [row(Saved, 0, 1024), row(Helper, 1, 16_384), old];
+        let c = p.choose(t, false, rows.into_iter(), |_| true).unwrap();
+        assert_eq!(c.site.revision, 2);
+        let retry = t + STALE * 2;
+        p.retry_cancelled((c.site.definition, c.origin), c.site.revision, retry);
+        assert!(
+            p.choose(retry, false, rows[..2].iter().copied(), |_| true)
+                .is_none()
+        );
+        let c = p.choose(retry, false, rows.into_iter(), |_| true).unwrap();
+        assert_eq!((c.origin, c.site.revision, c.heat), (Helper, 2, 20_000));
+        assert!(
+            p.choose(retry + STALE, false, rows.into_iter(), |_| true)
+                .is_none()
+        );
     }
 
     #[test]

@@ -875,7 +875,9 @@ def check(work, disabled, dump=None):
                 assert call('(load (compile-file "loop.lisp" :verbose nil))') == "T"
                 assert call("(from-file 20000)") == "20000"
                 # Cancel an unpublished job. Its original entry must
-                # remain eligible once the next worker can start.
+                # remain eligible once the next worker can start, even
+                # when its counters have aged past the 250 ms cutoff.
+                time.sleep(.4)
                 assert call('(egcl-ext:unsetenv "EGCL_TEST")') == "NIL"
                 promoted("from-file")
                 assert call("(from-file 42)") == "42"

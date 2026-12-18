@@ -613,7 +613,7 @@ pub(super) struct AutomaticHelpers {
     input: usize,
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
-    pending: Option<(u32, Origin)>,
+    pending: Option<((u32, Origin), u32)>,
 }
 
 impl LiveWorker for AutomaticHelpers {
@@ -665,8 +665,9 @@ impl AutomaticHelpers {
         if slot.is_none() {
             // An environment write can cancel a boundary ticket in
             // this same input. Retire it before replacing the worker.
-            if let Some(cancelled) = self.pending.take() {
-                self.attempted.remove(&cancelled);
+            if let Some((key, revision)) = self.pending.take() {
+                self.attempted.remove(&key);
+                self.policy.retry_cancelled(key, revision, Instant::now());
             }
             let Ok(worker) = Background::start() else {
                 self.attempted.insert(key);
@@ -721,10 +722,11 @@ impl AutomaticHelpers {
             return;
         };
         if slot.is_none()
-            && let Some(key) = self.pending.take()
+            && let Some((key, revision)) = self.pending.take()
         {
             // An environment change cancelled this compilation.
             self.attempted.remove(&key);
+            self.policy.retry_cancelled(key, revision, Instant::now());
         }
         let busy = slot.as_mut().is_some_and(|bg| bg.busy(w, names, false));
         if !busy {
@@ -749,6 +751,7 @@ impl AutomaticHelpers {
             return;
         };
         let key = (choice.site.definition, choice.origin);
+        let revision = choice.site.revision;
         self.attempted.insert(key);
         if slot.is_none() {
             *slot = Background::start().ok();
@@ -773,7 +776,7 @@ impl AutomaticHelpers {
             ),
         };
         if result.is_ok() {
-            self.pending = Some(key);
+            self.pending = Some((key, revision));
         }
     }
 }
