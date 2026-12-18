@@ -1196,6 +1196,21 @@
     (let ((cursors (loop for source in (cdr args) collect (make-symbol "CURSOR")))
           (head (make-symbol "HEAD")) (last (make-symbol "LAST"))
           (set (standard-name s "SETF")) (listp (standard-name s "LISTP")))
+      ;; A unary traversal starts the result with the first callback.
+      ;; An empty input neither calls the function nor allocates a cell.
+      (unless (cdr cursors)
+        (let ((cursor (car cursors)))
+          (return-from transform-mapcar
+            `(let ((,cursor ,(second args)))
+               (,*require-result* (,listp ,cursor))
+               (,(standard-name s "WHEN") ,cursor
+                 (let* ((,head (list (,fn (car ,cursor)))) (,last ,head))
+                   (,set ,cursor (cdr ,cursor))
+                   (,(standard-name s "LOOP") :while ,cursor :do
+                     (progn
+                       (,set ,last (,(intern "%WRITE-CDR" pkg) ,last (list (,fn (car ,cursor)))))
+                       (,set ,cursor (cdr ,cursor))))
+                   ,head))))))
       `(let* (,@(mapcar #'list cursors (cdr args))
               (,head (cons nil nil)) (,last ,head))
          ,@(loop for x in cursors collect `(,*require-result* (,listp ,x)))
