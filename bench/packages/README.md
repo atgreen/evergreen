@@ -211,3 +211,98 @@ YASON split evenly. The final build leaves the parent's private
 cache alone. These samples support a small gain on CL-JSON. The
 YASON effect is less certain. Compare only within each experiment
 because host load varies.
+
+## Repeated reads of movable symbols
+
+At 0d2456f4 both x86-64 tiers check the [active control
+chain](../../docs/abi.md#reading-special-variables-on-linux-x86-64)
+before building the argument buffer for `%READ-CELL`. The extra 512
+bytes per chain hold 32 symbol and value pairs. A global hit still
+reads the symbol's atomic word. A local hit selects the current
+binding. In both cases an unbound marker selects the caller's default.
+
+The same 16-symbol probe at depth zero took 21.34 / 21.31 ns for
+global reads and 21.81 / 22.15 ns for local reads before the change.
+With automatic promotion these fell to 17.53 / 16.45 and 16.97 /
+17.08 ns respectively. With T1 alone they fell from 24.26 / 24.21
+and 25.06 / 24.82 to 20.63 / 20.81 and 20.26 / 20.18 ns.
+SBCL took about 2 ns in both cases.
+
+A separate instrumented run counted helper calls, subtracting a
+setup-only process. Of 35,370,173 CL-JSON reads, 6,702,158 still
+reached the helper. These included 2,500,018 image symbols and
+4,202,140 movable symbols. YASON still called the helper 1,080,096
+times, only 69 for movable symbols. Saving about 5 ns on 28.7 million
+CL-JSON hits predicts roughly 0.14 seconds, before miss overhead.
+
+The five-round benchmark ran in fresh processes on CPUs 0 and 1.
+The first four pairs were effectively tied by median. The second
+four reversed the starting order. Times are seconds.
+
+| Pair | e38559cd | 0d2456f4 |
+| --- | ---: | ---: |
+| 1 | 15.0282 | 14.9310 |
+| 2 | 14.8259 | 14.7124 |
+| 3 | 14.7924 | 15.4116 |
+| 4 | 14.7691 | 14.7062 |
+| 5 | 15.1919 | 14.8651 |
+| 6 | 15.1561 | 15.2595 |
+| 7 | 15.2278 | 14.7667 |
+| 8 | 14.6939 | 14.7156 |
+
+Five pairs improved. The median paired saving was 0.080 seconds.
+The difference of medians was 0.111 seconds (14.927 to 14.816,
+0.7%). Host variation exceeds the estimated effect in some pairs.
+YASON on CPUs 2 and 3 split evenly. Its median rose 0.6% from
+2.384 to 2.397 seconds. The small expected saving on 300,000
+movable reads is below the observed variation.
+
+| YASON pair | e38559cd | 0d2456f4 |
+| --- | ---: | ---: |
+| 1 | 2.5151 | 2.4494 |
+| 2 | 2.3454 | 2.4252 |
+| 3 | 2.3344 | 2.3581 |
+| 4 | 2.4227 | 2.3698 |
+
+## Cumulative comparison at 0d2456f4
+
+Both EGCL builds were rebuilt for this comparison. The original
+came from a fresh archive of eeef5066. All runs used fresh processes
+in alternating order on the same shared Linux x86-64 host (Intel
+Core Ultra 7 255H, SBCL 2.6.10). The standard five-round CL-JSON
+workload ran on CPUs 4 and 5. The three-encode YASON workload ran
+on CPUs 2 and 3. Other validation jobs ran concurrently. Compare
+within each experiment because the earlier pairs used different CPUs.
+
+| Workload | Run | eeef5066 (s) | 0d2456f4 (s) | SBCL (s) |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON round trip | 1 | 21.1752 | 15.2011 | 1.7143 |
+| CL-JSON round trip | 2 | 20.1538 | 15.4323 | 1.7020 |
+| CL-JSON round trip | 3 | 20.1138 | 15.4216 | 1.7394 |
+| CL-JSON round trip | 4 | 20.2370 | 14.6913 | 1.6866 |
+| YASON encoding | 1 | 2.8812 | 2.3505 | 0.0500 |
+| YASON encoding | 2 | 2.9139 | 2.3746 | 0.0430 |
+| YASON encoding | 3 | 2.8847 | 2.3532 | 0.0450 |
+| YASON encoding | 4 | 2.9061 | 2.3882 | 0.0470 |
+
+CL-JSON fell from 20.195 to 15.311 seconds at the median, down
+24.2%. SBCL took 1.708 seconds. This closes 26.4% of the original
+gap and leaves an 8.96× ratio. A further 5.21 seconds would reach
+the first milestone on this host. YASON fell from 2.895 to 2.364
+seconds, down 18.4%. SBCL took 0.046 seconds. This closes 18.7%
+of that gap and leaves a 51.4× ratio.
+
+A separate 499 Hz user CPU profile on CPUs 12 and 13 recorded
+7,810 samples between BENCH-READY and BENCH-DONE. Of these, 511
+belonged to the T2 worker. Perf reported no lost events. The
+renderer retained 7,808 stacks with median depth 19 and maximum
+depth 47. Only 5,384 included RUN. There were 1,116 single-frame
+stacks and 5,384 with at least one unmapped frame, including 55
+unmapped leaves. Treat caller attribution as incomplete.
+
+The largest observed paths include ENCODE-JSON through generic
+dispatch (2,945 stacks) and DECODE-JSON-OBJECT (2,273). Fixed
+decimal formatting appeared in 431 stacks. GET-OUTPUT-STREAM-STRING
+and REPLACE accounted for 147 and 121 leaf samples respectively.
+These counts locate work. Inclusive counts overlap and cannot be
+added to estimate savings.
