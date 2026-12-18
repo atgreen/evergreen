@@ -19,3 +19,8 @@
 (defun pair-ref (p) (cdr p))
 (progn (defsetf pair-ref (p) (new) (return-from pair-ref `(setf (cdr ,p) ,new))) nil)
 (let ((p (cons 1 2))) (setf (pair-ref p) 9) p)
+;; Not at top level: through EVAL and COMPILE.
+(progn (eval '(defmacro eblock (x) (return-from eblock `(quote (:eval ,x))))) (eval '(eblock 1)))
+(progn (funcall (compile nil '(lambda () (defmacro cblock (x) (return-from cblock `(quote (:compile ,x))))))) (eval '(cblock 2)))
+(progn (eval '(define-compiler-macro eblock2 (x) (return-from eblock2 x))) (funcall (compiler-macro-function 'eblock2) '(eblock2 3) nil))
+(progn (eval '(deftype etype () (return-from etype 'integer))) (typep 4 'etype))

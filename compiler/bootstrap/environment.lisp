@@ -320,7 +320,7 @@
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
              `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
-               ',name (function ,(expander-lambda s parameters body nil)))))
+               ',name (function ,(expander-lambda s parameters body nil name)))))
           ((and (eq op (standard-name s "DEFUN"))
                 (world-package-library (session-world s)))
            ;; Top-level definitions have their own compile/load protocol.
