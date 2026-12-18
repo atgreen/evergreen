@@ -680,3 +680,39 @@ and 0.0668 seconds. CL-JSON took 6.2025/5.4380, 5.2327/5.2796,
 0.9728 and 0.8018 seconds. In two separate CL-JSON counter pairs
 cycles fell only from 18.91/19.17 to 18.85/19.06 billion. The timings
 are too variable to establish a CL-JSON speedup from this change.
+
+### Signed comparison, shifts and division at c7e12a8a
+
+[Application counters](numeric-c7e12a8a.svg) · [18 observations](numeric-c7e12a8a.csv)
+
+On Linux x86-64, each application ran in fresh processes on CPUs 2 and 3
+in the order fb7ac9ea, c7e12a8a, SBCL 2.6.11 and then in reverse.
+Perf counted user instructions and cycles from BENCH-READY through
+BENCH-DONE. The table compares the arithmetic means of the two groups.
+Validation ran on separate cores. These small samples measure work.
+Clock variation and concurrent load limit timing conclusions.
+
+| Application | Instructions | Cycles | New instructions / SBCL | New cycles / SBCL |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | −3.83% | −2.84% | 6.10× | 6.75× |
+| CL-PPCRE | −13.69% | −8.55% | 12.75× | 15.87× |
+| Babel | −33.23% | −36.73% | 21.90× | 17.64× |
+
+At fb7ac9ea, 997 Hz application profiles put %LESS on 131 of 5,955
+CL-JSON stacks, 116 of 2,045 CL-PPCRE stacks and 257 of 1,515 Babel
+stacks. Babel had %ASH on 435 stacks. These inclusive counts overlap.
+SBCL compares machine integers directly. EGCL's T1 %LESS checked
+both signs, subtracted and called %PLUSP. Reusing the existing signed
+comparison reduced the body from 1,074 to 411 bytes in 6dd95fde.
+
+In 5a106125 the runtime checks whether the shift fits before building
+an arbitrary-precision integer. For a masked six-bit field shifted
+left by six, SBCL uses SHL. In 8b7c0849 T1 uses a checked IMUL with
+a generic fallback. This grows that caller from 594 to 740 bytes,
+but skips the 4,212-byte %ASH on the common path. In isolation CL-PPCRE
+retired 1.53% more instructions with flat cycles for this change.
+
+SBCL's generic TRUNCATE contains IDIV. In c7e12a8a EGCL uses IDIV
+for signed fixnums and reconstructs the remainder with a product
+and subtraction. This removes the recursive %NEGATIVE-DIVIDE routine.
+Primitive version 74 requires rebuilding images and FASLs.
