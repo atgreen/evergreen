@@ -224,3 +224,68 @@ bounds checks. Afterward, none of 4,761 RUN stacks showed this
 combination and 59 still showed pop_value elsewhere. The profile
 confirms the targeted path disappeared from the samples. Incomplete
 stack walks and shared load limit attribution of the remaining gain.
+
+## WRITE-CHAR and the string output buffer
+
+SBCL 2.6.10 on Linux x86-64 has a 306-byte WRITE-CHAR dispatcher.
+Disassembling the actual character output function of a warmed
+string stream shows a 148-byte routine. When there is room, it
+updates the two counters and writes the character directly. Its
+one call obtains a new buffer on the full path.
+
+```lisp
+(disassemble 'write-char)
+(let ((s (make-string-output-stream)))
+  (write-char #\A s)
+  (disassemble (sb-impl::string-output-stream-cout s)))
+```
+
+In e6c01cd6, the T2 %WRITE-CHAR recorded during CL-JSON has
+3,419 bytes including checks, fallback streams and error paths.
+Calls at 0xe8, 0x119, 0x166 and 0x19f read the target, closed
+flag, chunks and size. The default sparse archive omitted their
+definitions. Commit 3c3732cd retains the definitions without
+adding entry counters. T2 emits four guarded field loads with
+the original calls available on misses. Code grows to 3,631
+bytes. The predicate, buffer management and setters still cost
+work. Function sizes alone cannot predict the speedup.
+
+Run `target/release/egcl < bench/characters/write.lisp` with
+EGCL_PERF_JITDUMP set to a fresh file per process. Repeat with
+EGCL_AUTO_T2=0 for the T1 control. SBCL uses --noinform
+--no-userinit --no-sysinit --non-interactive --load. The test
+warms the stream, then measures five rounds of 1,048,576 writes
+per case including draining the stream and checking each length.
+The last buffer contents and empty stream are checked in each
+round. Results below are median elapsed / CPU ns per character
+on shared CPUs 2 and 3. SBCL entries show elapsed only.
+
+| Build in run order | ASCII 256 | Greek lambda 256 | ASCII 8 |
+| --- | ---: | ---: | ---: |
+| Before | 51.97 / 50.82 | 61.37 / 50.34 | 65.93 / 64.64 |
+| After | 52.80 / 46.24 | 52.42 / 45.49 | 61.78 / 60.21 |
+| After | 51.14 / 45.70 | 52.33 / 45.17 | 65.16 / 59.84 |
+| Before | 66.25 / 50.74 | 61.63 / 50.55 | 73.16 / 65.00 |
+| SBCL | 8.58 | 8.58 | 9.54 |
+| Before T1 only | 86.90 / 61.31 | 67.88 / 60.74 | 86.67 / 75.06 |
+| After T1 only | 67.02 / 57.26 | 82.76 / 57.02 | 81.57 / 72.53 |
+
+T2 CPU time fell about 9–10% for 256-character batches. T1 also
+varied by several percent despite having no new inline loads.
+The remaining elapsed gap for long batches is roughly sixfold.
+
+Four fresh process pairs per workload alternated order, with the
+original first. Each build won two elapsed pairs in every workload.
+CL-JSON used CPUs 0 and 1 and process CPU ticks around GO and
+BENCH-DONE. YASON used CPUs 2 and 3 and Lisp TIME. Medians in seconds.
+
+| Application | Before elapsed | After elapsed | Before CPU | After CPU | SBCL elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 14.8856 | 14.3095 | 13.420 | 13.275 | — |
+| YASON integers | 3.2652 | 3.2612 | 2.497 | 2.462 | 0.0625 |
+| YASON decimals | 1.2263 | 1.2570 | 1.070 | 1.067 | 0.0630 |
+
+CL-JSON used less CPU in all four pairs. The 1.1% median CPU
+saving is much smaller than the isolated loop improvement. This
+two-build CL-JSON check did not include SBCL. Shared host variation
+precludes a firm application elapsed-time claim.
