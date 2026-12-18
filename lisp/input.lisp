@@ -172,6 +172,15 @@
         (setf (%input-cursor stream) (+ i 1))
         ch))))
 
+(defun %peek-file-char (stream kind errorp value)
+  (loop
+    (let ((ch (%file-char stream t errorp nil)))
+      (unless ch (return value))
+      (when (or (null kind) (eq kind ch)
+                (and (eq kind t) (%nonspace-p ch)))
+        (return ch))
+      (%file-char stream nil t nil))))
+
 (defun %peek-char (&optional kind stream (errorp t) value recursive)
   (declare (ignore recursive))
   (unless (%input-p stream)
@@ -184,13 +193,7 @@
     (if end (%check-open stream) (%check-character-input stream))
     (%require (or (null kind) (eq kind t) (characterp kind)))
     (unless end
-      (loop
-        (let ((ch (%file-char stream t errorp nil)))
-          (unless ch (return-from %peek-char value))
-          (when (or (null kind) (eq kind ch)
-                    (and (eq kind t) (%nonspace-p ch)))
-            (return-from %peek-char ch))
-          (%file-char stream nil t nil))))
+      (return-from %peek-char (%peek-file-char stream kind errorp value)))
     ;; Refilling a terminal replaces the source and resets both offsets.
     (let ((i (%input-cursor stream)))
       (loop

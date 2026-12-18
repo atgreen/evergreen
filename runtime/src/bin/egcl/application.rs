@@ -820,6 +820,7 @@ fn eligible_library(name: &str, heat: u32) -> bool {
             && (name.starts_with("EGCL-HASH::")
                 || name.starts_with("EGCL-SEQUENCE::")
                 || name.starts_with("EGCL-STREAMS::")
+                || name.starts_with("EGCL-INPUT::")
                 || name.starts_with("EGCL-PACKAGES::")))
 }
 
@@ -839,6 +840,15 @@ fn saved_package_reads_need_sustained_heat() {
     assert!(eligible_library(read, 1_048_576));
     assert!(!eligible_library("EGCL-PACKAGES-TEST::F", u32::MAX));
     assert!(!eligible_saved(read, u32::MAX, true));
+}
+
+#[test]
+fn saved_stream_reads_need_sustained_heat() {
+    let stream = "EGCL-INPUT::%READ-CHAR";
+    assert!(!eligible_library(stream, 1_048_575));
+    assert!(eligible_library(stream, 1_048_576));
+    assert!(!eligible_library("EGCL-INPUT-TEST::F", u32::MAX));
+    assert!(!eligible_saved(stream, u32::MAX, true));
 }
 
 #[test]

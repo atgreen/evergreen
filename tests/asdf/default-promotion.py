@@ -224,6 +224,36 @@ def check_saved_streams(call, dump, disabled):
                 r'(stream-error () :closed)))))') == '("λab😀" "" :CLOSED)'
 
 
+def check_saved_input(call, dump, disabled):
+    markers = [b"T2:EGCL-INPUT::%READ-CHAR\0", b"T2:EGCL-INPUT::%PEEK-CHAR\0"]
+
+    def scan(n):
+        assert call(f"(let ((s (make-string-input-stream (make-string {n} "
+                    r":initial-element #\λ)))) (loop repeat " + str(n) +
+                    r" count (char= (peek-char t s) (read-char s))))") == str(n)
+
+    scan(256)
+    assert not any(installed(dump, m) for m in markers)
+    scan(1200000)
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not all(installed(dump, m) for m in markers):
+            assert time.monotonic() < deadline, [m for m in markers if not installed(dump, m)]
+            scan(256)
+            time.sleep(.02)
+    for marker in markers:
+        assert installed(dump, marker) != disabled
+        check_frame(dump, marker.replace(b"T2:", b"T1:"))
+        if not disabled:
+            check_frame(dump, marker)
+    assert call(r'(let ((s (make-string-input-stream "x λ😀z" 1 4))) '
+                r'(list (char-code (peek-char t s)) (file-position s) '
+                r'(char-code (peek-char #\😀 s)) (char-code (read-char s)) '
+                r'(peek-char nil s nil :end) (read-char s nil :end) '
+                r'(progn (close s) (handler-case (read-char s) '
+                r'(stream-error () :closed)))))') == "(955 1 128512 128512 :END :END :CLOSED)"
+
+
 def check_saved_list_scan(call, dump, disabled):
     marker = b"T2:EGCL-SEQUENCE::%RASSOC-EQ\0"
     call(r"(defparameter *pairs* (list nil (cons :first #\x) (cons :last #\a)))")
@@ -913,6 +943,7 @@ def check(work, disabled, dump=None):
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
+                check_saved_input(call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
