@@ -2037,7 +2037,7 @@
             body))))))
 
 (defun lower-double-reduction (core)
-  ;; Prove the reduction using expression trees over fresh Core homes.
+  ;; Track the current expression in each home, including packed temporaries.
   ;; Ignore copies, but reject any other writes, effects or side exits.
   (let* ((ops (core-function-operations core)) (arity (core-function-arity core))
          (h (core-function-homes core)) (tail ops) (id 0) defs)
@@ -2050,7 +2050,8 @@
              (take (op)
                (let ((row (pop tail))) (check (eq (second row) op)) row))
              (bind (dst value)
-               (check (and (>= dst arity) (not (assoc dst defs))))
+               (check (and (>= dst arity)
+                           (not (member (value dst) '(:acc :limit :index :low :high)))))
                (push (cons dst value) defs)
                dst)
              (value (src) (cdr (assoc src defs)))
@@ -2069,7 +2070,12 @@
                     (typep (fourth high) '(unsigned-byte 32))
                     (equal (cdddr box) (list lo hi)) (eql (fourth copy) initial)
                     (< (fourth size) arity) (eql (fourth bound) len)
+                    (not (member initial (list limit i)))
                     (eql (fourth init) 0) (eql (third test) i) (eql (fourth test) limit)))
+        ;; Only the accumulator, limit and index enter the loop. Packed
+        ;; temporaries can overwrite the initial words here. On a chunk
+        ;; miss the slow path boxes those words before reusing the slots.
+        (setf defs (list (cons acc :acc) (cons limit :limit) (cons i :index)))
         (loop while tail for row = (first tail) for op = (second row)
               for dst = (third row) for a = (fourth row) for b = (fifth row) do
           (case op
@@ -2213,7 +2219,8 @@
                   (setf (gethash (first test) inverted) step
                         (gethash id inverted) step))
                 (let ((head (first start)) (poll (second start)) (copy (third start)))
-                  (setf (car start) (car tail)
+                  (setf (gethash (first head) inverted) :fallthrough
+                        (car start) (car tail)
                         (cdr start) (nthcdr (if copied 4 3) start)
                         (car tail) head
                         (cdr tail) (if copied (list* poll copy test (cdr tail))
@@ -2228,7 +2235,8 @@
                          (null (gethash (first head) (move-schedule-before schedule)))
                          (null (gethash (first body) (move-schedule-before schedule))))
                 (unless inverted (setf inverted (make-hash-table)))
-                (setf (gethash (first test) inverted) (third body)
+                (setf (gethash (first head) inverted) :fallthrough
+                      (gethash (first test) inverted) (third body)
                       (car start) jump
                       (cdr start) (nthcdr 4 start)
                       (car tail) head
@@ -3140,57 +3148,57 @@
                                                      (or shape (if collecting '(:rooted-cons 1) (second allocation))))))))))
 
 (defun shared-pair-reader-p (reader count &optional actuals)
-  ;; Only pair positions can hold the borrowed object. Follow copies across
-  ;; joins and backedges, never killing a possible alias on reassignment.
-  ;; Projecting an original field is safe because the pair is fresh and
-  ;; nothing in this whitelist can store a reference into it.
+  ;; A packed temporary may hold an argument to a call and later a copy
+  ;; of the pair. Track possible aliases at each label, merging backedges
+  ;; until stable. Only original pair arguments permit field projections.
   (when (and reader (= count (core-function-arity reader))
              (not (core-function-minimum reader)) (not (core-function-rest-p reader)))
-    (let* ((homes (core-function-homes reader))
-           (aliases (make-array homes :initial-element nil))
-           (copies (make-array homes :initial-element nil))
-           (pending nil) (results nil) (arguments nil))
+    (let ((pairs nil) (joins nil) (changed t) (returned nil))
       (dotimes (i count)
-        (when (or (null actuals) (eq (nth i actuals) :pair)) (push i pending)))
-      (dolist (op (core-function-operations reader))
-        (case (second op)
-          ((:label :branch-eq :branch-nil :jump :poll))
-          ((:car :cdr :copy :nil :symbol :constant :call :invoke
-            :function :tag-test :symbol-cell)
-           (when (< (third op) count) (return-from shared-pair-reader-p nil))
-           (case (second op)
-             ;; A nested call may collect or unwind. The suspended caller
-             ;; roots both fields. Check all arguments after closing the
-             ;; copy graph, including aliases arriving on backedges.
-             (:call (dolist (h (cddddr op)) (push h arguments)))
-             ;; FUNCALL snapshots a designator, checks FUNCTIONP and
-             ;; probes the symbol resolver before invoking the target.
-             ;; Neither the target nor any lookup input may be borrowed.
-             (:invoke (dolist (h (cdddr op)) (push h arguments)))
-             (:tag-test
-              (unless (eq (sixth op) :function) (return-from shared-pair-reader-p nil))
-              (push (fourth op) arguments)
-              (push (fifth op) arguments))
-             (:symbol-cell
-              (unless (and (eql (fourth op) 14) (= (length op) 6))
-                (return-from shared-pair-reader-p nil))
-              (dolist (h (cddddr op)) (push h arguments)))
-             (:copy (push (third op) (aref copies (fourth op))))
-             ((:car :cdr)
-              (unless (member (fourth op) pending) (return-from shared-pair-reader-p nil)))))
-          (:return
-           ;; Every exit must return only values independent of the
-           ;; borrowed address, including exits absent from the profile.
-           (unless (<= 1 (length (cddr op)) 3) (return-from shared-pair-reader-p nil))
-           (dolist (h (cddr op)) (push h results)))
-          (otherwise (return-from shared-pair-reader-p nil))))
-      (loop while pending for h = (pop pending) do
-        (unless (aref aliases h)
-          (setf (aref aliases h) t)
-          (dolist (dst (aref copies h)) (push dst pending))))
-      (and results
-           (notany (lambda (h) (aref aliases h)) arguments)
-           (every (lambda (h) (not (aref aliases h))) results)))))
+        (when (or (null actuals) (eq (nth i actuals) :pair)) (push i pairs)))
+      (loop while changed do
+        (setf changed nil)
+        (let ((aliases pairs))
+          (flet ((edge (label)
+                   (let ((entry (assoc label joins)))
+                     (unless entry (push (setf entry (list label)) joins))
+                     (dolist (h aliases)
+                       (unless (member h (cdr entry))
+                         (push h (cdr entry))
+                         (setf changed t)))))
+                 (independent (homes)
+                   (when (intersection homes aliases) (return-from shared-pair-reader-p nil))))
+            (dolist (op (core-function-operations reader))
+              (let ((dst (third op)) (src (fourth op)))
+                (case (second op)
+                  (:label (setf aliases (union aliases (cdr (assoc dst joins)))))
+                  (:branch-eq (edge (fifth op)))
+                  (:branch-nil (edge src))
+                  (:jump (edge dst) (setf aliases nil))
+                  (:poll)
+                  (:return
+                   (unless (<= 1 (length (cddr op)) 3) (return-from shared-pair-reader-p nil))
+                   (independent (cddr op))
+                   (setf returned t aliases nil))
+                  (otherwise
+                   (case (second op)
+                     ((:nil :symbol :constant :function :copy))
+                     ((:car :cdr)
+                      (unless (member src pairs) (return-from shared-pair-reader-p nil)))
+                     (:call (independent (cddddr op)))
+                     (:invoke (independent (cdddr op)))
+                     (:tag-test
+                      (unless (eq (sixth op) :function) (return-from shared-pair-reader-p nil))
+                      (independent (list src (fifth op))))
+                     (:symbol-cell
+                      (unless (and (eql src 14) (= (length op) 6))
+                        (return-from shared-pair-reader-p nil))
+                      (independent (cddddr op)))
+                     (otherwise (return-from shared-pair-reader-p nil)))
+                   (when (< dst count) (return-from shared-pair-reader-p nil))
+                   (setf aliases (if (and (eq (second op) :copy) (member src aliases))
+                                     (adjoin dst aliases) (remove dst aliases))))))))))
+      returned)))
 
 (defun specialize-aggregate-call (core definition allocation op shape resolve)
   (let* ((reader (funcall resolve (1+ (fourth op)) 1))
@@ -3448,7 +3456,9 @@
                        '(:symbol :fixnum-test :branch-nil :jump :label :call :numeric-failure))))
       (let* ((bound (take :copy)) (init (take :constant))
              (loop-tail tail) (head (take :label)) (poll (take :poll)) (test (take :exit-ge))
-             (arg (and site (take :copy)))
+             ;; Direct arithmetic can save its left argument just like
+             ;; a linked call. Preserve the copy on the fallback path.
+             (arg (and (or site (eq (second (car tail)) :copy)) (take :copy)))
              (call (and site (take :call)))
              (update
                (if site
@@ -3459,12 +3469,17 @@
                                  (eql (fifth call) saved) (<= arity saved)
                                  (not (member saved (list (third bound) (third init))))))
                      (list site operation (third call) (fourth arg) (sixth call)))
-                   (pop tail)))
-             (adjust (and site (member (second (car tail)) '(:add :sub)) (pop tail)))
+                   (let ((row (pop tail)))
+                     (when arg
+                       (check (and (<= arity (third arg))
+                                   (not (member (third arg) (list (third bound) (third init))))
+                                   (eql (third arg) (fourth row)))))
+                     row)))
+             (adjust (and (member (second (car tail)) '(:add :sub)) (pop tail)))
              (bias (fifth adjust))
              (write (take :copy))
              (limit (third bound)) (i (third init)) (tmp (third update))
-             (left (fourth update)) (right (fifth update))
+             (left (if arg (fourth arg) (fourth update))) (right (fifth update))
              ;; INCF may preserve the value of SETQ in a temporary.
              (copy (third write))
              (acc (if (< copy arity) copy

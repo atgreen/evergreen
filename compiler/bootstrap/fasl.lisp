@@ -495,6 +495,9 @@
                          (target (and call (gethash callee *loaded-core*)))
                          (candidate
                            (cond ((and (named-inline-call-p call)
+                                       ;; A pair reader needs the owner's symbol pools
+                                       ;; and a pinned binding even at a hot call site.
+                                       (not (helper-pair-site core))
                                        (or (dominant-profile-p hits samples)
                                            ;; Early evidence only buys a local double fast path.
                                            ;; Keep the general inline threshold unchanged.

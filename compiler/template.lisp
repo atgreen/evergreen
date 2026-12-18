@@ -2602,7 +2602,11 @@
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
-          (when (and layout (eq op :label)) (pad-block c layout id))
+          ;; Rotation moves the header after the body. Padding before
+          ;; that poll would execute on every iteration.
+          (when (and layout (eq op :label)
+                     (not (and inverted-tests (eq (gethash id inverted-tests) :fallthrough))))
+            (pad-block c layout id))
           (when (and (eq op :osr-header) (third operands))
             (push (cons (first operands) (third operands)) fast-headers)
             (branch nil (third operands)))

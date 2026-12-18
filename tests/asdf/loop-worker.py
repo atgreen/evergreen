@@ -664,7 +664,10 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         branch = next(op for _, op in rows[step:] if op.startswith("jb "))
         start = int(branch.split()[1], 16)
         hot = [op.split()[0] for pc, op in rows[:step] if pc >= start]
-        assert hot == ["movabs", "movabs", "cmp", "jne"] + (
+        # Binary multiplication lowers directly. Division still calls a
+        # replaceable binding and must guard it on every iteration.
+        guard = ["movabs", "movabs", "cmp", "jne"] if opcode == "divsd" else []
+        assert hot == guard + (
             ["movapd"] if fn.endswith("RIGHT") else []), (fn, hot)
     for fn in ("LEND-LIVE", "LEND-FILE"):
         [body] = installed(dump, "COMMON-LISP-USER::" + fn)
@@ -2171,20 +2174,24 @@ def check_primary_chain(call):
     size = call("(let ((start (egcl-prim:clock 5))) (dotimes (i 100) (chain-cost 1 2)) "
                 "(- (egcl-prim:clock 5) start))")
     assert int(size) < 100 * 700, size
+    # History starts with the method list, EQL exclusions and primitive table.
     history = ("(loop for v across (aref (nth-value 1 (egcl.xc::loaded-core #'chain-cost)) 3) "
                "when (and (simple-vector-p v) (= (length v) 16)) "
-               "return (length (cdr (svref v 14))))")
+               "return (length (cdddr (svref v 14))))")
     assert call(history) == "1"
     call("(dolist (x '(nil a (1) 1.5 2d0 #() #*10 \"abc\" #\\a)) (chain-cost x 3))")
     assert call(history) == "8"
     call("(egcl-ext:gc :full t)")
     assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
-    # Even a method that misses on the first call can match another
-    # object of exactly the same class.
     call("(defmethod chain-cost ((x (eql 5)) &optional y) :five)")
-    assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
+    # Replacement clears the history. An EQL hit cannot seed a class
+    # entry. A later miss can cache the class while excluding 5.
     assert call("(chain-cost 5 4)") == ":FIVE"
     assert call(history) == "0"
+    assert call("(multiple-value-list (chain-cost 9 4))") == "(9 4)"
+    assert call(history) == "1"
+    assert call("(chain-cost 5 4)") == ":FIVE"
+    assert call(history) == "1"
 
 
 def check_float_format(call):
