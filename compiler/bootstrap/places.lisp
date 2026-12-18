@@ -311,22 +311,28 @@
             (values vars (cdr place) (list store)
                     `(,update ,@vars ,store) (cons (car place) vars)))))
       (destructuring-bind (parameters stores &rest body) args
-        (when (stringp (first body)) (pop body))
-        ;; The long form's body has an implicit block named ACCESS-FN.
-        (let ((builder (build-expander s parameters
-                                       `((function (lambda ,stores
-                                                     ,@(named-function-body name body 'block))))
-                                       nil)))
-          (lambda (place env)
-            ;; Leave literal keywords visible to the &KEY parser.
-            (let* ((vars nil) (forms nil) (news (place-temps stores))
-                   (reader (cons (car place)
-                                 (loop for arg in (cdr place) collect
-                                   (if (keywordp arg) arg
-                                       (progn (push arg forms)
-                                              (car (push (gensym "ARG") vars)))))))
-                   (writer (apply (funcall builder reader env) news)))
-              (values (nreverse vars) (nreverse forms) news writer reader)))))))
+        (long-defsetf-expander
+         (length stores)
+         (build-expander s (long-defsetf-lambda-list parameters stores) body nil nil name)))))
+
+(defun long-defsetf-lambda-list (parameters stores)
+  ;; The writer is one expander over the store variables, then the
+  ;; DEFSETF lambda list, so its declarations see both and its body has
+  ;; the implicit block ACCESS-FN, as a macro's does.
+  (append stores parameters))
+
+(defun long-defsetf-expander (store-count builder)
+  ;; BUILDER expands (ACCESS-FN store... argument...) to the writer form.
+  (lambda (place env)
+    ;; Leave literal keywords visible to the &KEY parser.
+    (let* ((vars nil) (forms nil)
+           (news (loop repeat store-count collect (gensym "STORE")))
+           (arguments (loop for arg in (cdr place) collect
+                        (if (keywordp arg) arg
+                            (progn (push arg forms)
+                                   (car (push (gensym "ARG") vars))))))
+           (writer (funcall builder (list* (car place) (append news arguments)) env)))
+      (values (nreverse vars) (nreverse forms) news writer (cons (car place) arguments)))))
 
 (defun install-place-definition (s form loadp)
   (destructuring-bind (op name &rest args) form
