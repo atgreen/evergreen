@@ -4,7 +4,8 @@
 ;;; serapeum's compiler macro for FNIL (functions.lisp) returns from the
 ;;; implicit block named after the definition. DEFMACRO, DEFINE-COMPILER-
 ;;; MACRO and DEFTYPE establish it when loaded from source and when
-;;; compiled to a FASL. An unsupplied DEFTYPE &OPTIONAL is * there too.
+;;; compiled to a FASL. An unsupplied DEFTYPE &OPTIONAL is * there too,
+;;; and DEFSTRUCT's :PRINT-FUNCTION (serapeum's DEFCONSTRUCTOR) works.
 ;;; tests/ports/run.sh expects MACRO-BLOCKS-PASS.
 
 (defpackage :macro-blocks-test (:use :cl))
@@ -22,13 +23,15 @@
 (deftype small (&optional n) (when (eql n 0) (return-from small 'null)) 'integer)
 (deftype octets (&optional length) `(simple-array (unsigned-byte 8) (,length)))
 (defun octet-length (v) (declare (octets v)) (length (the octets v)))
+(defstruct (box (:print-function (lambda (o s d) (declare (ignore d)) (format s \"#<BOX ~A>\" (box-v o)))))
+  v)
 (defun probe ()
-  (list (early 1) (early a)
+  (list (early 1) (early a) (prin1-to-string (make-box :v 1))
         (funcall (compiler-macro-function 'fnil) '(fnil 5) nil)
         (typep nil '(small 0)) (typep 3 '(small))
         (octet-length (make-array 3 :element-type '(unsigned-byte 8)))))
 " out))
-(defvar *expected* "((:EARLY 1) (:LATE A) (LIST :COMPILER 5) T T 3)")
+(defvar *expected* "((:EARLY 1) (:LATE A) \"#<BOX 1>\" (LIST :COMPILER 5) T T 3)")
 (defvar *failures* 0)
 (defun check (name actual)
   (unless (equal (let ((*package* (find-package "MACRO-BLOCKS-PROBE"))) (prin1-to-string actual))
