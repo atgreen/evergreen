@@ -426,10 +426,12 @@
             (%in-format proto (%pi-double))
             (%in-format proto 0d0)))))
 
-;;; EXPT with a non-integer power goes through EXP and LOG.
+;;; A floating zero power needs only the result format, even for a
+;;; zero or negative real base. Other real powers use EXP and LOG.
 (defun %real-expt (base power)
   (let ((proto (if (or (typep base 'double-float) (typep power 'double-float)) 1d0 1.0)))
-    (cond ((zerop base)
+    (cond ((and (floatp power) (zerop power) (realp base)) proto)
+          ((zerop base)
            (if (plusp power) (%in-format proto 0d0)
                (error 'division-by-zero :operation 'expt :operands (list base power))))
           ((minusp base) (error "EXPT of negative ~S to ~S needs a complex result" base power))

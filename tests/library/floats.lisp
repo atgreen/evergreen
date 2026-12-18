@@ -58,3 +58,6 @@
 (defun decimal-round-trip (x) (eql x (read-from-string (prin1-to-string x))))
 (mapcar #'decimal-round-trip (list 0.0 -0.0 0d0 -0d0 least-positive-single-float least-positive-normalized-single-float most-positive-single-float least-positive-double-float least-positive-normalized-double-float most-positive-double-float))
 (mapcar #'prin1-to-string (list 0.9999999999999999d0 1d0 1.0000000000000002d0 1.25d0 -15.3d0 2.5d-12 1.0d20))
+;; A floating zero exponent returns one in the contagious format.
+(mapcar (lambda (base) (expt base 0.0)) '(0 -3 5/7 0.0 -0.0d0 7d0))
+(mapcar (lambda (base) (expt base -0d0)) '(0 -3 5/7 0.0 -0.0d0 7d0))
