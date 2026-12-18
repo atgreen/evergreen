@@ -81,3 +81,28 @@
                                       (egcl-ext:gc)
                                       (list (reduce #'+ (mapcar (lambda (v) (aref v 3999)) big))
                                             (loop for o in small for i from 0 count (/= (sum-one o) (expected i)))))))))
+
+;; Fixnum division boxes its #(quotient remainder) pair in each thread's
+;; buffer, without the heap lock. Check every rounding mode's defining
+;; property, and the one fixnum quotient that needs a bignum.
+(defun division-errors (k)
+  (let ((errors 0))
+    (flet ((bad () (incf errors)))
+      (loop for n from (- (* k 7919) 20000) below (+ (* k 7919) 20000) do
+        (dolist (d '(1 -1 2 -2 3 -7 10 1000 -1000))
+          (multiple-value-bind (q r) (floor n d)
+            (unless (and (= n (+ (* q d) r)) (or (zerop r) (eq (minusp r) (minusp d)))) (bad)))
+          (multiple-value-bind (q r) (ceiling n d)
+            (unless (and (= n (+ (* q d) r)) (or (zerop r) (not (eq (minusp r) (minusp d))))) (bad)))
+          (multiple-value-bind (q r) (truncate n d)
+            (unless (and (= n (+ (* q d) r)) (or (zerop r) (eq (minusp r) (minusp n)))) (bad)))
+          (multiple-value-bind (q r) (round n d)
+            (unless (and (= n (+ (* q d) r))
+                         (<= (* 2 (abs r)) (abs d))
+                         (or (< (* 2 (abs r)) (abs d)) (evenp q)))
+              (bad)))
+          (unless (= (mod n d) (nth-value 1 (floor n d))) (bad))))
+      (unless (= (floor most-negative-fixnum -1) (- most-negative-fixnum)) (bad)))
+    errors))
+
+(check "divide" (join-all (spawn 8 #'division-errors)))

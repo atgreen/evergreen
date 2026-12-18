@@ -54,7 +54,11 @@ pub struct LocalObjects {
     /// the heap lock to refill it. Adopted, like the buffer, at the next
     /// collection.
     objects: Vec<Object>,
+    /// Bytes boxed privately. Buffer placements are not counted: eden
+    /// running out, not each thread's share of it, triggers collection.
     bytes: usize,
+    /// Eden could not grant this thread a new buffer.
+    exhausted: bool,
     /// This thread's allocation buffer: the [next, end) addresses of a
     /// slice of eden granted under the heap lock, then bumped without it.
     tlab: (usize, usize),
@@ -76,7 +80,6 @@ impl Place for LocalObjects {
         };
         fill(words);
         self.tlab.0 = next + bytes;
-        self.bytes += bytes;
         Some(next + tag as usize)
     }
 }
@@ -145,10 +148,16 @@ impl LocalObjects {
         Some(value)
     }
 
-    /// A private list's budget. Each full list stops the world, so keep
+    /// Whether this thread should stop the world: eden is exhausted, or
+    /// its private list is full. Each full list stops the world, so keep
     /// it larger than the shared budget, like a HotSpot TLAB refill.
     pub fn due(&self) -> bool {
-        self.bytes >= 4 * BUDGET
+        self.exhausted || self.bytes >= 4 * BUDGET
+    }
+
+    /// For EGCL_GC_TRACE: (boxed bytes, boxed objects, buffer bytes left).
+    pub fn trigger(&self) -> (usize, usize, usize) {
+        (self.bytes, self.objects.len(), self.tlab.1 - self.tlab.0)
     }
 
 }
@@ -954,9 +963,9 @@ impl Objects {
         if self.over_limit && !self.limit_grace {
             return 0;
         }
-        // Room for every running thread's private budget (LocalObjects::due)
-        // plus its buffer slack, so eden rarely fills before the safepoint
-        // that collects it.
+        // With threads running, eden failing to grant a buffer triggers
+        // the collection (LocalObjects::due), as eden filling does for one
+        // thread, so collection frequency follows bytes, not thread count.
         2 * if self.compiler_heap() { COMPILER_NURSERY } else { 64 * BUDGET } / size_of::<Block>()
     }
 
@@ -979,8 +988,9 @@ impl Objects {
         }
         local.retire();
         let capacity = self.eden_capacity();
-        if let Some(range) = self.eden.grant(capacity) {
-            local.tlab = range;
+        match self.eden.grant(capacity) {
+            Some(range) => local.tlab = range,
+            None => local.exhausted = true,
         }
     }
 
@@ -1037,6 +1047,7 @@ impl Objects {
             self.fresh.insert(value, object);
         }
         local.bytes = 0;
+        local.exhausted = false;
     }
 
     /// Whether a tagged object is outside every index: allocated in a
@@ -1315,6 +1326,11 @@ impl Objects {
 
     pub(super) fn compiler_heap(&self) -> bool {
         self.compiler_promotion_budget.is_some()
+    }
+
+    /// For EGCL_GC_TRACE: (allocated bytes, fresh objects, major due).
+    pub fn trigger(&self) -> (usize, usize, bool) {
+        (self.allocated, self.fresh.index.len(), self.major_due())
     }
 
     pub fn due(&self) -> bool {
