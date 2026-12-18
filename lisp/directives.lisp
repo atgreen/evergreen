@@ -165,10 +165,12 @@
          (padchar (%fmt-param fd (+ first 1) #\Space args control))
          (commachar (%fmt-param fd (+ first 2) #\, args control))
          (interval (%fmt-param fd (+ first 3) 3 args control)))
-    (%fmt-pad out (if (integerp arg)
-                      (%fmt-integer-text arg base (%fd-colon fd) (%fd-at fd) commachar interval)
-                      (let ((*print-base* base)) (%object-text arg nil base control)))
-              mincol 1 0 padchar t)))
+    (if (integerp arg)
+        (%fmt-pad out (%fmt-integer-text arg base (%fd-colon fd) (%fd-at fd)
+                                         commachar interval)
+                  mincol 1 0 padchar t)
+        (let ((*print-base* base) (*print-radix* nil))
+          (%fmt-write out (%object-text arg nil base control))))))
 
 ;;; English numbers for ~R and ~:R.
 (defun %fmt-small-cardinal (n)

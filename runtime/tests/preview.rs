@@ -850,6 +850,17 @@ fn format_plans_and_dynamic_controls() {
             Ok("\"20.0/-2.0\"\n"),
         );
         assert!(trace.contains("deoptimizations=0 format-parses=0\n"), "{trace}");
+        let trace = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(format nil "~X ~4,'0D" -255 3)"#,
+            ],
+            Ok("\"-FF 0003\"\n"),
+        );
+        assert!(trace.contains("format-parses=0"), "{trace}");
         // An unsupported static directive must still reach the dynamic parser.
         let trace = run(
             &[
@@ -857,7 +868,7 @@ fn format_plans_and_dynamic_controls() {
                 tier,
                 "--trace",
                 "--eval",
-                r#"(format nil "~X" -255)"#,
+                r#"(format nil "~@X" -255)"#,
             ],
             Ok("\"-FF\"\n"),
         );

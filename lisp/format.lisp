@@ -525,6 +525,15 @@
       (loop while plan do
         (let* ((op (pop plan)) (kind (if (consp op) (car op) op)))
           (case kind
+            (:integer
+             (let* ((value (take)) (base (second op)) (width (third op))
+                    (integer (integerp value))
+                    (text (if integer (%integer-text value base)
+                              (let ((*print-base* base) (*print-radix* nil))
+                                (%object-text value nil base control)))))
+               (when (and integer (< (length text) width))
+                 (emit (make-string (- width (length text)) :initial-element (fourth op))))
+               (emit text)))
             (:fresh (when mid (emit (string #\Newline))))
             (:lower (incf lower))
             (:upper-end (decf lower))

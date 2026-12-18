@@ -788,6 +788,24 @@
 
 (defvar *format-plan* (make-symbol "FORMAT-PLAN"))
 
+(defun integer-format-plan (control i)
+  ;; Constant MINCOL and optional literal PADCHAR. Leave variable
+  ;; parameters, grouping and modifiers to the full directive parser.
+  (let ((n (length control)) (width 0) (pad #\Space))
+    (loop while (and (< i n) (digit-char-p (char control i))) do
+      (setf width (+ (* width 10) (digit-char-p (char control i))))
+      (unless (typep width 'fixnum) (return-from integer-format-plan nil))
+      (incf i))
+    (when (and (< (+ i 3) n) (char= (char control i) #\,)
+               (char= (char control (1+ i)) #\'))
+      (setf pad (char control (+ i 2)))
+      (incf i 3))
+    (when (< i n)
+      (let ((base (case (char control i)
+                    ((#\d #\D) 10) ((#\x #\X) 16)
+                    ((#\o #\O) 8) ((#\b #\B) 2))))
+        (when base (values (list :integer base width pad) i))))))
+
 (defun parse-format-plan (control)
   ;; NIL is a valid empty plan. The second value distinguishes a decline.
   ;; An empty ~{~} takes its body from an argument, which plans cannot.
@@ -820,7 +838,11 @@
                              (setf (cdr begin) (position begin ops))
                              :repeat))
                       (#\^ :escape)
-                      (otherwise (return-from parse-format-plan nil))) ops)
+                      (otherwise
+                       (multiple-value-bind (op end) (integer-format-plan control i)
+                         (unless op (return-from parse-format-plan nil))
+                         (setf i end)
+                         op))) ops)
               (setf start (1+ i)))
       (literal (length control)))
     (unless nest (values (nreverse ops) t))))
