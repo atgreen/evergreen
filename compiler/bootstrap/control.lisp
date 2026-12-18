@@ -433,7 +433,7 @@
           ,@body)))))
 
 (defun install-conditionals (s)
-  (dolist (spec '(("EGCL-FIBER" "FIBER" "SCHEDULER-GROUP") ("EGCL-THREAD" "MUTEX" "CONDITION-VARIABLE")))
+  (dolist (spec '(("EGCL-FIBER" "FIBER" "SCHEDULER-GROUP") ("EGCL-THREAD" "MUTEX" "CONDITION-VARIABLE" "THREAD")))
     (let ((pkg (lookup-package (session-world s) (car spec))))
       (when pkg
         (dolist (type (cdr spec))

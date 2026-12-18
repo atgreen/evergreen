@@ -230,6 +230,39 @@
     (unless early (setf (gethash name (session-functions s)) t))
     plan))
 
+;;; A DEFMETHOD may name a specializer by the class itself, as
+;;; #.(CLASS-OF X) does (SBCL accepts it; serapeum relies on it). Use the
+;;; class's proper name, the class FIND-CLASS returns for it. An anonymous
+;;; class has no name the method could be compiled against.
+(defun method-class-specializers (form)
+  (destructuring-bind (op name &rest tail) form
+    (let* ((qualifiers (loop while (and tail (atom (car tail))) collect (pop tail)))
+           (lambda-list (pop tail)))
+      (flet ((named (spec)
+               (if (or (symbolp spec) (consp spec))
+                   spec
+                   (let ((class-name (ignore-errors (class-name spec))))
+                     (unless (and class-name (symbolp class-name)
+                                  (eq (find-class class-name nil) spec))
+                       (error "Unsupported class specializer ~S" spec))
+                     class-name))))
+        (if (and (listp lambda-list)
+                 (some (lambda (p) (and (consp p) (consp (cdr p)) (not (named-specializer-p (second p)))))
+                       (required-parameters lambda-list)))
+            (list* op name
+                   (append qualifiers
+                           (list (let ((required t))
+                                   (mapcar (lambda (p)
+                                             (when (member p lambda-list-keywords) (setf required nil))
+                                             (if (and required (consp p) (consp (cdr p)))
+                                                 (list (first p) (named (second p)))
+                                                 p))
+                                           lambda-list)))
+                           tail))
+            form)))))
+
+(defun named-specializer-p (spec) (or (symbolp spec) (consp spec)))
+
 (defun method-specializer (s spec)
   (cond ((and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
          (let ((form (second spec)))

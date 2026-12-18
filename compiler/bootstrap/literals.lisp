@@ -315,9 +315,19 @@ vector and its private pairs and edge vectors to this function."
   #+egcl
   (and (not (consp x)) (not (symbolp x)) (not (functionp x))
        (or (and (typep x 'standard-object) (not (typep x 'class)))
+           (named-class-p x)
            (let ((parts (find-symbol "STRUCTURE-PARTS" "EGCL-MOP")))
              (and parts (fboundp parts) (funcall parts x) t))))
   #-egcl (declare (ignore x)))
+
+;;; A class with a proper name, which COMPILE-FILE rebuilds as
+;;; (FIND-CLASS 'NAME), its standard load form (CLHS MAKE-LOAD-FORM).
+(defun named-class-p (x)
+  #-egcl (declare (ignore x))
+  #+egcl
+  (and (typep x 'class)
+       (let ((name (class-name x)))
+         (and name (symbolp name) (eq (find-class name nil) x)))))
 
 ;;; Whether X holds such an object. Long lists are walked along their
 ;;; CDRs, not recursively.

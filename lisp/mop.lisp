@@ -310,6 +310,10 @@
       (let ((row (assoc name (%read-cell '*structure-classes* nil))))
         (when row
           (%structure-class (append (second row) (list 'structure-object)))))
+      ;; EGCL-THREAD's built-in classes, made when first needed.
+      (when (member name '(egcl-thread:mutex egcl-thread:condition-variable egcl-thread:thread))
+        (%install-class (%classes-table) 'built-in-class name '(t) (list name t) nil)
+        (%lookup-class (%classes-table) name nil))
       (%lookup-class (%classes-table) name errorp)))
 
 ;;; (SETF FIND-CLASS). The class keeps its own name; NIL removes the entry.
@@ -704,7 +708,15 @@
                                 ((typep object 'single-float) '(single-float float real number))
                                 ((typep object 'double-float) '(double-float float real number))
                                 ((complexp object) '(complex number))
-                                (t (%structure-lineage object))))))))))
+                                (t (or (%structure-lineage object)
+                                       (%thread-classes object)))))))))))
+
+;;; Mutexes, condition variables and threads are built-in classes of
+;;; EGCL-THREAD. TYPE-OF names them; the thread library is another unit.
+(defun %thread-classes (object)
+  (let ((type (type-of object)))
+    (when (member type '(egcl-thread:mutex egcl-thread:condition-variable egcl-thread:thread))
+      (list type))))
 
 (defun %matches (spec object)
   (if (eq spec t) t

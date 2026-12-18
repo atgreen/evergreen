@@ -26,7 +26,9 @@
 
 ;;; EGCL-THREAD lifecycle. Handles are opaque runtime identities. A status
 ;;; of zero is live, one is a normal return and two is a failed worker.
-(defstruct (%thread (:constructor %new-thread (key)) (:copier nil)) key)
+(defstruct (%thread (:constructor %new-thread (key)) (:predicate %thread-handle-p) (:copier nil)) key)
+;;; EGCL-THREAD:THREAD-P.
+(defun %thread-p (x) (%thread-handle-p x))
 
 (defun %thread-handle (key)
   ;; Installation returns the winner if another execution looked up
@@ -134,6 +136,13 @@
   (depth 0))
 (defstruct (%condition-variable (:constructor %new-condition-variable (name)) (:copier nil))
   name)
+
+;;; The EGCL-THREAD class of a mutex, condition variable or thread, or
+;;; NIL. CLASS-OF reaches it through its symbol.
+(defun %thread-type (x)
+  (cond ((%mutex-p x) 'egcl-thread:mutex)
+        ((%condition-variable-p x) 'egcl-thread:condition-variable)
+        ((%thread-p x) 'egcl-thread:thread)))
 
 (defun %make-mutex (&key name recursive)
   (unless (or (null name) (stringp name))
@@ -1119,6 +1128,7 @@
         ((hash-table-p x) 'hash-table)
         ((packagep x) 'package)
         ((random-state-p x) 'random-state)
+        ((%thread-type x))
         ;; Standard instances name their class, registered structures
         ;; their most specific type.
         ((%array-p x) (list 'simple-array (array-element-type x) (array-dimensions x)))
