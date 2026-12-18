@@ -1,5 +1,45 @@
 # Application comparison with SBCL
 
+## Copying small leaf objects at 68431199
+
+EGCL used to allocate and index a separate box for each string,
+double or packed vector surviving its first collection. The collector
+now copies these payloads into two alternating buffers of up to
+1 MiB each. They contain no outgoing references. Overflow still uses
+the original index and promotion happens at the same age.
+
+[Matched flamegraphs](flame-leaves.svg) and [operation totals](flame-leaves.csv)
+show 780 ms of collection on the second CL-JSON request versus 176 ms
+in SBCL 2.6.11. At 098953d4 the same profile took 966 ms in collection.
+Time sampled directly in the source lookup fell from 126 to 29 ms.
+The x86-64 code now checks two address ranges before searching the
+indexes. SBCL also copies consecutive list cells in a loop. EGCL still
+queues each cons for scanning. These frame-pointer profiles on CPUs
+6 and 7 recorded 2,219, 1,957 and 665 samples for the original,
+candidate and SBCL, including 24, 26 and 17 unresolved leaves.
+
+In the release build screen, all [five alternating requests](leaves-alternating.csv)
+spent less time paused. Median pauses fell from 697 to 581 ms with
+unchanged allocation. Mean [user cycles](leaves-counters.csv) on
+CPUs 2 and 3 fell 3.5% in four pairs. [Seven fresh groups](leaves-json.csv)
+on CPUs 0 and 1 gave medians of 3.341, 3.170 and 0.763 s, a 4.15× gap.
+The paired ratio was 0.9875 with a 95% bootstrap interval of
+0.8927–1.0438. Elapsed savings remain uncertain. The screen preceded
+the helper extraction and test edits. Verification ran on other cores.
+
+| [Fresh controls](leaves-controls.csv), four groups | Before s | After s | SBCL s |
+|---|---:|---:|---:|
+| CL-PPCRE matching | 0.862 | 0.764 | 0.119 |
+| Babel | 0.248 | 0.236 | 0.075 |
+| Compile CL-PPCRE | 0.709 | 0.775 | 1.156 |
+
+The first two controls were slightly slower in persistent processes.
+Compilation rose 9.2% in the short screen. [Eight fresh pairs](leaves-compile-counters.csv)
+on CPUs 2 and 3 measured 3.237 vs 3.238 billion main-thread user
+cycles with separate empty caches. They do not explain the elapsed
+difference. Median idle RSS grew by 4.5 MiB for Babel and fell by
+0.4 MiB for CL-JSON.
+
 ## Full suite at 098953d4
 
 ![Time and memory for EGCL and SBCL](comparison-098953d4.svg)
