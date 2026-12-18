@@ -803,6 +803,15 @@ impl ConsSpace {
         )
     }
 
+    /// Whether a minor collection left too little nursery to allocate in,
+    /// so its survivors must be promoted now. A lone thread needs one free
+    /// cell. Parallel threads each need a grant, so an eighth must be free:
+    /// with less, some thread's grant fails and it would collect again.
+    pub(crate) fn starved(&self, parallel: bool) -> bool {
+        let free = self.young.len() - self.next;
+        if parallel { free < self.young.len() / 8 } else { free == 0 }
+    }
+
     /// Publish an inline cursor. With parallel threads each cursor lies in
     /// a granted buffer already below `next`, so only a later cursor moves it.
     pub(crate) fn advance(&mut self, next: usize) {
