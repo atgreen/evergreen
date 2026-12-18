@@ -1,5 +1,52 @@
 # Application comparison with SBCL
 
+## Inclusive CL-JSON costs at 197e92df
+
+[Matched flamegraphs](flame-197e92df.svg) and the
+[comparison by operation](flame-197e92df.csv) show the first checked
+request on a Core Ultra 7 255H, Fedora Linux x86-64, CPUs 2 and 3.
+EGCL used 3.77 main-thread user seconds and SBCL 2.6.11 used 0.76.
+These are single diagnostic samples. Use repeated unprofiled timings
+for speed claims.
+
+After accounting for GC separately, decoding explains 1.46 seconds
+of the difference. Key handling contributes 0.42 seconds of that,
+split between case conversion and interning. Encoding accounts for
+0.95 seconds, including 0.74 under ENCODE-JSON-ALIST. Those costs
+include the callees. Removing a dispatch frame alone would leave
+most of the work underneath it intact.
+
+To reproduce the sampling conditions, build with
+`RUSTFLAGS="-C force-frame-pointers=yes" compiler/bootstrap/build-cold.sh --bundle`.
+The ordinary release build lost the RUN ancestor in 37% of samples.
+Use run.py's JSON prelude, READY and GO with fresh caches. Set
+EGCL_PERF_MAP and EGCL_PERF_JITDUMP to fresh disk-backed paths.
+Between BENCH-READY and BENCH-DONE attach
+`perf record --no-buildid --no-inherit -F 997 -g --user-callchains -e cpu-clock:u -t PID`
+to the main thread of each process. Take user ticks from field 14 of
+/proc/PID/task/PID/stat over that interval. Compiler workers are excluded.
+
+Decode `perf script -F ip,sym` with the EGCL map. For SBCL enumerate
+SB-VM:MAP-CODE-OBJECTS after the run and before exiting. For each
+entry use its simple function name, instruction address and text length.
+The instruction address on this build is the tagged function address
+minus the pointer lowtag (11) plus the instruction offset (16).
+A post-run map can miss moved code.
+
+Multiply sample fractions by measured user seconds. EGCL recovered RUN
+in 3,769 of 3,773 stacks and SBCL in 761 of 765. Median depths were
+57 and 32 including inline frames. No lost events were reported.
+34 and 12 leaves were unresolved. Some anonymous intermediates remain
+unknown on paths totaling 1.04 and 0.08 seconds respectively. Use
+visible ancestors for attribution and verify the children separately.
+
+The comparison assigns each sample once. Separate collect_at_poll
+and SUB-GC first, then group by the outer encode or decode call.
+Within decoding, identify key processing before number parsing,
+string decoding and token reading. Within encoding, identify alist
+encoding before error handling. The stack views retain GC at the
+point of interruption, which can differ from the source of allocation.
+
 ## Where the application thread spends its work at 8a7ec072
 
 ![Application thread counts and tier samples](thread-8a7ec072.svg)
