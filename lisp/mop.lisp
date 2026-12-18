@@ -1125,17 +1125,27 @@
                 (svref new 28) (+ count 2))
           new))))
 
+;; Linked generics need not have a resident name table. Keep the name
+;; supplied by dispatch, but only for the callable that failed.
+(declaim (special *missing-method-context*))
+
 ;;; The standard method of NO-APPLICABLE-METHOD (CLHS 7.6.6).
 (defun %standard-no-applicable-method (next generic-function &rest arguments)
   (declare (ignore next))
-  (error "No applicable method for ~S with arguments ~S" generic-function arguments))
+  (let ((context (and (boundp '*missing-method-context*) *missing-method-context*)))
+    (error "No applicable method for ~A with arguments ~S"
+           (if (and context (eq generic-function (car context)))
+               (cdr context) generic-function)
+           arguments)))
 
 ;;; No method applies to ARGS: call NO-APPLICABLE-METHOD, whose methods
 ;;; may return the call's values. Through its symbol, so the MOP unit
 ;;; links before the generic's entry exists.
 (defun %no-method-applies (name args)
   (if (and (fboundp 'no-applicable-method) (fboundp name))
-      (apply 'no-applicable-method (fdefinition name) args)
+      (let* ((fn (fdefinition name))
+             (*missing-method-context* (cons fn name)))
+        (apply 'no-applicable-method fn args))
       (error "No applicable method for ~A" name)))
 
 (defun %select-secondary (cache class a b name methods descriptor history)
