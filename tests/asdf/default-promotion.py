@@ -232,6 +232,28 @@ def check_saved_streams(call, dump, disabled):
                 r'(stream-error () :closed)))))') == '("λab😀" "" :CLOSED)'
 
 
+def check_saved_numbers(call, dump, disabled):
+    marker = b"T2:EGCL-NUMBERS::%ASH\0"
+
+    def shifts(n):
+        assert call(f"(let ((k -1)) (loop repeat {n} sum (ash 42 k)))") == str(n * 21)
+
+    shifts(256)
+    assert not installed(dump, marker)
+    shifts(1200000)
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not installed(dump, marker):
+            assert time.monotonic() < deadline, marker
+            shifts(256)
+            time.sleep(.02)
+        check_frame(dump, marker)
+    assert installed(dump, marker) != disabled
+    check_frame(dump, marker.replace(b"T2:", b"T1:"))
+    assert call("(loop for k in '(-100 -2 0 3 65) collect (ash -7 k))") == (
+        "(-1 -2 -7 -56 -258254417031933722624)")
+
+
 def check_saved_input(call, dump, disabled):
     markers = [b"T2:EGCL-INPUT::%READ-CHAR\0", b"T2:EGCL-INPUT::%PEEK-CHAR\0"]
 
@@ -952,6 +974,7 @@ def check(work, disabled, dump=None):
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
                 check_saved_input(call, dump, disabled)
+                check_saved_numbers(call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)

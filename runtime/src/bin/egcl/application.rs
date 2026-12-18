@@ -818,10 +818,20 @@ fn eligible_library(name: &str, heat: u32) -> bool {
     (heat >= 65_536 && name.starts_with("EGCL-MOP::"))
         || (heat >= 1_048_576
             && (name.starts_with("EGCL-HASH::")
+                || name.starts_with("EGCL-NUMBERS::")
                 || name.starts_with("EGCL-SEQUENCE::")
                 || name.starts_with("EGCL-STREAMS::")
                 || name.starts_with("EGCL-INPUT::")
                 || name.starts_with("EGCL-PACKAGES::")))
+}
+
+#[test]
+fn saved_numeric_helpers_need_sustained_heat() {
+    let shift = "EGCL-NUMBERS::%ASH";
+    assert!(!eligible_library(shift, 1_048_575));
+    assert!(eligible_library(shift, 1_048_576));
+    assert!(!eligible_library("EGCL-NUMBERS-TEST::F", u32::MAX));
+    assert!(!eligible_saved(shift, u32::MAX, true));
 }
 
 #[test]

@@ -91,6 +91,13 @@
              (and (<= (length ops) 192)
                   (loop for op in ops
                         thereis (and (eq (second op) :symbol-cell) (eql (fourth op) 0)))))
+            ((eq package (world-number-package world))
+             ;; Retain bounded bit operations with no rest list.
+             (and (not (core-function-rest-p core))
+                  (<= (length ops) 128)
+                  (loop for op in ops
+                        thereis (member (second op)
+                                        '(:ash-right :logand)))))
             ((eq package (world-sequence-package world))
              ;; Small fixed-arity list scans with an identity test.
              (and (not (core-function-rest-p core))
