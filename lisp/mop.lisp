@@ -490,6 +490,20 @@
 (defun %stream-kind (stream)
   (or (and (fboundp '%stream-type) (funcall '%stream-type stream)) 'stream))
 
+(defun %primitive-classes (object)
+  ;; These representations cannot be instances, structures or streams.
+  ;; The first name is also the class used to profile the receiver.
+  (cond ((null object) '(null symbol list sequence))
+        ((consp object) '(cons list sequence))
+        ((stringp object) '(string vector array sequence))
+        ((symbolp object) '(symbol))
+        ((characterp object) '(character))
+        ((typep object 'integer) '(integer rational real number))
+        ((typep object 'ratio) '(ratio rational real number))
+        ((typep object 'single-float) '(single-float float real number))
+        ((typep object 'double-float) '(double-float float real number))
+        ((complexp object) '(complex number))))
+
 (defun %classes (object)
   (when (functionp object) (setq object (%instance-storage object)))
   (when (%instance-p object)
@@ -497,12 +511,13 @@
       (or (%meta-precedence (%instance-class object))
           (when (%class-instance-p object 'standard-method)
             '(standard-method method standard-object)))))
+  (let ((names (%primitive-classes object)))
+    (when names (return-from %classes names)))
   (when (and (functionp object) (%generic-state object))
     (return-from %classes '(standard-generic-function generic-function function standard-object)))
   (when (vectorp object)
     (return-from %classes
-      (cond ((stringp object) '(string vector array sequence))
-            ((bit-vector-p object) '(bit-vector vector array sequence))
+      (cond ((bit-vector-p object) '(bit-vector vector array sequence))
             ((simple-vector-p object) '(simple-vector vector array sequence))
             (t '(vector array sequence)))))
   (when (streamp object)
@@ -515,20 +530,9 @@
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
-  ;; Built-in objects list their class precedence (CLHS 4.3.7), so a
-  ;; method on NUMBER or SEQUENCE applies to them.
-  (if (%condition-p object) (%condition-classes object)
-      (if (null object) '(null symbol list sequence)
-          (if (symbolp object) '(symbol)
-              (if (consp object) '(cons list sequence)
-                  (if (characterp object) '(character)
-                      (if (functionp object) '(function)
-                          (cond ((typep object 'integer) '(integer rational real number))
-                                ((typep object 'ratio) '(ratio rational real number))
-                                ((typep object 'single-float) '(single-float float real number))
-                                ((typep object 'double-float) '(double-float float real number))
-                                ((complexp object) '(complex number))
-                                (t (%structure-lineage object))))))))))
+  (cond ((%condition-p object) (%condition-classes object))
+        ((functionp object) '(function))
+        (t (%structure-lineage object))))
 
 (defun %class-member-p (spec classes)
   (loop while classes do
@@ -751,8 +755,12 @@
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
+  ;; A missing class is just an unrecorded sample. Consult the live
+  ;; class table so replacing a class takes effect immediately.
   (let ((class (if (%instance-p receiver) (%instance-class receiver)
-                   (ignore-errors (%class-of receiver)))))
+                   (let ((names (%primitive-classes receiver)))
+                     (if names (find-class (car names) nil)
+                         (ignore-errors (%class-of receiver)))))))
     (when class
       (dotimes (i 4)
         (let ((key (aref profile (+ 3 i))))

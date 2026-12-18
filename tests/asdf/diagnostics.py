@@ -28,6 +28,10 @@ with tempfile.TemporaryDirectory() as tmp:
 (load (compile-file "cached.lisp" :verbose nil))
 (cached 40)
 (egcl-ext:function-invoke-count 'cached)
+(defgeneric observe-primitive (x))
+(defmethod observe-primitive ((x t)) t)
+(dolist (x '(nil (a) 1 "hello" nil)) (observe-primitive x))
+(egcl-ext:generic-receiver-profile 'observe-primitive)
 (defclass plum () ())
 (defclass pear () ())
 (defgeneric fruit (x))
@@ -62,6 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[:3] == ["SQ", "9", "16"], lines
     assert lines[4:11] == ["(1 2)", "*OLD*", "SQ", "6", "(2 1)", "T", "42"], lines
     assert lines[11] == "1", lines
+    assert lines[15] == "((NULL 2) (CONS 1) (INTEGER 1) (STRING 1))", lines
     assert lines[-18:-14] == ["(7 4 4)", "((PEAR 1) (PLUM 2))", "3", "2"], lines
     # A saved generic can still dispatch, but cannot supply a target
     # for a different definition under the same name.
