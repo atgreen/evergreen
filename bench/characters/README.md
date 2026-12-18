@@ -943,3 +943,29 @@ WRITE-JSON-CHARS shrank from 3,030 to 2,937 bytes. SBCL emitted 446
 bytes. READ-JSON-STRING-CHAR still cleared 28 stack words on entry.
 These counters isolate individual changes. The last 21-group wall
 time comparison against SBCL at ccbf2560 showed a 5.47× gap.
+
+### Matched wall times at e036784d
+
+[JSON timings and uncertainty](json-e036784d.svg) · [All 81 observations](json-e036784d.csv)
+
+Linux x86-64, Intel Core Ultra 7 255H, CPUs 2 and 3, automatic T2.
+Each observation used a fresh process. Builds and other EGCL tests
+were paused. The host was shared. CL-JSON randomized the order in
+each group. YASON reversed order on alternating groups.
+
+| Workload | eeef5066 | e036784d | SBCL 2.6.11 | Reduction | EGCL / SBCL |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 12.0424 s | 3.9664 s | 0.9379 s | 67.06% | 4.23× |
+| YASON | 1.5990 s | 0.8207 s | 0.0210 s | 48.68% | 39.08× |
+
+CL-JSON was faster in all 21 groups. The median paired reduction
+was 66.86% with a bootstrap 95% interval of 65.80–68.01%. Median CPU
+time fell from 12.82 to 4.61 seconds. Median peak RSS grew from
+346.3 to 353.4 MiB. The candidate closed 72.73% of the original
+time gap. Reaching twice SBCL's time requires another 2.09 seconds
+of savings. YASON was faster in all six groups, with a paired
+reduction of 46.96% and a bootstrap interval of 39.79–58.04%.
+
+These are cumulative changes against eeef5066. The controls also
+changed speed between sessions, so the difference from the earlier
+ccbf2560 chart cannot isolate the effect of later commits.
