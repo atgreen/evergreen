@@ -157,3 +157,57 @@ depth 64 cannot be applied to all calls. YASON rose from 2.377
 to 2.398 seconds (0.9%), with three slower pairs. Its old cache
 already served almost all movable reads. The change trades a larger
 index per active control chain for less sensitivity to stack depth.
+
+## Reading an image special directly on x86-64
+
+A call to `SYMBOL-VALUE` can do two lookups. In the installed
+`%CURRENT-VALUE`, the first reads the requested cell. The second
+reads the package registry to check whether keyword adoption could
+have changed the answer. Before f39aa2b5 both crossed into Rust.
+
+The shared T1 and T2 emitter now checks an eight-slot table on the
+active control chain for a known image special. Only an exact match
+can supply the address of the global word. The code reads the word
+again on every hit so another thread's update remains visible.
+Binding the symbol clears the slot. Root walks and stack switches
+clear the table. Misses and the unbound marker use the old helper.
+Disassembly of both tiers showed the guarded load and the remaining
+call through offset 0x138 for the requested cell.
+
+For [reads.lisp](reads.lisp), each number below is the median of the
+last three scans in one process, in ns per read. Each scan reads 16
+movable symbols 31,250 times at depth zero. The two runs reversed
+engine order on CPUs 4 and 5. The improvement even for locally bound
+symbols comes from the shared registry read.
+
+| Mode | Binding | e207ecfb | f39aa2b5 | SBCL |
+| --- | --- | ---: | ---: | ---: |
+| Automatic | Global | 28.16 / 27.27 | 21.39 / 21.72 | 2.00 |
+| Automatic | Local | 27.96 / 28.06 | 22.98 / 21.72 | 2.00 |
+| T1 | Global | 31.04 / 30.11 | 24.01 / 24.51 | 2.00 |
+| T1 | Local | 32.63 / 30.96 | 24.93 / 25.30 | 2.00 |
+
+Application times in seconds compare the same revisions in fresh
+processes with automatic tiering. Order alternated within each
+workload. CL-JSON used five rounds on CPUs 0 and 1, and YASON used
+CPUs 2 and 3. The host was shared.
+
+| Pair | JSON before | JSON after | YASON before | YASON after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 15.5204 | 15.0177 | 2.5265 | 2.4684 |
+| 2 | 15.2300 | 14.7347 | 2.4818 | 2.4513 |
+| 3 | 15.1781 | 15.0777 | 2.4039 | 2.3634 |
+| 4 | 15.4780 | 15.3204 | 2.3520 | 2.3633 |
+
+CL-JSON improved in four pairs. Median time fell from 15.354 to
+15.048 seconds (2.0%). The matching SBCL harness ran immediately
+afterward on the same CPUs in 1.6863, 1.6880, 1.7271 and 1.6942
+seconds. EGCL still took 8.90 times the SBCL median. YASON improved
+in three pairs, from 2.443 to 2.407 seconds at the median (1.5%).
+
+An earlier prototype also cleared the parent cache at worker startup.
+It won three JSON pairs but lost one 15.2715 to 17.0412 seconds.
+YASON split evenly. The final build leaves the parent's private
+cache alone. These samples support a small gain on CL-JSON. The
+YASON effect is less certain. Compare only within each experiment
+because host load varies.
