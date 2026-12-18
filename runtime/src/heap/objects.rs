@@ -1607,6 +1607,10 @@ impl Objects {
     ) -> u128 {
         let mut live = live_cons_bytes;
         let mut prefix = 0;
+        // Marks also include young objects, so this bounds the number
+        // of surviving owners from above. Reuse the buckets when most
+        // owners die instead of looking up every dead address.
+        let rebuild = marked.len() < self.old.owners.len() / 2;
         let mut compacting = false;
         self.old.owners.retain(|object| {
             let key = object.tagged();
@@ -1618,7 +1622,9 @@ impl Objects {
                 return true;
             }
             compacting = true;
-            self.old.index.remove(&key);
+            if !rebuild {
+                self.old.index.remove(&key);
+            }
             hashes.remove(key);
             false
         });
@@ -1626,6 +1632,12 @@ impl Objects {
         // Only owners after the first deletion have changed ordinals.
         let started = trace.then(std::time::Instant::now);
         if compacting {
+            if rebuild {
+                self.old.index.clear();
+                for (i, obj) in self.old.owners[..prefix].iter().enumerate() {
+                    self.old.index.insert(obj.tagged(), i);
+                }
+            }
             self.reindex_from(prefix);
         }
         let reindex = started.map_or(0, |t| t.elapsed().as_micros());
@@ -1896,6 +1908,25 @@ mod tests {
             assert!(!heap.objects.old.index.contains_key(&before[2]));
             assert!(!heap.objects.old.index.contains_key(&before[4]));
         }
+    }
+
+    #[test]
+    fn sparse_sweep_keeps_prefix_and_moved_owners() {
+        let mut heap = crate::heap::ConsSpace::new(32);
+        let mut roots = (0..32).map(|_| heap.vector(2, 0).unwrap()).collect::<Vec<_>>();
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let owners = &heap.objects.old.owners;
+        let mut keep = [owners[0].tagged(), owners[1].tagged(), owners[31].tagged()];
+        heap.collect(&mut keep, true).unwrap();
+        assert_eq!(heap.objects.old.index.len(), keep.len());
+        for (i, obj) in heap.objects.old.owners.iter().enumerate() {
+            assert!(keep.contains(&obj.tagged()));
+            assert_eq!(heap.objects.old.index[&obj.tagged()], i);
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert!(heap.objects.old.index.is_empty());
     }
 
     #[test]
