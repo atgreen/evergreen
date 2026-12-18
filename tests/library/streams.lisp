@@ -20,3 +20,4 @@
 (let ((s (make-string-input-stream ""))) (list (peek-char nil s nil :empty) (handler-case (read-char s) (end-of-file () :end))))
 (let ((s (make-string-input-stream "   abcx" 1 6))) (list (peek-char t s) (read-char s) (peek-char #\c s) (read-char s) (peek-char t s nil :end)))
 (let ((s (make-string-input-stream "  "))) (list (peek-char t s nil :end) (read-char s nil :end)))
+(let ((s (make-string-input-stream (coerce '(#\Tab #\Space #\Newline #\Return #\Page #\a) 'string)))) (list (peek-char t s) (read-char s) (read-char s nil :end)))

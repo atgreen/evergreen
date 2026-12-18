@@ -41,6 +41,11 @@
   ;; Gray input generics report end of file as :EOF.
   (if (eq x :eof) (%eof stream errorp value) x))
 
+(defun %nonspace-p (ch)
+  (case ch
+    ((#\Space #\Tab #\Newline #\Return #\Page) nil)
+    (otherwise t)))
+
 (defun %gray-peek (stream kind errorp value)
   (if (null kind)
       (%gray-element stream (%gray :peek-char stream) errorp value)
@@ -48,7 +53,7 @@
         (let ((ch (%gray :read-char stream)))
           (when (eq ch :eof) (return (%eof stream errorp value)))
           (when (or (eq kind ch)
-                    (and (eq kind t) (not (member ch '(#\Space #\Tab #\Newline #\Return #\Page)))))
+                    (and (eq kind t) (%nonspace-p ch)))
             (%gray :unread-char stream ch)
             (return ch))))))
 
@@ -183,7 +188,7 @@
         (let ((ch (%file-char stream t errorp nil)))
           (unless ch (return-from %peek-char value))
           (when (or (null kind) (eq kind ch)
-                    (and (eq kind t) (not (member ch '(#\Space #\Tab #\Newline #\Return #\Page)))))
+                    (and (eq kind t) (%nonspace-p ch)))
             (return-from %peek-char ch))
           (%file-char stream nil t nil))))
     ;; Refilling a terminal replaces the source and resets both offsets.
@@ -194,7 +199,7 @@
           (setf i (%input-cursor stream) end (%input-end stream)))
         (let ((ch (char (%input-source stream) i)))
           (when (or (null kind) (eq kind ch)
-                    (and (eq kind t) (not (member ch '(#\Space #\Tab #\Newline #\Return #\Page)))))
+                    (and (eq kind t) (%nonspace-p ch)))
             (return-from %peek-char ch))
           (incf i)
           (setf (%input-cursor stream) i))))))
