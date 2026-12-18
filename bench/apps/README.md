@@ -19,6 +19,30 @@ This build predates the FORMAT change below. The runner used CPUs
 with 098953d4, CL-JSON was slower on both implementations and the
 ratio rose from 3.66× to 3.87×. These separate suite runs cannot
 isolate the cause. Use paired measurements for individual changes.
+
+## Callable dispatch at 63e53d7f
+
+CL-PPCRE passes a scanner function to a generic function. EGCL
+classified it for profiling and again for method lookup. Sharing
+the result removed 17.6 MB of allocation per 100,000 lines.
+Across [four warm pairs](callables-counts.csv) mean cycles fell
+4.21% and instructions fell 4.32%. CL-JSON changed little in those
+counters (−0.84% and −0.32%). Its five warm elapsed medians were
+3.321 s before and 3.387 s after.
+
+[Warm trials](callables-warm.csv) alternated the two processes.
+Four requests on CPU 4 took a median 2.967 s before and 2.756 s
+after, faster in eight of ten pairs. On CPUs 2 and 3 single requests
+fell from 751 to 632 ms across five pairs. The [fresh runs](callables-ppcre.csv)
+on those CPUs split two wins each, with medians of 748 and 825 ms
+versus 193 ms for SBCL. Fresh performance remains uncertain.
+
+In the [earlier](flame-before-callables.svg) and [later](flame-callables.svg)
+profiles of four warm requests, receiver observation fell from
+139 to 66 ms. Total sampled user time rose from 2.53 to 3.00 s
+versus 0.70 s for SBCL. These single profiles locate the work.
+The alternating runs give a better estimate of the timing change.
+
 ## FORMAT output at 718e723c
 
 CL-PPCRE builds 100,000 log lines per run. The EGCL plan renderer
