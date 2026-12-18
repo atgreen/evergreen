@@ -390,10 +390,10 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
-def check_inline_cell(dump, name):
+def check_inline_cell(dump, name, tier="T2"):
     # A warm cache hit chooses the local or global word inline.
     # The mapped call still handles misses and unbinding.
-    body = installed_body(dump, name)
+    body = installed_body(dump, name, tier=tier)
     assert bytes.fromhex("48 83 f8 0f 48 0f 44 47 19 48 83 f8 0d") in body, name
 
 
@@ -401,6 +401,9 @@ def check_saved_cells(work, call, dump, disabled, promoted):
     marker = b"T2:EGCL-PACKAGES::%RESIDENT-VALUE\0"
     assert call("(defvar *sample-cell* 7)") == "*SAMPLE-CELL*"
     assert call("(loop repeat 4000000 sum *sample-cell*)") == "28000000"
+    # A warm movable read bypasses the helper even in T1. Exercise
+    # its promotion with a pinned symbol that misses the movable cache.
+    assert call("(loop repeat 4000000 sum *print-base*)") == "40000000"
     assert installed(dump, marker) != disabled
     # Explicit SYMBOL-VALUE still uses the checked general reader.
     assert call("(loop repeat 4000000 sum (symbol-value '*sample-cell*))") == "28000000"
@@ -436,6 +439,7 @@ def check_saved_cells(work, call, dump, disabled, promoted):
         "(declaim (special *sample-cell*))\n(defun saved-cell () *sample-cell*)\n")
     assert call('(load (compile-file "saved-cell.lisp" :verbose nil))') == "T"
     for reader in ("read-sample", "saved-cell"):
+        check_inline_cell(dump, reader.upper(), "T1")
         assert call(f"(dotimes (i 12000) ({reader}))") == "NIL"
         if not disabled:
             promoted(reader)
@@ -616,8 +620,8 @@ def check_application_frames(work, call, dump, disabled, promoted):
                 "(egcl-ext:gc :full t) (list (funcall fn) z))") == "(49 9)"
 
 
-def installed_body(dump, name, package="COMMON-LISP-USER"):
-    marker = f"T2:{package}::{name}\0".encode()
+def installed_body(dump, name, package="COMMON-LISP-USER", tier="T2"):
+    marker = f"{tier}:{package}::{name}\0".encode()
     with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
         start = data.find(marker)
         assert start >= 56, marker

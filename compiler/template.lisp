@@ -1315,6 +1315,36 @@
         (assert (and (<= 1 raw count) (< raw #x8000) (< count +mixed-word-mask+)))
         (logior +mixed-size+ (ash raw +raw-count-shift+) count))))
 
+(defvar *resident-read-slot* nil)
+
+(defun emit-resident-read (c)
+  ;; As for a guarded structure reader, keep RDI intact for the mapped
+  ;; call and use only RAX and R11 as scratch. A direct :READ link has
+  ;; a symbol argument, so it cannot match an empty (zero) cache key.
+  (let ((miss (gensym)) (hit (gensym)))
+    (flet ((jne-miss ()
+             (octets c #x0f #x85)
+             (reference c 0 miss)))
+      (octets c #x49 #x8b #x87)
+      (little c +exec-chain+ 4)
+      (octets c #x4c #x8b #x98)
+      (little c +chain-keyword-adoption+ 4)
+      (octets c #x49 #x83 #x3b 0)
+      (jne-miss)
+      (octets c #x41 #x89 #xfb #x41 #x81 #xe3)
+      (little c (* +alignment+ (1- +movable-read-slots+)) 4)
+      (octets c #x4a #x39 #xbc #x18)
+      (little c +chain-movable-reads+ 4)
+      (jne-miss)
+      (octets c #x4a #x8b #x84 #x18)
+      (little c (+ +chain-movable-reads+ +word+) 4)
+      (octets c #x48 #x83 #xf8 +reserved-tag+
+                #x48 #x0f #x44 #x47 (- +symbol-value-offset+ +heap-tag+)
+                #x48 #x83 #xf8 +marker-tag+ #x0f #x85)
+      (reference c 0 hit)
+      (mark-label c miss)
+      hit)))
+
 (defun emit-movable-read (c inputs slow done)
   ;; Exact symbol identity proves a validated heap symbol in this
   ;; execution. A zero key is empty. Both homes are live across a miss.
@@ -2498,7 +2528,7 @@
                           +x64-args-3+ +x64-args-4+ +x64-args-5+))
             ;; A NIL prefix size requests the ordinary framed entry.
             (prefix (and (car early-return) *frameless-returns* (not minimum) (<= 1 arity 6)))
-            (entry-test nil) (deferred-literal nil))
+            (entry-test nil) (deferred-literal nil) (previous-symbol nil))
         (when prefix
           ;; All three short branches land on the unchanged prologue.
           ;; There are no fixups, safepoints or stack writes in this span.
@@ -2910,6 +2940,11 @@
                  (emit-profile c +profile-tags+ id))
                (let* ((cleanup (and (> (length inputs) 6) frame))
                       (probe (or early-guard
+                                 ;; The resident compiler links special reads
+                                 ;; directly to the immutable library helper.
+                                 (and (eq op :call) (eql slot *resident-read-slot*)
+                                      (= (length inputs) 1) (eql (first inputs) previous-symbol)
+                                      (emit-resident-read c))
                                  (and reader-guard (funcall reader-guard c id slot (length inputs)))))
                       ;; A writer returns the stored value directly. A
                       ;; projected callable still needs the CALL below.
@@ -3080,6 +3115,8 @@
             (emit-register-bind c nil #'store-home (not shuffle))
             (unless (and tail-invoke (not minimum)) (epilogue #xf8))
             (setf register-bind nil))
+          (when *resident-read-slot*
+            (setf previous-symbol (and (eq op :symbol) (first operands))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       ;; Keep call maps and AfterPoll records in physical PC order.

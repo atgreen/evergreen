@@ -309,6 +309,11 @@
                         (egcl.abi::*structure-error-link*
                           (when descriptors (structure-error-links unit links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
+                        (egcl.abi::*resident-read-slot*
+                          (and (eq egcl.abi::*machine-target* :x64)
+                               (position (if collect-body :read
+                                             (egcl-prim::library-helper "%RESIDENT-VALUE"))
+                                         links)))
                         (egcl.abi::*profile-t1*
                           (or (and (eq kind :generic) *sample-helper-operands*
                                    (eq egcl.abi::*machine-target* :x64)
