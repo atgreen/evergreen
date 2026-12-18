@@ -2374,7 +2374,16 @@
                (octets-3 c (if (< reg 8) #x48 #x4c) opcode
                          (logior #x85 (ash (logand reg 7) 3)))
                (disp home))
-             (load-home (reg home) (memory #x8b reg home))
+             (load-home (reg home)
+               ;; The verifier matches assigned poll reloads and OSR moves
+               ;; against the wide form. Compact ordinary T1 reads only.
+               (if (and (not shuffle) (< home 16))
+                   (progn
+                     (assert (<= 0 home (1- homes)))
+                     (octets-4 c (if (< reg 8) #x48 #x4c) #x8b
+                               (logior #x45 (ash (logand reg 7) 3))
+                               (- 256 (* +word+ (1+ home)))))
+                   (memory #x8b reg home)))
              (store-home (home reg) (memory #x89 reg home))
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
@@ -2393,7 +2402,8 @@
                (branch condition target))
              (invoke (target cleanup &optional tail site)
                ;; R11 is scratch even with all six argument registers live.
-               (load-home 0 target)
+               ;; INVOKE-GUARD validates this load at a fixed offset.
+               (memory #x8b 0 target)
                (let ((miss (fresh-label)) (entry (fresh-label)))
                  (check-rax-tag c +callable-tag+ miss +invoke-guard+)
                  (push (cons miss entry) symbol-calls)

@@ -2340,3 +2340,10 @@
   (save-assigned "SEVEN-PROVED" m)
   (dolist (id '(5 7)) (setf (machine-op-fixnum-mask (live-site m id)) 0))
   (save-assigned "SEVEN-CHECKED" m))
+
+;; The last signed byte displacement is -128. The adjacent slot must
+;; keep all four displacement bytes instead of wrapping to +120.
+(flet ((return-slot (slot)
+         (egcl.abi::emit-baseline 1 1 17 17 (list (list 1 :return slot)))))
+  (assert (search #(#x48 #x8b #x45 #x80 #xb9) (return-slot 15)))
+  (assert (search #(#x48 #x8b #x85 #x78 #xff #xff #xff #xb9) (return-slot 16))))
