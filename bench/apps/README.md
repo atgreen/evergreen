@@ -1,5 +1,23 @@
 # Application comparison with SBCL
 
+## Inclusive CL-JSON costs at b28fee46
+
+[Updated flamegraphs](flame-b28fee46.svg) and the
+[comparison by operation](flame-b28fee46.csv) repeat the procedure below.
+The application threads used 4.00 and 0.88 user seconds respectively.
+The 3.12 second gap includes 1.49 decoding, 0.97 encoding and 0.63
+collecting garbage. Under encoding, association lists alone account
+for 0.78 seconds of excess work. The optional dispatch helper contains
+calls to method bodies, so its entire width cannot be saved by making
+method selection faster.
+
+RUN appeared in 4,000 of 4,004 EGCL samples and 860 of 862 SBCL
+samples. Median depths were 56 and 32, with 28 and 18 unresolved
+leaves. Sampling is diagnostic. Compare the release builds separately.
+In six alternating pairs against 7d872e86, CL-JSON user cycles fell
+in every pair (median 2.34%). PPCRE and Babel were mixed.
+See also [exact proration](../numbers/README.md#exact-proration-on-linux-x86-64).
+
 ## Inclusive CL-JSON costs at 197e92df
 
 [Matched flamegraphs](flame-197e92df.svg) and the

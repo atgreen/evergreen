@@ -160,3 +160,30 @@ stacks, 979 had one frame, 5,024 had an unmapped frame and 61 had
 an unmapped leaf. RUN appeared in 5,024 stacks. Of the 429 stacks
 containing %FORMAT, 427 passed through WRITE-JSON-NUMBER. These
 inclusive counts overlap and incomplete stacks limit attribution.
+
+## Exact proration on Linux x86-64
+
+The checked workload splits 200,000 prices between net proceeds and
+a 3.5% fee after 1,000 untimed items. Both totals must be exact.
+
+```sh
+taskset -c 2,3 target/release/egcl <bench/numbers/prorate.lisp
+taskset -c 2,3 sbcl --noinform --no-userinit --no-sysinit --script bench/numbers/prorate.lisp
+```
+
+Median elapsed milliseconds from [four groups](prorate-b28fee46.csv)
+on a Core Ultra 7 255H, Fedora. Each group used fresh processes in
+the order below, reversed in even groups. Each block represents 10 ms.
+
+```text
+EGCL 7d872e86  ████████████████████████████  281.49
+EGCL b28fee46  ██████                         61.60
+SBCL 2.6.11    █████                          53.50
+```
+
+Reducing small ratios before allocating and letting GC reclaim the
+results cut elapsed time by 78%. EGCL now reports 38,334,784 bytes
+allocated and spent 2.8–3.1 ms in GC. The old zero byte count missed
+pinned results. SBCL reports elapsed time to millisecond precision.
+This workload isolates exact arithmetic. CL-JSON also parses strings,
+interns keys and encodes objects, so its overall gain is much smaller.
