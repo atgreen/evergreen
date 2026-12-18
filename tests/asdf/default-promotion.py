@@ -303,6 +303,13 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
+def check_inline_cell(dump, name):
+    # A warm cache hit chooses the local or global word inline.
+    # The mapped call still handles misses and unbinding.
+    body = installed_body(dump, name)
+    assert bytes.fromhex("48 83 f8 0f 48 0f 44 47 19 48 83 f8 0d") in body, name
+
+
 def check_saved_cells(work, call, dump, disabled, promoted):
     marker = b"T2:EGCL-PACKAGES::%RESIDENT-VALUE\0"
     assert call("(defvar *sample-cell* 7)") == "*SAMPLE-CELL*"
@@ -311,6 +318,18 @@ def check_saved_cells(work, call, dump, disabled, promoted):
     # Explicit SYMBOL-VALUE still uses the checked general reader.
     assert call("(loop repeat 4000000 sum (symbol-value '*sample-cell*))") == "28000000"
     assert installed(dump, b"T2:EGCL-PACKAGES::%CURRENT-VALUE\0") != disabled
+    # Promote during one request, before the REPL can export the full
+    # import metadata. The worker must recognize this reader too.
+    if not disabled:
+        assert call("(defun live-cell (x) (+ x *sample-cell*))") == "LIVE-CELL"
+        assert call("""(progn
+          (dotimes (k 1000)
+            (unless (= (loop repeat 100000 sum (live-cell 1)) 800000)
+              (error "wrong special during promotion"))
+            (when (= 2 (egcl-ext:function-tier 'live-cell)) (return)))
+          (egcl-ext:function-tier 'live-cell))""") == "2"
+        check_inline_cell(dump, "LIVE-CELL")
+        assert call("(let ((*sample-cell* 12)) (live-cell 1))") == "13"
     # A single LET can bind an image symbol and a relocated symbol.
     # Cross a moving collection before both normal and nonlocal exit.
     assert call("(defun bind-sample (x f) (let ((*sample-cell* x) (*print-base* 8)) "
@@ -333,10 +352,7 @@ def check_saved_cells(work, call, dump, disabled, promoted):
         assert call(f"(dotimes (i 12000) ({reader}))") == "NIL"
         if not disabled:
             promoted(reader)
-            # A warm cache hit chooses the local or global word inline.
-            # The mapped call below it still handles misses and unbinding.
-            body = installed_body(dump, reader.upper())
-            assert bytes.fromhex("48 83 f8 0f 48 0f 44 47 19 48 83 f8 0d") in body, reader
+            check_inline_cell(dump, reader.upper())
         assert call(f"(progv '(*sample-cell*) nil (handler-case ({reader}) "
                     "(unbound-variable (c) (eq (cell-error-name c) '*sample-cell*))))") == "T"
         assert call(f"(let ((*sample-cell* nil)) (list ({reader}) "

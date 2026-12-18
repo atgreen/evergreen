@@ -152,6 +152,14 @@
          (eq (aref links 0) (gethash '* (session-helpers (resident-session)))))))
 
 #+egcl
+(defun resident-read-imports (links)
+  ;; :READ links directly to the immutable image helper. Only local
+  ;; slot numbers cross to the worker, never the owner's callable.
+  (let ((reader (egcl-prim::library-helper "%RESIDENT-VALUE")))
+    (loop for slot below (length links)
+          when (eq (aref links slot) reader) collect (list slot :read))))
+
+#+egcl
 (defun live-helper-pools (pools fields &optional localp profile-index state-index)
   ;; An entry checkpoint cannot allocate in the managed heap. Hand the
   ;; installer only relocatable Core. A lifted leaf can be inlined at
@@ -168,7 +176,7 @@
             (let* ((data (encode-metadata (session-world (resident-session))
                                           (cond (profile-index (list fields :generic))
                                                 (localp (list fields :local (fixed-product-import-p pools)))
-                                                (t (list fields nil)))))
+                                                (t (list* fields nil (resident-read-imports (aref pools 0)))))))
                    (bytes (fasl-octets data)))
               (return-from live-helper-pools
                 (cond (profile-index

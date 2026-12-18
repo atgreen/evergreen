@@ -108,17 +108,13 @@
 (defun helper-reader-imports (core pools)
   ;; Probe only unary named calls. The owner keeps the pinned functions.
   ;; Only local import numbers and relocated numeric descriptors travel.
-  (let ((links (aref pools 0)) (seen nil) (readers nil) (pins nil))
+  (let* ((links (aref pools 0)) (seen nil) (readers (resident-read-imports links)) (pins nil))
     (dolist (op (core-function-operations core))
       (when (and (eq :call (second op)) (= 5 (length op))
                  (not (member (first op) (core-function-notinline core)))
                  (not (member (fourth op) seen)))
         (let* ((slot (fourth op)) (link (aref links slot)))
           (push slot seen)
-          ;; :READ links directly to the immutable image helper. Never
-          ;; specialize a mutable function binding on its current name.
-          (when (eq link (egcl-prim::library-helper "%RESIDENT-VALUE"))
-            (push (cons slot '(:read)) readers))
           (when (and (vectorp link) (null (aref link 1)))
             (let* ((fn (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
                    (record (and fn (gethash fn *loaded-core*)))
