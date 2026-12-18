@@ -483,6 +483,17 @@
                           '(t t t) '(0 nil nil) nil))
     plan))
 
+;;; CLHS 7.6.6: dispatch calls NO-APPLICABLE-METHOD when no method
+;;; applies. The standard method signals an error.
+(defun no-applicable-method-plan (s)
+  (let ((plan (ensure-generic-plan s (standard-name s "NO-APPLICABLE-METHOD")
+                                   '(generic-function) '(0 :rest nil) t nil)))
+    (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t))))
+                  (generic-plan-methods plan))
+      (install-method-row s plan :primary (mop-symbol s "%STANDARD-NO-APPLICABLE-METHOD")
+                          '(t) '(0 :rest nil) nil))
+    plan))
+
 (defun emit-generic-entry (s plan)
   (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
          (signature (generic-plan-signature plan))
@@ -516,6 +527,7 @@
               collect (list name (condition-plan-parents plan) (condition-plan-precedence plan))))
     nil t)
   (emit-generic-entry s (slot-unbound-plan s))
+  (emit-generic-entry s (no-applicable-method-plan s))
   (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%REINITIALIZATION-STATE") ()
       ',(generic-plan-state (initialization-plan s t))) nil t)
@@ -527,13 +539,14 @@
   ;; Register before the cold image enumerates generic functions. The
   ;; MOP unit emits the entry even for the incremental compiler.
   (slot-unbound-plan s)
+  (no-applicable-method-plan s)
   (initialization-plan s t)
   ;; The MOP library supplies the initialization entry and shares its
   ;; method set with MAKE-INSTANCE for applicable keyword validation.
   (dolist (plan (reverse (world-generics (session-world s))))
     (unless (member (generic-plan-name plan)
                     (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
-                          (standard-name s "SLOT-UNBOUND")))
+                          (standard-name s "SLOT-UNBOUND") (standard-name s "NO-APPLICABLE-METHOD")))
       (emit-generic-entry s plan))))
 
 (defun image-class-plan (s name)
