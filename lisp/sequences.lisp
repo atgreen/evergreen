@@ -241,6 +241,15 @@
 
 (defun %map-lists (collect fn first more)
   (%require (listp first))
+  ;; With one input the only storage needed is the result itself.
+  (unless more
+    (unless (and collect first)
+      (dolist (item first) (funcall fn item))
+      (return-from %map-lists nil))
+    (let* ((head (list (funcall fn (car first)))) (tail head))
+      (dolist (item (cdr first))
+        (setf tail (%write-cdr tail (list (funcall fn item)))))
+      (return-from %map-lists head)))
   (let* ((width (length more)) (rest (make-array width))
          (head (cons nil nil)) (tail head))
     (dotimes (i width)
