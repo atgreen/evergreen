@@ -4,11 +4,13 @@ high-performance, self-hosting implementation of ANSI Common Lisp,
 following the architecture and implementation plan in this repository.
 
 Explain and close the order-of-magnitude execution gap with optimized
-SBCL on x86-64 Linux. Start with ordinary, undeclared Common Lisp.
-Find out what EGCL does for every character, call and dynamic variable
-access that SBCL can avoid. Measure how much each difference costs in
-a real application. Fix the largest demonstrated cause wherever it
-lives in the library, runtime, native calling convention, T1 or T2.
+SBCL on x86-64 Linux for ordinary, undeclared Common Lisp.
+Start each optimization cycle with matched EGCL and SBCL application
+flamegraphs. Follow the widest paths from callers to callees.
+Find the largest amount of application time we can recover by removing
+work. Make the remaining work cheaper only after checking why it runs.
+Follow the evidence into the library, runtime, calling convention,
+T1 or T2.
 
 The first milestone is to halve the default CL-JSON round-trip time
 relative to eeef5066 and demonstrate a measurable gain from the same
@@ -190,11 +192,119 @@ itself, initialization, barriers and cache effects remain possible
 costs. Telling both encoders the row type still left a large gap.
 Treat these observations as leads. No single cause is established.
 
-FIRST EXPERIMENT
+SELECTING AND VERIFYING FIXES
 
-Follow one hot path from DECODE-JSON-STRING down to character access.
-Use the same source, data and observable result on both systems.
-Build a small executable comparison in bench/ that anyone can rerun.
+Use the application flamegraph procedure below to rank candidates by
+recoverable seconds per workload and reach across programs. Record
+the call path, estimated savings and uncertainty in Beads before
+tuning. A wide caller with little self time can be the best target
+when one change eliminates many descendants. Avoid double counting
+nested frames or adding overlapping worker time to elapsed time.
+Prefer removing repeated work at its source. If the evidence
+points to a shared ABI or representation cost, prototype a compatible
+change and measure it across both tiers before committing to a redesign.
+Check library algorithms and temporary objects with equal care. Use
+the T2 coverage inventory below to select relevant tools. Completing
+that inventory is secondary to reducing measured application costs.
+
+For each milestone rebuild the baseline and candidate under matched
+conditions. Report median time for each, the ratio to contemporaneous
+SBCL and the fraction of the original time gap closed, computed as
+(baseline - candidate) / (baseline - SBCL) when baseline exceeds SBCL.
+Select an independent application that exercises the same operation
+before tuning. Explain any regressions. Retain inconclusive results.
+Keep the standard JSON workload, validation and dependencies unchanged.
+
+APPLICATION PERFORMANCE
+
+Use Beads for dependencies, current status and evidence. Keep the
+default build and automatic promotion enabled for the primary run.
+Use these steps to choose the next change.
+
+1. Reproduce the gap. Run make and then
+   python3 bench/apps/run.py --runs 3 json
+   python3 bench/apps/diagnose-json.py
+   as separate checks. Record the revision, machine, versions, inputs
+   and results. Keep the original workload and its checksum intact.
+   It builds 20,000 records, encodes and decodes them, then sums
+   their IDs, five times. Measure these phases separately in a
+   diagnostic run so record creation and validation are visible.
+
+2. Capture CPU flamegraphs for both EGCL and optimized SBCL over
+   the same timed work, input, CPU placement and warmup state. Start
+   after BENCH-READY and stop at BENCH-DONE. Exclude dependency
+   loading. On Linux x86-64 try
+   perf record -e cpu-clock:u -g --user-callchains -p PID
+   Give EGCL_PERF_MAP and EGCL_PERF_JITDUMP fresh filenames under
+   the disk-backed worktree TMPDIR (docs/runtime-tools.md). Resolve
+   JIT addresses and retain T1 and T2 labels. Separate application,
+   compiler and GC threads. Check stack depth, unresolved samples
+   and lost events on both systems. If stacks are unreliable, report
+   that limitation and use phase timings, call counters and leaf
+   samples to verify attribution. Measure allocation and GC separately.
+
+3. Compare the graphs side by side. Build a differential flamegraph
+   for corresponding paths, aligning equivalent operations even when
+   names differ. For each thread, multiply the fraction of samples
+   on a path by the thread's user CPU seconds in the same interval.
+   Use the same scale for both systems. Equal percentages can hide a
+   large time gap. Keep unmatched paths visible and use unprofiled
+   elapsed time to check how much of the gap is recoverable.
+
+4. Start at the bottom of a conventional flamegraph, where the
+   application enters the work. Width measures inclusive sampled
+   time, including descendants. Follow the widest branches upward,
+   prioritizing the largest excess seconds over SBCL. At each level
+   ask why the caller needs each expensive child. Does SBCL avoid
+   the operation, perform it fewer times, inline it or use a different
+   algorithm or representation? Can EGCL remove the call and its
+   entire subtree, hoist work out of a loop or reuse a result?
+   Compare executed EGCL and SBCL assembly at the first divergence.
+   A missing frame alone cannot distinguish inlining from elimination.
+   Check call counts and return to the next widest branch when the
+   potential saving is small.
+
+5. For a Lisp library routine, check the algorithm and representation.
+   Count traversals, temporary lists, string copies, buffer growth,
+   conversions and generic calls. Vary input size to expose repeated
+   scans. For example, if a stream copies its entire output on each
+   append, fix buffer growth before tuning the copy loop. Check
+   sequence, string, stream, FORMAT, numeric and hash operations
+   where profiles implicate them. Keep third-party sources pinned.
+
+6. For runtime costs, trace allocation, collection, dispatch and
+   transitions to their callers. For compiler costs, verify which
+   bodies ran, why hot functions stayed in T1, and what checks,
+   calls, boxing or spills survived in T2. Compare the same program
+   with EGCL_AUTO_T2=0 to isolate the effect of automatic tiering.
+   Inspect installed instructions alongside optimized SBCL. Separate
+   common paths from cold recovery code.
+
+7. Change one cause at a time. Prefer a reusable library algorithm,
+   runtime primitive or compiler rule. Never recognize a benchmark
+   name, literal expression or fixture. Preserve public semantics,
+   including argument checks, evaluation order, mutation, identity,
+   dynamic bindings, conditions and user callbacks. Test the generic
+   path and boundary cases as well as the fast path.
+
+8. Regenerate the matched and differential flamegraphs after the
+   change. Check that the predicted subtree shrank and look for work
+   shifted elsewhere. Time independent runs without profiling.
+   Alternate old and new builds under matched conditions. Report
+   raw samples, medians and uncertainty per docs/validation.md.
+   Separate first call, warmup and steady state where measurable.
+   Check an independent caller and run the full bench/apps suite
+   at milestones. Retain slow rows, failures and regressions.
+   Re-rank costs after each change and move to the next largest
+   reproducible gap across the suite.
+
+DIAGNOSTIC EXAMPLE FOR CHARACTER ACCESS
+
+Use microbenchmarks to isolate a cause identified in an application
+or guard against a regression. Let the application determine priority.
+When DECODE-JSON-STRING implicates character access, use the existing
+bench/characters comparisons. Keep the source, data and observable
+result matched across systems.
 
 1. Begin with a checksum over a string using CHAR. Compare a direct
    loop with a separately compiled helper called once per character.
@@ -229,83 +339,6 @@ Build a small executable comparison in bench/ that anyone can rerun.
    Avoid adding overlapping caller and callee costs. Record predicted
    savings, observed savings and unexplained time. If the experiment
    explains little, follow the next measured path in decode or encode.
-
-SELECTING AND VERIFYING FIXES
-
-Rank candidates by avoidable application seconds and reach across
-programs. Prefer removing repeated work at its source. If the evidence
-points to a shared ABI or representation cost, prototype a compatible
-change and measure it across both tiers before committing to a redesign.
-Check library algorithms and temporary objects with equal care. Use
-the T2 coverage inventory below to select relevant tools. Completing
-that inventory is secondary to reducing measured application costs.
-
-For each milestone rebuild the baseline and candidate under matched
-conditions. Report median time for each, the ratio to contemporaneous
-SBCL and the fraction of the original time gap closed, computed as
-(baseline - candidate) / (baseline - SBCL) when baseline exceeds SBCL.
-Select an independent application that exercises the same operation
-before tuning. Explain any regressions. Retain inconclusive results.
-Keep the standard JSON workload, validation and dependencies unchanged.
-
-APPLICATION PERFORMANCE
-
-Use Beads for dependencies, current status and evidence. Keep the
-default build and automatic promotion enabled for the primary run.
-Use these steps to choose the next change.
-
-1. Reproduce the gap. Run make and then
-   python3 bench/apps/run.py --runs 3 json
-   python3 bench/apps/diagnose-json.py
-   as separate checks. Record the revision, machine, versions, inputs
-   and results. Keep the original workload and its checksum intact.
-   It builds 20,000 records, encodes and decodes them, then sums
-   their IDs, five times. Measure these phases separately in a
-   diagnostic run so record creation and validation are visible.
-
-2. Capture CPU flamegraphs of the timed work with Linux perf and
-   EGCL_PERF_MAP=1 (docs/runtime-tools.md). On x86-64 Linux try
-   perf record -e cpu-clock:u -g --user-callchains -p PID
-   after the workload signals BENCH-READY. Exclude
-   dependency loading. Retain T1 and T2 labels and distinguish
-   application threads from compiler and GC workers. Check stack
-   depth, unresolved samples and lost events before interpreting
-   callers. If unwinding fails, report leaf samples and use phase
-   timings or counters to test the hypothesis. Collect allocation
-   and GC data separately. CPU samples alone cannot measure bytes.
-
-3. Inspect the hottest paths from the application down. For a Lisp
-   library routine, check the algorithm and representation first.
-   Count traversals, temporary lists, string copies, buffer growth,
-   conversions and generic calls. Vary input size to expose repeated
-   scans. For example, if a stream copies its entire output on each
-   append, fix buffer growth before tuning the copy loop. Check
-   sequence, string, stream, FORMAT, numeric and hash operations
-   where profiles implicate them. Keep third-party sources pinned.
-
-4. For runtime costs, trace allocation, collection, dispatch and
-   transitions to their callers. For compiler costs, verify which
-   bodies ran, why hot functions stayed in T1, and what checks,
-   calls, boxing or spills survived in T2. Compare the same program
-   with EGCL_AUTO_T2=0 to isolate the effect of automatic tiering.
-   Inspect installed instructions alongside optimized SBCL. Separate
-   common paths from cold recovery code.
-
-5. Change one cause at a time. Prefer a reusable library algorithm,
-   runtime primitive or compiler rule. Never recognize a benchmark
-   name, literal expression or fixture. Preserve public semantics,
-   including argument checks, evaluation order, mutation, identity,
-   dynamic bindings, conditions and user callbacks. Test the generic
-   path and boundary cases as well as the fast path.
-
-6. Repeat the profile and time independent runs without profiling.
-   Alternate old and new builds under matched conditions. Report
-   raw samples, medians and uncertainty per docs/validation.md.
-   Separate first call, warmup and steady state where measurable.
-   Check an independent caller and run the full bench/apps suite
-   at milestones. Retain slow rows, failures and regressions.
-   Re-rank costs after each change and move to the next largest
-   reproducible gap across the suite.
 
 WHAT COUNTS AS PROGRESS
 
