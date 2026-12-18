@@ -204,3 +204,63 @@ CL-JSON rose from 13.572 to 13.880 seconds at the median, 8.21×
 SBCL. Its gap widened by 2.6%. YASON split evenly and rose from
 2.383 to 2.395 seconds, 52.6× SBCL. Its gap widened by 0.5%.
 The lower allocation did not translate into a reliable time saving.
+
+## Mixed primitive dispatch in x86-64 assembly
+
+The same undeclared CLASSIFY-VALUE from primitive.lisp has seven
+methods. Each checked sample makes 120,000 calls after 600,000 warmup
+calls. SBCL 2.6.10 reported zero bytes consed in all five samples.
+Default EGCL d989c990 reported 9,920,000 bytes allocated per sample
+in both processes. These numbers include the whole loop.
+
+To inspect SBCL after it has seen all six types, run
+
+```sh
+sbcl --noinform --no-userinit --no-sysinit --load bench/dispatch/primitive.lisp \
+     --eval "(disassemble #'classify-value)" --quit
+```
+
+SBCL's 598-byte GF-DISPATCH begins by testing the argument's tag.
+For a fixnum the odd result of subtracting 15 takes L27. There it
+selects a value in a register and rejoins the common dispatch code.
+
+```asm
+lea  r8, [r10-15]
+test r8b, 1
+jne  L27
+; ...
+L27:
+mov  rdx, rax
+jmp  L3
+```
+
+EGCL's entry can promote during the run. Inspect the T2 code for
+EGCL-MOP::%SELECT-UNARY in EGCL_PERF_JITDUMP. In this run the helper
+had 1,923 bytes. The branch at +0x1f1 for a nonempty method tail
+goes to +0x50a. Even with room in the allocation buffer the code
+constructs (LIST A) for %DISPATCH before checking method history.
+
+```asm
+; +0x565
+mov  rdx, [rbp-0x18]        ; argument
+mov  [rax], rdx
+mov  rdx, [rbp-0x38]        ; NIL
+mov  [rax+8], rdx
+add  qword ptr [r15+0x28], 16
+add  rax, 1                 ; tag the cons
+; ... load the four arguments and callee
+; +0x5b1
+call qword ptr [rax+5]
+```
+
+One 16-byte cons per call accounts for 1,920,000 bytes, only 19.4%
+of the observed allocation. Removing it alone would leave most of
+the allocation unexplained. The two routine sizes cover different
+responsibilities and cannot predict speed.
+
+An uncommitted experiment unrolled the four receiver key checks and
+used SVREF. T1 %OBSERVE-RECEIVER shrank from 17,160 to 11,037 bytes.
+Median CPU milliseconds in process order were 59.1 (original), 70.5
+(experiment), 73.1 (experiment), 60.1 (original). Allocation stayed
+unchanged. Promotion varied across runs on this shared host. We
+discarded the experiment because it showed no speedup.
