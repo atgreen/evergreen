@@ -1,5 +1,28 @@
 # Application comparison with SBCL
 
+## Survivor storage experiment on 618c3e9d
+
+[Raw measurements](survivors-618c3e9d.csv) compare the current collector
+(before) with an experimental pair of 512 KiB areas for small objects
+surviving a minor collection (after). The prototype indexed their
+descriptors by block offset and boxed overflow. It was set aside.
+
+| Median | Before | After | SBCL 2.6.11 |
+|---|---:|---:|---:|
+| CL-JSON seconds, 9 groups | 3.959 | 3.867 | 0.964 |
+| CL-JSON peak MiB | 351.5 | 356.0 | 132.8 |
+| GC seconds, 4 separate TIME groups | 0.810 | 0.717 | 0.141 |
+| YASON seconds, 6 groups | 0.859 | 0.882 | 0.022 |
+
+On the same Linux host and CPUs as below, paired.py with nine groups
+gave an elapsed ratio of 0.965 (95% interval 0.861–1.004). In the
+separate counter runs user cycles fell 2.25% (1.71–3.22%) on CL-JSON.
+CL-PPCRE and Babel were inconclusive. The extra 4.5 MiB of peak
+memory and uncertain elapsed benefit outweighed the pause reduction.
+YASON improved in five pairs despite the higher standalone median.
+The json-time rows use the [nursery protocol](../characters/README.md#cl-json-collection-frequency)
+with default sizes. Their peak KiB values were converted from rounded MiB.
+
 ## Method selection at 618c3e9d
 
 [CL-PPCRE flamegraphs](ppcre-618c3e9d.svg) and [sampled seconds](ppcre-618c3e9d.csv)
