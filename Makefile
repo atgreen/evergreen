@@ -63,7 +63,7 @@ test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
 test-threads: $(EGCL) ## Run Lisp threads in parallel: GC, specials, locks, waits
 	tests/threads/run.sh
 
-test-ports: $(EGCL) ## Check interfaces ports rely on: EGCL-POSIX, MACROEXPAND-ALL, CL::*TYPE-EXPANDERS*, macro blocks
+test-ports: $(EGCL) ## Check interfaces ports rely on: EGCL-POSIX, MACROEXPAND-ALL, CL::*TYPE-EXPANDERS*, macro blocks, long DEFSETF
 	tests/ports/run.sh
 
 test-all: test test-selfhost test-preview test-asdf test-ffi test-sockets test-threads test-ports ## Every suite above
