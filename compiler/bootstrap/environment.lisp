@@ -1018,6 +1018,27 @@
               (list (standard-name s "LDB") field (second args))))
         form)))
 
+(defun constant-bit-operation (env op helper x y)
+  ;; The constant contributes only disjoint bits, so the sum cannot
+  ;; carry. Keep the library call for bignums and type errors.
+  (let* ((s (environment-session env))
+         (mask (standard-name s "LOGAND"))
+         (xor-p (eq op (standard-name s "LOGXOR")))
+         (left (typep x '(signed-byte 63)))
+         (bits (if left x y))
+         (value (gensym)))
+    (when (and (typep bits '(signed-byte 63))
+               (not (some (lambda (name)
+                            (or (member name (environment-shadowed env))
+                                (member name (environment-notinline env))
+                                (assoc name (environment-macros env))))
+                          (if xor-p (list mask '+ '-) (list mask '+)))))
+      `(let ((,value ,(if left y x)))
+         (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+             (+ (,mask ,value ,(lognot bits))
+                ,(if xor-p (list mask bits (list '- -1 value)) bits))
+             ,(if left (list helper bits value) (list helper value bits)))))))
+
 (defun transform-binary-number (form env)
   (let* ((s (environment-session env))
          (numbers (world-number-package (session-world s)))
@@ -1032,7 +1053,8 @@
                                 ((eq op (standard-name s "LOGIOR")) "%BINARY-LOGIOR")
                                 (t "%BINARY-LOGXOR")) numbers)))
       (if (null (cddr args))
-          (cons helper args)
+          (or (and (not equality) (constant-bit-operation env op helper (first args) (second args)))
+              (cons helper args))
           ;; Evaluate every argument before the first type check.
           (let ((temps (loop repeat (length args) collect (gensym))))
             (list 'let (mapcar #'list temps args)
