@@ -1,5 +1,46 @@
 # Application comparison with SBCL
 
+## Avoiding pathname lookups when hashing symbols and packages
+
+A package startup failure and the CL-JSON stacks both led to the same
+operation. At 545c29d3 EQUAL hashing asked FIND-SYMBOL for PATHNAMEP
+even for ordinary symbol keys. During startup this required a registry
+that was still under construction. At 5b51a6d9 identity hashing handles
+symbols and packages directly. Distinct keys of these types also fail
+EQUAL immediately on collision. SBCL's x86-64 SXHASH dispatches on tags
+without finding PATHNAMEP by name.
+
+The [new flamegraphs](flame-hash.svg) and [operation totals](flame-hash.csv)
+cover the second checked CL-JSON request with frame pointers on CPUs 6
+and 7. There were 1,969 EGCL and 475 SBCL samples, with 28 and 7 unknown
+leaves respectively. FIND-SYMBOL disappeared below %EQUAL-HASH, which
+fell from 110 to 16 ms of sampled CPU time excluding GC. Total EGCL
+profile time rose from 3.36 to 4.03 s across recordings on different
+cores. Use the paired measurements below to judge elapsed time.
+
+[Seven randomized groups](hash-json.csv) and [four control groups](hash-controls.csv)
+used default release builds on CPUs 0 and 1 with verification on other
+cores. The machine was an Intel Core Ultra 7 255H on Linux x86-64,
+running SBCL 2.6.11. The original binary was 545c29d3. The candidate
+includes the vector preview fix. CL-JSON's median paired ratio was
+0.9856 with a 95% bootstrap interval of 0.9270–1.0169. The median
+elapsed reduction of 1.73% remains inconclusive.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.5078 | 3.4471 | 0.8353 | 4.13× | 2.27% |
+| Compile CL-PPCRE | 0.8458 | 0.7696 | 1.1533 | 0.67× | — |
+| CL-PPCRE matching | 0.7084 | 0.7190 | 0.1209 | 5.95× | −1.80% |
+| Babel | 0.2260 | 0.2575 | 0.0513 | 5.02× | −18.05% |
+
+CL-PPCRE matching slowed in all four controls and [five alternating
+pairs](hash-alternating.csv). In a [12-pair repeat](hash-recheck.csv)
+on CPUs 6 and 7 starting in reverse order, eight pairs were slower
+with a median paired increase of 2.49%. The sampled EQUAL and hash
+functions together took less time in the new recording. The cause
+of the overall slowdown remains open. Babel was slower in all four
+fresh groups, but split evenly on repeat with a paired ratio of 1.0004.
+
 ## Does a larger nursery close the gap?
 
 The [CL-JSON profiles](flame-join.csv) put 739 ms in EGCL collection
