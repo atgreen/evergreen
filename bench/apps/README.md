@@ -1,5 +1,43 @@
 # Application comparison with SBCL
 
+## Where the application thread spends its work at 8a7ec072
+
+![Application thread counts and tier samples](thread-8a7ec072.svg)
+
+On the second CL-JSON run EGCL executed 40.13 billion instructions
+and SBCL executed 8.86 billion. EGCL retired 495 million near calls
+against 147 million and 8.35 billion stores against 1.30 billion.
+Disabling automatic T2 raised the EGCL instruction count to 46.78
+billion. The remaining gap spans both generated code and the runtime.
+
+The difference in Babel was larger. EGCL retired 133 million near
+calls against 182 thousand. In a separate warm EGCL branch trace,
+roughly a third of 85,087 sampled call edges belonged to one chain
+through %ASH, key_operation and integer_operation. A single source
+operation can account for all three calls. CL-PPCRE also spent most
+of its sampled instructions in T1, with 306 million near calls across
+all code against 30 million in SBCL.
+
+[Thread counts](thread-8a7ec072.csv) use one fresh process per
+configuration on CPUs 2 and 3 of an Intel Core Ultra 7 255H, Linux
+x86-64, SBCL 2.6.11. Run the application prelude through BENCH-READY,
+attach perf stat with --no-inherit -t PID and the six cpu_core user
+events named in the CSV, then measure each of two consecutive GO
+requests through BENCH-DONE separately. The t1 control sets
+EGCL_AUTO_T2=0. Counts include library and runtime code on the
+application thread. They exclude worker threads and kernel work.
+Near calls exclude tail jumps. These single observations diagnose
+code generation and cannot establish elapsed-time improvements.
+
+[Tier samples](tier-8a7ec072.csv) come from separate runs on CPUs
+0 and 1 using cpu_core/instructions/upp with period 400009 and
+the same thread scope. A diagnostic build published anonymous T1
+ranges in the JIT dump. Later names at the same address take
+precedence. Anonymous and stack move columns are subsets. Stack moves
+count sampled MOV and VMOV instructions addressing RBP or RSP.
+Sampling can bias short instruction sequences. The separate branch
+trace used any_call,u with a period of 50021 retired near calls.
+
 ## Performance branch at ccbf2560
 
 All fourteen workloads passed three times on both systems. On this
