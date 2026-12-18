@@ -1351,7 +1351,19 @@ macro_rules! locked {
 
 locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
-    locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
+}
+
+/// INSTALL-CODE's bounded string leaves (4 copy, 5 compare, 6 hash
+/// characters) touch only the payloads of their live arguments: no
+/// allocation, no object index, no barrier (characters are immediates).
+/// Installing code and the octet copy, which reads the index, stay locked.
+unsafe extern "C" fn locked_install(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    if matches!(mode, 4..=6) {
+        return unsafe { super::helpers::install(exec, mode, args, len) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap_named(super::lockstat::Site::Access(1000 + mode, 0));
+    unsafe { super::helpers::install(exec, mode, args, len) }
 }
 
 /// Reads use local bindings or a symbol's value word. Pinned writes
