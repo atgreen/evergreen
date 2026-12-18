@@ -816,12 +816,12 @@ fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
 // bursts can also finish before the worker has restored its image.
 fn eligible_library(name: &str, heat: u32) -> bool {
     (heat >= 65_536 && name.starts_with("EGCL-MOP::"))
+        || (heat >= 131_072 && name.starts_with("EGCL-INPUT::"))
         || (heat >= 1_048_576
             && (name.starts_with("EGCL-HASH::")
                 || name.starts_with("EGCL-NUMBERS::")
                 || name.starts_with("EGCL-SEQUENCE::")
                 || name.starts_with("EGCL-STREAMS::")
-                || name.starts_with("EGCL-INPUT::")
                 || name.starts_with("EGCL-PACKAGES::")))
 }
 
@@ -855,8 +855,8 @@ fn saved_package_reads_need_sustained_heat() {
 #[test]
 fn saved_stream_reads_need_sustained_heat() {
     let stream = "EGCL-INPUT::%READ-CHAR";
-    assert!(!eligible_library(stream, 1_048_575));
-    assert!(eligible_library(stream, 1_048_576));
+    assert!(!eligible_library(stream, 131_071));
+    assert!(eligible_library(stream, 131_072));
     assert!(!eligible_library("EGCL-INPUT-TEST::F", u32::MAX));
     assert!(!eligible_saved(stream, u32::MAX, true));
 }
