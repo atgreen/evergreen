@@ -72,3 +72,4 @@
 (let ((control (copy-seq "~F/~f/~F/~f"))) (let ((literal (format nil "~F/~f/~F/~f" 1.25d0 -2.5 3/2 'x))) (list literal (string= literal (format nil control 1.25d0 -2.5 3/2 'x)))))
 (format nil "~{~f~^,~}" '(1.0 0.25d0 4))
 (let* ((x (copy-seq "abc")) (a (format nil "~A" x)) (f (format nil "~F" 0.25d0)) (d (format nil "~D" 42))) (setf (char a 0) #\X (char f 0) #\Y (char d 0) #\Z) (list x a f d (format nil "~F" 0.25d0) (format nil "~D" 42)))
+(format nil "~F ~F ~F ~F ~,2F ~$" -0.0 0.0 -0.0d0 0d0 -0d0 -0.0)

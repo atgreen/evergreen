@@ -36,6 +36,3 @@
             (format nil control rows "!")
             (format nil "~{~@[~A~]~^,~}" '(nil 20 nil))
             (format nil "~{~D~^,~}~A" nil x))))
-
-(defun fixed (x)
-  (format nil "~F/~f" x -2.5d0))

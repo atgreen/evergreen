@@ -805,7 +805,6 @@ fn format_plans_and_dynamic_controls() {
             ("dynamic", "\"n=19\"\n", 20),
             ("ordered", "\"20 21 21 22\"\n", 0),
             ("generic", "\"20\"\n", 1),
-            ("fixed", "\"20.0/-2.5\"\n", 0),
             (
                 "iteration",
                 "\"1,20/3!\"\n\"1,20/3!\"\n\",20,\"\n\"20\"\n",
@@ -838,6 +837,19 @@ fn format_plans_and_dynamic_controls() {
             ],
             Ok("\"3.3.7\"\n"),
         );
+        // Converting integers exercises fixed-point formatting without
+        // requiring the caller to materialize a double literal.
+        let trace = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(format nil "~F/~f" 20 -2)"#,
+            ],
+            Ok("\"20.0/-2.0\"\n"),
+        );
+        assert!(trace.contains("deoptimizations=0 format-parses=0\n"), "{trace}");
         // An unsupported static directive must still reach the dynamic parser.
         let trace = run(
             &[
