@@ -601,6 +601,30 @@ unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[u
             let q = small(x)?.checked_div(small(*rest.first()?)?)? as i128;
             return crate::data::fixnum(q).or_else(|| integer_value(objects, &Int::from_i128(q)));
         }
+        if op >> 1 == 10 && let Some(n) = small(x) {
+            let radix = small(*rest.first()?)?;
+            if !(2..=36).contains(&radix) {
+                return None;
+            }
+            // Even MIN-FIXNUM needs at most 63 binary digits and a sign.
+            let mut buf = [0u8; 64];
+            let mut pos = buf.len();
+            let mut magnitude = n.unsigned_abs();
+            loop {
+                pos -= 1;
+                let digit = magnitude % radix as u64;
+                buf[pos] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit as usize];
+                magnitude /= radix as u64;
+                if magnitude == 0 {
+                    break;
+                }
+            }
+            if n < 0 {
+                pos -= 1;
+                buf[pos] = b'-';
+            }
+            return objects.string(std::str::from_utf8(&buf[pos..]).ok()?);
+        }
         let a = int(x)?;
         let b = || rest.first().copied();
         Some(match op >> 1 {
