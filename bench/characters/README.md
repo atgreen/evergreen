@@ -871,3 +871,28 @@ The new writer used 3.2% fewer append instructions. In two reversed
 application pairs CL-JSON used 0.88% more cycles, PPCRE 0.04% fewer
 and Babel 2.29% fewer. This establishes a smaller cost per append.
 The CL-JSON change was inconclusive.
+
+### Integer identities and fixed argument counts at f0b5bac3
+
+[Chart](numeric-f0b5bac3.svg) · [All 18 counter rows](numeric-f0b5bac3.csv)
+
+Two groups on Linux x86-64, CPUs 2 and 3, used fresh processes in
+forward and reverse order. Counters cover the first validated request
+after setup, including worker threads. Other cores were running tests.
+These are means of hardware counts, with no elapsed-time claim.
+
+| Application | 8a7ec072 cycles | f0b5bac3 cycles | Change | Instruction change | Cycles vs SBCL 2.6.11 |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 16.873B | 16.478B | −2.34% | −1.60% | 5.61× |
+| CL-PPCRE | 7.586B | 6.898B | −9.07% | −7.96% | 12.92× |
+| Babel | 1.939B | 1.488B | −23.25% | −23.58% | 8.48× |
+
+Babel assembles code units from bytes. SBCL's UTF-16LE counter uses
+two byte loads, shifts and OR in registers. EGCL was calling a Lisp
+shift function and two runtime helpers even for a shift by zero.
+The new integer checks handle fixnums directly. In a separate
+second-request measurement at ac3622a5 the main thread retired
+70.57 million near calls, down from [133.04 million](../apps/thread-8a7ec072.csv).
+The initializer change alone still retired 133 million after eight
+codecs reached T2. In the CL-PPCRE run, binary character inequality
+also bypasses the general distinctness check and its temporary list.
