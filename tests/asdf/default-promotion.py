@@ -305,9 +305,16 @@ def check_saved_dispatch(call, dump, disabled):
     # A replacement must be able to start before the next boundary.
     call("(defun interrupted-add (x) (+ x 1))")
     call("(dotimes (i 1024) (interrupted-add i))")
+    # Keep the same input active until the replacement worker publishes.
+    # A fixed call count can finish before the worker gets CPU time. The
+    # six million checked calls still run even if publication is immediate.
+    wait = "" if disabled else (
+        '(loop until (probe-file "dispatch-ready") do '
+        '  (dotimes (i 100000) (pick *owner* *item-2*)))')
     assert call('(progn (dotimes (i 80000) (pick *owner* *item-2*)) '
                 '(egcl-ext:setenv "EGCL_TEST" "ok") '
-                '(loop repeat 6000000 sum (pick *owner* *item-2*)))') == "12000000"
+                '(let ((sum (loop repeat 6000000 sum (pick *owner* *item-2*)))) '
+                f'{wait} sum))', watch=None if disabled else marker) == "12000000"
     assert installed(dump, marker) != disabled
     call("(egcl-ext:gc :full t)")
     assert call("(pick *owner* *item-2*)") == "2"
@@ -858,8 +865,15 @@ def check(work, disabled, dump=None):
         env["EGCL_AUTO_T2"] = "0"
     with subprocess.Popen([binary], text=True, cwd=work, env=env, stdin=-1,
                           stdout=-1, stderr=-1) as proc:
-        def call(form):
+        def call(form, *, watch=None):
             print(form, file=proc.stdin, flush=True)
+            if watch:
+                deadline = time.monotonic() + 15
+                while not installed(dump, watch):
+                    assert time.monotonic() < deadline, watch
+                    assert proc.poll() is None, watch
+                    time.sleep(.02)
+                (work / "dispatch-ready").touch()
             assert select.select([proc.stdout], [], [], 15)[0], form
             result = proc.stdout.readline().strip()
             assert result, form
