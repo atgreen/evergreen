@@ -669,7 +669,7 @@ impl ConsSpace {
         }
         let previous_moves = self.objects.string_moves;
         let mut evacuation = Evacuation {
-            objects: objects::Copies::default(),
+            objects: objects::Copies::new(&mut self.objects),
             forward: vec![0; self.next],
             work: Vec::with_capacity(roots.len().min(self.next)),
             stats: Collection {

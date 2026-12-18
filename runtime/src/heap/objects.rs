@@ -813,6 +813,10 @@ impl Eden {
 #[derive(Default)]
 pub(crate) struct Objects {
     pub(super) eden: Eden,
+    // Only reference-free payloads can skip the survivor index. Grove
+    // enumerates that index for outgoing edges and pointer repair.
+    leaves: Eden,
+    spare_leaves: Eden,
     fresh: Owners,
     pub(super) survivors: AddressMap<Object>,
     pub(super) old: Owners,
@@ -1052,12 +1056,16 @@ impl Objects {
         local.exhausted = false;
     }
 
+    fn in_young_space(&self, value: usize) -> bool {
+        self.eden.contains(value) || self.leaves.contains(value)
+    }
+
     /// Whether a tagged object is outside every index: allocated in a
     /// thread's private list and not yet adopted. The barrier must treat
     /// it as young.
     pub(super) fn unregistered(&self, value: usize) -> bool {
         Self::object_tag(value)
-            && !self.eden.contains(value)
+            && !self.in_young_space(value)
             && !self.fresh.index.contains_key(&value)
             && !self.survivors.contains_key(&value)
             && !self.old.index.contains_key(&value)
@@ -1164,7 +1172,7 @@ impl Objects {
     }
 
     pub(crate) fn octet_slice_mut(&mut self, value: usize) -> Option<&mut [u8]> {
-        if self.eden.contains(value) {
+        if self.in_young_space(value) {
             let Some(View::PackedVector(words)) = (unsafe { View::raw(value) }) else {
                 return None;
             };
@@ -1383,7 +1391,7 @@ impl Objects {
     }
 
     pub(super) fn string_bytes(&self) -> usize {
-        self.eden.string_bytes() + self.fresh
+        self.eden.string_bytes() + self.leaves.string_bytes() + self.fresh
             .owners
             .iter()
             .chain(self.survivors.values())
@@ -1411,6 +1419,9 @@ impl Objects {
         if let Some(block) = self.eden.first_block(value) {
             return Some((Source::Eden(block), true));
         }
+        if let Some(block) = self.leaves.first_block(value) {
+            return Some((Source::Eden(block), false));
+        }
         self.fresh
             .get_mut(&value)
             .map(|obj| (Source::Object(obj), true))
@@ -1432,7 +1443,7 @@ impl Objects {
     }
 
     pub(super) fn is_young(&self, value: usize) -> bool {
-        (Self::object_tag(value) && self.eden.contains(value)) || self.young(value).is_some()
+        (Self::object_tag(value) && self.in_young_space(value)) || self.young(value).is_some()
     }
 
     // A handle from a previous collection may already be stale. Never
@@ -1441,11 +1452,12 @@ impl Objects {
         let address = value & !(TAG_MASK as usize);
         Self::object_tag(value)
             && (address.wrapping_sub(self.eden.base()) < self.eden.next * size_of::<Block>()
+                || address.wrapping_sub(self.leaves.base()) < self.leaves.next * size_of::<Block>()
                 || self.get(value).is_some())
     }
 
     pub(super) fn view(&self, value: usize) -> Option<View<'_>> {
-        if Self::object_tag(value) && self.eden.contains(value) {
+        if Self::object_tag(value) && self.in_young_space(value) {
             return unsafe { View::raw(value) };
         }
         let Some(object) = self.get(value) else {
@@ -1663,7 +1675,7 @@ impl Objects {
     ) -> Option<usize> {
         // A privately allocated object is young but in no index yet.
         let unregistered = self.unregistered(new);
-        let mut in_eden = self.eden.object(value);
+        let mut in_eden = self.eden.object(value).or_else(|| self.leaves.object(value));
         // Initialization and mutation both come in runs. Predict only
         // which map to probe first. The hit determines the barrier even
         // if a collection has moved the owner since the previous write.
@@ -1683,6 +1695,7 @@ impl Objects {
                 || unregistered
                 || (Self::object_tag(new)
                     && (self.eden.contains(new)
+                        || self.leaves.contains(new)
                         || self.fresh.index.contains_key(&new)
                         || self.survivors.contains_key(&new)));
             (obj, young)
@@ -1817,10 +1830,18 @@ impl Objects {
 #[derive(Default)]
 pub(super) struct Copies {
     pub(super) packed_moves: usize,
+    leaves: Eden,
     survivors: AddressMap<Object>,
 }
 
 impl Copies {
+    pub(super) fn new(space: &mut Objects) -> Self {
+        Self {
+            leaves: std::mem::take(&mut space.spare_leaves),
+            ..Self::default()
+        }
+    }
+
     pub fn forward_slot(
         &mut self,
         space: &mut Objects,
@@ -1835,6 +1856,25 @@ impl Copies {
         if let [0, target] = *source.first_block() {
             *slot = target;
             return fresh;
+        }
+        // Lazily allocate at most 1 MiB per buffer. Overflow keeps the
+        // indexed path, including its normal promotion age.
+        const LEAF_BLOCKS: usize = (1 << 20) / size_of::<Block>();
+        if fresh && let Source::Eden(block) = &mut source {
+            let base = std::ptr::from_ref(&**block).expose_provenance();
+            let obj = eden_object(base).unwrap();
+            if !matches!(obj, Object::Slots(_))
+                && let Some(target) = self.leaves.take(&obj, LEAF_BLOCKS)
+            {
+                **block = [0, target];
+                *slot = target;
+                match obj {
+                    Object::String(_) => space.string_moves += 1,
+                    Object::PackedVector(_) => self.packed_moves += 1,
+                    _ => {}
+                }
+                return true;
+            }
         }
         let copy = source.copy(if fresh { None } else { arena });
         let target = copy.tagged();
@@ -1866,11 +1906,13 @@ impl Copies {
     }
 
     pub fn contains(&self, word: usize) -> bool {
-        self.survivors.contains_key(&word)
+        self.leaves.contains(word) || self.survivors.contains_key(&word)
     }
 
     pub fn finish(self, space: &mut Objects) {
         space.eden.reset();
+        space.leaves.reset();
+        space.spare_leaves = std::mem::replace(&mut space.leaves, self.leaves);
         space.fresh.clear();
         space.allocated = 0;
         space.survivors = self.survivors;
@@ -2197,6 +2239,50 @@ mod tests {
         let moved = heap.element(owner, 0).unwrap();
         assert_ne!(moved, child);
         assert_eq!(heap.element(moved, 0), Some(84));
+    }
+
+    #[test]
+    fn leaf_survivors_keep_aliases_and_old_edges_until_promotion() {
+        let mut heap = ConsSpace::new(32);
+        let mut owner = [heap.vector(1, 0).unwrap()];
+        for _ in 0..2 {
+            heap.collect(&mut owner, false).unwrap();
+        }
+        let token = heap.cons(0, 0).unwrap();
+        let bytes = heap.octets(10, 12).unwrap();
+        let hash = heap.identity_hash(bytes).unwrap();
+        assert!(heap.register_weak(token, bytes));
+        let mut roots = [owner[0], token, bytes, bytes];
+        heap.collect(&mut roots, false).unwrap();
+        assert_eq!(roots[2], roots[3]);
+        assert!(heap.objects.leaves.contains(roots[2]));
+        assert_eq!(heap.weak_value(roots[1]), Some(roots[2]));
+        heap.objects.octet_slice_mut(roots[2]).unwrap()[3] = 99;
+        assert!(heap.store_element(roots[0], 0, roots[3]));
+        heap.collect(&mut roots[..2], false).unwrap();
+        let moved = heap.element(roots[0], 0).unwrap();
+        assert!(heap.objects.old.index.contains_key(&moved));
+        assert_eq!(heap.identity_hash(moved), Some(hash));
+        assert_eq!(heap.objects.octet_slice(moved).unwrap()[3], 99);
+        assert_eq!(heap.weak_value(roots[1]), Some(moved));
+        assert!(heap.store_element(roots[0], 0, 0));
+        heap.collect(&mut roots[..2], true).unwrap();
+        assert_eq!(heap.weak_value(roots[1]), None);
+    }
+
+    #[test]
+    fn full_leaf_buffer_falls_back_to_indexed_survivors() {
+        let mut heap = ConsSpace::new(32);
+        heap.objects.spare_leaves.ensure(1);
+        let mut roots = [heap.objects.double(0).unwrap(), heap.string("overflow").unwrap()];
+        for pass in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+            if pass == 0 {
+                assert!(heap.objects.leaves.contains(roots[0]));
+                assert!(heap.objects.survivors.contains_key(&roots[1]));
+            }
+            assert_eq!(heap.string_value(roots[1]).as_deref(), Some("overflow"));
+        }
     }
 
     #[test]
@@ -2556,7 +2642,7 @@ mod tests {
                 assert_eq!(fields, previous);
             }
             previous.copy_from_slice(&fields);
-            assert!(fields.iter().all(|&v| heap.objects.get(v).is_some()));
+            assert!(fields.iter().all(|&v| heap.objects.owns(v)));
             assert!(unsafe { crate::data::complex_key(roots[0]) } == Some(expected.clone()));
             assert_eq!(heap.element(roots[0], 0), None);
             assert!(!heap.store_element(roots[0], 1, 0));
@@ -2678,7 +2764,7 @@ mod tests {
                 assert_eq!(report.vector_moves, usize::from(pass != 2));
                 assert_eq!(report.copied + report.promoted, 0);
                 assert_eq!(heap.identity_hash(roots[0]), Some(hash));
-                let Object::PackedVector(data) = heap.objects.get(roots[0]).unwrap() else {
+                let super::View::PackedVector(data) = heap.objects.view(roots[0]).unwrap() else {
                     panic!()
                 };
                 assert_eq!(data[1].0, [dead, usize::MAX]);
