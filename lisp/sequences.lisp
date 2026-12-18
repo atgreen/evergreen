@@ -690,11 +690,23 @@
       dest)))
 
 (defun %subseq (seq start &optional end)
-  (let* ((n (%span seq start end))
-         (kind (if (listp seq) :list (%vector-kind seq)))
-         (out (%allocate kind nil n)))
-    (%replace out seq :start2 start :end2 end)
-    (%finish kind out n)))
+  ;; The destination is fresh and the source range is already checked.
+  ;; No overlap snapshot, keyword parsing or second length scan is needed.
+  (let ((n (%span seq start end)))
+    (when (listp seq)
+      (let ((src (%nthcdr start seq)) (result nil))
+        (dotimes (i n)
+          (push (car src) result)
+          (setf src (cdr src)))
+        (return-from %subseq (%nreconc result nil))))
+    (let* ((kind (%vector-kind seq)) (out (%allocate kind nil n)))
+      (unless (and (eq kind :string)
+                   (if (<= n 4096)
+                       (egcl-prim:copy-characters out 0 seq start n)
+                       (%replace-long-string out 0 seq start n)))
+        (dotimes (i n)
+          (setf (aref out i) (aref seq (+ start i)))))
+      out)))
 
 (defun %copy-seq (seq)
   (%subseq seq 0))
