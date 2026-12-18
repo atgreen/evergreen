@@ -169,7 +169,21 @@
                             (progn
                               (setf same (eq (char a i) (char b i)))
                               (setf i (+ i 1))))
-                          same))))))))
+                          same)))
+                (%equal-pathnames a b))))))
+
+;;; Pathnames are EQUAL when their components are (CLHS EQUAL). The
+;;; pathname library is reached through its symbols, so units without it
+;;; still link; without it there are no pathnames to compare.
+(defun %equal-pathnames (a b)
+  (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+    (and pathnamep (fboundp pathnamep)
+         (funcall pathnamep a) (funcall pathnamep b)
+         (let ((part (lambda (name x) (funcall (find-symbol name "COMMON-LISP") x))))
+           (every (lambda (name) (equal (funcall part name a) (funcall part name b)))
+                  '("PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY"
+                    "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION")))
+         t)))
 
 (defun %mix (a b)
   (let* ((x (+ a a)) (y (+ x x)) (z (+ y y)))
@@ -186,7 +200,11 @@
             (dotimes (i n hash)
               (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
-          (%key-hash key))))
+          ;; EQUAL pathnames hash alike, by their namestrings.
+          (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+            (if (and pathnamep (fboundp pathnamep) (funcall pathnamep key))
+                (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
+                (%key-hash key))))))
 
 ;; Strings and vectors of characters can be EQUALP. Sample both the
 ;; same way, bounding traversal even for nested or circular vectors.
@@ -210,6 +228,10 @@
 (defun %equalp-hash (key depth)
   (cond ((zerop depth) 17)
         ((numberp key) (%number-equalp-hash key))
+        ;; EQUALP pathnames hash alike, by their namestrings.
+        ((let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+           (and pathnamep (fboundp pathnamep) (funcall pathnamep key)))
+         (%equalp-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth))
         ((characterp key) (char-code (char-upcase key)))
         ;; Table equality ignores insertion order and storage identity.
         ((%table-p key) (%table-count key))

@@ -540,7 +540,7 @@
   (unless (member external-format '(:default :utf-8)) (error "Unsupported source encoding"))
   (let* ((start (when verbose (get-internal-real-time)))
          (parent (resident-session)) (s (copy-session parent))
-         (*compile-file-pathname* (pathname input)) (*compile-file-truename* (truename input))
+         (*compile-file-pathname* (pathname (merge-pathnames input))) (*compile-file-truename* (truename input))
          (*package* *package*) (*readtable* *readtable*) (*active-compile-session* s)
          (*compile-print* print) (*compile-verbose* verbose)
          (path (if supplied (compile-file-pathname input :output-file output-file)

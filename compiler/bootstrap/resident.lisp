@@ -220,7 +220,8 @@
       (return-from load-in-session (load-forms s source)))
     (unless (member external-format '(:default :utf-8))
       (error "Unsupported source encoding ~S" external-format))
-    (setf *load-pathname* (pathname source))
+    ;; CLHS LOAD and COMPILE-FILE bind these to the merged pathname.
+    (setf *load-pathname* (pathname (merge-pathnames source)))
     (with-open-file (file *load-pathname* :element-type '(unsigned-byte 8)
                           :if-does-not-exist (and if-does-not-exist :error))
       (unless file (return-from load-in-session nil))
