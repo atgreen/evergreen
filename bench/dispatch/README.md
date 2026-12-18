@@ -73,3 +73,58 @@ SBCL allocated about 13.4 MB. The remaining YASON time ratio is
 roughly 39 to 1. The small sample and concurrent load limit precision.
 CL-PPCRE showed no clear improvement in a separate test of the first
 change alone. These observations do not establish release performance.
+
+## Guarding EQL specializers
+
+YASON has methods for particular values. Previously one such method
+disabled class history for every input to that generic function. In
+337d1935 the history records which values must go through full method
+selection. An integer that misses all those values can reuse a class
+entry. Methods with no EQL specializers skip the scan.
+
+The first prototype scanned inline. In one four-pair run the YASON
+median fell from 2.681 to 2.309 seconds, but a repeat of the mixed
+receiver probe without EQL methods rose from 58.9 to 63.6 ms.
+CL-JSON moved from 13.14 to 13.34 seconds with mixed results across
+pairs. The committed version moved the scan to a conditional helper.
+The mixed probe then rose from 59.4 to 60.3 ms with unchanged allocation
+(9,920,000 bytes per sample). These comparisons used separate runs.
+
+The following fresh comparison isolates the committed change on YASON.
+The left column uses 004f9e02, the right EGCL column uses 337d1935.
+The order reversed on alternate runs, including SBCL.
+
+| Run | YASON before | YASON after | YASON SBCL |
+| --- | ---: | ---: | ---: |
+| 1 | 2.5226 | 2.2869 | 0.062 |
+| 2 | 2.5229 | 2.3253 | 0.054 |
+| 3 | 2.4101 | 2.3391 | 0.067 |
+| 4 | 2.4403 | 2.6155 | 0.064 |
+
+The median fell 6.0% from 2.481 to 2.332 seconds, closing 6.2% of
+the gap to SBCL. Allocation fell to 395,287,504 bytes. The last pair
+regressed and EGCL still took 37 times as long as SBCL at the median.
+
+## Cumulative CL-JSON comparison
+
+This separate run compares the original eeef5066 code with 337d1935.
+It includes the [character and library changes](../characters/README.md)
+and all the dispatch changes above. These numbers cannot isolate the
+effect of the EQL check. The unchanged bench/apps JSON workload ran
+in fresh processes on CPUs 0 and 1 with automatic promotion and the
+same dependencies. Each row reverses the previous execution order,
+starting with the baseline, SBCL and then the candidate. Times are
+seconds on a shared Linux x86-64 host during other validation.
+
+| Run | eeef5066 | 337d1935 | SBCL |
+| --- | ---: | ---: | ---: |
+| 1 | 15.2225 | 13.1320 | 1.2730 |
+| 2 | 14.8413 | 12.9289 | 1.2457 |
+| 3 | 14.6785 | 12.8200 | 1.2734 |
+| 4 | 15.0380 | 12.8832 | 1.3124 |
+
+CL-JSON took less time in every pair. The median fell from 14.940 to
+12.906 seconds (13.6%). SBCL took 1.273 seconds. That closes
+14.9% of the original time gap, leaving EGCL at 10.1 times SBCL.
+Halving the baseline on this host would require 7.470 seconds.
+The shared load and four pairs limit the precision of these estimates.
