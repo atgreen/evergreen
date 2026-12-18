@@ -969,3 +969,23 @@ reduction of 46.96% and a bootstrap interval of 39.79–58.04%.
 These are cumulative changes against eeef5066. The controls also
 changed speed between sessions, so the difference from the earlier
 ccbf2560 chart cannot isolate the effect of later commits.
+
+### Local result forwarding at 197e92df
+
+[All six pairs per application](joins-197e92df.svg) · [Counter rows](joins-197e92df.csv)
+
+EGCL used to reserve, fill and restore a multiple-value packet even
+when a jump led directly to a single result binding. The compiler
+now assigns the primary value directly on those edges. Other paths
+can still enter with a saved packet. In the sampled Babel decoder
+one such path had three runtime calls at offsets 0xfe7, 0x1005 and
+0x6da2. Across 216 T1 codec bodies the number of static packet
+preparation sites dropped from 395 to 120.
+
+On CPUs 2 and 3 the default build beat e036784d on user cycles in
+all six pairs for both Babel and CL-PPCRE. Median reductions were
+1.93% and 0.96%. CL-JSON won four pairs and lost two. Its median
+cycles fell 0.57% while instructions rose 0.74%. The commit message
+rounded individual percentages before computing the median. The
+chart uses the full counts. The last wall time comparison above
+still puts CL-JSON at 4.23× SBCL.
