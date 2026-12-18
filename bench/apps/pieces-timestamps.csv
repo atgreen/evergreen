@@ -1,0 +1,16 @@
+workload,pair,build,elapsed_s
+timestamps,0,before,0.278456
+timestamps,0,after,0.21822
+timestamps,0,sbcl,0.076764
+timestamps,1,sbcl,0.076837
+timestamps,1,after,0.208148
+timestamps,1,before,0.157409
+timestamps,2,before,0.132898
+timestamps,2,after,0.115664
+timestamps,2,sbcl,0.044861
+timestamps,3,sbcl,0.0302
+timestamps,3,after,0.099838
+timestamps,3,before,0.265189
+timestamps,4,before,0.259629
+timestamps,4,after,0.219705
+timestamps,4,sbcl,0.076353

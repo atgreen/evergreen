@@ -1,4 +1,36 @@
 # Application comparison with SBCL
+## FORMAT output at 718e723c
+
+CL-PPCRE builds 100,000 log lines per run. The EGCL plan renderer
+sent each literal and converted field to a temporary stream, then
+drained the stream into a result. The renderer now collects whole
+pieces and copies them into the final string. It still resolves the
+destination before rendering and sends the result once.
+
+[Before](flame-before-pieces.svg) and [after](flame-pieces.svg)
+profiles on CPUs 4 and 5 cover four checked runs in a single request
+after one warmup. The candidate ran first. Excluding GC, rendering
+fell from 1.140 to 0.856 user CPU seconds. The old send and drain
+paths used 0.178 and 0.214 s. The new assembly of pieces took 0.146 s.
+[Log line construction](flame-before-pieces.csv) fell from 1.324
+to [1.041 s](flame-pieces.csv), still well above SBCL at 0.131 s.
+Scanning has the largest remaining gap at 1.413 s. Unresolved leaves
+account for 153 of 1,675 samples before, 145 of 1,448 after and two
+of 215 in SBCL. A shorter one-run profile in the opposite order had
+higher total time after the change, 0.86 versus 0.60 s.
+
+[Four counter pairs](pieces-counters.csv) on CPUs 4 and 5 showed
+7.88% fewer main-thread cycles on CL-PPCRE and 15.47% fewer on
+timestamps. CL-JSON used 0.50% more cycles. [Alternating runs](pieces-alternating.csv)
+allocated 3.2 MB less for CL-PPCRE and the same amount for CL-JSON.
+
+On CPUs 2 and 3, [four fresh CL-PPCRE groups](pieces-ppcre.csv) gave
+medians of 0.807 s before, 0.622 s after and 0.191 s for SBCL. In
+[five timestamp groups](pieces-timestamps.csv) the medians were
+0.260, 0.208 and 0.076 s. Each timestamp process warmed up with
+5,000 conversions and then ran five checked batches of 200,000.
+The counter runs used one full batch as warmup. Treat the elapsed
+ratios as estimates given the small samples and timing variation.
 ## Constant bit masks at a5f67632
 
 The compiler uses the complement of a constant mask to select the
