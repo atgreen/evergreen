@@ -236,9 +236,20 @@
           (%send stream text))))
   seq)
 
-(defun %princ (object &optional stream)
-  (%format (if (eq stream t) *terminal-io* (or stream t)) "~A" object)
+(defun %print-single (object stream escape control)
+  (declare (special *print-pretty* *print-base* *print-radix*))
+  (let ((destination (if (eq stream t) *terminal-io* (or stream t))))
+    ;; Integer digits are fresh, unpadded text. Resolve the destination
+    ;; first and leave pretty dispatch and arbitrary objects to FORMAT.
+    (if (and (integerp object) (not *print-pretty*))
+        (progn
+          (%mid-line destination)
+          (%send destination (%object-text object escape *print-base* control *print-radix*)))
+        (%format destination control object)))
   object)
+
+(defun %princ (object &optional stream)
+  (%print-single object stream nil "~A"))
 
 (defun %string (designator)
   (if (stringp designator) designator
@@ -252,8 +263,7 @@
 
 (declaim (special *print-escape*))
 (defun %prin1 (object &optional stream)
-  (%format (%print-destination stream) "~S" object)
-  object)
+  (%print-single object stream t "~S"))
 
 (defun %print (object &optional stream)
   (let ((dest (%print-destination stream)))
