@@ -1134,6 +1134,29 @@
                              ((equal element '(unsigned-byte 8)) :octets))
                        (rest options))))))))
 
+(defun transform-apply-sequence (form env)
+  (let* ((s (environment-session env))
+         (sequences (world-sequence-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (fn (standard-name s "CONCATENATE"))
+         (type (second args)))
+    (when (and sequences (= (length args) 3)
+               (eq (named-designator (first args) env) fn)
+               (not (member fn (environment-notinline env)))
+               (consp type) (eq (car type) 'quote) (= (length type) 2)
+               ;; A derived type may carry a dimension or require an
+               ;; expander. Leave it to the ordinary call.
+               (member (second type)
+                       (list 'list 'simple-vector (standard-name s "VECTOR")
+                             (standard-name s "STRING") (standard-name s "SIMPLE-STRING")
+                             (standard-name s "BASE-STRING") (standard-name s "SIMPLE-BASE-STRING")
+                             (standard-name s "BIT-VECTOR") (standard-name s "SIMPLE-BIT-VECTOR"))))
+      (let ((kind (sequence-type s (second type) env)))
+        (when kind
+          (return-from transform-apply-sequence
+            (list (intern "%APPLY-JOIN" sequences) type kind (third args))))))
+    form))
+
 (defun transform-sequence-result (form env)
   (let* ((s (environment-session env)) (name (call-name s form))
          (map-p (eq name (standard-name s "MAP")))
@@ -1306,6 +1329,7 @@
     (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
+  (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)

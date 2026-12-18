@@ -135,6 +135,17 @@
           (setf sources (cdr sources))))
       (%finish kind out n))))
 
+;;; %JOIN only advances its local cursor. Reuse a short proper list
+;;; without spreading it into a packet and rebuilding it as &REST.
+;;; Defer long, dotted and circular lists to the usual APPLY checks.
+(defun %apply-join (spec kind sources)
+  (let ((tail sources))
+    (dotimes (i 32)
+      (when (null tail) (return-from %apply-join (%join kind nil sources)))
+      (unless (consp tail) (return))
+      (setf tail (cdr tail))))
+  (apply #'concatenate spec sources))
+
 (defun %concatenate (spec &rest sources)
   (multiple-value-bind (kind dimension) (%result-type spec)
     (%join kind dimension sources)))

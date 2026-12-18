@@ -1,5 +1,53 @@
 # Application comparison with SBCL
 
+## Reusing argument lists in APPLY and CONCATENATE
+
+On the decode path through ACCUMULATOR-ADD-KEY, CL-JSON already has
+a list of sequences. The compiler now lets CONCATENATE walk that list
+directly when it knows the result type and the list is short and
+proper. Previously APPLY spread the elements into an argument packet
+and CONCATENATE built a new rest list. The T2 body of CAMEL-CASE-TO-LISP
+shrank from 658 to 246 bytes.
+
+The [matched flamegraphs](flame-join.svg) and [CPU seconds](flame-join.csv)
+show 244 ms under key conversion, compared with 352 ms at 038e0aed.
+The packet calls disappeared from this path. The new helper used 60 ms,
+including 50 ms in %JOIN. The old CONCATENATE took 94 ms including 52 ms
+in %JOIN. Other paths also varied between recordings. The size of the
+timing change cannot be attributed to the helper alone.
+
+The profiles use the second checked request on CPUs 2 and 3, Linux
+x86-64, Intel Core Ultra 7 255H, EGCL with frame pointers and SBCL
+2.6.11. At a requested 997 Hz the main threads yielded only 1,624 and
+485 samples over 3.36 and 0.91 user seconds. Two stacks per system
+lacked RUN. There were 11 and 9 unknown leaves, median stack depths
+58 and 33, and no reported lost records. The chart scales observed
+samples by thread CPU time. Short branches have substantial uncertainty.
+
+[Seven randomized groups](join-json.csv) used the default release
+builds with automatic promotion and timed the first checked request in
+each fresh process. The median reduction was 2.03%, but the median
+paired candidate/original ratio was 0.9955 with a 95% bootstrap interval
+of 0.9489–1.0766. The wall-time result is inconclusive. The baseline
+uses the merged 038e0aed code. The [independent workloads](join-controls.csv)
+use four groups, reversing the order of all three processes each time.
+Compilation starts with empty caches. Verification ran on other cores.
+
+| Median seconds | Original | Candidate | SBCL | Candidate / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 3.9591 | 3.8788 | 1.0167 | 3.81× | 2.73% |
+| Compile CL-PPCRE | 0.8532 | 0.6855 | 1.0055 | 0.68× | — |
+| CL-PPCRE matching | 0.8989 | 0.8621 | 0.1691 | 5.10× | 5.04% |
+| Babel | 0.2264 | 0.2507 | 0.0546 | 4.59× | −14.19% |
+
+The compiler uses this idiom when generating structure names.
+The controls cannot isolate its effect. Babel's median rose 10.8%,
+while its four paired ratios were 0.64, 1.00, 1.00 and 1.37. In
+[separate alternating CL-JSON requests](join-gc.csv) every pair saved
+19,200,000 allocated bytes. Excluding the first pair, median GC time
+fell from 768 to 719 ms and elapsed time from 3.551 to 3.535 seconds.
+The reliable saving is the eliminated allocation.
+
 ## CL-JSON on merged main at 038e0aed
 
 The [matched flamegraphs](flame-038e0aed.svg) and [operation totals](flame-038e0aed.csv)
