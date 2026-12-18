@@ -468,7 +468,9 @@
       (export (intern name cl) cl))
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "ADLER32-BLOCK" "COPY-OCTETS" "FLOAT-CONTROL" "FOREIGN-OPERATION" "ATOMIC-OPERATION" "SOCKET-OPERATION" "INFLATE" "CRYPTO-BLOCK" "CLOSURE-CAPTURE" "REQUEST-GC" "WEAK-REFERENCE" "CLOCK" "U16LE" "PINNED-SYMBOL-INDEX"))
-    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"))
+    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"
+                                         ;; PATHNAME of a file stream (lisp/input.lisp).
+                                         "FILE-STREAM-PATHNAME"))
     (define-package w "EGCL-FIBER" :use '("CL")
                     :exports '("LIST-ALL-FIBERS" "PRINT-FIBER-BACKTRACE" "FIBER-STILL-RUNNING"
                               "FIBER-PIN" "FIBER-UNPIN" "FIBER-CAN-YIELD-P" "WITH-FIBER-PINNED" "*PINNED-BLOCKING-ACTION*"
