@@ -3009,34 +3009,10 @@
                     layout))))
           (otherwise (return nil)))))))
 
-(defun instance-reader-descriptor (reader)
-  (when (and reader (eql 1 (core-function-arity reader))
-             (not (core-function-minimum reader)) (not (core-function-rest-p reader)))
-    (let* ((ops (core-function-operations reader)) (op (first ops))
-           (desc (fourth op)))
-      (when (and (= 2 (length ops)) (eq :structure (second op))
-                 (equal '(0) (cddddr op)) (eq :read (first desc))
-                 (<= 0 (second desc))
-                 (equal (cdadr ops) (list :return (third op))))
-        desc))))
-
 (defun instance-reader-fields (reader layout width)
   (let ((desc (instance-reader-descriptor reader)))
     (when (and desc (< (second desc) width) (assoc layout (third desc)))
       (list (second desc)))))
-
-(defun x64-guard-binding (c slot miss &optional imported)
-  ;; Compare the current callable in R11 with the original pinned by
-  ;; the linker. Keep this sequence paired for the object verifier.
-  ;; The helper arena can be outside RIP range. Reserve nine bytes for
-  ;; the owner to expand this pair into two absolute loads and a CMP.
-  (when imported (egcl.abi::octets c #x66 #x0f #x1f #x84 0 0 0 0 0))
-  (egcl.abi::octets c #x4c #x8b #x1d)
-  (egcl.abi::reference c 5 slot)
-  (egcl.abi::octets c #x4c #x3b #x1d)
-  (egcl.abi::reference c 6 (or imported (1+ slot)))
-  (egcl.abi::octets c #x0f #x85)
-  (egcl.abi::reference c 0 miss))
 
 (defun pair-result-operations (body id results)
   ;; Materialize constants after the guard in fresh homes. The miss
@@ -3228,10 +3204,6 @@
     (when (and fields (or (not (eq :call (second op))) (null (cdr fields))))
       (emit-aggregate-reader core definition allocation op fields
                              (find :poll (core-function-operations reader) :key #'second) shape))))
-
-(defun fixed-core-p (core arity)
-  (and core (eql arity (core-function-arity core))
-       (not (core-function-minimum core)) (not (core-function-rest-p core))))
 
 (defun immediate-invoker-p (core)
   ;; The closure may only be invoked, never published or inspected.
@@ -3785,11 +3757,6 @@
       (emit-aggregate-reader core 1 allocation op nil (null results)
                              (list :rooted-cons (length (cddddr op)) actuals) t results))))
 
-(defun x64-reader-layout (desc)
-  (let ((variants (third desc)))
-    (when (and variants (null (cdr variants)) (null (second (car variants))))
-      (caar variants))))
-
 (defun x64-reader-forwarder (wrapper resolve)
   ;; (a b &optional c) -> (funcall (reader b) a b c). Prove the
   ;; default, argument order and multiple-value return from linked Core.
@@ -3834,60 +3801,6 @@
       (egcl.abi::reference c 0 selected)
       (egcl.abi::mark-label c miss)
       selected)))
-
-(defun x64-writer-descriptor (core)
-  ;; Admit only (SETF accessor) with an unrestricted, tagged slot.
-  ;; A mixed layout, bounds check or read-only field has a payload.
-  (when (and (fixed-core-p core 2) (null (core-function-types core)))
-    (let* ((body (core-function-operations core))
-           ;; The front end may snapshot the receiver before the value.
-           (copy (and (eq (second (first body)) :copy) (first body)))
-           (ops (if copy (cdr body) body)) (op (first ops)) (desc (fourth op)))
-      (when (and (or (not copy) (and (eql (fourth copy) 1) (>= (third copy) 2)))
-                 (= (length ops) 2) (eq (second op) :structure)
-                 (equal (cddddr op) (list (if copy (third copy) 1) 0))
-                 (eq (first desc) :write)
-                 (typep (second desc) '(unsigned-byte 27))
-                 (x64-reader-layout desc)
-                 (equal (cdadr ops) (list :return (third op))))
-        desc))))
-
-(defun x64-linked-writer (c slot desc checked-layout)
-  ;; All failure edges precede the store and preserve RDI (new value)
-  ;; and RSI (receiver) for the original mapped call.
-  (let ((miss (gensym)) (hit (gensym)) (index (second desc)))
-    (x64-guard-binding c slot miss)
-    (egcl.abi::octets c #x48 #x89 #xf0)
-    (unless (eql checked-layout (x64-reader-layout desc))
-      (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
-      (egcl.abi::octets c #x81 #x78 (- 256 egcl.abi::+instance-tag+))
-      (egcl.abi::little c (x64-reader-layout desc) 4)
-      (egcl.abi::octets c #x0f #x85)
-      (egcl.abi::reference c 0 miss))
-    ;; As in STORE-FIELD, a negative header size denotes a raw suffix.
-    (egcl.abi::octets c #x81 #x78 (- 260 egcl.abi::+instance-tag+))
-    (egcl.abi::little c (+ 2 index) 4)
-    (egcl.abi::octets c #x0f #x8c)
-    (egcl.abi::reference c 0 miss)
-    (egcl.abi::octets c #x48 #x89 #xfa)
-    (egcl.abi::emit-tagged-store c (- (* 8 (1+ index)) egcl.abi::+instance-tag+) nil)
-    (egcl.abi::octets c #x48 #x89 #xd0 #xe9)
-    (egcl.abi::reference c 0 hit)
-    (egcl.abi::mark-label c miss)
-    (cons :result hit)))
-
-(defun x64-predicate-descriptor (core)
-  ;; Return the actual symbol constant on a layout hit. Any miss must
-  ;; take the original call, including tests for inherited layouts.
-  (when (and (fixed-core-p core 1) (= (length (core-function-operations core)) 3))
-    (destructuring-bind (truth test ret) (core-function-operations core)
-      (let ((desc (fourth test)))
-        (when (and (eq (second truth) :symbol) (plusp (third truth))
-                   (eq (second test) :structure) (eq (first desc) :test)
-                   (equal (cddddr test) (list 0 (third truth)))
-                   (equal (cdr ret) (list :return (third test)))
-                   (x64-reader-layout desc))
-          (list :test (fourth truth) (third desc)))))))
 
 (defun x64-supplied-reader-home (cfg owner)
   ;; At full arity the entry count test jumps over the last default.
@@ -3990,42 +3903,6 @@
                             ((eql layout (cdr prior)) (pushnew prior shared))
                             (t (pushnew home conflicts))))))))))))
     (values sites (remove-if (lambda (pair) (member (car pair) conflicts)) shared))))
-
-(defun x64-linked-reader (c slot desc &optional checked-layout imported)
-  ;; Only a single ordinary tagged field. Other layouts, raw fields
-  ;; and redefinitions take the original mapped call with RDI untouched.
-  (when (equal desc '(:read))
-    (return-from x64-linked-reader (egcl.abi::emit-resident-read c)))
-  (let ((layout (x64-reader-layout desc)))
-    (when layout
-      (let ((miss (gensym)) (hit (gensym)))
-        (x64-guard-binding c slot miss imported)
-        (unless (eql layout checked-layout)
-          ;; LEA EAX,[RDI-tag] / TEST AL,mask
-          (egcl.abi::octets c #x8d #x47 (- 256 egcl.abi::+instance-tag+)
-                            #xa8 egcl.abi::+tag-mask+ #x0f #x85)
-          (egcl.abi::reference c 0 miss)
-          (egcl.abi::octets c #x81 #x7f (- 256 egcl.abi::+instance-tag+))
-          (egcl.abi::little c layout 4)
-          (egcl.abi::octets c #x0f #x85)
-          (egcl.abi::reference c 0 miss))
-        (if (eq (first desc) :test)
-            (progn
-              ;; After the last miss edge RDI is free. Load the symbol
-              ;; into this tagged register before returning it in RAX.
-              (egcl.abi::octets c #x48 #x8b #x3d)
-              (egcl.abi::reference c 2 (second desc))
-              (egcl.abi::octets c #x48 #x89 #xf8))
-            (let ((offset (- (* 8 (1+ (second desc))) egcl.abi::+instance-tag+)))
-              (if (< offset 128)
-                  (egcl.abi::octets c #x48 #x8b #x47 offset)
-                  (progn
-                    (egcl.abi::octets c #x48 #x8b #x87)
-                    (egcl.abi::little c offset 4)))))
-        (egcl.abi::octets c #xe9)
-        (egcl.abi::reference c 0 hit)
-        (egcl.abi::mark-label c miss)
-        hit))))
 
 (defun x64-capture-operation (core count product-import)
   ;; Only single-result leaves. A miss can replay the whole call because

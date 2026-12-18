@@ -75,7 +75,8 @@
     (when (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
       (error "Release definition ~D needs ~D homes and ~D spills"
              id (core-function-homes core) spills))
-    (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core))))
+    (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core)
+                       :reader-guard (image-accessor-guard core))))
 
 (defun profile-library-helper-p (world name core)
   ;; Keep Core only for bounded library helpers. Heat
@@ -144,7 +145,7 @@
         (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
         (sparse-heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "sparse") #-egcl nil)
         (release #+egcl (equal (egcl-ext:getenv "EGCL_IMAGE_T2") "1") #-egcl nil)
-        (archive nil)
+        (archive nil) (*image-accessors* nil)
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil) (entry nil) (serial 0) (source-session s)
@@ -437,6 +438,14 @@
         ;; complete unit. Keep direct structure accessors of profiled
         ;; helpers available for inlining without profiling each accessor.
         ;; Do this before the emission loop releases earlier callees.
+        (when (and (or release (and sparse-heat archive)) (eq egcl.abi::*machine-target* :x64))
+          (setf *image-accessors* (make-array (length names) :initial-element nil))
+          (dotimes (i (length names))
+            (let ((core (aref bodies i)))
+              (setf (aref *image-accessors* i)
+                    (or (instance-reader-descriptor core)
+                        (x64-predicate-descriptor core)
+                        (x64-writer-descriptor core))))))
         (when archive
           (let ((records (make-array (length names) :initial-element nil)))
             (setf (aref archive 1) records)

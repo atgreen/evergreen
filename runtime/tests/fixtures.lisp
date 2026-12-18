@@ -285,6 +285,19 @@
   (save-body (pathname (second sb-ext:*posix-argv*)) "NUMERIC-FAILURE-T2"
              (specialize core 309 1 nil)))
 
+(let* ((desc '(:read 1 ((#.egcl.abi::+first-instance-layout+ nil))))
+       (core (test-core 1 2 '((1 :call 1 1 0) (2 :return 1)))))
+  (egcl.abi::save-test "PACKED-READER" 2 1 1 2
+                       `((1 :structure 1 ,desc 0) (2 :return 1)))
+  (egcl.abi::save-test "PACKED-REPLACEMENT" 2 2 1 1 '((1 :return 0)))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "PACKED-CALLER"
+             (emit-assigned-x64
+              (build-assigned-machine core 1 1)
+              :reader-guard
+              (lambda (c id slot count &optional load)
+                (assert (and (= id 1) (= slot 1) (= count 1) (null load)))
+                (x64-linked-reader c slot desc)))))
+
 (let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ (0 5)))) 0 1) (2 :return 2)))
        (core (test-core 2 3 ops)))
   (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)

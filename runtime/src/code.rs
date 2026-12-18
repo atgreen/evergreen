@@ -195,6 +195,7 @@ fn protection_granule() -> usize {
     }
 }
 const NONE: i32 = 0;
+const RO: i32 = 1;
 const RW: i32 = 3;
 const RX: i32 = 5;
 const PRIVATE_ANONYMOUS: i32 = 0x22;
@@ -1490,7 +1491,7 @@ enum LinkMode {
     Helper,
     Unit,
     // The unpublished compiler window owns the writable span up to end.
-    Packed { end: usize },
+    Packed { end: usize, originals: Option<usize> },
 }
 
 impl Window {
@@ -1971,6 +1972,26 @@ impl Window {
         // Pack each uninterrupted run in this unpublished unit. Instrumented
         // bodies keep their own text and writable counter pages in slot order.
         let pack = compiler && cfg!(target_arch = "x86_64");
+        // Prebuilt callers may guard a later definition. Reserve one
+        // immutable identity table for the entire unpublished image.
+        let originals = if pack && objects.iter().any(|obj| obj.guard_definitions().next().is_some()) {
+            for def in objects.iter().flat_map(|obj| obj.guard_definitions()) {
+                let index = def.checked_sub(1).ok_or(LoadError::Fixup)? as usize;
+                if objects.get(index).ok_or(LoadError::Fixup)?.metadata.revision != 1 {
+                    return Err(LoadError::Fixup);
+                }
+            }
+            let start = w.next;
+            let bytes = (objects.len() * size_of::<usize>()).next_multiple_of(PAGE);
+            if bytes > WINDOW - start {
+                return Err(LoadError::Memory);
+            }
+            w.protect(start, bytes, RW)?;
+            w.next += bytes;
+            Some(start)
+        } else {
+            None
+        };
         let mut pending = objects.into_iter();
         let mut slot = 0;
         while !pending.as_slice().is_empty() {
@@ -1999,7 +2020,7 @@ impl Window {
             } else {
                 end = end.next_multiple_of(PAGE);
                 w.protect(first, end - first, RW)?;
-                LinkMode::Packed { end }
+                LinkMode::Packed { end, originals }
             };
             for obj in pending.by_ref().take(count) {
                 if obj.metadata.definition as usize != slot + 1 {
@@ -2009,10 +2030,18 @@ impl Window {
                 w.bind(slot as u32, id)?;
                 slot += 1;
             }
-            if let LinkMode::Packed { end } = mode {
+            if let LinkMode::Packed { end, .. } = mode {
                 w.protect(first, end - first, RX)?;
                 w.next = end;
             }
+        }
+        if let Some(start) = originals {
+            for id in 0..slot {
+                let identity = w.callable(id)?;
+                // SAFETY: this private table has one aligned word per body.
+                unsafe { w.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
+            }
+            w.protect(start, (slot * size_of::<usize>()).next_multiple_of(PAGE), RO)?;
         }
         Ok(w)
     }
@@ -2211,6 +2240,15 @@ impl Window {
                     }
                     body.start + pc as usize
                 }
+                Destination::Expected(def, slot) if packed => {
+                    let LinkMode::Packed { originals: Some(start), .. } = mode else {
+                        return Err(LoadError::Fixup);
+                    };
+                    if def.checked_sub(1) != Some(slot) || slot as usize >= self.slots {
+                        return Err(LoadError::Fixup);
+                    }
+                    start + slot as usize * size_of::<usize>()
+                }
                 Destination::Expected(def, slot) => {
                     let i = expected
                         .iter()
@@ -2264,7 +2302,7 @@ impl Window {
                 .map_err(|_| LoadError::Memory)?;
             self.inline_data.resize(staging, 0);
         }
-        if let LinkMode::Packed { end } = mode {
+        if let LinkMode::Packed { end, .. } = mode {
             if data_start > end || guard_bytes != 0 || data_size != 0 {
                 return Err(LoadError::Bounds);
             }

@@ -94,6 +94,7 @@ fn native_pipeline() {
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
+    check_packed_reader(&files);
     check_native_cards(&files);
     check_octet_guard(&files);
     array::check(&mut Window::reserve(1).unwrap(), |w, id| {
@@ -680,6 +681,32 @@ fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
     let closure = unsafe { w.invoke_values(make, &[24], None) }.unwrap()[0];
     let result = unsafe { w.invoke_values(invoke, &[closure, 36], Some(&mut [])) }.unwrap();
     assert_eq!(result, [24, 36, 2, 0]);
+}
+
+fn check_packed_reader(files: &HashMap<String, Vec<u8>>) {
+    // The guard needs a callable identity that does not exist yet
+    // when the caller is installed. Rebinding must take the slow call.
+    let caller = verify(&files["PACKED-CALLER"]).unwrap();
+    assert_eq!(caller.guard_definitions().collect::<Vec<_>>(), [2]);
+    let newer = verify(&files["PACKED-REPLACEMENT"]).unwrap();
+    assert!(matches!(
+        Window::link_compiler(vec![caller, newer], 0, &[], 0, &[]),
+        Err(LoadError::Fixup)
+    ));
+    let caller = verify(&files["PACKED-CALLER"]).unwrap();
+    let reader = verify(&files["PACKED-READER"]).unwrap();
+    let mut w = Window::link_compiler(vec![caller, reader], 0, &[], 0, &[]).unwrap();
+    check_rx(w.entry(0).unwrap());
+    let object = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[22, 44]).unwrap();
+    let next = w.install(verify(&files["PACKED-REPLACEMENT"]).unwrap()).unwrap();
+    // SAFETY: the caller accepts a tagged instance and both callees are unary.
+    unsafe {
+        assert_eq!(w.invoke(0, &[object]).unwrap()[1], 44);
+        w.bind(1, next).unwrap();
+        assert_eq!(w.invoke(0, &[object]).unwrap()[1], object);
+        w.bind(1, 1).unwrap();
+        assert_eq!(w.invoke(0, &[object]).unwrap()[1], 44);
+    }
 }
 
 fn check_mixed_packing(files: &HashMap<String, Vec<u8>>) {
