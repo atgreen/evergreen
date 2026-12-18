@@ -615,11 +615,15 @@
          (entries (and history (eq (car history) owner) (cdr history)))
          (classes (and entries (%classes (car args))))
          (known entries))
-    (when entries
-      (let ((hit (assoc classes entries :test #'equal)))
-        (when hit
-          (%check-arguments (car descriptor) (cdr hit) (cdr args))
-          (return-from %applicable-methods (cdr hit)))))
+    ;; Primitive precedence lists are shared. For a rebuilt list,
+    ;; compare the remaining lineage only after the class names match.
+    (dolist (entry entries)
+      (let ((key (car entry)))
+        (when (or (eq classes key)
+                  (and classes (eq (car classes) (car key))
+                       (equal (cdr classes) (cdr key))))
+          (%check-arguments (car descriptor) (cdr entry) (cdr args))
+          (return-from %applicable-methods (cdr entry)))))
     (loop while methods do
       (progn
         (when (if unary
