@@ -1,5 +1,33 @@
 # Application comparison with SBCL
 
+## Method selection at 618c3e9d
+
+[CL-PPCRE flamegraphs](ppcre-618c3e9d.svg) and [sampled seconds](ppcre-618c3e9d.csv)
+use the same second-request procedure as d11efd66 below. Of 605 EGCL
+and 120 SBCL samples, 3 and 2 lacked RUN, 49 and 1 had unknown leaves.
+Under SCAN, EGCL spent 0.014 user seconds selecting applicable methods,
+down from 0.235. Receiver observation fell from 0.096 to 0.043.
+A function no longer goes through Gray stream classification, and
+the method cache can serve two arguments when only the first affects
+selection. Compare absolute timings cautiously given clock variation.
+
+[Raw pairs](dispatch-618c3e9d.csv) compare d11efd66 with 618c3e9d
+using the measurement order and bootstrap procedure below. The
+[table workload](../dispatch/table.lisp) calls a generic with two
+arguments and a keyword 200,000 times after 1,000 warmup calls.
+Run it like the timestamp case. Its SBCL times are only 2–4 ms.
+
+| Median elapsed seconds | Before | After | SBCL | After / SBCL | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-PPCRE | 1.031 | 0.743 | 0.162 | 4.58× | 33% |
+| Table | 0.248 | 0.214 | 0.0025 | 85× | 14% |
+
+All four groups improved on each workload. Median paired reductions
+were 28% (95% interval 6–46%) and 25% (5–54%). The six counter
+pairs show −17.6% cycles on CL-PPCRE (−18.6 to −16.8%), +0.7%
+on CL-JSON (−0.4 to +1.1%) and −0.04% on Babel (−0.9 to +1.7%).
+Only CL-PPCRE showed a clear change in cycles.
+
 ## Constant integer fields in FORMAT at d11efd66
 
 One padded field made EGCL parse the entire constant control on every
