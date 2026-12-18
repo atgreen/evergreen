@@ -1,5 +1,23 @@
 # Application comparison with SBCL
 
+## Full suite at 3f176cce
+
+![Application medians after first-call vector maps](comparison-3f176cce.svg)
+
+All 28 [application and runtime pairs](comparison-3f176cce.tsv) passed
+three times on Linux x86-64. First audio mix fell from 2.164 s to
+15.1 ms versus 35.1 ms on SBCL. First brightness still took
+462 versus 179 ms. EGCL led on five warm or single-request rows.
+
+CL-JSON took 2.801 versus 0.801 s, or 3.50×. Saving another 1.199 s
+would reach 2×. Paired JSON counters below show no material change
+from vector maps, so the suite difference alone cannot establish
+a JSON gain. CL-PPCRE matching rose from 541 to 551 ms and Ironclad
+compilation from 7.33 to 7.84 s. Babel took 6.24× as long as SBCL.
+Idle memory remained higher on every row, including 356 versus
+35 MiB after JSON. Tests ran concurrently on separate CPU cores.
+
+
 ## First-request double vector maps at 3f176cce
 
 ![First and warm requests and matched flamegraphs](mix-3f176cce.svg)
