@@ -357,7 +357,7 @@ slots. Assign each ID before following any edge, including backedges."
             ((:push-cleanup :push-catch)
              (push nil stack)
              (edge (if (eq kind :push-cleanup) arg (fourth op)) (and depth (1+ depth))))
-            ((:bind-special :bind-progv) (push nil stack))
+            ((:bind-special :bind-symbol :bind-progv) (push nil stack))
             ((:pop-catch :end-cleanup :unbind-special :end-progv) (pop stack))
             (:cons
              (let ((frame (owner (fourth op))))
@@ -1382,6 +1382,7 @@ slots. Assign each ID before following any edge, including backedges."
            (binding-body (form vars save &optional homes named)
              (destructuring-bind (op bindings &rest body) form
                (let* ((extended vars) (raw nil) (bound 0) (specials (binding-specials body bindings))
+                      (packet (and helper-slot (not (eq egcl.abi::*target-architecture* :x86-64))))
                       (decls (type-declarations body))
                       ;; Bound declarations apply before the next LET* initializer.
                       ;; Only the check itself uses the body's optimization policy.
@@ -1397,11 +1398,13 @@ slots. Assign each ID before following any edge, including backedges."
                           (if (member (car pair) specials)
                               (progn
                                 (let ((index (symbol-index s (car pair))))
-                                  (if helper-slot
-                                      (emit :bind-progv
-                                            (new :call (funcall helper-slot :bind)
-                                                 (new :symbol index) (cdr pair)))
-                                      (emit :bind-special (cdr pair) index)))
+                                  (cond (packet
+                                         (emit :bind-progv
+                                               (new :call (funcall helper-slot :bind)
+                                                    (new :symbol index) (cdr pair))))
+                                        (helper-slot
+                                         (emit :bind-symbol (new :symbol index) (cdr pair)))
+                                        (t (emit :bind-special (cdr pair) index))))
                                 (incf bound)
                                 (setf extended (dynamic-vars (list (car pair)) extended)))
                               (progn
@@ -1426,7 +1429,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (let ((xs (declarations body extended raw))
                        (scope (dynamic-vars specials extended)))
                    (prog1 (if named (named-body xs scope save) (in-context xs scope save))
-                     (loop repeat bound do (emit (if helper-slot :end-progv :unbind-special))))))))
+                     (loop repeat bound do (emit (if packet :end-progv :unbind-special))))))))
            (simple-fixnum-p (x vars)
              (or (typep x '(signed-byte 63))
                  (let ((home (and (symbolp x) (cdr (assoc x vars)))))

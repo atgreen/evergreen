@@ -935,8 +935,9 @@
 (defun emit-control-call (c action index load-key)
   (octets c #x48 #x89 #xee #xba) ; owner = rbp, action in edx
   (little c action 4)
-  (octets c #xb9)
-  (little c index 4)
+  (when index
+    (octets c #xb9)
+    (little c index 4))
   (if load-key (funcall load-key) (octets c #x45 #x31 #xc0))
   (emit-helper c +exec-control+))
 
@@ -2911,8 +2912,14 @@
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
                (when (eq op :read-special) (store-home home 0))))
-            (:bind-progv
-             (control +ctrl-progv+ (first operands))
+            ((:bind-symbol :bind-progv)
+             (if (eq op :bind-symbol)
+                 ;; RCX carries the relocated symbol instead of an index.
+                 (emit-control-call c +ctrl-bind-symbol+ nil
+                                    (lambda ()
+                                      (load-home 1 (first operands))
+                                      (load-home 8 (second operands))))
+                 (control +ctrl-progv+ (first operands)))
              (emit #x49 #x83 #x7f +exec-pending+ 0)
              (branch #x85 transfer))
             (:end-progv (control +ctrl-end-progv+))
@@ -3073,6 +3080,7 @@
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. Landing numbers never escape their owning body.
       (when (or landings (find :bind-special operations :key #'second)
+                (find :bind-symbol operations :key #'second)
                 (find :bind-progv operations :key #'second))
         (emit-pending-conversion c #'branch transfer)
         (control +ctrl-unwind+)

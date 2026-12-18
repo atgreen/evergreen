@@ -1046,6 +1046,15 @@ in the payload. Larger copies resume in Lisp between blocks and walk
 backward when moving a range up within one string. This operation
 works without an installer context. Rebuild images and FASLs.
 
+Primitive version 71 adds CTRL_BIND_SYMBOL (17). Resident x86-64
+code passes the relocated symbol in RCX and the tagged value in R8
+to EXEC_CONTROL. The frame owner stays in RSI. The helper reserves
+one record, then installs either an indexed image binding or a movable
+symbol binding. CTRL_UNBIND restores either kind. Nonlocal exits
+use the same records. No Lisp vector or PROGV group marker is needed.
+Explicit PROGV still accepts a packet with a supplied-value count.
+Rebuild images and FASLs.
+
 Primitive version 49 adds U16LE. Both tiers read an unsigned
 little-endian word at a byte offset into a simple octet vector.
 The offset must be a nonnegative fixnum and both bytes must fall

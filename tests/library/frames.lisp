@@ -6,3 +6,13 @@
 (list (fr-sum '1+) (fr-sum #'identity))
 (let ((n 0)) (multiple-value-list (progv (progn (incf n) nil) (progn (incf n) '(42)) (values n :empty))))
 (progv '(fr-dynamic) '(17) (list (progv nil nil (symbol-value 'fr-dynamic)) (catch 'fr-exit (progv nil '(unused) (throw 'fr-exit 23))) (symbol-value 'fr-dynamic)))
+
+;; Mix single bindings, PROGV groups and nonlocal exits. The cleanup
+;; runs before the inner bindings disappear. The catch sees the outer ones.
+(progn (defparameter *fr-state* :global) t)
+(progn (defun fr-observe () (list *fr-state* *print-base*)) t)
+(progn (defun fr-bind (x) (let ((*fr-state* x) (*print-base* 8)) (setq *fr-state* (list *fr-state*)) (values (fr-observe) :done))) t)
+(list (multiple-value-list (fr-bind :local)) (fr-observe))
+(let ((*fr-state* :outer) (seen nil)) (list (catch 'fr-exit (let* ((*fr-state* :inner) (*fr-state* (list *fr-state*))) (progv '(*print-base*) '(9) (unwind-protect (throw 'fr-exit :exit) (setq seen (fr-observe)))))) seen (fr-observe)))
+(progv '(*fr-state*) '(:dynamic) (list (fr-bind :nested) (fr-observe)))
+(fr-observe)

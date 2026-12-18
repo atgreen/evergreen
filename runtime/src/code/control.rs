@@ -291,6 +291,13 @@ impl<'a> Chain<'a> {
         }
     }
 
+    /// BASE is the untagged address of a live heap object. Its header
+    /// is immutable until the next safepoint, even in a thread team.
+    unsafe fn has_symbol_header(base: usize) -> bool {
+        let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
+        crate::verify::header(SYMBOL_LAYOUT, 6).ok() == Some(header as u64)
+    }
+
     /// SYMBOL must be a valid tagged value in this execution. No poll or
     /// collection can move it during this read. Pinned symbols have a
     /// separate globals array and must never use the heap slot offset.
@@ -306,8 +313,7 @@ impl<'a> Chain<'a> {
             return Some(value);
         }
         let base = symbol - HEAP_TAG as usize;
-        let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
-        if header as u64 != crate::verify::header(SYMBOL_LAYOUT, 6).ok()? {
+        if !unsafe { Self::has_symbol_header(base) } {
             return None;
         }
         // Block 2, word 0. Use the same acquire load in team and solo mode.
@@ -925,45 +931,63 @@ pub(super) unsafe extern "C" fn control(
                 _ => unreachable!(),
             }
         },
-        CTRL_BIND | CTRL_WRITE | CTRL_READ => {
-            // LANDING carries the session's stable symbol index here.
-            if landing >= chain.globals.len() {
+        CTRL_BIND | CTRL_BIND_SYMBOL => {
+            // Resident code supplies a relocated symbol in place of the
+            // stable index used by closed image code.
+            let index = if op == CTRL_BIND_SYMBOL {
+                chain.index(landing)
+            } else if landing < chain.globals.len() {
+                Some(landing)
+            } else {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let index = landing as u32;
-            if op == CTRL_BIND {
-                let Ok(undo) = chain
-                    .records
-                    .try_reserve(1)
-                    .and_then(|_| chain.bind_pinned(index, key))
-                else {
+            // Reserve before publishing either kind of binding.
+            if chain.records.try_reserve(1).is_err() {
+                exec.pending = exec.storage_error;
+                return 0;
+            }
+            let kind = if let Some(index) = index {
+                let Ok(undo) = chain.bind_pinned(index as u32, key) else {
                     exec.pending = exec.storage_error;
                     return 0;
                 };
-                chain.records.push(Record {
-                    owner,
-                    depth: packets.depth(),
-                    landing: 0,
-                    kind: Kind::Binding(undo),
-                });
+                Kind::Binding(undo)
             } else {
-                let value = chain
-                    .special(landing, (op == CTRL_WRITE).then_some(key))
-                    .unwrap();
-                if value == MARKER_TAG as usize {
-                    exec.pending = UNBOUND_VARIABLE;
+                let symbol = landing;
+                if symbol & TAG_MASK as usize != HEAP_TAG as usize
+                    || !unsafe { Chain::has_symbol_header(symbol - HEAP_TAG as usize) }
+                {
+                    exec.pending = exec.type_error;
+                    return 0;
                 }
-                return value;
+                chain.bind_fresh(symbol, key)
+            };
+            chain.records.push(Record {
+                owner,
+                depth: packets.depth(),
+                landing: 0,
+                kind,
+            });
+        }
+        CTRL_WRITE | CTRL_READ => {
+            let Some(value) = chain.special(landing, (op == CTRL_WRITE).then_some(key)) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            if value == MARKER_TAG as usize {
+                exec.pending = UNBOUND_VARIABLE;
             }
+            return value;
         }
         CTRL_UNBIND => {
             let r = chain.records.pop().unwrap();
             assert_eq!(r.owner, owner);
-            let Kind::Binding(undo) = r.kind else {
-                unreachable!()
-            };
-            chain.bindings.restore(undo);
+            match r.kind {
+                Kind::Binding(undo) => chain.bindings.restore(undo),
+                Kind::Fresh { pair, previous } => chain.forget_fresh(pair[0], previous),
+                _ => unreachable!(),
+            }
         }
         CTRL_CATCH | CTRL_PROTECT => {
             if chain.records.try_reserve(1).is_err()

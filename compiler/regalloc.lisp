@@ -88,7 +88,7 @@
     (ssa-node-immediate node)))
 
 (defun clobbers-registers-p (op)
-  (member op '(:bind-progv :end-progv :bind-special :read-special :write-special :unbind-special
+  (member op '(:bind-symbol :bind-progv :end-progv :bind-special :read-special :write-special :unbind-special
                :call :format :structure :key-call :process-env :install-code :symbol-cell :vector-call
                :store :svstore :char-store :schar-store :forward-call :save-call :bind-values :peek-primary :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
 

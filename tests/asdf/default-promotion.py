@@ -303,11 +303,24 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
-def check_saved_cells(call, dump, disabled):
+def check_saved_cells(call, dump, disabled, promoted):
     marker = b"T2:EGCL-PACKAGES::%CURRENT-VALUE\0"
     assert call("(defvar *sample-cell* 7)") == "*SAMPLE-CELL*"
     assert call("(loop repeat 4000000 sum *sample-cell*)") == "28000000"
     assert installed(dump, marker) != disabled
+    # A single LET can bind an image symbol and a relocated symbol.
+    # Cross a moving collection before both normal and nonlocal exit.
+    assert call("(defun bind-sample (x f) (let ((*sample-cell* x) (*print-base* 8)) "
+                "(funcall f)))") == "BIND-SAMPLE"
+    assert call("(defun read-sample () *sample-cell*)") == "READ-SAMPLE"
+    assert call("(dotimes (i 12000) (bind-sample i #'read-sample))") == "NIL"
+    if not disabled:
+        promoted("bind-sample")
+    assert call("(bind-sample (list 42) (lambda () (egcl-ext:gc :full t) "
+                "(list *sample-cell* *print-base*)))") == "((42) 8)"
+    assert call("(catch 'out (bind-sample (list 43) (lambda () (egcl-ext:gc :full t) "
+                "(throw 'out (read-sample)))))") == "(43)"
+    assert call("(list *print-base* *sample-cell*)") == "(10 7)"
     # Both an image symbol and a movable symbol can have local bindings.
     for name in ("*print-base*", "*sample-cell*"):
         assert call(f"(progv '({name}) '(11) (egcl-ext:gc :full t) "
@@ -814,7 +827,7 @@ def check(work, disabled, dump=None):
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
-                check_saved_cells(call, dump, disabled)
+                check_saved_cells(call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
