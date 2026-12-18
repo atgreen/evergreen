@@ -8,7 +8,7 @@ mod grove;
 pub(crate) mod image;
 pub(crate) mod objects;
 pub(crate) mod storage;
-use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
+use crate::abi::{ALIGNMENT, CHARACTER_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, MARKER_TAG, SINGLE_TAG, TAG_MASK};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Default)]
@@ -389,11 +389,26 @@ impl ConsSpace {
         true
     }
 
-    /// A slot or element store into an eden object, without the heap
-    /// lock while threads run. False when the locked path must store it.
-    pub(crate) fn store_in_eden(&self, value: usize, index: usize, new: usize) -> bool {
-        matches!((value & TAG_MASK as usize) as u32, INSTANCE_TAG | HEAP_TAG)
-            && self.objects.store_in_eden(value, index, new).is_some()
+    /// A slot or element store or compare-and-swap that needs no barrier,
+    /// without the heap lock while threads run (see
+    /// `Objects::exchange_without_barrier`). None when the locked path
+    /// must do it.
+    pub(crate) fn exchange_without_barrier(
+        &self,
+        value: usize,
+        index: usize,
+        expected: Option<usize>,
+        new: usize,
+        nil: usize,
+    ) -> Option<usize> {
+        if !matches!((value & TAG_MASK as usize) as u32, INSTANCE_TAG | HEAP_TAG) {
+            return None;
+        }
+        // Immediates, and NIL, which is pinned, never need a card.
+        let pinned = new & 1 == 0
+            || matches!((new & TAG_MASK as usize) as u32, CHARACTER_TAG | SINGLE_TAG | MARKER_TAG)
+            || new == nil;
+        self.objects.exchange_without_barrier(value, index, expected, new, pinned)
     }
 
     pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
