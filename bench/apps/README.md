@@ -20,6 +20,25 @@ with 098953d4, CL-JSON was slower on both implementations and the
 ratio rose from 3.66× to 3.87×. These separate suite runs cannot
 isolate the cause. Use paired measurements for individual changes.
 
+## Where CL-JSON spends time at 63e53d7f
+
+![Matched CL-JSON profiles and excess time](flame-json-callables.svg)
+
+On request thirteen the application thread used 3.560 CPU seconds
+in EGCL and 0.810 in SBCL. The [breakdown](flame-json-callables.csv)
+attributes 1.365 extra seconds to decoding, 0.807 to encoding and
+0.536 to GC. Within decoding, keys account for 383 extra ms,
+strings for 317 ms, numbers for 252 ms and tokens for 241 ms.
+The profiles cover 1,740 and 432 samples, with 11 unresolved leaves
+on each side. These CPU measurements exclude compiler threads.
+
+The collector handles the lists built by both phases. In this EGCL
+build the old pair scanner calls the forwarding routine twice at
+0x40c1c7 and 0x40c1d9. A newly copied tail goes on a worklist.
+In SBCL 2.6.11, 18 samples in the list scanner land at 0x40bc68.
+It checks for an existing forwarding address, then loops back from
+0x40bc7b to 0x40bc20 to copy the next cell when space permits.
+
 ## Callable dispatch at 63e53d7f
 
 CL-PPCRE passes a scanner function to a generic function. EGCL
