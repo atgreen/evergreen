@@ -879,9 +879,16 @@ def check(work, disabled, dump=None):
             assert result, form
             return result
 
-        def worker():
-            return any(path.read_text().strip() == "egcl-t2"
-                       for path in Path(f"/proc/{proc.pid}/task").glob("*/comm"))
+        def worker_ids():
+            ids = set()
+            for path in Path(f"/proc/{proc.pid}/task").glob("*/comm"):
+                try:
+                    if path.read_text().strip() == "egcl-t2":
+                        ids.add(int(path.parent.name))
+                except FileNotFoundError:
+                    # A task may exit between directory lookup and open.
+                    continue
+            return ids
 
         def promoted(name):
             deadline = time.monotonic() + 20
@@ -939,7 +946,7 @@ def check(work, disabled, dump=None):
             assert call("(dotimes (i 1023) (probe i))") == "NIL"
             assert call("(egcl-ext:function-invoke-count 'probe)") == "1023"
             assert call("(egcl-ext:function-tier 'probe)") == "1"
-            assert not worker()
+            assert not worker_ids()
             assert call("(probe 41)") == "42"
             if disabled:
                 # Exercise both out-of-line T1 arithmetic exits and a
@@ -950,15 +957,22 @@ def check(work, disabled, dump=None):
                 assert call("(adjust most-negative-fixnum 0)") == str(-2**62 - 2)
                 assert call("(dotimes (i 20000) (probe i))") == "NIL"
                 assert call("(egcl-ext:function-tier 'probe)") == "1"
-                assert not worker()
+                assert not worker_ids()
             else:
                 promoted("probe")
-                assert worker()
+                original = worker_ids()
+                assert original
                 assert call("(probe 1.5)") == "2.5"
                 assert call("(probe most-positive-fixnum)") == str(2**62)
                 assert call('(egcl-ext:setenv "EGCL_TEST" "ok")') == '"ok"'
                 assert call('(egcl-ext:getenv "EGCL_TEST")') == '"ok"'
-                assert not worker()
+                # SETENV joins the worker. Its task can briefly remain
+                # visible in procfs. Never accept a replacement worker.
+                deadline = time.monotonic() + 1
+                while remaining := worker_ids():
+                    assert remaining <= original, (original, remaining)
+                    assert time.monotonic() < deadline, remaining
+                    time.sleep(.001)
                 assert call('(load (compile-file "loop.lisp" :verbose nil))') == "T"
                 assert call("(from-file 20000)") == "20000"
                 # Cancel an unpublished job. Its original entry must
