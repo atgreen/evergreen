@@ -1070,7 +1070,10 @@
       (helper "STRING-UPCASE" #'string-upcase)
       (helper "SUBSEQ" #'subseq)
       (helper "REPLACE" #'replace)
-      (helper "SUBTYPEP" #'subtypep)
+      (helper "SUBTYPEP"
+              (lambda (left right &optional env)
+                (checked-environment s env)
+                (subtypep left right)))
       (helper "REDUCE"
               (lambda (fn sequence &rest options)
                 (apply #'reduce (helper-designator s fn)

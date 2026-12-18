@@ -67,7 +67,9 @@
                 (t (values nil nil)))))))
 
 (defun %subtypep (left right &optional environment)
-  (%require (null environment))
+  ;; An environment, NIL or one a macro received with &ENVIRONMENT, adds no
+  ;; type definitions this global lookup does not already see.
+  (declare (ignore environment))
   #+egcl (setf left (%expand-type left) right (%expand-type right))
   (when (equal left right) (return-from %subtypep (values t t)))
   ;; The type algebra in types.lisp, when this image has it.

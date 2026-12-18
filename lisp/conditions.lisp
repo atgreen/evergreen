@@ -24,7 +24,9 @@
 ;;; A computed type is resolved at the point of the call. Unknown
 ;;; type specifiers must not silently fail a handler's match.
 (defun %basic-typep (object type &optional environment)
-  (%require (null environment))
+  ;; An environment, NIL or one a macro received with &ENVIRONMENT, adds no
+  ;; type definitions this global lookup does not already see.
+  (declare (ignore environment))
   (cond ((eq type t) t)
         ((null type) nil)
         ((%condition-name-p type) (%match object type))

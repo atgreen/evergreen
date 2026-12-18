@@ -320,7 +320,9 @@
     all))
 
 (defun %find-class (name &optional (errorp t) environment)
-  (%require (and (symbolp name) (null environment)))
+  ;; A macro's &ENVIRONMENT adds no classes to this global lookup.
+  (declare (ignore environment))
+  (%require (symbolp name))
   (or (%lookup-class (%classes-table) name nil)
       ;; A DEFSTRUCT names a class as soon as it is defined (eg2-1odt);
       ;; its STRUCTURE-CLASS is otherwise made when first needed.
