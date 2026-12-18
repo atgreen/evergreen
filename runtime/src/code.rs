@@ -1386,6 +1386,7 @@ pub struct Window {
     pool_capacity: usize,
     literal_roots: *mut [usize],
     text_state: text::TextState,
+    keyword_adoption: AtomicUsize,
     globals: Box<[AtomicUsize]>,
     plists: Box<[usize]>,
     pub conses: ConsSpace,
@@ -1531,6 +1532,7 @@ impl Window {
             dependents: Default::default(),
             strings,
             text_state: text::TextState::default(),
+            keyword_adoption: AtomicUsize::new(0),
             globals: (0..symbols)
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
@@ -2589,6 +2591,7 @@ impl Window {
         };
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(
+            &self.keyword_adoption,
             &mut self.globals,
             &self.symbols,
             &mut self.plists,

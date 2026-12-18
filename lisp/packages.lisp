@@ -804,9 +804,10 @@
 
 (defun %adopt (pkg symbol)
   (unless (symbol-package symbol)
-    (when (eq pkg (find-package "KEYWORD"))
-      (setf (%registry-adopted-keyword-p *registry*) t))
-    (%change-home symbol (%package-canonical pkg))
+    (let ((keyword (eq pkg (find-package "KEYWORD"))))
+      (when keyword (setf (%registry-adopted-keyword-p *registry*) t))
+      ;; Disable compiled ordinary reads before publishing a keyword home.
+      (%change-home symbol (%package-canonical pkg) keyword))
     (setf (gethash symbol (%registry-homes *registry*)) pkg)))
 
 (defun %detach (pkg symbol)

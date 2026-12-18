@@ -115,6 +115,10 @@
                  (not (member (fourth op) seen)))
         (let* ((slot (fourth op)) (link (aref links slot)))
           (push slot seen)
+          ;; :READ links directly to the immutable image helper. Never
+          ;; specialize a mutable function binding on its current name.
+          (when (eq link (egcl-prim::library-helper "%RESIDENT-VALUE"))
+            (push (cons slot '(:read)) readers))
           (when (and (vectorp link) (null (aref link 1)))
             (let* ((fn (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
                    (record (and fn (gethash fn *loaded-core*)))

@@ -110,6 +110,7 @@ struct GlobalRead {
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Chain<'static>, keyword_adoption) == CHAIN_KEYWORD_ADOPTION as usize);
     assert!(offset_of!(Chain<'static>, global_reads) == 0);
     assert!(offset_of!(Chain<'static>, movable_reads) == CHAIN_MOVABLE_READS as usize);
     assert!(size_of::<[usize; 2]>() == ALIGNMENT as usize);
@@ -127,6 +128,9 @@ pub(super) struct Chain<'a> {
     // Derived only from live bindings or validated heap symbols. The
     // record remains the root. Discard all copies before roots can move.
     movable_reads: [[usize; 2]; MOVABLE_READ_SLOTS as usize],
+    // All native entries for one image share this monotonic guard. Only
+    // standalone test chains created with Default can lack the pointer.
+    keyword_adoption: Option<&'a AtomicUsize>,
     tokens: Tokens,
     bindings: Table,
     globals: &'a mut [AtomicUsize],
@@ -163,12 +167,14 @@ pub(super) fn pinned_index(symbols: &[super::Symbol], symbol: usize) -> Option<u
 
 impl<'a> Chain<'a> {
     pub fn new(
+        keyword_adoption: &'a AtomicUsize,
         globals: &'a mut [AtomicUsize],
         symbols: &'a [super::Symbol],
         plists: &'a mut [usize],
         writers: &'a [usize],
     ) -> Self {
         Self {
+            keyword_adoption: Some(keyword_adoption),
             globals,
             plists,
             writers,
@@ -367,7 +373,13 @@ impl<'a> Chain<'a> {
     // A parked execution keeps its private bindings and control records.
     // The running execution alone owns the shared globals and plists.
     pub(super) fn child(&mut self) -> Chain<'_> {
-        Chain::new(self.globals, self.symbols, self.plists, self.writers)
+        Chain::new(
+            self.keyword_adoption.unwrap(),
+            self.globals,
+            self.symbols,
+            self.plists,
+            self.writers,
+        )
     }
 
     pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
@@ -802,7 +814,11 @@ pub(super) unsafe extern "C" fn symbol_cell(
             0
         });
     }
-    if let (3, &[symbol, home]) = (mode, args) {
+    if let (3, [symbol, home] | [symbol, home, _]) = (mode, args) {
+        let (symbol, home) = (*symbol, *home);
+        if args.len() == 3 && args[2] != exec.nil {
+            chain.keyword_adoption.unwrap().store(1, Ordering::Release);
+        }
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
         let changed = if chain.index(symbol).is_some() {
             let text_state = unsafe { &mut *exec.text_state.cast::<super::text::TextState>() };
@@ -1087,9 +1103,24 @@ pub(super) unsafe extern "C" fn control(
 }
 
 #[test]
+fn keyword_adoption_is_shared_across_native_entries() {
+    let adoption = AtomicUsize::new(0);
+    let mut parent = Chain::new(&adoption, &mut [], &[], &mut [], &[]);
+    parent
+        .child()
+        .keyword_adoption
+        .unwrap()
+        .store(1, Ordering::Release);
+    assert_eq!(parent.keyword_adoption.unwrap().load(Ordering::Acquire), 1);
+    let next = Chain::new(&adoption, &mut [], &[], &mut [], &[]);
+    assert_eq!(next.keyword_adoption.unwrap().load(Ordering::Acquire), 1);
+}
+
+#[test]
 fn global_read_slots_follow_the_active_bindings() {
     let mut globals = [const { AtomicUsize::new(10) }; GLOBAL_READ_SLOTS as usize + 1];
-    let mut chain = Chain::new(&mut globals, &[], &mut [], &[]);
+    let adoption = AtomicUsize::new(0);
+    let mut chain = Chain::new(&adoption, &mut globals, &[], &mut [], &[]);
     assert_eq!(chain.global_reads[0].key, 0);
     assert_eq!(chain.special(0, None), Some(10));
     assert_eq!(chain.global_reads[0].key, 1);

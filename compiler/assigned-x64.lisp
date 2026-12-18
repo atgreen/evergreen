@@ -3857,6 +3857,10 @@
                                         (instance-reader-descriptor
                                          (funcall resolve definition 1 :structure)))))
                    (layout (x64-reader-layout desc)))
+              (when (equal local '(:read))
+                (let ((origin (ssa-name-origin (copy-source (first (machine-op-inputs op))))))
+                  (when (and (instruction-p origin) (eq (instruction-op origin) :symbol))
+                    (setf (gethash id sites) (list slot local)))))
               (when (and (not unary) definition (plusp definition))
                 (let ((projection (x64-reader-forwarder
                                    (funcall resolve definition 1 :reader-forwarder) resolve)))
@@ -3876,9 +3880,39 @@
                             (t (pushnew home conflicts))))))))))))
     (values sites (remove-if (lambda (pair) (member (car pair) conflicts)) shared))))
 
+(defun x64-resident-read (c)
+  ;; As for a guarded structure reader, keep RDI intact for the mapped
+  ;; call and use only RAX and R11 as scratch. A direct :READ link has
+  ;; a symbol argument, so it cannot match an empty (zero) cache key.
+  (let ((miss (gensym)) (hit (gensym)))
+    (flet ((jne-miss ()
+             (egcl.abi::octets c #x0f #x85)
+             (egcl.abi::reference c 0 miss)))
+      (egcl.abi::octets c #x49 #x8b #x87)
+      (egcl.abi::little c egcl.abi::+exec-chain+ 4)
+      (egcl.abi::octets c #x4c #x8b #x98)
+      (egcl.abi::little c egcl.abi::+chain-keyword-adoption+ 4)
+      (egcl.abi::octets c #x49 #x83 #x3b 0)
+      (jne-miss)
+      (egcl.abi::octets c #x41 #x89 #xfb #x41 #x81 #xe3)
+      (egcl.abi::little c (* egcl.abi::+alignment+ (1- egcl.abi::+movable-read-slots+)) 4)
+      (egcl.abi::octets c #x4a #x39 #xbc #x18)
+      (egcl.abi::little c egcl.abi::+chain-movable-reads+ 4)
+      (jne-miss)
+      (egcl.abi::octets c #x4a #x8b #x84 #x18)
+      (egcl.abi::little c (+ egcl.abi::+chain-movable-reads+ egcl.abi::+word+) 4)
+      (egcl.abi::octets c #x48 #x83 #xf8 egcl.abi::+reserved-tag+
+                        #x48 #x0f #x44 #x47 (- egcl.abi::+symbol-value-offset+ egcl.abi::+heap-tag+)
+                        #x48 #x83 #xf8 egcl.abi::+marker-tag+ #x0f #x85)
+      (egcl.abi::reference c 0 hit)
+      (egcl.abi::mark-label c miss)
+      hit)))
+
 (defun x64-linked-reader (c slot desc &optional checked-layout imported)
   ;; Only a single ordinary tagged field. Other layouts, raw fields
   ;; and redefinitions take the original mapped call with RDI untouched.
+  (when (equal desc '(:read))
+    (return-from x64-linked-reader (x64-resident-read c)))
   (let ((layout (x64-reader-layout desc)))
     (when layout
       (let ((miss (gensym)) (hit (gensym)))

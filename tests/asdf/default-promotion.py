@@ -333,6 +333,10 @@ def check_saved_cells(work, call, dump, disabled, promoted):
         assert call(f"(dotimes (i 12000) ({reader}))") == "NIL"
         if not disabled:
             promoted(reader)
+            # A warm cache hit chooses the local or global word inline.
+            # The mapped call below it still handles misses and unbinding.
+            body = installed_body(dump, reader.upper())
+            assert bytes.fromhex("48 83 f8 0f 48 0f 44 47 19 48 83 f8 0d") in body, reader
         assert call(f"(progv '(*sample-cell*) nil (handler-case ({reader}) "
                     "(unbound-variable (c) (eq (cell-error-name c) '*sample-cell*))))") == "T"
         assert call(f"(let ((*sample-cell* nil)) (list ({reader}) "
@@ -370,6 +374,14 @@ def check_saved_cells(work, call, dump, disabled, promoted):
                 '(symbol-value s) (set s 11) (symbol-value s)))) '
                 '(symbol-value s)))') == "(7 (8 8 10 8 11 11) 7)"
     assert call("(list (symbol-value nil) (symbol-value t) (symbol-value :key))") == "(NIL T :KEY)"
+
+    # Exercise both promoted readers after detaching and importing the
+    # bound symbol. The resident compiler protects the KEYWORD package,
+    # so adoption into KEYWORD is covered in tests/preview/packages.lisp.
+    assert call("(let ((s '*sample-cell*) (p (make-package :cell-target :use nil))) "
+                "(unintern s) (import s p) (set s 23) "
+                "(list (read-sample) (saved-cell) "
+                "(progn (unintern s p) (set s 7) (read-sample)) (saved-cell)))") == "(23 23 7 7)"
 
 
 def check_character_reads(call, promoted):

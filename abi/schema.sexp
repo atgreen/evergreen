@@ -3,7 +3,7 @@
 
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 6) (call-version 5) (map-version 1)
- (primitive-version 71) (primitive-invalid 0) (install-helper-miss 3)
+ (primitive-version 72) (primitive-invalid 0) (install-helper-miss 3)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -35,6 +35,8 @@
  (global-read-slots 8) (global-read-stride 16) (global-read-address 8)
  ;; Each movable read entry holds a symbol and a local value or RESERVED-TAG.
  (chain-movable-reads 128) (movable-read-slots 32) (symbol-value-offset 32)
+ ;; Shared atomic flag set before a bound symbol can become a keyword.
+ (chain-keyword-adoption 640)
  (exec-control 160) (exec-chain 168) (exec-checkpoint 176)
  (exec-format 184) (exec-combine 216) (exec-pop-value 224) (exec-extend-values 232) (exec-pack 240) (exec-save-rest 248)
  (exec-instance 256) (exec-store-slot 264) (exec-vector 272)
