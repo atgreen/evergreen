@@ -16,6 +16,8 @@ use std::time::Instant;
 pub(super) enum Site {
     Named(&'static str),
     Caller(&'static Location<'static>),
+    /// An environment access: its mode and first argument.
+    Access(u32, usize),
 }
 
 impl std::fmt::Display for Site {
@@ -23,6 +25,7 @@ impl std::fmt::Display for Site {
         match self {
             Site::Named(name) => f.write_str(name),
             Site::Caller(at) => write!(f, "{}:{}", at.file(), at.line()),
+            Site::Access(mode, first) => write!(f, "access-{mode}/{first:#x}"),
         }
     }
 }

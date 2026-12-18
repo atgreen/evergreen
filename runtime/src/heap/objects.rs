@@ -1577,20 +1577,39 @@ impl Objects {
         self.exchange(value, field, None, new, nursery_cons).map(|_| ())
     }
 
-    /// Store into a slot of an object in eden without the indexes. While
-    /// threads run this needs no heap lock: eden's bounds are fixed, an
-    /// eden owner is young so the store needs no barrier, and eden objects
-    /// move only with every thread stopped. None when the owner is not an
-    /// eden slot object; the caller then takes the locked path.
-    pub(super) fn store_in_eden(&self, value: usize, index: usize, new: usize) -> Option<()> {
-        let mut obj = self.eden.object(value)?;
+    /// Store `new` into a slot or element, or with `expected` compare-and-
+    /// swap it, without the heap lock while threads run, returning the
+    /// value observed. That needs no barrier when the owner is young (in
+    /// eden or a survivor), or when it is old and `new` is an immediate or
+    /// pinned (`pinned`): no card to mark, and SATB is off in parallel
+    /// mode. The owner is found by its own header: eden's bounds are fixed
+    /// while threads run, and the old and survivor indexes change only with
+    /// every thread stopped. None sends the store to the locked path,
+    /// including owners in the fresh index, which allocation changes.
+    pub(super) fn exchange_without_barrier(
+        &self,
+        value: usize,
+        index: usize,
+        expected: Option<usize>,
+        new: usize,
+        pinned: bool,
+    ) -> Option<usize> {
+        let young = self.eden.contains(value) || self.survivors.contains_key(&value);
+        if !(young || (pinned && self.old.index.contains_key(&value))) {
+            return None;
+        }
+        let mut obj = eden_object(value & !(TAG_MASK as usize))?;
         if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
             return None;
         }
-        let field = obj.field(index)?;
         // Other threads' compiled code stores to fields with plain moves.
-        unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) }.store(new, Ordering::Relaxed);
-        Some(())
+        let field = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(obj.field(index)?)) };
+        Some(match expected {
+            Some(expected) => field
+                .compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst)
+                .unwrap_or_else(|observed| observed),
+            None => field.swap(new, Ordering::Relaxed),
+        })
     }
 
     /// Store `new`, or with `expected` compare-and-swap it, returning the

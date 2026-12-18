@@ -1464,24 +1464,25 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     value
 }
 
-/// A store into a nursery cons, or an instance slot or vector element of
-/// an object still in eden, needs no index or barrier, so no heap lock.
-/// Strings and older owners take the locked path.
+/// A store into a nursery cons, or one into an instance slot or vector
+/// element that needs no barrier (a young owner, or an immediate value),
+/// takes no heap lock. Strings and other stores take the locked path.
 unsafe extern "C" fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize, len: usize) -> usize {
     let heap = unsafe { &*(*exec).heap.cast::<ConsSpace>() };
+    let nil = unsafe { (*exec).nil };
     let stored = match *unsafe { std::slice::from_raw_parts(args, len) } {
         [cell, value] if index == 0 && cell & crate::abi::TAG_MASK as usize == crate::abi::LIST_TAG as usize => {
             heap.store_in_nursery(cell, false, value)
         }
         [object, value] if object & crate::abi::TAG_MASK as usize == crate::abi::INSTANCE_TAG as usize => {
-            heap.store_in_eden(object, index as usize, value)
+            heap.exchange_without_barrier(object, index as usize, None, value, nil).is_some()
         }
         [vector, subscript, value]
             if index == 0
                 && subscript & 1 == 0
                 && vector & crate::abi::TAG_MASK as usize == crate::abi::HEAP_TAG as usize =>
         {
-            heap.store_in_eden(vector, subscript >> 1, value)
+            heap.exchange_without_barrier(vector, subscript >> 1, None, value, nil).is_some()
         }
         _ => false,
     };
@@ -1587,20 +1588,29 @@ unsafe extern "C" fn locked_control(
 /// Environment access under the heap lock, except thread operations that
 /// only touch team state, and a compare-and-swap on a cons. Its card mark is atomic, old space grows only while the world
 /// is stopped, and SATB logging is off while threads run in parallel,
-/// so it needs no lock. Vector exchanges update the object table's
-/// dirty set and stay locked.
+/// so it needs no lock. A vector or slot exchange needs none when it needs
+/// no barrier; others update the object table's dirty set and stay locked.
 unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
     if mode == 43 && matches!(first, Some(0 | 2)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
+    }    // A compare-and-swap on a vector element or instance slot that needs
+    // no barrier: [4 object index expected new].
+    if mode == 43
+        && let &[4, object, index, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
+        && index & 1 == 0
+        && let Some(observed) = unsafe { &*(*exec).heap.cast::<ConsSpace>() }
+            .exchange_without_barrier(object, index >> 1, Some(expected), new, unsafe { (*exec).nil })
+    {
+        return observed;
     }
     // Thread operations synchronize on the team mutex. Only spawning
     // (2, 26) and the fiber list and backtrace (42, 44) allocate.
     if mode == 33 && !matches!(first, Some(2 | 26 | 42 | 44)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }
-    let _heap = team.lock_heap();
+    let _heap = team.lock_heap_named(super::lockstat::Site::Access(mode, first.unwrap_or(0)));
     unsafe { super::environment::access(exec, mode, args, len) }
 }
 

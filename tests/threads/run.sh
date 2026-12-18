@@ -20,9 +20,11 @@ done
 
 # While threads run, these need no heap lock (eg2-ynwn.21, .23): fixnum
 # division, whose result goes in the thread's buffer; single-float
-# arithmetic; exact fixnum operations that cannot allocate; and stores
-# into nursery conses. EGCL_LOCK_TRACE counts the locked fallbacks.
-trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(progn
+# arithmetic; exact fixnum operations that cannot allocate; stores into
+# nursery conses; and a compare-and-swap of a fixnum into an old vector
+# (access-43/0x4). EGCL_LOCK_TRACE counts the locked fallbacks.
+trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector 0)))
+  (egcl-ext:gc :full t)
   (mapc (function egcl-thread:join-thread)
         (loop repeat 4 collect
           (egcl-thread:make-thread
@@ -35,9 +37,10 @@ trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(progn
                     (setf (car c) i)
                     (rplacd c i))
                   (incf s (numerator i))
-                  (incf s (/ (* 2 i) 2)))))))))
+                  (incf s (/ (* 2 i) 2))
+                  (egcl-ext:atomic-incf (svref v 0)))))))))
   (uiop:quit))' 2>&1)
-for site in locked_key locked_arithmetic locked_store_slot locked_symbol_cell; do
+for site in locked_key locked_arithmetic locked_store_slot locked_symbol_cell access-43/0x4; do
     locked=$(awk -v site=$site '$NF == site {n += $2} END {print n + 0}' <<<"$trace")
     if (( locked < 1000 )); then
         echo "PASS $site without the heap lock ($locked locked)"

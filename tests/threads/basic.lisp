@@ -159,6 +159,17 @@
                        (mapc #'egcl-thread:join-thread ts)
                        (list (car cell) (svref v 0))))
 
+;; Atomic updates of an old vector's fixnum, which need no barrier and
+;; so no heap lock, lose no increments.
+(defvar *old-counter* (vector 0 0))
+(egcl-ext:gc :full t)
+(check "atomic-old" (let ((ts (loop for k below 6 collect
+                                (let ((k k))
+                                  (egcl-thread:make-thread
+                                   (lambda () (dotimes (i 20000) (egcl-ext:atomic-incf (svref *old-counter* (mod k 2))))))))))
+                      (mapc #'egcl-thread:join-thread ts)
+                      (coerce *old-counter* 'list)))
+
 ;; Doubles boxed privately by several threads survive collections,
 ;; including when stored into an old vector before their first one.
 (defvar *old-floats* (make-array 1000 :initial-element 0.0d0))
