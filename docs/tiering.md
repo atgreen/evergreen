@@ -592,8 +592,9 @@ retain their own workload forecasts.
 
 Keep new maps visible to GC and diagnostics while the main body table
 is borrowed. Append them in placement order on return. Allow up to
-16 live entry installations per invocation, reserving the final eight
-for non-internal names. A successful OSR ends admission for that invocation.
+24 live entry installations per invocation. The first 16 slots are
+shared. Reserve the final eight for non-internal names. A successful
+OSR ends admission for that invocation.
 Only one compilation runs at a time. Any eligible sampled site can
 collect a completed reply and submit its own job. If the reply belongs
 to a different site, keep it on the owner until that site returns.

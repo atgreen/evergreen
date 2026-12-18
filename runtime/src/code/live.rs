@@ -243,6 +243,23 @@ impl Live<'_> {
     }
 }
 
+// Bound the suffix per invocation. Frequent internal lookups must
+// leave room for applications that become hot later in the same run.
+fn room_for_entry(installed: usize, name: &str) -> bool {
+    const SHARED: usize = 16;
+    const RESERVED: usize = 8;
+    installed < SHARED || (installed < SHARED + RESERVED && !name.starts_with("EGCL-"))
+}
+
+#[test]
+fn reserve_final_entries_for_application_code() {
+    assert!(room_for_entry(15, "EGCL-SEQUENCE::SCAN"));
+    assert!(!room_for_entry(16, "EGCL-SEQUENCE::SCAN"));
+    assert!(room_for_entry(16, "APP::SCAN"));
+    assert!(room_for_entry(23, "APP::SCAN"));
+    assert!(!room_for_entry(24, "APP::SCAN"));
+}
+
 // A sampled entry is a non-collecting callback. It may originate in a
 // helper with an overlapping definition number, so match the pinned
 // counter address as well as the definition and binding.
@@ -261,9 +278,7 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize,
     let body = ctx.bodies.get(id)?;
     let meta = &body.metadata;
     let name = body.name.as_deref()?;
-    // Bound the suffix per invocation. Frequent internal lookups must
-    // not consume the whole budget before application code runs.
-    if live.installed.len() >= 16 || (live.installed.len() >= 8 && name.starts_with("EGCL-")) {
+    if !room_for_entry(live.installed.len(), name) {
         return None;
     }
     let base = live.base.as_ptr().addr();
