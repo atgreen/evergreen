@@ -989,3 +989,30 @@ cycles fell 0.57% while instructions rose 0.74%. The commit message
 rounded individual percentages before computing the median. The
 chart uses the full counts. The last wall time comparison above
 still puts CL-JSON at 4.23× SBCL.
+
+### CL-JSON collection frequency
+
+[Time and peak memory](nursery-197e92df.svg) and
+[all five groups](nursery-197e92df.csv) compare the standard CL-JSON
+workload in fresh processes on CPUs 2 and 3 of a Core Ultra 7 255H.
+The timed interval starts after loading and ends at BENCH-DONE.
+Peak resident memory includes setup and ends before the idle collection.
+Each group includes all five settings in the recorded order.
+
+The default executable is 197e92df. For the two experimental settings,
+vary the 4 MiB minimum in ConsSpace::compiler and the 8 MiB
+COMPILER_NURSERY budget together, including the Eden capacity and Grove
+grace interval derived from that budget. The probe selected these values
+at process startup and left promotion budgets unchanged. The two spaces
+can trigger collection independently. SBCL 2.6.11 uses a 1 GiB dynamic
+space. For the smaller setting, set SB-EXT:BYTES-CONSED-BETWEEN-GCS
+to 8388608 after setup. Leave dynamic space unchanged.
+
+EGCL TIME measures pauses in the invoking heap. SBCL uses the change
+in SB-EXT:*GC-REAL-TIME* and counts after-GC hooks. A separate EGCL
+trace counted pauses across heaps, so the CSV omits that count.
+CPU seconds cover all threads. Allocation counters are implementation
+specific. Subtracting reported GC leaves a median 3.276 s on default
+EGCL versus 0.819 s on default SBCL. Background work can overlap the
+timed interval. The 32 + 64 MiB setting ranged from 2.87 to 3.94 s,
+so small differences between larger budgets remain uncertain.
