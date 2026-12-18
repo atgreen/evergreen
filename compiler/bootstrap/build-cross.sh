@@ -141,7 +141,7 @@ mv -f -- "$out/core" "$image.core"
 # Bundle ASDF exactly as build-cold.sh --bundle does.
 work=$(mktemp -d "$root/target/$triple/release/.asdf-repl.XXXXXXXX")
 trap 'rm -rf -- "$out" "$work"' EXIT
-cat lisp/asdf.lisp lisp/gray-streams.lisp lisp/ffi.lisp lisp/posix.lisp lisp/sockets.lisp lisp/port-extensions.lisp lisp/mop-protocol.lisp compiler/bootstrap/asdf-repl.lisp >"$work/repl.lisp"
+cat lisp/asdf.lisp lisp/gray-streams.lisp lisp/ffi.lisp lisp/posix.lisp lisp/sockets.lisp lisp/port-extensions.lisp lisp/mop-protocol.lisp lisp/macroexpand-all.lisp compiler/bootstrap/asdf-repl.lisp >"$work/repl.lisp"
 (
     cd "$work"
     env -i PATH=/nonexistent HOME="$work" QEMU_LD_PREFIX="$qroot" EGCL_T1_HEAT=0 \

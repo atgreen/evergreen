@@ -991,10 +991,23 @@
                 (svref new 28) (+ count 2))
           new))))
 
+;;; The standard method of NO-APPLICABLE-METHOD (CLHS 7.6.6).
+(defun %standard-no-applicable-method (next generic-function &rest arguments)
+  (declare (ignore next))
+  (error "No applicable method for ~S with arguments ~S" generic-function arguments))
+
+;;; No method applies to ARGS: call NO-APPLICABLE-METHOD, whose methods
+;;; may return the call's values. Through its symbol, so the MOP unit
+;;; links before the generic's entry exists.
+(defun %no-method-applies (name args)
+  (if (and (fboundp 'no-applicable-method) (fboundp name))
+      (apply 'no-applicable-method (fdefinition name) args)
+      (error "No applicable method for ~A" name)))
+
 (defun %select-secondary (cache class a b name methods descriptor history)
   (let* ((args (list a b))
          (sorted (%applicable-methods methods args descriptor)))
-    (cond ((null sorted) (error "No applicable method for ~A" name))
+    (cond ((null sorted) (%no-method-applies name args))
           ((cdr sorted) (%invoke-chain name methods descriptor sorted nil t args))
           (t
            (let ((fn (second (car sorted))))
@@ -1055,7 +1068,7 @@
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
     (let ((sorted (%applicable-methods methods args descriptor)))
-      (if (not sorted) (error "No applicable method for ~A" name))
+      (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
       (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
@@ -1302,7 +1315,7 @@
 
 (defun %combined-dispatch (name state args)
   (let ((sorted (%applicable-methods (car state) args (cdr state))))
-    (unless sorted (error "No applicable method for ~A" name))
+    (unless sorted (return-from %combined-dispatch (%no-method-applies name args)))
     (unless (%read-cell '*effective-methods* nil)
       (setf *effective-methods* (make-hash-table :test 'equal)))
     (let* ((table *effective-methods*)
