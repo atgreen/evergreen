@@ -1272,6 +1272,14 @@ slots. Assign each ID before following any edge, including backedges."
                         (or (eq fact 'fixnum) (and (consp fact) (eq (car fact) 'integer))))
                (cons spec (if (eq fact 'fixnum) (target-fixnum-interval s fact) (cdr fact)))))
            (the-assertion (spec)
+             ;; THE checks only the primary value. Of a VALUES type, that is
+             ;; its first type when required; after &OPTIONAL or &REST, or
+             ;; with none, the primary may be absent and there is no fact.
+             (when (and (consp spec) (member (car spec) (list 'values (standard-name s "VALUES"))))
+               (let ((first (second spec)))
+                 (setf spec (if (and (cdr spec) (not (member first lambda-list-keywords)))
+                                first
+                                t))))
              (let ((fact (check-type-spec spec)))
                (when (plusp (second (assoc 'safety (environment-policy env))))
                  (integer-assertion spec fact))))
