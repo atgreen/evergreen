@@ -24,3 +24,13 @@
       (type-of (make-array 2 :fill-pointer 1)))
 (let ((v (make-array 3 :element-type 'double-float :initial-element 0d0)))
   (typep v (type-of v)))
+;; Reuse the same generic after closing both directions of string streams.
+(progn (defgeneric classify-stream (stream)) nil)
+(progn (defmethod classify-stream ((stream stream)) :stream) nil)
+(progn (defmethod classify-stream ((stream string-stream)) :string) nil)
+(let* ((in (make-string-input-stream "x")) (out (make-string-output-stream))
+       (streams (list in out (make-broadcast-stream out) (make-two-way-stream in out)))
+       (open-kinds (mapcar #'classify-stream streams)))
+  (close in)
+  (close out)
+  (list open-kinds (mapcar #'classify-stream streams)))
