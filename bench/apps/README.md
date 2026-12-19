@@ -1,5 +1,49 @@
 # Application comparison with SBCL
 
+## Why hot library code stayed in T1 at 430b91c4
+
+![Twelfth request with default and broader T2 selection and SBCL](flame-retention-430b91c4.svg)
+
+**Keep the default selection rule.** The image builder saved compiler
+data for 3 of 247 named sequence functions and 27 of 186 numeric
+functions. The rest could run indefinitely without becoming T2
+candidates. A private build retained both families up to 384 Core
+operations each, covering 244 and 185 functions respectively. It
+increased the executable from 58,547,456 to 60,409,680 bytes.
+
+[Diagnostic builds](coverage-430b91c4.csv) logged selection during
+image construction, heat at input boundaries and installed names in
+the JIT map. Heat can exceed the threshold between observations.
+After 12 CL-JSON requests, sequence and numeric T2 names rose from
+7 to 68. Newly covered names accounted for 335 ms of T1 leaf time in
+the earlier default profile. This measures opportunity, not savings.
+On x86-64, %JOIN grew from 3,523 bytes and 161 frame references in
+T1 to 3,663 bytes and 210 in T2. SBCL's string concatenation helper
+used 846 bytes and five RBP references. The EGCL helper handles
+several result types. %CHAR-UPCASE shrank from 701 to 374 bytes
+but still had five static calls against zero in SBCL's 122 bytes.
+
+[Release pairs](retention-430b91c4.csv) excluded diagnostic logging.
+Each batch alternated two persistent processes for 12 checked requests.
+The first used CPUs 2–3, the repeat 4–5 with opposite starting order.
+After request one the application thread was pinned to the first CPU
+of each pair. The table shows median paired changes for requests 7–12.
+Intervals resample the six pairs 10,000 times with seed 430. They
+describe within-process variability, not independent launches.
+
+| Application | Elapsed on 2–3 (95% interval) | Elapsed on 4–5 (95% interval) | Main thread cycles, both batches |
+|---|---:|---:|---:|
+| CL-JSON | +2.5% (+0.7 to +6.2%) | −2.0% (−18.2 to +10.9%) | +4.3%, +2.4% |
+| CL-PPCRE | +2.0% (+0.4 to +5.4%) | −1.0% (−3.4 to +2.2%) | +3.9%, −0.9% |
+| Babel | −8.2% (−59.9 to +9.2%) | −1.7% (−2.7 to +0.04%) | −5.1%, −1.9% |
+
+CL-JSON branch misses rose 14.5% and 13.8%. Resident memory rose
+on every workload. Separate [frame-pointer profiles](flame-retention-430b91c4.csv)
+on CPUs 0–1 put 0.447 s in T1 and 1.027 s in T2 outside GC for the
+trial. The default took an unusually high 3.94 s of main-thread user
+CPU compared with 2.50 s earlier. Concurrent work on other cores
+and variable machine load limit comparisons of individual profiles.
+
 ## How much does promotion help?
 
 ![Elapsed times over twelve requests in each process](tiers-7202cce8.svg)
