@@ -368,12 +368,14 @@
                    (if collect-body (funcall collect-body bytes pools core descriptors)
                        (let* ((method (and (eq kind :method)
                                            (<= (length (core-function-operations core)) 5)))
-                              (fields (and (or name published-name method) (packed-core-fields core)))
+                              (fields (and (or name published-name method) *retain-definition-core*
+                                           (packed-core-fields core)))
                               (input (live-helper-pools pools fields (null name)))
                               (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
-                         (cond (name (retain-loaded-core fn name (vector pools fields)))
+                         (cond ((not fields))
+                               (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
                                 (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))

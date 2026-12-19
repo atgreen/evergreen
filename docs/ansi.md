@@ -125,8 +125,8 @@ Each package below is built into `target/release/egcl`.
 
 | Package | Contents | Documentation |
 |---|---|---|
-| EGCL-EXT | `SAVE-LISP-AND-DIE`, `*INIT-HOOKS*`, `RUN-PROGRAM`, `GETENV`, `SETENV`, `GETCWD`, `CHDIR`, `GC`, `FINALIZE`, `CANCEL-FINALIZATION`, `CAS`, `ATOMIC-INCF`, `ATOMIC-DECF`, `STRING-TO-OCTETS`, `OCTETS-TO-STRING`, `INFLATE`, `GET-PRECISE-TIME`, `REAL-TIME-NANOSECONDS`, `FLOAT-TRAPS`, `HASH-TABLE-WEAKNESS`, `FUNCTION-LAMBDA-LIST`, `*INVOKE-DEBUGGER-HOOK*`, tiering and event diagnostics | [runtime-tools.md](runtime-tools.md), [concurrency.md](concurrency.md) |
-| EGCL-THREAD | Threads, mutexes, condition variables, semaphores, `INTERRUPT-THREAD`, `PRINT-THREAD-BACKTRACE` | [concurrency.md](concurrency.md) |
+| EGCL-EXT | `SAVE-LISP-AND-DIE`, `*INIT-HOOKS*`, `RUN-PROGRAM`, `GETENV`, `SETENV`, `GETCWD`, `CHDIR`, `GC`, `FINALIZE`, `CANCEL-FINALIZATION`, `CAS`, `ATOMIC-INCF`, `ATOMIC-DECF`, `STRING-TO-OCTETS`, `OCTETS-TO-STRING`, `INFLATE`, `GET-PRECISE-TIME`, `REAL-TIME-NANOSECONDS`, `FLOAT-TRAPS`, `HASH-TABLE-WEAKNESS`, `FUNCTION-LAMBDA-LIST`, `DEFINITION-SOURCE`, `COMPUTE-BACKTRACE` and the frame API, `*INVOKE-DEBUGGER-HOOK*`, tiering and event diagnostics | [runtime-tools.md](runtime-tools.md), [tooling.md](tooling.md#swank-backend-support), [concurrency.md](concurrency.md) |
+| EGCL-THREAD | Threads, mutexes, condition variables, semaphores, `INTERRUPT-THREAD`, `TERMINATE-THREAD`, `PRINT-THREAD-BACKTRACE` | [concurrency.md](concurrency.md) |
 | EGCL-CONCURRENCY | Semaphores, queues, mailboxes and gates with SB-CONCURRENCY's interface | [concurrency.md](concurrency.md#egcl-concurrency) |
 | EGCL-FIBER | Fibers and scheduler groups | [concurrency.md](concurrency.md) |
 | EGCL-MOP | The metaobject protocol, as closer-mop expects | [extensions.md](extensions.md) |
@@ -154,10 +154,12 @@ report. There the REPL catches an unhandled `ERROR` without calling
 `*DEBUGGER-HOOK*`; only explicit `INVOKE-DEBUGGER` and `BREAK` reach it.
 
 `EGCL-EXT:FUNCTION-LAMBDA-LIST` returns a lambda list and `T`, or `NIL`
-and `NIL`. Generic functions report their declared lambda list. Native
-code keeps only argument counts, so an ordinary function reports
-positional names, for example `(ARG0 &OPTIONAL ARG1 &REST MORE)`.
-`&KEY` parameters appear as `&REST`.
+and `NIL`. `DEFUN`, `DEFMACRO` and `DEFGENERIC` record the lambda list as
+written. Other native code keeps only argument counts, so a function
+made some other way reports positional names, for example
+`(ARG0 &OPTIONAL ARG1 &REST MORE)`, with `&KEY` parameters as `&REST`.
+`EGCL-EXT:DEFINITION-SOURCE`, the frame API and DEBUG 2 are described in
+[tooling.md](tooling.md#swank-backend-support).
 
 ### Modules
 

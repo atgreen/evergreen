@@ -403,18 +403,106 @@
 
 (in-package :egcl-ports)
 
+;;; Definitions. The compiler notes each DEFUN, DEFMACRO, DEFGENERIC,
+;;; DEFMETHOD, DEFVAR, DEFPARAMETER, DEFCONSTANT, DEFCLASS, DEFSTRUCT,
+;;; DEFINE-CONDITION, DEFTYPE, DEFINE-COMPILER-MACRO, DEFSETF,
+;;; DEFINE-SETF-EXPANDER, DEFINE-MODIFY-MACRO, DEFINE-METHOD-COMBINATION,
+;;; DEFINE-SYMBOL-MACRO and DEFPACKAGE it processes from source LOAD,
+;;; EVAL or the REPL at once, and COMPILE-FILE's from a load action at
+;;; the end of the FASL (compiler/bootstrap/expand.lisp). A note keeps the
+;;; lambda list as written, and the file, the character offset of the
+;;; top-level form and the form path when source tracking is on.
+
+(defvar *source-tracking-policy* t
+  "When definitions record their source location: T always, NIL never,
+or (DEBUG n) when the DEBUG quality in effect is at least n. Lambda lists
+are recorded regardless. Bind it to NIL before building an image that
+should not carry pathnames.")
+
+(defvar *source-file* nil
+  "The file EVAL attributes definitions to, a pathname or namestring, or NIL.")
+
+(defvar *source-position* nil
+  "The character offset in *SOURCE-FILE* EVAL attributes definitions to.")
+
+;;; (KIND . NAME) => #(LAMBDA-LIST FILE OFFSET PATH)
+(defvar *definitions* (make-hash-table :test 'equal :synchronized t))
+
+(defun forget-loaded-core (function)
+  ;; A DEBUG 2 function keeps its arguments: give the optimizer no Core
+  ;; to inline it into callers or promote it to T2 from.
+  (let* ((xc (find-package "EGCL.XC"))
+         (table (and xc (find-symbol "*LOADED-CORE*" xc))))
+    (when (and table (boundp table) (hash-table-p (symbol-value table)) (functionp function))
+      (remhash function (symbol-value table)))))
+
+(defun %note-definitions (notes)
+  (dolist (note notes)
+    (destructuring-bind (kind name lambda-list file offset path &optional debugp) note
+      (setf (gethash (cons kind name) *definitions*) (vector lambda-list file offset path))
+      (when (and debugp (eq kind :function) (fboundp name))
+        (forget-loaded-core (fdefinition name))))))
+
+(defun clear-definition-sources ()
+  "Forget every recorded source location, keeping lambda lists."
+  (maphash (lambda (key entry)
+             (declare (ignore key))
+             (setf (svref entry 1) nil (svref entry 2) nil (svref entry 3) nil))
+           *definitions*)
+  (values))
+
+(defun definition-entry (kind name)
+  (gethash (cons kind name) *definitions*))
+
+(defun lambda-list-arity (list)
+  ;; (REQUIRED . MAXIMUM) as EXPLAIN-OPTIMIZATION reports it.
+  (let ((required 0) (optional 0) (state :required))
+    (dolist (p list (cons required (+ required optional)))
+      (case p
+        (&optional (setf state :optional))
+        ((&rest &body &key) (return (cons required nil)))
+        (&aux (return (cons required (+ required optional))))
+        (&allow-other-keys)
+        (t (if (eq state :required) (incf required) (incf optional)))))))
+
+(defun ordinary-lambda-list (name function)
+  ;; The recorded lambda list of the DEFUN that made FUNCTION, if FUNCTION
+  ;; is still NAME's definition and takes the arguments it says.
+  (let ((entry (definition-entry :function name)))
+    (when (and entry (listp (svref entry 0))
+               (ignore-errors (eq (fdefinition name) function)))
+      (let ((arity (getf (egcl-ext:explain-optimization function) :arity))
+            (list (svref entry 0)))
+        (when (or (null arity) (equal arity (lambda-list-arity list))
+                  (and (null (cdr arity)) (null (cdr (lambda-list-arity list)))
+                       (eql (car arity) (car (lambda-list-arity list)))))
+          (values list t))))))
+
+(defun macro-definition (symbol)
+  ;; MACRO-FUNCTION, which code built with the image cannot call directly.
+  (let ((reader (find-symbol "READ-MACRO-FUNCTION" "EGCL.XC")))
+    (and reader (fboundp reader) (funcall reader symbol))))
+
 (defun function-lambda-list (function)
   "The lambda list of FUNCTION, a function or function name, and T, or NIL
-and NIL when unknown. Native code keeps only its argument counts, so an
-ordinary function's list names its parameters by position:
-(ARG0 ARG1 &OPTIONAL ARG2 &REST MORE)."
-  (let ((f (cond ((functionp function) function)
-                 ;; FDEFINITION of a macro or special operator signals.
-                 ((and (or (symbolp function) (consp function)) (fboundp function))
-                  (handler-case (fdefinition function) (error () nil))))))
-    (cond ((null f) (values nil nil))
+and NIL when unknown. DEFUN, DEFMACRO and DEFGENERIC record theirs. Other
+native code keeps only its argument counts, so its list names parameters
+by position: (ARG0 ARG1 &OPTIONAL ARG2 &REST MORE)."
+  (let* ((name (if (functionp function) (nth-value 2 (function-lambda-expression function)) function))
+         (macro (and (symbolp function) (not (special-operator-p function)) (macro-definition function)))
+         (f (cond ((functionp function) function)
+                  (macro nil)
+                  ;; FDEFINITION of a macro or special operator signals.
+                  ((and (or (symbolp function) (consp function)) (fboundp function))
+                   (handler-case (fdefinition function) (error () nil))))))
+    (cond (macro
+           (let ((entry (definition-entry :macro function)))
+             (if (and entry (listp (svref entry 0))) (values (svref entry 0) t) (values nil nil))))
+          ((null f) (values nil nil))
           ((typep f 'generic-function)
            (values (egcl-mop:generic-function-lambda-list f) t))
+          ((and name (nth-value 1 (ordinary-lambda-list name f)))
+           (values (ordinary-lambda-list name f) t))
           (t
            (let ((arity (getf (egcl-ext:explain-optimization f) :arity)))
              (if arity
@@ -428,6 +516,197 @@ ordinary function's list names its parameters by position:
                              t)))
                  (values nil nil)))))))
 
-(import '(function-lambda-list) :egcl-ext)
-(export '(function-lambda-list) :egcl-ext)
+(defparameter *definition-kinds*
+  '(:function :generic-function :macro :compiler-macro :variable :constant :symbol-macro
+    :class :structure :condition :type :setf-expander :method-combination :package))
+
+(defun specializer-name (specializer)
+  (if (typep specializer 'class)
+      (class-name specializer)
+      (list 'eql (egcl-mop:eql-specializer-object specializer))))
+
+(defun definition-key (object kind)
+  ;; The (KIND . NAME) keys OBJECT may be recorded under, most likely first.
+  (cond ((typep object 'method)
+         (let ((gf (egcl-mop:method-generic-function object)))
+           (and gf (list (cons :method (list (egcl-mop:generic-function-name gf)
+                                             (method-qualifiers object)
+                                             (mapcar #'specializer-name
+                                                     (egcl-mop:method-specializers object))))))))
+        ((typep object 'generic-function)
+         (list (cons :generic-function (egcl-mop:generic-function-name object))))
+        ((functionp object)
+         (let ((name (nth-value 2 (function-lambda-expression object))))
+           (and name (list (cons :function name)))))
+        ((typep object 'class)
+         (let ((name (class-name object)))
+           (mapcar (lambda (k) (cons k name)) '(:class :structure :condition))))
+        ((packagep object) (list (cons :package (package-name object))))
+        ((and (stringp object) (eq kind :package)) (list (cons :package object)))
+        (kind (list (cons kind (if (eq kind :package) (string object) object))))
+        (t (mapcar (lambda (k) (cons k (if (eq k :package) (string object) object)))
+                   *definition-kinds*))))
+
+(defun definition-source (name &optional kind)
+  "Where NAME was defined: the file's namestring, the character offset of
+the top-level form and the form path, or NIL. NAME is a function name,
+symbol or package name, or a function, generic function, method, class
+or package. KIND is one of :FUNCTION :GENERIC-FUNCTION :MACRO
+:COMPILER-MACRO :VARIABLE :CONSTANT :SYMBOL-MACRO :CLASS :STRUCTURE
+:CONDITION :TYPE :SETF-EXPANDER :METHOD-COMBINATION :PACKAGE or
+:METHOD, with NAME (GENERIC-NAME QUALIFIERS SPECIALIZER-NAMES). Without
+KIND, the first kind of definition found."
+  (dolist (key (definition-key name kind) nil)
+    (let ((entry (gethash key *definitions*)))
+      (when (and entry (svref entry 1))
+        (return (values (svref entry 1) (svref entry 2) (svref entry 3)))))))
+
+;;; Frames. A backtrace is captured from the thread's Lisp frames, as
+;;; PRINT-THREAD-BACKTRACE records them, innermost first. Each frame
+;;; keeps its code's printed name, definition number and offset, and,
+;;; for a DEFUN compiled at DEBUG 2 or more, the arguments it received.
+;;; Inside CALL-WITH-DEBUGGING-ENVIRONMENT the frames are captured once,
+;;; so the indices COMPUTE-BACKTRACE gives stay valid.
+
+;;; At DEBUG 2 or more each DEFUN binds this to ((NAME . ARGUMENTS) .
+;;; outer entries) around its body (compiler/bootstrap/expand.lisp).
+(defvar *frame-arguments* nil)
+
+(defvar *debugger-frames* nil)
+
+(defstruct (frame (:constructor make-frame (index text definition offset)) (:copier nil))
+  index text definition offset (arguments nil) (arguments-p nil))
+
+(defun parse-frame-line (line)
+  ;; "  I: NAME [definition D +OFFSET]"
+  (let ((colon (position #\: line)) (open (search " [definition " line :from-end t)))
+    (when (and colon open (> open colon))
+      (let* ((text (subseq line (+ colon 2) open))
+             (plus (position #\+ line :start open))
+             (close (position #\] line :from-end t)))
+        (list text
+              (parse-integer line :start (+ open 13) :end (and plus (1- plus)) :junk-allowed t)
+              (and plus close (parse-integer line :start (1+ plus) :end close :junk-allowed t)))))))
+
+(defparameter *frame-boundaries*
+  '("EGCL-PORTS::CAPTURE-FRAMES" "EGCL-PORTS::COMPUTE-BACKTRACE"
+    "EGCL-PORTS::CALL-WITH-DEBUGGING-ENVIRONMENT"))
+
+(defun capture-frames (&optional (boundaries *frame-boundaries*))
+  ;; The frames below the innermost one named in BOUNDARIES, renumbered
+  ;; from 0, with arguments matched by name to DEBUG 2 entries.
+  (let* ((text (with-output-to-string (out)
+                 (egcl-thread:print-thread-backtrace (egcl-thread:current-thread)
+                                                     :stream out :count 100000)))
+         (lines (with-input-from-string (in text)
+                  (read-line in nil)
+                  (loop for line = (read-line in nil) while line
+                        for parsed = (parse-frame-line line) when parsed collect parsed)))
+         (cut (position-if (lambda (entry) (member (first entry) boundaries :test #'string=))
+                           lines))
+         (entries *frame-arguments*))
+    (when cut
+      (setf lines (nthcdr (1+ cut) lines))
+      ;; The boundary's callers inside this file, and the image's call
+      ;; adapter (#:LAMBDAn) below them, are not the caller's frames.
+      (loop while (and lines (or (member (first (first lines)) boundaries :test #'string=)
+                                 (eql 0 (search "#:LAMBDA" (first (first lines))))))
+            do (pop lines)))
+    (loop for (text definition offset) in lines
+          for index from 0
+          collect (let ((frame (make-frame index text definition offset))
+                        (name (frame-name-from-text text)))
+                    (let ((match (and name (member name entries :key #'car :test #'equal))))
+                      (when match
+                        (setf (frame-arguments frame) (copy-list (cdar match))
+                              (frame-arguments-p frame) t
+                              entries (cdr match))))
+                    frame))))
+
+(defun frame-name-from-text (text)
+  (let* ((setf-p (and (> (length text) 5) (string= "SETF-" text :end2 5)))
+         (start (if setf-p 5 0))
+         (colons (search "::" text :start2 start)))
+    (when colons
+      (let* ((home (subseq text start colons))
+             (package (and (string/= home "#") (find-package home)))
+             (symbol (and package (find-symbol (subseq text (+ colons 2)) package))))
+        (and symbol (if setf-p (list 'setf symbol) symbol))))))
+
+(defun call-with-debugging-environment (function)
+  "Call FUNCTION with the frames below this call captured once, so that
+COMPUTE-BACKTRACE gives the same frames, with the same indices, until it
+returns. A Swank backend's CALL-WITH-DEBUGGING-ENVIRONMENT."
+  (let ((*debugger-frames* (coerce (capture-frames) 'vector)))
+    (funcall function)))
+
+(defun compute-backtrace (start end)
+  "The frames from index START below END, or to the outermost when END is
+NIL, innermost first. Frame 0 is the caller of COMPUTE-BACKTRACE, or of
+CALL-WITH-DEBUGGING-ENVIRONMENT when inside one."
+  (check-type start (integer 0))
+  (check-type end (or null (integer 0)))
+  (let* ((frames (or *debugger-frames* (coerce (capture-frames) 'vector)))
+         (end (min (length frames) (or end (length frames)))))
+    (if (< start end) (coerce (subseq frames start end) 'list) nil)))
+
+(defun frame-name (frame)
+  "The name of the function FRAME runs, a symbol or (SETF symbol), or
+NIL. A name that does not resolve to a symbol is returned as a string."
+  (let ((text (frame-text frame)))
+    (or (frame-name-from-text text)
+        (and (string/= text "<lambda>") text))))
+
+(defun frame-function (frame)
+  "The current definition of FRAME's function name, or NIL."
+  (let ((name (frame-name-from-text (frame-text frame))))
+    (and name (not (and (symbolp name) (or (special-operator-p name) (macro-definition name))))
+         (ignore-errors (fdefinition name)))))
+
+(defun frame-arguments-available-p (frame)
+  "True when FRAME-ARGUMENTS knows FRAME's arguments: its function was
+compiled with DEBUG 2 or more."
+  (frame-arguments-p frame))
+
+(defun print-frame (frame stream)
+  "Print FRAME as a call: (NAME ARG...), or (NAME ...) without arguments."
+  (let ((name (frame-name frame)) (*print-length* (or *print-length* 10)) (*print-level* (or *print-level* 4)))
+    (if (frame-arguments-p frame)
+        (format stream "(~S~{ ~S~})" (or name :lambda) (frame-arguments frame))
+        (format stream "(~S ...)" (or name :lambda))))
+  frame)
+
+;;; As SB-THREAD:TERMINATE-THREAD: unwind THREAD at its next safepoint,
+;;; running its UNWIND-PROTECT cleanups. JOIN-THREAD then signals an
+;;; error, as for a thread that failed. A parked thread wakes for it.
+(defun terminate-thread (thread)
+  "Make THREAD unwind and exit at its next safepoint."
+  (check-type thread egcl-thread:thread)
+  ;; The main thread has no thread function to leave.
+  (when (eq thread (first (egcl-thread:all-threads)))
+    (error "Cannot terminate the main thread"))
+  (if (eq thread (egcl-thread:current-thread))
+      (throw :egcl-thread-unhandled :egcl-thread-unhandled)
+      (when (egcl-thread:thread-alive-p thread)
+        (handler-case
+            (egcl-thread:interrupt-thread
+             thread (lambda () (throw :egcl-thread-unhandled :egcl-thread-unhandled)))
+          (error () nil))))
+  thread)
+
+(import '(terminate-thread) :egcl-thread)
+(export '(terminate-thread) :egcl-thread)
+(import '(compute-backtrace call-with-debugging-environment frame frame-p frame-index
+          frame-name frame-function frame-arguments frame-arguments-available-p print-frame)
+        :egcl-ext)
+(export '(compute-backtrace call-with-debugging-environment frame frame-p frame-index
+          frame-name frame-function frame-arguments frame-arguments-available-p print-frame)
+        :egcl-ext)
+
+(import '(function-lambda-list definition-source clear-definition-sources
+          *source-tracking-policy* *source-file* *source-position*)
+        :egcl-ext)
+(export '(function-lambda-list definition-source clear-definition-sources
+          *source-tracking-policy* *source-file* *source-position*)
+        :egcl-ext)
 (in-package :cl-user)

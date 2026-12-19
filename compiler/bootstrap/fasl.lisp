@@ -855,6 +855,8 @@
          (symbols (make-hash-table :test #'equal))
          (data (make-array 64 :adjustable t :fill-pointer 0))
          (root (copy-environment (session-root s)))
+         (*definition-file* (namestring *compile-file-truename*))
+         (*definition-notes* (list nil))
          (warnings-p nil) (failure-p nil))
     (when (and (probe-file path)
                (equal (namestring *compile-file-truename*) (namestring (truename path))))
@@ -898,7 +900,11 @@
               (with-open-file (file input :element-type '(unsigned-byte 8))
                 (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
                 (with-input-from-string (in (source-text file))
-                  (process-source s in print))))))))
+                  (process-source s in print))
+                ;; Record the file's definitions once all are loaded.
+                (when (car *definition-notes*)
+                  (let ((notes (nreverse (car *definition-notes*))) (*definition-notes* nil))
+                    (process-top-level s (list (definition-recorder) (list 'quote notes)))))))))))
     (write-native-file path data)
     (let ((output (truename path)))
       (when verbose
