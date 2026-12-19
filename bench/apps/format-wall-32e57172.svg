@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1130" height="365" viewBox="0 0 1130 365" font-family="DejaVu Sans,sans-serif" fill="#152c41"><title>Single-conversion FORMAT and elapsed time</title><rect width="1130" height="365" fill="#fafbfc"/>
+<text x="32" y="44" font-size="26" font-weight="700">Single-conversion FORMAT   /   Warm elapsed time</text>
+<text x="32" y="78" font-size="17" font-weight="400">Median change across 12 paired requests per row. Horizontal lines show 95% bootstrap intervals.</text>
+<text x="32" y="126" font-size="16" font-weight="700">Application</text>
+<text x="313" y="126" font-size="16" font-weight="700">Before</text>
+<text x="410" y="126" font-size="16" font-weight="700">After</text>
+<text x="505" y="126" font-size="16" font-weight="700">SBCL</text>
+<text x="1005" y="126" font-size="16" font-weight="700">Change</text>
+<path d="M636 138v114" stroke="#d6dfe6"/>
+<text x="622" y="125" font-size="14" font-weight="400">-20%</text>
+<path d="M746 138v114" stroke="#d6dfe6"/>
+<text x="732" y="125" font-size="14" font-weight="400">-10%</text>
+<path d="M856 138v114" stroke="#758392"/>
+<text x="842" y="125" font-size="14" font-weight="400">0%</text>
+<path d="M966 138v114" stroke="#d6dfe6"/>
+<text x="952" y="125" font-size="14" font-weight="400">10%</text>
+<text x="32" y="176" font-size="17" font-weight="700">CL-JSON</text>
+<text x="313" y="176" font-size="16" font-weight="400">4.263 s</text>
+<text x="410" y="176" font-size="16" font-weight="400">4.005 s</text>
+<text x="505" y="176" font-size="16" font-weight="400">1.374 s</text>
+<path d="M740.69 170H878.58" stroke="#58697e" stroke-width="4"/><circle cx="793.00" cy="170" r="7" fill="#58697e"/>
+<text x="1005" y="176" font-size="17" font-weight="700">-5.73%</text>
+<text x="32" y="232" font-size="17" font-weight="700">Sensor export</text>
+<text x="313" y="232" font-size="16" font-weight="400">0.262 s</text>
+<text x="410" y="232" font-size="16" font-weight="400">0.249 s</text>
+<text x="505" y="232" font-size="16" font-weight="400">0.083 s</text>
+<path d="M785.79 226H799.47" stroke="#087569" stroke-width="4"/><circle cx="795.29" cy="226" r="7" fill="#087569"/>
+<text x="1005" y="232" font-size="17" font-weight="700">-5.52%</text>
+<text x="32" y="300" font-size="16" font-weight="400">Baseline 3e1eead5. Each run starts with one excluded warmup. Both CPU pairs run all six execution orders.</text>
+<text x="32" y="333" font-size="16" font-weight="400">Negative changes are faster. Medians in seconds are calculated separately for each executable.</text>
+</svg>

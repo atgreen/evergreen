@@ -1,5 +1,43 @@
 # Application comparison with SBCL
 
+## Single-conversion FORMAT at 32e57172
+
+![Warm timing changes and uncertainty](format-wall-32e57172.svg)
+
+**Exporting and checking sensor records took 5.5% less time.** The
+[workload](sensors.lisp) writes 200,000 integer and floating-point
+pairs to string streams, reads back each line and checks every field.
+Warm medians were 262 ms before, 249 ms after and 83 ms on SBCL.
+The paired 95% bootstrap interval was −6.4% to −5.1%.
+
+CL-JSON took 4.263 s before and 4.005 s after versus 1.374 s on
+SBCL 2.6.11. That leaves 1.26 s to reach twice SBCL's time (currently
+2.92×). The warm paired change was −5.7% with an interval of −10.5%
+to +2.1%. First requests moved the other way, from 4.397 to 4.524 s.
+Neither result establishes a CL-JSON speedup.
+
+[Timing samples](format-wall-32e57172.csv) include all six orders on
+CPUs 2–3 and 4–5 after a separate initial request. Intervals resample
+the 12 paired warm changes 10,000 times with seed 430. The
+[initial trial](format-trial-32e57172.csv) had overlapping CPU use.
+It is excluded from the chart. In [counter runs](format-counters-32e57172.csv)
+CL-JSON cycles fell 1.2% and 0.7% against 3e1eead5. Median paired resident
+memory moved by less than 1% across CL-JSON, CL-PPCRE and Babel.
+The last part of the CPU 2 run overlapped the initial export trial.
+
+[Matched flamegraphs](flame-warm-32e57172.svg) · [CPU difference](gap-32e57172.svg) · [Path totals](flame-warm-32e57172.csv)
+
+In the previous profile, writing numbers under association-list
+encoding took 211 ms versus 32 ms on SBCL. EGCL's T2 WRITE-JSON-NUMBER
+had 14 static call sites in 1,603 bytes versus one in 333 bytes on
+SBCL. The 24 KB T1 fixed-point formatter accounted for only 8 ms
+itself. A caller spent 37 ms asking where the current line ends and
+discarded the answer. A single conversion has no fresh-line directive.
+Direct output streams now check for closure before printing. Indirect
+streams retain their callbacks. The new check accounted for about
+2 ms in a separate sample of request 12 (1,904 EGCL and 606 SBCL
+samples). That difference is an estimate of CPU work on one path.
+
 ## Reading condition bindings once at 3e1eead5
 
 ![Cycles and instructions by workload and CPU](conditions-3e1eead5.svg)
