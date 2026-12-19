@@ -277,6 +277,39 @@ def check_saved_numbers(call, dump, disabled):
         "(-1 -2 -7 -56 -258254417031933722624)")
 
 
+def check_saved_arithmetic(call, dump, disabled):
+    # #'+ and #'- are n-ary adapters over a rest list. Calls through the
+    # function object count their entries and promote after sustained use.
+    markers = [b"T2:+\0", b"T2:-\0"]
+
+    def fold(n):
+        assert call(f"(let ((l (list 1 2 3))) (loop for i below {n} sum (logand (apply #'+ i l) 1)))") == (
+            str(sum((i + 6) & 1 for i in range(n))))
+        assert call(f"(let ((f #'-)) (loop for i below {n} sum (funcall f i 1 2)))") == (
+            str(sum(i - 3 for i in range(n))))
+
+    fold(256)
+    assert not any(installed(dump, m) for m in markers)
+    fold(70000)
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not all(installed(dump, m) for m in markers):
+            assert time.monotonic() < deadline, markers
+            fold(256)
+            time.sleep(.02)
+        for m in markers:
+            check_frame(dump, m)
+    assert all(installed(dump, m) for m in markers) != disabled
+    # Leave the fixnum path: no arguments, one argument, overflow, ratios,
+    # floats and a non-number, through the promoted entries.
+    assert call("(list (funcall #'+) (apply #'+ '(5)) (apply #'- '(5)) (apply #'- 10 '(1 2)))") == "(0 5 -5 7)"
+    assert call("(apply #'+ most-positive-fixnum '(1 1))") == str(2**62 + 1)
+    assert call("(apply #'- most-negative-fixnum '(1))") == str(-2**62 - 1)
+    assert call("(apply #'+ 1/2 '(1/3 0.5))") == "1.3333333"
+    assert call("(handler-case (apply #'+ 1 '(a)) (type-error (e) (type-error-datum e)))") == "A"
+    assert call("(handler-case (funcall #'- 'b) (type-error (e) (type-error-datum e)))") == "B"
+
+
 def check_saved_input(call, dump, disabled):
     markers = [b"T2:EGCL-INPUT::%READ-CHAR\0", b"T2:EGCL-INPUT::%PEEK-CHAR\0"]
 
@@ -1026,6 +1059,7 @@ def check(work, disabled, dump=None):
                 check_saved_streams(call, dump, disabled)
                 check_saved_input(call, dump, disabled)
                 check_saved_numbers(call, dump, disabled)
+                check_saved_arithmetic(call, dump, disabled)
                 check_initializer(work, call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)

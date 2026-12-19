@@ -84,7 +84,11 @@
   ;; decides which of these helpers justify compilation at run time.
   (when (symbolp name)
     (let ((package (symbol-package name)) (ops (core-function-operations core)))
-      (cond ((eq package (world-mop-package world))
+      (cond ((member name '(+ -))
+             ;; The n-ary adapters behind #'+ and #'- fold a rest list.
+             ;; T2 can keep that list on the stack and the sum in a register.
+             t)
+            ((eq package (world-mop-package world))
              (and (<= (length ops) 192)
                   (or (and (<= (length ops) 4) (find :structure ops :key #'second))
                       (find :svref ops :key #'second)
