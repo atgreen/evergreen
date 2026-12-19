@@ -1,0 +1,5 @@
+cpus	implementation	benchmark	status	version	runs	seconds	peak_kib	idle_kib	timeout_seconds	egcl_commit	first_seconds	platform
+0-1	egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	3.582233957000426	369956	369956	300	4adb8939		Linux x86-64
+0-1	sbcl	json	ok	SBCL 2.6.11-2.fc44	3	1.2528831039962824	136268	35860	300			Linux x86-64
+2-3	egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	4.163115776005725	370420	370420	300	4adb8939		Linux x86-64
+2-3	sbcl	json	ok	SBCL 2.6.11-2.fc44	3	0.8278418239933671	136140	35856	300			Linux x86-64

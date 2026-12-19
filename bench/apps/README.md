@@ -1,5 +1,23 @@
 # Application comparison with SBCL
 
+## Fresh CL-JSON requests on merged main at 4adb8939
+
+![Five-round CL-JSON time and allocation on main](phases-4adb8939.svg)
+
+[Three fresh runs per Lisp](fresh-4adb8939.tsv) on each pair of CPUs
+used the same pinned CL-JSON cache as the PR measurements below.
+On CPUs 0–1 the medians were 3.582 s and 1.253 s (2.86×, 1.076 s
+above the 2× target). On CPUs 2–3 they were 4.163 s and 0.828 s
+(5.03×, 2.507 s above target). The two sets ran sequentially on a
+busy host. The changing SBCL time alone accounts for much of the
+spread. These runs do not isolate any effect of the concurrent changes.
+
+[Separate phase measurements](phases-4adb8939.csv) on CPUs 0–1 show
+the same EGCL allocation totals as on the PR head. Collection took
+0.500 s of 3.528 s. Even without collection EGCL decoding took
+1.616 s against 0.437 s for SBCL including collection. The ID
+checksum and all three encoder comparisons passed.
+
 ## Fresh CL-JSON requests at 0e7075be
 
 ![CL-JSON time and allocation by phase](phases-0e7075be.svg)
