@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" width="1120" height="698" viewBox="0 0 1120 698" font-family="DejaVu Sans,sans-serif"><title id="title">Warmed Babel timings for all six launch orders and the gzip control</title><rect width="100%" height="100%" fill="white"/>
+<text x="26" y="38" font-size="25" font-weight="700" fill="#233c53">Babel  /  T2 entry checks and direct character codes</text>
+<text x="26" y="70" font-size="15" font-weight="400" fill="#233c53">Warmed request times in milliseconds   ·   Shorter is faster   ·   Each row is a fresh process group on CPU 4</text>
+<rect x="26" y="90" width="20.00" height="15" fill="#556f8b" rx="2"/>
+<text x="55" y="103" font-size="15" font-weight="600" fill="#233c53">EGCL before</text>
+<rect x="196" y="90" width="20.00" height="15" fill="#187554" rx="2"/>
+<text x="225" y="103" font-size="15" font-weight="600" fill="#233c53">EGCL after</text>
+<rect x="366" y="90" width="20.00" height="15" fill="#ad622b" rx="2"/>
+<text x="395" y="103" font-size="15" font-weight="600" fill="#233c53">SBCL</text>
+<text x="26" y="145" font-size="18" font-weight="700" fill="#233c53">Byte layout at entry</text>
+<text x="26" y="186" font-size="15" font-weight="400" fill="#233c53">1</text>
+<rect x="54" y="162" width="291.61" height="12" fill="#556f8b" rx="2"/>
+<text x="351.60925" y="173" font-size="12" font-weight="400" fill="#233c53">148.0</text>
+<rect x="54" y="176" width="293.01" height="12" fill="#187554" rx="2"/>
+<text x="353.01189000000005" y="187" font-size="12" font-weight="400" fill="#233c53">148.7</text>
+<rect x="54" y="190" width="108.08" height="12" fill="#ad622b" rx="2"/>
+<text x="168.075185" y="201" font-size="12" font-weight="400" fill="#233c53">54.9</text>
+<text x="26" y="239" font-size="15" font-weight="400" fill="#233c53">2</text>
+<rect x="54" y="215" width="312.55" height="12" fill="#556f8b" rx="2"/>
+<text x="372.547395" y="226" font-size="12" font-weight="400" fill="#233c53">158.7</text>
+<rect x="54" y="229" width="350.13" height="12" fill="#187554" rx="2"/>
+<text x="410.125145" y="240" font-size="12" font-weight="400" fill="#233c53">177.7</text>
+<rect x="54" y="243" width="109.92" height="12" fill="#ad622b" rx="2"/>
+<text x="169.919105" y="254" font-size="12" font-weight="400" fill="#233c53">55.8</text>
+<text x="26" y="292" font-size="15" font-weight="400" fill="#233c53">3</text>
+<rect x="54" y="268" width="362.60" height="12" fill="#556f8b" rx="2"/>
+<text x="422.601155" y="279" font-size="12" font-weight="400" fill="#233c53">184.1</text>
+<rect x="54" y="282" width="325.10" height="12" fill="#187554" rx="2"/>
+<text x="385.096295" y="293" font-size="12" font-weight="400" fill="#233c53">165.0</text>
+<rect x="54" y="296" width="125.19" height="12" fill="#ad622b" rx="2"/>
+<text x="185.18759" y="307" font-size="12" font-weight="400" fill="#233c53">63.5</text>
+<text x="26" y="345" font-size="15" font-weight="400" fill="#233c53">4</text>
+<rect x="54" y="321" width="364.92" height="12" fill="#556f8b" rx="2"/>
+<text x="424.915905" y="332" font-size="12" font-weight="400" fill="#233c53">185.2</text>
+<rect x="54" y="335" width="351.58" height="12" fill="#187554" rx="2"/>
+<text x="411.58196000000004" y="346" font-size="12" font-weight="400" fill="#233c53">178.5</text>
+<rect x="54" y="349" width="130.84" height="12" fill="#ad622b" rx="2"/>
+<text x="190.84149" y="360" font-size="12" font-weight="400" fill="#233c53">66.4</text>
+<text x="26" y="398" font-size="15" font-weight="400" fill="#233c53">5</text>
+<rect x="54" y="374" width="367.20" height="12" fill="#556f8b" rx="2"/>
+<text x="427.197165" y="385" font-size="12" font-weight="400" fill="#233c53">186.4</text>
+<rect x="54" y="388" width="353.26" height="12" fill="#187554" rx="2"/>
+<text x="413.2604" y="399" font-size="12" font-weight="400" fill="#233c53">179.3</text>
+<rect x="54" y="402" width="131.86" height="12" fill="#ad622b" rx="2"/>
+<text x="191.860965" y="413" font-size="12" font-weight="400" fill="#233c53">66.9</text>
+<text x="26" y="451" font-size="15" font-weight="400" fill="#233c53">6</text>
+<rect x="54" y="427" width="366.77" height="12" fill="#556f8b" rx="2"/>
+<text x="426.769675" y="438" font-size="12" font-weight="400" fill="#233c53">186.2</text>
+<rect x="54" y="441" width="352.71" height="12" fill="#187554" rx="2"/>
+<text x="412.707815" y="452" font-size="12" font-weight="400" fill="#233c53">179.0</text>
+<rect x="54" y="455" width="131.63" height="12" fill="#ad622b" rx="2"/>
+<text x="191.62850500000002" y="466" font-size="12" font-weight="400" fill="#233c53">66.8</text>
+<text x="26" y="503" font-size="15" font-weight="600" fill="#233c53">Median of groups     184.65   /   178.10   /   64.98 ms</text>
+<text x="574" y="145" font-size="18" font-weight="700" fill="#233c53">Entry check and direct character codes</text>
+<text x="574" y="186" font-size="15" font-weight="400" fill="#233c53">1</text>
+<rect x="602" y="162" width="182.90" height="12" fill="#556f8b" rx="2"/>
+<text x="790.89874" y="173" font-size="12" font-weight="400" fill="#233c53">92.8</text>
+<rect x="602" y="176" width="172.98" height="12" fill="#187554" rx="2"/>
+<text x="780.97979" y="187" font-size="12" font-weight="400" fill="#233c53">87.8</text>
+<rect x="602" y="190" width="68.98" height="12" fill="#ad622b" rx="2"/>
+<text x="676.97758" y="201" font-size="12" font-weight="400" fill="#233c53">35.0</text>
+<text x="574" y="239" font-size="15" font-weight="400" fill="#233c53">2</text>
+<rect x="602" y="215" width="365.68" height="12" fill="#556f8b" rx="2"/>
+<text x="973.682235" y="226" font-size="12" font-weight="400" fill="#233c53">185.6</text>
+<rect x="602" y="229" width="342.84" height="12" fill="#187554" rx="2"/>
+<text x="950.8390999999999" y="240" font-size="12" font-weight="400" fill="#233c53">174.0</text>
+<rect x="602" y="243" width="126.15" height="12" fill="#ad622b" rx="2"/>
+<text x="734.1528900000001" y="254" font-size="12" font-weight="400" fill="#233c53">64.0</text>
+<text x="574" y="292" font-size="15" font-weight="400" fill="#233c53">3</text>
+<rect x="602" y="268" width="366.76" height="12" fill="#556f8b" rx="2"/>
+<text x="974.757855" y="279" font-size="12" font-weight="400" fill="#233c53">186.2</text>
+<rect x="602" y="282" width="345.86" height="12" fill="#187554" rx="2"/>
+<text x="953.860095" y="293" font-size="12" font-weight="400" fill="#233c53">175.6</text>
+<rect x="602" y="296" width="127.86" height="12" fill="#ad622b" rx="2"/>
+<text x="735.857925" y="307" font-size="12" font-weight="400" fill="#233c53">64.9</text>
+<text x="574" y="345" font-size="15" font-weight="400" fill="#233c53">4</text>
+<rect x="602" y="321" width="364.92" height="12" fill="#556f8b" rx="2"/>
+<text x="972.91689" y="332" font-size="12" font-weight="400" fill="#233c53">185.2</text>
+<rect x="602" y="335" width="344.55" height="12" fill="#187554" rx="2"/>
+<text x="952.553985" y="346" font-size="12" font-weight="400" fill="#233c53">174.9</text>
+<rect x="602" y="349" width="131.53" height="12" fill="#ad622b" rx="2"/>
+<text x="739.530005" y="360" font-size="12" font-weight="400" fill="#233c53">66.8</text>
+<text x="574" y="398" font-size="15" font-weight="400" fill="#233c53">5</text>
+<rect x="602" y="374" width="223.57" height="12" fill="#556f8b" rx="2"/>
+<text x="831.570375" y="385" font-size="12" font-weight="400" fill="#233c53">113.5</text>
+<rect x="602" y="388" width="175.26" height="12" fill="#187554" rx="2"/>
+<text x="783.2610500000001" y="399" font-size="12" font-weight="400" fill="#233c53">89.0</text>
+<rect x="602" y="402" width="95.95" height="12" fill="#ad622b" rx="2"/>
+<text x="703.95082" y="413" font-size="12" font-weight="400" fill="#233c53">48.7</text>
+<text x="574" y="451" font-size="15" font-weight="400" fill="#233c53">6</text>
+<rect x="602" y="427" width="202.95" height="12" fill="#556f8b" rx="2"/>
+<text x="810.948415" y="438" font-size="12" font-weight="400" fill="#233c53">103.0</text>
+<rect x="602" y="441" width="174.64" height="12" fill="#187554" rx="2"/>
+<text x="782.63853" y="452" font-size="12" font-weight="400" fill="#233c53">88.6</text>
+<rect x="602" y="455" width="91.08" height="12" fill="#ad622b" rx="2"/>
+<text x="699.08295" y="466" font-size="12" font-weight="400" fill="#233c53">46.2</text>
+<text x="574" y="503" font-size="15" font-weight="600" fill="#233c53">Median of groups     149.36   /   131.50   /   56.37 ms</text>
+<text x="26" y="551" font-size="16" font-weight="600" fill="#233c53">Gzip control     190.13 ms before    /    190.83 ms after    ·    One process pair</text>
+<text x="26" y="584" font-size="16" font-weight="600" fill="#233c53">Gzip reversed     193.26 ms before    /    188.57 ms after    ·    One process pair</text>
+<text x="26" y="625" font-size="16" font-weight="600" fill="#233c53">Median paired time reduction     3.72% for entry checks alone    /    5.97% for both changes</text>
+<text x="26" y="670" font-size="14" font-weight="400" fill="#233c53">All eight Babel converters remained in T2. Each bar shows the median of ten timed requests. Machine load varied.</text>
+</svg>
