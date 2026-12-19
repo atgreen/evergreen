@@ -1,5 +1,118 @@
 # Application comparison with SBCL
 
+## Reusing binary method history at c673a214
+
+![Log field extraction before and after receiver history reuse and on SBCL](flame-receiver-c673a214.svg)
+
+[The log parser](log-fields.lisp) loads after workloads/ppcre/run.lisp.
+Call `(bench-app::check-response-fields)` for 100 passes over 1,000
+preformatted lines. Each pass scans two fields per line, parses them
+in place and contributes to checked totals. Six requests after ten
+warmups used 1.46, 1.24 and 0.28 main-thread user seconds respectively.
+The stacks include 118, 91 and 4 samples missing the workload root.
+
+Before this change, SCAN went through a second cache even after EGCL
+had proved that only the receiver affects selection. SBCL's 475-byte
+effective method had one static call. EGCL's general T1
+%CACHED-APPLICABLE alone had 39 in 4,352 bytes. Reusing the existing
+receiver history reduced samples under that function from 80/727 to
+15/613. The side-table lookup %PROFILE-EXTRA fell from 36 samples to
+zero. Most scanner work remains.
+
+[Unprofiled pairs with hardware counters](receiver-c673a214.csv)
+alternated checked requests in two persistent processes per workload.
+The second batch reversed starting order. Main threads were pinned
+after request one to CPU 2 then CPU 4. Median paired changes over
+requests 2–6 follow in batch order. Negative numbers mean less work.
+
+| Workload | Instructions | Cycles | Elapsed |
+|---|---:|---:|---:|
+| Log fields | −22.2%, −10.1% | −24.8%, −13.9% | −25.2%, −13.6% |
+| CL-PPCRE | −4.1%, −4.1% | −5.2%, −5.6% | −17.1%, −5.3% |
+| CL-JSON | −0.3%, −0.3% | −1.4%, −0.9% | −1.8%, +8.5% |
+
+Only the second log field batch excluded zero in a 95% paired
+bootstrap interval for elapsed time (−18.6% to −11.2%, 10,000 resamples).
+CL-JSON remains about 3.19× SBCL in the longer post-merge comparison.
+A separate PARSE-INTEGER experiment changed direction between fresh
+processes and was discarded.
+
+## Why hot library code stayed in T1 at 430b91c4
+
+![Twelfth request with default and broader T2 selection and SBCL](flame-retention-430b91c4.svg)
+
+**Keep the default selection rule.** The image builder saved compiler
+data for 3 of 247 named sequence functions and 27 of 186 numeric
+functions. The rest could run indefinitely without becoming T2
+candidates. A private build retained both families up to 384 Core
+operations each, covering 244 and 185 functions respectively. It
+increased the executable from 58,547,456 to 60,409,680 bytes.
+
+[Diagnostic builds](coverage-430b91c4.csv) logged selection during
+image construction, heat at input boundaries and installed names in
+the JIT map. Heat can exceed the threshold between observations.
+After 12 CL-JSON requests, sequence and numeric T2 names rose from
+7 to 68. Newly covered names accounted for 335 ms of T1 leaf time in
+the earlier default profile. This measures opportunity, not savings.
+On x86-64, %JOIN grew from 3,523 bytes and 161 frame references in
+T1 to 3,663 bytes and 210 in T2. SBCL's string concatenation helper
+used 846 bytes and five RBP references. The EGCL helper handles
+several result types. %CHAR-UPCASE shrank from 701 to 374 bytes
+but still had five static calls against zero in SBCL's 122 bytes.
+
+[Release pairs](retention-430b91c4.csv) excluded diagnostic logging.
+Each batch alternated two persistent processes for 12 checked requests.
+The first used CPUs 2–3, the repeat 4–5 with opposite starting order.
+After request one the application thread was pinned to the first CPU
+of each pair. The table shows median paired changes for requests 7–12.
+Intervals resample the six pairs 10,000 times with seed 430. They
+describe within-process variability, not independent launches.
+
+| Application | Elapsed on 2–3 (95% interval) | Elapsed on 4–5 (95% interval) | Main thread cycles, both batches |
+|---|---:|---:|---:|
+| CL-JSON | +2.5% (+0.7 to +6.2%) | −2.0% (−18.2 to +10.9%) | +4.3%, +2.4% |
+| CL-PPCRE | +2.0% (+0.4 to +5.4%) | −1.0% (−3.4 to +2.2%) | +3.9%, −0.9% |
+| Babel | −8.2% (−59.9 to +9.2%) | −1.7% (−2.7 to +0.04%) | −5.1%, −1.9% |
+
+CL-JSON branch misses rose 14.5% and 13.8%. Resident memory rose
+on every workload. Separate [frame-pointer profiles](flame-retention-430b91c4.csv)
+on CPUs 0–1 put 0.447 s in T1 and 1.027 s in T2 outside GC for the
+trial. The default took an unusually high 3.94 s of main-thread user
+CPU compared with 2.50 s earlier. Concurrent work on other cores
+and variable machine load limit comparisons of individual profiles.
+
+## How much does promotion help?
+
+![Elapsed times over twelve requests in each process](tiers-7202cce8.svg)
+
+Across requests 7–12, default EGCL took **2.483 s** for CL-JSON,
+versus **3.022 s** with T2 disabled and **0.777 s** for SBCL.
+Automatic promotion saved 18% against T1 alone. EGCL still took
+3.19× as long as SBCL, leaving 0.928 s to remove to reach 2×.
+CL-PPCRE and Babel took 14% and 31% less time with promotion.
+
+The [interleaved runs](tiers-7202cce8.csv) used PR head 7202cce8
+on CPUs 4–5. Each application had three persistent processes, one
+per configuration. Each group of six requests used all six execution
+orders, with an input boundary after each checked result. T2 counts
+come from the JIT map after the boundary and include setup. Other work
+ran on separate cores. The [earlier sequential runs](tiers-sequential-7202cce8.csv)
+on CPUs 2–3 saw a large shift in SBCL timings, so the chart uses the
+interleaved comparison. These warm medians are separate from the
+fresh-process benchmark.
+
+![Twelfth checked CL-JSON request on merged main and SBCL](flame-warm-430b91c4.svg)
+
+On merged main 430b91c4, [request 12](flame-warm-430b91c4.csv)
+took 2.50 vs 0.60 seconds of main-thread user CPU with native EGCL
+frame pointers on CPUs 0–1. The [leaf samples](tier-share-430b91c4.csv)
+put 0.676 s directly in T1 and 0.659 s in T2 outside collection.
+Only about 5 ms of T1 time had a corresponding T2 name in the JIT
+map. Names can alias or be reused, and absence alone cannot explain
+why a function stayed in T1. The hottest T1 names included sequence
+joining, bounds handling and numeric comparison. Object key handling
+accounted for 0.272 s of the 0.838 s decoding gap.
+
 ## CL-JSON at d433e9a0
 
 ![Matched CL-JSON flamegraphs for EGCL and SBCL](flame-registry-d433e9a0.svg)
@@ -22,6 +135,27 @@ once to the top-level totals. Decoding explains 0.821 s of the
 1.860 s difference, including 0.233 s in object keys and 0.207 s
 reading strings. Encoding adds 0.618 s, including 0.466 s under
 association lists. Collection across all callers adds 0.391 s.
+
+## Short dynamic bindings at d433e9a0
+
+The CL-JSON flamegraph above includes 55 ms in PROGV name validation.
+On x86-64, EGCL emits a 2,050-byte T1 validator with 19 static call
+sites, then walks both lists in the control helper. SBCL checks names
+while setting up the bindings. Its 427-byte ASSERT-DYNBINDABLE-SAFE
+has five static call sites. The functions cover different work.
+
+A private x86-64 build used the existing symbol read cache to recognize
+bound heap symbols during the runtime walk. A miss, keyword adoption,
+an unbound variable or a long list kept the Lisp validation path.
+Nested and repeated names passed 5,000 rounds and the PROGV module
+matched SBCL under both T1 and T2.
+
+[Two batches of four alternating pairs](bind-lists-d433e9a0.csv) used
+opposite starting orders after one warmup per process. Mean paired
+CL-JSON cycles fell 1.36% and 1.22%, but elapsed time changed by −1.86%
+and +7.31%. CL-PPCRE cycles changed by −1.97% and +1.30%, and Babel
+by −6.32% and +11.23%. With no repeatable elapsed win, the extra
+control operation stayed out of the compiler and runtime.
 
 ## Full collections after a checked request
 

@@ -1036,7 +1036,11 @@
 ;;; profile. Keyword arguments are still checked on every call.
 (defun %cached-applicable (methods args descriptor profile &optional receiver-classes)
   (let ((order (cdr descriptor)))
-    (unless (and profile (cdr order) methods)
+    ;; A binary receiver history already proves that every second
+    ;; specializer is T for this method list. Reuse its EQL exclusions
+    ;; and argument validation without building a second cache key.
+    (unless (and profile (cdr order) methods
+                 (not (eq methods (car (svref profile 14)))))
       (return-from %cached-applicable (%applicable-methods methods args descriptor profile receiver-classes)))
     (let ((cache (svref (%profile-extra profile) 1)))
       (unless (and cache (eq (car cache) methods))
