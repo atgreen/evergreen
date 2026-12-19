@@ -2772,6 +2772,22 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
             .unwrap();
         assert!(w.metadata(caller).unwrap().return_masks.is_empty());
     }
+    {
+        let mut w = Window::with_symbols(0, 1).unwrap();
+        w.initialize_symbol_list(0, &[]).unwrap();
+        let body = w.install(verify(&files["ROOT-RANGED-REGISTERS"]).unwrap()).unwrap();
+        assert_eq!(w.metadata(body).unwrap().poll_masks.len(), 1);
+        for n in 0..=6 {
+            let nil = w.conses.nil();
+            let args: Vec<_> = (0..n).map(|i| w.conses.cons(2 * i, nil).unwrap()).collect();
+            let values = unsafe { w.invoke_values(body, &args, Some(&mut [])) }.unwrap();
+            for (i, &value) in values[..n].iter().enumerate() {
+                assert_eq!(w.conses.fields(value), Some((2 * i, nil)));
+            }
+            assert!(values[n..6].iter().all(|&v| v == 0));
+            assert_eq!(&values[6..], &[2 * n, nil]);
+        }
+    }
     let obj = &files["ROOT-CALLER"];
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
     assert_eq!(word(52), 0x8000_0002);

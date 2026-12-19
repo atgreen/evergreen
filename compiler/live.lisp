@@ -212,10 +212,17 @@
 
 (defun fixnum-entry-seeds (machine block)
   ;; A vector layout check has a nonempty tail in the entry contract.
-  (loop for name in (bb-parameters block)
-        for check = (assoc (ssa-name-variable name) (machine-function-entry-checks machine))
-        when (and check (null (cdr check)) (eq (ssa-name-kind name) :tagged))
-          collect name))
+  ;; Ranged entry also supplies a tagged copy of the checked count.
+  ;; Only the initial SSA name has this guarantee, not later writes.
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (count-home (and (eq (machine-function-target machine) :x64)
+                          (core-function-minimum core) (1- (core-function-arity core)))))
+    (loop for name in (bb-parameters block)
+          for home = (ssa-name-variable name)
+          for check = (assoc home (machine-function-entry-checks machine))
+          when (and (eq (ssa-name-kind name) :tagged)
+                    (or (and check (null (cdr check))) (eql home count-home)))
+            collect name)))
 
 (defun fixnum-primitive-p (op)
   (let ((inst (machine-op-source op)))

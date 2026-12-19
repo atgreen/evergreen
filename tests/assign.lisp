@@ -1489,6 +1489,39 @@
                 (test-core 2 6 '((1 :copy 4 1) (2 :copy 5 0) (3 :poll)
                                 (4 :copy 2 4) (5 :copy 3 5) (6 :return 2 3)))
                 967 1 :bank nil))
+
+;; The last entry input is a count only on a ranged entry. The ordinary
+;; argument in the same home cannot justify a tag proof.
+(dolist (minimum '(nil 0 2))
+  (let* ((core (make-core-function :arity 4 :minimum minimum :homes 6
+                                   :operations '((1 :add 4 3 0) (2 :return 4))))
+         (machine (build-assigned-machine core 974 1 :target :x64 :guard-fixnums t))
+         (entry (cfg-entry (machine-function-cfg machine)))
+         (facts (machine-function-fixnum-entries machine))
+         (arg (find 3 (bb-parameters entry) :key #'ssa-name-variable)))
+    (assert arg)
+    (assert (= (if minimum 1 0) (machine-op-fixnum-mask (live-site machine 1))))
+    (assert (eq (not (null minimum)) (not (null (member arg (aref facts (bb-index entry)))))))
+    (unless minimum
+      (push arg (aref facts (bb-index entry)))
+      (assert (nth-value 1 (ignore-errors (verify-fixnum-guards machine)))))))
+
+;; Reusing the count home for an argument kills the proof.
+(let* ((core (make-core-function :arity 4 :minimum 1 :homes 6
+                                 :operations '((1 :copy 3 1) (2 :add 4 3 0) (3 :return 4))))
+       (machine (build-assigned-machine core 974 1 :target :x64 :guard-fixnums t)))
+  (assert (zerop (machine-op-fixnum-mask (live-site machine 2)))))
+
+;; Exercise all six argument registers and the count across a special
+;; read and a moving collection. Expose the placeholders to the test.
+(save-assigned "ROOT-RANGED-REGISTERS"
+               (build-assigned-machine
+                (make-core-function
+                 :arity 7 :minimum 0 :homes 10
+                 :operations '((1 :copy 7 0) (2 :read-special 8 0) (3 :poll)
+                               (4 :return 7 1 2 3 4 5 6 8)))
+                975 1))
+
 ;; Six arguments use only registers. The seventh comes from the caller's
 ;; stack. Forward the selected object after both kinds of collection.
 (save-assigned "ROOT-OPTIONAL"
