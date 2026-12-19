@@ -1,4 +1,72 @@
 # Application comparison with SBCL
+
+## Condition handlers and local exits at f63d1ea1
+
+![Paired elapsed changes and allocation](handlers-850901eb.svg)
+
+**Parsing 500,000 fields took 190 ms before and 131 ms after.** SBCL took
+22 ms, leaving a 6× gap. All six pairs improved. In CL-JSON each warm
+round trip saved 25.6 MB (2.3%). Neither application's elapsed time
+changed conclusively. The first-request CL-JSON median was **4.44× SBCL**.
+Reaching 2× in this batch would require saving another 2.67 seconds.
+
+| First checked request | 850901eb | f63d1ea1 | SBCL | Median paired change (95% interval) |
+|---|---:|---:|---:|---:|
+| CL-JSON | 5.297 s | 4.867 s | 1.096 s | −10.4% (−16.4% to +6.4%) |
+| CL-PPCRE | 891 ms | 988 ms | 235 ms | +8.7% (−1.1% to +23.0%) |
+
+The apparent CL-PPCRE slowdown did not repeat on the second request
+across six new process pairs. Mean paired CPU cycles rose 0.11% and
+instructions fell 2.49%. CL-JSON cycles fell 1.35% and instructions
+fell 1.04%. Timing varies substantially on this shared host.
+
+### What the profiles showed
+
+On the [previous profile](flame-restarts-58bd6989.svg), control and
+value packet helpers appeared on 301 ms of encoding stacks and 167 ms
+of decoding stacks, counting each stack once outside GC. The list
+encoder protects a test for association lists with IGNORE-ERRORS.
+Even a successful test used to build handler closures and captured
+cells. SBCL keeps landing information on the stack. EGCL now reuses
+the handler cluster as the private catch tag. When a local exit can
+safely pop intervening catches, the compiler emits those pops and a jump.
+
+| Live x86-64 handler code | Bytes | Static call sites |
+|---|---:|---:|
+| Original EGCL | 2,535 | 35 |
+| Shared cluster only | 1,774 | 28 |
+| With direct exits | 1,626 | 23 |
+| Corresponding SBCL handler | 528 | 3 |
+
+These counts describe individual compiled bodies. They exclude the
+original separate 594-byte exit closure. Inlining and code boundaries
+differ between implementations.
+
+### Controls and samples
+
+[Fresh samples](handlers-850901eb-fresh.csv) cover all six execution orders
+after setup. The revision labelled handler is the candidate in each trial.
+The chart uses the combined trial. It shows medians of within-group
+ratios with percentile intervals from 10,000 paired resamples (seed 58).
+The handler-only trial gave −6.4% for CL-JSON and −11.6% for CL-PPCRE.
+
+[Warm counters](handlers-850901eb-warm.csv) follow one checked warmup.
+Two persistent batches used four alternating pairs each with opposite
+starting orders. Relaunch rows use new processes per pair.
+
+| Mean paired change in main-thread cycles | Handler only, CPUs 2–3 / 4–5 | Combined, CPUs 2–3 / 4–5 |
+|---|---:|---:|
+| CL-JSON | +1.0% / +1.2% | −3.0% / +3.3% |
+| CL-PPCRE | +2.3% / +1.9% | +3.8% / +1.1% |
+| Babel | −3.0% / −3.1% | +0.2% / −3.6% |
+| Quantity parsing | −23.5% / −22.1% | −26.6% / −30.9% |
+
+The [quantity test](parse-quantities.lisp) calls `(check-quantities 500000)`
+with 10% invalid fields and checks a sum of 22,700,000. Its
+[six warm groups](handler-quantities-850901eb.csv) use all execution
+orders on CPUs 4–5 after one warmup. Allocation fell from 154.4 to 34.4 MB.
+This isolates the handler cost and does not predict whole-application speed.
+
 ## Clean build recheck of 850901eb
 
 ![Six fresh CL-JSON comparison groups](restart-clean.svg)
