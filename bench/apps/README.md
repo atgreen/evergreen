@@ -1,5 +1,26 @@
 # Application comparison with SBCL
 
+## CL-JSON method profiles at 5d8992ec
+
+[Matched flamegraphs](flame-warm-5d8992ec.svg) · [Path totals](flame-warm-5d8992ec.csv)
+
+![CL-JSON CPU difference by path](gap-5d8992ec.svg)
+
+Loaded CLOS methods now retain profiler labels through T2 promotion.
+Stacks with an unidentified frame outside GC accounted for 49 ms of
+main-thread user CPU time, down from 649 ms at 699a63c3. This measures
+profile coverage. The last warm elapsed comparison remains 4.074 s
+against SBCL’s 1.425 s (2.86×).
+
+The symbol, number and string methods of ENCODE-JSON accounted for
+311, 200 and 111 ms respectively, including callees. These times
+overlap the application paths above. Decoding strings and converting
+object keys together cost about 613 ms more than in SBCL.
+
+Both profiles sample request 12 after 11 warmups on CPUs 0–1 with Linux
+perf at 997 Hz. EGCL used frame pointers. The charts scale samples to
+each process’s measured main-thread user CPU time.
+
 ## Built-in inputs and UNREAD-CHAR at 699a63c3
 
 ![Warm duration parsing and CL-JSON times](unread-wall-699a63c3.svg)
