@@ -1401,6 +1401,25 @@
                 (setf (gethash id forwards) home (gethash next forwards) home))))
     forwards))
 
+;;; A register argument that dies at its call is recorded in the register
+;;; it had before the call. After the fixed prefix, argument I is in
+;;; argument register I. Recover it from there, or return NIL when some
+;;; other register holds a recovery value.
+(defun x64-staged-call-recipe (recipe arguments)
+  (when recipe
+    (let ((registers (argument-registers :x64)))
+      (make-frame-recipe
+       :point (frame-recipe-point recipe) :depth (frame-recipe-depth recipe)
+       :sources (loop for (home location) in (frame-recipe-sources recipe)
+                      for i = (position home arguments)
+                      collect (cond ((not (eq :reg (first location))) (list home location))
+                                    ((and i (< i (length registers)))
+                                     (list home (list :reg (nth i registers))))
+                                    (t (return-from x64-staged-call-recipe nil))))))))
+
+(defun x64-argument-register-p (location)
+  (and (eq :reg (first location)) (member (second location) (argument-registers :x64))))
+
 (defun x64-self-dispatch (c slot miss transfer prefix)
   ;; Compare the currently loaded callable's entry with this body's
   ;; start. Even a promotion in place can change that entry. Neither
@@ -1511,6 +1530,15 @@
      (assignment-fixed plan))
     registers))
 
+;;; The fixed prefix only loads the receiver into RDI: from its home,
+;;; from the register it was left in, or not at all when already there.
+(defun x64-receiver-prefix-p (prefix home)
+  (or (null prefix)
+      (and (null (rest prefix))
+           (equal '(:reg 7) (first (first prefix)))
+           (let ((src (second (first prefix))))
+             (or (equal src (list :slot home)) (eq :reg (first src)))))))
+
 (defun x64-reader-transfers (machine ops schedule readers roots results prefixes)
   ;; A copy into a call home, immediately followed by a guarded
   ;; reader, can go straight to its post-call register on a hit.
@@ -1524,8 +1552,8 @@
           when (and (eq (second copy) :copy) (eq (second call) :call)
                     (= (length call) 5) (eql (fourth call) (first (gethash id readers)))
                     (gethash id results) (not (nth-value 1 (gethash id prefixes)))
-                    (equal (fixed-transfer-prefix (gethash id (assignment-fixed plan)))
-                           (list (list '(:reg 7) (list :slot (fifth call)))))
+                    (x64-receiver-prefix-p (fixed-transfer-prefix (gethash id (assignment-fixed plan)))
+                                           (fifth call))
                     (null (gethash site after))
                     (null (gethash id (move-schedule-before schedule)))) do
       (let* ((op (gethash site (machine-function-sites machine)))
@@ -1540,6 +1568,9 @@
                    (not (member home (list (third call) (fifth call))))
                    (logbitp home (gethash id roots 0))
                    reload (eq (caar reload) :reg) (not (member reg '(0 7 11)))
+                   ;; The prefix still reads its register source after the copy.
+                   (not (equal (first reload)
+                               (second (first (fixed-transfer-prefix (gethash id (assignment-fixed plan)))))))
                    (/= reg (gethash id results))
                    (= 1 (count (first reload) loads :key #'first :test #'equal))
                    (= 1 (count slot loads :key #'second :test #'equal)))
@@ -2618,11 +2649,16 @@
     (labels ((self-dispatch (c id slot transfer prefix)
              (when (and (member id self-sites) (= (1+ slot) (cfg-definition cfg)))
                (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
-                      (state (gethash key (assignment-recipes plan))))
-                 ;; Argument staging can overwrite registers, but never
-                 ;; the canonical homes or spills in this recipe.
+                      ;; Arguments left in registers are in argument
+                      ;; registers once staged.
+                      (state (x64-staged-call-recipe
+                              (gethash key (assignment-recipes plan))
+                              (nthcdr 4 (find id ops :key #'first)))))
+                 ;; Argument staging can overwrite other registers, but
+                 ;; never the canonical homes or spills in this recipe.
                  (when (and state (every (lambda (source)
-                                           (member (car (second source)) '(:slot :spill)))
+                                           (or (member (car (second source)) '(:slot :spill))
+                                               (x64-argument-register-p (second source))))
                                          (frame-recipe-sources state)))
                    (let ((miss (gensym)) (home (gethash id forwards)))
                      ;; A miss occurs after staging but before CALL.
