@@ -449,7 +449,12 @@
 
 #+egcl
 (defun cold-session ()
-  (let* ((world (%world)) (cl (find-package "CL"))
+  ;; Worker threads update these indexes after MAKE-PACKAGE releases the
+  ;; library registry lock. Readers can race with insertion and rehashing.
+  (let* ((world (%world :packages (make-hash-table :test #'equal :synchronized t)
+                        :names (make-hash-table :synchronized t)
+                        :keywords (make-hash-table :test #'equal :synchronized t)))
+         (cl (find-package "CL"))
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
          (cltl2 (find-package "EGCL-CLTL2")) (mop (find-package "EGCL-MOP")))
     (setf (world-features world)

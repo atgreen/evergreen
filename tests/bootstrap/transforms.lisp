@@ -107,8 +107,17 @@
     (assert (member :poll (ops "(defun f () (tagbody start (go start)))")))
     (assert (member :go (ops "(defun f () (tagbody (unwind-protect (go end) nil) end))")))
     (assert (member :go (ops "(defun f () (tagbody (multiple-value-prog1 1 (go end)) end))")))
-    (assert (member :return-from
-                    (ops "(defun f () (block b (catch 1 (return-from b 2))))")))))
+    ;; Local exits pop each intervening catch. A cleanup or extra
+    ;; pending packet still needs the dynamic unwinder.
+    (let ((code (ops "(defun f () (block b (catch 1 (catch 2 (return-from b 3)))))")))
+      (assert (search '(:pop-catch :pop-catch :jump) code))
+      (assert (not (intersection code '(:push-block :return-from)))))
+    (let ((code (ops "(defun f () (tagbody (catch 1 (go end)) end))")))
+      (assert (search '(:pop-catch :jump) code))
+      (assert (not (intersection code '(:push-tags :go)))))
+    (dolist (source '("(defun f () (block b (catch 1 (unwind-protect (return-from b 2) nil))))"
+                      "(defun f () (block b (catch 1 (multiple-value-prog1 3 (return-from b 2)))))"))
+      (assert (member :return-from (ops source))))))
 
 (let* ((s (new-session)) (env (environment s)))
   (flet ((parse (text)

@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="640" viewBox="0 0 1160 640" font-family="DejaVu Sans,sans-serif"><title>Control helper experiments relative to each unchanged build</title><rect width="1160" height="640" fill="white"/>
+<text x="32" y="43" text-anchor="start" font-size="26" font-weight="700" fill="#19314b">Does a smaller control frame speed up applications?</text>
+<text x="32" y="72" text-anchor="start" font-size="15" font-weight="400" fill="#19314b">Four alternating pairs per trial. Dots show individual changes. Numbers show the mean paired change. Lower is better.</text>
+<text x="32" y="154" text-anchor="start" font-size="17" font-weight="700" fill="#19314b">CL-JSON</text>
+<path d="M32 266L1126 266" stroke="#cad3dc" stroke-width="1"/>
+<text x="32" y="183" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split  ·  84751b79</text>
+<text x="32" y="214" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split  ·  58bd6989</text>
+<text x="32" y="245" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split + fewer copies  ·  58bd6989</text>
+<text x="32" y="294" text-anchor="start" font-size="17" font-weight="700" fill="#19314b">CL-PPCRE</text>
+<path d="M32 406L1126 406" stroke="#cad3dc" stroke-width="1"/>
+<text x="32" y="323" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split  ·  84751b79</text>
+<text x="32" y="354" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split  ·  58bd6989</text>
+<text x="32" y="385" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split + fewer copies  ·  58bd6989</text>
+<text x="32" y="434" text-anchor="start" font-size="17" font-weight="700" fill="#19314b">Babel</text>
+<path d="M32 546L1126 546" stroke="#cad3dc" stroke-width="1"/>
+<text x="32" y="463" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split  ·  84751b79</text>
+<text x="32" y="494" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split  ·  58bd6989</text>
+<text x="32" y="525" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split + fewer copies  ·  58bd6989</text>
+<text x="380" y="109" text-anchor="middle" font-size="16" font-weight="700" fill="#19314b">User cycles</text>
+<text x="294.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">-40%</text>
+<path d="M294.0 141L294.0 545" stroke="#e0e6ec" stroke-width="1"/>
+<text x="380.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">0%</text>
+<path d="M380.0 141L380.0 545" stroke="#9dafbf" stroke-width="1"/>
+<text x="466.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">40%</text>
+<path d="M466.0 141L466.0 545" stroke="#e0e6ec" stroke-width="1"/>
+<circle cx="377.07" cy="172" r="3" fill="#677c94"/>
+<circle cx="378.43" cy="176" r="3" fill="#677c94"/>
+<circle cx="376.79" cy="180" r="3" fill="#677c94"/>
+<circle cx="376.13" cy="184" r="3" fill="#677c94"/>
+<text x="552" y="183" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-1.35%</text>
+<circle cx="376.30" cy="203" r="3" fill="#677c94"/>
+<circle cx="377.53" cy="207" r="3" fill="#677c94"/>
+<circle cx="379.04" cy="211" r="3" fill="#677c94"/>
+<circle cx="376.21" cy="215" r="3" fill="#677c94"/>
+<text x="552" y="214" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-1.27%</text>
+<circle cx="373.86" cy="234" r="3" fill="#677c94"/>
+<circle cx="380.87" cy="238" r="3" fill="#677c94"/>
+<circle cx="378.08" cy="242" r="3" fill="#677c94"/>
+<circle cx="375.91" cy="246" r="3" fill="#677c94"/>
+<text x="552" y="245" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-1.31%</text>
+<circle cx="363.02" cy="312" r="3" fill="#677c94"/>
+<circle cx="365.33" cy="316" r="3" fill="#677c94"/>
+<circle cx="364.06" cy="320" r="3" fill="#677c94"/>
+<circle cx="363.79" cy="324" r="3" fill="#677c94"/>
+<text x="552" y="323" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-7.42%</text>
+<circle cx="379.50" cy="343" r="3" fill="#677c94"/>
+<circle cx="380.70" cy="347" r="3" fill="#677c94"/>
+<circle cx="380.26" cy="351" r="3" fill="#677c94"/>
+<circle cx="382.34" cy="355" r="3" fill="#677c94"/>
+<text x="552" y="354" text-anchor="end" font-size="14" font-weight="700" fill="#a74121">+0.33%</text>
+<circle cx="377.93" cy="374" r="3" fill="#677c94"/>
+<circle cx="379.18" cy="378" r="3" fill="#677c94"/>
+<circle cx="378.22" cy="382" r="3" fill="#677c94"/>
+<circle cx="378.40" cy="386" r="3" fill="#677c94"/>
+<text x="552" y="385" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.73%</text>
+<circle cx="395.66" cy="452" r="3" fill="#677c94"/>
+<circle cx="361.87" cy="456" r="3" fill="#677c94"/>
+<circle cx="392.89" cy="460" r="3" fill="#677c94"/>
+<circle cx="381.44" cy="464" r="3" fill="#677c94"/>
+<text x="552" y="463" text-anchor="end" font-size="14" font-weight="700" fill="#a74121">+1.38%</text>
+<circle cx="419.45" cy="483" r="3" fill="#677c94"/>
+<circle cx="297.12" cy="487" r="3" fill="#677c94"/>
+<circle cx="419.15" cy="491" r="3" fill="#677c94"/>
+<circle cx="381.17" cy="495" r="3" fill="#677c94"/>
+<text x="552" y="494" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.36%</text>
+<circle cx="423.36" cy="514" r="3" fill="#677c94"/>
+<circle cx="306.20" cy="518" r="3" fill="#677c94"/>
+<circle cx="407.61" cy="522" r="3" fill="#677c94"/>
+<circle cx="376.56" cy="526" r="3" fill="#677c94"/>
+<text x="552" y="525" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.73%</text>
+<text x="656" y="109" text-anchor="middle" font-size="16" font-weight="700" fill="#19314b">Instructions</text>
+<text x="570.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">-25%</text>
+<path d="M570.0 141L570.0 545" stroke="#e0e6ec" stroke-width="1"/>
+<text x="656.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">0%</text>
+<path d="M656.0 141L656.0 545" stroke="#9dafbf" stroke-width="1"/>
+<text x="742.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">25%</text>
+<path d="M742.0 141L742.0 545" stroke="#e0e6ec" stroke-width="1"/>
+<circle cx="652.59" cy="172" r="3" fill="#677c94"/>
+<circle cx="652.63" cy="176" r="3" fill="#677c94"/>
+<circle cx="652.71" cy="180" r="3" fill="#677c94"/>
+<circle cx="652.53" cy="184" r="3" fill="#677c94"/>
+<text x="828" y="183" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.98%</text>
+<circle cx="654.73" cy="203" r="3" fill="#677c94"/>
+<circle cx="654.22" cy="207" r="3" fill="#677c94"/>
+<circle cx="654.70" cy="211" r="3" fill="#677c94"/>
+<circle cx="654.50" cy="215" r="3" fill="#677c94"/>
+<text x="828" y="214" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.42%</text>
+<circle cx="644.65" cy="234" r="3" fill="#677c94"/>
+<circle cx="650.46" cy="238" r="3" fill="#677c94"/>
+<circle cx="650.40" cy="242" r="3" fill="#677c94"/>
+<circle cx="650.34" cy="246" r="3" fill="#677c94"/>
+<text x="828" y="245" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-2.05%</text>
+<circle cx="613.58" cy="312" r="3" fill="#677c94"/>
+<circle cx="614.23" cy="316" r="3" fill="#677c94"/>
+<circle cx="612.12" cy="320" r="3" fill="#677c94"/>
+<circle cx="613.77" cy="324" r="3" fill="#677c94"/>
+<text x="828" y="323" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-12.38%</text>
+<circle cx="655.28" cy="343" r="3" fill="#677c94"/>
+<circle cx="656.39" cy="347" r="3" fill="#677c94"/>
+<circle cx="654.91" cy="351" r="3" fill="#677c94"/>
+<circle cx="656.89" cy="355" r="3" fill="#677c94"/>
+<text x="828" y="354" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.04%</text>
+<circle cx="651.94" cy="374" r="3" fill="#677c94"/>
+<circle cx="651.54" cy="378" r="3" fill="#677c94"/>
+<circle cx="651.68" cy="382" r="3" fill="#677c94"/>
+<circle cx="650.97" cy="386" r="3" fill="#677c94"/>
+<text x="828" y="385" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-1.30%</text>
+<circle cx="668.34" cy="452" r="3" fill="#677c94"/>
+<circle cx="640.73" cy="456" r="3" fill="#677c94"/>
+<circle cx="665.25" cy="460" r="3" fill="#677c94"/>
+<circle cx="656.00" cy="464" r="3" fill="#677c94"/>
+<text x="828" y="463" text-anchor="end" font-size="14" font-weight="700" fill="#a74121">+0.46%</text>
+<circle cx="684.22" cy="483" r="3" fill="#677c94"/>
+<circle cx="578.85" cy="487" r="3" fill="#677c94"/>
+<circle cx="686.41" cy="491" r="3" fill="#677c94"/>
+<circle cx="656.00" cy="495" r="3" fill="#677c94"/>
+<text x="828" y="494" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-1.35%</text>
+<circle cx="690.34" cy="514" r="3" fill="#677c94"/>
+<circle cx="591.90" cy="518" r="3" fill="#677c94"/>
+<circle cx="673.99" cy="522" r="3" fill="#677c94"/>
+<circle cx="656.00" cy="526" r="3" fill="#677c94"/>
+<text x="828" y="525" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-0.86%</text>
+<text x="932" y="109" text-anchor="middle" font-size="16" font-weight="700" fill="#19314b">Elapsed time</text>
+<text x="846.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">-95%</text>
+<path d="M846.0 141L846.0 545" stroke="#e0e6ec" stroke-width="1"/>
+<text x="932.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">0%</text>
+<path d="M932.0 141L932.0 545" stroke="#9dafbf" stroke-width="1"/>
+<text x="1018.0" y="133" text-anchor="middle" font-size="12" font-weight="400" fill="#546679">95%</text>
+<path d="M1018.0 141L1018.0 545" stroke="#e0e6ec" stroke-width="1"/>
+<circle cx="926.45" cy="172" r="3" fill="#677c94"/>
+<circle cx="920.58" cy="176" r="3" fill="#677c94"/>
+<circle cx="927.95" cy="180" r="3" fill="#677c94"/>
+<circle cx="939.17" cy="184" r="3" fill="#677c94"/>
+<text x="1104" y="183" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-3.83%</text>
+<circle cx="941.68" cy="203" r="3" fill="#677c94"/>
+<circle cx="930.54" cy="207" r="3" fill="#677c94"/>
+<circle cx="927.92" cy="211" r="3" fill="#677c94"/>
+<circle cx="934.65" cy="215" r="3" fill="#677c94"/>
+<text x="1104" y="214" text-anchor="end" font-size="14" font-weight="700" fill="#a74121">+1.87%</text>
+<circle cx="929.60" cy="234" r="3" fill="#677c94"/>
+<circle cx="919.23" cy="238" r="3" fill="#677c94"/>
+<circle cx="925.33" cy="242" r="3" fill="#677c94"/>
+<circle cx="932.69" cy="246" r="3" fill="#677c94"/>
+<text x="1104" y="245" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-5.84%</text>
+<circle cx="907.96" cy="312" r="3" fill="#677c94"/>
+<circle cx="947.15" cy="316" r="3" fill="#677c94"/>
+<circle cx="917.52" cy="320" r="3" fill="#677c94"/>
+<circle cx="942.36" cy="324" r="3" fill="#677c94"/>
+<text x="1104" y="323" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-3.59%</text>
+<circle cx="928.64" cy="343" r="3" fill="#677c94"/>
+<circle cx="947.83" cy="347" r="3" fill="#677c94"/>
+<circle cx="907.14" cy="351" r="3" fill="#677c94"/>
+<circle cx="931.24" cy="355" r="3" fill="#677c94"/>
+<text x="1104" y="354" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-3.63%</text>
+<circle cx="930.68" cy="374" r="3" fill="#677c94"/>
+<circle cx="931.12" cy="378" r="3" fill="#677c94"/>
+<circle cx="931.47" cy="382" r="3" fill="#677c94"/>
+<circle cx="924.48" cy="386" r="3" fill="#677c94"/>
+<text x="1104" y="385" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-2.83%</text>
+<circle cx="932.72" cy="452" r="3" fill="#677c94"/>
+<circle cx="916.07" cy="456" r="3" fill="#677c94"/>
+<circle cx="932.33" cy="460" r="3" fill="#677c94"/>
+<circle cx="910.10" cy="464" r="3" fill="#677c94"/>
+<text x="1104" y="463" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-10.16%</text>
+<circle cx="932.42" cy="483" r="3" fill="#677c94"/>
+<circle cx="910.17" cy="487" r="3" fill="#677c94"/>
+<circle cx="932.12" cy="491" r="3" fill="#677c94"/>
+<circle cx="933.23" cy="495" r="3" fill="#677c94"/>
+<text x="1104" y="494" text-anchor="end" font-size="14" font-weight="700" fill="#006e64">-5.54%</text>
+<circle cx="941.77" cy="514" r="3" fill="#677c94"/>
+<circle cx="969.26" cy="518" r="3" fill="#677c94"/>
+<circle cx="913.35" cy="522" r="3" fill="#677c94"/>
+<circle cx="1015.07" cy="526" r="3" fill="#677c94"/>
+<text x="1104" y="525" text-anchor="end" font-size="14" font-weight="700" fill="#a74121">+30.78%</text>
+<text x="32" y="581" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Split moves the PROGV scratch buffer out of the common path. The third trial also avoids record copies and redundant swaps.</text>
+<text x="32" y="609" text-anchor="start" font-size="13" font-weight="400" fill="#546679">Linux x86-64   /   CPUs 0 and 1   /   One warm-up per process   /   Each trial uses its own unmodified baseline. Axis ranges differ.</text>
+</svg>

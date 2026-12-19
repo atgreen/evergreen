@@ -45,6 +45,31 @@ impl Hasher for AddressHasher {
 
 pub(super) type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHasher>>;
 
+/// Repeated constructors use a small direct-mapped cache. A layout has
+/// exactly one validated size, including the raw suffix of mixed instances.
+/// Each allocator owns its cache and consults its own map on collisions.
+#[derive(Default)]
+pub(super) struct LayoutSizes {
+    known: HashMap<u32, u32>,
+    recent: [(u32, u32); 16],
+}
+
+impl LayoutSizes {
+    #[inline]
+    fn lookup(&mut self, layout: u32) -> Option<u32> {
+        let slot = &mut self.recent[layout as usize % self.recent.len()];
+        if slot.0 != layout || slot.1 == 0 {
+            *slot = (layout, *self.known.get(&layout)?);
+        }
+        Some(slot.1)
+    }
+
+    pub(super) fn insert(&mut self, layout: u32, count: u32) -> Option<u32> {
+        self.recent[layout as usize % self.recent.len()] = (layout, count);
+        self.known.insert(layout, count)
+    }
+}
+
 /// Objects one thread allocated without the heap lock while other
 /// threads ran. They are reachable only through that thread until the
 /// next collection adopts them into the young index.
@@ -64,7 +89,7 @@ pub struct LocalObjects {
     tlab: (usize, usize),
     /// Instance sizes this thread has seen validated under the heap lock.
     /// The shared table changes under that lock, so it is not read here.
-    sizes: HashMap<u32, u32>,
+    sizes: LayoutSizes,
 }
 
 impl Place for LocalObjects {
@@ -97,13 +122,13 @@ impl LocalObjects {
     /// validated. Anything else takes the locked path.
     pub fn instance(&mut self, layout: u32, slots: &[usize], raw: u32) -> Option<usize> {
         let count = instance_count(layout, slots.len(), raw)?;
-        (self.sizes.get(&layout) == Some(&count)).then_some(())?;
+        (self.sizes.lookup(layout) == Some(count)).then_some(())?;
         place_instance(self, layout, count, slots)
     }
 
     /// Remember a layout's validated size. Under the heap lock.
     pub fn learn(&mut self, objects: &Objects, layout: u32) {
-        if let Some(&count) = objects.sizes.get(&layout) {
+        if let Some(&count) = objects.sizes.known.get(&layout) {
             self.sizes.insert(layout, count);
         }
     }
@@ -882,7 +907,7 @@ pub(crate) struct Objects {
     fresh: Owners,
     pub(super) survivors: AddressMap<Object>,
     pub(super) old: Owners,
-    pub(super) sizes: HashMap<u32, u32>,
+    pub(super) sizes: LayoutSizes,
     pub(super) dirty: HashSet<(usize, usize)>,
     pub(crate) slot_cards: SlotCards,
     pub(super) marking: bool,
@@ -1365,11 +1390,11 @@ impl Objects {
         raw: u32,
     ) -> Option<usize> {
         let count = instance_count(layout, slots.len(), raw)?;
-        let new_layout = match self.sizes.get(&layout) {
-            Some(&known) if known != count => return None,
+        let new_layout = match self.sizes.lookup(layout) {
+            Some(known) if known != count => return None,
             Some(_) => false,
             None => {
-                self.sizes.try_reserve(1).ok()?;
+                self.sizes.known.try_reserve(1).ok()?;
                 true
             }
         };
@@ -1454,7 +1479,7 @@ impl Objects {
             .sum::<usize>()
     }
 
-    fn object_tag(value: usize) -> bool {
+    pub(super) fn object_tag(value: usize) -> bool {
         matches!(
             (value & TAG_MASK as usize) as u32,
             HEAP_TAG | INSTANCE_TAG | CALLABLE_TAG
@@ -2422,6 +2447,31 @@ mod tests {
                 assert!(heap.objects.fresh.index.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn colliding_layouts_keep_exact_sizes_in_each_allocator() {
+        use super::{FIRST_INSTANCE_LAYOUT, LocalObjects};
+        let mut heap = crate::heap::ConsSpace::new(1024);
+        let objects = &mut heap.objects;
+        let a = FIRST_INSTANCE_LAYOUT;
+        let b = a + objects.sizes.recent.len() as u32;
+        let mut local = LocalObjects::default();
+        objects.refill(&mut local);
+        assert!(objects.instance(a, &[2, 4]).is_some());
+        assert!(objects.instance_with_raw(b, &[2, 4], 1).is_some());
+        assert!(local.instance(a, &[2, 4], 0).is_none());
+        local.learn(objects, a);
+        local.learn(objects, b);
+        for _ in 0..2 {
+            assert!(objects.instance(a, &[2]).is_none());
+            assert!(objects.instance(b, &[2, 4]).is_none());
+            assert!(local.instance(a, &[2, 4], 1).is_none());
+            assert!(local.instance(b, &[2, 4], 0).is_none());
+            assert!(local.instance(a, &[2, 4], 0).is_some());
+            assert!(local.instance(b, &[2, 4], 1).is_some());
+        }
+        objects.adopt(&mut local);
     }
 
     #[test]

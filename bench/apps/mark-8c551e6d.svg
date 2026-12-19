@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1090" height="500" viewBox="0 0 1090 500" font-family="DejaVu Sans,sans-serif" fill="#192f49"><title>Full collection latency after three application workloads</title><rect width="1090" height="500" fill="#fafbfc"/>
+<text x="35" y="46" font-size="25" font-weight="700">Time for a full collection after the application returns</text>
+<text x="35" y="81" font-size="16" font-weight="400">Median paired change and 95% bootstrap interval, six groups per row. Negative values mean faster collection.</text>
+<path d="M290 136v258" stroke="#dce4ef"/>
+<text x="274" y="125" font-size="14" font-weight="400">-50%</text>
+<path d="M440 136v258" stroke="#dce4ef"/>
+<text x="424" y="125" font-size="14" font-weight="400">-25%</text>
+<path d="M590 136v258" stroke="#3b5774"/>
+<text x="574" y="125" font-size="14" font-weight="400">0%</text>
+<path d="M740 136v258" stroke="#dce4ef"/>
+<text x="724" y="125" font-size="14" font-weight="400">+25%</text>
+<path d="M890 136v258" stroke="#dce4ef"/>
+<text x="874" y="125" font-size="14" font-weight="400">+50%</text>
+<text x="35" y="125" font-size="15" font-weight="650">Workload</text>
+<text x="965" y="125" font-size="15" font-weight="650">Change</text>
+<text x="35" y="177" font-size="18" font-weight="600">CL-JSON</text>
+<text x="162" y="161" font-size="15" font-weight="400">Single</text>
+<path d="M357.71632143738157 156H865.1130135679903 M357.71632143738157 150v12 M865.1130135679903 150v12" stroke="#4a698a" stroke-width="3"/><circle cx="613.2594645488" cy="156" r="7" fill="#4a698a" stroke="white"/>
+<text x="965" y="161" font-size="16" font-weight="650">+3.9%</text>
+<text x="162" y="196" font-size="15" font-weight="400">Five, avg.</text>
+<path d="M545.6455612175389 191H854.9162336439941 M545.6455612175389 185v12 M854.9162336439941 185v12" stroke="#4a698a" stroke-width="3"/><circle cx="623.9152092179235" cy="191" r="7" fill="#4a698a" stroke="white"/>
+<text x="965" y="196" font-size="16" font-weight="650">+5.7%</text>
+<text x="35" y="269" font-size="18" font-weight="600">CL-PPCRE</text>
+<text x="162" y="253" font-size="15" font-weight="400">Single</text>
+<path d="M308.33113192023814 248H734.7507598823156 M308.33113192023814 242v12 M734.7507598823156 242v12" stroke="#4a698a" stroke-width="3"/><circle cx="596.6066009635178" cy="248" r="7" fill="#4a698a" stroke="white"/>
+<text x="965" y="253" font-size="16" font-weight="650">+1.1%</text>
+<text x="162" y="288" font-size="15" font-weight="400">Five, avg.</text>
+<path d="M547.811962889318 283H658.8538170336376 M547.811962889318 277v12 M658.8538170336376 277v12" stroke="#4a698a" stroke-width="3"/><circle cx="636.0509767840344" cy="283" r="7" fill="#4a698a" stroke="white"/>
+<text x="965" y="288" font-size="16" font-weight="650">+7.7%</text>
+<text x="35" y="361" font-size="18" font-weight="600">Babel</text>
+<text x="162" y="345" font-size="15" font-weight="400">Single</text>
+<path d="M320.95439910924836 340H524.6726208068884 M320.95439910924836 334v12 M524.6726208068884 334v12" stroke="#087967" stroke-width="3"/><circle cx="443.9745357490502" cy="340" r="7" fill="#087967" stroke="white"/>
+<text x="965" y="345" font-size="16" font-weight="650">-24.3%</text>
+<text x="162" y="380" font-size="15" font-weight="400">Five, avg.</text>
+<path d="M389.06423851894544 375H554.5020670053299 M389.06423851894544 369v12 M554.5020670053299 369v12" stroke="#087967" stroke-width="3"/><circle cx="439.7405704637153" cy="375" r="7" fill="#087967" stroke="white"/>
+<text x="965" y="380" font-size="16" font-weight="650">-25.0%</text>
+<text x="35" y="443" font-size="16" font-weight="400">Each process ran a checked request before the collection tests. Application elapsed times are measured separately.</text>
+<text x="35" y="474" font-size="16" font-weight="400">The second batch reversed execution order and averaged five full collections per sample.</text>
+</svg>

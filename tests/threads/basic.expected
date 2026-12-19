@@ -17,7 +17,7 @@ wait-timeout NIL
 dispatch (325000 325000 325000 325000)
 intern (T T)
 synchronized (8000 1 NIL)
-packages ((:OK :OK :OK :OK) 80)
+packages ((:OK :OK :OK :OK) 800)
 native-call ((42 T) 0)
 socket-wait (T 7)
 cas (0 1 1 NIL :TAIL :A :B 1 0 #(-3 :B))

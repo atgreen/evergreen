@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1010" height="467" viewBox="0 0 1010 467" fill="#18324b" font-family="DejaVu Sans,sans-serif"><title>First checked request relative to SBCL</title><rect width="1010" height="467" fill="#fafbfd"/>
+<text x="32" y="43" font-size="26" font-weight="700">Application elapsed time relative to SBCL</text>
+<text x="32" y="76" font-size="16" font-weight="400">Median of six fresh processes per build   ·   Linux x86-64   ·   First checked request after setup</text>
+<path d="M296 132v255" stroke="#d9e4eb" stroke-dasharray="4 3"/>
+<text x="284" y="121" font-size="14" font-weight="400">SBCL</text>
+<path d="M409 132v255" stroke="#ab551b" stroke-dasharray="4 3"/>
+<text x="397" y="121" font-size="14" font-weight="400">2× target</text>
+<path d="M522 132v255" stroke="#d9e4eb" stroke-dasharray="4 3"/>
+<text x="510" y="121" font-size="14" font-weight="400">3×</text>
+<path d="M635 132v255" stroke="#d9e4eb" stroke-dasharray="4 3"/>
+<text x="623" y="121" font-size="14" font-weight="400">4×</text>
+<path d="M748 132v255" stroke="#d9e4eb" stroke-dasharray="4 3"/>
+<text x="736" y="121" font-size="14" font-weight="400">5×</text>
+<path d="M861 132v255" stroke="#d9e4eb" stroke-dasharray="4 3"/>
+<text x="849" y="121" font-size="14" font-weight="400">6×</text>
+<text x="32" y="177" font-size="19" font-weight="700">CL-JSON</text>
+<rect x="183" y="145" width="378.30" height="20" rx="3" fill="#98afc6"/>
+<text x="888" y="161" font-size="17" font-weight="700">3.35×</text>
+<rect x="183" y="172" width="379.83" height="20" rx="3" fill="#00796e"/>
+<text x="888" y="188" font-size="17" font-weight="700">3.36×</text>
+<text x="32" y="263" font-size="19" font-weight="700">CL-PPCRE</text>
+<rect x="183" y="231" width="537.01" height="20" rx="3" fill="#98afc6"/>
+<text x="888" y="247" font-size="17" font-weight="700">4.75×</text>
+<rect x="183" y="258" width="522.52" height="20" rx="3" fill="#00796e"/>
+<text x="888" y="274" font-size="17" font-weight="700">4.62×</text>
+<text x="32" y="349" font-size="19" font-weight="700">Babel</text>
+<rect x="183" y="317" width="655.18" height="20" rx="3" fill="#98afc6"/>
+<text x="888" y="333" font-size="17" font-weight="700">5.80×</text>
+<rect x="183" y="344" width="653.53" height="20" rx="3" fill="#00796e"/>
+<text x="888" y="360" font-size="17" font-weight="700">5.78×</text>
+<text x="32" y="427" font-size="16" font-weight="600">Gray   f63d1ea1</text>
+<text x="221" y="427" font-size="16" font-weight="600">Teal   8c551e6d</text>
+<text x="428" y="427" font-size="16" font-weight="400">CL-JSON needs another 1.09 s to reach 2× SBCL.</text>
+</svg>
