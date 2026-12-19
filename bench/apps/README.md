@@ -1,5 +1,56 @@
 # Application comparison with SBCL
 
+## CL-JSON flamegraphs at 384aeb52
+
+![Matched CL-JSON call stacks and excess CPU time](flame-384aeb52.svg)
+
+The [main-thread samples](flame-384aeb52.csv) put 1.433 s of excess
+user CPU time in decoding, 1.408 s in encoding and 0.613 s in GC.
+These are separate costs. The full stacks include GC under its
+callers. The [elapsed comparison](comparison-384aeb52.svg) used
+separate unprofiled processes.
+
+The largest single branch within encoding was association lists.
+Of the 1.080 s gap, 345 ms came from encoding keys to strings under
+ENCODE-OBJECT-MEMBER and 526 ms from the rest of that function,
+including encoding values and writing separators. Another 114 ms
+came from UNENCODABLE-VALUE-ERROR outside that member path.
+The remaining 93 ms includes the list traversal itself. Each sample
+is charged to the innermost ENCODE-JSON-ALIST.
+
+The second checked request on CPUs 6 and 7 used 4.50 s in EGCL
+with frame pointers and 0.99 s in SBCL 2.6.11. At a requested
+997 Hz the main threads yielded 2,205 and 523 samples. Each had
+three samples without RUN. Unresolved leaves numbered 31 and 9.
+Inlining and sampling limit attribution on short paths.
+
+### Restoring dynamic bindings at 84751b79
+
+Across encoding and decoding, EGCL spent 180 ms directly in the
+control helper and 100 ms directly in the symbol cell helper.
+Only some of that work involves special variables. T2
+DECODE-JSON-STRING has seven symbol identity probes. The runtime
+clears a read slot when a binding ends. SBCL restores the previous
+thread value using the binding stack.
+
+Two private builds restored the newest remaining binding in the
+bucket, or a global lookup when the bucket became empty. The second
+also expanded both tables from 32 to 256 slots. Each trial used
+[four alternating pairs](restore-84751b79.csv) against main after one
+warmup per process on CPUs 4 and 5. Values below are mean paired
+changes in user cycles.
+
+| Slots | CL-JSON | CL-PPCRE | Babel |
+|---|---:|---:|---:|
+| 32 | +0.59% | −1.87% | −0.12% |
+| 256 | −0.32% | −2.26% | −0.02% |
+
+CL-PPCRE cycles fell in all eight pairs but median elapsed time
+rose in both trials. CL-JSON median elapsed time fell from 4.229
+to 3.850 s with 32 slots and rose from 3.781 to 3.839 s with 256.
+The host was shared. Neither trial established a repeatable
+CL-JSON gain, so neither change shipped.
+
 ## Why the short stream buffer trial was dropped
 
 The 384aeb52 profiles put 404 ms under ENCODE-JSON-TO-STRING
