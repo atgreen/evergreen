@@ -1591,7 +1591,8 @@
     (let ((left (%primitive-index a)) (right (%primitive-index b)))
       (when (and left right)
         (setf (svref profile 15)
-              (vector methods left right (second (car sorted)))))))
+              (vector methods left (unless (%receiver-only-methods methods) right)
+                      (second (car sorted)))))))
   (cond ((%receiver-only-methods methods)
          (%cache-primary profile sorted a index methods))
         ((and (%instance-p a) (%instance-p b) (%class-pair-methods methods))
@@ -1811,8 +1812,14 @@
     (when (and pair (eq methods (svref pair 0))
                (null (fourth (cadr state)))
                (eql (svref pair 1) (%primitive-index a))
-               (eql (svref pair 2) (%primitive-index b)))
-      (%observe-receiver profile methods a)
+               ;; NIL marks a method set with only T in position two.
+               (or (null (svref pair 2)) (eql (svref pair 2) (%primitive-index b))))
+      ;; The hit proved the receiver index. Observe the current class
+      ;; without traversing the primitive type tests a second time.
+      (let ((class (svref (cdr (%class-registry)) (svref pair 1))))
+        (if (and class (eq methods (svref profile 0)))
+            (progn (incf (svref profile 1)) (%observe-class profile class))
+            (%observe-receiver profile methods a)))
       (return-from %dispatch-two (funcall (svref pair 3) nil a b)))
     (when (and methods (null (cdr methods)) (eq (caar methods) :primary)
                (%matches (car (third (car methods))) a)

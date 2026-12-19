@@ -96,6 +96,14 @@ with tempfile.TemporaryDirectory() as tmp:
 (defmethod send-byte :before ((v t) (n t)) (incf *visits*))
 (dotimes (i 64) (send-byte "abc" i))
 *visits*
+(defgeneric route-any (a b))
+(defmethod route-any ((a t) (b t)) (values :any b))
+(defmethod route-any ((a string) (b t)) :text)
+(dotimes (i 64) (route-any 7 i))
+(list (multiple-value-list (route-any 8 :x)) (route-any 9 #'list) (route-any "a" 0))
+(egcl-ext:generic-receiver-profile 'route-any)
+(defmethod route-any ((a integer) (b (eql :x))) :exact)
+(list (route-any 8 :x) (route-any 8 :y))
 (defgeneric route-buffer (x &optional y))
 (defmethod route-buffer ((x t) &optional y) :other)
 (defmethod route-buffer ((x vector) &optional y) :vector)
@@ -164,6 +172,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[60] == "(:EXACT (:STREAM :DEFAULT))", lines
     assert lines[65] == "(:NUMBER :STRING :NUMBER)", lines
     assert lines[69] == "64", lines
+    # The second argument can change freely until a new method specializes it.
+    assert lines[74:76] == ["((:ANY :X) :ANY :TEXT)", "((INTEGER 66) (STRING 1))"], lines
+    assert lines[77] == "(:EXACT :ANY)", lines
     # CLASS-OF reports VECTOR for simple vectors even though a method
     # can specialize on SIMPLE-VECTOR. Recheck EQL and next methods on replacement.
     assert lines[-28:-26] == ["(:SIMPLE :VECTOR :STRING-STREAM :STREAM)",
