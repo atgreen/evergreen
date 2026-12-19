@@ -60,7 +60,11 @@
     fields))
 
 (defun pack-linked-core (body)
-  (cons (core-function-name body) (packed-core-fields body)))
+  ;; A tenth field, when present, is the stack rest site. Live T2 uses it
+  ;; only for code that never exits to T1.
+  (let ((fields (packed-core-fields body)) (site (core-function-stack-rest-site body)))
+    (cons (core-function-name body)
+          (if site (concatenate 'simple-vector fields (vector site)) fields))))
 
 (defun symbol-index (s symbol)
   ;; Validate interned symbols against this world. Pool by identity even
@@ -3150,8 +3154,10 @@ slots. Assign each ID before following any edge, including backedges."
   (unless (standard-function-name-p s name)
     (return-from primitive-adapter nil))
   (let ((x (gensym)) (y (gensym)))
-    (flet ((body (args form)
-             (lower-seed s (list (standard-name s "DEFUN") name args form) nil)))
+    (flet ((body (args form &rest declarations)
+             (lower-seed s (list* (standard-name s "DEFUN") name args
+                                  (append declarations (list form)))
+                         nil)))
       (cond ((eq name (standard-name s "VALUES"))
              ;; A rest entry already owns the arguments as a packet.
              (make-core-function :name name :arity 1 :minimum 0 :rest-p t :homes 1
@@ -3169,9 +3175,11 @@ slots. Assign each ID before following any edge, including backedges."
                               ,(make-symbol "DO")
                               (progn (,setf ,x (,name ,x (car ,y))) (,setf ,y (cdr ,y))))
                              ,x)))
+               ;; The fold only walks the list, so the escape analysis can
+               ;; keep a short one in the frame where the tier allows it.
                (if (eq name '+)
-                   (body (list '&rest y) `(let ((,x 0)) ,fold))
-                   (body (list x '&rest y) `(if ,y ,fold (- 0 ,x))))))
+                   (body (list '&rest y) `(let ((,x 0)) ,fold) `(declare (dynamic-extent ,y)))
+                   (body (list x '&rest y) `(if ,y ,fold (- 0 ,x)) `(declare (dynamic-extent ,y))))))
             ((or (member name '(car cdr not))
                  (tag-kind s name #'second)
                  (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR"

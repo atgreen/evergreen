@@ -247,6 +247,7 @@
   (when minimum (egcl.abi::octets c #x48 #x89 (if results #x34 #x04) #x24)))
 
 (defun emit-frame-exit (c homes minimum id phase &optional results)
+  (incf *frame-exits*)
   (resize-assigned-frame c homes minimum results)
   ;; Preserve the exact tagged extent even when alignment hides a word.
   (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
@@ -4530,7 +4531,7 @@
       hit)))
 
 #+egcl
-(defun emit-reader-t2 (machine &optional imports dynamic indirect)
+(defun emit-reader-t2 (machine &optional imports dynamic indirect stack-rest-site)
   (multiple-value-bind (readers layouts) (x64-linked-reader-plan machine #'linked-core imports dynamic)
     (flet ((reader-guard (c id slot count &optional load-argument)
              (cond
@@ -4555,7 +4556,7 @@
                                                (cdr (assoc (third site) layouts)))
                             (x64-forwarded-call c slot (second site) count (fourth site))))))))))
       (emit-assigned-x64 machine :reader-guard #'reader-guard :reader-layouts layouts :reader-sites readers
-                         :helper-backoff (not (null imports))))))
+                         :helper-backoff (not (null imports)) :stack-rest-site stack-rest-site))))
 
 #+egcl
 (defun compile-linked-t2 (definition revision observations)
@@ -4567,12 +4568,21 @@
       (when (= revision 1)
         (let ((special (guarded-aggregate-reader core definition #'linked-core)))
           (when special (return-from compile-linked-t2 (coerce special 'simple-vector)))))
-      (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
-        (let ((sites (apply-operand-observations cfg observations)))
-          (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
-            ;; Check loop-invariant argument tags once before the first
-            ;; effect. Liveness accounts for the new recovery edges.
-            (when sites (hoist-loop-guards machine analysis sites))
-            (let ((*prefer-ties* t))
-              (attach-assignment (attach-liveness machine) (register-bank :x64)))
-            (coerce (emit-reader-t2 machine) 'simple-vector)))))))
+      (flet ((emit (core stack-rest-site)
+               (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+                 (let ((sites (apply-operand-observations cfg observations)))
+                   (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
+                     ;; Check loop-invariant argument tags once before the first
+                     ;; effect. Liveness accounts for the new recovery edges.
+                     (when sites (hoist-loop-guards machine analysis sites))
+                     (let ((*prefer-ties* t))
+                       (attach-assignment (attach-liveness machine) (register-bank :x64)))
+                     (coerce (emit-reader-t2 machine nil nil nil stack-rest-site) 'simple-vector))))))
+        ;; An exit to T1 shrinks the frame to T1's size and would drop a
+        ;; stack rest area that live homes still point into. Keep the
+        ;; stack list only when the body has no such exit.
+        (let ((site (core-function-stack-rest-site core)))
+          (or (and site
+                   (let* ((*frame-exits* 0) (code (emit core site)))
+                     (and (zerop *frame-exits*) code)))
+              (emit (if site (linked-core definition revision) core) nil)))))))

@@ -5,6 +5,10 @@
 ;;; fallthrough only. No analysis relies on a label preceding its users.
 (in-package #:egcl.xc)
 
+;;; Exits from T2 code to its T1 continuation emitted so far. Such an
+;;; exit shrinks the frame, so a stack rest area cannot survive one.
+(defvar *frame-exits* 0)
+
 ;;; An immutable live set is a nonnegative fixnum or a low word paired
 ;;; with a nonempty higher set. The final cdr is a fixnum.
 ;;; Canonical zero matters because empty recovery states differ from NIL.

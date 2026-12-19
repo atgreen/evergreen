@@ -174,6 +174,7 @@
   ;; or safepoints until every T1 frame is live. Nothing below SP is read.
   (flet ((bytes (&rest octets) (apply #'egcl.abi::octets c octets))
          (word (v) (egcl.abi::little c v 4)))
+    (incf *frame-exits*)
     (bytes #x49 #xff #x47 egcl.abi::+exec-deopts+)
     (bytes #x49 #x8b #xbf) (word egcl.abi::+exec-inline-data+) ; RDI
     (bytes #x48 #x8d #xb5) (word (* -8 total)) ; RSI

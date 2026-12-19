@@ -240,8 +240,13 @@ compiler can check their traversals without assuming a global binding
 will remain unchanged.
 
 The unprofiled T1 seed compiler and frozen T2 emitter use this proof
-before serialization. Linked Core reloaded for tier changes, OSR pairs
-and profiled entries retain the ordinary representation. The original
+before serialization. Retained library Core records the site, so a live
+T2 entry of a saved function can use the area too, but only when its
+code has no exit to T1: an exit shrinks the frame to the T1 size and
+would drop cells that live homes still point to. Such a body is emitted
+again with the heap list. The `#'+` and `#'-` adapters declare their
+rest list this way. OSR pairs and profiled entries keep the ordinary
+representation. The original
 argument count stays outside the tagged range. Up to 12 surplus
 arguments use 192 bytes of initialized pair storage, plus alignment
 padding if necessary. Larger calls use the original heap loop for the
