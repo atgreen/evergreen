@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [Babel compiler changes](#keeping-byte-ranges-through-branches),
+New results appear first. Jump to [the UTF-8 loop](#one-utf-8-loop-iteration),
+[Babel compiler changes](#keeping-byte-ranges-through-branches),
 [warmed Babel](#babel-after-automatic-t2-promotion),
 [the symbol read trial](#symbol-reads-across-fresh-processes),
 [list guard experiment](#reusing-list-tests-in-t2),
@@ -13,6 +14,46 @@ New results appear first. Jump to [Babel compiler changes](#keeping-byte-ranges-
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## One UTF-8 loop iteration
+
+For one ASCII character inside the warmed UTF-8 decoder, EGCL
+executed **118 instructions and SBCL executed 20**. The
+[side-by-side loop assembly](babel-loop-ee143672.txt) follows
+each implementation from one iteration to the next, including the
+output write. EGCL made 29 frame accesses and took or passed 33
+branches. SBCL made two frame accesses and encountered four branches.
+Neither called a helper on this path.
+
+EGCL saves the index, reloads it for the loop test, adds zero,
+checks the byte buffer layout, then checks the destination string
+and character before storing. SBCL keeps both indexes in registers
+and uses the zero-extended ASCII byte directly for the write.
+Other code points follow different paths.
+
+[Whole-request hardware counters](babel-counters-ee143672.csv)
+on CPU 4 include the full mixed-script text, UTF-8 and UTF-16LE,
+both directions, setup of the text and result checks. EGCL at
+ee143672 retired 3.54 billion instructions against SBCL’s 718
+million in the first request. Loads were 730 million versus 91
+million and stores 414 million versus 19 million. These counts
+include all memory operands, so the frame counts above cannot be
+extrapolated to the whole request. The second request measured
+branches and calls. The third repeated the first event group.
+Only the application thread in user mode was counted. Both Lisps
+ran 12 checked warmups with the eight EGCL converters in T2
+throughout measurement.
+
+### A redundant test with little elapsed cost
+
+A trial made the compiler recognize a constant mask on either
+side of LOGAND. This removed the integer test at the ASCII
+comparison, but some saves moved later in the loop. Across
+[six alternating process pairs](babel-mask-ee143672.csv), the
+medians were 226.54 ms and 226.44 ms. Three pairs improved.
+The median paired reduction was 0.13% (95% bootstrap interval
+−1.08% to 1.80%) using the alternating protocol below. We left
+this change out.
 
 ## Keeping byte ranges through branches
 
