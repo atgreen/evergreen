@@ -936,7 +936,7 @@
     (let* ((ops `((1 ,kind 3 0 1 2) (2 :return ,@returns)))
            (m (build-assigned-machine (test-core 3 4 ops) 928 1 :target :x64))
            (op (live-site m 1)))
-      (assert (eq :template (machine-op-opcode op)))
+      (assert (eq (if (eq kind :schar-store) :leaf :template) (machine-op-opcode op)))
       (assert (= 3 (length (machine-op-inputs op))))
       (assert (= (if (member 3 returns) 1 0) (length (machine-op-outputs op))))
       (emit-assigned-x64 m))))
@@ -2470,3 +2470,43 @@
     (assert (= 3 (machine-op-fixnum-mask (live-site m 6))))
     (egcl.abi::save-test "DECLARED-BASE" 1 1 3 5 ops)
     (save-assigned "DECLARED-HOT" m)))
+
+;; CODE-CHAR and the adjacent write each have their own error edge.
+;; Only an unobserved character and store result permit a direct write.
+(dolist (result '(5 3 4))
+  (let* ((core (test-core 3 6 `((1 :code-char 3 2) (2 :schar-store 4 0 1 3)
+                                (3 :schar 5 0 1) (4 :return ,result))))
+         (m (build-assigned-machine core 1179 1 :target :x64))
+         (pairs (x64-scalar-stores m (schedule-assignment m))))
+    (if (= result 5)
+        (progn
+          (assert (gethash 1 pairs))
+          (save-assigned "SCALAR-STORE" m))
+        (assert (null pairs)))))
+
+;; Two paths share one output operation. The mask proves a Unicode
+;; scalar only on the first path. The second must still check its input.
+(let* ((core (test-core 4 8
+               '((1 :branch-nil 3 raw) (2 :constant 4 255) (3 :logand 5 2 4)
+                 (4 :jump join) (5 :label raw) (6 :copy 5 2) (7 :jump join)
+                 (8 :label join) (9 :code-char 6 5) (10 :schar-store 7 0 1 6)
+                 (11 :schar 7 0 1) (12 :return 7))))
+       (m (build-assigned-machine core 1180 1 :target :x64 :bank nil))
+       (schedule (schedule-assignment m))
+       (pairs (x64-scalar-stores m schedule))
+       (entry (fifth (gethash 9 pairs))))
+  (assert entry)
+  (assert (eq entry (gethash 4 (move-schedule-targets schedule))))
+  (assert (not (eq entry (gethash 7 (move-schedule-targets schedule)))))
+  (save-assigned "SCALAR-JOIN" m))
+
+;; Either operand may bound the result. A nonnegative mask proves
+;; the comparison safe even when the other operand was a bignum.
+(dolist (mask '(-1 0 255))
+  (dolist (args '((0 1) (1 0)))
+    (let* ((core (test-core 1 4 `((1 :constant 1 ,mask) (2 :logand 2 ,@args)
+                                  (3 :constant 3 128) (4 :branch-real-ge 2 3 done)
+                                  (5 :return 2) (6 :label done) (7 :return 0))))
+           (m (build-assigned-machine core 939 1 :target :x64)))
+      (assert (eql mask (machine-op-immediate (live-site m 2))))
+      (assert (= (if (minusp mask) 0 3) (machine-op-fixnum-mask (live-site m 4)))))))

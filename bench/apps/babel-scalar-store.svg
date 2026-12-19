@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="970" height="508" viewBox="0 0 970 508" font-family="DejaVu Sans, sans-serif"><title>Warm Babel and gzip throughput on shared Linux x86-64</title><rect width="100%" height="100%" fill="white"/>
+<text x="24" y="36" fill="#243548" font-size="24" font-weight="700">Warmed request times</text>
+<text x="24" y="66" fill="#243548" font-size="16" font-weight="400">Milliseconds   ·   Shorter is faster   ·   All eight EGCL Babel converters in T2</text>
+<text x="24" y="116" fill="#243548" font-size="17" font-weight="700">Babel · alternating</text>
+<text x="24" y="144" fill="#243548" font-size="15" font-weight="400">6 groups on CPU 4</text>
+<text x="230" y="116" fill="#566f89" font-size="16" font-weight="400">EGCL before</text>
+<rect x="350" y="96" width="219.40" height="26" fill="#566f89" rx="3"/>
+<text x="581.4033" y="116" fill="#243548" font-size="16" font-weight="400">185.94 ms</text>
+<text x="230" y="152" fill="#237852" font-size="16" font-weight="400">EGCL after</text>
+<rect x="350" y="132" width="209.57" height="26" fill="#237852" rx="3"/>
+<text x="571.570065" y="152" fill="#243548" font-size="16" font-weight="400">177.60 ms</text>
+<text x="230" y="188" fill="#386fae" font-size="16" font-weight="400">SBCL</text>
+<rect x="350" y="168" width="67.90" height="26" fill="#386fae" rx="3"/>
+<text x="429.898675" y="188" fill="#243548" font-size="16" font-weight="400">57.54 ms</text>
+<text x="24" y="261" fill="#243548" font-size="17" font-weight="700">UTF-8 decode</text>
+<text x="24" y="289" fill="#243548" font-size="15" font-weight="400">6 groups on CPU 4</text>
+<text x="230" y="261" fill="#566f89" font-size="16" font-weight="400">EGCL before</text>
+<rect x="350" y="241" width="78.51" height="26" fill="#566f89" rx="3"/>
+<text x="440.50658" y="261" fill="#243548" font-size="16" font-weight="400">66.53 ms</text>
+<text x="230" y="297" fill="#237852" font-size="16" font-weight="400">EGCL after</text>
+<rect x="350" y="277" width="75.54" height="26" fill="#237852" rx="3"/>
+<text x="437.54242" y="297" fill="#243548" font-size="16" font-weight="400">64.02 ms</text>
+<text x="230" y="333" fill="#386fae" font-size="16" font-weight="400">SBCL</text>
+<rect x="350" y="313" width="17.06" height="26" fill="#386fae" rx="3"/>
+<text x="379.05572" y="333" fill="#243548" font-size="16" font-weight="400">14.45 ms</text>
+<text x="24" y="406" fill="#243548" font-size="17" font-weight="700">Gzip · alternating</text>
+<text x="24" y="434" fill="#243548" font-size="15" font-weight="400">1 pair on CPU 4</text>
+<text x="230" y="406" fill="#566f89" font-size="16" font-weight="400">EGCL before</text>
+<rect x="350" y="386" width="448.80" height="26" fill="#566f89" rx="3"/>
+<text x="810.79589" y="406" fill="#243548" font-size="16" font-weight="400">380.34 ms</text>
+<text x="230" y="442" fill="#237852" font-size="16" font-weight="400">EGCL after</text>
+<rect x="350" y="422" width="457.31" height="26" fill="#237852" rx="3"/>
+<text x="819.31195" y="442" fill="#243548" font-size="16" font-weight="400">387.55 ms</text>
+<text x="24" y="487" fill="#243548" font-size="15" font-weight="400">Compare within each group. Each bar shows the median of process medians.</text>
+</svg>

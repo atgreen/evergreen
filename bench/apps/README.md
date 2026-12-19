@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
+New results appear first. Jump to [direct character writes](#direct-character-writes),
+[guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
 [Babel compiler changes](#keeping-byte-ranges-through-branches),
 [warmed Babel](#babel-after-automatic-t2-promotion),
 [the symbol read trial](#symbol-reads-across-fresh-processes),
@@ -14,6 +15,46 @@ New results appear first. Jump to [guarded loop arithmetic](#guarded-loop-arithm
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct character writes
+
+In the [installed UTF-8 decoder](babel-scalar-store.txt), the ASCII path
+now jumps from 6437 to 4321, past Unicode validation. The input is
+already a byte and fits in a Unicode scalar. The other 21 jumps enter
+at 430f and still check the value. The write checks the destination
+type, mutability and index, then writes the scalar directly. Code that
+uses the Lisp character or the result of the assignment keeps the
+ordinary operations.
+
+| One interior ASCII character | Instructions | Frame accesses | Branches |
+| --- | ---: | ---: | ---: |
+| [EGCL before loop arithmetic](babel-loop-ee143672.txt) | 118 | 29 | 33 |
+| [EGCL before direct writes](babel-guards.txt) | 102 | 22 | 27 |
+| EGCL with direct writes | 85 | 1 | 27 |
+| SBCL | 20 | 2 | 4 |
+
+![Alternating warmed Babel, UTF-8 decoder and gzip timings](babel-scalar-store.svg)
+
+Compared with fa919ef8, 997e006f improved the whole Babel request
+in five of six groups. The median paired reduction was **2.35%**
+(95% bootstrap interval from a 2.73% slowdown to an 11.95% improvement).
+The full request still took **3.09×** as long as SBCL. Isolated UTF-8
+decoding improved in five of six groups. The paired reduction was
+**1.93%** (95% bootstrap interval 0.18–4.07%). It still took **4.43×**
+as long as SBCL. Gzip took
+1.90% longer in one pair. These elapsed results are too variable
+to establish a whole-application speedup or a gzip regression.
+
+[Raw timings](babel-scalar-store.csv) are elapsed seconds on CPU 4 of a
+shared x86-64 Linux host. Each Babel comparison used all six orders of
+three fresh processes. Sixteen untimed round trips warmed each process.
+The isolated decoder also had three practice requests on prepared input.
+Each EGCL process retained the same eight T2 conversion functions through
+measurement. Requests alternated in forward and reverse order for ten
+rounds of the full benchmark or sixteen rounds of the isolated test.
+Gzip alternated twenty requests after 100 warmups per build, with stable
+Chipz and Salza2 T2 code. Bars show medians of process medians. Intervals
+resample the six paired percentage changes 10,000 times.
 
 ## Guarded loop arithmetic
 
