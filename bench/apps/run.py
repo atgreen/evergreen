@@ -103,6 +103,25 @@ def cpu_ticks(pid):
     return int(fields[11]) + int(fields[12])  # utime and stime across all threads
 
 
+def warmups(name):
+    # Chipz and Salza2 promote many local functions across REPL turns.
+    return 100 if name == "compression" else WARMUPS if name in WARM else 0
+
+
+def hot_code(name, path):
+    if name == "babel":
+        return babel_converters(path)
+    if not path.is_file():
+        raise Failed("missing EGCL code map for compression")
+    prefixes = ("T2:CHIPZ::", "T2:SALZA2::", "T2:SETF-CHIPZ::", "T2:SETF-SALZA2::")
+    entries = frozenset(line for line in path.read_text(errors="replace").splitlines()
+                        if any(" " + prefix in line for prefix in prefixes))
+    names = {line.split()[-1] for line in entries}
+    if not {"T2:CHIPZ::%INFLATE-STATE-MACHINE", "T2:SALZA2::COMPRESS"} <= names:
+        raise Failed("compression and decompression must both reach T2")
+    return entries
+
+
 def babel_converters(path):
     """Use published identities, since generated local numbers vary by process."""
     if not path.is_file():
@@ -116,7 +135,7 @@ def babel_converters(path):
 
 def sample(lisp, command, name, deps, cache, log, timeout):
     """Return measured elapsed and process CPU seconds, excluding throughput warmup."""
-    if lisp == "egcl" and name == "babel":
+    if lisp == "egcl" and name in ("babel", "compression"):
         with tempfile.TemporaryDirectory(dir=WORK) as tmp:
             return measure(lisp, command, name, deps, cache, log, timeout, Path(tmp) / "jit.map")
     return measure(lisp, command, name, deps, cache, log, timeout, None)
@@ -157,7 +176,7 @@ def measure(lisp, command, name, deps, cache, log, timeout, code_map):
             child.stdin.flush()
             receive(child, log, [b"BENCH-READY"], start + timeout, "setup")
             if name in WARM:
-                for _ in range(WARMUPS):
+                for _ in range(warmups(name)):
                     execute()
                 # Give background compilation time to finish between calls.
                 time.sleep(0.25)
@@ -166,10 +185,10 @@ def measure(lisp, command, name, deps, cache, log, timeout, code_map):
                 child.stdin.write(READY)
                 child.stdin.flush()
                 receive(child, log, [b"BENCH-READY"], time.monotonic() + timeout, "warmup")
-            converters = babel_converters(code_map) if code_map else None
+            published = hot_code(name, code_map) if code_map else None
             elapsed = execute()
-            if code_map and babel_converters(code_map) != converters:
-                raise Failed("Babel converters changed during measurement")
+            if code_map and hot_code(name, code_map) != published:
+                raise Failed(f"{name} T2 code changed during measurement")
         child.stdin.close()
         tail, _ = child.communicate(timeout=30)
         log.write(tail)
@@ -295,7 +314,7 @@ def main():
                              "seconds": statistics.median(s[0] for s in samples) if status == "ok" else "",
                              "timeout_seconds": args.timeout,
                              "egcl_commit": commit if lisp == "egcl" else "",
-                             "warmups": WARMUPS if name in WARM else 0,
+                             "warmups": warmups(name),
                              "platform": platform_name()})
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="") as out:

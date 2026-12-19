@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [warmed Babel](#babel-after-automatic-t2-promotion),
+New results appear first. Jump to [Babel compiler changes](#keeping-byte-ranges-through-branches),
+[warmed Babel](#babel-after-automatic-t2-promotion),
 [the symbol read trial](#symbol-reads-across-fresh-processes),
 [list guard experiment](#reusing-list-tests-in-t2),
 [loop timings](#elapsed-test-of-loop-across),
@@ -12,6 +13,50 @@ New results appear first. Jump to [warmed Babel](#babel-after-automatic-t2-promo
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Keeping byte ranges through branches
+
+**Babel took 11.4% less time across six paired launches.** All six
+improved when alternating requests on one CPU. EGCL still executed
+about five times as many instructions as SBCL per checked request.
+
+![Warmed Babel and gzip elapsed times](babel-pairs-e9c46eee.svg)
+
+[Raw request times](babel-pairs-e9c46eee.csv) compare the 6e5ed70f
+bundle with the compiler changes in e9c46eee, before integrating
+the concurrent changes to x64 call arguments. On shared Linux x86-64,
+both builds ran 12 checked Babel warmups, paused for 250 ms and
+crossed a REPL boundary. All eight T2 converters stayed unchanged
+through timing. Each pair reversed launch order from the last pair.
+
+* **Alternating requests** used CPU 4 for both application threads,
+  alternating which ran first for ten rounds per pair. Medians were
+  259.06 and 229.34 ms. The median paired reduction was 11.45%
+  (95% bootstrap interval 10.43–15.70%).
+* **Separate launches** on CPUs 2–3 measured five requests each.
+  Four of six improved. Median paired reduction was 9.14% (−1.70%
+  to 19.65%). Both intervals resample process pairs 10,000 times
+  with seed 5066 after taking each process median.
+* **Gzip** ran 100 checks per build before timing. All 115 T2
+  entries in Chipz and Salza2 were stable. Twenty alternating
+  requests on CPU 4 took 379.56 and 345.15 ms at the median.
+  One process pair is too little evidence for a general speedup.
+  We excluded earlier runs with promotions during measurement.
+
+### What the compiler learned
+
+T1 now records array layouts in local loops. A guarded byte load
+gives T2 a range of 0–255. A proven successful type test returning
+a literal symbol keeps that range across the join. When both inputs
+are proven fixnums, ordinary numeric comparisons can use registers.
+
+The [UTF-8 byte path](babel-byte-e9c46eee.txt) fell from 54 to 35
+instructions versus eight in SBCL. The remaining code still masks
+the byte, spills values and checks tags at the ASCII comparison.
+Separate application-thread counter captures recorded 4.124 billion
+instructions before, 3.571 billion after and 718 million in SBCL.
+These counts describe work per request. The SBCL timing below
+came from a different run.
 
 ## Babel after automatic T2 promotion
 
@@ -4208,14 +4253,15 @@ change, use a paired protocol.
 ### Warm throughput
 
 Throughput comparisons use only warmed execution. Both Lisps run
-12 untimed checked requests, wait 250 ms and cross a REPL boundary
+12 untimed checked requests (100 for gzip), wait 250 ms and cross a REPL boundary
 before timing. The TSV records the count in `warmups`. Startup and
 cold compilation retain their original definitions. Historical
 TSVs retain their original labels and measurements.
 
 The Babel runner also checks the EGCL code map before and after
 measurement. Missing or changing T2 converter entries invalidate
-the sample. Other workloads are labelled warm. Verify their hot
+the sample. Gzip requires T2 compression and decompression and a
+stable Chipz and Salza2 map. Other workloads are labelled warm. Verify their hot
 functions separately before attributing a result to T2.
 
 The pixel and audio kernels use identical array declarations and

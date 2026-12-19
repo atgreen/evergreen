@@ -1,0 +1,39 @@
+UTF-8 first byte through ASCII test, x86-64 AT&T syntax. Hex offsets.
+Selected path on a valid octet vector. Earlier guards and registers differ.
+
+EGCL T2, local 76                     SBCL UTF-8-DECODER
+06b8 mov    %rdi,%rax                 0070 cmp    -0x7(%r10),%rsi
+06bb mov    %eax,%r11d                0074 jae    0x1170
+06be and    $0xf,%r11d                007a mov    %rsi,%rax
+06c2 cmp    $0x7,%r11d                007d sar    $1,%rax
+06c6 jne    0x701                     0080 movzbl 0x1(%r10,%rax,1),%edx
+06cc cmpl   $0x8,-0x7(%rax)           0086 lea    (%rdx,%rdx,1),%ecx
+06d0 jne    0x701                     0089 cmp    $0x100,%ecx
+06d6 mov    %rdx,%r11                 008f jge    0xd0
+06d9 test   $0x1,%r11b
+06dd jne    0x701
+06e3 cmp    0x1(%rax),%r11
+06e7 jae    0x701
+06ed shr    $1,%r11
+06f0 movzbl 0x9(%rax,%r11,1),%eax
+06f6 shl    $1,%rax
+06f9 mov    %rax,%rsi
+06fc jmp    0x751
+0751 jmp    0x780
+0780 jmp    0x7af
+07af and    $0x1fe,%rsi
+07b6 mov    %rsi,-0x80(%rbp)
+07bd mov    %r8,-0xe8(%rbp)
+07c4 mov    %rbx,-0xf0(%rbp)
+07cb mov    $0x100,%eax
+07d0 mov    %rax,-0x590(%rbp)
+07d7 mov    %r8,-0x20(%rbp)
+07db mov    %rbx,-0x68(%rbp)
+07df mov    -0x80(%rbp),%rsi
+07e6 mov    -0x590(%rbp),%rdx
+07ed mov    %esi,%eax
+07ef or     %edx,%eax
+07f1 test   $0x1,%al
+07f3 je     0x818
+0818 cmp    %rdx,%rsi
+081b jge    0x82a
