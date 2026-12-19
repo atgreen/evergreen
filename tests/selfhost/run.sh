@@ -58,9 +58,10 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
         1,/^(defstruct (environment /{ /^(defstruct (environment /!p; }
         /^(defun standard-name /,/^$/p
         /^(defun definition-body /,/^$/p
-        /^(defun expander-lambda /,/^$/p
+        /^(defun named-function-body /,/^$/p
         /^(defun call-name /,/^$/p
     ' compiler/bootstrap/expand.lisp
+    sed -n '/^(defun expander-lambda /,/^$/p' compiler/bootstrap/expand.lisp
     cat tests/selfhost/expander.lisp
 } >"$out/expander.lisp"
 # Keep the actual literal pool and encoder together with session storage.

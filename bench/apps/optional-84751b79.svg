@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="590" viewBox="0 0 1030 590" font-family="sans-serif" fill="#172c46"><rect width="1030" height="590" fill="#f7f9fb"/>
+<text x="32" y="43" font-size="25" font-weight="700">Optional arguments   /   Using NIL at entry</text>
+<text x="32" y="72" font-size="15" font-weight="400">Each dot compares the compiler trial with 84751b79. Left of zero is better. The right column gives the median.</text>
+<text x="32" y="117" font-size="18" font-weight="700">User cycles on CPUs 4 and 5</text>
+<path d="M375 149L375 368" stroke="#bac6d3"/>
+<text x="362" y="141" font-size="13" font-weight="400">-12%</text>
+<path d="M497.5 149L497.5 368" stroke="#bac6d3"/>
+<text x="484.5" y="141" font-size="13" font-weight="400">-6%</text>
+<path d="M620 149L620 368" stroke="#bac6d3"/>
+<text x="607" y="141" font-size="13" font-weight="400">0%</text>
+<path d="M742.5 149L742.5 368" stroke="#bac6d3"/>
+<text x="729.5" y="141" font-size="13" font-weight="400">6%</text>
+<path d="M865 149L865 368" stroke="#bac6d3"/>
+<text x="852" y="141" font-size="13" font-weight="400">12%</text>
+<text x="34" y="178" font-size="15" font-weight="400">CL-JSON   /   warm process</text>
+<circle cx="565.21" cy="168.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 1   -2.68%</title></circle>
+<circle cx="611.99" cy="171.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -0.39%</title></circle>
+<circle cx="574.35" cy="174.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -2.24%</title></circle>
+<circle cx="591.42" cy="177.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 4   -1.40%</title></circle>
+<text x="920" y="178" font-size="16" font-weight="700">-1.82%</text>
+<text x="34" y="214" font-size="15" font-weight="400">CL-PPCRE   /   warm process</text>
+<circle cx="632.96" cy="204.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 1   +0.64%</title></circle>
+<circle cx="600.31" cy="207.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -0.96%</title></circle>
+<circle cx="559.27" cy="210.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -2.97%</title></circle>
+<circle cx="576.70" cy="213.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 4   -2.12%</title></circle>
+<text x="920" y="214" font-size="16" font-weight="700">-1.54%</text>
+<text x="34" y="250" font-size="15" font-weight="400">Babel   /   warm process</text>
+<circle cx="654.31" cy="240.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 1   +1.68%</title></circle>
+<circle cx="450.06" cy="243.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -8.32%</title></circle>
+<circle cx="740.31" cy="246.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 3   +5.89%</title></circle>
+<circle cx="612.69" cy="249.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 4   -0.36%</title></circle>
+<text x="920" y="250" font-size="16" font-weight="700">+0.66%</text>
+<text x="34" y="286" font-size="15" font-weight="400">CL-JSON   /   fresh processes</text>
+<circle cx="598.48" cy="276.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 1   -1.05%</title></circle>
+<circle cx="593.25" cy="279.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -1.31%</title></circle>
+<circle cx="616.15" cy="282.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -0.19%</title></circle>
+<circle cx="656.17" cy="285.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 4   +1.77%</title></circle>
+<text x="920" y="286" font-size="16" font-weight="700">-0.62%</text>
+<text x="34" y="322" font-size="15" font-weight="400">CL-PPCRE   /   fresh processes</text>
+<circle cx="623.72" cy="312.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 1   +0.18%</title></circle>
+<circle cx="518.45" cy="315.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -4.97%</title></circle>
+<circle cx="609.77" cy="318.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -0.50%</title></circle>
+<circle cx="714.72" cy="321.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 4   +4.64%</title></circle>
+<text x="920" y="322" font-size="16" font-weight="700">-0.16%</text>
+<text x="34" y="358" font-size="15" font-weight="400">Stream writes   /   whole process</text>
+<circle cx="515.24" cy="348.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 1   -5.13%</title></circle>
+<circle cx="565.34" cy="351.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -2.68%</title></circle>
+<circle cx="611.23" cy="354.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -0.43%</title></circle>
+<circle cx="606.82" cy="357.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 4   -0.65%</title></circle>
+<text x="920" y="358" font-size="16" font-weight="700">-1.66%</text>
+<text x="32" y="414" font-size="18" font-weight="700">Elapsed time on CPUs 6 and 7</text>
+<path d="M375 446L375 521" stroke="#bac6d3"/>
+<text x="362" y="438" font-size="13" font-weight="400">-50%</text>
+<path d="M497.5 446L497.5 521" stroke="#bac6d3"/>
+<text x="484.5" y="438" font-size="13" font-weight="400">-25%</text>
+<path d="M620 446L620 521" stroke="#bac6d3"/>
+<text x="607" y="438" font-size="13" font-weight="400">0%</text>
+<path d="M742.5 446L742.5 521" stroke="#bac6d3"/>
+<text x="729.5" y="438" font-size="13" font-weight="400">25%</text>
+<path d="M865 446L865 521" stroke="#bac6d3"/>
+<text x="852" y="438" font-size="13" font-weight="400">50%</text>
+<text x="34" y="475" font-size="15" font-weight="400">CL-JSON</text>
+<circle cx="855.93" cy="462.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 1   +48.15%</title></circle>
+<circle cx="511.01" cy="465.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -22.24%</title></circle>
+<circle cx="557.69" cy="468.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -12.72%</title></circle>
+<circle cx="589.97" cy="471.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 4   -6.13%</title></circle>
+<circle cx="512.19" cy="474.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 5   -22.00%</title></circle>
+<circle cx="634.34" cy="477.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 6   +2.93%</title></circle>
+<text x="920" y="475" font-size="16" font-weight="700">-9.42%</text>
+<text x="34" y="511" font-size="15" font-weight="400">CL-PPCRE</text>
+<circle cx="790.17" cy="498.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 1   +34.73%</title></circle>
+<circle cx="588.49" cy="501.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 2   -6.43%</title></circle>
+<circle cx="553.51" cy="504.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 3   -13.57%</title></circle>
+<circle cx="544.50" cy="507.5" r="5" fill="#067a73" opacity="0.80"><title>Pair 4   -15.41%</title></circle>
+<circle cx="826.90" cy="510.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 5   +42.23%</title></circle>
+<circle cx="744.49" cy="513.5" r="5" fill="#b4492a" opacity="0.80"><title>Pair 6   +25.41%</title></circle>
+<text x="920" y="511" font-size="16" font-weight="700">+9.49%</text>
+<text x="32" y="565" font-size="14" font-weight="400">Linux x86-64, shared host. Elapsed runs used all six orders of the two EGCL builds and SBCL. The axes have different scales.</text>
+</svg>
