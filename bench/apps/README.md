@@ -1,10 +1,114 @@
 # Application comparison with SBCL
 
-New results appear first. The latest [16-workload speed comparison](comparison.svg)
-and [warm CL-JSON profiles](flame-warm-5a79e126.svg) come from separate runs.
-Earlier measurements remain in the [archive](#earlier-results).
+New results appear first. Jump to the [suite](#latest-full-suite-at-fe28f929),
+[CL-JSON profiles](#cl-json-at-fe28f929), [gzip timings](#earlier-t2-compilation-at-fe28f929)
+or [earlier results](#earlier-results).
 
-## Latest CL-JSON profiles at 5a79e126
+## Latest full suite at fe28f929
+
+![Elapsed time across 16 workloads](comparison.svg)
+
+EGCL led on six of 16 workloads, down from eight in the previous suite.
+CL-JSON took 4.873 s vs 1.237 s (3.94×), up from 3.878 s vs 1.237 s.
+The largest ratios were REPL startup (41.2×) and the warm float
+recurrence (7.2×). The separate matched comparison below uses more
+CL-JSON runs and randomizes the order of the three builds.
+
+The [medians](comparison.tsv) use three fresh processes for each
+implementation and workload on CPUs 2–3. Both skipped startup files.
+The suite resumed after an interruption during SBCL compilation,
+keeping 70 completed observations and collecting the remaining 26.
+The [96 measurements](suite-fe28f929.csv) came from a shared Linux
+x86-64 host with other work running on separate cores. Differences
+between suite runs alone cannot establish an effect of T2 scheduling.
+
+## CL-JSON at fe28f929
+
+In [eight separate matched blocks](paired-fe28f929.csv), median elapsed
+time fell from **16.715 s at eeef5066 to 4.102 s**, a 75.5% reduction.
+SBCL took 1.391 s. EGCL still takes **2.95×** as long and needs to
+save 1.32 s to reach 2×. The median paired reduction was 75.6%
+(95% bootstrap interval 68.7–77.1%, 10,000 resamples, seed 5066).
+Four blocks ran on CPUs 0–1 and four on CPUs 4–5. Each batch restarted
+the seeded order. All three builds skipped startup files.
+
+![CL-JSON flamegraphs and main-thread CPU differences](flame-warm-fe28f929.svg)
+
+Decoding cost 1.090 s more than on SBCL, encoding 1.081 s more
+and garbage collection 0.470 s more. Within encoding, writing object
+members accounted for 479 ms of the gap plus another 245 ms converting
+their keys to strings. The [CPU breakdown](flame-warm-fe28f929.csv)
+counts collection separately. Parent frames in the flamegraphs include
+their children.
+
+Each profile covers request 12 after eleven checked warmups on CPUs
+4–5. EGCL used frame pointers and automatic promotion. SBCL was 2.6.11.
+We requested 997 Hz with perf and weighted the 1,847 EGCL and 611 SBCL
+samples by main-thread user CPU (3.82 and 1.14 s respectively). Five
+EGCL and 13 SBCL leaves were unresolved. Different call structures
+and inlining affect attribution.
+
+## Earlier T2 compilation at fe28f929
+
+![Gzip round-trip time during warmup and after 30 requests](loop-rank.svg)
+
+**The gain is in warmup.** EGCL used to count each function entry
+as 16 loop iterations when deciding which eligible function to compile
+next. Both now count equally. The thresholds for eligibility are
+unchanged. In a diagnostic run, Chipz and Salza2 checksum loops and
+the Salza2 chain update first appeared in T2 after requests 15, 16 and
+17. With equal weighting they appeared after requests 2, 5 and 6 in
+both counter runs.
+
+The first 18 warm gzip round trips took **7.32% less time** (95% paired
+interval 4.53–10.46% saved). A second series measured 6.82% less time
+(3.63–8.51%). By requests 31–60, the difference was inconclusive
+(−0.36%, interval −0.81% to +0.35%). Both policies took about 493 ms
+at that point. SBCL took 86 ms, leaving a 5.76× gap.
+
+The [timing samples](loop-rank-elapsed.csv) include request zero and
+all six permutations of the previous build, the candidate and SBCL.
+Each process ran on a shared Linux x86-64 host with startup files
+disabled. The wall0 and wall4 batches ran on CPUs 0 and 4, respectively.
+The chart shows the separate extended0 and extended4 batches on those
+same CPUs. On CPU 6, a different core type, the first 18 warm requests
+changed by −8.13% (−17.48% to +3.75%). First requests changed direction
+between batches. Intervals resample within-request time ratios 10,000
+times with seed 302. Consecutive requests share a process.
+
+| Workload | Paired elapsed change | 95% interval | User cycles | Instructions |
+|---|---:|---:|---:|---:|
+| Gzip round trip | −7.32% | −10.46% to −4.53% | −10.96% | −15.53% |
+| CL-JSON | −2.76% | −7.02% to +4.10% | −1.56% | +0.47% |
+| CL-PPCRE | −2.37% | −12.81% to +0.63% | −2.56% | −0.51% |
+| Babel | +8.34% | −7.13% to +21.12% | −0.85% | +0.00% |
+
+The independent elapsed results are inconclusive. Warm CL-JSON took
+3.571 s vs 1.387 s for SBCL (2.57×), leaving 0.80 s to save to reach
+2×. The table uses the first 18 warm requests per CPU for gzip and
+the first six for the other workloads. CL-JSON used both CPUs, Babel
+CPU 0 and CL-PPCRE CPU 4. Separate [main-thread counters](loop-rank-counters.csv)
+cover requests 7–12 on CPU 2, with two batches for gzip.
+
+![Matched gzip call stacks and CPU differences for loop scheduling](loop-rank-profile.svg)
+
+The [profile comparison](loop-rank-profile.csv) covers ten checked
+round trips after eleven warmups on CPUs 4–5. Main-thread user CPU
+fell from 568 to 480 ms per round trip. Disabling automatic promotion
+on the previous build took 1,107 ms. SBCL took 71 and 69 ms alongside
+the two builds. EGCL used native frame pointers for these profiles.
+The previous Salza2 checksum loop ran in T1 with 60 static call sites
+in 8,907 bytes. Its T2 body had 48 in 5,779 bytes. SBCL used shifts
+and XOR instructions in a 360-byte body with no calls. Counts include
+cold paths. The largest remaining subtree was the Chipz inflate state
+machine, at 200 ms vs 16 ms on SBCL.
+
+
+## Earlier results
+
+Historical reports retain their original charts and data.
+
+## CL-JSON profiles at 5a79e126
 
 ![Matched EGCL and SBCL flamegraphs with CPU gaps by call path](flame-warm-5a79e126.svg)
 
@@ -32,9 +136,9 @@ Inlining and different call structures affect the attribution. Use the
 [paired timing results](#rechecking-the-original-cl-json-milestone)
 below for the comparison with the original baseline.
 
-## Latest full suite at 08f59c65
+## Full suite at 08f59c65
 
-![Elapsed time with both implementations skipping startup files](comparison.svg)
+![Elapsed time with both implementations skipping startup files](comparison-no-init-08f59c65.svg)
 
 EGCL finished ahead on eight of 16 workloads in this run. CL-JSON
 took 3.878 vs 1.237 s (3.14×). The widest time ratios were REPL
@@ -43,7 +147,7 @@ startup (21.1×) and compression (12.5×).
 We reran all 48 EGCL samples with system and user startup files disabled.
 SBCL already skipped both, so the [96 samples](suite-no-init-08f59c65.csv)
 include the same 48 SBCL observations as the previous suite. The
-[medians](comparison.tsv) use three fresh processes per workload on
+[medians](comparison-no-init-08f59c65.tsv) use three fresh processes per workload on
 CPUs 2–3. Several short tests moved sharply in this separate run.
 The host was shared. The change from five to eight wins cannot be
 attributed to the startup flags alone.
@@ -89,9 +193,6 @@ with seed 5066.
 | eeef5066 | `a36113f5dca0f90ce104d794245e1cda0e0c7cf157e3207465483563ced79f90` |
 | 08f59c65 | `17c630667105b71213a57dd3a49022f8d437aa8761d2ad60c6f216f80454432f` |
 
-## Earlier results
-
-Historical reports retain their original charts and data.
 Earlier comparisons below used default EGCL startup unless indicated
 otherwise. SBCL already skipped both startup files.
 

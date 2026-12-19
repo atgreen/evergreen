@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="560" viewBox="0 0 1050 560" font-family="DejaVu Sans,sans-serif" fill="#19354a"><title>Gzip round trips during T2 warmup</title><rect width="1050" height="560" fill="#fafbfc"/>
+<text x="30" y="42" font-size="25" font-weight="700" fill="#19354a">Earlier T2 compilation speeds up the first gzip round trips</text>
+<text x="30" y="75" font-size="16" font-weight="400" fill="#19354a">60 warm requests on each of CPUs 0 and 4  ·  EGCL fe28f929 and SBCL 2.6.11  ·  Linux x86-64</text>
+<text x="205" y="116" font-size="15" font-weight="700" fill="#718398">Previous policy</text>
+<text x="399" y="116" font-size="15" font-weight="700" fill="#0c806e">Equal weighting</text>
+<text x="603" y="116" font-size="15" font-weight="700" fill="#346db2">SBCL</text>
+<text x="30" y="116" font-size="15" font-weight="700" fill="#19354a">Requests</text>
+<text x="763" y="116" font-size="15" font-weight="700" fill="#19354a">Paired time change</text>
+<text x="30" y="165" font-size="18" font-weight="700" fill="#19354a">1–6</text>
+<rect x="150" y="140" width="471.24" height="13" rx="2" fill="#718398"/>
+<text x="628.24" y="151" font-size="13" font-weight="400" fill="#19354a">620 ms</text>
+<rect x="150" y="157" width="454.0" height="13" rx="2" fill="#0c806e"/>
+<text x="611.0" y="168" font-size="13" font-weight="400" fill="#19354a">597 ms</text>
+<rect x="150" y="174" width="64.88" height="13" rx="2" fill="#346db2"/>
+<text x="221.88" y="185" font-size="13" font-weight="400" fill="#19354a">85 ms</text>
+<text x="763" y="155" font-size="18" font-weight="700" fill="#19354a">-3.6%</text>
+<text x="763" y="179" font-size="14" font-weight="400" fill="#19354a">95% interval -6.9% to -2.6%</text>
+<text x="30" y="233" font-size="18" font-weight="700" fill="#19354a">7–12</text>
+<rect x="150" y="208" width="443.56" height="13" rx="2" fill="#718398"/>
+<text x="600.56" y="219" font-size="13" font-weight="400" fill="#19354a">584 ms</text>
+<rect x="150" y="225" width="395.3" height="13" rx="2" fill="#0c806e"/>
+<text x="552.3" y="236" font-size="13" font-weight="400" fill="#19354a">520 ms</text>
+<rect x="150" y="242" width="64.71" height="13" rx="2" fill="#346db2"/>
+<text x="221.70999999999998" y="253" font-size="13" font-weight="400" fill="#19354a">85 ms</text>
+<text x="763" y="223" font-size="18" font-weight="700" fill="#19354a">-11.3%</text>
+<text x="763" y="247" font-size="14" font-weight="400" fill="#19354a">95% interval -13.3% to -8.5%</text>
+<text x="30" y="301" font-size="18" font-weight="700" fill="#19354a">13–18</text>
+<rect x="150" y="276" width="401.69" height="13" rx="2" fill="#718398"/>
+<text x="558.69" y="287" font-size="13" font-weight="400" fill="#19354a">529 ms</text>
+<rect x="150" y="293" width="380.73" height="13" rx="2" fill="#0c806e"/>
+<text x="537.73" y="304" font-size="13" font-weight="400" fill="#19354a">501 ms</text>
+<rect x="150" y="310" width="64.98" height="13" rx="2" fill="#346db2"/>
+<text x="221.98000000000002" y="321" font-size="13" font-weight="400" fill="#19354a">85 ms</text>
+<text x="763" y="291" font-size="18" font-weight="700" fill="#19354a">-5.8%</text>
+<text x="763" y="315" font-size="14" font-weight="400" fill="#19354a">95% interval -7.4% to -2.1%</text>
+<text x="30" y="369" font-size="18" font-weight="700" fill="#19354a">19–30</text>
+<rect x="150" y="344" width="378.47" height="13" rx="2" fill="#718398"/>
+<text x="535.47" y="355" font-size="13" font-weight="400" fill="#19354a">498 ms</text>
+<rect x="150" y="361" width="375.26" height="13" rx="2" fill="#0c806e"/>
+<text x="532.26" y="372" font-size="13" font-weight="400" fill="#19354a">494 ms</text>
+<rect x="150" y="378" width="65.9" height="13" rx="2" fill="#346db2"/>
+<text x="222.9" y="389" font-size="13" font-weight="400" fill="#19354a">87 ms</text>
+<text x="763" y="359" font-size="18" font-weight="700" fill="#19354a">-1.3%</text>
+<text x="763" y="383" font-size="14" font-weight="400" fill="#19354a">95% interval -5.3% to +0.6%</text>
+<text x="30" y="437" font-size="18" font-weight="700" fill="#19354a">31–60</text>
+<rect x="150" y="412" width="374.71" height="13" rx="2" fill="#718398"/>
+<text x="531.71" y="423" font-size="13" font-weight="400" fill="#19354a">493 ms</text>
+<rect x="150" y="429" width="374.53" height="13" rx="2" fill="#0c806e"/>
+<text x="531.53" y="440" font-size="13" font-weight="400" fill="#19354a">493 ms</text>
+<rect x="150" y="446" width="64.95" height="13" rx="2" fill="#346db2"/>
+<text x="221.95" y="457" font-size="13" font-weight="400" fill="#19354a">85 ms</text>
+<text x="763" y="427" font-size="18" font-weight="700" fill="#19354a">-0.4%</text>
+<text x="763" y="451" font-size="14" font-weight="400" fill="#19354a">95% interval -0.8% to +0.3%</text>
+<text x="30" y="502" font-size="15" font-weight="400" fill="#19354a">Bars show separate medians. Negative paired changes mean EGCL finished sooner with equal weighting.</text>
+<text x="30" y="530" font-size="15" font-weight="400" fill="#19354a">Each group rotates all six orders. Request zero is excluded. Intervals use 10,000 paired bootstrap resamples.</text>
+</svg>

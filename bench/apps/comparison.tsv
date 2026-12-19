@@ -1,33 +1,33 @@
 implementation	benchmark	status	version	runs	seconds	timeout_seconds	egcl_commit	first_seconds	platform
-egcl	idle	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.1713840329903178	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	fib	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.013829520990839228	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	tak	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.03670634100853931	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	sort	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.3110172360029537	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	hash	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.16136011299386155	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	babel	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.3643355899985181	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	compile-alexandria	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.5587230289966101	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	compile-ironclad	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	20.507688022000366	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.0629933009913657	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	3.877598292994662	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	brightness	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.018891737010562792	300	08f59c651d638187ca8dc350c9220eadf408f7e0	0.007105408003553748	Linux x86-64
-egcl	mix	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.02892863999295514	300	08f59c651d638187ca8dc350c9220eadf408f7e0	0.014417769009014592	Linux x86-64
-egcl	floats	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.11863470800744835	300	08f59c651d638187ca8dc350c9220eadf408f7e0	0.10599556899978779	Linux x86-64
-egcl	compile-ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.1619738129957113	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	log	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.357405144997756	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-egcl	compression	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.8333754189952742	300	08f59c651d638187ca8dc350c9220eadf408f7e0		Linux x86-64
-sbcl	idle	ok	SBCL 2.6.11-2.fc44	3	0.00814096099929884	300			Linux x86-64
-sbcl	fib	ok	SBCL 2.6.11-2.fc44	3	0.03280898499360774	300			Linux x86-64
-sbcl	tak	ok	SBCL 2.6.11-2.fc44	3	0.04473516799043864	300			Linux x86-64
-sbcl	sort	ok	SBCL 2.6.11-2.fc44	3	0.37978726701112464	300			Linux x86-64
-sbcl	hash	ok	SBCL 2.6.11-2.fc44	3	0.12012777000200003	300			Linux x86-64
-sbcl	babel	ok	SBCL 2.6.11-2.fc44	3	0.06518942800175864	300			Linux x86-64
-sbcl	compile-alexandria	ok	SBCL 2.6.11-2.fc44	3	0.6688068490038859	300			Linux x86-64
-sbcl	compile-ironclad	ok	SBCL 2.6.11-2.fc44	3	63.96090253200964	300			Linux x86-64
-sbcl	ppcre	ok	SBCL 2.6.11-2.fc44	3	0.11689346299681347	300			Linux x86-64
-sbcl	json	ok	SBCL 2.6.11-2.fc44	3	1.236706002993742	300			Linux x86-64
-sbcl	brightness	ok	SBCL 2.6.11-2.fc44	3	0.21841233799932525	300		0.1798256939946441	Linux x86-64
-sbcl	mix	ok	SBCL 2.6.11-2.fc44	3	0.08141948199772742	300		0.033988908005994745	Linux x86-64
-sbcl	floats	ok	SBCL 2.6.11-2.fc44	3	0.01584533900313545	300		0.0055906589986989275	Linux x86-64
-sbcl	compile-ppcre	ok	SBCL 2.6.11-2.fc44	3	1.3952894780086353	300			Linux x86-64
-sbcl	log	ok	SBCL 2.6.11-2.fc44	3	0.06015852600103244	300			Linux x86-64
-sbcl	compression	ok	SBCL 2.6.11-2.fc44	3	0.06645536998985335	300			Linux x86-64
+egcl	idle	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.21124983200570568	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	fib	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.02352865898865275	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	tak	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.06219387101009488	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	sort	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.4507781239954056	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	hash	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.2669499210023787	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	babel	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.3952881520090159	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	compile-alexandria	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.8047582160070306	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	compile-ironclad	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	21.29239456099458	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.0709085300040897	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	4.873442335010623	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	brightness	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.018391606994555332	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70	0.011929300002520904	Linux x86-64
+egcl	mix	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.03923533100169152	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70	0.02947490700171329	Linux x86-64
+egcl	floats	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.1059677020093659	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70	0.10658114800753538	Linux x86-64
+egcl	compile-ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.2278436060005333	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	log	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.3694029670004966	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+egcl	compression	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.7672375499969348	300	fe28f92947305b3e5cb8d72d2c5604bcae180d70		Linux x86-64
+sbcl	idle	ok	SBCL 2.6.11-2.fc44	3	0.005130398989422247	300			Linux x86-64
+sbcl	fib	ok	SBCL 2.6.11-2.fc44	3	0.033284320001257583	300			Linux x86-64
+sbcl	tak	ok	SBCL 2.6.11-2.fc44	3	0.0449062420084374	300			Linux x86-64
+sbcl	sort	ok	SBCL 2.6.11-2.fc44	3	0.3668413870036602	300			Linux x86-64
+sbcl	hash	ok	SBCL 2.6.11-2.fc44	3	0.11884193900914397	300			Linux x86-64
+sbcl	babel	ok	SBCL 2.6.11-2.fc44	3	0.06640244300069753	300			Linux x86-64
+sbcl	compile-alexandria	ok	SBCL 2.6.11-2.fc44	3	0.8908832209999673	300			Linux x86-64
+sbcl	compile-ironclad	ok	SBCL 2.6.11-2.fc44	3	65.1916474269965	300			Linux x86-64
+sbcl	ppcre	ok	SBCL 2.6.11-2.fc44	3	0.19542442499368917	300			Linux x86-64
+sbcl	json	ok	SBCL 2.6.11-2.fc44	3	1.2368119279999519	300			Linux x86-64
+sbcl	brightness	ok	SBCL 2.6.11-2.fc44	3	0.3820082220045151	300		0.3668880190089112	Linux x86-64
+sbcl	mix	ok	SBCL 2.6.11-2.fc44	3	0.083774803992128	300		0.06970224999531638	Linux x86-64
+sbcl	floats	ok	SBCL 2.6.11-2.fc44	3	0.01475420298811514	300		0.011049521999666467	Linux x86-64
+sbcl	compile-ppcre	ok	SBCL 2.6.11-2.fc44	3	1.774753931997111	300			Linux x86-64
+sbcl	log	ok	SBCL 2.6.11-2.fc44	3	0.10342021600808948	300			Linux x86-64
+sbcl	compression	ok	SBCL 2.6.11-2.fc44	3	0.14034794199687894	300			Linux x86-64
