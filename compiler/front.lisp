@@ -3380,10 +3380,86 @@ slots. Assign each ID before following any edge, including backedges."
                 collect (cons (aref index i) spec))
           (core-function-homes core) width)))
 
-(defun emit-seed (core id revision)
-  (forward-result-calls core)
+;;; A body whose frame still exceeds the native home limit after
+;;; PACK-LOCAL-HOMES (a macro that copies a body per case can leave
+;;; thousands of values live across labels) shares homes by lifetime in
+;;; instruction order. A home lives from its first to its last mention.
+;;; A backward edge, a loop or a landing before its push, stretches every
+;;; lifetime it overlaps over the whole edge, until none changes. Homes
+;;; whose stretched lifetimes are disjoint cannot hold values at the same
+;;; time on any path, so they share a slot. Arguments, the environment,
+;;; typed homes and any home read before its first write stay distinct.
+(defun pack-homes-by-lifetime (core)
+  (let* ((n (core-function-homes core))
+         (ops (coerce (core-function-operations core) 'simple-vector))
+         (start (make-array n :initial-element nil))
+         (end (make-array n :initial-element nil))
+         (fixed (make-array n :initial-element nil))
+         (labels (make-hash-table :test 'eql))
+         (edges nil))
+    (dotimes (i (min n (1+ (core-function-arity core)))) (setf (aref fixed i) t))
+    (dolist (type (core-function-types core)) (setf (aref fixed (car type)) t))
+    (loop for instruction across ops for position from 0
+          when (eq (second instruction) :label)
+            do (setf (gethash (third instruction) labels) position))
+    (loop for instruction across ops for position from 0
+          for (nil op . args) = instruction
+          for contract = (egcl.abi::core-contract op) do
+      (unless (eq op :label)
+        (dolist (arg args)
+          (let ((target (and (or (symbolp arg) (integerp arg)) (gethash arg labels))))
+            (when (and target (< target position))
+              (push (cons target position) edges)))))
+      (multiple-value-bind (reads dst outputs) (egcl.abi::decode-operands contract args n)
+        (flet ((mention (i write)
+                 (unless (or (aref start i) write) (setf (aref fixed i) t))
+                 (setf (aref start i) (or (aref start i) position)
+                       (aref end i) position)))
+          (dolist (i reads) (mention i nil))
+          (when dst (mention dst t))
+          (dolist (i outputs) (mention i t)))))
+    ;; Stretch lifetimes over backward edges until stable.
+    (loop for changed = nil do
+      (dolist (edge edges)
+        (destructuring-bind (target . source) edge
+          (dotimes (i n)
+            (when (and (aref start i) (not (aref fixed i))
+                       (<= (aref start i) source) (>= (aref end i) target)
+                       (or (> (aref start i) target) (< (aref end i) source)))
+              (setf (aref start i) (min (aref start i) target)
+                    (aref end i) (max (aref end i) source)
+                    changed t)))))
+          while changed)
+    (let ((index (make-array n :initial-element nil)) (width 0)
+          (free nil) (active nil))
+      (dotimes (i n)
+        (when (or (aref fixed i) (null (aref start i)))
+          (setf (aref index i) width width (1+ width))))
+      ;; Linear scan: reuse a slot only after its last holder's final
+      ;; instruction, never within one.
+      (dolist (i (sort (loop for i below n unless (aref index i) collect i)
+                       #'< :key (lambda (i) (aref start i))))
+        (loop while (and active (< (aref end (car active)) (aref start i)))
+              do (push (aref index (pop active)) free))
+        (setf (aref index i) (if free (pop free) (prog1 width (incf width))))
+        (setf active (merge 'list (list i) active #'< :key (lambda (h) (aref end h)))))
+      (loop for instruction across ops
+            do (map-core-homes instruction (lambda (i) (aref index i))))
+      (setf (core-function-types core)
+            (loop for (i . spec) in (core-function-types core)
+                  collect (cons (aref index i) spec))
+            (core-function-homes core) width))))
+
+(defun fit-home-limit (core)
+  ;; Region packing first; lifetimes only when the frame still overflows.
   (when (> (core-function-homes core) egcl.abi::+home-limit+)
     (pack-local-homes core))
+  (when (> (core-function-homes core) egcl.abi::+home-limit+)
+    (pack-homes-by-lifetime core)))
+
+(defun emit-seed (core id revision)
+  (forward-result-calls core)
+  (fit-home-limit core)
   (emit-core-t1 core id revision (not egcl.abi::*profile-t1*)))
 
 (defun compile-seed (s definition slots id revision)
