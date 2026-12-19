@@ -159,10 +159,18 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 10 | base address | T when freed, or NIL when not owned |
 /// | 11 | embedded library name, symbol name | address, or NIL |
 /// | 12 | function, buffered descriptor octets | T, after writing the result |
+/// | 13 | | the result of a call 9 or 12 deferred to the thread's park |
+/// | 14 | [errno] | errno after this thread's last call 9 or 12, set first if given |
+/// | 15 | | #(sizeof(long) sizeof(wchar_t) sizeof(size_t) char-signed-p) |
 /// | 20 | EGCL-POSIX call (posix.rs) | |
 /// | 21 | Unicode names (unicode.rs) | |
 /// | 22 | EGCL-TERMINAL (terminal.rs) | |
 /// | 23 | EGCL-PROFILE sampler (sampler.rs) | |
+/// | 24 | EGCL-EXT processes (process.rs) | |
+///
+/// Calls 9 and 12 start the callee with errno as operation 14 reports it
+/// and save errno as the callee left it before any other code runs, so
+/// neither the collector nor the runtime can replace it.
 ///
 /// # Safety
 /// The words are live tagged values from a native frame. Operations 4, 5
@@ -178,6 +186,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // EGCL-POSIX: Unix calls that report their own errno.
         #[cfg(unix)]
         (Some(20), args) => unsafe { super::posix::operation(exec, args) },
+        // Child processes for EGCL-EXT:LAUNCH-PROGRAM.
+        #[cfg(unix)]
+        (Some(24), args) => unsafe { super::process::operation(exec, args) },
         // CHAR-NAME and NAME-CHAR beyond the control characters.
         (Some(21), args) => unsafe { super::unicode::operation(exec, args) },
         // EGCL-TERMINAL: raw mode, window size, resizes and raw reads.
@@ -345,29 +356,55 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             };
             // The decoded call owns raw words only. While other threads
             // run, make it at the next park so collections need not wait.
-            let job = Box::new(move || match unsafe { call.invoke(function as usize) } {
-                Some(Output::Bits(raw)) => Some((code, raw)),
-                _ => None,
+            let mut errno = exec.foreign_errno;
+            let job = Box::new(move || {
+                let result = match unsafe { call.invoke_saving_errno(function as usize, &mut errno) } {
+                    Some(Output::Bits(raw)) => Some((code, raw)),
+                    _ => None,
+                };
+                Called(result, errno)
             });
             match unsafe { super::team::defer_native(exec, job) } {
                 None => exec.nil,
-                Some(job) => match job() {
-                    Some((code, raw)) => result_integer(exec, code, raw),
-                    None => {
-                        exec.pending = exec.type_error;
-                        0
-                    }
-                },
+                Some(job) => called(exec, job()),
             }
         }
         // The result of a call deferred by operation 9 or 12.
-        (Some(13), &[]) => match unsafe { super::team::take_native_result::<Option<(u8, u64)>>(exec) } {
-            Some(Some((code, raw))) => result_integer(exec, code, raw),
-            _ => {
+        (Some(13), &[]) => match unsafe { super::team::take_native_result::<Called>(exec) } {
+            Some(result) => called(exec, result),
+            None => {
                 exec.pending = exec.type_error;
                 0
             }
         },
+        // FOREIGN-LAST-ERROR: errno as this thread's last foreign call left
+        // it. With an argument, set the saved value first; the next call
+        // starts with errno set to it.
+        (Some(14), args @ ([] | [_])) => {
+            if let &[code] = args {
+                match fixnum(code).and_then(|n| i32::try_from(n).ok()) {
+                    Some(code) => exec.foreign_errno = code,
+                    None => {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    }
+                }
+            }
+            (exec.foreign_errno as isize as usize) << 1
+        }
+        // The C ABI of this target, as #(sizeof(long) sizeof(wchar_t)
+        // sizeof(size_t) char-signed-p).
+        (Some(15), &[]) => {
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+            let words = [
+                std::mem::size_of::<std::ffi::c_long>() << 1,
+                std::mem::size_of::<libc::wchar_t>() << 1,
+                std::mem::size_of::<libc::size_t>() << 1,
+                if c_char::MIN != 0 { 2 } else { exec.nil },
+            ];
+            let value = heap.objects.vector(words.into_iter());
+            allocation_result(exec, value, heap.objects.due())
+        }
         (Some(12), &[function, descriptor]) => {
             let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
             let call = (|| {
@@ -383,8 +420,11 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             // The output buffer is foreign memory, so the job may run
             // after a collection has moved managed objects.
             let output = output as usize;
+            let mut errno = exec.foreign_errno;
             let job = Box::new(move || {
-                let result = unsafe { call.invoke(function as usize) }?;
+                let Some(result) = (unsafe { call.invoke_saving_errno(function as usize, &mut errno) }) else {
+                    return Called(None, errno);
+                };
                 let p = output as *mut u8;
                 match (&call.result, result) {
                     (Returned::Scalar(code), Output::Bits(bits)) => unsafe {
@@ -395,13 +435,16 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     },
                     _ => {}
                 }
-                Some((0, 0))
+                // Raw zero: operation 13 answers 0 for a deferred call.
+                Called(Some((8, 0)), errno)
             });
             let job = match unsafe { super::team::defer_native(exec, job) } {
                 None => return exec.nil,
                 Some(job) => job,
             };
-            if job().is_none() {
+            let Called(result, errno) = job();
+            exec.foreign_errno = errno;
+            if result.is_none() {
                 exec.pending = exec.type_error;
                 return 0;
             }
@@ -413,6 +456,48 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         }
     }
 }
+
+/// A finished foreign call: the result code and raw bits, or None when
+/// the call could not be made, and errno as the callee left it.
+struct Called(Option<(u8, u64)>, i32);
+
+/// Record a finished call's errno and answer its result.
+fn called(exec: &mut Execution, Called(result, errno): Called) -> usize {
+    exec.foreign_errno = errno;
+    match result {
+        Some((code, raw)) => result_integer(exec, code, raw),
+        None => {
+            exec.pending = exec.type_error;
+            0
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn errno_location() -> *mut i32 {
+    #[cfg(target_os = "linux")]
+    return unsafe { libc::__errno_location() };
+    #[cfg(target_os = "android")]
+    return unsafe { libc::__errno() };
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn get_errno() -> i32 {
+    unsafe { *errno_location() }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn set_errno(code: i32) {
+    unsafe { *errno_location() = code };
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn get_errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+unsafe fn set_errno(_code: i32) {}
 
 /// The layout Lisp computed for a structure or union: its size, alignment
 /// and every scalar leaf with its byte offset. Union members overlap.
@@ -613,7 +698,14 @@ impl Call {
     ///
     /// # Safety
     /// FUNCTION must have this C signature.
+    #[cfg(test)]
     unsafe fn invoke(&self, function: usize) -> Option<Output> {
+        unsafe { self.invoke_saving_errno(function, &mut 0) }
+    }
+
+    /// As `invoke`, with C errno set to *ERRNO for the callee and *ERRNO
+    /// set to errno as the callee left it, read before anything else runs.
+    unsafe fn invoke_saving_errno(&self, function: usize, errno: &mut i32) -> Option<Output> {
         let mut frame = Frame::default();
         let mut stack = Vec::new();
         // Aggregates the ABI passes by reference, and a result returned
@@ -629,7 +721,9 @@ impl Call {
         self.place(&mut frame, &mut stack, &mut copies, address)?;
         frame.stack = stack.as_ptr();
         frame.count = stack.len() as u64;
+        unsafe { set_errno(*errno) };
         unsafe { egcl_ffi_call(function, &mut frame) };
+        *errno = get_errno();
         drop(copies);
         Some(match &self.result {
             Returned::Void => Output::Bits(0),
@@ -1671,6 +1765,23 @@ mod tests {
         let leaf = bad.len() - 5;
         bad[leaf] = 7;
         assert!(unsafe { Call::decode_buffered(&bad) }.is_none());
+    }
+
+    #[test]
+    fn errno_is_saved_as_the_callee_left_it() {
+        extern "C" fn swap_errno(code: i32) -> i32 {
+            let seen = get_errno();
+            unsafe { set_errno(code) };
+            seen
+        }
+        let call = Call::decode(&descriptor(I32, None, &[(I32, 42)])).unwrap();
+        let mut errno = 7;
+        let Some(Output::Bits(seen)) =
+            (unsafe { call.invoke_saving_errno(swap_errno as *const () as usize, &mut errno) })
+        else {
+            panic!();
+        };
+        assert_eq!((seen as i32, errno), (7, 42));
     }
 
     #[test]

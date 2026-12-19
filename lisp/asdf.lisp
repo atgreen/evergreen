@@ -6229,16 +6229,16 @@ argument to pass to the internal RUN-PROGRAM"
       ((eql :interactive)
        #+(or allegro lispworks) nil
        #+clisp :terminal
-       #+(or abcl clasp clozure cmucl ecl mkcl sbcl scl) t
-       #-(or abcl clasp clozure cmucl ecl mkcl sbcl scl allegro lispworks clisp)
+       #+(or abcl clasp clozure cmucl ecl egcl mkcl sbcl scl) t
+       #-(or abcl clasp clozure cmucl ecl egcl mkcl sbcl scl allegro lispworks clisp)
        (not-implemented-error :interactive-output
                               "On this lisp implementation, cannot interpret ~a value of ~a"
                               specifier role))
       ((eql :output)
        (cond ((eq role :error-output)
-              #+(or abcl allegro clasp clozure cmucl ecl lispworks mkcl sbcl scl)
+              #+(or abcl allegro clasp clozure cmucl ecl egcl lispworks mkcl sbcl scl)
               :output
-              #-(or abcl allegro clasp clozure cmucl ecl lispworks mkcl sbcl scl)
+              #-(or abcl allegro clasp clozure cmucl ecl egcl lispworks mkcl sbcl scl)
               (not-implemented-error :error-output-redirect
                                      "Can't send ~a to ~a on this lisp implementation."
                                      role specifier))
@@ -6349,7 +6349,9 @@ MAKE-INSTANCE. Primarily, it is being made available to enable type-checking."))
       #+(and lispworks (not lispworks7+)) process
       #+mkcl (mkcl:process-id process)
       #+sbcl (sb-ext:process-pid process)
-      #-(or abcl allegro clasp clozure cmucl ecl mkcl lispworks sbcl scl)
+      ;; EGCL-EXT's process functions are defined after UIOP is read.
+      #+egcl (symbol-call :egcl-ext :process-pid process)
+      #-(or abcl allegro clasp clozure cmucl ecl egcl mkcl lispworks sbcl scl)
       (not-implemented-error 'process-info-pid)))
 
   (defun %process-status (process-info)
@@ -6358,7 +6360,7 @@ MAKE-INSTANCE. Primarily, it is being made available to enable type-checking."))
         (if-let (signal-code (slot-value process-info 'signal-code))
           (values :signaled signal-code)
           (values :exited exit-code))))
-    #-(or allegro clasp clozure cmucl ecl lispworks mkcl sbcl scl)
+    #-(or allegro clasp clozure cmucl ecl egcl lispworks mkcl sbcl scl)
     (not-implemented-error '%process-status)
     (if-let (process (slot-value process-info 'process))
       (multiple-value-bind (status code)
@@ -6379,6 +6381,7 @@ MAKE-INSTANCE. Primarily, it is being made available to enable type-checking."))
                                    (values status (ext:process-exit-code process))
                                    status))
             #+ecl (ext:external-process-status process)
+            #+egcl (symbol-call :egcl-ext :process-status process)
             #+lispworks
             ;; a signal is only returned on LispWorks 7+
             (multiple-value-bind (exit-code signal-code)
@@ -6436,7 +6439,7 @@ might otherwise be irrevocably lost."
         (values exit-code signal-code)
         exit-code)
       (let ((process (slot-value process-info 'process)))
-        #-(or abcl allegro clasp clozure cmucl ecl lispworks mkcl sbcl scl)
+        #-(or abcl allegro clasp clozure cmucl ecl egcl lispworks mkcl sbcl scl)
         (not-implemented-error 'wait-process)
         (when process
           ;; 1- wait
@@ -6473,6 +6476,9 @@ might otherwise be irrevocably lost."
                         (if (eq status :signaled)
                             (values nil code)
                             code))
+                #+egcl (multiple-value-bind (code signal)
+                           (symbol-call :egcl-ext :process-wait process)
+                         (if signal (values nil signal) code))
                 #+lispworks (symbol-call :sys
                                          #+lispworks7+ :pipe-exit-status
                                          #-lispworks7+ :pid-exit-status
@@ -6506,7 +6512,8 @@ might otherwise be irrevocably lost."
                                            signal :error-if-exited nil)
     #+(or cmucl scl) (ext:process-kill (slot-value process-info 'process) signal)
     #+sbcl (sb-ext:process-kill (slot-value process-info 'process) signal)
-    #-(or allegro clozure cmucl sbcl scl)
+    #+egcl (symbol-call :egcl-ext :process-kill (slot-value process-info 'process) signal)
+    #-(or allegro clozure cmucl egcl sbcl scl)
     (if-let (pid (process-info-pid process-info))
       (symbol-call :uiop :run-program
                    (format nil "kill -~a ~a" signal pid) :ignore-error-status t)))
@@ -6615,7 +6622,7 @@ stream. Additionally, the implementations that support streams may have
 differing behavior on how those streams are filled with data. If data is not
 periodically read from the child process and sent to the stream, the child
 could block because its output buffers are full."
-    #-(or abcl allegro clasp clozure cmucl ecl (and lispworks os-unix) mkcl sbcl scl)
+    #-(or abcl allegro clasp clozure cmucl ecl egcl (and lispworks os-unix) mkcl sbcl scl)
     (progn command keys input output error-output directory element-type external-format
            if-input-does-not-exist if-output-exists if-error-output-exists ;; ignore
            (not-implemented-error 'launch-program))
@@ -6626,7 +6633,7 @@ could block because its output buffers are full."
                 (list input output error-output))
       (parameter-error "~S: Streams passed as I/O parameters need to be file streams on this lisp"
                        'launch-program))
-    #+(or abcl clisp lispworks)
+    #+(or abcl clisp egcl lispworks)
     (when (some #'streamp (list input output error-output))
       (parameter-error "~S: I/O parameters cannot be foreign streams on this lisp"
                        'launch-program))
@@ -6799,7 +6806,35 @@ could block because its output buffers are full."
            ;; Prior to Lispworks 7, this returned (pid); now it
            ;; returns (io err pid) of which we keep io.
            (t (prop 'process io-or-pid)))))
-     process-info)))
+     process-info)
+    ;; The runtime starts the child in DIRECTORY with ENVIRONMENT, a list
+    ;; of "NAME=VALUE" strings as on SBCL, without changing this
+    ;; process's own directory. Its streams are bivalent UTF-8.
+    #+egcl
+    (progn
+      element-type external-format ;; ignore
+      (%handle-if-does-not-exist input if-input-does-not-exist)
+      (%handle-if-exists output if-output-exists)
+      (%handle-if-exists error-output if-error-output-exists)
+      (let* ((process-info (make-instance 'process-info))
+             (input (%normalize-io-specifier input :input))
+             (output (%normalize-io-specifier output :output))
+             (error-output (%normalize-io-specifier error-output :error-output))
+             (process (symbol-call :egcl-ext :launch-program command
+                                   :input input :output output :error-output error-output
+                                   :directory directory
+                                   :environment (getf keys :environment))))
+        (setf (slot-value process-info 'process) process)
+        (when (eq input :stream)
+          (setf (slot-value process-info 'input-stream)
+                (symbol-call :egcl-ext :process-input process)))
+        (when (eq output :stream)
+          (setf (slot-value process-info 'output-stream)
+                (symbol-call :egcl-ext :process-output process)))
+        (when (eq error-output :stream)
+          (setf (slot-value process-info 'error-output-stream)
+                (symbol-call :egcl-ext :process-error-output process)))
+        process-info))))
 
 ;;;; -------------------------------------------------------------------------
 ;;;; run-program initially from xcvb-driver.
@@ -7376,7 +7411,7 @@ or an indication of failure via the EXIT-CODE of the process"
                    (and (stringp command)
                         (or (not force-shell-suppliedp)
                             #-(or allegro clisp clozure sbcl) (os-cond ((os-windows-p) t))))
-                   #+(or clasp clisp cormanlisp egcl gcl (and lispworks os-windows) mcl xcl) t
+                   #+(or clasp clisp cormanlisp gcl (and lispworks os-windows) mcl xcl) t
                    ;; A race condition in ECL <= 16.0.0 prevents using ext:run-program
                    #+ecl #.(if-let (ver (parse-version (lisp-implementation-version)))
                                    (lexicographic<= '< ver '(16 0 0)))

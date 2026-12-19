@@ -16,6 +16,8 @@ C call.
 | Scalar calls | Done for x86-64 System V, AAPCS64 (Linux and Android), ELFv2 and s390x. Each target has one fixed trampoline that loads registers from a frame and copies stack words, with no JIT. Variadic tails promote float to double. |
 | `WITH-POINTER-TO-VECTOR-DATA` | The body works on a foreign copy that is written back on every exit. Pinned storage is eg2-6i0.3. |
 | `FOREIGN-CALL-BUFFERED`, aggregates | Done on all four targets. Lisp computes each descriptor's size, alignment and scalar leaves, as Evergreen does. The runtime reads each argument from its buffer and applies the target's rules: System V eightbyte classes; AAPCS64 HFAs, small aggregates in GPRs, larger ones by reference and the X8 result; ELFv2 homogeneous float aggregates and doubleword images; and s390x 1-, 2-, 4- and 8-byte aggregates in registers, others by reference and every aggregate result in memory. The call returns the result buffer, or NIL for void. |
+| errno | Done. The runtime saves errno as each `FOREIGN-CALL` or `FOREIGN-CALL-BUFFERED` returns, before the collector or runtime code can change it, and keeps it per thread. `FOREIGN-LAST-ERROR` returns it. `(SETF FOREIGN-LAST-ERROR)` sets it, and the next call starts with C's errno set to that value. |
+| C ABI widths | Done. `:LONG`, `:ULONG`, `:SIZE-T`, `:SSIZE-T`, `:INTPTR-T`, `:UINTPTR-T`, `:PTRDIFF-T` and `:WCHAR-T` take their size from the runtime, not an LP64 assumption. `FOREIGN-ABI-INFO` returns `(:LONG-SIZE n :WCHAR-T-SIZE n :SIZE-T-SIZE n :CHAR-SIGNED bool)`. `:CHAR` stays signed, as in CFFI, even where C's plain char is unsigned (AArch64, POWER, s390x). |
 | Callbacks | Signals `FFI-ERROR` (eg2-6i0.4). |
 | CFFI | The pinned fork, `cffi-grovel` and `cffi-tests` load and build their C libraries. `uiop:define-package` still needs `ensure-package` recompiled at the REPL (eg2-e9ac), and loading `cffi-tests` needs callbacks or a stand-in. The suite has not yet run to completion (eg2-1wa). |
 
@@ -38,6 +40,7 @@ calls no C library functions and they cannot find libatomic.
 | Library | LOAD-FOREIGN-LIBRARY path, CLOSE-FOREIGN-LIBRARY handle and FOREIGN-SYMBOL-POINTER name &optional library. Keep EMBED-FOREIGN-LIBRARY, EMBEDDED-FOREIGN-LIBRARIES and EMBEDDED-FOREIGN-LIBRARY-P as deployment extensions. |
 | Calls | FOREIGN-CALL pointer return-type argument-types arguments &optional fixed-count and FOREIGN-CALL-BUFFERED pointer return-type argument-types argument-buffers result-buffer &optional fixed-count |
 | Callbacks | MAKE-CALLBACK function return-type argument-types, CALLBACK-POINTER, FREE-CALLBACK and CALLBACK-ERROR |
+| Extensions | FOREIGN-LAST-ERROR and its SETF form; FOREIGN-ABI-INFO |
 
 Validate the actual backend references with `python3 tests/ffi/check.py`. This is a source inventory. Only native tests can prove ABI behavior.
 
