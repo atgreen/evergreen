@@ -1,0 +1,4 @@
+workload,runtime_reads,pinned,hit,empty,collision,writes,cdr_stores,progv_lists,unwind
+json,5801048,2300005,0,2301078,1199965,3000010,4705970,1200010,2100033
+ppcre,1500173,300160,0,400008,800005,300023,278162,0,40
+babel,90,40,0,50,0,0,125577,0,7

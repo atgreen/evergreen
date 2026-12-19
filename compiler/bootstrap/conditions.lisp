@@ -6,34 +6,6 @@
 (defun condition-symbol (s name)
   (intern name (world-condition-package (session-world s))))
 
-(defun expand-handler-case (s form)
-  ;; The selected clause runs outside the handlers, after all cleanups.
-  (let* ((done (gensym)) (escape (gensym)) (object (gensym)) (choice (gensym))
-         (clauses (remove :no-error (cddr form) :key #'car))
-         (success (assoc :no-error (cddr form)))
-         (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
-         (set (standard-name s "SETF"))
-         (protected
-           (list (standard-name s "HANDLER-BIND")
-                 (loop for (type) in clauses for i from 0 for arg = (gensym)
-                       collect `(,type (lambda (,arg)
-                                         (,set ,object ,arg) (,set ,choice ,i)
-                                         (,exit ,escape nil))))
-                 (second form))))
-    `(let ((,object nil) (,choice nil))
-       (,block ,done
-         (,block ,escape
-           (,exit ,done
-             ,(if success
-                  (list (standard-name s "MULTIPLE-VALUE-CALL")
-                        `(function (lambda ,@(cdr success))) protected)
-                  protected)))
-         ,@(loop for (nil vars . body) in clauses for i from 0
-                 do (unless (member (length vars) '(0 1)) (error "Invalid handler variables"))
-                 collect `(if (eq ,choice ,i)
-                              (,exit ,done (let ,(when vars `((,(car vars) ,object)))
-                                             ,@body))))))))
-
 (defun restart-scope (s variable accessor frame body)
   (let ((stack (condition-symbol s variable)))
     `(let ((,stack (cons ,frame (,(condition-symbol s accessor)))))
@@ -77,21 +49,23 @@
   (let* ((group (gensym "CLUSTER")) (done (gensym)) (escape (gensym))
          (choice (gensym)) (args (gensym)) (items nil) (cases nil)
          (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
-         (set (standard-name s "SETF"))
+         (single (and (cddr form) (null (cdddr form))))
          (expression (expand-for-core (second form) env :compiler-macros nil))
          (op (and (consp expression) (car expression))))
     (loop for (name parameters . body) in (cddr form) for i from 0
-          for actuals = (gensym)
           for options = (loop while (member (car body) '(:report :test :interactive))
                               collect (pop body) collect (pop body))
           do (push (restart-object s name
-                     `(lambda (&rest ,actuals)
-                        (,set ,args ,actuals) (,set ,choice ,i) (,exit ,escape nil))
+                     (if single escape `(cons ,escape ,i))
                      options t) items)
-             (push `(if (eq ,choice ,i)
-                        (,exit ,done
-                          (,(standard-name s "APPLY") (lambda ,parameters ,@body) ,args)))
-                   cases))
+             (let ((apply (standard-name s "APPLY")))
+               (push (if parameters
+                         `(,apply (lambda ,parameters ,@body) ,args)
+                         ;; Check excess arguments after the transfer, just
+                         ;; as APPLY would, without capturing the clause body.
+                         `(if ,args (,apply (lambda () nil) ,args)
+                              (let () ,@(definition-body body))))
+                     cases)))
     (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
       ;; The cold dispatcher knows only conditions in the image. Resident
       ;; MAKE-CONDITION also resolves classes installed by loaded files.
@@ -111,13 +85,20 @@
                                     ,coerce-form)
                                coerce-form)))
                  (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
-    `(let ((,choice nil) (,args nil))
-       (,block ,done
-         (,block ,escape
-           (let ((,group (list ,@(nreverse items))))
-             ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
-                             `((,exit ,done ,expression)))))
-         ,@(nreverse cases)))))
+    ;; %RUN-RESTART throws the argument list to a fresh private tag.
+    ;; Multiple clauses also need an index to select the body after unwind.
+    (let ((protected
+            `(,(standard-name s "CATCH") ,escape
+               (let ((,group (list ,@(nreverse items))))
+                 ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
+                                 `((,exit ,done ,expression)))))))
+      `(let ((,escape (cons nil nil)))
+         (,block ,done
+           ,(if single
+                `(let ((,args ,protected)) ,(car cases))
+                `(,(standard-name s "MULTIPLE-VALUE-BIND") (,choice ,args) ,protected
+                   ,@(loop for clause in (nreverse cases) for i from 0
+                           collect `(if (eq ,choice ,i) (,exit ,done ,clause))))))))))
 
 (defun expand-check-type (s form &key host)
   (destructuring-bind (op place type &optional description) form
@@ -171,6 +152,32 @@
       `',type
       (let ((object (gensym)))
         `(lambda (,object) (,(standard-name s "TYPEP") ,object ',type)))))
+
+(defun expand-handler-case (s form)
+  ;; %DISPATCH throws the condition and clause number to the fresh
+  ;; cluster. Run the selected clause only after leaving its handlers.
+  (let* ((done (gensym)) (cluster (gensym)) (object (gensym)) (choice (gensym))
+         (clauses (remove :no-error (cddr form) :key #'car))
+         (success (assoc :no-error (cddr form)))
+         (exit (standard-name s "RETURN-FROM"))
+         (protected (if clauses
+                        (restart-scope s "*HANDLERS*" "%HANDLERS" cluster (list (second form)))
+                        (second form)))
+         (normal (if success
+                     (list (standard-name s "MULTIPLE-VALUE-CALL")
+                           `(function (lambda ,@(cdr success))) protected)
+                     protected)))
+    (if (null clauses) normal
+        `(let ((,cluster (list :case ,@(loop for (type) in clauses
+                                             collect (handler-test s type)))))
+           (,(standard-name s "BLOCK") ,done
+             (,(standard-name s "MULTIPLE-VALUE-BIND") (,object ,choice)
+                 (,(standard-name s "CATCH") ,cluster (,exit ,done ,normal))
+               ,@(loop for (nil vars . body) in clauses for i from 0
+                       do (unless (member (length vars) '(0 1)) (error "Invalid handler variables"))
+                       collect `(if (eq ,choice ,i)
+                                    (,exit ,done (let ,(when vars `((,(car vars) ,object)))
+                                                   ,@body))))))))))
 
 (defun install-condition-macros (s)
   (flet ((install (name fn)

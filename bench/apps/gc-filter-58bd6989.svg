@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="447" viewBox="0 0 1050 447" font-family="DejaVu Sans,sans-serif"><title>Early garbage collector tag checks</title><rect width="1050" height="447" fill="white"/>
+<text x="30" y="40" text-anchor="start" font-size="25" font-weight="700" fill="#19314b">Checking tags before copying   /   Two runs against 58bd6989</text>
+<text x="30" y="73" text-anchor="start" font-size="15" font-weight="400" fill="#19314b">Mean paired changes after one warm-up. Each group uses fresh processes. Negative values indicate less work or time.</text>
+<text x="270" y="116" text-anchor="end" font-size="16" font-weight="700" fill="#19314b">Group</text>
+<text x="448" y="116" text-anchor="end" font-size="16" font-weight="700" fill="#19314b">User cycles</text>
+<text x="623" y="116" text-anchor="end" font-size="16" font-weight="700" fill="#19314b">Instructions</text>
+<text x="804" y="116" text-anchor="end" font-size="16" font-weight="700" fill="#19314b">GC time</text>
+<text x="981" y="116" text-anchor="end" font-size="16" font-weight="700" fill="#19314b">Elapsed</text>
+<text x="30" y="151" text-anchor="start" font-size="17" font-weight="700" fill="#19314b">CL-JSON</text>
+<path d="M30 129h980" stroke="#ccd5de"/>
+<text x="270" y="151" text-anchor="end" font-size="15" font-weight="400" fill="#19314b">1</text>
+<rect x="338" y="130" width="120" height="28" fill="#006e64" fill-opacity="0.03241695113742091"/>
+<text x="448" y="151" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-0.18%</text>
+<rect x="513" y="130" width="120" height="28" fill="#006e64" fill-opacity="0.038577014123684056"/>
+<text x="623" y="151" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-0.64%</text>
+<rect x="694" y="130" width="120" height="28" fill="#006e64" fill-opacity="0.06362028884640297"/>
+<text x="804" y="151" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-2.52%</text>
+<rect x="871" y="130" width="120" height="28" fill="#a74121" fill-opacity="0.08764184789961808"/>
+<text x="981" y="151" text-anchor="end" font-size="16" font-weight="700" fill="#a74121">+4.32%</text>
+<text x="270" y="185" text-anchor="end" font-size="15" font-weight="400" fill="#19314b">2</text>
+<rect x="338" y="164" width="120" height="28" fill="#006e64" fill-opacity="0.035762273707985875"/>
+<text x="448" y="185" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-0.43%</text>
+<rect x="513" y="164" width="120" height="28" fill="#006e64" fill-opacity="0.07643385781509335"/>
+<text x="623" y="185" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-3.48%</text>
+<rect x="694" y="164" width="120" height="28" fill="#006e64" fill-opacity="0.22"/>
+<text x="804" y="185" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-15.46%</text>
+<rect x="871" y="164" width="120" height="28" fill="#006e64" fill-opacity="0.0885388125609394"/>
+<text x="981" y="185" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-4.39%</text>
+<text x="30" y="234" text-anchor="start" font-size="17" font-weight="700" fill="#19314b">CL-PPCRE</text>
+<path d="M30 212h980" stroke="#ccd5de"/>
+<text x="270" y="234" text-anchor="end" font-size="15" font-weight="400" fill="#19314b">1</text>
+<rect x="338" y="213" width="120" height="28" fill="#006e64" fill-opacity="0.0917578679954524"/>
+<text x="448" y="234" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-4.63%</text>
+<rect x="513" y="213" width="120" height="28" fill="#006e64" fill-opacity="0.07680627295136475"/>
+<text x="623" y="234" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-3.51%</text>
+<rect x="694" y="213" width="120" height="28" fill="#006e64" fill-opacity="0.22"/>
+<text x="804" y="234" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-27.31%</text>
+<rect x="871" y="213" width="120" height="28" fill="#006e64" fill-opacity="0.22"/>
+<text x="981" y="234" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-14.65%</text>
+<text x="270" y="268" text-anchor="end" font-size="15" font-weight="400" fill="#19314b">2</text>
+<rect x="338" y="247" width="120" height="28" fill="#006e64" fill-opacity="0.05282140990725771"/>
+<text x="448" y="268" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-1.71%</text>
+<rect x="513" y="247" width="120" height="28" fill="#006e64" fill-opacity="0.03628099763566703"/>
+<text x="623" y="268" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-0.47%</text>
+<rect x="694" y="247" width="120" height="28" fill="#006e64" fill-opacity="0.07497726448616304"/>
+<text x="804" y="268" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-3.37%</text>
+<rect x="871" y="247" width="120" height="28" fill="#a74121" fill-opacity="0.22"/>
+<text x="981" y="268" text-anchor="end" font-size="16" font-weight="700" fill="#a74121">+35.25%</text>
+<text x="30" y="317" text-anchor="start" font-size="17" font-weight="700" fill="#19314b">Babel</text>
+<path d="M30 295h980" stroke="#ccd5de"/>
+<text x="270" y="317" text-anchor="end" font-size="15" font-weight="400" fill="#19314b">1</text>
+<rect x="338" y="296" width="120" height="28" fill="#006e64" fill-opacity="0.04977579000340175"/>
+<text x="448" y="317" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-1.48%</text>
+<rect x="513" y="296" width="120" height="28" fill="#006e64" fill-opacity="0.04970393336759002"/>
+<text x="623" y="317" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-1.48%</text>
+<rect x="694" y="296" width="120" height="28" fill="#a74121" fill-opacity="0.10991721056683124"/>
+<text x="804" y="317" text-anchor="end" font-size="16" font-weight="700" fill="#a74121">+5.99%</text>
+<rect x="871" y="296" width="120" height="28" fill="#a74121" fill-opacity="0.15631384521500025"/>
+<text x="981" y="317" text-anchor="end" font-size="16" font-weight="700" fill="#a74121">+9.47%</text>
+<text x="270" y="351" text-anchor="end" font-size="15" font-weight="400" fill="#19314b">2</text>
+<rect x="338" y="330" width="120" height="28" fill="#a74121" fill-opacity="0.16415483212847728"/>
+<text x="448" y="351" text-anchor="end" font-size="16" font-weight="700" fill="#a74121">+10.06%</text>
+<rect x="513" y="330" width="120" height="28" fill="#a74121" fill-opacity="0.08351201888658372"/>
+<text x="623" y="351" text-anchor="end" font-size="16" font-weight="700" fill="#a74121">+4.01%</text>
+<rect x="694" y="330" width="120" height="28" fill="#006e64" fill-opacity="0.22"/>
+<text x="804" y="351" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-16.39%</text>
+<rect x="871" y="330" width="120" height="28" fill="#006e64" fill-opacity="0.13634851508962073"/>
+<text x="981" y="351" text-anchor="end" font-size="16" font-weight="700" fill="#006e64">-7.98%</text>
+<text x="30" y="396" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Four pairs per workload in each group. Group 2 reversed the starting order. Allocated bytes matched in every pair.</text>
+<text x="30" y="423" text-anchor="start" font-size="14" font-weight="400" fill="#19314b">Linux x86-64   /   CPUs 0 and 1   /   Shared host   /   Elapsed time includes collection.</text>
+</svg>

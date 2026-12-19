@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="568" viewBox="0 0 1080 568" font-family="DejaVu Sans,sans-serif" fill="#172f48"><title>Changes in paired elapsed time and bytes allocated for condition handlers and local catch exits</title><rect width="1080" height="568" fill="#fafbfd"/>
+<text x="35" y="47" font-size="31" font-weight="700" fill="#172f48" text-anchor="start">Condition handlers and local exits</text>
+<text x="35" y="82" font-size="17" font-weight="400" fill="#172f48" text-anchor="start">Compared with EGCL 850901eb   /   Linux x86-64   /   Six matched groups per workload</text>
+<text x="35" y="133" font-size="16" font-weight="700" fill="#172f48" text-anchor="start">Workload</text>
+<text x="280" y="133" font-size="16" font-weight="700" fill="#097565" text-anchor="start">Faster</text>
+<text x="818" y="133" font-size="16" font-weight="700" fill="#984311" text-anchor="end">Slower</text>
+<text x="1040" y="133" font-size="16" font-weight="700" fill="#172f48" text-anchor="end">Paired elapsed</text>
+<path d="M279.0 151 L279.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="279.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">-40%</text>
+<path d="M356.0 151 L356.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="356.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">-30%</text>
+<path d="M433.0 151 L433.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="433.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">-20%</text>
+<path d="M510.0 151 L510.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="510.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">-10%</text>
+<path d="M587.0 151 L587.0 329" stroke="#526b86" stroke-width="2"/>
+<text x="587.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">0%</text>
+<path d="M664.0 151 L664.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="664.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">+10%</text>
+<path d="M741.0 151 L741.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="741.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">+20%</text>
+<path d="M818.0 151 L818.0 329" stroke="#dde5ed" stroke-width="1"/>
+<text x="818.0" y="355" font-size="15" font-weight="400" fill="#172f48" text-anchor="middle">+30%</text>
+<text x="35" y="189" font-size="19" font-weight="600" fill="#172f48" text-anchor="start">Parsing quantities</text>
+<path d="M344.78246570800684 183 L376.013064318036 183" stroke="#087969" stroke-width="4"/>
+<path d="M344.78246570800684 175 L344.78246570800684 191" stroke="#087969" stroke-width="2"/>
+<path d="M376.013064318036 175 L376.013064318036 191" stroke="#087969" stroke-width="2"/>
+<circle cx="349.5094135712926" cy="183" r="8" fill="#087969" stroke="white" stroke-width="1.5"/>
+<text x="1040" y="190" font-size="21" font-weight="700" fill="#087969" text-anchor="end">-30.8%</text>
+<text x="35" y="249" font-size="19" font-weight="600" fill="#172f48" text-anchor="start">CL-JSON</text>
+<path d="M460.7675803055872 243 L636.2260666755739 243" stroke="#405e80" stroke-width="4"/>
+<path d="M460.7675803055872 235 L460.7675803055872 251" stroke="#405e80" stroke-width="2"/>
+<path d="M636.2260666755739 235 L636.2260666755739 251" stroke="#405e80" stroke-width="2"/>
+<circle cx="506.7804151770788" cy="243" r="8" fill="#405e80" stroke="white" stroke-width="1.5"/>
+<text x="1040" y="250" font-size="21" font-weight="700" fill="#405e80" text-anchor="end">-10.4%</text>
+<text x="35" y="309" font-size="19" font-weight="600" fill="#172f48" text-anchor="start">CL-PPCRE</text>
+<path d="M578.202417319802 303 L763.8028475432317 303" stroke="#405e80" stroke-width="4"/>
+<path d="M578.202417319802 295 L578.202417319802 311" stroke="#405e80" stroke-width="2"/>
+<path d="M763.8028475432317 295 L763.8028475432317 311" stroke="#405e80" stroke-width="2"/>
+<circle cx="653.8425634945053" cy="303" r="8" fill="#405e80" stroke="white" stroke-width="1.5"/>
+<text x="1040" y="310" font-size="21" font-weight="700" fill="#405e80" text-anchor="end">+8.7%</text>
+<text x="35" y="400" font-size="19" font-weight="700" fill="#172f48" text-anchor="start">Bytes allocated per warm request</text>
+<text x="35" y="434" font-size="17" font-weight="400" fill="#172f48" text-anchor="start">Quantities    154.4 → 34.4 MB           CL-JSON    1,106.3 → 1,080.7 MB           CL-PPCRE    unchanged</text>
+<path d="M35 463 L1040 463" stroke="#dfe6ef" stroke-width="1"/>
+<text x="35" y="500" font-size="16" font-weight="400" fill="#172f48" text-anchor="start">Dots show median changes within pairs. Lines show 95% bootstrap intervals. Both application intervals cross zero.</text>
+<text x="35" y="535" font-size="16" font-weight="400" fill="#172f48" text-anchor="start">CL-JSON and CL-PPCRE use fresh processes. The quantity test uses a warm process and 500,000 fields.</text>
+</svg>

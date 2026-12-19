@@ -1,0 +1,65 @@
+implementation,diagnostic,round,stage,allocated_bytes
+egcl,phases,1,Build records,9744016
+egcl,phases,1,Encode,141779920
+egcl,phases,1,Decode,85726400
+egcl,phases,1,Check IDs,640000
+egcl,phases,2,Build records,9744016
+egcl,phases,2,Encode,141779920
+egcl,phases,2,Decode,85726400
+egcl,phases,2,Check IDs,640000
+egcl,phases,3,Build records,9744016
+egcl,phases,3,Encode,141779920
+egcl,phases,3,Decode,85726400
+egcl,phases,3,Check IDs,640000
+egcl,phases,4,Build records,9744016
+egcl,phases,4,Encode,141779920
+egcl,phases,4,Decode,85726400
+egcl,phases,4,Check IDs,640000
+egcl,phases,5,Build records,9744016
+egcl,phases,5,Encode,141779920
+egcl,phases,5,Decode,85726400
+egcl,phases,5,Check IDs,640000
+egcl,encoder,1,Original,141779920
+egcl,encoder,1,Generic rows,130896000
+egcl,encoder,1,Known alists,76176000
+egcl,encoder,1,Streamed rows,53241552
+egcl,encoder,2,Original,141779920
+egcl,encoder,2,Generic rows,130896000
+egcl,encoder,2,Known alists,76176000
+egcl,encoder,2,Streamed rows,53241552
+egcl,encoder,3,Original,141779920
+egcl,encoder,3,Generic rows,130896000
+egcl,encoder,3,Known alists,76176000
+egcl,encoder,3,Streamed rows,53241552
+sbcl,phases,1,Build records,5435360
+sbcl,phases,1,Encode,74119312
+sbcl,phases,1,Decode,95375792
+sbcl,phases,1,Check IDs,0
+sbcl,phases,2,Build records,5435360
+sbcl,phases,2,Encode,74020352
+sbcl,phases,2,Decode,95348144
+sbcl,phases,2,Check IDs,0
+sbcl,phases,3,Build records,5435408
+sbcl,phases,3,Encode,74019376
+sbcl,phases,3,Decode,95373280
+sbcl,phases,3,Check IDs,0
+sbcl,phases,4,Build records,5435408
+sbcl,phases,4,Encode,73941072
+sbcl,phases,4,Decode,95423312
+sbcl,phases,4,Check IDs,0
+sbcl,phases,5,Build records,5402608
+sbcl,phases,5,Encode,74017808
+sbcl,phases,5,Decode,95375872
+sbcl,phases,5,Check IDs,0
+sbcl,encoder,1,Original,73982992
+sbcl,encoder,1,Generic rows,63193152
+sbcl,encoder,1,Known alists,46246272
+sbcl,encoder,1,Streamed rows,33070176
+sbcl,encoder,2,Original,74010816
+sbcl,encoder,2,Generic rows,63160688
+sbcl,encoder,2,Known alists,46225968
+sbcl,encoder,2,Streamed rows,33085296
+sbcl,encoder,3,Original,73988016
+sbcl,encoder,3,Generic rows,63214032
+sbcl,encoder,3,Known alists,46225248
+sbcl,encoder,3,Streamed rows,33116704

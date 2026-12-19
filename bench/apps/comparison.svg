@@ -1,299 +1,299 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1020" viewBox="0 0 1200 1020" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
 <rect width="1200" height="1020" fill="#ffffff"/>
 <text x="20.0" y="34.0" font-size="20" text-anchor="start" font-weight="600" fill="#1f2328">EGCL and SBCL on small applications</text>
-<text x="20.0" y="58.0" font-size="12" text-anchor="start" font-weight="normal" fill="#59636e">Evergreen Common Lisp 0.1.0 (R1 preview) @ a2d16d3d5 · SBCL 2.6.10-1.fc44 · Linux x86-64 · median of 3 fresh processes</text>
+<text x="20.0" y="58.0" font-size="12" text-anchor="start" font-weight="normal" fill="#59636e">Evergreen Common Lisp 0.1.0 (R1 preview) @ 8c551e6da · SBCL 2.6.11-2.fc44 · Linux x86-64 · median of 3 fresh processes</text>
 <text x="230.0" y="84.0" font-size="12" text-anchor="start" font-weight="600" fill="#59636e">Time (s), shorter is better</text>
 <text x="546.0" y="84.0" font-size="12" text-anchor="start" font-weight="600" fill="#59636e">Peak RSS (MiB), shorter is better</text>
 <text x="862.0" y="84.0" font-size="12" text-anchor="start" font-weight="600" fill="#59636e">Idle RSS (MiB), shorter is better</text>
 <rect x="10" y="90" width="1180" height="62" fill="#f6f8fa"/>
 <text x="20.0" y="107.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Pixel sum (warm)</text>
-<text x="20.0" y="141.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">First call  463 ms / 515 ms</text>
-<text x="20.0" y="125.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 14.2× faster</text>
+<text x="20.0" y="141.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">First call  7.8 ms / 176 ms</text>
+<text x="20.0" y="125.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 10.9× faster</text>
 <text x="230.0" y="110.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
-<rect x="270" y="96" width="14.5" height="18" rx="2" fill="#2f8f4e"/>
-<text x="290.5" y="110.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">20.5 ms</text>
+<rect x="270" y="96" width="18.9" height="18" rx="2" fill="#2f8f4e"/>
+<text x="294.9" y="110.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">17.7 ms</text>
 <text x="230.0" y="132.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
 <rect x="270" y="118" width="206.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="482.0" y="132.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">291 ms</text>
+<text x="482.0" y="132.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">192 ms</text>
 <text x="546.0" y="110.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="96" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="110.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">242 MiB</text>
+<text x="798.0" y="110.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">246 MiB</text>
 <text x="546.0" y="132.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="118" width="72.6" height="18" rx="2" fill="#3a6fb0"/>
-<text x="664.6" y="132.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">85 MiB</text>
+<rect x="586" y="118" width="73.1" height="18" rx="2" fill="#3a6fb0"/>
+<text x="665.1" y="132.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">87 MiB</text>
 <text x="862.0" y="110.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="96" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="110.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">242 MiB</text>
+<text x="1114.0" y="110.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">246 MiB</text>
 <text x="862.0" y="132.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="118" width="32.9" height="18" rx="2" fill="#3a6fb0"/>
-<text x="940.9" y="132.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">39 MiB</text>
-<text x="20.0" y="182.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Recursive FIB 32</text>
-<text x="20.0" y="200.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 2.2× faster</text>
+<rect x="902" y="118" width="32.3" height="18" rx="2" fill="#3a6fb0"/>
+<text x="940.3" y="132.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">39 MiB</text>
+<text x="20.0" y="182.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Compile Ironclad</text>
+<text x="20.0" y="200.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 5.3× faster</text>
 <text x="230.0" y="172.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
-<rect x="270" y="158" width="93.6" height="18" rx="2" fill="#2f8f4e"/>
-<text x="369.6" y="172.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">14.0 ms</text>
+<rect x="270" y="158" width="39.0" height="18" rx="2" fill="#2f8f4e"/>
+<text x="315.0" y="172.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">7.39 s</text>
 <text x="230.0" y="194.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
 <rect x="270" y="180" width="206.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="482.0" y="194.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">30.7 ms</text>
+<text x="482.0" y="194.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">39.00 s</text>
 <text x="546.0" y="172.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="158" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="172.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">236 MiB</text>
+<text x="798.0" y="172.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">460 MiB</text>
 <text x="546.0" y="194.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="180" width="65.3" height="18" rx="2" fill="#3a6fb0"/>
-<text x="657.3" y="194.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">75 MiB</text>
+<rect x="586" y="180" width="199.7" height="18" rx="2" fill="#3a6fb0"/>
+<text x="791.7" y="194.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">446 MiB</text>
 <text x="862.0" y="172.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="158" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="172.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">236 MiB</text>
+<text x="1114.0" y="172.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">460 MiB</text>
 <text x="862.0" y="194.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="180" width="28.3" height="18" rx="2" fill="#3a6fb0"/>
-<text x="936.3" y="194.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">32 MiB</text>
+<rect x="902" y="180" width="20.4" height="18" rx="2" fill="#3a6fb0"/>
+<text x="928.4" y="194.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">46 MiB</text>
 <rect x="10" y="214" width="1180" height="62" fill="#f6f8fa"/>
-<text x="20.0" y="244.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Compile Ironclad</text>
-<text x="20.0" y="262.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 2.1× faster</text>
+<text x="20.0" y="231.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Audio mix (warm)</text>
+<text x="20.0" y="265.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">First call  14.7 ms / 34.4 ms</text>
+<text x="20.0" y="249.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 1.8× faster</text>
 <text x="230.0" y="234.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
-<rect x="270" y="220" width="97.5" height="18" rx="2" fill="#2f8f4e"/>
-<text x="373.5" y="234.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">13.62 s</text>
+<rect x="270" y="220" width="113.6" height="18" rx="2" fill="#2f8f4e"/>
+<text x="389.6" y="234.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">26.8 ms</text>
 <text x="230.0" y="256.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
 <rect x="270" y="242" width="206.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="482.0" y="256.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">28.79 s</text>
+<text x="482.0" y="256.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">48.6 ms</text>
 <text x="546.0" y="234.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
-<rect x="586" y="220" width="199.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="791.0" y="234.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">444 MiB</text>
+<rect x="586" y="220" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
+<text x="798.0" y="234.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">240 MiB</text>
 <text x="546.0" y="256.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="242" width="206.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="798.0" y="256.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">459 MiB</text>
+<rect x="586" y="242" width="68.8" height="18" rx="2" fill="#3a6fb0"/>
+<text x="660.8" y="256.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">80 MiB</text>
 <text x="862.0" y="234.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="220" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="234.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">444 MiB</text>
+<text x="1114.0" y="234.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">240 MiB</text>
 <text x="862.0" y="256.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="242" width="21.2" height="18" rx="2" fill="#3a6fb0"/>
-<text x="929.2" y="256.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">46 MiB</text>
-<text x="20.0" y="293.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Audio mix (warm)</text>
-<text x="20.0" y="327.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">First call  1.95 s / 47.0 ms</text>
-<text x="20.0" y="311.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 1.5× faster</text>
+<rect x="902" y="242" width="28.3" height="18" rx="2" fill="#3a6fb0"/>
+<text x="936.3" y="256.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
+<text x="20.0" y="306.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Recursive FIB 32</text>
+<text x="20.0" y="324.0" font-size="12" text-anchor="start" font-weight="600" fill="#2f8f4e">EGCL 1.2× faster</text>
 <text x="230.0" y="296.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
-<rect x="270" y="282" width="135.4" height="18" rx="2" fill="#2f8f4e"/>
-<text x="411.4" y="296.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">31.7 ms</text>
+<rect x="270" y="282" width="172.1" height="18" rx="2" fill="#2f8f4e"/>
+<text x="448.1" y="296.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">13.9 ms</text>
 <text x="230.0" y="318.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
 <rect x="270" y="304" width="206.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="482.0" y="318.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">48.2 ms</text>
+<text x="482.0" y="318.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">16.7 ms</text>
 <text x="546.0" y="296.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="282" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="296.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">237 MiB</text>
+<text x="798.0" y="296.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="546.0" y="318.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="304" width="67.7" height="18" rx="2" fill="#3a6fb0"/>
-<text x="659.7" y="318.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">78 MiB</text>
+<rect x="586" y="304" width="66.1" height="18" rx="2" fill="#3a6fb0"/>
+<text x="658.1" y="318.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">77 MiB</text>
 <text x="862.0" y="296.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="282" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="296.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">237 MiB</text>
+<text x="1114.0" y="296.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="862.0" y="318.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="304" width="28.5" height="18" rx="2" fill="#3a6fb0"/>
-<text x="936.5" y="318.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
+<rect x="902" y="304" width="28.0" height="18" rx="2" fill="#3a6fb0"/>
+<text x="936.0" y="318.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">32 MiB</text>
 <rect x="10" y="338" width="1180" height="62" fill="#f6f8fa"/>
-<text x="20.0" y="368.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Compile CL-PPCRE</text>
-<text x="20.0" y="386.0" font-size="12" text-anchor="start" font-weight="600" fill="#59636e">Within 5% on time</text>
+<text x="20.0" y="368.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Compile Alexandria</text>
+<text x="20.0" y="386.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.1× faster</text>
 <text x="230.0" y="358.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
-<rect x="270" y="344" width="197.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="473.0" y="358.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">846 ms</text>
+<rect x="270" y="344" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
+<text x="482.0" y="358.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">418 ms</text>
 <text x="230.0" y="380.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="366" width="206.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="482.0" y="380.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">885 ms</text>
+<rect x="270" y="366" width="190.6" height="18" rx="2" fill="#3a6fb0"/>
+<text x="466.6" y="380.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">387 ms</text>
 <text x="546.0" y="358.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="344" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="358.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">256 MiB</text>
+<text x="798.0" y="358.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">253 MiB</text>
 <text x="546.0" y="380.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="366" width="109.8" height="18" rx="2" fill="#3a6fb0"/>
-<text x="701.8" y="380.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">137 MiB</text>
+<rect x="586" y="366" width="76.5" height="18" rx="2" fill="#3a6fb0"/>
+<text x="668.5" y="380.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">94 MiB</text>
 <text x="862.0" y="358.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="344" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="358.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">256 MiB</text>
+<text x="1114.0" y="358.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">253 MiB</text>
 <text x="862.0" y="380.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="366" width="30.2" height="18" rx="2" fill="#3a6fb0"/>
-<text x="938.2" y="380.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">38 MiB</text>
-<text x="20.0" y="430.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">TAK 18 12 6 ×200</text>
-<text x="20.0" y="448.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.1× faster</text>
+<rect x="902" y="366" width="29.1" height="18" rx="2" fill="#3a6fb0"/>
+<text x="937.1" y="380.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">36 MiB</text>
+<text x="20.0" y="430.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">SORT 10⁶ fixnums</text>
+<text x="20.0" y="448.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.3× faster</text>
 <text x="230.0" y="420.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="406" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="420.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">45.4 ms</text>
+<text x="482.0" y="420.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">242 ms</text>
 <text x="230.0" y="442.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="428" width="195.1" height="18" rx="2" fill="#3a6fb0"/>
-<text x="471.1" y="442.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">43.0 ms</text>
+<rect x="270" y="428" width="158.6" height="18" rx="2" fill="#3a6fb0"/>
+<text x="434.6" y="442.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">187 ms</text>
 <text x="546.0" y="420.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="406" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="420.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">236 MiB</text>
+<text x="798.0" y="420.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="546.0" y="442.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="428" width="65.4" height="18" rx="2" fill="#3a6fb0"/>
-<text x="657.4" y="442.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">75 MiB</text>
+<rect x="586" y="428" width="73.3" height="18" rx="2" fill="#3a6fb0"/>
+<text x="665.3" y="442.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">85 MiB</text>
 <text x="862.0" y="420.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="406" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="420.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">236 MiB</text>
+<text x="1114.0" y="420.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="862.0" y="442.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="428" width="28.3" height="18" rx="2" fill="#3a6fb0"/>
-<text x="936.3" y="442.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">32 MiB</text>
+<rect x="902" y="428" width="28.1" height="18" rx="2" fill="#3a6fb0"/>
+<text x="936.1" y="442.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
 <rect x="10" y="462" width="1180" height="62" fill="#f6f8fa"/>
-<text x="20.0" y="492.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">SORT 10⁶ fixnums</text>
-<text x="20.0" y="510.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.5× faster</text>
+<text x="20.0" y="492.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Compile CL-PPCRE</text>
+<text x="20.0" y="510.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.3× faster</text>
 <text x="230.0" y="482.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="468" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="482.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">296 ms</text>
+<text x="482.0" y="482.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">1.26 s</text>
 <text x="230.0" y="504.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="490" width="135.1" height="18" rx="2" fill="#3a6fb0"/>
-<text x="411.1" y="504.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">194 ms</text>
+<rect x="270" y="490" width="155.8" height="18" rx="2" fill="#3a6fb0"/>
+<text x="431.8" y="504.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">955 ms</text>
 <text x="546.0" y="482.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="468" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="482.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">281 MiB</text>
+<text x="798.0" y="482.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">261 MiB</text>
 <text x="546.0" y="504.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="490" width="60.9" height="18" rx="2" fill="#3a6fb0"/>
-<text x="652.9" y="504.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">83 MiB</text>
+<rect x="586" y="490" width="107.2" height="18" rx="2" fill="#3a6fb0"/>
+<text x="699.2" y="504.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">136 MiB</text>
 <text x="862.0" y="482.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="468" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="482.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">281 MiB</text>
+<text x="1114.0" y="482.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">261 MiB</text>
 <text x="862.0" y="504.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="490" width="23.8" height="18" rx="2" fill="#3a6fb0"/>
-<text x="931.8" y="504.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">32 MiB</text>
-<text x="20.0" y="554.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Compile Alexandria</text>
-<text x="20.0" y="572.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.8× faster</text>
+<rect x="902" y="490" width="29.9" height="18" rx="2" fill="#3a6fb0"/>
+<text x="937.9" y="504.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">38 MiB</text>
+<text x="20.0" y="554.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">TAK 18 12 6 ×200</text>
+<text x="20.0" y="572.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 1.4× faster</text>
 <text x="230.0" y="544.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="530" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="544.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">667 ms</text>
+<text x="482.0" y="544.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">31.6 ms</text>
 <text x="230.0" y="566.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="552" width="115.5" height="18" rx="2" fill="#3a6fb0"/>
-<text x="391.5" y="566.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">374 ms</text>
+<rect x="270" y="552" width="144.4" height="18" rx="2" fill="#3a6fb0"/>
+<text x="420.4" y="566.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">22.1 ms</text>
 <text x="546.0" y="544.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="530" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="544.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">249 MiB</text>
+<text x="798.0" y="544.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="546.0" y="566.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="552" width="80.4" height="18" rx="2" fill="#3a6fb0"/>
-<text x="672.4" y="566.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">97 MiB</text>
+<rect x="586" y="552" width="66.2" height="18" rx="2" fill="#3a6fb0"/>
+<text x="658.2" y="566.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">77 MiB</text>
 <text x="862.0" y="544.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="530" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="544.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">249 MiB</text>
+<text x="1114.0" y="544.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="862.0" y="566.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="552" width="29.5" height="18" rx="2" fill="#3a6fb0"/>
-<text x="937.5" y="566.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">36 MiB</text>
+<rect x="902" y="552" width="28.0" height="18" rx="2" fill="#3a6fb0"/>
+<text x="936.0" y="566.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
 <rect x="10" y="586" width="1180" height="62" fill="#f6f8fa"/>
 <text x="20.0" y="616.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">EQUAL hash table</text>
-<text x="20.0" y="634.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 3.2× faster</text>
+<text x="20.0" y="634.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 2.4× faster</text>
 <text x="230.0" y="606.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="592" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="606.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">267 ms</text>
+<text x="482.0" y="606.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">161 ms</text>
 <text x="230.0" y="628.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="614" width="63.6" height="18" rx="2" fill="#3a6fb0"/>
-<text x="339.6" y="628.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">82.4 ms</text>
+<rect x="270" y="614" width="85.4" height="18" rx="2" fill="#3a6fb0"/>
+<text x="361.4" y="628.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">66.9 ms</text>
 <text x="546.0" y="606.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="592" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="606.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">279 MiB</text>
+<text x="798.0" y="606.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">280 MiB</text>
 <text x="546.0" y="628.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="614" width="72.4" height="18" rx="2" fill="#3a6fb0"/>
-<text x="664.4" y="628.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">98 MiB</text>
+<rect x="586" y="614" width="72.1" height="18" rx="2" fill="#3a6fb0"/>
+<text x="664.1" y="628.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">98 MiB</text>
 <text x="862.0" y="606.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="592" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="606.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">279 MiB</text>
+<text x="1114.0" y="606.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">280 MiB</text>
 <text x="862.0" y="628.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="614" width="24.3" height="18" rx="2" fill="#3a6fb0"/>
-<text x="932.3" y="628.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
-<text x="20.0" y="665.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Float recurrence (warm)</text>
-<text x="20.0" y="699.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">First call  60.9 ms / 14.3 ms</text>
-<text x="20.0" y="683.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 4.9× faster</text>
+<rect x="902" y="614" width="24.2" height="18" rx="2" fill="#3a6fb0"/>
+<text x="932.2" y="628.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
+<text x="20.0" y="678.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Round trip / CL-JSON</text>
+<text x="20.0" y="696.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 3.3× faster</text>
 <text x="230.0" y="668.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="654" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="668.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">73.6 ms</text>
+<text x="482.0" y="668.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">2.63 s</text>
 <text x="230.0" y="690.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="676" width="42.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="318.0" y="690.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">15.0 ms</text>
+<rect x="270" y="676" width="62.1" height="18" rx="2" fill="#3a6fb0"/>
+<text x="338.1" y="690.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">791 ms</text>
 <text x="546.0" y="668.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="654" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="668.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">236 MiB</text>
+<text x="798.0" y="668.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">352 MiB</text>
 <text x="546.0" y="690.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="676" width="65.9" height="18" rx="2" fill="#3a6fb0"/>
-<text x="657.9" y="690.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">76 MiB</text>
+<rect x="586" y="676" width="78.0" height="18" rx="2" fill="#3a6fb0"/>
+<text x="670.0" y="690.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">133 MiB</text>
 <text x="862.0" y="668.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="654" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="668.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">236 MiB</text>
+<text x="1114.0" y="668.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">352 MiB</text>
 <text x="862.0" y="690.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="676" width="28.3" height="18" rx="2" fill="#3a6fb0"/>
-<text x="936.3" y="690.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">32 MiB</text>
+<rect x="902" y="676" width="20.5" height="18" rx="2" fill="#3a6fb0"/>
+<text x="928.5" y="690.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">35 MiB</text>
 <rect x="10" y="710" width="1180" height="62" fill="#f6f8fa"/>
-<text x="20.0" y="740.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Round trip / CL-JSON</text>
-<text x="20.0" y="758.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 14.1× faster</text>
+<text x="20.0" y="740.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Access log / CL-PPCRE</text>
+<text x="20.0" y="758.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 4.6× faster</text>
 <text x="230.0" y="730.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="716" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="730.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">12.60 s</text>
+<text x="482.0" y="730.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">547 ms</text>
 <text x="230.0" y="752.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="738" width="14.6" height="18" rx="2" fill="#3a6fb0"/>
-<text x="290.6" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">891 ms</text>
+<rect x="270" y="738" width="44.6" height="18" rx="2" fill="#3a6fb0"/>
+<text x="320.6" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">118 ms</text>
 <text x="546.0" y="730.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="716" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="730.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">350 MiB</text>
+<text x="798.0" y="730.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">264 MiB</text>
 <text x="546.0" y="752.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="738" width="78.2" height="18" rx="2" fill="#3a6fb0"/>
-<text x="670.2" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">133 MiB</text>
+<rect x="586" y="738" width="72.7" height="18" rx="2" fill="#3a6fb0"/>
+<text x="664.7" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">93 MiB</text>
 <text x="862.0" y="730.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="716" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="730.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">350 MiB</text>
+<text x="1114.0" y="730.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">264 MiB</text>
 <text x="862.0" y="752.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="738" width="20.6" height="18" rx="2" fill="#3a6fb0"/>
-<text x="928.6" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">35 MiB</text>
-<text x="20.0" y="802.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Start REPL</text>
-<text x="20.0" y="820.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 19.9× faster</text>
+<rect x="902" y="738" width="27.8" height="18" rx="2" fill="#3a6fb0"/>
+<text x="935.8" y="752.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">36 MiB</text>
+<text x="20.0" y="802.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">UTF-8/16 / Babel</text>
+<text x="20.0" y="820.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 5.6× faster</text>
 <text x="230.0" y="792.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="778" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="792.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">176 ms</text>
+<text x="482.0" y="792.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">197 ms</text>
 <text x="230.0" y="814.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="800" width="10.3" height="18" rx="2" fill="#3a6fb0"/>
-<text x="286.3" y="814.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">8.8 ms</text>
+<rect x="270" y="800" width="36.5" height="18" rx="2" fill="#3a6fb0"/>
+<text x="312.5" y="814.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">34.9 ms</text>
 <text x="546.0" y="792.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="778" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="792.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">129 MiB</text>
+<text x="798.0" y="792.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">284 MiB</text>
 <text x="546.0" y="814.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="800" width="30.7" height="18" rx="2" fill="#3a6fb0"/>
-<text x="622.7" y="814.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">19 MiB</text>
+<rect x="586" y="800" width="75.0" height="18" rx="2" fill="#3a6fb0"/>
+<text x="667.0" y="814.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">103 MiB</text>
 <text x="862.0" y="792.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="778" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="792.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">118 MiB</text>
+<text x="1114.0" y="792.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">284 MiB</text>
 <text x="862.0" y="814.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="800" width="33.8" height="18" rx="2" fill="#3a6fb0"/>
-<text x="941.8" y="814.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">19 MiB</text>
+<rect x="902" y="800" width="28.2" height="18" rx="2" fill="#3a6fb0"/>
+<text x="936.2" y="814.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">39 MiB</text>
 <rect x="10" y="834" width="1180" height="62" fill="#f6f8fa"/>
-<text x="20.0" y="864.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Access log / CL-PPCRE</text>
-<text x="20.0" y="882.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 23.2× faster</text>
+<text x="20.0" y="851.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Float recurrence (warm)</text>
+<text x="20.0" y="885.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">First call  51.1 ms / 5.5 ms</text>
+<text x="20.0" y="869.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 5.9× faster</text>
 <text x="230.0" y="854.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="840" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="854.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">2.96 s</text>
+<text x="482.0" y="854.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">64.5 ms</text>
 <text x="230.0" y="876.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="862" width="8.9" height="18" rx="2" fill="#3a6fb0"/>
-<text x="284.9" y="876.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">127 ms</text>
+<rect x="270" y="862" width="34.7" height="18" rx="2" fill="#3a6fb0"/>
+<text x="310.7" y="876.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">10.9 ms</text>
 <text x="546.0" y="854.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="840" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="854.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">251 MiB</text>
+<text x="798.0" y="854.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="546.0" y="876.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="862" width="76.7" height="18" rx="2" fill="#3a6fb0"/>
-<text x="668.7" y="876.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">94 MiB</text>
+<rect x="586" y="862" width="66.8" height="18" rx="2" fill="#3a6fb0"/>
+<text x="658.8" y="876.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">78 MiB</text>
 <text x="862.0" y="854.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="840" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="854.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">251 MiB</text>
+<text x="1114.0" y="854.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">239 MiB</text>
 <text x="862.0" y="876.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="862" width="29.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="937.0" y="876.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">35 MiB</text>
-<text x="20.0" y="926.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">UTF-8/16 / Babel</text>
-<text x="20.0" y="944.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 29.3× faster</text>
+<rect x="902" y="862" width="28.0" height="18" rx="2" fill="#3a6fb0"/>
+<text x="936.0" y="876.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">33 MiB</text>
+<text x="20.0" y="926.0" font-size="14" text-anchor="start" font-weight="600" fill="#1f2328">Start REPL</text>
+<text x="20.0" y="944.0" font-size="12" text-anchor="start" font-weight="600" fill="#3a6fb0">SBCL 19.0× faster</text>
 <text x="230.0" y="916.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="270" y="902" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="482.0" y="916.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">1.09 s</text>
+<text x="482.0" y="916.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">143 ms</text>
 <text x="230.0" y="938.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="270" y="924" width="7.0" height="18" rx="2" fill="#3a6fb0"/>
-<text x="283.0" y="938.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">37.0 ms</text>
+<rect x="270" y="924" width="10.8" height="18" rx="2" fill="#3a6fb0"/>
+<text x="286.8" y="938.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">7.5 ms</text>
 <text x="546.0" y="916.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="586" y="902" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="798.0" y="916.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">281 MiB</text>
+<text x="798.0" y="916.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">132 MiB</text>
 <text x="546.0" y="938.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="586" y="924" width="73.8" height="18" rx="2" fill="#3a6fb0"/>
-<text x="665.8" y="938.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">101 MiB</text>
+<rect x="586" y="924" width="30.5" height="18" rx="2" fill="#3a6fb0"/>
+<text x="622.5" y="938.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">20 MiB</text>
 <text x="862.0" y="916.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">EGCL</text>
 <rect x="902" y="902" width="206.0" height="18" rx="2" fill="#2f8f4e"/>
-<text x="1114.0" y="916.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">281 MiB</text>
+<text x="1114.0" y="916.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">121 MiB</text>
 <text x="862.0" y="938.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">SBCL</text>
-<rect x="902" y="924" width="28.9" height="18" rx="2" fill="#3a6fb0"/>
-<text x="936.9" y="938.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">39 MiB</text>
+<rect x="902" y="924" width="33.2" height="18" rx="2" fill="#3a6fb0"/>
+<text x="941.2" y="938.0" font-size="12" text-anchor="start" font-weight="normal" fill="#1f2328">20 MiB</text>
 <text x="20.0" y="1000.0" font-size="11" text-anchor="start" font-weight="normal" fill="#59636e">Each bar pair shares a scale. Warm bars show the second call. First calls show EGCL / SBCL. Only Compile rows time library builds. Peak RSS includes setup.</text>
 </svg>

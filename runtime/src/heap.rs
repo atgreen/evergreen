@@ -582,9 +582,13 @@ impl ConsSpace {
                 }
                 *self.old_pair(i)
             } else {
-                if let Some(object) = self.objects.view(v)
-                    && objects.insert(v)
-                {
+                // Shared objects need owner resolution only on their first
+                // visit. A tagged address alone does not establish ownership.
+                if objects::Objects::object_tag(v) && objects.insert(v) {
+                    let Some(object) = self.objects.view(v) else {
+                        objects.remove(&v);
+                        continue;
+                    };
                     if REMARK {
                         // Use the tagged interval directly in this hot loop.
                         // Header, raw suffix and padding are outside it.
@@ -937,6 +941,30 @@ impl Evacuation {
 #[cfg(test)]
 mod reservation_tests {
     use super::*;
+
+    #[test]
+    fn tracing_shared_cycles_marks_only_owned_objects() {
+        let mut heap = ConsSpace::program(128);
+        let child = heap.vector(1, 0).unwrap();
+        let root = heap.vector(2, child).unwrap();
+        assert!(heap.store_element(child, 0, root));
+        let mut roots = [root, root];
+        for major in [false, false, true] {
+            heap.collect(&mut roots, major).unwrap();
+            assert_eq!(roots[0], roots[1]);
+            let child = heap.element(roots[0], 0).unwrap();
+            assert_eq!(heap.element(roots[0], 1), Some(child));
+            assert_eq!(heap.element(child, 0), Some(roots[0]));
+
+            // A heap tag without a backing object is not a live owner.
+            let absent = crate::abi::HEAP_TAG as usize;
+            let mut marks = grove::Marks::new(heap.occupied.len());
+            heap.trace(&[roots[0], roots[1], absent, absent], &mut marks);
+            assert_eq!(marks.objects.len(), 2);
+            assert!(marks.objects.contains(&roots[0]));
+            assert!(marks.objects.contains(&child));
+        }
+    }
 
     #[test]
     fn allocation_clock_counts_new_bytes_once_across_promotion() {
