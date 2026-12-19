@@ -23,6 +23,27 @@ once to the top-level totals. Decoding explains 0.821 s of the
 reading strings. Encoding adds 0.618 s, including 0.466 s under
 association lists. Collection across all callers adds 0.391 s.
 
+## Short dynamic bindings at d433e9a0
+
+The CL-JSON flamegraph above includes 55 ms in PROGV name validation.
+On x86-64, EGCL emits a 2,050-byte T1 validator with 19 static call
+sites, then walks both lists in the control helper. SBCL checks names
+while setting up the bindings. Its 427-byte ASSERT-DYNBINDABLE-SAFE
+has five static call sites. The functions cover different work.
+
+A private x86-64 build used the existing symbol read cache to recognize
+bound heap symbols during the runtime walk. A miss, keyword adoption,
+an unbound variable or a long list kept the Lisp validation path.
+Nested and repeated names passed 5,000 rounds and the PROGV module
+matched SBCL under both T1 and T2.
+
+[Two batches of four alternating pairs](bind-lists-d433e9a0.csv) used
+opposite starting orders after one warmup per process. Mean paired
+CL-JSON cycles fell 1.36% and 1.22%, but elapsed time changed by −1.86%
+and +7.31%. CL-PPCRE cycles changed by −1.97% and +1.30%, and Babel
+by −6.32% and +11.23%. With no repeatable elapsed win, the extra
+control operation stayed out of the compiler and runtime.
+
 ## Full collections after a checked request
 
 ![Full collection times before and after checking marks first](mark-8c551e6d.svg)
