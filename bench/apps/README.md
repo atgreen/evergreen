@@ -1,6 +1,10 @@
 # Application comparison with SBCL
 
-## Warm CL-JSON profiles at 5a79e126
+New results appear first. The latest [16-workload speed comparison](comparison.svg)
+and [warm CL-JSON profiles](flame-warm-5a79e126.svg) come from separate runs.
+Earlier measurements remain in the [archive](#earlier-results).
+
+## Latest CL-JSON profiles at 5a79e126
 
 ![Matched EGCL and SBCL flamegraphs with CPU gaps by call path](flame-warm-5a79e126.svg)
 
@@ -28,13 +32,12 @@ Inlining and different call structures affect the attribution. Use the
 [paired timing results](#rechecking-the-original-cl-json-milestone)
 below for the comparison with the original baseline.
 
-## Matching startup settings at 08f59c65
+## Latest full suite at 08f59c65
 
-![Time and memory with both implementations skipping startup files](comparison.svg)
+![Elapsed time with both implementations skipping startup files](comparison.svg)
 
-EGCL finished ahead on eight of 16 workloads in this run. Peak and
-idle memory remained higher on all 16. CL-JSON took 3.878 vs 1.237 s
-(3.14×) and retained 356 vs 35 MiB. The widest time ratios were REPL
+EGCL finished ahead on eight of 16 workloads in this run. CL-JSON
+took 3.878 vs 1.237 s (3.14×). The widest time ratios were REPL
 startup (21.1×) and compression (12.5×).
 
 We reran all 48 EGCL samples with system and user startup files disabled.
@@ -51,8 +54,8 @@ attributed to the startup flags alone.
 
 The [startup control](startup-08f59c65.csv) rotates all 24 orders of
 four modes on CPUs 2–3. With the same EGCL binary, skipping startup
-files saved 19.7% of elapsed time on the median paired comparison and
-about 5.3 MiB of idle memory. Suppressing the banner alone had little
+files saved 19.7% of elapsed time on the median paired comparison.
+Suppressing the banner alone had little
 effect. Even with matching settings, EGCL took 25.4× SBCL's time
 on separate medians in this larger control.
 
@@ -69,8 +72,7 @@ compression and −0.66% for Babel.
 The median fell from 16.826 s at eeef5066 to 3.941 s at 08f59c65,
 a **76.6% reduction**. The median paired reduction was 76.85% (95%
 interval 75.97–76.97%). SBCL took 1.246 s. EGCL is at 3.16× SBCL and
-needs to save 1.45 s to reach 2×. Median idle memory rose from 344
-to 360 MiB in EGCL. SBCL retained 35 MiB.
+needs to save 1.45 s to reach 2×.
 
 [Seven complete blocks](paired-no-init-08f59c65.csv) used one CPU pair
 per block on this shared Linux x86-64 host. One block ran on CPUs 0–1,
@@ -87,6 +89,9 @@ with seed 5066.
 | eeef5066 | `a36113f5dca0f90ce104d794245e1cda0e0c7cf157e3207465483563ced79f90` |
 | 08f59c65 | `17c630667105b71213a57dd3a49022f8d437aa8761d2ad60c6f216f80454432f` |
 
+## Earlier results
+
+Historical reports retain their original charts and data.
 Earlier comparisons below used default EGCL startup unless indicated
 otherwise. SBCL already skipped both startup files.
 
@@ -3596,11 +3601,10 @@ taskset -c 2,3 python3 bench/apps/paired.py path/to/original/egcl \
 The output directory must be new. Each of the 21 blocks runs both builds
 and SBCL in a seeded random order. Each process loads the same workload
 and checks the sum of IDs over five round trips. Each engine has its own
-cache. Setup, full collection after the run and idle sampling fall outside
-the timer. The driver clears EGCL tier and perf overrides.
+cache. Setup is untimed. The driver clears EGCL tier and perf overrides.
 
-`samples.csv` records run order, elapsed seconds, process CPU seconds
-(including compiler threads), peak RSS and post-collection RSS. CPU time
+`samples.csv` records run order, elapsed seconds and process CPU seconds
+(including compiler threads). CPU time
 comes from Linux process ticks sampled around the timed region. The
 environment file records tick frequency, affinity, versions and EGCL
 executable hashes. Keep the revision IDs alongside those hashes.
@@ -3649,12 +3653,6 @@ wall clock.
 2. **Execution (timed).** Call `BENCH-APP::RUN` in a `HANDLER-CASE`. The
    time runs from sending the form to reading `BENCH-DONE`. `RUN` checks
    its own answer and signals an error if it is wrong.
-3. **Memory.** After timing, the runner requests a full GC from each
-   Lisp. One second after the reply, it reads `VmRSS`
-   for idle RSS. Peak RSS is the largest of `VmHWM` and the two `VmRSS`
-   samples. Both include loading the libraries and the workload.
-   `smaps_rollup` would be more exact, but SBCL can run as non-dumpable,
-   and then that file cannot be read.
 
 `idle` measures only the time from launch to the REPL's first response.
 All three `compile-*` rows time `ASDF:LOAD-SYSTEM` with an

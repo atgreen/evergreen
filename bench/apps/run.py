@@ -49,10 +49,6 @@ READY = b'(progn (terpri) (write-line "BENCH-READY") (finish-output) (values))\n
 GO = (b'(handler-case (progn (bench-app::run) (terpri) (write-line "BENCH-DONE"))'
       b' (error (c) (terpri) (write-line "BENCH-FAIL") (ignore-errors (princ c) (terpri))))\n'
       b'(finish-output)\n')
-IDLE = {
-    "egcl": b'(progn (egcl-ext:gc :full t) (terpri) (write-line "BENCH-IDLE") (finish-output) (values))\n',
-    "sbcl": b'(progn (sb-ext:gc :full t) (terpri) (write-line "BENCH-IDLE") (finish-output) (values))\n',
-}
 
 
 class Failed(Exception):
@@ -62,13 +58,6 @@ class Failed(Exception):
 class Timeout(Exception):
     def __init__(self, phase):
         super().__init__(f"timed out during {phase}")
-
-
-def kib(pid, file, field):
-    for line in (Path("/proc") / str(pid) / file).read_text().splitlines():
-        if line.startswith(field):
-            return int(line.split()[1])
-    raise RuntimeError(f"No {field} in /proc/{pid}/{file}")
 
 
 def receive(child, log, markers, deadline, phase):
@@ -112,7 +101,7 @@ def cpu_ticks(pid):
 
 
 def sample(lisp, command, name, deps, cache, log, timeout):
-    """Return elapsed seconds, peak and idle KiB, first-run seconds and CPU seconds."""
+    """Return elapsed seconds, optional first-run seconds and process CPU seconds."""
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     start = time.monotonic()
     child = subprocess.Popen(command, cwd=WORK, env=env, start_new_session=True,
@@ -155,19 +144,10 @@ def sample(lisp, command, name, deps, cache, log, timeout):
                 child.stdin.flush()
                 receive(child, log, [b"BENCH-READY"], time.monotonic() + timeout, "warmup")
             elapsed = execute()
-        before = kib(child.pid, "status", "VmRSS:")
-        child.stdin.write(IDLE[lisp])
-        child.stdin.flush()
-        receive(child, log, [b"BENCH-IDLE"], time.monotonic() + timeout, "idle")
-        time.sleep(1)
-        idle = kib(child.pid, "status", "VmRSS:")
-        # Linux batches RSS accounting, so a VmRSS sample can exceed VmHWM.
-        # (SBCL runs non-dumpable here, so smaps_rollup is unreadable for it.)
-        peak = max(before, idle, kib(child.pid, "status", "VmHWM:"))
         child.stdin.close()
         tail, _ = child.communicate(timeout=30)
         log.write(tail)
-        return elapsed, peak, idle, first, cpu
+        return elapsed, first, cpu
     finally:
         if child.poll() is None:
             with_suppressed(os.killpg, child.pid, signal.SIGKILL)
@@ -227,7 +207,7 @@ def main():
                         help="repeat to choose several (default: both)")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--timeout", type=float, default=300,
-                        help="seconds for each of setup, execution and idle")
+                        help="seconds for each startup, setup or execution phase")
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--egcl", type=Path, default=ROOT / "target/release/egcl",
                        help="an existing egcl, such as /usr/bin/egcl")
@@ -282,19 +262,16 @@ def main():
                         print(f"  {status}; see {log_path}", flush=True)
                         failures += 1
                         break
-                    seconds, peak, idle, first, _ = samples[-1]
+                    seconds, first, _ = samples[-1]
                     if first is not None:
                         print(f"  first call {first:.4f} s", flush=True)
-                    print(f"  {seconds:.4f} s, peak {peak / 1024:.1f} MiB, idle {idle / 1024:.1f} MiB",
-                          flush=True)
-                median = ([statistics.median(s[k] for s in samples) for k in range(3)]
-                          if status == "ok" else ["", "", ""])
+                    print(f"  {seconds:.4f} s", flush=True)
                 rows.append({"implementation": lisp, "benchmark": name, "status": status,
                              "version": lisp_version, "runs": len(samples) if status == "ok" else 0,
-                             "seconds": median[0], "peak_kib": median[1], "idle_kib": median[2],
+                             "seconds": statistics.median(s[0] for s in samples) if status == "ok" else "",
                              "timeout_seconds": args.timeout,
                              "egcl_commit": commit if lisp == "egcl" else "",
-                             "first_seconds": (statistics.median(s[3] for s in samples)
+                             "first_seconds": (statistics.median(s[1] for s in samples)
                                                if name in WARM and status == "ok" else ""),
                              "platform": platform_name()})
     args.output.parent.mkdir(parents=True, exist_ok=True)

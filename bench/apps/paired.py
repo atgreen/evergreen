@@ -60,8 +60,7 @@ def main():
     blocks = []
     with (out / "samples.csv").open("x", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["group", "position", "build", "elapsed_seconds", "cpu_seconds",
-                         "peak_kib", "idle_kib"])
+        writer.writerow(["group", "position", "build", "elapsed_seconds", "cpu_seconds"])
         for group in range(1, args.runs + 1):
             order = list(commands)
             rng.shuffle(order)
@@ -69,9 +68,9 @@ def main():
             for position, label in enumerate(order, 1):
                 lisp = "sbcl" if label == "sbcl" else "egcl"
                 with (out / f"{group}-{label}.log").open("xb") as log:
-                    elapsed, peak, idle, _, cpu = run.sample(
+                    elapsed, _, cpu = run.sample(
                         lisp, commands[label], "json", deps, out / label, log, 300)
-                writer.writerow([group, position, label, elapsed, cpu, peak, idle])
+                writer.writerow([group, position, label, elapsed, cpu])
                 stream.flush()
                 print(group, label, f"{elapsed:.4f} s elapsed, {cpu:.3f} s CPU", flush=True)
                 times[label] = elapsed
