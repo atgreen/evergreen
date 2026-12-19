@@ -1,5 +1,59 @@
 # Application comparison with SBCL
 
+## Rebinding current values at 0754f597
+
+![Where the CL-JSON CPU gap remains](gap-0754f597.svg)
+
+[Before](flame-warm-26d7bdf1.svg) · [After](flame-warm-0754f597.svg) · [Previous gap](gap-26d7bdf1.svg) · [Previous totals](flame-warm-26d7bdf1.csv) · [Current totals](flame-warm-0754f597.csv)
+
+CL-JSON saves a set of dynamic variables for every aggregate. EGCL
+built a list of current values, validated the symbols and walked both
+lists to install bindings. SBCL’s x86-64 decoder saves each old value
+and thread offset in a 16-byte entry. EGCL now snapshots short lists
+of bound heap symbols directly into temporary stack storage, then
+installs ordinary unwind records. It still evaluates both inputs.
+The existing path handles different lists, missing cells, keyword
+adoption and long lists. Primitive version 77 requires rebuilding
+images and FASLs.
+
+The separate PROGV name checks and SYMBOL-VALUE calls in decoding
+fell from 41 and 47 ms to zero observed samples. The runtime control
+helper grew from 87 to 119 ms there. The T2 string decoder grew from
+5,427 to 5,619 bytes and 49 to 50 static calls including the fallback.
+SBCL used 2,076 bytes and 21 calls. After the preceding stream change,
+CLOSE had already fallen from 45 to 19 ms in the decoder.
+
+Linux perf sampled request 12 at 997 Hz on CPUs 0–1 with EGCL frame
+pointers. EGCL had 3 unresolved leaves in 1,859 samples before and
+7 in 1,620 after. SBCL had 11 in 608 and 15 in 610. Each profile uses
+its own main-thread user time. The largest remaining decode gaps
+were key handling (322 ms) and parsing numbers (214 ms).
+
+![Warm elapsed time](rebind-wall-0754f597.svg)
+
+[Unprofiled runs](rebind-wall-0754f597.csv) · [Counters](rebind-controls-0754f597.csv) · [Extended runs](rebind-extended-0754f597.csv) · [Allocation and GC](rebind-allocation-0754f597.csv)
+
+**CL-JSON allocated 35.2 MB less per warm request** (1,064,651,120
+to 1,029,450,880 bytes). In five warm pairs each on CPUs 2–3 and 4–5,
+cycles fell 3.41% and 7.87%, instructions fell 2.06% and 4.60%, and
+resident memory rose 1.82% and 1.81%. In a fresh process group on
+CPUs 4–5, cycles fell 4.44% on requests 1–6 and 5.36% on 7–12.
+Resident memory rose 1.69% in both halves.
+
+Unprofiled elapsed time was inconclusive. The paired median fell
+1.5% (95% interval −8.6% to +11.5%). First requests changed −2.7%
+and +6.1%. Warm medians were 3.741 s before and 3.785 s after versus
+1.294 s for SBCL, **2.92×** or 1.20 s above twice SBCL. Separate
+medians can move differently from within-pair changes.
+
+CL-PPCRE cycles fell 0.80% and 0.37%, with instructions up 1.25%
+and 0.21%. Babel cycles rose 0.47% and 1.05% and instructions rose
+2.83% and 2.84%. The two builds promoted different mapping functions.
+In a fresh 24-request run on CPUs 2–3 the instruction change was
++1.72% over the first six requests and within 0.03% of baseline in
+each remaining group of six. Warm Babel elapsed time changed +0.2%
+(−0.3% to +1.2%). All timing data came from a shared host.
+
 ## Closing native output streams at 26d7bdf1
 
 ![Warm access log and CL-JSON timings](close-wall-26d7bdf1.svg)
