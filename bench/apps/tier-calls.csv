@@ -1,0 +1,128 @@
+app,launch,variant,from,to,sampled_entries,total_sampled_entries,estimated_calls
+json,A,T1 only,T1,T1,34547,69024,172417188
+json,A,T1 only,native,native,19774,69024,98688091
+json,A,T1 only,T1,native,14267,69024,71203752
+json,A,T1 only,unknown,native,357,69024,1781716
+json,A,T1 only,T1,unknown,41,69024,204623
+json,A,T1 only,unknown,T1,38,69024,189650
+json,A,Default,native,native,16774,51904,100505304
+json,A,Default,T2,T2,8835,51904,52936948
+json,A,Default,T2,native,8264,51904,49515669
+json,A,Default,T1,T1,7768,51904,46543770
+json,A,Default,T2,T1,4446,51904,26639238
+json,A,Default,T1,native,3747,51904,22451018
+json,A,Default,T1,T2,1663,51904,9964249
+json,A,Default,unknown,native,339,51904,2031197
+json,A,Default,T1,unknown,39,51904,233678
+json,A,Default,unknown,T1,29,51904,173760
+json,A,Broader T2,T2,T2,20639,56544,112574324
+json,A,Broader T2,native,native,17701,56544,96549160
+json,A,Broader T2,T2,native,11598,56544,63260672
+json,A,Broader T2,T1,T2,2123,56544,11579790
+json,A,Broader T2,T2,T1,1838,56544,10025273
+json,A,Broader T2,T1,native,1362,56544,7428956
+json,A,Broader T2,T1,T1,703,56544,3834476
+json,A,Broader T2,unknown,native,488,56544,2661770
+json,A,Broader T2,T1,unknown,50,56544,272722
+json,A,Broader T2,unknown,T2,42,56544,229087
+json,B,T1 only,T1,T1,34488,69504,170602515
+json,B,T1 only,native,native,19967,69504,98771179
+json,B,T1 only,T1,native,14612,69504,72281488
+json,B,T1 only,unknown,native,367,69504,1815447
+json,B,T1 only,T1,unknown,42,69504,207762
+json,B,T1 only,unknown,T1,28,69504,138508
+json,B,Default,native,native,16770,52736,97551137
+json,B,Default,T1,T1,8689,52736,50543938
+json,B,Default,T2,T2,8535,52736,49648119
+json,B,Default,T2,native,8117,52736,47216612
+json,B,Default,T2,T1,4553,52736,26484814
+json,B,Default,T1,native,3879,52736,22564154
+json,B,Default,T1,T2,1785,52736,10383350
+json,B,Default,unknown,native,331,52736,1925428
+json,B,Default,T1,unknown,40,52736,232680
+json,B,Default,unknown,T1,37,52736,215229
+json,B,Broader T2,T2,T2,21615,58784,112964053
+json,B,Broader T2,native,native,18443,58784,96386585
+json,B,Broader T2,T2,native,11987,58784,62646315
+json,B,Broader T2,T1,T2,2474,58784,12929589
+json,B,Broader T2,T2,T1,1931,58784,10091769
+json,B,Broader T2,T1,native,1117,58784,5837652
+json,B,Broader T2,T1,T1,860,58784,4494522
+json,B,Broader T2,unknown,native,288,58784,1505142
+json,B,Broader T2,unknown,T2,37,58784,193369
+json,B,Broader T2,T1,unknown,32,58784,167238
+babel,A,T1 only,T1,native,1053,1504,1350109
+babel,A,T1 only,native,native,360,1504,461576
+babel,A,T1 only,T1,T1,91,1504,116676
+babel,A,Default,T2,native,672,960,1321711
+babel,A,Default,native,native,235,960,462206
+babel,A,Default,T2,T2,21,960,41303
+babel,A,Default,T2,T1,11,960,21635
+babel,A,Default,T1,native,11,960,21635
+babel,A,Default,T1,T1,10,960,19668
+babel,A,Broader T2,T2,native,688,992,1409264
+babel,A,Broader T2,native,native,242,992,495700
+babel,A,Broader T2,T2,T2,59,992,120853
+babel,A,Broader T2,T1,T1,2,992,4097
+babel,A,Broader T2,T2,T1,1,992,2048
+babel,B,T1 only,T1,native,1111,1600,1339004
+babel,B,T1 only,native,native,381,1600,459190
+babel,B,T1 only,T1,T1,108,1600,130164
+babel,B,Default,T2,native,648,960,1274509
+babel,B,Default,native,native,232,960,456306
+babel,B,Default,T2,T2,22,960,43270
+babel,B,Default,T1,T1,17,960,33436
+babel,B,Default,T1,native,15,960,29503
+babel,B,Default,T1,T2,15,960,29503
+babel,B,Default,T2,T1,11,960,21635
+babel,B,Broader T2,T2,native,707,1024,1403177
+babel,B,Broader T2,native,native,248,1024,492203
+babel,B,Broader T2,T2,T2,41,1024,81372
+babel,B,Broader T2,T1,T1,22,1024,43663
+babel,B,Broader T2,T1,native,6,1024,11908
+ppcre,A,T1 only,T1,native,6832,21120,28385290
+ppcre,A,T1 only,native,native,6633,21120,27558494
+ppcre,A,T1 only,T1,T1,5129,21120,21309741
+ppcre,A,T1 only,unknown,native,1924,21120,7993750
+ppcre,A,T1 only,unknown,T1,602,21120,2501163
+ppcre,A,Default,native,native,4635,14304,26761416
+ppcre,A,Default,T1,native,2738,14304,15808578
+ppcre,A,Default,T2,native,2125,14304,12269258
+ppcre,A,Default,T1,T1,1823,14304,10525580
+ppcre,A,Default,unknown,native,1542,14304,8903151
+ppcre,A,Default,unknown,T2,428,14304,2471173
+ppcre,A,Default,T2,T2,421,14304,2430756
+ppcre,A,Default,T2,T1,341,14304,1968855
+ppcre,A,Default,T1,T2,251,14304,1449216
+ppcre,A,Broader T2,native,native,4656,14176,26891232
+ppcre,A,Broader T2,T2,native,3788,14176,21878004
+ppcre,A,Broader T2,T2,T2,2754,14176,15906025
+ppcre,A,Broader T2,unknown,native,1372,14176,7924134
+ppcre,A,Broader T2,T1,native,1142,14176,6595744
+ppcre,A,Broader T2,unknown,T2,412,14176,2379551
+ppcre,A,Broader T2,T2,T1,19,14176,109737
+ppcre,A,Broader T2,T1,T1,17,14176,98185
+ppcre,A,Broader T2,T1,T2,16,14176,92410
+ppcre,B,T1 only,T1,native,9712,29728,28667010
+ppcre,B,T1 only,native,native,9511,29728,28073716
+ppcre,B,T1 only,T1,T1,7088,29728,20921722
+ppcre,B,T1 only,unknown,native,2702,29728,7975521
+ppcre,B,T1 only,unknown,T1,715,29728,2110473
+ppcre,B,Default,native,native,4749,14688,26703100
+ppcre,B,Default,T1,native,2946,14688,16565031
+ppcre,B,Default,T2,native,2197,14688,12353487
+ppcre,B,Default,T1,T1,1819,14688,10228035
+ppcre,B,Default,unknown,native,1494,14688,8400596
+ppcre,B,Default,T2,T2,497,14688,2794576
+ppcre,B,Default,unknown,T2,400,14688,2249156
+ppcre,B,Default,T2,T1,342,14688,1923028
+ppcre,B,Default,T1,T2,244,14688,1371985
+ppcre,B,Broader T2,native,native,4691,13856,27921941
+ppcre,B,Broader T2,T2,native,3748,13856,22308982
+ppcre,B,Broader T2,T2,T2,2553,13856,15196060
+ppcre,B,Broader T2,unknown,native,1274,13856,7583149
+ppcre,B,Broader T2,T1,native,1265,13856,7529579
+ppcre,B,Broader T2,unknown,T2,279,13856,1660674
+ppcre,B,Broader T2,T2,T1,20,13856,119045
+ppcre,B,Broader T2,T1,T2,13,13856,77379
+ppcre,B,Broader T2,T1,T1,13,13856,77379

@@ -1,0 +1,37 @@
+app,launch,variant,event,samples,T1_app,T1_library,T1_other,T2_app,T2_library,T2_other,native,unknown
+json,A,T1 only,ips,64130,11122,30802,1742,0,0,0,20348,116
+json,A,T1 only,cpu,1225,254,566,45,0,0,0,358,2
+json,A,Default,ips,51708,0,12340,1725,8533,9542,19,19438,111
+json,A,Default,cpu,1074,0,285,34,203,139,0,411,2
+json,A,Broader T2,ips,49113,374,629,1705,8235,18737,0,19304,129
+json,A,Broader T2,cpu,1067,8,12,48,205,410,0,378,6
+json,B,T1 only,ips,64121,11199,30900,1737,0,0,0,20165,120
+json,B,T1 only,cpu,1970,411,893,55,0,0,0,604,7
+json,B,Default,ips,51350,10,12401,1718,8430,9370,15,19288,118
+json,B,Default,cpu,1441,0,350,62,305,194,0,526,4
+json,B,Broader T2,ips,49147,368,1202,1737,8333,18417,0,18971,119
+json,B,Broader T2,cpu,1645,14,65,68,274,643,0,576,5
+babel,A,T1 only,ips,60152,59483,185,0,0,0,0,484,0
+babel,A,T1 only,cpu,85,81,1,0,0,0,0,3,0
+babel,A,Default,ips,21892,0,108,0,21182,43,0,559,0
+babel,A,Default,cpu,43,0,1,0,36,0,0,6,0
+babel,A,Broader T2,ips,21210,2,1,0,20525,125,0,557,0
+babel,A,Broader T2,cpu,42,0,0,0,39,0,0,3,0
+babel,B,T1 only,ips,60657,59979,183,0,0,0,0,495,0
+babel,B,T1 only,cpu,97,92,1,0,0,0,0,4,0
+babel,B,Default,ips,21982,1,105,1,21264,45,0,566,0
+babel,B,Default,cpu,43,0,1,0,39,0,0,3,0
+babel,B,Broader T2,ips,21665,0,4,0,21017,127,0,517,0
+babel,B,Broader T2,cpu,64,0,0,0,54,1,0,9,0
+ppcre,A,T1 only,ips,44756,7948,12386,3097,0,0,0,12852,8473
+ppcre,A,T1 only,cpu,241,59,79,14,0,0,0,53,36
+ppcre,A,Default,ips,38385,139,8967,3013,5316,2143,0,12686,6121
+ppcre,A,Default,cpu,212,1,67,14,28,14,0,64,24
+ppcre,A,Broader T2,ips,37238,144,1,3117,5479,9563,0,12814,6120
+ppcre,A,Broader T2,cpu,200,1,0,20,26,52,0,71,30
+ppcre,B,T1 only,ips,45161,8099,12370,3028,0,0,0,13122,8542
+ppcre,B,T1 only,cpu,530,98,178,44,0,0,0,140,70
+ppcre,B,Default,ips,38441,133,8956,3049,5357,2066,0,12843,6037
+ppcre,B,Default,cpu,211,1,65,15,23,10,0,73,24
+ppcre,B,Broader T2,ips,37110,147,1,3064,5375,9560,0,12912,6051
+ppcre,B,Broader T2,cpu,414,3,0,31,41,142,0,156,41

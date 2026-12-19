@@ -1,0 +1,289 @@
+app,launch,round,order,variant,seconds
+json,A,0,0,Default,1.712932
+json,A,0,1,Broader T2,2.09997
+json,A,0,2,SBCL,0.776938
+json,A,0,3,T1 only,2.474151
+json,A,1,0,Broader T2,2.247876
+json,A,1,1,T1 only,2.816324
+json,A,1,2,Default,2.510544
+json,A,1,3,SBCL,1.128799
+json,A,2,0,T1 only,2.67481
+json,A,2,1,SBCL,0.760807
+json,A,2,2,Broader T2,2.897302
+json,A,2,3,Default,2.471377
+json,A,3,0,SBCL,1.181662
+json,A,3,1,Default,3.160199
+json,A,3,2,T1 only,3.755239
+json,A,3,3,Broader T2,3.100591
+json,A,4,0,Default,2.969606
+json,A,4,1,Broader T2,2.965607
+json,A,4,2,SBCL,1.210636
+json,A,4,3,T1 only,3.747376
+json,A,5,0,Broader T2,2.574789
+json,A,5,1,T1 only,3.088181
+json,A,5,2,Default,2.201377
+json,A,5,3,SBCL,1.127291
+json,A,6,0,T1 only,3.797862
+json,A,6,1,SBCL,1.412548
+json,A,6,2,Broader T2,2.224675
+json,A,6,3,Default,1.760649
+json,A,7,0,SBCL,1.050098
+json,A,7,1,Default,2.632503
+json,A,7,2,T1 only,3.526991
+json,A,7,3,Broader T2,1.843811
+json,B,0,0,SBCL,1.435423
+json,B,0,1,T1 only,3.979665
+json,B,0,2,Default,3.391278
+json,B,0,3,Broader T2,3.285926
+json,B,1,0,T1 only,4.401998
+json,B,1,1,Broader T2,2.780239
+json,B,1,2,SBCL,1.425016
+json,B,1,3,Default,3.354836
+json,B,2,0,Broader T2,3.635717
+json,B,2,1,Default,2.622974
+json,B,2,2,T1 only,3.573238
+json,B,2,3,SBCL,1.326721
+json,B,3,0,Default,2.55323
+json,B,3,1,SBCL,1.416337
+json,B,3,2,Broader T2,3.553342
+json,B,3,3,T1 only,4.245682
+json,B,4,0,SBCL,1.065976
+json,B,4,1,T1 only,4.053312
+json,B,4,2,Default,3.193759
+json,B,4,3,Broader T2,3.594853
+json,B,5,0,T1 only,4.1013
+json,B,5,1,Broader T2,3.624625
+json,B,5,2,SBCL,1.413849
+json,B,5,3,Default,3.065308
+json,B,6,0,Broader T2,3.098921
+json,B,6,1,Default,3.203489
+json,B,6,2,T1 only,4.345937
+json,B,6,3,SBCL,1.419082
+json,B,7,0,Default,2.785745
+json,B,7,1,SBCL,1.298036
+json,B,7,2,Broader T2,3.723835
+json,B,7,3,T1 only,3.883772
+babel,A,0,0,Default,0.08395
+babel,A,0,1,Broader T2,0.079858
+babel,A,0,2,SBCL,0.040377
+babel,A,0,3,T1 only,0.172126
+babel,A,1,0,Broader T2,0.079289
+babel,A,1,1,T1 only,0.171956
+babel,A,1,2,Default,0.079713
+babel,A,1,3,SBCL,0.034106
+babel,A,2,0,T1 only,0.300185
+babel,A,2,1,SBCL,0.065874
+babel,A,2,2,Broader T2,0.161297
+babel,A,2,3,Default,0.123411
+babel,A,3,0,SBCL,0.032587
+babel,A,3,1,Default,0.080947
+babel,A,3,2,T1 only,0.226591
+babel,A,3,3,Broader T2,0.165388
+babel,A,4,0,Default,0.162164
+babel,A,4,1,Broader T2,0.16085
+babel,A,4,2,SBCL,0.062179
+babel,A,4,3,T1 only,0.218191
+babel,A,5,0,Broader T2,0.080242
+babel,A,5,1,T1 only,0.218828
+babel,A,5,2,Default,0.161352
+babel,A,5,3,SBCL,0.062533
+babel,A,6,0,T1 only,0.353966
+babel,A,6,1,SBCL,0.055453
+babel,A,6,2,Broader T2,0.081473
+babel,A,6,3,Default,0.081102
+babel,A,7,0,SBCL,0.031914
+babel,A,7,1,Default,0.079823
+babel,A,7,2,T1 only,0.282943
+babel,A,7,3,Broader T2,0.161019
+babel,A,8,0,Default,0.161123
+babel,A,8,1,Broader T2,0.146324
+babel,A,8,2,SBCL,0.044659
+babel,A,8,3,T1 only,0.171068
+babel,A,9,0,Broader T2,0.079633
+babel,A,9,1,T1 only,0.171635
+babel,A,9,2,Default,0.155616
+babel,A,9,3,SBCL,0.075396
+babel,A,10,0,T1 only,0.34143
+babel,A,10,1,SBCL,0.032191
+babel,A,10,2,Broader T2,0.08132
+babel,A,10,3,Default,0.080837
+babel,A,11,0,SBCL,0.035197
+babel,A,11,1,Default,0.079414
+babel,A,11,2,T1 only,0.269955
+babel,A,11,3,Broader T2,0.161619
+babel,A,12,0,Default,0.09601
+babel,A,12,1,Broader T2,0.083033
+babel,A,12,2,SBCL,0.031873
+babel,A,12,3,T1 only,0.171666
+babel,A,13,0,Broader T2,0.079542
+babel,A,13,1,T1 only,0.171953
+babel,A,13,2,Default,0.079747
+babel,A,13,3,SBCL,0.031129
+babel,A,14,0,T1 only,0.173411
+babel,A,14,1,SBCL,0.032454
+babel,A,14,2,Broader T2,0.080945
+babel,A,14,3,Default,0.081015
+babel,A,15,0,SBCL,0.032474
+babel,A,15,1,Default,0.079675
+babel,A,15,2,T1 only,0.171772
+babel,A,15,3,Broader T2,0.079841
+babel,B,0,0,SBCL,0.04228
+babel,B,0,1,T1 only,0.172533
+babel,B,0,2,Default,0.079953
+babel,B,0,3,Broader T2,0.079166
+babel,B,1,0,T1 only,0.173554
+babel,B,1,1,Broader T2,0.079767
+babel,B,1,2,SBCL,0.032927
+babel,B,1,3,Default,0.079663
+babel,B,2,0,Broader T2,0.08003
+babel,B,2,1,Default,0.079985
+babel,B,2,2,T1 only,0.172581
+babel,B,2,3,SBCL,0.030823
+babel,B,3,0,Default,0.080531
+babel,B,3,1,SBCL,0.032445
+babel,B,3,2,Broader T2,0.081521
+babel,B,3,3,T1 only,0.173488
+babel,B,4,0,SBCL,0.030991
+babel,B,4,1,T1 only,0.172991
+babel,B,4,2,Default,0.079861
+babel,B,4,3,Broader T2,0.079616
+babel,B,5,0,T1 only,0.173356
+babel,B,5,1,Broader T2,0.079774
+babel,B,5,2,SBCL,0.032128
+babel,B,5,3,Default,0.079593
+babel,B,6,0,Broader T2,0.082458
+babel,B,6,1,Default,0.080965
+babel,B,6,2,T1 only,0.171984
+babel,B,6,3,SBCL,0.032922
+babel,B,7,0,Default,0.081536
+babel,B,7,1,SBCL,0.030041
+babel,B,7,2,Broader T2,0.079399
+babel,B,7,3,T1 only,0.173407
+babel,B,8,0,SBCL,0.041229
+babel,B,8,1,T1 only,0.176144
+babel,B,8,2,Default,0.079876
+babel,B,8,3,Broader T2,0.079696
+babel,B,9,0,T1 only,0.172264
+babel,B,9,1,Broader T2,0.079818
+babel,B,9,2,SBCL,0.040693
+babel,B,9,3,Default,0.080439
+babel,B,10,0,Broader T2,0.081703
+babel,B,10,1,Default,0.082518
+babel,B,10,2,T1 only,0.174573
+babel,B,10,3,SBCL,0.030874
+babel,B,11,0,Default,0.079848
+babel,B,11,1,SBCL,0.033886
+babel,B,11,2,Broader T2,0.079541
+babel,B,11,3,T1 only,0.171578
+babel,B,12,0,SBCL,0.061356
+babel,B,12,1,T1 only,0.232638
+babel,B,12,2,Default,0.079819
+babel,B,12,3,Broader T2,0.079659
+babel,B,13,0,T1 only,0.171487
+babel,B,13,1,Broader T2,0.079811
+babel,B,13,2,SBCL,0.029095
+babel,B,13,3,Default,0.079132
+babel,B,14,0,Broader T2,0.081266
+babel,B,14,1,Default,0.080537
+babel,B,14,2,T1 only,0.173825
+babel,B,14,3,SBCL,0.032675
+babel,B,15,0,Default,0.080871
+babel,B,15,1,SBCL,0.0305
+babel,B,15,2,Broader T2,0.081226
+babel,B,15,3,T1 only,0.173284
+ppcre,A,0,0,Default,0.431775
+ppcre,A,0,1,Broader T2,0.421748
+ppcre,A,0,2,SBCL,0.106669
+ppcre,A,0,3,T1 only,0.520859
+ppcre,A,1,0,Broader T2,0.721813
+ppcre,A,1,1,T1 only,0.942605
+ppcre,A,1,2,Default,0.569167
+ppcre,A,1,3,SBCL,0.180644
+ppcre,A,2,0,T1 only,0.84686
+ppcre,A,2,1,SBCL,0.106298
+ppcre,A,2,2,Broader T2,0.845255
+ppcre,A,2,3,Default,0.881866
+ppcre,A,3,0,SBCL,0.203172
+ppcre,A,3,1,Default,0.613666
+ppcre,A,3,2,T1 only,0.518448
+ppcre,A,3,3,Broader T2,0.691362
+ppcre,A,4,0,Default,0.88174
+ppcre,A,4,1,Broader T2,0.647911
+ppcre,A,4,2,SBCL,0.112184
+ppcre,A,4,3,T1 only,0.923933
+ppcre,A,5,0,Broader T2,0.642904
+ppcre,A,5,1,T1 only,0.846087
+ppcre,A,5,2,Default,0.882643
+ppcre,A,5,3,SBCL,0.271856
+ppcre,A,6,0,T1 only,0.723174
+ppcre,A,6,1,SBCL,0.106146
+ppcre,A,6,2,Broader T2,0.71715
+ppcre,A,6,3,Default,0.446924
+ppcre,A,7,0,SBCL,0.209397
+ppcre,A,7,1,Default,0.882123
+ppcre,A,7,2,T1 only,0.642674
+ppcre,A,7,3,Broader T2,0.726096
+ppcre,A,8,0,Default,0.883888
+ppcre,A,8,1,Broader T2,0.628418
+ppcre,A,8,2,SBCL,0.202676
+ppcre,A,8,3,T1 only,0.874806
+ppcre,A,9,0,Broader T2,0.419754
+ppcre,A,9,1,T1 only,0.71135
+ppcre,A,9,2,Default,0.428847
+ppcre,A,9,3,SBCL,0.104527
+ppcre,A,10,0,T1 only,0.517355
+ppcre,A,10,1,SBCL,0.106172
+ppcre,A,10,2,Broader T2,0.419933
+ppcre,A,10,3,Default,0.424927
+ppcre,A,11,0,SBCL,0.159623
+ppcre,A,11,1,Default,0.886263
+ppcre,A,11,2,T1 only,1.001479
+ppcre,A,11,3,Broader T2,0.639763
+ppcre,B,0,0,SBCL,0.212897
+ppcre,B,0,1,T1 only,1.074178
+ppcre,B,0,2,Default,0.88809
+ppcre,B,0,3,Broader T2,0.44257
+ppcre,B,1,0,T1 only,1.079474
+ppcre,B,1,1,Broader T2,0.84164
+ppcre,B,1,2,SBCL,0.110289
+ppcre,B,1,3,Default,0.426413
+ppcre,B,2,0,Broader T2,0.407328
+ppcre,B,2,1,Default,0.42839
+ppcre,B,2,2,T1 only,0.517721
+ppcre,B,2,3,SBCL,0.133615
+ppcre,B,3,0,Default,0.481025
+ppcre,B,3,1,SBCL,0.155115
+ppcre,B,3,2,Broader T2,0.840063
+ppcre,B,3,3,T1 only,1.075271
+ppcre,B,4,0,SBCL,0.250779
+ppcre,B,4,1,T1 only,1.073446
+ppcre,B,4,2,Default,0.642491
+ppcre,B,4,3,Broader T2,0.615752
+ppcre,B,5,0,T1 only,0.939528
+ppcre,B,5,1,Broader T2,0.840981
+ppcre,B,5,2,SBCL,0.212086
+ppcre,B,5,3,Default,0.889253
+ppcre,B,6,0,Broader T2,0.840213
+ppcre,B,6,1,Default,0.890825
+ppcre,B,6,2,T1 only,1.075863
+ppcre,B,6,3,SBCL,0.212045
+ppcre,B,7,0,Default,0.87503
+ppcre,B,7,1,SBCL,0.209764
+ppcre,B,7,2,Broader T2,0.624524
+ppcre,B,7,3,T1 only,0.553622
+ppcre,B,8,0,SBCL,0.211462
+ppcre,B,8,1,T1 only,1.077347
+ppcre,B,8,2,Default,0.88759
+ppcre,B,8,3,Broader T2,0.838794
+ppcre,B,9,0,T1 only,0.989647
+ppcre,B,9,1,Broader T2,0.69311
+ppcre,B,9,2,SBCL,0.21118
+ppcre,B,9,3,Default,0.887082
+ppcre,B,10,0,Broader T2,0.839704
+ppcre,B,10,1,Default,0.887966
+ppcre,B,10,2,T1 only,1.077603
+ppcre,B,10,3,SBCL,0.211413
+ppcre,B,11,0,Default,0.88703
+ppcre,B,11,1,SBCL,0.210026
+ppcre,B,11,2,Broader T2,0.842162
+ppcre,B,11,3,T1 only,1.075432
