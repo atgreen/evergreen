@@ -1,5 +1,39 @@
 # Application comparison with SBCL
 
+## Optional arguments at 84751b79
+
+![CPU cycles and elapsed time for each optional argument trial](optional-84751b79.svg)
+
+In the matched profiles below, READ-CHAR, PEEK-CHAR and WRITE-CHAR
+accounted for 206 ms of EGCL self time. T2 READ-CHAR checked the
+argument count at offsets 0x5c through 0x93 to populate its inputs,
+then checked it again to initialize defaults. SBCL used an indirect
+jump at 0x20 to select the supplied arguments.
+
+A private build initialized omitted arguments to NIL instead of
+tagged zero and skipped the second check for literal NIL defaults
+without supplied-p flags. T2 READ-CHAR shrank from 2,707 to 2,621
+bytes, PEEK-CHAR from 3,908 to 3,782 and WRITE-CHAR from 1,279 to
+1,254. Neither the application nor its inputs changed.
+
+Four [warm pairs](optional-84751b79-warm.csv) on CPUs 4 and 5
+used one process per build, alternating order after one warmup.
+CL-JSON used 1.68% fewer cycles on average, CL-PPCRE 1.36% fewer
+and Babel 0.28% fewer. A separate [stream test](optional-84751b79-writes.csv)
+used 2.22% fewer cycles across four whole-process pairs. CPU times
+in that file are medians in microseconds over five batches per case.
+
+In [four fresh pairs](optional-84751b79-fresh.csv) measuring request
+two, the mean cycle savings fell to 0.20% for CL-JSON and 0.16%
+for CL-PPCRE. All four CL-JSON elapsed pairs favored the original.
+[Unprofiled runs](optional-84751b79-elapsed.csv) on CPUs 6 and 7
+used all six orders of both builds and SBCL. Median paired elapsed
+time fell 9.42% for CL-JSON but rose 9.49% for CL-PPCRE. The host
+was shared and individual results varied widely. The trial's CL-JSON
+median was 7.069 s versus 2.088 s for SBCL (3.38×). These results
+do not establish a reliable application gain. Only the differential
+test and measurements were retained.
+
 ## CL-JSON flamegraphs at 384aeb52
 
 ![Matched CL-JSON call stacks and excess CPU time](flame-384aeb52.svg)
