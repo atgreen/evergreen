@@ -3019,6 +3019,13 @@
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
                (when (eq op :read-special) (store-home home 0))))
+            (:try-rebind
+             (destructuring-bind (dst vals names) operands
+               (emit-control-call c +ctrl-try-rebind+ nil
+                                  (lambda () (load-home 1 vals) (load-home 8 names)))
+               (emit #x49 #x83 #x7f +exec-pending+ 0)
+               (branch #x85 transfer)
+               (store-home dst 0)))
             ((:bind-symbol :bind-lists :bind-progv)
              (if (not (eq op :bind-progv))
                  ;; RCX carries a symbol or the PROGV value list.

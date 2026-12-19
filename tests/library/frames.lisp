@@ -44,3 +44,11 @@
 (progn (defun fr-join (k) (let ((n 0)) (list (block b (case k (0 (return-from b (values))) (1 (return-from b (values 7 (incf n)))) (2 (return-from b (fr-two 9))) (3 (unwind-protect (return-from b (fr-two 11)) (incf n))) (t 13))) n))) t)
 (mapcar #'fr-join '(0 1 2 3 4))
 (list (block b (funcall (lambda () (return-from b (values 7 8))))))
+
+;; Capture both list expressions exactly once. Repeated names see their
+;; original values even if a later store escapes by a nonlocal exit.
+(progn (defun fr-rebind (names inputs) (let ((n 0)) (progv (progn (incf n) names) (mapcar #'symbol-value (progn (incf n) inputs)) (values (mapcar #'symbol-value names) n)))) t)
+(let* ((a (make-symbol "A")) (b (make-symbol "B")) (names (list a b a))) (set a 1) (set b 2) (list (multiple-value-list (fr-rebind names names)) (multiple-value-list (fr-rebind names (list b a b))) (catch 'out (progv names (mapcar #'symbol-value names) (set a 42) (throw 'out (symbol-value a)))) (symbol-value a)))
+(let* ((a (make-symbol "A")) (names (make-list 33 :initial-element a))) (set a 7) (reduce #'+ (fr-rebind names names)))
+(let* ((x (make-symbol "X")) (bad (list x))) (list (handler-case (fr-rebind nil bad) (unbound-variable () :unbound)) (handler-case (fr-rebind bad bad) (unbound-variable () :unbound)) (boundp x)))
+(let ((names (list '*print-base*))) (list (progv names (mapcar #'symbol-value names) (setq *print-base* 16) (princ-to-string 255)) *print-base*))

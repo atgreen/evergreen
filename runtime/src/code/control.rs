@@ -944,14 +944,21 @@ pub(super) unsafe extern "C" fn control(
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if matches!(
         op,
-        CTRL_PROGV | CTRL_PROGV_LISTS | CTRL_BIND | CTRL_BIND_SYMBOL | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
+        CTRL_TRY_REBIND | CTRL_PROGV | CTRL_PROGV_LISTS | CTRL_BIND | CTRL_BIND_SYMBOL | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
     ) && super::stack_guard::exhausted()
     {
         exec.pending = exec.storage_error;
         return usize::from(matches!(op, CTRL_CATCH | CTRL_PROTECT));
     }
     match op {
-        CTRL_PROGV_LISTS if key & TAG_MASK as usize == LIST_TAG as usize => {
+        CTRL_TRY_REBIND | CTRL_PROGV_LISTS if key & TAG_MASK as usize == LIST_TAG as usize => {
+            let current = op == CTRL_TRY_REBIND;
+            if current
+                && (key == exec.nil || key != landing
+                    || chain.keyword_adoption.is_none_or(|a| a.load(Ordering::Acquire) != 0))
+            {
+                return exec.nil;
+            }
             // Snapshot short lists before changing any binding. As for
             // APPLY, fixed nursery bounds cover every thread-local grant.
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
@@ -961,11 +968,30 @@ pub(super) unsafe extern "C" fn control(
             while names != exec.nil {
                 let Some((symbol, next)) = heap.fields_unlocked(names).filter(|_| count < pairs.len())
                 else {
+                    if current {
+                        return exec.nil;
+                    }
                     exec.pending = exec.type_error;
                     return 0;
                 };
                 names = next;
-                let value = if values == exec.nil {
+                let value = if current {
+                    // A bound, non-image symbol cannot be NIL, T, or a
+                    // keyword before keyword adoption. Snapshot every
+                    // value before binding even the first name.
+                    if chain.index(symbol).is_some() {
+                        return exec.nil;
+                    }
+                    // SAFETY: FIELDS_UNLOCKED returned a live Lisp word.
+                    // No safepoint occurs before the records own these values.
+                    let Some(value) = (unsafe { chain.read_value(symbol) }) else {
+                        return exec.nil;
+                    };
+                    if value == MARKER_TAG as usize {
+                        return exec.nil;
+                    }
+                    value
+                } else if values == exec.nil {
                     MARKER_TAG as usize
                 } else if let Some((value, next)) = heap.fields_unlocked(values) {
                     values = next;
@@ -989,7 +1015,11 @@ pub(super) unsafe extern "C" fn control(
                 };
                 chain.records.push(Record { owner, depth, landing: 0, kind });
             }
+            if current {
+                return key;
+            }
         }
+        CTRL_TRY_REBIND => return exec.nil,
         CTRL_PROGV | CTRL_PROGV_LISTS => {
             // Long lists and other targets use a vector under the heap lock.
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
