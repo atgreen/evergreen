@@ -1224,9 +1224,14 @@ slots. Assign each ID before following any edge, including backedges."
                       spec)
                      (bounds (cons 'integer bounds))
                      ((type-test-form s spec nil :env env) nil)
-                     ;; An array of any rank carries no fact. Reject other
-                     ;; specifiers this compiler cannot interpret.
+                     ;; An array of any rank carries no fact.
                      ((array-spec-p spec) nil)
+                     ;; In user code a declaration this compiler cannot
+                     ;; represent, such as (OR STRUCTURE-OBJECT
+                     ;; STANDARD-OBJECT) or a type a FASL defined, just
+                     ;; carries no fact: implementations may ignore type
+                     ;; declarations. Library builds still reject it.
+                     ((world-resident (session-world s)) nil)
                      (t (error "Unsupported seed type ~S" spec)))))
            (array-spec-p (spec)
              (and (consp spec)
@@ -1858,8 +1863,13 @@ slots. Assign each ID before following any edge, including backedges."
                            (constant name))))
                   (let ((slot (or (slot-for (list name))
                                   (and primitive-slot (funcall primitive-slot name)))))
-                    (unless slot (error "Unknown function object ~S" name))
-                    (new :function (cdr slot)))))
+                    (cond (slot (new :function (cdr slot)))
+                          ;; FUNCALL and NOT compile inline and have no slot,
+                          ;; but the running image has their functions.
+                          ((and helper-slot (world-resident (session-world s)))
+                           (new :call (cdr (slot-for (list (standard-name s "FDEFINITION"))))
+                                (constant name)))
+                          (t (error "Unknown function object ~S" name))))))
                ((inline-eq-p (call-name s x))
                 (destructuring-bind (left right)
                     (inputs (if (eq (car x) 'eq) (cdr x) (cddr x)) vars)

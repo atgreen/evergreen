@@ -588,8 +588,12 @@
 (defun install-target-constant (s name value)
   (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
   (multiple-value-bind (old present) (gethash name (session-constants s))
-    (when (and present (not (eql old value)))
-      (error "Incompatible redefinition of ~S" name)))
+    (when present
+      (cond ((eql old value))
+            ;; Keep the first of EQUALP values, as ALEXANDRIA:DEFINE-CONSTANT
+            ;; expects; it cannot see this session's table to reuse it.
+            ((equalp old value) (setf value old))
+            (t (error "Incompatible redefinition of ~S" name)))))
   ;; COMPILE-FILE has its own table and no resident publisher. Only a
   ;; top-level evaluation or LOAD may publish into the live symbol cell.
   #+egcl
@@ -606,8 +610,12 @@
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
                          (= 2 (length name))) (second name) name)))
-      (unless (and (symbolp base) (symbol-package base)
-                   (or (and (eq op (standard-name s "DEFMACRO"))
+      (unless (and (symbolp base)
+                   ;; User code may name a definition with an uninterned
+                   ;; symbol, as zip's DEFINE-RECORD does a constant.
+                   (or (symbol-package base) (world-resident (session-world s)))
+                   (or (null (symbol-package base))
+                       (and (eq op (standard-name s "DEFMACRO"))
                             (member name (session-seed-definitions s)))
                        (not (member (symbol-home (session-world s) base)
                                     '("COMMON-LISP" "KEYWORD") :test #'equal))))
@@ -701,7 +709,11 @@
     (declare (ignore op))
     (let* ((w (session-world s))
            (later (and loadp (world-resident w) (session-load-initializer s) t))
-           (now (and mode (runtime-registration-p s "%REGISTER-TYPE"))))
+           ;; A top-level DEFTYPE in COMPILE-FILE also takes effect at
+           ;; once, as in SBCL: a later macro in the same file may ask
+           ;; SUBTYPEP about it (serapeum's DISPATCH-CASE checks).
+           (now (and (or mode (and loadp (session-native-file-p s)))
+                     (runtime-registration-p s "%REGISTER-TYPE"))))
       (when (and (or now later) (symbolp name) (user-home-p w name))
         (let ((spec (gensym "SPEC")))
           (process-top-level
@@ -891,7 +903,11 @@
 
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
   (when (and (consp input) (eq (car input) (standard-name s "DEFMETHOD")))
-    (setf input (method-class-specializers input)))
+    (setf input (method-class-specializers input))
+    ;; COMPILE-FILE cannot evaluate an EQL specializer form; load can.
+    (let ((later (and (session-native-file-p s) (not (session-function-publisher s))
+                      (load-time-eql-method s input))))
+      (when later (setf input later))))
   ;; A compiled file rebuilds the objects in it with MAKE-LOAD-FORM.
   #+egcl
   (when (and loadp (session-native-file-p s) (load-form-tree-p input))

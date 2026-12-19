@@ -267,6 +267,32 @@
 
 (defun named-specializer-p (spec) (or (symbolp spec) (consp spec)))
 
+(defun load-time-eql-method (s form)
+  "A DEFMETHOD with an EQL specializer form that is not constant, compiled
+to a file: the form is evaluated when the DEFMETHOD is (CLHS 7.6.2), at
+load time, and its value, which need not be externalizable, specializes
+a method defined through EVAL. A top-level DEFMETHOD has no lexical
+environment to lose. NIL for any other method."
+  (destructuring-bind (op name &rest tail) form
+    (let* ((qualifiers (loop while (and tail (atom (car tail))) collect (pop tail)))
+           (lambda-list (pop tail))
+           (required t) (deferred nil)
+           (items (and (listp lambda-list)
+                       (mapcar (lambda (p)
+                                 (when (member p lambda-list-keywords) (setf required nil))
+                                 (if (and required (consp p) (consp (cdr p)) (consp (second p))
+                                          (eq (car (second p)) 'eql) (= (length (second p)) 2)
+                                          (not (known-constant-p s (second (second p)))))
+                                     (progn (setf deferred t)
+                                            `(list ',(first p)
+                                                   (list 'eql (list 'quote ,(second (second p))))))
+                                     `',p))
+                               lambda-list))))
+      (when deferred
+        `(,(standard-name s "EVAL")
+          (list* ',op ',name ,@(mapcar (lambda (q) `',q) qualifiers)
+                 (list ,@items) ',tail))))))
+
 (defun method-specializer (s spec)
   (cond ((and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
          (let ((form (second spec)))
