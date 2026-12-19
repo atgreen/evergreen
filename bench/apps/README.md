@@ -1,4 +1,29 @@
 # Application comparison with SBCL
+## Full suite at 8c551e6d
+
+![Elapsed time, peak and retained memory across fourteen workloads](comparison.svg)
+
+All [28 rows](comparison.tsv) passed three fresh runs on CPUs 0–1.
+EGCL led on four workloads including Ironclad compilation. SBCL
+used less memory after collection on all fourteen. The full cold
+suite passed and all 25 self-host modules matched SBCL in T1 and T2.
+
+**CL-JSON took 2.625 s versus 0.791 s, or 3.32× SBCL.** Closing the
+gap to 2× would save another 1.043 s. Idle RSS was 352 versus 35 MiB.
+The earlier [c07a5414 suite](comparison-c07a5414.tsv) measured 4.252 s
+for EGCL. These sequential suites ran under different host loads.
+The paired controls below isolate the latest allocator change.
+
+### CL-PPCRE compilation recheck
+
+The only EGCL median above the c07a5414 suite was CL-PPCRE compilation,
+up 30.3%. The three times were 0.765, 1.263 and 1.375 s. In a separate
+[recheck with empty caches](compile-recheck-8c551e6d.csv), all six
+execution orders gave medians of 643 ms at c07a5414, 632 ms at
+8c551e6d and 930 ms for SBCL. The median paired change was −1.65%
+with a 95% bootstrap interval of −3.05% to +8.55% (10,000 resamples,
+seed 58). The apparent slowdown did not repeat.
+
 
 ## Instance allocation at 8c551e6d
 
@@ -1875,11 +1900,11 @@ together on both Lisps after adding a REPL response between calls.
 That run overlapped part of the SBCL Ironclad build. These numbers
 describe this machine under load.
 
-![EGCL and SBCL time, peak RSS and idle RSS on fourteen workloads](comparison.svg)
+![EGCL and SBCL time, peak RSS and idle RSS on fourteen workloads](comparison-a2d16d3d.svg)
 
 This suite compares EGCL with SBCL on small programs. It also tracks
 which libraries EGCL can run. A workload that fails on EGCL stays in
-the chart as a target. The [saved results](comparison.tsv) hold the
+the chart as a target. The [saved results](comparison-a2d16d3d.tsv) hold the
 EGCL commit, both versions and the platform.
 
 ## Run it
