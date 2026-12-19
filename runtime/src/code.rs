@@ -1113,6 +1113,9 @@ struct PollContext<'a> {
     force: bool,
     keep_armed: bool,
     external: &'a mut [usize],
+    // In a synchronous worker (%CALL-ON-WORKER), the index in `external`
+    // of the caller's thread handle, or NIL until one is installed.
+    thread_handle: Option<usize>,
     literal_roots: *mut [usize],
     // Profile counters of the primary window, frozen while threads run
     // in parallel so shared hot code does not contend on them.
@@ -2827,6 +2830,7 @@ impl Window {
             packet_moves: 0,
             callers: 0,
             external,
+            thread_handle: None,
             force,
             registry: self
                 .bodies

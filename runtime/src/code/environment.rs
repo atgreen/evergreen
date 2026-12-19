@@ -240,6 +240,20 @@ pub(super) unsafe extern "C" fn access(
         }
         return exec.nil;
     }
+    // COPY-STRUCTURE of any structure instance, whatever session defined
+    // its layout: a fresh instance with the same layout and words.
+    if mode == 44 {
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        if unsafe { super::team::parallel(exec) }.is_none() {
+            heap.advance(exec.cons_next);
+        }
+        if let &[object] = args
+            && let Some(copy) = heap.objects.copy_instance(object)
+        {
+            return copy;
+        }
+        return exec.nil;
+    }
     if mode == 39 {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return super::crypto::operation(exec, heap, args);

@@ -270,7 +270,7 @@
 (defun private-helper-groups (w)
   (list (cons (world-package-library w) '("%MAP-READTABLE-MACRO-CHARACTERS" "%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%PROGV-NAMES" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-PLIST" "%SET-READTABLE-CASE"
-                                        "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
+                                        "%SET-LOGICAL-PATHNAME-TRANSLATIONS" "%FINISH-COMPILATION-UNIT"))
         ;; EGCL-MOP's library functions (FRONT's LIBRARY-BINDING names them %NAME).
         (cons (world-mop-package w)
               (cons "%NOTE-GENERIC-LAMBDA-LIST"
@@ -281,7 +281,7 @@
         (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR" "%BINARY-LOGXOR" "%BIT-OPERAND"))
         (cons (world-sequence-package w) '("%SET-ELT" "%APPLY-JOIN"))
         (cons (world-hash-package w) '("%HASH-TABLE-WEAKNESS" "%PUT" "%TABLE-VALUES"))
-        (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
+        (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%TYPED-INITIALIZE" "%CHECK-STRING-TYPE"
                                         "%ARRAY-DIMENSIONS" "%ARRAY-DISPLACEMENT" "%DISPLACED" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
                                         "%VECTOR-PUSH" "%VECTOR-PUSH-EXTEND" "%VECTOR-POP" "%BIT" "%SBIT" "%SET-BIT" "%SET-SBIT"
                                         "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"
@@ -294,7 +294,11 @@
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
                 "%NEW-RESTART" "%COERCE-CONDITION"
                 ;; Called from the MOP library.
-                "%RESTART-P" "%PROGRAM-ERROR"))))
+                "%RESTART-P" "%PROGRAM-ERROR"
+                ;; Called at the base of EGCL-PRIM::%CALL-ON-WORKER.
+                "%WORKER-CALL"
+                ;; A failed %REQUIRE of several conjuncts.
+                "%REQUIREMENT-FAILURE"))))
 
 (defun install-library-helper (s)
   (let ((w (session-world s)))
@@ -308,7 +312,7 @@
               (cond
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
-                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER") :test #'equal)
+                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER" "%FINISH-COMPILATION-UNIT") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))

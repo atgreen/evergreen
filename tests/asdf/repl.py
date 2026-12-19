@@ -407,7 +407,8 @@ with tempfile.TemporaryDirectory() as directory:
 (step-up 2.5d0)
 (step-down 1/2)
 (let ((x 40)) (list (1+ (incf x)) x))
-(flet ((1- (x) (+ x 4))) (1- 38))
+;; Binding a COMMON-LISP function locally violates its package lock.
+(handler-case (flet ((1- (x) (+ x 4))) (1- 38)) (package-error () :locked))
 (handler-case (step-down :bad) (type-error () :expected))
 (defun zero-status (x) (if (zerop x) :yes :no))
 (list (zero-status 0) (zero-status -0d0) (zero-status 1/2) (zero-status 4611686018427387904))
@@ -423,7 +424,7 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert steps == [
         "STEP-DOWN", "STEP-UP", "4611686018427387904", "-4611686018427387905",
-        "3.5d0", "-1/2", "(42 41)", "42", ":EXPECTED", "ZERO-STATUS",
+        "3.5d0", "-1/2", "(42 41)", ":LOCKED", ":EXPECTED", "ZERO-STATUS",
         "(:YES :YES :NO :NO)", "(:YES 0.0d0)", ":EXPECTED", "BOUNDED-WALK", "5000050000", "100001",
     ], steps
 

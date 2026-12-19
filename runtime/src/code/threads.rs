@@ -232,6 +232,14 @@ pub(super) unsafe fn dispatch(
     if let Some(team) = team {
         team.trace(|root| roots.push(*root));
     }
+    // The child runs as this thread. Lend it this thread's handle, or a
+    // slot where CURRENT-THREAD can install the first one.
+    let team_end = roots.len();
+    let handle = match team {
+        Some(team) => team.thread_handle(exec.thread_id),
+        None => ctx.thread_handle.map(|i| ctx.external[i]),
+    };
+    roots.push(handle.unwrap_or(exec.nil));
     let mut child_chain = parent.child();
     let mut child_packets = Packets::default();
     let mut context = PollContext {
@@ -259,6 +267,7 @@ pub(super) unsafe fn dispatch(
         force: ctx.force,
         keep_armed: true,
         external: &mut roots,
+        thread_handle: Some(team_end),
         literal_roots: ctx.literal_roots,
         profiles: ctx.profiles,
         profile_base: ctx.profile_base,
@@ -296,16 +305,24 @@ pub(super) unsafe fn dispatch(
     exec.poll_requested = child.poll_requested;
     exec.deopts += child.deopts;
     if let Some(team) = team {
-        let mut updated = roots[team_start..].iter();
+        let mut updated = roots[team_start..team_end].iter();
         team.trace(|root| *root = *updated.next().unwrap());
         assert!(updated.next().is_none());
     }
+    let handle = roots[team_end];
     let (homes, rest) = roots[..team_start].split_at(slots.len());
     slots.copy_from_slice(homes);
     let (external, private) = rest.split_at(ctx.external.len());
     ctx.external.copy_from_slice(external);
     for (root, value) in packets.roots().chain(parent.local_roots()).zip(private) {
         *root = *value;
+    }
+    if handle != exec.nil {
+        match (team, ctx.thread_handle) {
+            (Some(team), _) => team.adopt_thread_handle(exec.thread_id, handle),
+            (None, Some(i)) => ctx.external[i] = handle,
+            (None, None) => {}
+        }
     }
     match outcome {
         Ok(Ok(value)) => {

@@ -1577,6 +1577,26 @@ impl Objects {
         Some(value)
     }
 
+    /// A shallow copy of a structure instance, its raw suffix included.
+    pub(crate) fn copy_instance(&mut self, value: usize) -> Option<usize> {
+        if value & TAG_MASK as usize != INSTANCE_TAG as usize {
+            return None;
+        }
+        let View::Slots(words) = self.view(value)? else {
+            return None;
+        };
+        let header = words[0].0[0];
+        let layout = header as u32;
+        if layout < FIRST_INSTANCE_LAYOUT {
+            return None;
+        }
+        let (total, tagged) = Object::instance_words((header >> SIZE_SHIFT) as u32)?;
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(total - 1).ok()?;
+        slots.extend((1..total).map(|i| words[i / 2].0[i % 2]));
+        self.instance_with_raw(layout, &slots, u32::try_from(total - tagged).ok()?)
+    }
+
     pub(super) fn configure_compiler(&mut self) {
         self.compiler_promotion_budget = Some(MIN_PROMOTION);
     }

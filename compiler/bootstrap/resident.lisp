@@ -53,9 +53,13 @@
 ;;; Install actual SETF functions, so compound names, higher-order calls
 ;;; and generalized places all use the resident definition publisher.
 (defun write-fdefinition (fn name)
+  (check-function-lock (resident-session) name "Setting the definition of")
+  (install-fdefinition fn name))
+
+(defun install-fdefinition (fn name)
+  ;; Without the package lock: TRACE may wrap standard functions.
   (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
   (check-target-function-name (resident-session) name)
-  (check-function-lock (resident-session) name "Setting the definition of")
   (publish-loaded-function (resident-session) name fn)
   fn)
 
@@ -154,17 +158,24 @@
 ;;; the depth of traced calls, as SBCL does. Rows are (NAME ORIGINAL WRAPPER).
 (defvar *traced-functions* nil)
 (defvar *trace-depth* 0)
+(defvar *trace-reporting* nil)
 
 (defun trace-wrapper (name original)
   (lambda (&rest args)
-    (let ((depth *trace-depth*))
-      (format *trace-output* "~&~vT~D: ~S~%" (* 2 (1+ depth)) depth (cons name args))
-      (finish-output *trace-output*)
-      (let ((values (let ((*trace-depth* (1+ depth)))
-                      (multiple-value-list (apply original args)))))
-        (format *trace-output* "~&~vT~D: ~S returned~{ ~S~}~%" (* 2 (1+ depth)) depth name values)
-        (finish-output *trace-output*)
-        (values-list values)))))
+    ;; Calls made while writing a report, such as to a traced FORMAT,
+    ;; run untraced.
+    (if *trace-reporting*
+        (apply original args)
+        (let ((depth *trace-depth*))
+          (let ((*trace-reporting* t))
+            (format *trace-output* "~&~vT~D: ~S~%" (* 2 (1+ depth)) depth (cons name args))
+            (finish-output *trace-output*))
+          (let ((values (let ((*trace-depth* (1+ depth)))
+                          (multiple-value-list (apply original args)))))
+            (let ((*trace-reporting* t))
+              (format *trace-output* "~&~vT~D: ~S returned~{ ~S~}~%" (* 2 (1+ depth)) depth name values)
+              (finish-output *trace-output*))
+            (values-list values))))))
 
 (defun trace-functions (names)
   (if (null names)
@@ -176,7 +187,7 @@
                  (warn "~S is not a function, not tracing." name))
                 (t (let* ((original (fdefinition name))
                           (wrapper (trace-wrapper name original)))
-                     (write-fdefinition wrapper name)
+                     (install-fdefinition wrapper name)
                      (push (list name original wrapper) *traced-functions*)
                      (push name traced))))))))
 
@@ -187,26 +198,16 @@
         (setf *traced-functions* (remove row *traced-functions*))
         ;; A later redefinition replaced the wrapper: keep it.
         (when (and (fboundp name) (eq (fdefinition name) (third row)))
-          (write-fdefinition (second row) name))))))
+          (install-fdefinition (second row) name))))))
 
-;;; CL:COPY-STRUCTURE. A structure's layout is known only to the session
-;;; that defined it, so compile one copier per structure name and reuse
-;;; it until another structure is defined.
-(defvar *structure-copiers* nil)
-
+;;; CL:COPY-STRUCTURE. The runtime copies the instance's words, so the
+;;; copy needs no layout from the session that defined the structure.
+;;; Structures compiled into the image, such as a --preload file's, are
+;;; not registered with the type system: TYPE-OF only says T of them.
 (defun copy-structure-object (object)
-  (let* ((s (resident-session)) (name (type-of object))
-         (generation (length (session-layout-order s))))
-    (unless (and (typep object 'structure-object) (symbolp name)
-                 (gethash name (session-layouts s)))
-      (error 'type-error :datum object :expected-type 'structure-object))
-    (let ((entry (assoc name *structure-copiers*)))
-      (unless (and entry (eql (cadr entry) generation))
-        (let ((copier (let ((x (gensym "OBJECT")))
-                        (install-cold-helper s `(lambda (,x) (%copy-structure ,name ,x)) nil nil t))))
-          (setf entry (list name generation copier)
-                *structure-copiers* (cons entry (remove name *structure-copiers* :key #'car)))))
-      (funcall (caddr entry) object))))
+  (or (and (or (typep object 'structure-object) (eq (type-of object) t))
+           (egcl-prim::copy-instance object))
+      (error 'type-error :datum object :expected-type 'structure-object)))
 
 (defun prepare-resident-input (s)
   (dolist (definition (reverse *pending-macros*))
@@ -246,6 +247,16 @@
                   (funcall fn))))
     (values warnings-p failure-p value)))
 
+(defun call-in-compilation-unit (fn)
+  ;; COMPILE and COMPILE-FILE are compilation units. Nested in another,
+  ;; they leave its deferred warnings to it.
+  (let ((var (find-symbol "*COMPILATION-UNIT*" "EGCL")))
+    (if (and (boundp var) (consp (symbol-value var)))
+        (funcall fn)
+        (let ((unit (list nil)))
+          (multiple-value-prog1 (progv (list var) (list unit) (funcall fn))
+            (egcl-prim::library-helper "%FINISH-COMPILATION-UNIT" unit))))))
+
 (defun compile-function (name &optional (definition nil definitionp))
   (unless (or (null name) (symbolp name)
               (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (symbolp (cadr name)) (null (cddr name))))
@@ -256,7 +267,9 @@
                (if (functionp definition)
                    (values nil nil definition)
                    (call-noting-warnings
-                    (lambda () (evaluate-source (list 'function definition)))))
+                    (lambda ()
+                      (call-in-compilation-unit
+                       (lambda () (evaluate-source (list 'function definition)))))))
              (cond ((null name) (values fn warnings-p failure-p))
                    (macro (write-macro-function fn name) (values name warnings-p failure-p))
                    (t (write-fdefinition fn name) (values name warnings-p failure-p)))))

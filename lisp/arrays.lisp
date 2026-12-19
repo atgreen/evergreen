@@ -44,39 +44,6 @@
         index)
       (car subscripts)))
 
-;;; The storage of every element type below upgrades to T, but SBCL
-;;; keeps a specialized store for it and so signals TYPE-ERROR on a
-;;; wrong element. Arrays of rank other than one check stores against
-;;; the declared type, widened to such a store so that no element SBCL
-;;; accepts is rejected. Other element types are not checked.
-(defun %md-checked-type (type)
-  (flet ((width (bits)
-           (cond ((not (typep bits '(integer 1 64))) nil)
-                 ((typep bits '(integer 1 8)) 8) ((typep bits '(integer 9 16)) 16)
-                 ((typep bits '(integer 17 32)) 32) (t 64))))
-    (cond ((or (eq type 'fixnum) (eq type 'single-float)) type)
-          ((and (consp type) (consp (cdr type)) (null (cddr type))
-                (member (car type) '(signed-byte unsigned-byte)))
-           (let ((bits (width (second type))))
-             (and bits (not (and (eq (car type) 'unsigned-byte) (eql bits 8)))
-                  (list (car type) bits))))
-          (t nil))))
-
-(defun %md-check-element (type value)
-  ;; Constant types: TYPEP of a computed type parses it on every store.
-  ;; SBCL's fixnums are wider than EGCL's.
-  (unless (cond ((eq type 'fixnum) (or (typep value 'fixnum) (typep value '(signed-byte 64))))
-                ((eq type 'single-float) (typep value 'single-float))
-                ((eq (car type) 'signed-byte)
-                 (case (second type)
-                   (8 (typep value '(signed-byte 8))) (16 (typep value '(signed-byte 16)))
-                   (32 (typep value '(signed-byte 32))) (t (typep value '(signed-byte 64)))))
-                (t (case (second type)
-                     (16 (typep value '(unsigned-byte 16))) (32 (typep value '(unsigned-byte 32)))
-                     (t (typep value '(unsigned-byte 64))))))
-    (error 'type-error :datum value :expected-type type))
-  value)
-
 ;;; Arrays of rank other than one. The compiler sends MAKE-ARRAY with
 ;;; such dimensions, and AREF with other than one subscript, here.
 (defun %make-md-array (dimensions &key (element-type t) (initial-element nil initial-p)

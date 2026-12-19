@@ -1,0 +1,14 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; As in SBCL, undefined-variable warnings are deferred to the end of the
+;;; outermost compilation unit, one per top-level form that used the
+;;; variable, grouped by variable. COMPILE inside WITH-COMPILATION-UNIT
+;;; leaves them to the unit, so it reports no warnings itself.
+(let ((n nil)) (handler-bind ((warning (lambda (w) (push (let ((s (princ-to-string w))) (subseq s (search "%CUW" s))) n) (muffle-warning w)))) (compile nil '(lambda () %cuw-c)) (compile nil '(lambda () (list %cuw-c %cuw-c)))) (reverse n))
+(let ((n nil)) (handler-bind ((warning (lambda (w) (push (let ((s (princ-to-string w))) (subseq s (search "%CUW" s))) n) (muffle-warning w)))) (with-compilation-unit () (compile nil '(lambda () %cuw-a)) (push :between n) (compile nil '(lambda () (list %cuw-a %cuw-b))))) (reverse n))
+(let ((n nil)) (handler-bind ((warning (lambda (w) (push (let ((s (princ-to-string w))) (subseq s (search "%CUW" s))) n) (muffle-warning w)))) (with-compilation-unit () (with-compilation-unit () (compile nil '(lambda () %cuw-d))) (push :inner-done n))) (reverse n))
+(let ((n nil)) (handler-bind ((warning (lambda (w) (push (let ((s (princ-to-string w))) (subseq s (search "%CUW" s))) n) (muffle-warning w)))) (with-compilation-unit () (with-compilation-unit (:override t) (compile nil '(lambda () %cuw-e))) (push :inner-done n))) (reverse n))
+(let ((*error-output* (make-broadcast-stream))) (with-compilation-unit () (multiple-value-bind (f w e) (compile nil '(lambda () %cuw-f)) (list (functionp f) w e))))
+(with-compilation-unit () (values 1 2 3))
+(let ((path #p"/tmp/egcl-compilation-unit-test.lisp")) (with-open-file (out path :direction :output :if-exists :supersede) (write-string "(defun cuw-f1 () %cuw-x) (defun cuw-f2 () (+ %cuw-x %cuw-y)) (defun cuw-f3 () (setq %cuw-x 2))" out)) (let ((n nil)) (multiple-value-bind (fasl w e) (handler-bind ((warning (lambda (c) (push (let ((s (princ-to-string c))) (subseq s (search "%CUW" s))) n) (muffle-warning c)))) (compile-file path :verbose nil :print nil)) (prog1 (list (not (null fasl)) w e (reverse n)) (delete-file path) (when fasl (delete-file fasl))))))
+(let ((path #p"/tmp/egcl-compilation-unit-test2.lisp")) (with-open-file (out path :direction :output :if-exists :supersede) (write-string "(defun cuw-g () %cuw-z)" out)) (let ((n nil)) (multiple-value-bind (fasl w e) (handler-bind ((warning (lambda (c) (push (let ((s (princ-to-string c))) (subseq s (search "%CUW" s))) n) (muffle-warning c)))) (with-compilation-unit () (prog1 (compile-file path :verbose nil :print nil) (push :compiled n)))) (prog1 (list (not (null fasl)) w e (reverse n)) (delete-file path) (when fasl (delete-file fasl))))))
