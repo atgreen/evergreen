@@ -908,7 +908,7 @@
                      (let ((notes (nreverse (car *definition-notes*))) (*definition-notes* nil))
                        (process-top-level s (list (definition-recorder) (list 'quote notes)))))))))))))
     (write-native-file path data)
-    (release-file-session s data)
+    (release-file-session s data parent)
     (let ((output (truename path)))
       (when verbose
         (let* ((ms (floor (* 1000 (- (get-internal-real-time) start))
@@ -920,15 +920,32 @@
           (finish-output)))
       (values output warnings-p failure-p))))
 
-;;; The FASL is written. Code compiled for this file at compile time can
-;;; still hold the session (a macro's expander closes over it, and runs
-;;; again while later files compile), and with it the file's object code.
-;;; Drop what only writing this file needed: its FASL data and actions.
-;;; Its tables stay: such an expander may still consult them (emptying
-;;; its function table broke lisp-namespace's next file).
-(defun release-file-session (s data)
-  (adjust-array data 0 :fill-pointer 0)
-  (setf (session-actions s) (make-array 0 :adjustable t :fill-pointer 0)))
+;;; The FASL is written, but code compiled for this file at compile time
+;;; can live on: a macro's expander, a method added to a live generic, a
+;;; structure test that meets a new layout. Its links reach the session,
+;;; and with it the FASL and copies of every resident table: in a program
+;;; built and saved in one process, most of the image. Release the copies.
+;;; The session keeps its layouts and the helpers this file defined, so
+;;; such code still finds the file's own functions and structures before
+;;; the FASL is loaded; other names resolve to their global definitions.
+(defun release-file-session (s data parent)
+  (flet ((empty (table) (make-hash-table :test (hash-table-test table))))
+    (let ((own (empty (session-helpers s))) (inherited (session-helpers parent)))
+      (maphash (lambda (name fn)
+                 (unless (eq fn (gethash name inherited)) (setf (gethash name own) fn)))
+               (session-helpers s))
+      (funcall (egcl-prim::library-helper "%FORWARD-DESIGNATORS") (session-helpers s) own)
+      (adjust-array data 0 :fill-pointer 0)
+      (setf (session-actions s) (make-array 0 :adjustable t :fill-pointer 0)
+            (session-helpers s) own
+            (session-functions s) (empty (session-functions s))
+            (session-helper-links s) (empty (session-helper-links s))
+            (session-helper-generics s) (empty (session-helper-generics s))
+            (session-constants s) (empty (session-constants s))
+            (session-macros s) (empty (session-macros s))
+            (session-compiler-macros s) (empty (session-compiler-macros s))
+            (session-place-expanders s) (empty (session-place-expanders s))
+            (session-types s) (empty (session-types s))))))
 
 (defun fasl-link (s link installed)
   (case link
