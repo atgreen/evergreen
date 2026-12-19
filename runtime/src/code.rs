@@ -1609,6 +1609,8 @@ pub struct Window {
     next: usize,
     slots: usize,
     bodies: Vec<Body>,
+    // Keep diagnostic labels out of reflection and named T2 eligibility.
+    perf_labels: std::collections::BTreeMap<usize, String>,
     profiles: std::collections::BTreeMap<profile::Site, usize>,
     symbols: Box<[Symbol]>,
     writers: Vec<usize>,
@@ -1759,6 +1761,7 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            perf_labels: Default::default(),
             profiles: Default::default(),
             closure_bindings: Default::default(),
             dependents: Default::default(),
@@ -2581,7 +2584,11 @@ impl Window {
             callable,
             metadata: obj.metadata,
         });
-        if let Some(label) = self.bodies[id].name.as_ref() {
+        if let Some(label) = self.bodies[id]
+            .name
+            .as_ref()
+            .or_else(|| baseline.and_then(|original| self.perf_labels.get(&original)))
+        {
             perf::publish("T2", label, self.text(id).unwrap());
         }
         Ok(id)

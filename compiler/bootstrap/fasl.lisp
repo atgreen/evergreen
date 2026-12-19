@@ -1191,6 +1191,19 @@
       ((:method :reader-method)
        (destructuring-bind (generic qualifier specs signature &optional reader) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))
+           (when (egcl-prim::library-helper "%NATIVE-BODY" fn 6)
+             ;; Do not print user objects from EQL specializers.
+             (let* ((base (if (consp generic) (second generic) generic))
+                    (package (symbol-package base))
+                    (label (format nil "~A~A::~A/METHOD-~A"
+                                   (if (consp generic) "SETF-" "")
+                                   (if package (package-name package) "#")
+                                   (symbol-name base)
+                                   (if (symbolp qualifier) (symbol-name qualifier) "QUALIFIED"))))
+               (dolist (spec specs)
+                 (setf label (concatenate 'string label "/"
+                                          (if (symbolp spec) (symbol-name spec) "EQL"))))
+               (egcl-prim::library-helper "%NATIVE-BODY" fn (vector label))))
            (install-method-row s plan qualifier fn specs signature t reader nil
                                (and (eq qualifier :primary)
                                     (method-ignores-next-p (loaded-core fn)))))))

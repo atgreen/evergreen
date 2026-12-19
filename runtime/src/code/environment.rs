@@ -370,6 +370,10 @@ pub(super) unsafe extern "C" fn access(
         return allocation_result(exec, heap.string(&reply), heap.objects.due());
     }
     if let (29, &[function, query]) = (mode, args) {
+        // Query 6 lets the loader skip making diagnostic labels entirely.
+        if query == 12 {
+            return if super::perf::enabled() { 0 } else { exec.nil };
+        }
         let Some(ctx) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
             return exec.nil;
         };
@@ -389,6 +393,17 @@ pub(super) unsafe extern "C" fn access(
         {
             if let Some(name) = text(query) {
                 arena.code.name_body(id, &name, false);
+                return function;
+            }
+            // A single-string vector labels the mapping without naming
+            // the callable for reflection or automatic T2 selection.
+            if super::perf::enabled()
+                && let Some(mut labels) = heap.objects.vector_elements(query)
+                && labels.len() == 1
+                && let Some(label) = labels.next().and_then(text)
+            {
+                super::perf::publish("T1", &label, arena.code.text(id).unwrap());
+                arena.code.perf_labels.insert(id, label);
                 return function;
             }
             &arena.code.bodies[..]

@@ -69,8 +69,13 @@ fn open(variable: &str, default: String, dump: bool) -> Option<File> {
         .ok()
 }
 
+static OUTPUT: OnceLock<Option<Mutex<Output>>> = OnceLock::new();
+
+pub(super) fn enabled() -> bool {
+    OUTPUT.get().is_some_and(Option::is_some)
+}
+
 pub(super) fn publish(tier: &str, name: &str, bytes: &[u8]) {
-    static OUTPUT: OnceLock<Option<Mutex<Output>>> = OnceLock::new();
     let pid = std::process::id();
     let Some(output) = OUTPUT.get_or_init(|| {
         let map = open("EGCL_PERF_MAP", format!("/tmp/perf-{pid}.map"), false);
