@@ -1,10 +1,128 @@
 # Application comparison with SBCL
 
+## Full suite at 36adfeb6
+
+![Elapsed time, peak and idle memory for 16 workloads](comparison.svg)
+
+EGCL finished ahead on five workloads including Ironclad compilation
+(21.65 vs 62.78 seconds). It used more peak and idle memory on all 16.
+CL-JSON retained 361 MiB vs 35 MiB and took **4.281 vs 1.156 seconds**
+(3.70×). Reaching twice SBCL's time here requires saving another 1.97 s.
+The largest ratios were startup (33×) and gzip round trips (13.6×).
+
+The [medians](comparison.tsv) come from [96 fresh processes](suite-samples-36adfeb6.csv),
+three per implementation and workload on CPUs 2–3 of a shared Linux
+x86-64 host. EGCL ran first, then SBCL. Other verification overlapped
+on separate cores. Use the paired warm runs below to assess this change.
+The earlier 75% reduction against eeef5066 was measured at e0cb96ed.
+This suite did not rerun that baseline.
+
+## Reusing structure tests at 36adfeb6
+
+![Elapsed time for log redaction and CL-JSON](layout-wall-36adfeb6.svg)
+
+[Redaction](redact.lisp) strips client addresses from 100,000 lines
+and compares the entire output with an independently constructed
+string. Median paired elapsed time fell **2.80%** (95% interval
+2.31–3.16%). The separate medians were 149.8 ms before, 145.6 ms
+after and 59.3 ms on SBCL. This closed 4.6% of the gap, leaving
+EGCL at 2.46× SBCL.
+
+[Unprofiled timings](layout-wall-36adfeb6.csv) include request zero
+on CPUs 0–1 and 4–5, followed by all six orders of three persistent
+processes on each pair's first CPU. Redaction repeated the orders
+four times per CPU, CL-JSON once. The intervals resample paired
+changes 10,000 times with seed 430. Warm CL-JSON took 3.714 s before,
+3.918 s after and 1.437 s on SBCL. This widened the gap by 8.9% on
+separate medians, but paired changes were inconclusive (+0.82%,
+interval −4.17% to +5.18%). The candidate still needs to save 1.04 s
+to reach twice SBCL's time.
+
+### What changed
+
+In the [earlier profile](flame-warm-ed3bf804.svg), the path through
+association lists, object members and encoded keys reached
+WRITE-JSON-CHARS and WRITE-CHAR. Decoding repeatedly reached READ-CHAR
+and PEEK-CHAR. EGCL's x86-64 T2 code for WRITE-CHAR compared the
+same layout at offsets 0x7f and 0xb9. SBCL's 359-byte wrapper delegates
+to a stream callback. EGCL now checks the layout once for field reads,
+including when each path to a join has tested its own input. A read
+still loads the latest field value. The linked writer retains its
+own checks and write barrier.
+
+| Installed T2 body | Bytes before → after | Call sites before → after |
+|---|---:|---:|
+| WRITE-CHAR | 1,035 → 961 | 8 → 7 |
+| READ-CHAR | 3,524 → 3,450 | 32 → 31 |
+| PEEK-CHAR | 3,496 → 3,423 | 28 → 27 |
+
+The [counter runs](layout-controls-36adfeb6.csv) use Linux perf on
+the main thread. Within each trial, before is ed3bf804. Requests
+7–12 on CPUs 2 and 4 with the final change (joined) used 3.94% fewer
+instructions in both redaction groups. Cycles fell 1.97% and 2.63%.
+RSS changed by less than 0.1%. With automatic T2 disabled on CPU 0,
+neither process installed any T2 bodies and instructions were unchanged.
+A separate CPU 6 trial had no hardware counts on that core and was
+excluded. The earlier single-path version (single) only shortened
+WRITE-CHAR and saved 1.82% of redaction instructions on CPU 0.
+The six-request redaction rows in that trial use a separate bulk
+WRITE-STRING implementation. The twelve-request rows use character I/O.
+
+Requests 2–6 in separate groups on CPUs 2 and 4 used 0.31% and
+0.19% fewer CL-JSON cycles. CL-PPCRE changed by +0.68% and −1.62%.
+Babel cycles changed by −0.46% and −0.09%, but its resident memory
+rose 3.14% and 2.48%. The CPU 4 Babel process was interrupted during
+request five. The table uses the complete replacement group (repeat4).
+The [partial measurements](layout-partial-36adfeb6.csv) are separate.
+
+A discarded runtime trial (rebind) reused validation when dynamically
+rebinding names to their current values. CL-JSON retired 0.60% and
+0.90% fewer instructions but cycles rose 1.42% and 1.25%. CL-PPCRE
+cycles rose 0.62% and 1.61%. Neither the runtime trial nor the
+single-path compiler trial is part of 36adfeb6.
+
+In [longer Babel runs](layout-babel-36adfeb6.csv) on CPUs 0 and 4,
+median paired RSS rose 2.52% and 2.65% during requests 1–6.
+It was within 0.12% in all six subsequent groups of six requests.
+Both versions still grew to roughly 395 MiB by the last group.
+This is a startup and warmup cost in these observations. The cause
+is uncertain. Allocation reported by TIME for each warm request in
+the short groups was 37,247,920 bytes in both builds.
+
+### Matched CL-JSON profiles
+
+![Request twelve on EGCL and SBCL](flame-warm-36adfeb6.svg)
+
+[Earlier phase totals](flame-warm-ed3bf804.csv) · [Current phase totals](flame-warm-36adfeb6.csv)
+
+We sampled request 12 on CPUs 0–1 at 997 Hz with EGCL frame pointers.
+EGCL had two unresolved leaves in each run (1,703 and 1,443 samples).
+SBCL had seven in 465 and nine in 599. Each stack is weighted by the
+main thread's user CPU time for its own run. READ-CHAR, PEEK-CHAR,
+UNREAD-CHAR and WRITE-CHAR together fell from 256 ms to 159 ms in
+EGCL, counting each stack once outside collection. Corresponding
+named frames in SBCL rose from 25 to 42 ms. Inlining, callbacks and
+run-to-run variation limit direct comparisons. The timings above
+are a better measure of the effect on the application.
+
+The remaining CPU gaps were 757 ms in encoding, 692 ms in decoding
+and 339 ms in collection. Within encoding, association lists account
+for 636 ms of the difference, including 235 ms under key encoding.
+
+A separate [allocation check](allocation-ed3bf804.csv) on CPUs 2–3
+after one warmup used the original ID checksum on five rounds. Each
+round encoded 20,000 records using 125 MB in EGCL and 74 MB in SBCL.
+Decoding used 70 and 95 MB respectively. In fresh processes, three
+diagnostic repetitions compared the normal encoding, encoding rows
+individually, selecting the alist encoder directly and writing members
+without a temporary row stream. All four results matched character
+for character. The standard workload still uses the normal encoder.
+
 ## Full suite at e0cb96ed
 
-![Application elapsed time and memory across sixteen workloads](comparison.svg)
+![Application elapsed time and memory across sixteen workloads](comparison-e0cb96ed.svg)
 
-All [96 samples](suite-samples-e0cb96ed.csv) passed. The [medians](comparison.tsv)
+All [96 samples](suite-samples-e0cb96ed.csv) passed. The [medians](comparison-e0cb96ed.tsv)
 cover three fresh processes per workload and implementation on CPUs 0–1.
 EGCL led on five workloads, including both warm pixel and audio loops.
 It retained more memory after collection on all 16. For CL-JSON, median
