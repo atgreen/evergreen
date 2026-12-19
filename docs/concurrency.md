@@ -114,6 +114,13 @@ worker exits, then adopts its allocation cursor and writes relocated
 roots back even on a failed transfer. The result is a GC root until
 consumed. Nested calls extend the outside roots transitively.
 
+The child runs as its caller's thread: CURRENT-THREAD returns the
+caller's handle, lent to the child as one more outside root, and
+ALL-THREADS lists only it. The compiler wraps the callable in
+%WORKER-CALL, which catches an unhandled condition at the child's base.
+The caller then signals that same condition again in its own dynamic
+environment, so its handlers and toplevel see the original error.
+
 Only one execution mutates this heap at a time. This synchronous
 operation tests the ownership transfer needed for parking. The public
 `MAKE-THREAD` must let the caller progress independently and must not

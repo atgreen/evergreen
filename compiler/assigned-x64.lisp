@@ -2487,6 +2487,16 @@
                      (gethash (first group) shared) :reuse))
     shared))
 
+(defun assigned-frame-words (homes plan borrow-aggregate)
+  (let ((total (+ homes (assignment-spill-count plan))))
+    ;; A collecting call needs two aligned, initialized tagged slots
+    ;; below every spill. Inline guards already disable sparse maps.
+    (let ((size (when (consp (cdr borrow-aggregate))
+                  (case (second borrow-aggregate)
+                    (:rooted-cons 2)
+                    (:capture 4)))))
+      (if size (+ total (mod total 2) size) total))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder inline-roots osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts reader-sites)
   (assert (eq :x64 (machine-function-target machine)))
@@ -2494,6 +2504,13 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
+         ;; Homes and spills share one frame. Decline a body that cannot
+         ;; fit, as other unsupported T2 jobs do; T1 stays installed.
+         (frame-words (let ((words (assigned-frame-words homes plan borrow-aggregate)))
+                        (when (> words egcl.abi::+home-limit+)
+                          (error 't2-decline :name (core-function-name core) :site words
+                                             :operation :frame-limit))
+                        words))
          (schedule (schedule-assignment machine)) (register-call nil)
          (pending-reader nil)
          (access-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
@@ -2974,14 +2991,7 @@
           (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))
         (egcl.abi::emit-baseline
          (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
-         (let ((total (+ homes (assignment-spill-count plan))))
-           ;; A collecting call needs two aligned, initialized tagged slots
-           ;; below every spill. Inline guards already disable sparse maps.
-           (let ((size (when (consp (cdr borrow-aggregate))
-                         (case (second borrow-aggregate)
-                           (:rooted-cons 2)
-                           (:capture 4)))))
-             (if size (+ total (mod total 2) size) total)))
+         frame-words
          placed
          (core-function-minimum core) (core-function-rest-p core)
          (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)

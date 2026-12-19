@@ -641,6 +641,24 @@
                         (let ((max (ash arity -20)))
                           (cons (logand arity 1048575) (if (eql max 1048575) nil max))))))))
 
+;;; The end of an outermost compilation unit (WITH-COMPILATION-UNIT,
+;;; COMPILE or COMPILE-FILE). As in SBCL, the undefined-variable
+;;; warnings deferred to UNIT, one per top-level form that used the
+;;; variable, are signaled here, grouped by variable in first-use order.
+(defun %finish-compilation-unit (unit)
+  (let ((names nil) (rest (car unit)))
+    (setf (car unit) nil)
+    (loop while rest do (setf names (cons (car rest) names) rest (cdr rest)))
+    (loop while names do
+      (let ((name (car names)) (kept nil))
+        (loop while names do
+          (if (eq (car names) name)
+              (warn "undefined variable: ~S" name)
+              (setf kept (cons (car names) kept)))
+          (setf names (cdr names)))
+        (loop while kept do (setf names (cons (car kept) names) kept (cdr kept))))))
+  nil)
+
 ;;; Threads may define the same function at once, for example by loading
 ;;; one file together. Installing and confirming a body is atomic, so a
 ;;; definition is never mistaken for a failure because another thread's

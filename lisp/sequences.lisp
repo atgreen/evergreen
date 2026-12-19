@@ -118,7 +118,8 @@
                              ((eq element t) :general)
                              ((eq element 'character) :string)
                              ((or (eq element 'bit) (equal element '(unsigned-byte 1))) :bits)
-                             ((equal element '(unsigned-byte 8)) :octets)))))
+                             ((equal element '(unsigned-byte 8)) :octets)
+                             ((eq (upgraded-array-element-type element) t) :general)))))
           (dimension (if options (car options) '*)))
       (%require kind)
       (%require (null (cdr options)))
@@ -431,10 +432,27 @@
     (%size size)
     (if (eq kind :list)
         (%make-list size :initial-element initial-element)
-        (let ((out (%allocate kind dimension size)))
-          (when supplied
-            (dotimes (i size) (setf (aref out i) initial-element)))
-          out))))
+        (let ((element (%general-element type)))
+          (if element
+              ;; MAKE-ARRAY zeroes and checks a vector of fixnums or floats.
+              (progn
+                (if dimension (%require (eq size dimension)))
+                (if supplied
+                    (make-array size :element-type element :initial-element initial-element)
+                    (make-array size :element-type element)))
+              (let ((out (%allocate kind dimension size)))
+                (when supplied
+                  (dotimes (i size) (setf (aref out i) initial-element)))
+                out))))))
+
+(defun %general-element (type)
+  ;; The declared element type of a (VECTOR E) or (SIMPLE-ARRAY E (N))
+  ;; whose storage upgrades to T, or NIL.
+  (let ((element (and (consp type) (member (car type) '(vector simple-array))
+                      (consp (cdr type)) (second type))))
+    (and element (not (eq element '*)) (not (eq element t))
+         (eq (upgraded-array-element-type element) t)
+         element)))
 
 (defun %endp (xs)
   (unless (listp xs) (error 'type-error :datum xs :expected-type 'list))

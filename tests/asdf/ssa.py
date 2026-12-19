@@ -58,6 +58,8 @@ else:
     assert blocks >= count and wide > 0 and widest > 62
     passes += ["BUILD-PRUNED-SSA", "COMPUTE-DOMINANCE"]
     summary = f"{blocks} blocks, {wide} wide functions and up to {widest} homes"
+# assign.lisp also builds one oversized body, which declines in EMIT-ASSIGNED-X64.
+entries = count + 1 if args.assign else count
 for name in passes:
-    assert f'\tentry\t{count}\t"EGCL.XC::{name}"\n' in p.stderr, name
+    assert f'\tentry\t{entries}\t"EGCL.XC::{name}"\n' in p.stderr, name
 print(f"Verified {count} resident SSA graphs with {summary}.")

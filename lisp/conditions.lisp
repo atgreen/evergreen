@@ -4,7 +4,7 @@
 ;;; All handler state belongs to the current dynamic environment. Read it
 ;;; through %HANDLERS, %RESTARTS and %ASSOCIATIONS: a thread does not
 ;;; inherit the main thread's bindings, and there they are unbound.
-(declaim (special *handlers* *restarts* *associations* *unhandling*))
+(declaim (special *handlers* *restarts* *associations* *unhandling* *worker-unhandled*))
 
 (defstruct (%condition (:constructor %new (classes fields report)) (:copier nil))
   classes fields report)
@@ -385,6 +385,12 @@
     (when hook
       (let ((*debugger-hook* nil))
         (funcall hook condition hook))))
+  ;; Inside EGCL-PRIM::%CALL-ON-WORKER, hand the condition to the caller,
+  ;; which signals it again in its own dynamic environment.
+  (let ((box (and (boundp '*worker-unhandled*) *worker-unhandled*)))
+    (when box
+      (setf (car box) condition)
+      (throw box box)))
   (unless (%match condition 'error)
     (%no-debugger condition))
   ;; A failed throw below is itself a runtime error, which may be signalled
@@ -399,6 +405,25 @@
     (throw '%unhandled
       (values '%unhandled (car (%condition-classes condition)) (%report condition)))))
 
+;;; A failed library precondition TEST of several conjuncts. VALUES were
+;;; checked against TYPES in order: signal a TYPE-ERROR for the first that
+;;; fails, else report the first value.
+(defun %requirement-failure (test types &rest values)
+  (let ((rest values))
+    (loop while (and types rest) do
+      (unless (typep (car rest) (car types))
+        (error 'type-error :datum (car rest) :expected-type (car types)))
+      (setf types (cdr types) rest (cdr rest))))
+  (error 'simple-type-error :datum (car values) :expected-type nil
+         :format-control "Requirement ~S failed" :format-arguments (list test)))
+
+;;; The base of a synchronous worker (EGCL-PRIM::%CALL-ON-WORKER). An
+;;; unhandled condition is stored in BOX, and BOX is returned instead of
+;;; THUNK's primary value, so that the waiting caller signals it again.
+(defun %worker-call (box thunk)
+  (catch box
+    (let ((*worker-unhandled* box))
+      (funcall thunk))))
 
 (defun %main-thread-p ()
   (let ((current (find-symbol "CURRENT-THREAD" "EGCL-THREAD"))
