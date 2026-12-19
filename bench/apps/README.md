@@ -1,5 +1,31 @@
 # Application comparison with SBCL
 
+## Fresh CL-JSON requests at 0e7075be
+
+![CL-JSON time and allocation by phase](phases-0e7075be.svg)
+
+[Fresh-process medians](fresh-0e7075be.tsv) across three runs per
+Lisp were 4.251 s versus 0.933 s on CPUs 0–1 and 3.818 s versus
+0.888 s on CPUs 2–3. That is 4.56× and 4.30× SBCL, leaving 2.385 s
+and 2.042 s to reach twice SBCL's time. Peak resident memory was
+about 360 MiB versus 133 MiB. Other cores were active in both sets.
+These runs used PR head 0e7075be before the concurrent process and
+FFI changes reached main.
+The harness reused the existing pinned CL-JSON sources directly.
+The cache lacked three unrelated compression and stream dependencies.
+
+[Separate diagnostics](phases-0e7075be.csv) on CPUs 0–1 put 0.606 s
+of the 4.278 s EGCL total in collection. Even excluding that time,
+decoding took 1.902 s against 0.372 s for SBCL including collection.
+The decoder allocated 90 MB less than SBCL. Encoding allocated
+256 MB more. Allocation totals alone do not explain the gap.
+
+The first four rows per Lisp sum five rounds. The last three each
+encode one set of 20,000 records. All three produced identical text
+of 1,320,395 characters. The generic row encoder allocated 114 MB
+and the known-alist version 74 MB in EGCL. The standard benchmark
+kept its original encoder and ID checksum.
+
 ## Direct LIST* construction
 
 ![Paired cycle changes for direct LIST* construction](list-star-186a4493.svg)
