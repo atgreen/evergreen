@@ -1521,7 +1521,12 @@
     (multiple-value-bind (kind dimension)
         (if (and map-p (null (second type))) :discard (sequence-type s (second type) env))
       (unless kind (return-from transform-sequence-result form))
-      (let* ((head (make-symbol "HEAD"))
+      ;; Only the resident compiler can link the sequence library helper.
+      ;; It handles mixed sources, so the caller needs no LISTP tests.
+      (let* ((join (and (eq kind :string) (not map-p) (not coerce-p)
+                        (world-resident (session-world s))
+                        (intern "%JOIN-STRING-INTO" (world-sequence-package (session-world s)))))
+             (head (make-symbol "HEAD"))
              (seqs (loop repeat (length sources) collect (make-symbol "SEQUENCE")))
              (lengths (loop repeat (length sources) collect (make-symbol "LENGTH")))
              (lists (loop repeat (length sources) collect (make-symbol "LISTP")))
@@ -1587,15 +1592,18 @@
                               (list `(,dotimes (,i ,size)
                                        ,(write-element i (cons fn (mapcar #'read-element seqs lists)))))
                               (loop for seq in seqs for listp in lists for len in lengths
-                                    collect `(,dotimes (,i ,len)
-                                               ,(write-element pos (read-element seq listp))
-                                               (,setf ,pos (+ ,pos 1)))))
+                                    collect (if join
+                                                `(,setf ,pos (,join ,out ,pos ,seq ,len))
+                                                `(,dotimes (,i ,len)
+                                                   ,(write-element pos (read-element seq listp))
+                                                   (,setf ,pos (+ ,pos 1))))))
                         ,(finish)))))
           ;; Bind all inputs before inspecting even the first length.
           `(let* (,@(mapcar #'list seqs sources)
                   ,@(loop for seq in seqs for len in lengths for listp in lists
                           append `((,len (,(standard-name s "LENGTH") ,seq))
-                                   (,listp (,(standard-name s "LISTP") ,seq))))
+                                   ,@(unless join
+                                       `((,listp (,(standard-name s "LISTP") ,seq))))))
                   (,size ,(or (first lengths) 0)))
              ,@(loop for len in (rest lengths)
                      collect (if map-p

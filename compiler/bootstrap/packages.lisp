@@ -287,7 +287,7 @@
         (cons (world-input-package w) '("%CLOSE-INPUT" "%FILE-STREAM-PATHNAME"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%FORMAT-ONE" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING" "%PP-LOGICAL-BLOCK" "%PP-POP" "%PP-EXHAUSTED-P" "%FORMATTER-RUN"))
         (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR" "%BINARY-LOGXOR" "%BIT-OPERAND"))
-        (cons (world-sequence-package w) '("%SET-ELT" "%APPLY-JOIN"))
+        (cons (world-sequence-package w) '("%SET-ELT" "%APPLY-JOIN" "%JOIN-STRING-INTO"))
         (cons (world-hash-package w) '("%HASH-TABLE-WEAKNESS" "%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%TYPED-INITIALIZE" "%CHECK-STRING-TYPE"
                                         "%ARRAY-DIMENSIONS" "%ARRAY-DISPLACEMENT" "%DISPLACED" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
