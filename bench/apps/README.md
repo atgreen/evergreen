@@ -1,10 +1,68 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [instruction audit](#cl-json-instruction-audit-at-976beac7),
+New results appear first. Jump to the [collection results](#paired-collection-thresholds-at-5f477a24),
+[instruction audit](#cl-json-instruction-audit-at-976beac7),
 [gzip profile](#faster-gzip-round-trips-with-direct-array-reads-and-bulk-copies),
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Paired collection thresholds at 5f477a24
+
+**CL-JSON improved in all 12 warm pairs.** The median paired gain
+was 12.0%. Median elapsed time went from 3.820 to 3.321 seconds
+against 1.395 seconds for SBCL. That leaves EGCL at **2.38× SBCL**,
+530 ms above twice SBCL and 1.925 seconds short of parity.
+
+![Elapsed times and paired changes](nursery-wall-5f477a24.svg)
+
+CL-PPCRE improved in nine of twelve pairs, with little change on
+CPU 4 and a larger gain on CPU 0. The pooled 4.0% improvement has
+a wide interval. Babel's paired time rose 0.9% and gzip's fell
+0.6%. Both intervals include zero. Initial CL-JSON requests took
+5.099 and 4.126 seconds before, 4.049 and 4.103 seconds after.
+Two observations per build give little precision at startup.
+
+The [elapsed runs](nursery-wall-5f477a24.csv) rotated all six
+orders of main, candidate and SBCL after one initial checked
+request per process. We used CPUs 0–1 and 4–5 for setup, then
+pinned the application to the first CPU in each pair. Gzip ran
+three rotations on CPU 4 only. The shared host also ran other
+checks. Intervals resample pairs 10,000 times with seed 319.
+The median of paired changes can differ from the ratio of medians.
+
+[Independent main-thread counters](nursery-counters-5f477a24.csv)
+on CPU 2 confirm less work. For checked requests 7–12 the paired
+median reduction was 9.5% for both cycles and retired instructions
+on CL-JSON. CL-PPCRE used 2.9% fewer cycles and 2.2% fewer instructions.
+Both counters fell in every pair on both applications. This build
+predates the separate T1 script compiler repair.
+
+| CL-JSON per request | Before | After | SBCL 2.6.11 |
+|---|---:|---:|---:|
+| User cycles, billions | 9.06 | 8.20 | 2.66 |
+| Retired instructions, billions | 30.23 | 27.28 | 8.84 |
+
+### Why both thresholds matter
+
+![Collection threshold comparisons](nursery-screen-976beac7.svg)
+
+The [earlier matched profiles](#cl-json-instruction-audit-at-976beac7)
+put 490 ms of the gap in collection. Either allocation space can
+trigger a collection of both. Raising only one threshold still lets
+the other interrupt the same burst of allocations. In the separate
+limits trial, increasing both cut median GC time from 570 to 214 ms.
+Neither change on its own had a clear benefit.
+
+The [diagnostic runs](nursery-screen-976beac7.csv) used private builds
+at 976beac7. The first and last comparisons rotated four settings
+over eight warm requests on CPU 4 for JSON and CPU 2 for the other
+applications. The middle comparison used all six orders with SBCL
+on CPU 0. Request zero is recorded separately in each run. Factors
+refer to the original cons and variable-sized object thresholds.
+The compiler and resident REPL use the larger pair only when the
+requested nursery reservations fit within a tenth of the heap limit.
+Small and unknown limits keep the original settings.
 
 ## CL-JSON instruction audit at 976beac7
 

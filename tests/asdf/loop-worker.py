@@ -1724,7 +1724,7 @@ def check_generic_entry(call):
     assert call("(multiple-value-list (dispatch-it 41))") == "(42 :OLD)"
     assert call('(dispatch-it "XYZ")') == "3"
     call("(defmethod dispatch-it ((x integer)) (values (+ x 2) :new))")
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(multiple-value-list (funcall *saved-dispatch* 41))") == "(43 :NEW)"
     assert call("(egcl-ext:function-tier 'dispatch-it)") == "2"
     assert call("(sibling-dispatch 41)") == "40"
@@ -1762,7 +1762,7 @@ def check_structure_read(call):
         time.sleep(.01)
     assert call("(handler-case (live-box-x 42) "
                 "(type-error (c) (list (type-error-datum c) (type-error-expected-type c))))") == "(42 LIVE-BOX)"
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(live-box-x *box*)") == "33"
 
 
@@ -1795,7 +1795,7 @@ def check_reader_loads(call, work):
         assert time.monotonic() < deadline
         assert call("(dotimes (i 5000) (read-field *base*) (read-field *derived*))") == "NIL"
         time.sleep(.02)
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(list (read-field *base*) (read-field *derived*))") == "(3 4)"
     assert call("(progn (change-class *base* 'field-child) (read-field *base*))") == "3"
     assert call("(setf (read-field *base*) 42)") == "42"
@@ -1811,7 +1811,7 @@ def check_reader_loads(call, work):
         call(f"(defclass layout-{i} (field-base) ({slots}))")
         call(f"(defparameter *layout-{i}* (make-instance 'layout-{i} :x {i}))")
         assert call(f"(read-field *layout-{i}*)") == str(i)
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     for i in reversed(range(3, 18)):
         assert call(f"(read-field *layout-{i}*)") == str(i)
     assert call("(egcl-ext:generic-receiver-profile-count 'read-field)") == str(total + 30)
@@ -1865,7 +1865,7 @@ def check_primary_cache(call, work):
         assert call("(dotimes (i 5000) (cache-add *obj* i))") == "NIL"
         count += 5000
         time.sleep(.02)
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(multiple-value-list (cache-add *obj* 41))") == "(42 :OLD)"
     assert call("(egcl-ext:generic-receiver-profile 'cache-add)") == f"((CACHE-BASE {count + 1}))"
     assert call("(egcl-ext:generic-receiver-profile-count 'cache-add)") == str(count + 1)
@@ -1927,7 +1927,7 @@ def check_primary_cache(call, work):
     assert call("(let ((rows (egcl-ext:generic-method-profile 'split-add))) "
                 "(and (= 2 (length rows)) (/= (fourth (first rows)) "
                 "(fourth (second rows)))))") == "T"
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(multiple-value-list (split-add *obj* 10))") == "(11 :BASE)"
     assert call("(multiple-value-list (split-add *peer* 10))") == "(12 :PEER)"
     call("(defmethod split-add ((x cache-peer) y) (values (+ y 3) :new))")
@@ -1997,7 +1997,7 @@ def check_primary_cache(call, work):
             assert tier == "2" and time.monotonic() < deadline
             assert call("(dotimes (i 5000) (pair-pick *obj* *obj*) (pair-pick *obj* *peer*))") == "NIL"
             time.sleep(.01)
-        assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+        assert call("(progn (egcl-ext:gc) nil)") == "NIL"
         assert call("(multiple-value-list (pair-pick *obj* *obj*))") == "(:BASE 1)"
         assert call("(multiple-value-list (pair-pick *obj* *peer*))") == "(:PEER 2)"
         assert call("(pair-pick *obj* *child*)") == "(:CHILD :BASE)"
@@ -2047,7 +2047,7 @@ def check_primary_cache(call, work):
         assert call("(dotimes (i 5000) (wide-pick *obj* *wide-15*))") == "NIL"
         time.sleep(.01)
     warm_helpers(call, work, "(wide-pick *obj* *wide-15*)", "%SECONDARY-MISS")
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     for i in reversed(range(17)):
         assert call(f"(multiple-value-list (wide-pick *obj* *wide-{i}*))") == f"({i} :OLD)"
     assert call("(handler-case (wide-pick *obj* nil) (error () :missing))") == ":MISSING"
@@ -2094,7 +2094,7 @@ def check_linkage(call):
     assert call("(defun write-link (v x) (setf (linked x) v))") == "WRITE-LINK"
     assert call("(list (fboundp 'linked) (fboundp '(setf linked)))") == "(NIL NIL)"
     assert call("(handler-case (read-link 4) (undefined-function () :ok))") == ":OK"
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(defun linked (x) (+ x 1))") == "LINKED"
     assert call("(handler-case (write-link 10 4) (undefined-function () :ok))") == ":OK"
     assert call("(defun (setf linked) (y x) (+ y x))") == "(SETF LINKED)"
@@ -2111,7 +2111,7 @@ def check_linkage(call):
     assert call("(defun linked (x) (+ x 2))") == "LINKED"
     assert call("(defun (setf linked) (y x) (- y x))") == "(SETF LINKED)"
     assert call("(list (read-link 4) (other-link 5) (write-link 10 4))") == "(6 7 6)"
-    assert call("(dotimes (i 300000) (cons i i))") == "NIL"
+    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
     assert call("(fmakunbound 'linked)") == "LINKED"
     assert call("(handler-case (read-link 4) (undefined-function () :ok))") == ":OK"
     assert call("(write-link 10 4)") == "6"

@@ -155,7 +155,7 @@ with tempfile.TemporaryDirectory() as directory:
                     if redefine:
                         assert evaluate(f"(defun {fn} (x) (- x 2))") == fn.upper()
                     else:
-                        assert evaluate("(dotimes (i 300000) (cons i i))") == "NIL"
+                        assert evaluate("(progn (egcl-ext:gc) nil)") == "NIL"
                     row = completion()
                     if redefine:
                         assert row.startswith(f'T2-declined\t"COMMON-LISP-USER::{fn.upper()}"') and "Stale" in row, row
