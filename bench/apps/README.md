@@ -27,6 +27,21 @@ EGCL’s %RESIDENT-VALUE accounted for 74 ms, including just 6 ms
 directly under DECODE-JSON-STRING. Speeding up those misses alone
 would leave most of the decoding gap intact.
 
+![CL-JSON phase time and allocation](phases-a5a47d5b.svg)
+
+The [phase diagnostic](phases-a5a47d5b.csv) measured five rounds of
+20,000 records on CPUs 0–1 after one checked warmup. EGCL allocated
+90 MB less during decoding, yet took 1.817 s against 0.530 s.
+Subtracting all 0.243 s of EGCL collection would still leave a
+1.044 s gap. Encoding allocated 256 MB more than SBCL.
+
+In the separate one-round encoder check, all three paths produced
+the same 1,320,395 characters. Holding the outer loop fixed, using
+the known association-list encoder instead of generic row encoding
+saved 40.6 MB in EGCL and 16.9 MB in SBCL. This comparison includes
+the failed array attempt and recovery through a restart. The timed
+application still uses the original encoder.
+
 ## CL-JSON method profiles at 5d8992ec
 
 [Matched flamegraphs](flame-warm-5d8992ec.svg) · [Path totals](flame-warm-5d8992ec.csv)
