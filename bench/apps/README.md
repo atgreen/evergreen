@@ -1,5 +1,40 @@
 # Application comparison with SBCL
 
+## CL-JSON after grouped promotion at fd8a5e8f
+
+![Paired application flamegraphs on the same time scale](flame-warm-fd8a5e8f.svg)
+
+[Time by path](flame-warm-fd8a5e8f.csv) comes from one checked twelfth
+request per implementation on CPUs 0–1. The profiles contain 2,205 EGCL
+and 450 SBCL samples, scaled to 4.44 and 0.84 main-thread user seconds.
+EGCL used frame pointers. Use the release measurements below for timing.
+
+Separating collection from its callers leaves **1.72 extra seconds in
+decoding**, 1.34 in encoding and 0.50 in collection. Within decoding,
+object keys account for 551 ms of the difference, reading strings 399 ms,
+numbers 318 ms and tokens 309 ms. Within encoding, association lists
+account for 971 ms, including 323 ms under key string encoding.
+
+Across both halves, stacks containing READ-CHAR, PEEK-CHAR, UNREAD-CHAR
+or WRITE-CHAR account for 415 ms in EGCL and 30 ms in SBCL, excluding
+collection and counting each sample once. Inlining and different stream
+callbacks limit this comparison. These times overlap the phases above.
+
+| x86-64 body | EGCL T2 bytes | SBCL bytes | Static call sites, EGCL / SBCL |
+|---|---:|---:|---:|
+| DECODE-JSON-STRING | 5,427 | 2,076 | 49 / 21 |
+| CAMEL-CASE-TRANSFORM | 5,699 | 2,711 | 65 / 31 |
+| ENCODE-OBJECT-MEMBER | 1,203 | 394 | 12 / 6 |
+| %WRITE-CHAR / WRITE-CHAR | 1,279 | 359 | 12 / 2 |
+| %READ-CHAR / READ-CHAR | 4,136 | 646 | 41 / 6 |
+
+Call counts include cold paths. For example, EGCL checks each linked
+accessor against its original binding. A hit loads the field directly,
+yet the code can still spill and reload the stream around that check.
+SBCL dispatches to a stream callback, so its wrapper size excludes work
+performed in the callback. Removing all the guard calls would save much
+less than the static counts suggest.
+
 ## Grouped promotions on Linux x86-64 at 72f14b71
 
 ![CL-JSON collection, user cycles and elapsed time](leaf-pages-72f14b71.svg)
