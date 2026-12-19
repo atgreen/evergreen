@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [the CL-JSON gap](#where-the-cl-json-time-goes),
+New results appear first. Jump to [young cons writes](#updating-young-cons-cells),
+[the CL-JSON gap](#where-the-cl-json-time-goes),
 [local exits](#returning-one-value-at-local-exits),
 [tier coverage](#t2-coverage-and-executed-calls),
 [dynamic bindings](#direct-slots-for-dynamic-bindings),
@@ -24,6 +25,97 @@ New results appear first. Jump to [the CL-JSON gap](#where-the-cl-json-time-goes
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Updating young cons cells
+
+**CL-PPCRE saved 2.5–3.0% in paired elapsed time.** In four separate
+counter passes it executed 3.97% fewer instructions and 6.17% fewer
+calls. CL-JSON showed no repeatable speedup. Babel’s instruction count
+changed by less than 0.01%.
+
+![Paired elapsed changes and uncertainty for two launches](nursery-speed.svg)
+
+The two builds ran the same checked inputs with automatic T2. Each
+launch interleaved six warmed requests per build for CL-JSON and nine
+for each other workload. B reversed process startup order. CL-JSON,
+CL-PPCRE and Babel had 44, 53 and 8 promoted application bodies
+respectively. Installed tiers stayed stable during measurement.
+[Times](nursery-times.csv) give the individual rounds. The chart
+shows the median percentage saved across pairs and a 95% interval
+from 10,000 paired bootstrap draws per launch, seed 5066.
+
+The baseline was the runtime used for the [matched SBCL comparison](#where-the-cl-json-time-goes).
+The most recent matched CL-JSON ratios there are 2.30× and 2.27×.
+The time columns here cannot be compared with an SBCL time from
+a different run. Even on CPU 4 the effective clock varied sharply
+between requests. CL-PPCRE A in particular has a very wide interval.
+
+| Workload | Change in cycles A / B | Change in instructions A / B | Change in calls A / B |
+| --- | ---: | ---: | ---: |
+| CL-JSON | −0.67% / +0.75% | −2.28% / −1.18% | −4.05% / −2.18% |
+| CL-PPCRE | −2.79% / −2.45% | −3.97% / −3.97% | −6.17% / −6.17% |
+| Babel | +0.07% / +0.04% | <0.01% / <0.01% | <0.01% / <0.01% |
+
+Each number averages two [counter comparisons](nursery-counters.csv)
+in opposite order on the main thread, separate from plain timings.
+Negative means less work. In CL-JSON B, paired elapsed time regressed
+by 0.75%. Differences in symbol lookup frequency also affected the
+instruction totals. In Babel the paired estimates were 0.32% and
+0.98% slower. The measured cycle differences were below 0.1% and
+the sampled paths did not use these stores.
+
+### Why the caller matters
+
+CL-PPCRE closures update captured variables roughly five million
+times per request. EGCL holds a shared mutable variable in a cons.
+The old store checked two spaces for older objects before looking
+in the nursery. [ConsSpace::store](../../runtime/src/heap.rs) now
+checks the allocated part of the nursery first. A young destination
+needs only the write. An old destination still records the previous
+value during marking and marks the card when required. Sampled
+branch histories put the combined store helpers at 641–644 million
+instructions before and 312–339 million after. Hardware counted
+roughly 310 million fewer instructions across the request.
+
+CL-JSON exposes a larger compiler question. The local function
+`NEXT-CHAR` in `READ-JSON-NUMBER-TOKEN` appends a cons, advances
+the tail and reads a character. Here are executed x86-64 excerpts
+from the baseline. Hex offsets for EGCL start at its T2 local entry.
+SBCL offsets start at the enclosing function.
+
+```asm
+EGCL T2 local function                   SBCL caller and local function
+                                         0e4  movq %rbp,%r9
+                                         0f4  movq %r9,%r11
+                                         101  call +587
+015  movq 0xd(%rax),%rax                 592  movq -0x20(%r11),%r14
+08b  movq -1(%rdx),%rbx                  596  movq -0x28(%r11),%r15
+08f  movq 7(%rdx),%rdx
+     ... walk and check environment ...
+1be  call *0x138(%r15)    # RPLACD       5d5  movb $0,0x69(%r12,%r8)
+                                         5db  movq %r9,1(%r14)
+24b  call *0x108(%r15)    # tail         5df  movq %r9,-0x20(%r11)
+28e  call *5(%rax)        # input        650  call *-3(%rax)
+2ba  call *0x108(%r15)    # character    61c  movq %rdi,-0x28(%r11)
+```
+
+SBCL makes a local call and passes the parent frame pointer. It marks
+a card and writes the list link directly. The other two writes update
+slots in the caller. EGCL walks a closure environment and makes three
+runtime calls for those writes. Checking the nursery first reduces
+the work inside those calls. Removing the two captured-variable
+calls requires proving that their storage can stay in the caller
+through every use, including across GC and nonlocal exits.
+
+[Matched and differential CL-JSON flamegraphs](nursery-flames.svg)
+show the remaining work. Both profiles used 14 warmups and two
+validated requests. We recorded 2,558 user samples for EGCL with
+frame pointers and 803 for SBCL, with 5 and 12 unknown leaves.
+Two samples per engine lacked a RUN frame. Width is main-thread
+user time per request in each profiling window. Engine-specific
+wrappers leave many paths unmatched. The profiles locate work
+and are sensitive to clock speed. Use the unprofiled paired times
+above for the effect of this change.
 
 ## Where the CL-JSON time goes
 

@@ -568,3 +568,25 @@ fn promoted_tail_on_later_card_keeps_young_car() {
     let child = h.fields(tail).unwrap().0;
     assert_eq!(h.fields(child), Some((42, nil)));
 }
+
+#[test]
+fn store_only_to_published_cons_cells() {
+    let mut heap = ConsSpace::new(4);
+    let cell = heap.cons(2, 4).unwrap();
+    let unpublished = cell + egcl_runtime::abi::ALIGNMENT as usize;
+    for invalid in [heap.nil(), cell ^ 1, unpublished] {
+        assert!(!heap.store(invalid, false, 6));
+        assert!(!heap.store(invalid, true, 8));
+    }
+    assert_eq!(heap.fields(cell), Some((2, 4)));
+    assert!(heap.store(cell, false, 10));
+    assert!(heap.store(cell, true, 12));
+    assert_eq!(heap.fields(cell), Some((10, 12)));
+    let mut roots = [cell];
+    for _ in 0..2 {
+        heap.collect(&mut roots, false).unwrap();
+        assert_eq!(heap.fields(roots[0]), Some((10, 12)));
+    }
+    assert_ne!(roots[0], cell);
+    assert!(!heap.store(cell, true, 14));
+}

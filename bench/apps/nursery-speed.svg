@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 384" role="img"><title>Warmed speed change when checking the cons nursery first</title><rect width="1020" height="384" fill="#fff"/>
+<text x="19" y="32" font-family="Arial, sans-serif" font-size="23" font-weight="700" fill="#24364a">Checking young cons cells first</text>
+<text x="19" y="57" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">Paired elapsed time saved per request. Positive means faster. Each row uses a fresh process pair.</text>
+<text x="19" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#24364a">Workload</text>
+<text x="196" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#24364a">Run</text>
+<text x="256" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#24364a">Baseline</text>
+<text x="372" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#24364a">Trial</text>
+<text x="500" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#24364a">Paired change</text>
+<text x="773" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#24364a">95% interval</text>
+<rect x="12" y="103" width="994" height="73" fill="#f0f5fa"/>
+<text x="19" y="142" font-family="Arial, sans-serif" font-size="17" font-weight="700" fill="#24364a">CL-JSON</text>
+<text x="208" y="124" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">A</text>
+<text x="256" y="124" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">1,651.2 ms</text>
+<text x="372" y="124" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">1,653.6 ms</text>
+<text x="500" y="124" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#16755b">+1.21%</text>
+<rect x="629.00" y="111" width="38.64" height="14" rx="2" fill="#16755b"/><path d="M629 103v35" stroke="#526375"/>
+<text x="773" y="124" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">-2.34% to +3.71%</text>
+<text x="208" y="161" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">B</text>
+<text x="256" y="161" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">1,660.9 ms</text>
+<text x="372" y="161" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">1,675.3 ms</text>
+<text x="500" y="161" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#ac482f">-0.75%</text>
+<rect x="604.98" y="148" width="24.02" height="14" rx="2" fill="#ac482f"/><path d="M629 140v35" stroke="#526375"/>
+<text x="773" y="161" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">-1.08% to -0.34%</text>
+<rect x="12" y="177" width="994" height="73" fill="#f0f5fa"/>
+<text x="19" y="216" font-family="Arial, sans-serif" font-size="17" font-weight="700" fill="#24364a">CL-PPCRE</text>
+<text x="208" y="198" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">A</text>
+<text x="256" y="198" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">886.3 ms</text>
+<text x="372" y="198" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">738.5 ms</text>
+<text x="500" y="198" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#16755b">+3.04%</text>
+<rect x="629.00" y="185" width="97.35" height="14" rx="2" fill="#16755b"/><path d="M629 177v35" stroke="#526375"/>
+<text x="773" y="198" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">-59.55% to +29.25%</text>
+<text x="208" y="235" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">B</text>
+<text x="256" y="235" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">428.5 ms</text>
+<text x="372" y="235" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">417.1 ms</text>
+<text x="500" y="235" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#16755b">+2.49%</text>
+<rect x="629.00" y="222" width="79.75" height="14" rx="2" fill="#16755b"/><path d="M629 214v35" stroke="#526375"/>
+<text x="773" y="235" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">+2.32% to +3.10%</text>
+<rect x="12" y="251" width="994" height="73" fill="#f0f5fa"/>
+<text x="19" y="290" font-family="Arial, sans-serif" font-size="17" font-weight="700" fill="#24364a">Babel UTF-8/16</text>
+<text x="208" y="272" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">A</text>
+<text x="256" y="272" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">161.0 ms</text>
+<text x="372" y="272" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">122.6 ms</text>
+<text x="500" y="272" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#ac482f">-0.32%</text>
+<rect x="618.78" y="259" width="10.22" height="14" rx="2" fill="#ac482f"/><path d="M629 251v35" stroke="#526375"/>
+<text x="773" y="272" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">-31.08% to -0.06%</text>
+<text x="208" y="309" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">B</text>
+<text x="256" y="309" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">79.8 ms</text>
+<text x="372" y="309" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">91.8 ms</text>
+<text x="500" y="309" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#ac482f">-0.98%</text>
+<rect x="597.60" y="296" width="31.40" height="14" rx="2" fill="#ac482f"/><path d="M629 288v35" stroke="#526375"/>
+<text x="773" y="309" font-family="Arial, sans-serif" font-size="16" font-weight="400" fill="#24364a">-48.92% to +0.21%</text>
+<text x="19" y="368" font-family="Arial, sans-serif" font-size="15" font-weight="400" fill="#24364a">The paired change is the median of within-round comparisons. The time columns show separate medians.</text>
+</svg>
