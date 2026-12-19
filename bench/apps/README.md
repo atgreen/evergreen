@@ -1,5 +1,46 @@
 # Application comparison with SBCL
 
+## CL-JSON on 2afa2b82, merged unchanged as 42f6d13c
+
+![Matched CL-JSON flamegraphs on request 12](flame-warm-2afa2b82.svg)
+
+The [phase breakdown](flame-warm-2afa2b82.csv) separates collection
+from caller time. In this diagnostic build with frame pointers, the
+main thread used 4.34 user CPU seconds versus 0.76 for SBCL. Of the
+3.58 s gap, 0.99 s was under association-list encoding, 0.43 s in key
+decoding, 0.39 s reading strings and 0.65 s in collection. The two
+profiles had 2,119 and 410 samples, including 17 and 9 unknown leaves.
+
+### Rejected experiment with argument copies
+
+ENCODE-OBJECT-MEMBER had 79 frame-pointer references in T1, 42 in T2
+and 18 in SBCL. DECODE-JSON-STRING had 263, 217 and 51 respectively.
+We skipped snapshots for argument results allocated during that
+argument's evaluation. Existing lexical values kept their snapshots.
+The first build lost the T2 specialization for multiplication with a
+captured left operand. Accepting the shorter pattern restored it.
+The corrected build passed default promotion, all 120 library files,
+focused mutation cases and two self-hosted rebuilds.
+
+The release bundle shrank by 282,192 bytes, but T2 member references
+rose from 42 to 44. String decoding stayed at 217. Across 61 matched
+named T2 bodies, code size fell by just 174 bytes. In the
+[release comparisons](inputs-2afa2b82.csv), requests 2–6 used all
+three implementations in rotating order after one initial request.
+The first batch recorded EGCL JIT dumps for CL-JSON. The second
+reversed the initial order and omitted dumps. CPU and instrumentation
+changed together, so we cannot isolate their effects.
+
+CL-JSON cycles changed by −1.83% and +1.49%, while resident memory
+rose 3.74% and 1.94%. Paired median elapsed changes were −4.85%
+and −0.47%, with wide bootstrap intervals spanning zero. Pooled warm
+medians were 3.485 s before, 3.421 s in the experiment and 1.217 s
+for SBCL. The retained build is 2.86× SBCL here, 1.05 s over target.
+CL-PPCRE cycles fell 2.83% and 1.14%. Babel cycles fell 0.92% and
+1.67% warm, but its first request rose 23.44% in the second batch.
+The inconsistent CL-JSON result and memory cost outweighed the smaller
+executable. The compiler change remains outside the release.
+
 ## Smaller T1 stack stores on x86-64 Linux
 
 ![Paired application cycles for two encoders on two revisions](stores-4adb8939.svg)
