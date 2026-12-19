@@ -420,6 +420,15 @@ def check_inline_cell(dump, name, tier="T2"):
 
 
 def check_saved_cells(work, call, dump, disabled, promoted):
+    # A fresh name is hidden until this world registers it. A later
+    # lookup must return the same symbol and the external status.
+    assert call(r"""(let ((pkg (find-package :keyword)) (name (copy-seq "FRESH-KEY-λ-290")))
+      (multiple-value-bind (key status) (intern name pkg)
+        (setf (char name 0) #\X)
+        (egcl-ext:gc)
+        (list status (eq key (find-symbol "FRESH-KEY-λ-290" pkg))
+              (nth-value 1 (intern "FRESH-KEY-λ-290" pkg))
+              (multiple-value-list (find-symbol name pkg)))))""") == "(NIL T :EXTERNAL (NIL NIL))"
     marker = b"T2:EGCL-PACKAGES::%RESIDENT-VALUE\0"
     assert call("(defvar *sample-cell* 7)") == "*SAMPLE-CELL*"
     assert call("(loop repeat 4000000 sum *sample-cell*)") == "28000000"

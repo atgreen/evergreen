@@ -30,9 +30,17 @@
 (defun find-in-target-package (w name pkg)
   ;; PKG has already been resolved and checked for this lookup.
   ;; SBCL's keyword package contains unrelated host and compiler names.
-  (if (and (eq pkg (world-keyword-package w)) (not (gethash name (world-keywords w))))
-      (values nil nil)
-      (find-symbol name pkg)))
+  (when (eq pkg (world-keyword-package w))
+    (let ((known (gethash name (world-keywords w))))
+      (unless known (return-from find-in-target-package (values nil nil)))
+      ;; Only the resident world can rely on the original external
+      ;; entries. A package edit can detach a registered symbol, replace
+      ;; it or change its status without updating this world.
+      #+egcl
+      (when (and (world-resident w)
+                 (egcl-prim::library-helper "%ORIGINAL-KEYWORDS-P" pkg))
+        (return-from find-in-target-package (values known :external)))))
+  (find-symbol name pkg))
 
 (defun target-find-symbol (w name package)
   (find-in-target-package w name (required-target-package w package)))
@@ -308,7 +316,8 @@
               (cond
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
-                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER") :test #'equal)
+                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
+                               "%ORIGINAL-KEYWORDS-P") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
