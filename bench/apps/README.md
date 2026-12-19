@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [list guard experiment](#reusing-list-tests-in-t2),
+New results appear first. Jump to the [symbol read trial](#symbol-reads-across-fresh-processes),
+[list guard experiment](#reusing-list-tests-in-t2),
 [loop timings](#elapsed-test-of-loop-across),
 [repeat timings](#collection-repeat-with-local-builds-stopped),
 [assembly comparison](#assembly-comparison-for-cl-json-character-output),
@@ -10,6 +11,45 @@ New results appear first. Jump to the [list guard experiment](#reusing-list-test
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Symbol reads across fresh processes
+
+**A larger cache reduced instructions without a reliable elapsed
+win.** CL-JSON finished faster in three of six pairs. Median paired
+time rose 1.3%. CL-PPCRE improved in five pairs and Babel in four.
+All three intervals include zero. We kept the 32-slot runtime.
+
+![Elapsed times for two symbol read cache sizes](reads-wall-6e5ed70f.svg)
+
+The [elapsed comparison](reads-wall-6e5ed70f.csv) used CPU 4 with
+local builds stopped. After request zero, one process per version
+ran in all six orders. The 95% intervals resample pairs 10,000 times
+with seed 302 per workload. The unchanged 6e5ed70f build took
+3.465 seconds against SBCL's 1.450, or **2.39× SBCL**. That leaves
+565 ms to reach twice SBCL and 2.015 seconds to reach parity.
+
+### Where the extra work runs
+
+In [DECODE-JSON-STRING](reads-6e5ed70f.txt), SBCL reads an offset
+from the symbol, indexes the thread and selects the global value
+if needed. EGCL checks whether a symbol could have become a keyword,
+masks the address to select one of 32 slots and checks the stored
+identity. A mismatch leads to a call. The private 128-slot build
+kept these checks and gave symbols more slots to choose from.
+
+[Four fresh pairs](reads-fresh-6e5ed70f.csv) alternated CPUs 2 and 4
+on shared x86-64 Linux. The first request warmed each process. Each
+build ran first once in requests 2 and 3. The median of the four
+pair means fell 1.15% for instructions and 1.18% for cycles. Both
+fell in all eight comparisons.
+
+[Separate profiles](reads-profile-6e5ed70f.csv) used four launches
+per build on CPU 4. The range of instruction counts on request 2,
+divided by the minimum, fell from 0.62% to 0.04%. On request 3,
+sampling every 200,003 retired user instructions, the pooled share
+in T2 `%RESIDENT-VALUE` fell from 1.08% to 0.45%. These samples
+measure instructions, not calls or exact cache misses. The four
+launches per build give limited evidence about long-term variation.
 
 ## Reusing list tests in T2
 

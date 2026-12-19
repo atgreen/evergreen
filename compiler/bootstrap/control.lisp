@@ -528,7 +528,7 @@
               (list (or ,fresh (,(standard-name s "SYMBOL-VALUE") ',unit)))
               ,(if finish
                    `(,(standard-name s "MULTIPLE-VALUE-PROG1") (let () ,@body)
-                     (when ,fresh (,finish ,fresh)))
+                     (,(standard-name s "WHEN") ,fresh (,finish ,fresh)))
                    `(let () ,@body)))))))))
 
 ;; Adapt Evergreen's WITH-SLOTS and WITH-ACCESSORS. Each name expands

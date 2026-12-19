@@ -1,0 +1,30 @@
+DECODE-JSON-STRING, x86-64 AT&T syntax, offsets from entry in hex.
+First dynamic variable read. Each column follows its own instruction order.
+EGCL uses a cache guard and falls back to a mapped call. SBCL indexes
+the thread by the offset in the symbol. Both test for an unbound value.
+
+EGCL T2 at 6e5ed70f                     SBCL 2.6.11 at the 976beac7 capture
+0075 mov    -0xa8(%rbp),%rdi             004f mov    -0xa6(%rip),%rdx
+007c mov    0xa8(%r15),%rax              0056 mov    -0xb(%rdx),%r14d
+0083 mov    0x280(%rax),%r11             005a mov    (%r14,%r13,1),%r14
+008a cmpq   $0x0,(%r11)                  005e cmp    $0xffffffffffffffff,%r14
+008e jne    0xc7                         0062 cmove  0x1(%rdx),%r14
+0094 mov    %edi,%r11d                   0067 cmp    $0x9,%r14b
+0097 and    $0x1f0,%r11d                 006b je     0x7e7
+009e cmp    %rdi,0x80(%rax,%r11,1)
+00a6 jne    0xc7
+00ac mov    0x88(%rax,%r11,1),%rax
+00b4 cmp    $0xf,%rax
+00b8 cmove  0x19(%rdi),%rax
+00bd cmp    $0xd,%rax
+00c1 jne    0xdf
+
+EGCL fallback
+00c7 mov    $0x1,%ecx
+00cc nopl   (%rax)
+00cf mov    -0x42fbb0e(%rip),%rax
+00d6 call   *0x5(%rax)
+00d9 jb     0x1570
+
+EGCL continuation
+00df mov    %rax,-0x18(%rbp)
