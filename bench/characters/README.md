@@ -1,5 +1,31 @@
 # Character access on Linux x86-64
 
+## Matched JSON comparison at e0cb96ed
+
+![Fresh process times against the original baseline and SBCL](json-e0cb96ed.svg)
+
+CL-JSON took **75.0% less time** than eeef5066 by median, falling
+from 17.0302 to 4.2569 s. SBCL took 1.4232 s. This closes 81.8% of
+the original gap. EGCL still took 2.99× as long and needs to save
+1.4105 s to reach twice SBCL’s time. Median process CPU fell from
+17.94 to 5.01 s versus 1.42 s on SBCL. Retained memory grew from
+348.3 to 360.6 MiB versus 35.0 MiB on SBCL.
+
+Independent YASON time fell from 3.8830 to 0.4120 s, an 89.4%
+reduction. SBCL took 0.0610 s, leaving a 6.75× gap. EGCL beat its
+baseline in all [13 groups](json-e0cb96ed.csv). Median paired savings
+were 75.2% for CL-JSON (95% interval 74.3–75.5%) and 89.7% for YASON
+(88.2–90.5%). These are percentile intervals from 10,000 bootstrap
+resamples of within-group ratios with seed 5066.
+
+The comparison used fresh processes on a shared Linux x86-64 host.
+CL-JSON used bench/apps/paired.py with seven randomized groups on
+CPUs 4–5. YASON used bench/dispatch/yason.lisp on CPUs 8–9, alternating
+the listed order and its reverse for six groups. YASON recorded elapsed
+time only. The SBCL application suite ran concurrently on CPUs 0–1.
+The original binary matched the SHA-256 recorded for the previous
+c07a5414 comparison. Both EGCL builds used their default tier settings.
+
 ## Matched JSON comparison at c07a5414
 
 ![Elapsed medians and individual measurements](json-c07a5414.svg)
