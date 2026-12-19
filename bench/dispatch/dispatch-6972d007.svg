@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="544" viewBox="0 0 1080 544" font-family="DejaVu Sans,sans-serif" fill="#152c41"><title>Warm elapsed time after reusing receiver classifications</title><rect width="1080" height="544" fill="#fafbfc"/>
+<text x="32" y="45" font-size="28" font-weight="700">Reusing receiver types in two-argument dispatch</text>
+<text x="32" y="78" font-size="16" font-weight="400">Warm elapsed time in milliseconds. Shorter bars are faster. Each workload has its own scale.</text>
+<text x="32" y="126" font-size="21" font-weight="700">YASON encoding</text>
+<text x="748" y="126" font-size="16" font-weight="600">EGCL takes 10.22× SBCL time</text>
+<text x="33" y="163" font-size="16" font-weight="400">EGCL 1973df2f</text>
+<rect x="204" y="144" width="685.00" height="25" fill="#96a7bf"/>
+<text x="901" y="163" font-size="16" font-weight="700">289.2 ms</text>
+<text x="33" y="202" font-size="16" font-weight="400">EGCL 6972d007</text>
+<rect x="204" y="183" width="624.26" height="25" fill="#097c76"/>
+<text x="840" y="202" font-size="16" font-weight="700">263.6 ms</text>
+<text x="33" y="241" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="204" y="222" width="61.08" height="25" fill="#cf8d39"/>
+<text x="277" y="241" font-size="16" font-weight="700">25.8 ms</text>
+<text x="32" y="315" font-size="21" font-weight="700">Field count</text>
+<text x="748" y="315" font-size="16" font-weight="600">EGCL takes 5.87× SBCL time</text>
+<text x="33" y="352" font-size="16" font-weight="400">EGCL 1973df2f</text>
+<rect x="204" y="333" width="685.00" height="25" fill="#96a7bf"/>
+<text x="901" y="352" font-size="16" font-weight="700">32.3 ms</text>
+<text x="33" y="391" font-size="16" font-weight="400">EGCL 6972d007</text>
+<rect x="204" y="372" width="593.33" height="25" fill="#097c76"/>
+<text x="809" y="391" font-size="16" font-weight="700">28.0 ms</text>
+<text x="33" y="430" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="204" y="411" width="101.14" height="25" fill="#cf8d39"/>
+<text x="317" y="430" font-size="16" font-weight="700">4.8 ms</text>
+<text x="32" y="505" font-size="15" font-weight="400">Median of 24 warm runs per version across two CPU placements. Each run checks its result.</text>
+<text x="32" y="529" font-size="15" font-weight="400">Each process ran one warmup before the measured series. First-request times are in the accompanying CSV.</text>
+</svg>

@@ -1,5 +1,44 @@
 # Generic function dispatch
 
+## Reusing the receiver type at 6972d007
+
+![Warm elapsed times for YASON and field counting](dispatch-6972d007.svg)
+
+**YASON improved 8.95% and field counting improved 12.07%** by the
+median paired change against 1973df2f. A hit in a two-argument method
+cache already identifies the receiver type. EGCL now uses that result
+to update the live class counters. If every method accepts any second
+argument, the cache can also skip checking its type until the methods
+change.
+
+[Elapsed measurements](dispatch-6972d007.csv) cover two fresh groups on
+CPUs 2–3 and 4–5. After one warmup in each process, we ran all six
+orders of the three versions twice, pinning the main threads to CPUs
+2 and 4 respectively. Each run checked the result. Resampling 24 warm
+pairs gave 95% intervals of 8.63–9.22% for YASON and 8.30–16.04% for
+field counting. These pairs share processes. The first field-count
+request was 16% slower across just two pairs. A [fresh-process check](first-6972d007.csv)
+on CPUs 0–1 alternated the two EGCL builds and found all 12 pairs
+faster, with a median improvement of 10.5%.
+
+[Matched YASON flamegraphs](flame-6972d007.svg) and [inclusive CPU times](paths-6972d007.csv)
+show two-argument dispatch falling from 71.7 to 54.2 ms per batch.
+The last three rows are descendants of dispatch and overlap. Total
+profiled user CPU time stayed at 240.5 ms per batch on both EGCL builds,
+versus 22.5 ms on SBCL. These separate runs used frame pointers for
+EGCL and Linux perf at 997 Hz on CPUs 2–3 over 20 checked batches after
+11 warmups. The chart above uses unprofiled wall time.
+
+[CL-JSON warm wall time](json-6972d007.csv) was 3.963 s versus
+4.180 s previously and 1.461 s on SBCL (2.71×). The 12 paired changes
+on CPUs 0 and 4 were inconclusive, with a median of −1.82% and a 95%
+interval of −5.73% to +2.34%. [Hardware counters](controls-6972d007.csv)
+show a possible regression. Six groups of five warm pairs ranged from
+−0.61% to +2.87% in CL-JSON cycles (median +1.18%, RSS +0.10%).
+CPU 6 reported unavailable counters, so a fresh group ran on CPU 2.
+Across two groups, CL-PPCRE cycles changed −0.56% and −0.48%, and
+Babel changed +0.07% and +0.41%.
+
 ## Two-argument method selection at c07a5414
 
 ![First-batch timings and CPU stacks](dispatch-c07a5414.svg)
