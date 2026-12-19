@@ -515,11 +515,8 @@ value and the CFFI status.
 At startup the executable calls a function you choose, the *toplevel*.
 The process exits when it returns.
 
-Today you can save only from a program that EGCL compiles with
-`--cold-file`. This mode needs `build/compiler.cold` from a source
-build. It compiles one file and calls its `MAIN` function. The REPL and
-`--load` cannot save yet. They report
-`cannot dump dynamic function linkage`.
+You can save from the REPL, from `--load` and from a program compiled
+with `--cold-file`, including after loading systems with ASDF.
 
 Write `hello.lisp`:
 
@@ -528,21 +525,20 @@ Write `hello.lisp`:
   (let ((name (or (second (egcl-ext:raw-command-line-arguments)) "world")))
     (format t "Hello, ~A!~%" name)))
 
-(defun main ()
-  (egcl-ext:save-lisp-and-die "hello" :executable t :application t
-                              :toplevel #'start))
+(egcl-ext:save-lisp-and-die "hello" :executable t :application t
+                            :toplevel #'start)
 ```
 
 Build and run it:
 
 ```sh
-egcl --cold-file build/compiler.cold hello.lisp
+egcl --load hello.lisp
 ./hello Ada
 ```
 
 The last command prints `Hello, Ada!`. The executable needs no source,
-SBCL or EGCL installation. `save-lisp-and-die` refuses to overwrite an
-existing file.
+SBCL or EGCL installation. Saving again replaces an existing file, as
+SBCL does.
 
 | Option | Meaning |
 |---|---|
