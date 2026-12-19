@@ -226,14 +226,15 @@
 ;;; its identity, lay it and its subclasses out again and make their
 ;;; instances obsolete. Each instance is updated when next accessed.
 (defun %redefine-class (table class metaclass bases order slots defaults)
-  (let ((retained (%own-shared-rows class)))
+  (let ((retained (%own-shared-rows class))
+        (old-shared (%meta-shared class)) (old-slots (%meta-slots class)))
     (setf (%meta-metaclass class) (%lookup-class table metaclass t)
           (%meta-parents class) (mapcar (lambda (base) (%lookup-class table base t)) bases)
           (%meta-precedence class) order
           (%meta-direct-slots class) slots
           (%meta-defaults class) defaults)
-    (%layout-class table class retained))
-  (%make-class-obsolete class)
+    (%layout-class table class retained)
+    (%make-class-obsolete class old-shared old-slots))
   ;; Superclasses before subclasses: a precedence list is longer than
   ;; that of each of its superclasses.
   (let ((name (%meta-name class)) (subclasses nil))
@@ -246,8 +247,9 @@
     (dolist (sub (sort subclasses #'< :key (lambda (sub) (length (%meta-precedence sub)))))
       #+egcl
       (setf (%meta-precedence sub) (mapcar #'%meta-name (%compute-precedence sub)))
-      (%layout-class table sub (%own-shared-rows sub))
-      (%make-class-obsolete sub)))
+      (let ((old-shared (%meta-shared sub)) (old-slots (%meta-slots sub)))
+        (%layout-class table sub (%own-shared-rows sub))
+        (%make-class-obsolete sub old-shared old-slots))))
   class)
 
 ;;; The rows of %META-SHARED that CLASS owns: the protocol row of a user
@@ -261,9 +263,16 @@
 
 ;;; MAKE-INSTANCES-OBSOLETE: every existing instance is updated on its
 ;;; next access. Cached slot offsets and dispatch results are dropped.
-(defun %make-class-obsolete (class)
+;;; The new layout token is (NAME SHARED NAMES PREVIOUS): the shared slot
+;;; rows and local slot names, in field order, of the layout it replaces,
+;;; and that layout's token. An instance whose fields end in PREVIOUS (or
+;;; in no token, for the first) was made with that layout.
+(defun %make-class-obsolete (class &optional (shared (%meta-shared class)) (slots (%meta-slots class)))
   #+egcl (%note-class-change)
-  (setf (%meta-layout class) (list (%meta-name class)))
+  (setf (%meta-layout class)
+        (list (%meta-name class) shared
+              (loop for slot in slots unless (fourth slot) collect (car slot))
+              (%meta-layout class)))
   #+egcl (%flush-dispatch-caches)
   class)
 
@@ -286,18 +295,33 @@
         fields
         (%update-obsolete-instance object fields))))
 
-;;; Local slots both layouts have keep their values. The added ones, and
-;;; the discarded ones with their values, go to
+;;; The shared slot rows of the layout OLD, an instance's fields, was made
+;;; with (CLHS 4.3.6.1 retains their values in local slots).
+(defun %old-shared-rows (class old)
+  (let* ((n (length old))
+         (token (and (oddp n) (svref old (- n 1))))
+         (layout (%meta-layout class)))
+    (loop while (and layout (not (eq (fourth layout) token)))
+          do (setf layout (fourth layout)))
+    (second layout)))
+
+;;; Local slots both layouts have keep their values, as do slots the old
+;;; layout shared and the new one has locally. The added ones, and the
+;;; discarded ones with their values, go to
 ;;; UPDATE-INSTANCE-FOR-REDEFINED-CLASS, which initializes the added ones.
 (defun %update-obsolete-instance (object old)
   (let* ((class (%instance-class object))
+         (old-shared (%old-shared-rows class old))
          (new (%new-fields class)) (added nil) (discarded nil) (plist nil) (i 0))
     (dolist (slot (%meta-slots class))
       (unless (fourth slot)
-        (let ((offset (%slot-offset old (car slot))))
+        (let* ((offset (%slot-offset old (car slot)))
+               (cell (and (not offset) (fourth (assoc (car slot) old-shared)))))
           (setf (svref new i) (car slot)
-                (svref new (+ i 1)) (if offset (svref old offset) '%unbound))
-          (unless offset (push (car slot) added))
+                (svref new (+ i 1)) (cond (offset (svref old offset))
+                                          (cell (svref cell 1))
+                                          (t '%unbound)))
+          (unless (or offset cell) (push (car slot) added))
           (setf i (+ i 2)))))
     (loop for j from 0 below (- (length old) 1) by 2
           for name = (svref old j)
@@ -317,6 +341,9 @@
 ;;; The standard UPDATE-INSTANCE-FOR-REDEFINED-CLASS: SHARED-INITIALIZE
 ;;; of the added slots with INITARGS, so each added slot takes its initform.
 (defun %standard-update-for-redefined-class (object added &optional initargs)
+  #+egcl (when (fboundp 'shared-initialize)
+           (return-from %standard-update-for-redefined-class
+             (%run-shared-initialize object added initargs)))
   (let ((storage #+egcl (%instance-storage object) #-egcl object))
     (dolist (slot (%meta-slots (%instance-class storage)))
       (let ((supplied (loop for tail on initargs by #'cddr
@@ -359,6 +386,19 @@
 (defun %required-offset (fields name)
   (or (%slot-offset fields name) (error "Missing slot ~S" name)))
 
+;;; OBJECT has no slot NAME: SLOT-MISSING decides (CLHS 7.7). OPERATION is
+;;; SLOT-VALUE, SETF, SLOT-BOUNDP or SLOT-MAKUNBOUND; the caller returns
+;;; what that operation does.
+(defun %call-slot-missing (object name operation &optional new-value)
+  #+egcl
+  (when (fboundp 'slot-missing)
+    (return-from %call-slot-missing
+      (if (eq operation 'setf)
+          (funcall 'slot-missing (class-of object) object name operation new-value)
+          (funcall 'slot-missing (class-of object) object name operation))))
+  #-egcl (declare (ignore operation new-value))
+  (error "Missing slot ~S" name))
+
 ;;; An instance of a class whose metaclass is a user class: its slots are
 ;;; reached through SLOT-VALUE-USING-CLASS and kin (AMOP 5.5), so the
 ;;; metaclass can specialize them. Returns the class and the effective
@@ -394,8 +434,10 @@
   #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (when (%structure-slot object name t) (return-from %raw-slot-boundp t)))
-  (let ((fields (%slot-fields object name)))
-    (not (eq (svref fields (%required-offset fields name)) '%unbound))))
+  (let* ((fields (%slot-fields object name)) (offset (%slot-offset fields name)))
+    (if offset
+        (not (eq (svref fields offset) '%unbound))
+        (and (%call-slot-missing object name 'slot-boundp) t))))
 
 (defun %slot-value (object name)
   #+egcl
@@ -403,11 +445,12 @@
     (let ((shared (%meta-shared (%instance-class object))))
       (unless shared
         (let* ((fields (%live-fields object))
-               (value (svref fields (%required-offset fields name))))
+               (offset (%slot-offset fields name))
+               (value (if offset (svref fields offset) '%missing)))
           (return-from %slot-value
-            (if (eq value '%unbound)
-                (values (slot-unbound (class-of object) object name))
-                value))))
+            (cond ((eq value '%unbound) (values (slot-unbound (class-of object) object name)))
+                  ((eq value '%missing) (values (%call-slot-missing object name 'slot-value)))
+                  (t value)))))
       (when (%protocol-class-p shared)
         (multiple-value-bind (class slotd) (%mop-slot-access object name)
           (when class
@@ -416,20 +459,48 @@
   (%raw-slot-value object name))
 
 ;;; SLOT-VALUE at a call site with a constant slot name. CELL holds
-;;; (CLASS . OFFSET) from the last standard instance read there; a class
-;;; with class slots, a user metaclass or obsolete instances has none.
+;;; (KEY . OFFSET) from the last standard instance read there: KEY is the
+;;; class's layout token, or the class itself while it has none. A class
+;;; with class slots or a user metaclass has no line, and an obsolete
+;;; instance takes the general path, which updates it.
 #+egcl
 (defun %slot-value-at (object name cell)
   (when (%instance-p object)
-    (let ((class (%instance-class object))
-          (line (%read-cell cell nil)))
-      (unless (or (%meta-shared class) (%meta-layout class))
-        (if (and line (eq (car line) class))
-            (let ((value (svref (%instance-fields object) (cdr line))))
-              (unless (eq value '%unbound) (return-from %slot-value-at value)))
-            (let ((offset (%slot-offset (%instance-fields object) name)))
-              (when offset (set cell (cons class offset))))))))
+    (let ((class (%instance-class object)))
+      (unless (%meta-shared class)
+        (let ((key (or (%meta-layout class) class))
+              (fields (%instance-fields object))
+              (line (%read-cell cell nil)))
+          (if (and line (eq (car line) key) (or (eq key class) (%current-fields-p class fields)))
+              (let ((value (svref fields (cdr line))))
+                (unless (eq value '%unbound) (return-from %slot-value-at value)))
+              (when (%current-fields-p class fields)
+                (let ((offset (%slot-offset fields name)))
+                  (when offset (set cell (cons key offset))))))))))
   (%slot-value object name))
+
+;;; (SETF SLOT-VALUE) at a call site with a constant slot name, with a
+;;; CELL as %SLOT-VALUE-AT keeps it.
+#+egcl
+(defun %write-slot-at (object name value cell)
+  (when (%instance-p object)
+    (let ((class (%instance-class object)))
+      (unless (%meta-shared class)
+        (let ((key (or (%meta-layout class) class))
+              (fields (%instance-fields object))
+              (line (%read-cell cell nil)))
+          (if (and line (eq (car line) key) (or (eq key class) (%current-fields-p class fields)))
+              (return-from %write-slot-at (setf (svref fields (cdr line)) value))
+              (when (%current-fields-p class fields)
+                (let ((offset (%slot-offset fields name)))
+                  (when offset (set cell (cons key offset))))))))))
+  (%write-slot object name value))
+
+;;; Whether FIELDS has CLASS's current layout.
+(defun %current-fields-p (class fields)
+  (let ((layout (%meta-layout class)))
+    (or (null layout)
+        (let ((n (length fields))) (and (oddp n) (eq (svref fields (- n 1)) layout))))))
 
 (defun %raw-slot-value (object name)
   #+egcl
@@ -437,18 +508,22 @@
     (let ((slot (%structure-slot object name t)))
       (when slot (return-from %raw-slot-value (funcall (second slot) object)))))
   (let* ((fields (%slot-fields object name))
-         (value (svref fields (%required-offset fields name))))
-    (if (eq value '%unbound)
-        (values (slot-unbound (class-of object) object name))
-        value)))
+         (offset (%slot-offset fields name))
+         (value (if offset (svref fields offset) '%missing)))
+    (cond ((eq value '%unbound) (values (slot-unbound (class-of object) object name)))
+          ((eq value '%missing) (values (%call-slot-missing object name 'slot-value)))
+          (t value))))
 
 (defun %write-slot (object name value)
   #+egcl
   (when (%instance-p object)
     (let ((shared (%meta-shared (%instance-class object))))
       (unless shared
-        (let ((fields (%live-fields object)))
-          (return-from %write-slot (setf (svref fields (%required-offset fields name)) value))))
+        (let* ((fields (%live-fields object)) (offset (%slot-offset fields name)))
+          (return-from %write-slot
+            (if offset
+                (setf (svref fields offset) value)
+                (progn (%call-slot-missing object name 'setf value) value)))))
       (when (%protocol-class-p shared)
         (multiple-value-bind (class slotd) (%mop-slot-access object name)
           (when class
@@ -464,8 +539,10 @@
       (when slot
         (unless (third slot) (error "Read-only structure slot ~S" name))
         (return-from %raw-write-slot (funcall (fdefinition (third slot)) value object)))))
-  (let ((fields (%slot-fields object name)))
-    (setf (svref fields (%required-offset fields name)) value)))
+  (let* ((fields (%slot-fields object name)) (offset (%slot-offset fields name)))
+    (if offset
+        (setf (svref fields offset) value)
+        (progn (%call-slot-missing object name 'setf value) value))))
 
 (defun %slot-makunbound (object name)
   #+egcl
@@ -481,7 +558,9 @@
   #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (when (%structure-slot object name t) (error "Cannot unbind structure slot ~S" name)))
-  (%raw-write-slot object name '%unbound)
+  (if (%slot-offset (%slot-fields object name) name)
+      (%raw-write-slot object name '%unbound)
+      (%call-slot-missing object name 'slot-makunbound))
   object)
 
 (defun %check-initargs (slots args &optional methods)
@@ -549,6 +628,18 @@
 
 (defun %change-instance-class (object class args)
   (unless (%instance-p object) (error "Expected a standard instance"))
+  #+egcl
+  (when (fboundp 'update-instance-for-different-class)
+    ;; CLHS 7.2: copy the retained slots, then let
+    ;; UPDATE-INSTANCE-FOR-DIFFERENT-CLASS initialize the rest from a copy
+    ;; of the instance with its old class and slots.
+    (%check-change-initargs object class args)
+    (let* ((previous (%new-instance (%instance-class object) (%live-fields object)))
+           (fields (%initialize-fields class nil object t)))
+      (setf (%instance-class object) class
+            (%instance-fields object) fields)
+      (apply 'update-instance-for-different-class previous object args)
+      (return-from %change-instance-class object)))
   (let ((fields (%initialize-fields class args object)))
     (setf (%instance-class object) class
           (%instance-fields object) fields))

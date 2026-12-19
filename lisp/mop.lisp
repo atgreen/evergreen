@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* *derived-type-index* *effective-methods* *class-generation* egcl-mop::*type-expanders*))
+(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* *derived-type-index* *effective-methods* *class-generation* *%default-print* egcl-mop::*type-expanders*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -97,10 +97,23 @@
 
 ;;; Printing standard objects and structures. A PRINT-OBJECT method the
 ;;; user defined runs first: %RUN-USER-PRINT returns T when one applied.
+;;; The standard method, which CALL-NEXT-METHOD reaches, prints the
+;;; default representation: while it runs, *%DEFAULT-PRINT* holds the
+;;; object, and no user method applies to that object.
+(defun %user-print-methods (object stream)
+  (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
+    (when (and state (not (eq object (%read-cell '*%default-print* nil))))
+      (let ((sorted (%applicable-methods (car state) (list object stream) (cdr state))))
+        (unless (and (null (cdr sorted)) (%standard-print-row-p (car sorted)))
+          sorted)))))
+
+(defun %standard-print-row-p (row)
+  (and (eq (first row) :primary)
+       (or (eq (second row) '%standard-print-object) (eq (second row) #'%standard-print-object))))
+
 ;;; A user PRINT-OBJECT method applies to OBJECT (without running it).
 (defun %user-print-method-p (object)
-  (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
-    (and state (%applicable-methods (car state) (list object *standard-output*) (cdr state)) t)))
+  (and (%user-print-methods object *standard-output*) t))
 
 ;;; The name and slots of a structure the printer writes as #S(...), or
 ;;; NIL: not a structure, or a user PRINT-OBJECT method applies.
@@ -111,10 +124,9 @@
          (and (eq (car parts) :structure) (cons (second parts) (third parts))))))
 
 (defun %run-user-print (object stream)
-  (let ((state (and (fboundp 'print-object) (%generic-state (fdefinition 'print-object)))))
-    (when (and state (%applicable-methods (car state) (list object stream) (cdr state)))
-      (funcall (fdefinition 'print-object) object stream)
-      t)))
+  (when (%user-print-methods object stream)
+    (funcall (fdefinition 'print-object) object stream)
+    t))
 
 ;;; Units without hash tables print no identity.
 (defun %print-identity (object)
@@ -237,6 +249,7 @@
 (defun %remove-method (generic method)
   (let ((state (%checked-generic-state generic)))
     (setf (car state) (remove-if (lambda (row) (eq (fifth row) method)) (car state)))
+    (%note-update-methods state)
     generic))
 
 (defun %add-method (generic method)
@@ -251,6 +264,7 @@
           (cons (list qualifier (svref fields 1) specs (svref fields 3) method)
                 (remove-if (lambda (row) (and (equal (first row) qualifier) (equal (third row) specs)))
                            (car state))))
+    (%note-update-methods state)
     generic))
 
 ;; Indexed by %PRIMITIVE-INDEX. The first name identifies the class
@@ -468,15 +482,24 @@
   (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
   (setf (cdr (%require-callable object)) fn))
 
-;;; SHARED-INITIALIZE's standard method: each slot takes its leftmost
-;;; initarg, else, when SLOT-NAMES names it (T: every slot) and it is
-;;; unbound, its initform.
+(defun %standard-initialize (next object &rest args)
+  (declare (ignore next))
+  (%run-shared-initialize object t args)
+  object)
+
+;;; The standard SHARED-INITIALIZE method (CLHS 7.1.4): each slot takes
+;;; its leftmost initarg; otherwise a local slot in SLOT-NAMES (T for
+;;; all) that is unbound takes its initform.
 (defun %standard-shared-initialize (next object slot-names &rest args)
   (declare (ignore next))
+  (%shared-initialize-slots object slot-names args))
+
+(defun %shared-initialize-slots (object slot-names args)
   (dolist (slot (%meta-slots (%instance-class (%instance-storage object))))
     (let* ((name (first slot))
-           (supplied (loop for tail on args by #'cddr
-                           when (member (car tail) (second slot)) return (cdr tail))))
+           (supplied (and (second slot)
+                          (loop for tail on args by #'cddr
+                                when (member (car tail) (second slot)) return (cdr tail)))))
       (cond (supplied (%write-slot object name (car supplied)))
             ((and (third slot) (not (fourth slot))
                   (or (eq slot-names t) (member name slot-names))
@@ -484,42 +507,29 @@
              (%write-slot object name (funcall (third slot)))))))
   object)
 
-(defun %shared-initialize-state ()
-  (and (fboundp 'shared-initialize) (%generic-state (fdefinition 'shared-initialize))))
+;;; CHANGE-CLASS's initargs are the new class's slots' and the keywords
+;;; of the applicable UPDATE-INSTANCE-FOR-DIFFERENT-CLASS and
+;;; SHARED-INITIALIZE methods (CLHS 7.1.2).
+(defun %check-change-initargs (object class args)
+  (when args
+    (let* ((probe (%new-instance class nil))
+           (state (%generic-state (fdefinition 'update-instance-for-different-class)))
+           (methods (and state (%applicable-methods (car state) (list object probe) (cdr state)))))
+      (%check-initargs (%meta-slots class) args (append methods (%shared-initialize-methods probe))))))
 
-;;; The SHARED-INITIALIZE methods applicable to this call, and whether any
-;;; is not the standard one. Their keywords are valid initargs (CLHS 7.1.2).
-(defun %shared-initialize-methods (object slot-names args)
-  (let ((state (%shared-initialize-state)))
-    (and state (%applicable-methods (car state) (list* object slot-names args) (cdr state)))))
+;;; SHARED-INITIALIZE of OBJECT with ARGS, without dispatch while the
+;;; standard method is its only one.
+(defun %run-shared-initialize (object slot-names args)
+  (let ((methods (car (%shared-initialization-state))))
+    (if (and (null (cdr methods)) (%standard-shared-initialize-row-p (car methods)))
+        (%shared-initialize-slots object slot-names args)
+        (apply 'shared-initialize object slot-names args))))
 
-;;; For initarg validity: the standard method accepts any keyword so that
-;;; every initarg reaches it, but does not make every initarg valid.
-(defun %user-shared-initialize-rows (object slot-names args)
-  (remove-if (lambda (row)
-               (or (eq (second row) '%standard-shared-initialize)
-                   (eq (second row) #'%standard-shared-initialize)))
-             (%shared-initialize-methods object slot-names args)))
-
-(defun %user-shared-initialize-p (rows)
-  (dolist (row rows nil)
-    (unless (or (eq (second row) '%standard-shared-initialize)
-                (eq (second row) #'%standard-shared-initialize))
-      (return t))))
-
-(defun %standard-initialize (next object &rest args)
-  (declare (ignore next))
-  (when (%user-shared-initialize-p (%shared-initialize-methods object t args))
-    (return-from %standard-initialize
-      (progn (apply (fdefinition 'shared-initialize) object t args) object)))
-  (dolist (slot (%meta-slots (%instance-class (%instance-storage object))))
-    (let* ((name (first slot))
-           (supplied (loop for tail on args by #'cddr
-                           when (member (car tail) (second slot)) return (cdr tail))))
-      (cond (supplied (%write-slot object name (car supplied)))
-            ((and (third slot) (not (fourth slot)) (not (%slot-boundp object name)))
-             (%write-slot object name (funcall (third slot)))))))
-  object)
+;;; The SHARED-INITIALIZE methods applicable to OBJECT, whose keyword
+;;; parameters are valid initargs too (CLHS 7.1.2).
+(defun %shared-initialize-methods (object)
+  (let ((state (%shared-initialization-state)))
+    (%applicable-methods (car state) (list object t) (cdr state))))
 
 (defun %initialize-instance (object &rest args)
   (let ((state (%initialization-state)))
@@ -527,9 +537,8 @@
 
 (defun %standard-reinitialize (next object &rest args)
   (declare (ignore next))
-  (if (%user-shared-initialize-p (%shared-initialize-methods object nil args))
-      (apply (fdefinition 'shared-initialize) object nil args)
-      (%reinitialize-fields (%instance-storage object) args))
+  (unless (%instance-p (%instance-storage object)) (error "Expected a standard instance"))
+  (%run-shared-initialize object nil args)
   object)
 
 (defun %reinitialize-instance (object &rest args)
@@ -547,7 +556,7 @@
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
     (%check-initargs (%meta-slots (%instance-class (%instance-storage object))) args
-                     (append sorted (%user-shared-initialize-rows object nil args)))
+                     (append sorted (%shared-initialize-methods object)))
     (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)))
 
@@ -569,16 +578,19 @@
 
 ;;; What MAKE-INSTANCE of a class needs besides the initargs:
 ;;; #(GENERATION METHODS SORTED STANDARD-ONLY DEFAULTS KEYS FUNCALLABLE
-;;; COMBINATION). SORTED are the INITIALIZE-INSTANCE methods applicable
-;;; to an instance of the class: no EQL specializer matches a new
-;;; object. STANDARD-ONLY when that is just the standard method;
-;;; DEFAULTS are the default initarg rows in precedence order and KEYS
-;;; the slots' initargs. NIL for a class whose metaclass computes
-;;; defaults or reaches slots through the MOP protocol.
+;;; COMBINATION SHARED-METHODS CHECKED). SORTED are the
+;;; INITIALIZE-INSTANCE methods applicable to an instance of the class:
+;;; no EQL specializer matches a new object. STANDARD-ONLY when that,
+;;; and the applicable SHARED-INITIALIZE methods, are just the standard
+;;; methods; DEFAULTS are the default initarg rows in precedence order
+;;; and KEYS the slots' initargs. SHARED-METHODS is SHARED-INITIALIZE's
+;;; method list and CHECKED the applicable methods of both, whose
+;;; keywords are valid initargs. NIL for a class whose metaclass
+;;; computes defaults or reaches slots through the MOP protocol.
 (defun %instance-plan (meta state)
   (let ((plan (%meta-plan meta)))
     (if (and plan (eql (svref plan 0) (%class-generation)) (eq (svref plan 1) (car state))
-             (eq (svref plan 8) (car (%shared-initialize-state))))
+             (eq (svref plan 8) (car (%shared-initialization-state))))
         plan
         (setf (%meta-plan meta) (%compute-instance-plan meta state)))))
 
@@ -587,6 +599,7 @@
               (and (%meta-shared meta) (%protocol-class-p (%meta-shared meta))))
     (let* ((probe (%new-instance meta nil))
            (sorted (%applicable-methods (car state) (list probe) (cdr state)))
+           (shared (%shared-initialize-methods probe))
            (defaults nil) (keys nil))
       (dolist (name (%meta-precedence meta))
         (dolist (row (%meta-defaults (%lookup-class (%classes-table) name t)))
@@ -595,9 +608,10 @@
         (dolist (key (second slot)) (push key keys)))
       (vector (%class-generation) (car state) sorted
               (and sorted (null (cdr sorted)) (%standard-initialize-row-p (car sorted))
-                   (not (%user-shared-initialize-p (%shared-initialize-methods probe t nil))))
+                   shared (null (cdr shared)) (%standard-shared-initialize-row-p (car shared)))
               (nreverse defaults) keys (%funcallable-metaclass-p (%meta-metaclass meta))
-              (%standard-plan nil sorted) (car (%shared-initialize-state))))))
+              (%standard-plan nil sorted) (car (%shared-initialization-state))
+              (append sorted shared)))))
 
 (defun %standard-reinitialize-row-p (row)
   (and (eq (first row) :primary)
@@ -606,6 +620,11 @@
 (defun %standard-initialize-row-p (row)
   (and (eq (first row) :primary)
        (or (eq (second row) '%standard-initialize) (eq (second row) #'%standard-initialize))))
+
+(defun %standard-shared-initialize-row-p (row)
+  (and (eq (first row) :primary)
+       (or (eq (second row) '%standard-shared-initialize)
+           (eq (second row) #'%standard-shared-initialize))))
 
 ;;; ARGS followed by the default initargs it does not supply.
 (defun %planned-initargs (defaults args)
@@ -660,8 +679,7 @@
                      (object (if (svref plan 6) (%callable-wrapper (cons storage nil)) storage))
                      (sorted (svref plan 2))
                      (combination (svref plan 7)))
-                (%check-initargs (%meta-slots meta) args
-                                 (append sorted (%user-shared-initialize-rows object t args)))
+                (%check-initargs (%meta-slots meta) args (svref plan 9))
                 (%invoke-chain 'initialize-instance (car state) (cdr state) sorted
                                (svref combination 0) t (cons object args) combination)
                 object))))))
@@ -675,8 +693,7 @@
          (state (%initialization-state))
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
-    (%check-initargs (%meta-slots meta) args
-                     (append sorted (%user-shared-initialize-rows object t args)))
+    (%check-initargs (%meta-slots meta) args (append sorted (%shared-initialize-methods object)))
     (%invoke-chain 'initialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)
     object))
@@ -1152,8 +1169,88 @@
     (progn (apply (car methods) nil args)
            (setf methods (cdr methods)))))
 
+;;; A next method is a closure over the call's arguments, taking a list
+;;; of replacement arguments or NIL, or a prebuilt next-method object:
+;;; #(FUNCTION NEXT METHODS DESCRIPTOR SORTED), whose FUNCTION takes
+;;; NEXT and the arguments themselves. A generic function with only
+;;; required parameters gets the second kind (%STANDARD-CHAIN), and its
+;;; methods pass their arguments through %CALL-NEXT-1 and kin.
 (defun %call-next (next &rest replacement)
-  (if next (funcall next replacement) (error "No next method")))
+  (cond ((null next) (error "No next method"))
+        ((simple-vector-p next)
+         (unless replacement (error "No arguments for the next method"))
+         (apply (svref next 0) (svref next 1)
+                (%check-replacement (svref next 2) (svref next 3) (svref next 4) replacement)))
+        (t (funcall next replacement))))
+
+(defun %call-next-1 (next a)
+  (if (simple-vector-p next) (funcall (svref next 0) (svref next 1) a) (funcall next nil)))
+
+(defun %call-next-2 (next a b)
+  (if (simple-vector-p next) (funcall (svref next 0) (svref next 1) a b) (funcall next nil)))
+
+(defun %call-next-3 (next a b c)
+  (if (simple-vector-p next) (funcall (svref next 0) (svref next 1) a b c) (funcall next nil)))
+
+(defun %call-next-args (next &rest args)
+  (if (simple-vector-p next) (apply (svref next 0) (svref next 1) args) (funcall next nil)))
+
+;;; Standard method combination as a prebuilt chain of next-method
+;;; objects for SORTED, the applicable rows, and PLAN, their
+;;; #(AROUND PRIMARY BEFORE AFTER) functions: the around methods, then
+;;; the auxiliary and primary methods, which %STANDARD-CORE-1 and kin
+;;; run. NIL when no primary method applies.
+(defun %standard-chain (methods descriptor sorted plan)
+  (let ((head nil) (arity (length (cdr descriptor))))
+    (when (svref plan 1)
+      (dolist (fn (reverse (svref plan 1)))
+        (setf head (vector fn head methods descriptor sorted)))
+      (when (or (svref plan 2) (svref plan 3))
+        (setf head (vector (case arity (1 #'%standard-core-1) (2 #'%standard-core-2) (t #'%standard-core-n))
+                           (vector (svref plan 2) head (svref plan 3))
+                           methods descriptor sorted)))
+      (dolist (fn (reverse (svref plan 0)))
+        (setf head (vector fn head methods descriptor sorted)))
+      head)))
+
+(defun %standard-core-1 (core a)
+  (dolist (fn (svref core 0)) (funcall fn nil a))
+  (let ((primary (svref core 1)))
+    (multiple-value-prog1 (funcall (svref primary 0) (svref primary 1) a)
+      (dolist (fn (svref core 2)) (funcall fn nil a)))))
+
+(defun %standard-core-2 (core a b)
+  (dolist (fn (svref core 0)) (funcall fn nil a b))
+  (let ((primary (svref core 1)))
+    (multiple-value-prog1 (funcall (svref primary 0) (svref primary 1) a b)
+      (dolist (fn (svref core 2)) (funcall fn nil a b)))))
+
+(defun %standard-core-n (core &rest args)
+  (%run-auxiliary (svref core 0) args)
+  (let ((primary (svref core 1)))
+    (multiple-value-prog1 (apply (svref primary 0) (svref primary 1) args)
+      (%run-auxiliary (svref core 2) args))))
+
+;;; Whether a generic function's methods all take just its required
+;;; arguments, so it can use prebuilt next-method objects.
+(defun %required-only-p (descriptor)
+  (let ((signature (car descriptor)))
+    (and (eql (first signature) 0) (null (second signature)) (null (fourth signature)))))
+
+;;; CALL-NEXT-METHOD without a next method calls NO-NEXT-METHOD with the
+;;; generic function and the method CONTEXT, (NAME QUALIFIER SPECS),
+;;; identifies.
+(defun %missing-next-method (context &rest args)
+  (let* ((name (first context))
+         (generic (and (fboundp name) (fdefinition name)))
+         (state (and generic (%generic-state generic)))
+         (row (and state (third context)
+                   (find-if (lambda (row) (and (equal (first row) (second context))
+                                               (equal (third row) (third context))))
+                            (car state)))))
+    (if (fboundp 'no-next-method)
+        (apply 'no-next-method generic (and row (%row-method row)) args)
+        (error "No next method"))))
 
 (defun %check-replacement (methods descriptor sorted replacement)
   (let ((new (%applicable-methods methods replacement descriptor)))
@@ -1217,8 +1314,9 @@
           (%run-auxiliary (if plan (svref plan 3) (%select sorted :after)) args)))))
 
 ;;; Standard method combination of SORTED, the applicable rows most
-;;; specific first: #(AROUND PRIMARY BEFORE AFTER) method functions, in
-;;; calling order. Computed once per row list and kept in the profile,
+;;; specific first: #(AROUND PRIMARY BEFORE AFTER CHAIN) method
+;;; functions, in calling order, and the %STANDARD-CHAIN made from them
+;;; when first needed. Computed once per row list and kept in the profile,
 ;;; which retires it with the generic's method list.
 ;;; Caches kept beside a receiver profile, whose native reader lines
 ;;; require exactly 16 slots: #(combination-plans applicable-by-classes).
@@ -1244,7 +1342,7 @@
         (return-from %standard-plan (cdr (car cached))))
       (setf cached (cdr cached)))
     (let ((plan (vector (%select sorted :around) (%select sorted :primary)
-                        (%select sorted :before) (%select sorted :after))))
+                        (%select sorted :before) (%select sorted :after) nil)))
       (when profile
         (let ((old (svref (%profile-extra profile) 0)))
           (setf (svref (%profile-extra profile) 0)
@@ -1553,10 +1651,46 @@
               (%cache-selected-primary name methods descriptor profile index
                                        sorted (car args) (second args)))
             (apply (second (car sorted)) nil args))
-          (if (and (null (fourth (car descriptor))) (%only-primaries-p sorted))
-              (%invoke-primaries methods descriptor sorted sorted args)
-              (let ((plan (%standard-plan profile sorted)))
-                (%invoke-chain name methods descriptor sorted (svref plan 0) t args plan)))))))
+          (progn
+            (when (and profile (%required-only-p descriptor))
+              (let ((chain (%sorted-chain profile methods descriptor sorted)))
+                (unless (eq chain :none)
+                  (when (and index (< index 2))
+                    (%cache-chain profile index methods chain args))
+                  (return-from %dispatch (apply (svref chain 0) (svref chain 1) args)))))
+            (if (and (null (fourth (car descriptor))) (%only-primaries-p sorted))
+                (%invoke-primaries methods descriptor sorted sorted args)
+                (let ((plan (%standard-plan profile sorted)))
+                  (%invoke-chain name methods descriptor sorted (svref plan 0) t args plan))))))))
+
+;;; The prebuilt chain of next-method objects for SORTED, or :NONE.
+(defun %sorted-chain (profile methods descriptor sorted)
+  (let ((plan (%standard-plan profile sorted)))
+    (or (svref plan 4)
+        (setf (svref plan 4) (or (%standard-chain methods descriptor sorted plan) :none)))))
+
+;;; A standard instance receiver of a unary or binary generic whose
+;;; methods specialize only the first argument, on classes: every
+;;; instance of its class has the same CHAIN. Its receiver profile line
+;;; then calls it directly.
+(defun %cache-chain (profile index methods chain args)
+  (let ((receiver (car args)) (binary (cdr args)))
+    (when (and (%instance-p receiver) (null (cddr args))
+               (= (length args) (length (third (car methods))))
+               (dolist (row methods t)
+                 (let ((specs (third row)))
+                   (unless (and (symbolp (first specs)) (or (not binary) (eq (second specs) t)))
+                     (return nil)))))
+      (setf (svref profile (+ 11 index))
+            (vector (%instance-class receiver)
+                    (if binary
+                        (lambda (next a b)
+                          (declare (ignore next))
+                          (funcall (svref chain 0) (svref chain 1) a b))
+                        (lambda (next a)
+                          (declare (ignore next))
+                          (funcall (svref chain 0) (svref chain 1) a)))
+                    nil methods)))))
 
 (defun %dispatch-optional (name state a b profile)
   ;; Only the unary entry calls this helper. Check the live signature
@@ -1580,12 +1714,49 @@
                (or (null (cdr specs)) (eq t (second specs))))
       ;; Only generated readers carry a slot name. Shared slots live
       ;; outside the instance vector and keep their ordinary method.
-      ;; A redefined class can have obsolete instances: no offset.
-      (let ((reader (and (not (%meta-layout class)) (sixth (car methods)))))
+      (let ((reader (sixth (car methods))))
         (setf (aref profile (+ 11 index))
               (vector class (second (car methods))
-                      (and reader (%slot-offset (%instance-fields receiver) reader))
+                      (and reader (%reader-offset class receiver reader))
                       identity))))))
+
+;;; The offset a cached reader of slot NAME may read in any instance of
+;;; CLASS, or NIL. A redefined class can have obsolete instances, which
+;;; the cache does not update first: only a slot at the same offset in
+;;; every layout since qualifies, and only while the standard methods
+;;; alone would update an instance, which leave that slot as it is.
+(defun %reader-offset (class receiver name)
+  (let ((layout (%meta-layout class)))
+    (if (null layout)
+        (%slot-offset (%instance-fields receiver) name)
+        (let ((offset (%names-offset name (loop for slot in (%meta-slots class)
+                                                 unless (fourth slot) collect (car slot)))))
+          (when (and offset (%standard-update-only-p))
+            (loop while layout do
+              (unless (eql offset (%names-offset name (third layout))) (return-from %reader-offset nil))
+              (setf layout (fourth layout)))
+            offset)))))
+
+(defun %names-offset (name names)
+  (let ((offset 1))
+    (dolist (n names nil)
+      (when (eq n name) (return offset))
+      (setf offset (+ offset 2)))))
+
+;;; Whether UPDATE-INSTANCE-FOR-REDEFINED-CLASS and SHARED-INITIALIZE
+;;; have only their standard methods. Adding a method to either drops
+;;; cached offsets (%NOTE-UPDATE-METHODS).
+(defun %standard-update-only-p ()
+  (let ((update (and (fboundp 'update-instance-for-redefined-class)
+                     (%generic-state (fdefinition 'update-instance-for-redefined-class)))))
+    (and update (null (cdr (car update)))
+         (null (cdr (car (%shared-initialization-state)))))))
+
+(defun %note-update-methods (state)
+  (when (or (eq state (%shared-initialization-state))
+            (and (fboundp 'update-instance-for-redefined-class)
+                 (eq state (%generic-state (fdefinition 'update-instance-for-redefined-class)))))
+    (%flush-dispatch-caches)))
 
 (defun %remember-reader (profile row receiver)
   ;; The two direct keys already have dedicated offsets. Only a
@@ -1593,8 +1764,8 @@
   (let ((class (%receiver-class receiver)))
     (when (and class (not (eq class (svref profile 3)))
                (not (eq class (svref profile 4)))
-               (symbolp (car (third row))) (sixth row) (not (%meta-layout class)))
-      (let ((offset (%slot-offset (%instance-fields receiver) (sixth row))))
+               (symbolp (car (third row))) (sixth row))
+      (let ((offset (%reader-offset class receiver (sixth row))))
         (when offset
           (setf (svref profile 15)
                 (%extend-class-history class offset (svref profile 15))))))))
