@@ -1,5 +1,53 @@
 # Application comparison with SBCL
 
+## Character case tests at e0cb96ed
+
+![Case-preserving replacement and CL-JSON elapsed time](case-wall-e0cb96ed.svg)
+
+[Elapsed pairs](case-wall-e0cb96ed.csv) · [Counters](case-controls-e0cb96ed.csv) · [Matching repeat](case-recheck-e0cb96ed.csv)
+
+[CL-PPCRE case-preserving replacement](replace-case.lisp) took
+**5.4% less time** (95% bootstrap interval 5.2–6.2% faster).
+Each request changed 90,000 product names in text and checked all
+three capitalization patterns. Median time fell from 395 to 372 ms.
+SBCL took 68 ms. The first requests improved by 0.5% and 5.7%.
+
+The paired CL-JSON change was −3.8% (−8.7% to +3.4%), inconclusive.
+First requests improved by 1.7% and 2.2%. Warm medians were 3.857 s
+before and 3.806 s after versus 1.445 s on SBCL. That leaves a **2.63×
+gap** and another 0.92 s to save to reach twice SBCL. The unprofiled
+comparison used all six execution orders after warmup on each of
+CPUs 0–1 and 4–5 on a shared host.
+
+In five warm pairs each on CPUs 2–3 and 4–5, CL-JSON cycles fell
+1.40% and 4.43%, and instructions fell 1.51% and 2.42%. Elapsed
+time under perf rose 0.29% and 10.69%. The ordinary CL-PPCRE matching
+control used 1.98% and 0.05% more cycles. A fresh 12-request repeat
+showed cycles down 0.79% and 3.62% in the first six requests and
+0.84% and 2.79% in the next six. Babel cycles fell 0.45% and 0.85%,
+with resident memory up 3.10% and 2.92%.
+
+![CL-JSON CPU gap by caller](gap-e0cb96ed.svg)
+
+[Matched flamegraphs](flame-warm-e0cb96ed.svg) · [CPU totals](flame-warm-e0cb96ed.csv) · [Before](flame-warm-0754f597.svg)
+
+At 0754f597, splitting object keys spent 33 ms in LOWER-CASE-P
+and 25 ms in UPPER-CASE-P. Both converted the character to test its
+case. Each T1 helper occupied 208 bytes with three static calls.
+SBCL’s functions each occupied 118 bytes with no calls. Direct ASCII
+tests now compare character codes in the caller. Other characters use
+the existing Unicode routines. T2 CAMEL-CASE-SPLIT grew from 5,109 to
+5,438 bytes with 42 static calls including fallback paths. SBCL used
+1,479 bytes with 19 calls.
+
+Splitting keys fell from 119 to 90 ms of main-thread user CPU.
+Neither predicate appeared in the new key conversion samples.
+Total key handling rose from 396 to 418 ms as interning and other
+work grew. The matched profiles sampled request 12 at 997 Hz on
+CPUs 0–1 with EGCL frame pointers. EGCL had 5 unresolved leaves
+in 1,615 samples and SBCL 5 in 457. Individual callees have few
+samples and can vary appreciably across processes.
+
 ## Rebinding current values at 0754f597
 
 ![Where the CL-JSON CPU gap remains](gap-0754f597.svg)
