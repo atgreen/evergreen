@@ -1,0 +1,15 @@
+implementation,phase,elapsed_seconds,allocated_bytes,egcl_gc_seconds
+egcl,Build records,0.160066,48720080,0.107671
+egcl,Encode,1.937181,625701024,0.227157
+egcl,Decode,2.173627,387032080,0.271303
+egcl,Check IDs,0.006789,3200000,0.0
+egcl,Original,0.251373,125139792,0.016811
+egcl,Generic rows,0.291763,114256000,0.058556
+egcl,Known alist rows,0.147759,73616000,0.007632
+sbcl,Build records,0.012,27184064,
+sbcl,Encode,0.523,369940032,
+sbcl,Decode,0.372,476895072,
+sbcl,Check IDs,0.002,0,
+sbcl,Original,0.124,73987648,
+sbcl,Generic rows,0.096,63150384,
+sbcl,Known alist rows,0.033,46220544,

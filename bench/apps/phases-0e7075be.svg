@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="530" viewBox="0 0 1080 530" font-family="DejaVu Sans,sans-serif" fill="#152d46"><title>CL-JSON phase totals for EGCL and SBCL</title><rect width="1080" height="530" fill="#fafbfc"/>
+<text x="34" y="45" font-weight="700" font-size="26">CL-JSON   /   Time and allocation by phase</text>
+<text x="34" y="78" font-weight="400" font-size="16">Five rounds of 20,000 records   ·   Separate diagnostic run   ·   Linux x86-64   ·   CPUs 0–1</text>
+<rect x="35" y="101" width="19.00" height="16" fill="#007972"/>
+<text x="63" y="114" font-weight="400" font-size="15">EGCL 0e7075be</text>
+<rect x="258" y="101" width="19.00" height="16" fill="#edb248"/>
+<text x="286" y="114" font-weight="400" font-size="15">EGCL collection time, included in elapsed</text>
+<rect x="695" y="101" width="19.00" height="16" fill="#566bc1"/>
+<text x="723" y="114" font-weight="400" font-size="15">SBCL 2.6.11</text>
+<text x="200" y="162" font-weight="700" font-size="16">Elapsed seconds</text>
+<text x="696" y="162" font-weight="700" font-size="16">Allocated MB</text>
+<text x="34" y="213" font-weight="600" font-size="16">Build records</text>
+<rect x="200" y="188" width="29.13" height="16" fill="#007972"/>
+<rect x="209.53589" y="188" width="19.60" height="16" fill="#edb248"/>
+<text x="236" y="202" font-weight="400" font-size="14">0.160</text>
+<rect x="696" y="188" width="20.95" height="16" fill="#007972"/>
+<text x="724" y="202" font-weight="400" font-size="14">48.7</text>
+<rect x="200" y="211" width="2.18" height="16" fill="#566bc1"/>
+<text x="209" y="225" font-weight="400" font-size="14">0.012</text>
+<rect x="696" y="211" width="11.69" height="16" fill="#566bc1"/>
+<text x="715" y="225" font-weight="400" font-size="14">27.2</text>
+<text x="34" y="282" font-weight="600" font-size="16">Encode</text>
+<rect x="200" y="257" width="352.57" height="16" fill="#007972"/>
+<rect x="511.22436799999997" y="257" width="41.34" height="16" fill="#edb248"/>
+<text x="560" y="271" font-weight="400" font-size="14">1.937</text>
+<rect x="696" y="257" width="269.05" height="16" fill="#007972"/>
+<text x="972" y="271" font-weight="400" font-size="14">625.7</text>
+<rect x="200" y="280" width="95.19" height="16" fill="#566bc1"/>
+<text x="302" y="294" font-weight="400" font-size="14">0.523</text>
+<rect x="696" y="280" width="159.07" height="16" fill="#566bc1"/>
+<text x="862" y="294" font-weight="400" font-size="14">369.9</text>
+<text x="34" y="351" font-weight="600" font-size="16">Decode</text>
+<rect x="200" y="326" width="395.60" height="16" fill="#007972"/>
+<rect x="546.222968" y="326" width="49.38" height="16" fill="#edb248"/>
+<text x="603" y="340" font-weight="400" font-size="14">2.174</text>
+<rect x="696" y="326" width="166.42" height="16" fill="#007972"/>
+<text x="869" y="340" font-weight="400" font-size="14">387.0</text>
+<rect x="200" y="349" width="67.70" height="16" fill="#566bc1"/>
+<text x="275" y="363" font-weight="400" font-size="14">0.372</text>
+<rect x="696" y="349" width="205.06" height="16" fill="#566bc1"/>
+<text x="908" y="363" font-weight="400" font-size="14">476.9</text>
+<text x="34" y="420" font-weight="600" font-size="16">Check IDs</text>
+<rect x="200" y="395" width="1.24" height="16" fill="#007972"/>
+<rect x="201.235598" y="395" width="0.00" height="16" fill="#edb248"/>
+<text x="208" y="409" font-weight="400" font-size="14">0.007</text>
+<rect x="696" y="395" width="1.38" height="16" fill="#007972"/>
+<text x="704" y="409" font-weight="400" font-size="14">3.2</text>
+<rect x="200" y="418" width="0.36" height="16" fill="#566bc1"/>
+<text x="207" y="432" font-weight="400" font-size="14">0.002</text>
+<rect x="696" y="418" width="0.00" height="16" fill="#566bc1"/>
+<text x="703" y="432" font-weight="400" font-size="14">0.0</text>
+<text x="34" y="476" font-weight="600" font-size="16">The decoder allocated less than SBCL while taking 1.80 seconds longer. Encoding allocated 256 MB more.</text>
+<text x="34" y="506" font-weight="400" font-size="15">Each Lisp reports its own allocation totals. Only EGCL reports separate collection time here.</text>
+</svg>

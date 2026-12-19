@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="500" viewBox="0 0 1060 500" font-family="DejaVu Sans,sans-serif" fill="#172f44"><title>Compact T1 stores</title><rect width="1060" height="500" fill="#fafbfc"/>
+<text x="32" y="47" font-size="27" font-weight="700">Shorter x86-64 stores in T1</text>
+<text x="32" y="79" font-size="16" font-weight="400">Median paired cycle change on the main thread   ·   Requests 2–6   ·   Negative means fewer cycles</text>
+<text x="32" y="125" font-size="16" font-weight="700">Build</text>
+<text x="225" y="125" font-size="16" font-weight="700">CPU</text>
+<text x="330" y="125" font-size="16" font-weight="700">CL-JSON</text>
+<text x="577" y="125" font-size="16" font-weight="700">CL-PPCRE</text>
+<text x="846" y="125" font-size="16" font-weight="700">Babel</text>
+<text x="32" y="168" font-size="15" font-weight="600">Separate</text>
+<text x="236" y="168" font-size="15" font-weight="400">2</text>
+<rect x="350.8" y="153" width="43.2" height="18" fill="#05776c"/><path d="M394 149v26" stroke="#43607a"/>
+<text x="438" y="168" font-size="15" font-weight="400">-2.06%</text>
+<rect x="647.0" y="153" width="24.7" height="18" fill="#c05731"/><path d="M647 149v26" stroke="#43607a"/>
+<text x="691" y="168" font-size="15" font-weight="400">+1.18%</text>
+<rect x="790.1" y="153" width="109.9" height="18" fill="#05776c"/><path d="M900 149v26" stroke="#43607a"/>
+<text x="944" y="168" font-size="15" font-weight="400">-5.23%</text>
+<text x="32" y="210" font-size="15" font-weight="600">Separate</text>
+<text x="236" y="210" font-size="15" font-weight="400">4</text>
+<rect x="325.4" y="195" width="68.6" height="18" fill="#05776c"/><path d="M394 191v26" stroke="#43607a"/>
+<text x="438" y="210" font-size="15" font-weight="400">-3.27%</text>
+<rect x="615.5" y="195" width="31.5" height="18" fill="#05776c"/><path d="M647 191v26" stroke="#43607a"/>
+<text x="691" y="210" font-size="15" font-weight="400">-1.50%</text>
+<rect x="898.1" y="195" width="1.9" height="18" fill="#05776c"/><path d="M900 191v26" stroke="#43607a"/>
+<text x="944" y="210" font-size="15" font-weight="400">-0.09%</text>
+<text x="32" y="252" font-size="15" font-weight="600">Shared</text>
+<text x="236" y="252" font-size="15" font-weight="400">2</text>
+<rect x="310.3" y="237" width="83.7" height="18" fill="#05776c"/><path d="M394 233v26" stroke="#43607a"/>
+<text x="438" y="252" font-size="15" font-weight="400">-3.99%</text>
+<rect x="647.0" y="237" width="29.5" height="18" fill="#c05731"/><path d="M647 233v26" stroke="#43607a"/>
+<text x="691" y="252" font-size="15" font-weight="400">+1.41%</text>
+<rect x="876.1" y="237" width="23.9" height="18" fill="#05776c"/><path d="M900 233v26" stroke="#43607a"/>
+<text x="944" y="252" font-size="15" font-weight="400">-1.14%</text>
+<text x="32" y="294" font-size="15" font-weight="600">Shared</text>
+<text x="236" y="294" font-size="15" font-weight="400">4</text>
+<rect x="345.5" y="279" width="48.5" height="18" fill="#05776c"/><path d="M394 275v26" stroke="#43607a"/>
+<text x="438" y="294" font-size="15" font-weight="400">-2.31%</text>
+<rect x="608.6" y="279" width="38.4" height="18" fill="#05776c"/><path d="M647 275v26" stroke="#43607a"/>
+<text x="691" y="294" font-size="15" font-weight="400">-1.83%</text>
+<rect x="889.8" y="279" width="10.2" height="18" fill="#05776c"/><path d="M900 275v26" stroke="#43607a"/>
+<text x="944" y="294" font-size="15" font-weight="400">-0.48%</text>
+<text x="32" y="336" font-size="15" font-weight="600">Shared vs main</text>
+<text x="236" y="336" font-size="15" font-weight="400">4</text>
+<rect x="375.1" y="321" width="18.9" height="18" fill="#05776c"/><path d="M394 317v26" stroke="#43607a"/>
+<text x="438" y="336" font-size="15" font-weight="400">-0.90%</text>
+<rect x="622.7" y="321" width="24.3" height="18" fill="#05776c"/><path d="M647 317v26" stroke="#43607a"/>
+<text x="691" y="336" font-size="15" font-weight="400">-1.16%</text>
+<rect x="900.0" y="321" width="20.5" height="18" fill="#c05731"/><path d="M900 317v26" stroke="#43607a"/>
+<text x="944" y="336" font-size="15" font-weight="400">+0.98%</text>
+<text x="32" y="378" font-size="15" font-weight="600">Shared vs main</text>
+<text x="236" y="378" font-size="15" font-weight="400">2</text>
+<rect x="378.1" y="363" width="15.9" height="18" fill="#05776c"/><path d="M394 359v26" stroke="#43607a"/>
+<text x="438" y="378" font-size="15" font-weight="400">-0.76%</text>
+<rect x="643.9" y="363" width="3.1" height="18" fill="#05776c"/><path d="M647 359v26" stroke="#43607a"/>
+<text x="691" y="378" font-size="15" font-weight="400">-0.15%</text>
+<rect x="900.0" y="363" width="27.0" height="18" fill="#c05731"/><path d="M900 359v26" stroke="#43607a"/>
+<text x="944" y="378" font-size="15" font-weight="400">+1.28%</text>
+<text x="32" y="435" font-size="15" font-weight="400">Separate and shared encoders were measured against 0e7075be. The last two batches used 4adb8939.</text>
+<text x="32" y="469" font-size="15" font-weight="400">CPU numbers identify the pinned application thread. Each comparison uses two persistent EGCL processes.</text>
+</svg>

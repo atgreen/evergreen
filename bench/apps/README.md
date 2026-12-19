@@ -1,5 +1,80 @@
 # Application comparison with SBCL
 
+## Smaller T1 stack stores on x86-64 Linux
+
+![Paired application cycles for two encoders on two revisions](stores-4adb8939.svg)
+
+The [warm profile](flame-warm-186a4493.svg) led to the character I/O
+paths. In the T1 disassembly of %WRITE-CHAR, 31 of 31 stores to nearby
+frame slots used seven bytes. SBCL used the four-byte form for all
+four nearby stores. Sharing the short load encoder with ordinary stores
+reduced T1 %WRITE-CHAR from 1,077 to 1,011 bytes, %READ-CHAR from 2,678
+to 2,534 and %GET-OUTPUT-STREAM-STRING from 1,636 to 1,543 on 0e7075be.
+Those savings apply before promotion. On 4adb8939 the bundled executable
+shrank from 60,225,488 to 59,805,360 bytes.
+
+[Request data](stores-4adb8939.csv) include an initial request on each
+CPU pair, then alternating requests pinned to one application CPU.
+The first two batches tested a separate store encoder. The next two
+tested the shared encoder with SBCL included in the rotation. Across
+those two batches the warm CL-JSON elapsed medians were 2.887 s before,
+2.936 s after and 0.867 s for SBCL. That leaves EGCL at 3.39× SBCL,
+1.20 s above the 2× target. Timing was too variable to establish a
+speedup. The last two batches repeated the shared change on 4adb8939.
+CL-JSON used 0.90% and 0.76% fewer main-thread cycles, with paired
+median RSS down 0.55% and 0.99%. CL-PPCRE cycles fell 1.16% and 0.15%.
+
+Babel used 0.98% and 1.28% more cycles over requests 2–6. Two longer
+repeats (batches 7–8 in the CSV) reproduced about 2.8% more retired
+instructions during that interval. Over requests 7–12 the instruction
+difference fell below 0.03% as both processes warmed up, while cycles
+changed by −0.08% and +1.15%. The early penalty is repeatable on this
+base. Its cause is unresolved.
+
+## Fresh CL-JSON requests on merged main at 4adb8939
+
+![Five-round CL-JSON time and allocation on main](phases-4adb8939.svg)
+
+[Three fresh runs per Lisp](fresh-4adb8939.tsv) on each pair of CPUs
+used the same pinned CL-JSON cache as the PR measurements below.
+On CPUs 0–1 the medians were 3.582 s and 1.253 s (2.86×, 1.076 s
+above the 2× target). On CPUs 2–3 they were 4.163 s and 0.828 s
+(5.03×, 2.507 s above target). The two sets ran sequentially on a
+busy host. The changing SBCL time alone accounts for much of the
+spread. These runs do not isolate any effect of the concurrent changes.
+
+[Separate phase measurements](phases-4adb8939.csv) on CPUs 0–1 show
+the same EGCL allocation totals as on the PR head. Collection took
+0.500 s of 3.528 s. Even without collection EGCL decoding took
+1.616 s against 0.437 s for SBCL including collection. The ID
+checksum and all three encoder comparisons passed.
+
+## Fresh CL-JSON requests at 0e7075be
+
+![CL-JSON time and allocation by phase](phases-0e7075be.svg)
+
+[Fresh-process medians](fresh-0e7075be.tsv) across three runs per
+Lisp were 4.251 s versus 0.933 s on CPUs 0–1 and 3.818 s versus
+0.888 s on CPUs 2–3. That is 4.56× and 4.30× SBCL, leaving 2.385 s
+and 2.042 s to reach twice SBCL's time. Peak resident memory was
+about 360 MiB versus 133 MiB. Other cores were active in both sets.
+These runs used PR head 0e7075be before the concurrent process and
+FFI changes reached main.
+The harness reused the existing pinned CL-JSON sources directly.
+The cache lacked three unrelated compression and stream dependencies.
+
+[Separate diagnostics](phases-0e7075be.csv) on CPUs 0–1 put 0.606 s
+of the 4.278 s EGCL total in collection. Even excluding that time,
+decoding took 1.902 s against 0.372 s for SBCL including collection.
+The decoder allocated 90 MB less than SBCL. Encoding allocated
+256 MB more. Allocation totals alone do not explain the gap.
+
+The first four rows per Lisp sum five rounds. The last three each
+encode one set of 20,000 records. All three produced identical text
+of 1,320,395 characters. The generic row encoder allocated 114 MB
+and the known-alist version 74 MB in EGCL. The standard benchmark
+kept its original encoder and ID checksum.
+
 ## Direct LIST* construction
 
 ![Paired cycle changes for direct LIST* construction](list-star-186a4493.svg)
