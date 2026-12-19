@@ -2179,6 +2179,28 @@
   (assert (eq :add (machine-op-opcode (live-site machine 5))))
   (save-assigned "SHIFT-BOUNDED" machine))
 
+;; A shift of a tagged integer needs no overflow branch precisely
+;; when the full input interval fits, including the negative endpoint.
+(let ((lo (ash +fix-low+ -8)) (hi (ash +fix-high+ -8)))
+  (assert (= 8 (product-left-shift (cons lo hi) '(256 . 256))))
+  (assert (not (product-left-shift (cons (1- lo) hi) '(256 . 256))))
+  (assert (not (product-left-shift (cons lo (1+ hi)) '(256 . 256))))
+  (dolist (factor '(nil (0 . 0) (3 . 3) (-2 . -2) (2 . 4)))
+    (assert (not (product-left-shift '(0 . 255) factor)))))
+
+(dolist (mask '(255 -1))
+  (let* ((core (test-core 1 5 `((1 :constant 1 ,mask) (2 :logand 2 0 1)
+                                (3 :constant 3 256) (4 :rational-product 4 2 3)
+                                (5 :return 4 0))))
+         (machine (build-assigned-machine core (if (plusp mask) 1141 1142) 1 :target :x64))
+         (op (live-site machine 4)))
+    (if (plusp mask)
+        (progn
+          (assert (eq :leaf (machine-op-opcode op)))
+          (assert (= 8 (machine-op-immediate op)))
+          (save-assigned "SHIFT-LEFT-BOUNDED" machine))
+        (assert (eq :template (machine-op-opcode op))))))
+
 ;; The cold helper must preserve the dividend and a live neighbour.
 (loop for count in '(0 1 10 62 63 64 -1) for id from 1100
       for core = (test-core 2 4 `((1 :constant 2 ,count) (2 :ash-right 3 0 2)

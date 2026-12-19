@@ -129,6 +129,9 @@
          (inputs (tagged-operands (instruction-inputs inst)))
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis))))
+         (left-shift (and (eq op :rational-product) (eq target :x64) analysis *select-leaves*
+                          (let ((ranges (gethash inst (range-analysis-inputs analysis))))
+                            (product-left-shift (first ranges) (second ranges)))))
          (shift (and (eq op :ash-right) (eq target :x64) analysis *select-leaves*
                      (let ((rhs (second (gethash inst (range-analysis-inputs analysis)))))
                        (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
@@ -217,6 +220,9 @@
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
+      (left-shift
+       (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
+                        :outputs outputs :immediate left-shift :clobbers '(:rax :flags)))
       ;; Drop the count input only when every incoming path agrees.
       ;; Unknown dividends retain the returning integer helper.
       ((and shift (instruction-before inst) *split-arithmetic*)

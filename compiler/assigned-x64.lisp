@@ -1030,9 +1030,13 @@
                (return-from encode-x64-leaf (finish r))))
            ;; A proven immediate shift has no failure edge and only
            ;; one input. Write its assigned register directly.
-           (when (and (eq op :ash-right) (eq (first (second inputs)) :immediate))
+           (when (and (member op '(:ash-right :rational-product))
+                      (eq (first (second inputs)) :immediate))
              (input r src)
-             (x64-shift-right-immediate c (second (second inputs)) r)
+             (let ((amount (second (second inputs))))
+               (if (eq op :ash-right)
+                   (x64-shift-right-immediate c amount r)
+                   (emit (if (> r 7) #x49 #x48) #xc1 (+ #xe0 (mod r 8)) amount)))
              (return-from encode-x64-leaf (finish r)))
            (when src (input 0 src))
            (ecase op

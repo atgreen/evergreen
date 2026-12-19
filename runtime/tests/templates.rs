@@ -373,6 +373,14 @@ fn native_pipeline() {
         let expected = ((x & ((1 << 62) - 1)) >> 1) + 1;
         assert_eq!(result[1], (expected as usize) << 1);
     }
+    let id = floats
+        .install(verify(&files["SHIFT-LEFT-BOUNDED"]).unwrap())
+        .unwrap();
+    for x in [0i64, 1, 255, 256, -1, -(1 << 62), (1 << 62) - 1] {
+        let tagged = (x as usize) << 1;
+        let result = unsafe { floats.invoke(id, &[tagged]) }.unwrap();
+        assert_eq!((result[1], result[2]), ((tagged & 510) << 8, tagged));
+    }
     for count in [10, 64] {
         let file = &files[&format!("SHIFT-KNOWN-{count}")];
         let id = floats.install(verify(file).unwrap()).unwrap();

@@ -222,6 +222,7 @@
     (and (member (machine-op-opcode op) '(:leaf :template))
          (case (instruction-op inst)
            (:array-size t)
+           (:rational-product (eq (machine-op-opcode op) :leaf))
            (:key-call (key-hash-instruction-p inst))
            (:vector-call (eq (instruction-immediate inst) :length))))))
 
