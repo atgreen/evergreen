@@ -222,8 +222,11 @@
 (defun %logandc2 (x y) (logand (%bit-operand x) (%lognot y)))
 
 (defun %binary-logxor (x y)
-  ;; The two sets of bits are disjoint, so addition has no carry.
-  (+ (%logandc2 x y) (%logandc2 y x)))
+  ;; For fixnums, X xor Y is (X ior Y) - (X and Y), with no overflow.
+  ;; Otherwise the two sets of bits are disjoint, so addition has no carry.
+  (if (and (typep x 'fixnum) (typep y 'fixnum))
+      (- (+ x (logand y (- -1 x))) (logand x y))
+      (+ (%logandc2 x y) (%logandc2 y x))))
 
 (defun %logxor (&rest numbers)
   (let ((result 0))
@@ -246,6 +249,10 @@
 #+egcl
 (defun %ash (x count)
   (unless (and (typep x 'fixnum) (typep count 'fixnum))
+    ;; A bignum count shifts every bit out, or cannot be represented.
+    (when (and (%integerp x) (typep count 'bignum)
+               (or (%minusp count) (eq x 0)))
+      (return-from %ash (if (%minusp x) -1 0)))
     (%require (and (%integerp x) (typep count 'fixnum)))
     (return-from %ash (%integer-operation 4 x count)))
   ;; Clamp before negation, including the most negative fixnum.
@@ -351,7 +358,9 @@
                                    (logand #x7fffffff (egcl-prim:double-high x))))
           ((typep x 'complex)
            (let ((re (%complex-real x)) (im (%complex-imag x)))
-             (%sqrt (+ (* re re) (* im im)))))
+             (if (floatp re)
+                 (%in-format re (%hypot-double (%real-double re) (%real-double im)))
+                 (%sqrt (+ (* re re) (* im im))))))
           ((not (numberp x)) (error 'type-error :datum x :expected-type 'number))
           ((%minusp x) (- 0 x))
           (t x)))
@@ -418,8 +427,11 @@
   (defun %expt (base power)
     (unless (typep power 'fixnum)
       (return-from %expt (%real-expt base power)))
-    ;; A float base with an integer power multiplies in its format.
-    (when (and (floatp base) (typep power 'fixnum))
+    ;; A finite float base rounds its exact power once. Zeros,
+    ;; infinities and NaNs multiply in their format.
+    (when (and (floatp base) (not (eq power 0)) (%finite-nonzero-float-p base))
+      (return-from %expt (%float-integer-power base power)))
+    (when (floatp base)
       (let ((result (if (typep base 'double-float) 1d0 1.0))
             (n (if (%less power 0) (- 0 power) power)) (square base))
         (loop while (not (eq n 0)) do

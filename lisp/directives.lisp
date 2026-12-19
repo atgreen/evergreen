@@ -134,10 +134,20 @@
 (defun %fmt-char (out c)
   (if (stringp out) (vector-push-extend c out) (%send out (string c))))
 
+;;; FORMAT's own buffer starts at the destination's column.
+(declaim (special *%fmt-origin*))
 (defun %fmt-column (out)
   (if (stringp out)
       (let ((newline (position #\Newline out :from-end t)))
-        (if newline (- (length out) newline 1) (length out)))
+        (cond (newline (- (length out) newline 1))
+              ((and (boundp '*%fmt-origin*) (eq (car *%fmt-origin*) out))
+               ;; Find the destination's column only when it is needed.
+               (let ((origin (cdr *%fmt-origin*)))
+                 (unless (integerp origin)
+                   (setf origin (or (and origin (%destination-column origin)) 0)
+                         (cdr *%fmt-origin*) origin))
+                 (+ origin (length out))))
+              (t (length out))))
       0))
 
 (defun %fmt-repeat (out c count)
@@ -795,8 +805,9 @@
          (pretty (and stream (%pretty-stream-p stream)))
          (out (if pretty stream (%fmt-buffer)))
          (fargs (%fargs-of args)))
-    (catch '%format-up
-      (%fmt-run items fargs out control (%mid-line destination)))
+    (let ((*%fmt-origin* (cons out (if pretty nil destination))))
+      (catch '%format-up
+        (%fmt-run items fargs out control (%mid-line destination))))
     (cond (remaining
            (unless pretty (%send destination (coerce out 'simple-string)))
            (nthcdr (%fargs-pos fargs) args))

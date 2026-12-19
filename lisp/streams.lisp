@@ -50,6 +50,49 @@
             ((%gray-stream-p stream) (not (%gray :start-line-p stream)))
             (t (some #'%mid-line (broadcast-stream-streams stream)))))))
 
+;;; The column the next character written to DESTINATION lands in, or
+;;; NIL when it is not known. Terminal streams keep the column in
+;;; MID-LINE, which is NIL at the start of a line.
+(defun %destination-column (destination)
+  (when (eq destination t) (setf destination *standard-output*))
+  (cond ((null destination) nil)
+        ((stringp destination) (%text-column destination))
+        (t (%stream-output-column (%stream-endpoint destination nil)))))
+
+(defun %text-column (text)
+  (let ((newline (position #\Newline text :from-end t)))
+    (if newline (- (length text) newline 1) (length text))))
+
+(defun %stream-output-column (stream)
+  (cond ((%output-p stream)
+         (let ((target (%output-target stream)))
+           (cond ((stringp target) (%text-column target))
+                 ((null target) (%private-column stream))
+                 ((%pp-p target) nil)
+                 (t (let ((column (%output-mid-line stream)))
+                      (if (integerp column) column 0))))))
+        ((%gray-stream-p stream) (%gray :line-column stream))
+        (t nil)))
+
+(defun %private-column (stream)
+  (let* ((col (%output-cursor stream)) (buffer (%output-buffer stream))
+         (newline (and buffer (position #\Newline buffer :end col :from-end t))))
+    (if newline
+        (- col newline 1)
+        (dolist (chunk (%output-chunks stream) col)
+          (let* ((text (if (consp chunk) (car chunk) chunk))
+                 (n (if (consp chunk) (cdr chunk) (length text)))
+                 (newline (position #\Newline text :end n :from-end t)))
+            (if newline
+                (return (+ col (- n newline 1)))
+                (setf col (+ col n))))))))
+
+;;; The MID-LINE value after writing nonempty TEXT: the column, or NIL.
+(defun %column-after (column text)
+  (let* ((n (length text)) (newline (position #\Newline text :from-end t))
+         (next (if newline (- n newline 1) (+ (if (integerp column) column 0) n))))
+    (if (eql next 0) nil next)))
+
 (defun %fresh-line (&optional stream)
   (let ((out (if (eq stream t) *terminal-io* (or stream *standard-output*))))
     (let ((end (%stream-endpoint out nil)))
@@ -92,7 +135,7 @@
           (setf (%output-cursor destination) end)
           (return-from %send nil)))))
   (when (plusp (length text))
-    (setf (%output-mid-line destination) (not (eql (char text (1- (length text))) #\Newline))))
+    (setf (%output-mid-line destination) (%column-after (%output-mid-line destination) text)))
   (let ((target (%output-target destination)))
     ;; A pretty stream records text for the logical block layout.
     (when (%pp-p target)

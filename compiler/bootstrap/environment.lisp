@@ -899,23 +899,61 @@
              (match (if predicate (list test projected) (list test item projected))))
         ;; Share the callback site between traversal paths. DONE must be
         ;; independent of RESULT because a successful FIND can return NIL.
-        `(let* (,@(unless predicate `((,item ,(first args))))
-                (,seq ,(second args))
-                (,listp (,(cl-name "LISTP") ,seq))
-                (,limit (if ,listp nil (,(cl-name "LENGTH") ,seq)))
-                (,i 0) (,result ,(when (eq kind :count) 0)) (,done nil))
-           (,(cl-name "LOOP") ,(make-symbol "WHILE")
-            (if ,done nil (if ,listp ,seq (not (eq ,i ,limit))))
-            ,(make-symbol "DO")
-            (let ((,value (if ,listp (car ,seq) (,(cl-name "AREF") ,seq ,i))))
-              (if ,match
-                  ,(if (eq kind :count)
-                       `(,setf ,result (+ ,result 1))
-                       `(progn (,setf ,result ,(if (eq kind :find) value i))
-                               (,setf ,done t))))
-              (if ,listp (,setf ,seq (cdr ,seq)))
-              (,setf ,i (+ ,i 1))))
-           ,result)))))
+        (flet ((scan (listp-form access)
+                 `(let* ((,listp ,listp-form)
+                         (,limit (if ,listp nil (,(cl-name "LENGTH") ,seq)))
+                         (,i 0) (,result ,(when (eq kind :count) 0)) (,done nil))
+                    (,(cl-name "LOOP") ,(make-symbol "WHILE")
+                     (if ,done nil (if ,listp ,seq (not (eq ,i ,limit))))
+                     ,(make-symbol "DO")
+                     (let ((,value (if ,listp (car ,seq) (,(cl-name access) ,seq ,i))))
+                       (if ,match
+                           ,(if (eq kind :count)
+                                `(,setf ,result (+ ,result 1))
+                                `(progn (,setf ,result ,(if (eq kind :find) value i))
+                                        (,setf ,done t))))
+                       (if ,listp (,setf ,seq (cdr ,seq)))
+                       (,setf ,i (+ ,i 1))))
+                    ,result))
+               (direct (access)
+                 ;; Characters are immediate, so EQL is EQ on a string.
+                 ;; Elsewhere EQ settles EQL for immediate items.
+                 (let* ((exit (make-symbol "SCAN")) (immediate (make-symbol "IMMEDIATE"))
+                        (eql-test (and (not predicate) (eq test 'eql)))
+                        (match (cond ((not eql-test) match)
+                                     ((equal access "SCHAR") `(eq ,item ,value))
+                                     (t `(if (eq ,item ,value) t
+                                             (if ,immediate nil (eql ,item ,value)))))))
+                   `(let ((,limit (,(cl-name "LENGTH") ,seq)) (,i 0)
+                          (,result ,(when (eq kind :count) 0))
+                          ,@(when (and eql-test (not (equal access "SCHAR")))
+                              `((,immediate (,(cl-name "TYPEP") ,item
+                                             '(,(cl-name "OR") ,(cl-name "FIXNUM")
+                                               ,(cl-name "CHARACTER") ,(cl-name "SYMBOL")))))))
+                      (,(cl-name "BLOCK") ,exit
+                        ;; One body form: the seed lowers LOOP WHILE test DO form.
+                        (,(cl-name "LOOP") ,(make-symbol "WHILE") (< ,i ,limit) ,(make-symbol "DO")
+                         (progn
+                           (let ((,value (,(cl-name access) ,seq ,i)))
+                             (if ,match
+                                 ,(if (eq kind :count)
+                                      `(,setf ,result (+ ,result 1))
+                                      `(progn (,setf ,result ,(if (eq kind :find) value i))
+                                              (,(cl-name "RETURN-FROM") ,exit nil)))))
+                           (,setf ,i (+ ,i 1)))))
+                      ,result))))
+          `(let* (,@(unless predicate `((,item ,(first args))))
+                  (,seq ,(second args)))
+             ;; With the default EQL test and no key, give simple strings
+             ;; and simple vectors their own direct element access. A
+             ;; callback keeps its single shared site in the general scan.
+             ,(if (or key predicate (not (eq test 'eql)))
+                  (scan `(,(cl-name "LISTP") ,seq) "AREF")
+                  `(if (,(cl-name "SIMPLE-STRING-P") ,seq)
+                       ,(direct "SCHAR")
+                       (if (,(cl-name "SIMPLE-VECTOR-P") ,seq)
+                           ,(direct "SVREF")
+                           ,(scan `(,(cl-name "LISTP") ,seq) "AREF"))))))))))
 
 (defun identity-eql-literal-p (form)
   ;; CASE quotes each key. Inspect only a well-formed QUOTE and use
@@ -948,6 +986,9 @@
            ,value
            (,(intern "%BIT-OPERAND" numbers) ,value)))))
 
+(defvar *ash-count* (make-symbol "ASH-COUNT"))
+(defvar *powers-of-two* (coerce (loop for i from 0 to 61 collect (ash 1 i)) 'simple-vector))
+
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
@@ -967,6 +1008,21 @@
                   (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
                       (,(intern "%PRODUCT" numbers) ,value ,(ash 1 count))
                       (,(standard-name s "ASH") ,value ',count)))))
+            ;; A computed count. Fixnums shift inline: right through the
+            ;; Core shift, left as a checked product by a power of two.
+            ;; The general call names *ASH-COUNT* so it stays a call.
+            ((and numbers (or (symbolp count) (consp count)) (not (eq count *ash-count*)))
+             (let* ((value (gensym "VALUE"))
+                    (fallback `(,(standard-name s "ASH") ,value ,*ash-count*)))
+               `(let ((,value ,(first args)) (,*ash-count* ,count))
+                  (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                      (if (,*fixnum-test* ,*ash-count* -62 -1)
+                          (,*ash-right* ,value (- 0 ,*ash-count*))
+                          (if (,*fixnum-test* ,*ash-count* 0 61)
+                              (,(intern "%PRODUCT" numbers) ,value
+                               (,(standard-name s "SVREF") ',*powers-of-two* ,*ash-count*))
+                              ,fallback))
+                      ,fallback))))
             (t form)))))
 
 (defun mask-fixnum (env operand mask fallback &optional (shift 0))
@@ -1339,6 +1395,23 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
+(defvar *elt-sequence* (make-symbol "ELT-SEQUENCE"))
+
+(defun transform-elt (form env)
+  ;; Index simple vectors and strings directly. The general call that
+  ;; remains names *ELT-SEQUENCE*, so it is not transformed again.
+  (let ((s (environment-session env)))
+    (if (or (eq (car form) (standard-name s "FUNCALL")) (/= (length form) 3)
+            (eq (second form) *elt-sequence*))
+        form
+        (let ((index (make-symbol "INDEX")) (seq *elt-sequence*))
+          `(let ((,seq ,(second form)) (,index ,(third form)))
+             (if (,(standard-name s "SIMPLE-VECTOR-P") ,seq)
+                 (,(standard-name s "SVREF") ,seq ,index)
+                 (if (,(standard-name s "SIMPLE-STRING-P") ,seq)
+                     (,(standard-name s "SCHAR") ,seq ,index)
+                     (,(car form) ,seq ,index))))))))
+
 (defun install-constant-query (s)
   (setf (gethash (standard-name s "CONSTANTP") (session-helpers s))
         (lambda (form &optional env)
@@ -1352,6 +1425,7 @@
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
   (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
+  (setf (gethash (standard-name s "ELT") (session-compiler-macros s)) #'transform-elt)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)

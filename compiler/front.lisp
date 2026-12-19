@@ -1773,7 +1773,10 @@ slots. Assign each ID before following any edge, including backedges."
                ;; Arrays of rank other than one live in the vector library.
                ((and (consp x) (eq (car x) (standard-name s "AREF"))
                      (not (eql (length (cdr x)) 2)) (md-array-library))
-                (expr (cons (intern "%MD-AREF" (md-array-library)) (cdr x)) vars))
+                (expr (cons (intern (if (eql (length (cdr x)) 3) "%MD-AREF2" "%MD-AREF")
+                                    (md-array-library))
+                            (cdr x))
+                      vars))
                ((and (consp x) (member (car x) (list (standard-name s "ARRAY-TOTAL-SIZE")
                                                      (standard-name s "ROW-MAJOR-AREF")))
                      (md-array-library))
@@ -2206,7 +2209,8 @@ slots. Assign each ID before following any edge, including backedges."
                       (return-from expanded-expr-1
                         (expr `(,(standard-name s "LET*")
                                 (,@(mapcar #'list temps (cdr place)) (,value ,rhs))
-                                (,(intern "%MD-SET-AREF" (md-array-library))
+                                (,(intern (if (eql (length temps) 3) "%MD-SET-AREF2" "%MD-SET-AREF")
+                                          (md-array-library))
                                  ,(first temps) ,value ,@(rest temps)))
                               vars))))
                   (when (and (consp place)

@@ -231,7 +231,7 @@
 
 
 ;;; A random state owns a copy of the generator's 56 words. NIL copies
-;;; the current generator, T starts a fresh, reproducible sequence.
+;;; the current generator, T seeds a fresh one from OS entropy.
 (defstruct (%random-state (:constructor %wrap-random-state (words)) (:copier nil))
   words)
 
@@ -247,9 +247,40 @@
           (setf *generator* (%initial-state)))
         (%wrap-random-state *generator*))))
 
+;;; Fill BYTES, an (UNSIGNED-BYTE 8) vector, from START to END with
+;;; bytes from the kernel's cryptographic generator.
+(defun %fill-os-random-bytes (bytes start end)
+  (let ((in (open "/dev/urandom" :element-type '(unsigned-byte 8))))
+    (unwind-protect
+         (loop while (< start end) do
+           (let ((next (read-sequence bytes in :start start :end end)))
+             (when (eql next start)
+               (error "Could not read OS random bytes from /dev/urandom"))
+             (setf start next)))
+      (close in)))
+  bytes)
+
+;;; 55 words of OS entropy, at least one odd so the lagged Fibonacci
+;;; generator has its full period.
+(defun %entropy-state ()
+  (let ((bytes (make-array 440 :element-type '(unsigned-byte 8)))
+        (state (make-array 56 :initial-element 0)))
+    (%fill-os-random-bytes bytes 0 440)
+    (dotimes (i 55)
+      (let ((word 0))
+        (dotimes (j 8) (setf word (logior (ash word 8) (aref bytes (+ (* i 8) j)))))
+        (setf (aref state i) (logand word 4611686018427387903))))
+    (setf (aref state 0) (logior (aref state 0) 1))
+    state))
+
 (defun %make-random-state (&optional state)
   (let ((source (cond ((null state) (%random-state-words (%default-random-state)))
-                      ((eq state t) (%initial-state))
+                      ;; The image binds the first *RANDOM-STATE* from T before
+                      ;; streams exist. That one stays reproducible.
+                      ((eq state t)
+                       (if (and (boundp '*random-state*) (%random-state-p *random-state*))
+                           (%entropy-state)
+                           (%initial-state)))
                       (t (%require (%random-state-p state)) (%random-state-words state))))
         (words (make-array 56)))
     (dotimes (i 56) (setf (aref words i) (aref source i)))

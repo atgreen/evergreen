@@ -256,10 +256,13 @@
         ((characterp value)
          (if escape
              (concatenate 'string "#\\"
-               (case (char-code value)
-                 (32 "Space") (10 "Newline") (9 "Tab") (13 "Return")
-                 (12 "Page") (8 "Backspace") (127 "Rubout")
-                 (otherwise (string value))))
+               ;; Name controls, spaces and characters with no visible
+               ;; glyph; other graphic characters print as themselves.
+               (let ((code (char-code value)))
+                 (cond ((typep code '(integer 33 126)) (string value))
+                       ((and (> code 160) (graphic-char-p value)) (string value))
+                       ((char-name value))
+                       (t (concatenate 'string "U" (%integer-text code 16))))))
              (string value)))
         ((typep value 'single-float) (%float-text value nil control))
         ((typep value 'double-float) (%float-text value t control))

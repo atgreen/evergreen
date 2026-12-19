@@ -36,9 +36,35 @@
         (setf index (if backwards (- index 1) (+ index 1)))))
     result))
 
+;;; The default EQL test without a key over a simple string or simple
+;;; vector. EQ settles EQL for immediates, which every character is.
+(defun %scan-eql (kind item seq start end backwards)
+  (let* ((length (length seq))
+         (limit (if end (%size end) length))
+         (remaining (%size (- limit (%size start))))
+         (string (simple-string-p seq))
+         (same (or string (typep item 'fixnum) (characterp item) (symbolp item)))
+         (index (if backwards (- limit 1) start))
+         (stride (if backwards -1 1))
+         (result (if (eq kind :count) 0)))
+    (%size (- length limit))
+    (loop while (not (eq remaining 0)) do
+      (let ((value (if string (schar seq index) (svref seq index))))
+        (when (if same (eq item value) (eql item value))
+          (if (eq kind :count)
+              (setf result (+ result 1))
+              (return-from %scan-eql (if (eq kind :find) value index))))
+        (setf remaining (- remaining 1) index (+ index stride))))
+    result))
+
+(defun %simple-scan-p (seq key supplied negate)
+  (and (not supplied) (not negate) (not key) (or (simple-string-p seq) (simple-vector-p seq))))
+
 (defun %count (item seq &key key (test #'eql supplied) (test-not nil negate)
                          (start 0) end from-end)
   (%require (if supplied (not negate) t))
+  (when (%simple-scan-p seq key supplied negate)
+    (return-from %count (%scan-eql :count item seq start end from-end)))
   (%scan :count item seq nil key (if negate test-not test) negate start end from-end))
 
 (defun %count-if (fn seq &key key (start 0) end from-end)
@@ -47,6 +73,8 @@
 (defun %find (item seq &key key (test #'eql supplied) (test-not nil negate)
                          (start 0) end from-end)
   (%require (if supplied (not negate) t))
+  (when (%simple-scan-p seq key supplied negate)
+    (return-from %find (%scan-eql :find item seq start end from-end)))
   (%scan :find item seq nil key (if negate test-not test) negate start end from-end))
 
 (defun %find-if (fn seq &key key (start 0) end from-end)
@@ -55,6 +83,8 @@
 (defun %position (item seq &key key (test #'eql supplied) (test-not nil negate)
                          (start 0) end from-end)
   (%require (if supplied (not negate) t))
+  (when (%simple-scan-p seq key supplied negate)
+    (return-from %position (%scan-eql :position item seq start end from-end)))
   (%scan :position item seq nil key (if negate test-not test) negate start end from-end))
 
 (defun %position-if (fn seq &key key (start 0) end from-end)
@@ -226,11 +256,33 @@
 (defun %map (spec fn first &rest more)
   (%map-sequences spec fn (cons first more) nil))
 
+;;; One sequence, the usual case, without the source list or cursors.
+(defun %some-one (fn seq every)
+  (if (listp seq)
+      (let ((tail seq))
+        (loop while (consp tail) do
+          (let ((value (funcall fn (car tail))))
+            (if every
+                (unless value (return-from %some-one nil))
+                (when value (return-from %some-one value))))
+          (setf tail (cdr tail)))
+        (when tail (error 'type-error :datum seq :expected-type 'list)))
+      (dotimes (i (length seq))
+        (let ((value (funcall fn (aref seq i))))
+          (if every
+              (unless value (return-from %some-one nil))
+              (when value (return-from %some-one value))))))
+  every)
+
 (defun %every (fn first &rest more)
-  (%map-sequences nil fn (cons first more) :every))
+  (if more
+      (%map-sequences nil fn (cons first more) :every)
+      (%some-one fn first t)))
 
 (defun %some (fn first &rest more)
-  (%map-sequences nil fn (cons first more) :some))
+  (if more
+      (%map-sequences nil fn (cons first more) :some)
+      (%some-one fn first nil)))
 
 (defun %member (item list &key key (test #'eql supplied) (test-not nil negate))
   (%require (not (and supplied negate)))

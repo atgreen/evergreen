@@ -46,21 +46,8 @@
 
 ;;; The column a destination stream is at, or 0 when it is not known.
 (defun %stream-column (stream)
-  (let ((s (cond ((null stream) *standard-output*) ((eq stream t) *terminal-io*) (t stream))))
-    (if (and (%output-p s) (not (%pp-p (%output-target s))))
-        (let ((target (%output-target s)))
-          (cond ((stringp target)
-                 (let ((newline (position #\Newline target :from-end t)))
-                   (if newline (- (length target) newline 1) (length target))))
-                ((null target)
-                 (let ((col 0))
-                   (dolist (chunk (%output-chunks s) col)
-                     (let ((newline (position #\Newline chunk :from-end t)))
-                       (if newline
-                           (return (+ col (- (length chunk) newline 1)))
-                           (setf col (+ col (length chunk))))))))
-                (t 0)))
-        0)))
+  (or (%destination-column (cond ((null stream) *standard-output*) ((eq stream t) *terminal-io*) (t stream)))
+      0))
 
 ;;; Open a logical block on STREAM: a nested block of a pretty stream, or
 ;;; a new pretty stream over a plain one.

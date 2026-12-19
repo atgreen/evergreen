@@ -239,3 +239,48 @@
 
 (import '(get-precise-time real-time-nanoseconds) :egcl-ext)
 (export '(get-precise-time real-time-nanoseconds) :egcl-ext)
+
+;;; Cryptographically strong bytes from the operating system.
+(defun fill-random-bytes (vector &key (start 0) end)
+  "Fill VECTOR, an (UNSIGNED-BYTE 8) vector, from START to END with OS random bytes. Return VECTOR."
+  (check-type vector (vector (unsigned-byte 8)))
+  (let ((end (or end (length vector))))
+    (check-type start (integer 0))
+    (check-type end (integer 0))
+    (unless (<= start end (length vector))
+      (error "Bounds ~D and ~D are invalid for a vector of length ~D" start end (length vector)))
+    (let ((getrandom (egcl-ffi:foreign-symbol-pointer "getrandom")))
+      (if getrandom
+          (fill-from-getrandom getrandom vector start end)
+          (fill-from-urandom vector start end)))
+    vector))
+
+(defun fill-from-getrandom (getrandom vector start end)
+  (let* ((count (- end start)) (buffer (egcl-ffi:foreign-alloc (max count 1))) (done 0))
+    (unwind-protect
+         (progn
+           (loop while (< done count) do
+             (let ((n (egcl-ffi:foreign-call getrandom :long '(:pointer :size-t :uint)
+                                             (list (egcl-ffi:inc-pointer buffer done)
+                                                   (- count done) 0))))
+               ;; On failure, read the rest from the device instead.
+               (if (plusp n) (incf done n) (return))))
+           (dotimes (i done)
+             (setf (aref vector (+ start i)) (egcl-ffi:mem-ref buffer :uint8 i)))
+           (when (< done count) (fill-from-urandom vector (+ start done) end)))
+      (egcl-ffi:foreign-free buffer))))
+
+(defun fill-from-urandom (vector start end)
+  (with-open-file (in "/dev/urandom" :element-type '(unsigned-byte 8))
+    (loop while (< start end) do
+      (let ((next (read-sequence vector in :start start :end end)))
+        (when (= next start) (error "Could not read OS random bytes from /dev/urandom"))
+        (setf start next)))))
+
+(defun os-random-bytes (count)
+  "Return a fresh (UNSIGNED-BYTE 8) vector of COUNT OS random bytes."
+  (check-type count (integer 0))
+  (fill-random-bytes (make-array count :element-type '(unsigned-byte 8))))
+
+(import '(fill-random-bytes os-random-bytes) :egcl-ext)
+(export '(fill-random-bytes os-random-bytes) :egcl-ext)
