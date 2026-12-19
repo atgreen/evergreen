@@ -1,4 +1,24 @@
 # Application comparison with SBCL
+## Skipping nonmoving values during collection at 58bd6989
+
+![Early tag checks in two groups](gc-filter-58bd6989.svg)
+
+The paired CL-JSON profiles at 84751b79 put 576 ms in collection
+versus 125 ms for SBCL. On x86-64 SBCL checks the low bits of each
+field in heap_scavenge before calling scav1. EGCL called the object
+copier for every field outside the cons nursery, including fixnums
+and old list pointers. A private trial checked tags in the scanner.
+
+Separate main-thread instruction samples on CPUs 4 and 5 used a period
+of 200,003 instructions on the second checked request. Samples in
+Copies::forward_slot fell from 2,064 to 1,397 and Objects::source
+from 1,975 to 1,187. Across the entire request the counts were
+171,867 and 172,066. Inlining moved some work between functions.
+
+In [eight pairs per application](gc-filter-58bd6989.csv), CL-PPCRE
+used fewer cycles in every pair. Its elapsed results disagreed across
+groups. CL-JSON cycles fell less than 0.5% in both groups and Babel
+cycles rose 10.06% in the second. The trial stayed out of the runtime.
 ## Control helper experiments at 58bd6989
 
 ![Control helper trials across three applications](control-58bd6989.svg)
