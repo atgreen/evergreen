@@ -546,6 +546,11 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
     (when (and (machine-function-regions machine)
                (eq (machine-function-target machine) :x64)
+               ;; Lowered kernels already guard their inputs and have
+               ;; synthetic homes and PCs without a matching T1 body.
+               (not (loop for form in (core-function-operations core)
+                          thereis (member (second form)
+                                          '(:double-reduce :double-map :double-run :octet-sum))))
                (not (or (cfg-origins cfg) (machine-function-osr-headers machine)
                         (machine-function-entry-checks machine)
                         (core-function-minimum core) (core-function-rest-p core))))
