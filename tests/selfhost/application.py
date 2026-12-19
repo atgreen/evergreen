@@ -148,4 +148,27 @@ for executable in (False, True):
             result = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
                                     capture_output=True, text=True, timeout=30)
             assert result.returncode == 1 and not result.stdout and message in result.stderr, result
+
+# :STRIP-DOCSTRINGS empties the documentation tables and records the
+# omission in *FEATURES*. Without it, docstrings and features survive.
+for strip in (False, True):
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "docs.lisp"
+        source.write_text("""
+(defpackage "DOCUMENTED" (:use) (:documentation "Package doc"))
+(defvar *counter* 0)
+(defun show ()
+  (write (list (documentation 'show 'function)
+               (documentation '*counter* 'variable)
+               (documentation (find-package "DOCUMENTED") t)
+               (and (member :egcl-no-docstrings *features*) t))))
+(defun main ()
+  (setf (documentation 'show 'function) "Show doc"
+        (documentation '*counter* 'variable) "Counter doc")
+  (egcl-ext:save-lisp-and-die "docs" :executable t :application t
+                              :toplevel #'show :strip-docstrings STRIP))
+""".replace("STRIP", "t" if strip else "nil"))
+        run([binary, "--cold-file", image, source], 0, "")
+        expected = '(NIL NIL NIL T)' if strip else '("Show doc" "Counter doc" "Package doc" NIL)'
+        run([Path(work) / "docs"], 0, expected)
 print("Native application image and executable passed.")

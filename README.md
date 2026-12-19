@@ -78,71 +78,18 @@ You can also run `target/release/egcl` directly.
 ```lisp
 CL-USER> (defun bump (x) (+ x 1))
 BUMP
-CL-USER> (values (bump 41) (bump 0))
+CL-USER> (bump 41)
 42
-1
-CL-USER> (egcl-ext:function-invoke-count 'bump)
-2
-CL-USER> (egcl-ext:function-tier 'bump)
-1
+CL-USER> (asdf:asdf-version)
+"3.3.7"
 ```
 
-The prompt shows the current package or its shortest nickname. A terminal
-session starts with a banner; `--noinform` suppresses it. Piped input has no
-banner or prompts. Exit with EOF or `:quit` on its own line. To start without
-ASDF, run `target/release/egcl --repl build/compiler.cold`.
+Exit with `:quit` or Ctrl-D. To run a file, use
+`target/release/egcl --load hello.lisp`.
 
-Like SBCL with `~/.sbclrc`, the REPL loads `/etc/egclrc` and then
-`~/.egclrc` before reading input. Use `--no-sysinit`, `--no-userinit`,
-`--sysinit FILE` or `--userinit FILE` to change that. The ASDF-free
-`--repl` session has no `LOAD` yet, so it does not read init files.
-
-Use `--no-init` to skip both init files. The bundled executable also
-accepts repeated `--load FILE` and `--eval FORM` (or `-e FORM`) options.
-Batch mode skips init files and runs these actions in order in the same
-ASDF session. It loads Lisp source or native FASLs, prints the final
-values of each eval option and exits on the first unhandled error.
-
-```sh
-egcl --load setup.lisp
-egcl --no-init --eval '(defparameter *x* 40)' --eval '(+ *x* 2)'
-```
-
-### Load a library with ASDF
-
-Try `(asdf:asdf-version)` in the REPL. It returns `"3.3.7"`. For a local
-project under `~/common-lisp/`, use `(asdf:load-system "my-system")`.
-You can also register a file with `(asdf:load-asd (truename "my-system.asd"))`.
-
-When EGCL compiles a file, it prints the source path, the FASL it wrote
-and the elapsed time. Loading a cached FASL skips these messages. To
-silence them, use `(compile-file "demo.lisp" :verbose nil)` or bind
-`*compile-verbose*` to `nil` around `asdf:load-system`. For a short summary of
-each top-level form, use `(compile-file "demo.lisp" :print t)` or bind
-`*compile-print*` to `t`. This works even with `:verbose nil`.
-
-For a working example, install the pinned library ports with ocicl
-from the repository root.
-
-```sh
-mkdir -p build/babel-ports
-cp -f tests/asdf/ports/ocicl.csv build/babel-ports/
-(cd build/babel-ports && OCICL_LOCAL_ONLY=1 ocicl install)
-target/release/egcl
-```
-
-```lisp
-CL-USER> (asdf:load-system :babel)
-T
-CL-USER> (defparameter *bytes* (babel:string-to-octets "Héλ🌲" :encoding :utf-8))
-*BYTES*
-CL-USER> (babel:octets-to-string *bytes* :encoding :utf-8)
-"Héλ🌲"
-```
-
-The checkout executable finds these ports relative to its location.
-Explicit ASDF registries take precedence. If you move the executable,
-[register the ports with ASDF](tests/asdf/README.md#babel-in-the-saved-repl).
+The [EGCL manual](docs/manual.md) explains the rest: scripts and init
+files, libraries with ASDF and ocicl, the debugger, profiling, threads,
+sockets, processes, the FFI and saving executables.
 
 ## What you can explore
 
@@ -268,6 +215,7 @@ establish hardware performance or feature parity. See the
 
 | Start here | What it covers |
 | --- | --- |
+| [EGCL manual](docs/manual.md) | Running, developing, tuning and delivering programs |
 | [Compiler preview](docs/preview.md) | Commands, examples and current limits |
 | [ASDF compatibility](tests/asdf/README.md) | Source discovery, pinned ports and FASL tests |
 | [Runtime tools](docs/runtime-tools.md) | Diagnostics, profiling, embedded files and bridges |

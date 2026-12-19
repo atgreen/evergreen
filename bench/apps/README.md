@@ -2382,11 +2382,35 @@ numbers cannot be compared directly with Miser's chart.
 (tests/bench/benchmarks in Miser). Miser reads the Elastic Apache log
 sample and the Canterbury corpus; these generate comparable inputs
 during setup instead, so they need no download beyond the pinned
-libraries. Miser's `sudoku` (Screamer), `fft` (Bordeaux-FFT and a
-LibriVox WAV), `imago`, `maxima` and Coalton workloads are not ported:
-their libraries and data were not available offline. On one shared
-x86-64 host, a single timed run of `log` took 0.79 s on EGCL against
+libraries. Miser's `sudoku`, `fft`, `imago`, `maxima` and Coalton
+workloads are not ported. The next section says what `sudoku` and `fft`
+need. On one shared x86-64 host, a single timed run of `log` took 0.79 s on EGCL against
 0.16 s on SBCL 2.6.11, and `compression` took 1.70 s against 0.07 s.
+
+### What `sudoku` and `fft` need
+
+On 2026-12-18 neither library was available offline. A Miser checkout
+holds only pin files for them in `tests/bench/deps/`. Its
+`tests/bench/prepare.py` fetches the sources into `build/bench/`, which
+had not been run. Neither library was in the ocicl directory
+(`~/.local/share/ocicl`), in a local Git checkout or in Quicklisp.
+
+To port a workload, add its pins to `ocicl.csv` as `git+https` entries,
+as the Alexandria and Babel rows do. Copy Miser's
+`tests/bench/benchmarks/NAME/setup.lisp` and `run.lisp` into
+`workloads/NAME/`. Replace their `MISER-BENCH/NAME` packages with
+`(in-package :bench-app)`, keep `RUN`, and register the name as
+described below.
+
+| Workload | Library pin | Data | Miser port |
+|---|---|---|---|
+| `sudoku` | Screamer, `https://github.com/nikodemus/screamer.git` at `ce50614024de090b376107668da5e53232540ec7` | None. It solves the three puzzles in Screamer's `doc/examples/sudoku.lisp`. | `deps/screamer/clisp+miser.patch` turns the example's `VAR-INTEGER-LIST`, `CHUNK` and `RUN` into `CL:DEFUN`, because Screamer's code walker rejects the `MACROLET` in Miser's `LOOP` expansion. Check EGCL's `LOOP` expansion the same way. |
+| `fft` | Bordeaux-FFT, `https://github.com/ahefner/bordeaux-fft.git` at `4a1f5600cae59bdabcb32de4ee2d7d73a9450d6e` | `test/data/librivox/sense_and_sensibility_01_austen_64kb-0880.wav` from PocketSphinx, `https://github.com/cmusphinx/pocketsphinx.git` at `1f146934e0735ca1e65143f959f670c67c5ac303` (a 16 kHz mono WAV, read sparsely) | None. The setup loads the system. The run computes a power spectrogram with 512-sample Hann windows and 50% overlap. It checks the dimensions `(185 257)`, the total `18398.11814717338d0` and bin `(150 5)`, `39.19938354717512d0`. |
+
+`sudoku` loads `screamer` with ASDF, then compiles and loads the
+example file. `fft` reads the WAV during setup, outside the timed part.
+Without the WAV, generate a fixed signal in setup instead, as `log`
+and `compression` do, and record new check values from SBCL.
 
 To add a workload, make `workloads/NAME/run.lisp`. Begin it with
 `(in-package :bench-app)` and define `RUN`. Put untimed `ASDF:LOAD-SYSTEM`

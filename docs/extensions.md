@@ -119,6 +119,52 @@ Then add a reachability pass rooted at application entry, declared exports, rest
 
 **Pass when** an unshaken image and standalone shaken application produce identical output, callback and restart behavior from an empty working directory with source absent. Include embedded resources, cyclic literals, dynamically selected functions, weak references and a restored macro. Measure executable bytes, resident memory and process-to-first-result on glibc, musl and Windows. Run the [FASL gate](validation.md#fasl-load-through-first-use) independently without the workload in a saved image.
 
+### Delivery options and staged shaking
+
+**Done.** `SAVE-LISP-AND-DIE` accepts `:STRIP-DOCSTRINGS T`. Every
+docstring lives in one place: the registry's EQUAL documentation table,
+or the sixth field of a package descriptor that no lookup has
+materialized yet. DEFUN and DEFVAR do not record docstrings today, so
+the table holds package documentation and `(SETF DOCUMENTATION)` values.
+Under the registry lock, the save clears the table and replaces each
+pending descriptor with a copy whose documentation field is NIL. It then
+pushes `:EGCL-NO-DOCSTRINGS` onto `*FEATURES*`, so the saved image
+reports the omission. The process ends after the save, so changing the
+live tables is safe. `tests/selfhost/application.py` saves with and
+without the option and checks DOCUMENTATION and `*FEATURES*` in each.
+
+Miser's stripper taught three rules. EGCL keeps all three.
+
+1. **Errors still report.** A stripped image must still print
+   unhandled errors, TYPE-ERROR and FILE-ERROR without extended FORMAT
+   or the pretty printer. EGCL's batch reporter already prints
+   `egcl: unhandled TYPE-ERROR: The value ... is not of type LIST` from
+   a saved application. Before any pass removes FORMAT directives, the
+   printer or CLOS reporting, give each standard error class a plain
+   report built from `WRITE-STRING` and `PRIN1`. Test it in a shaken
+   image with the removed facility absent.
+2. **Record each removal as a feature.** Each stripped facility pushes
+   `:EGCL-NO-<FACILITY>` onto the saved `*FEATURES*`, as
+   `:EGCL-NO-DOCSTRINGS` does. Code then tests `#-egcl-no-compiler`
+   rather than `FBOUNDP`, because a removed facility can leave an
+   error-signaling stub.
+3. **One option per facility.** Give `SAVE-LISP-AND-DIE` a keyword for
+   each removable facility. Levels can come later as shorthands.
+
+The next options, in order:
+
+| Option | Feature | Removes | Precondition |
+|---|---|---|---|
+| `:strip-source-locations` | `:EGCL-NO-SOURCE-LOCATIONS` | Recorded source paths and form positions | Gather every place that records a definition's source into one table, as the documentation table does for docstrings. |
+| `:strip-debug-info` | `:EGCL-NO-DEBUG-INFO` | Lambda lists, local names and the registry rows debugger views use | Keep the frame maps GC and unwinding need. |
+| `:strip-compiler` | `:EGCL-NO-COMPILER` | The resident compiler, T2 worker and IR retained for promotion | FASL loading must not need the compiler. Turn off promotion. `EVAL` and `COMPILE` signal an error. |
+| `:shake t` | `:EGCL-NO-<NAME>` per dropped namespace | Unreachable definitions, as described above | Every option above, and an explicit list of names the program finds at run time |
+
+The image writer refuses to save a session with dynamic function
+linkage. Today only `--cold-file` programs can save. Lifting that
+restriction (saving from the REPL or after `asdf:load-system`) comes
+before any shaking, because real applications are built that way.
+
 ## 7. Fiber-aware I/O — eg2-6zj
 
 **Build.** In runtime/src/io use nonblocking sockets and a readiness service on Linux, overlapped operations with completion ports on Windows. Use a bounded blocking service for DNS, ordinary files and other calls without a reliable asynchronous path. Start with reads, writes and timers, then accept/connect, subprocess pipes, deadlines and cancellation. Keep synchronous Lisp APIs. Only the waiting fiber parks.
