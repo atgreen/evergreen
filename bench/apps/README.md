@@ -1,5 +1,69 @@
 # Application comparison with SBCL
 
+## Grouped promotions on Linux x86-64 at 72f14b71
+
+![CL-JSON collection, user cycles and elapsed time](leaf-pages-72f14b71.svg)
+
+Following the [object survival study](#how-long-do-young-strings-and-other-pointer-free-objects-survive),
+we kept the promotion age and changed the destination. Strings and
+doubles of up to 128 bytes leaving the leaf buffer can share a 4 KiB
+mapping. An index for each page records which 16-byte positions start
+objects. Mapping failure uses the original owned copy. The collector
+still traces individual owners and releases the mapping with its last
+live object.
+
+[All 450 observations](leaf-pages-72f14b71.csv) include preliminary
+64 KiB and 4 KiB trials, the revised index on 42f6d13c, and the final
+build on 72f14b71. Each batch rotates two EGCL builds and SBCL through
+six orders. Request one uses the CPU pair. Requests 2–6 pin the main
+thread to the listed CPU. Separate batches on CPUs 2–3 and 4–5 ran
+concurrently for the final build. TIME provides collection time and
+allocation. A blank SBCL GC field means TIME omitted that number.
+
+| Final warm comparison | CPU 2 | CPU 4 |
+|---|---:|---:|
+| CL-JSON collection time | −17.87% | −24.30% |
+| CL-JSON user cycles | −7.52% | −6.71% |
+| CL-JSON resident memory | −1.99% | −3.20% |
+| CL-JSON elapsed, paired median | −7.08% | −18.64% |
+| CL-PPCRE user cycles | +2.13% | −0.61% |
+| Babel user cycles | +1.04% | −0.01% |
+
+The CL-JSON elapsed intervals were −41% to +15% and −23% to +42%
+(10,000 paired bootstrap resamples, seed 430). The host was busy.
+Collection time and user cycles fell in all eight CL-JSON batches.
+Elapsed time did not. Pooled warm medians on the final base were
+3.315 s before, 3.076 s after and 0.900 s for SBCL. That leaves
+3.42× SBCL and 1.276 s over the 2× target.
+
+CL-PPCRE time deserves caution. Its paired median rose 24% on CPU 2
+and fell 0.6% on CPU 4. Collection rose 15% and 10% on that workload,
+where it accounts for roughly 20 ms. The earlier log parser trial
+used 1.42% more cycles. Babel elapsed changed by −0.81% and +0.39%
+on the final base. None of these controls establishes a speedup.
+
+[Process accounting](leaf-cpu-42f6d13c.csv) on CPUs 0–1 compared
+baseline, 4 KiB (after) and 64 KiB (large) on the earlier revision.
+The 4 KiB build took a median 30 ms of system CPU per warm request
+versus zero at 10 ms resolution before. Minor faults rose from 4
+to 6,407. User-mode counters exclude these kernel costs.
+
+The [sparse retention test](leaf-sparse.lisp) kept one string in
+256 across 60 batches and checked all 6,000 survivors. After two
+full collections at each checkpoint, [resident memory](leaf-sparse-72f14b71.csv)
+ended about 35 MiB higher with 64 KiB regions. The 4 KiB build
+ended 5.3 MiB below baseline on 42f6d13c and 5.1 MiB below on
+72f14b71. This workload cannot bound worst-case fragmentation.
+
+[Fresh-process checks](leaf-fresh-72f14b71.csv) used the standard
+application driver on CPUs 2–3 and 4–5, running the two groups
+concurrently. Across six orders the elapsed medians were 4.714 s
+before, 4.841 s after and 1.299 s for SBCL. The paired change was
++0.37% (95% interval −20.92% to +22.55%). Peak RSS fell 2.14%
+and idle RSS fell 4.95%. Fresh EGCL still takes 3.73× SBCL here,
+2.24 s over target. Treat the change as a measured reduction in
+collection cost and memory, with uncertain end-to-end timing.
+
 ## How long do young strings and other pointer-free objects survive?
 
 The [matched profiles](flame-warm-2afa2b82.svg) on the tree merged at

@@ -393,24 +393,182 @@ impl Object {
     }
 }
 
+// Small pointer-free objects share a page on promotion. Each live
+// allocation holds its own mapping reference. Stop at a page boundary
+// so a single live word cannot pin several pages after a sparse sweep.
+const LEAF_PAGE: usize = 4096;
+const LEAF_SLOTS: usize = LEAF_PAGE / size_of::<Block>();
+const VACANT: usize = usize::MAX;
+
+#[derive(Default)]
+struct LeafArena {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    page: Option<std::sync::Arc<super::storage::Mapping>>,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    cursor: usize,
+}
+
+impl LeafArena {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn copy(&mut self, obj: &Object) -> Option<Object> {
+        let bytes = match obj {
+            Object::String(text) => size_of_val(&*text.0),
+            Object::Double(bits) => size_of_val(&**bits),
+            _ => return None,
+        };
+        // Reserve the page path for small objects with high index overhead.
+        if bytes > 128 {
+            return None;
+        }
+        if self.page.is_none() || self.cursor + bytes > LEAF_PAGE {
+            self.page = Some(super::storage::Mapping::region(LEAF_PAGE)?);
+            self.cursor = 0;
+        }
+        let start = self.cursor;
+        self.cursor += bytes;
+        let page = self.page.as_ref()?;
+        // SAFETY: Words and Block are aligned pairs of machine words.
+        // Each range uses exactly the source size, the cursor never
+        // retreats, and no other allocation can use this page.
+        match obj {
+            Object::String(text) => {
+                let mut words = unsafe { page.range::<Words>(start, text.0.len()).ok()? };
+                words.copy_from_slice(&text.0);
+                Some(Object::String(PackedString(words)))
+            }
+            Object::Double(bits) => {
+                let mut words = unsafe { page.range::<Block>(start, bits.len()).ok()? };
+                words.copy_from_slice(bits);
+                Some(Object::Double(words))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    fn copy(&mut self, _: &Object) -> Option<Object> {
+        None
+    }
+}
+
+// Index only object starts. An interior word or a swept address in a
+// partially occupied page must not resolve to a live descriptor.
+struct LeafIndex {
+    slots: [usize; LEAF_SLOTS],
+    live: usize,
+}
+
+#[derive(Default)]
+pub(super) struct OwnerIndex {
+    single: AddressMap<usize>,
+    pages: AddressMap<Box<LeafIndex>>,
+    grouped: usize,
+}
+
+impl OwnerIndex {
+    fn insert(&mut self, key: usize, owner: usize, object: &Object) -> Option<usize> {
+        let region = match object {
+            Object::String(s) => s.0.region_base(),
+            Object::Double(d) => d.region_base(),
+            _ => None,
+        };
+        if region.is_none() {
+            return self.single.insert(key, owner);
+        }
+        debug_assert_eq!(key & TAG_MASK as usize, HEAP_TAG as usize);
+        let page = self.pages.entry(key / LEAF_PAGE).or_insert_with(|| {
+            Box::new(LeafIndex { slots: [VACANT; LEAF_SLOTS], live: 0 })
+        });
+        let slot = key % LEAF_PAGE / size_of::<Block>();
+        let previous = std::mem::replace(&mut page.slots[slot], owner);
+        if previous == VACANT {
+            page.live += 1;
+            self.grouped += 1;
+            None
+        } else {
+            Some(previous)
+        }
+    }
+
+    pub(super) fn get(&self, key: &usize) -> Option<&usize> {
+        self.single.get(key).or_else(|| {
+            if self.grouped == 0 || key & TAG_MASK as usize != HEAP_TAG as usize {
+                return None;
+            }
+            let page = self.pages.get(&(key / LEAF_PAGE))?;
+            let owner = &page.slots[key % LEAF_PAGE / size_of::<Block>()];
+            (*owner != VACANT).then_some(owner)
+        })
+    }
+
+    pub(super) fn contains_key(&self, key: &usize) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub(super) fn remove(&mut self, key: &usize) {
+        if self.single.remove(key).is_some() || key & TAG_MASK as usize != HEAP_TAG as usize {
+            return;
+        }
+        let number = key / LEAF_PAGE;
+        if let Some(page) = self.pages.get_mut(&number) {
+            let slot = &mut page.slots[key % LEAF_PAGE / size_of::<Block>()];
+            if *slot != VACANT {
+                *slot = VACANT;
+                page.live -= 1;
+                self.grouped -= 1;
+                if page.live == 0 {
+                    self.pages.remove(&number);
+                }
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.single.clear();
+        self.pages.clear();
+        self.grouped = 0;
+    }
+
+    fn len(&self) -> usize {
+        self.single.len() + self.grouped
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn reserve(&mut self, n: usize) {
+        self.single.reserve(n);
+    }
+}
+
+impl std::ops::Index<&usize> for OwnerIndex {
+    type Output = usize;
+
+    fn index(&self, key: &usize) -> &usize {
+        self.get(key).unwrap()
+    }
+}
+
 // Keep fresh owners in allocation order for bulk release and old owners
 // in promotion order for indexed card scans. Only descriptors
 // move on Vec growth, never the tagged backing buffers. Forwarding still
 // uses the original address, even after overwriting the source header.
 #[derive(Default)]
 pub(super) struct Owners {
-    pub(super) index: AddressMap<usize>,
+    pub(super) index: OwnerIndex,
     pub(super) owners: Vec<Object>,
 }
 
 impl Owners {
     fn reserve_one(&mut self) -> Option<()> {
-        self.index.try_reserve(1).ok()?;
+        self.index.single.try_reserve(1).ok()?;
         self.owners.try_reserve(1).ok()
     }
 
     pub(super) fn insert(&mut self, value: usize, object: Object) {
-        let previous = self.index.insert(value, self.owners.len());
+        let previous = self.index.insert(value, self.owners.len(), &object);
         debug_assert!(previous.is_none());
         self.owners.push(object);
     }
@@ -1868,7 +2026,7 @@ impl Objects {
             if rebuild {
                 self.old.index.clear();
                 for (i, obj) in self.old.owners[..prefix].iter().enumerate() {
-                    self.old.index.insert(obj.tagged(), i);
+                    self.old.index.insert(obj.tagged(), i, obj);
                 }
             }
             self.reindex_from(prefix);
@@ -1895,7 +2053,7 @@ impl Objects {
     pub(super) fn reindex_from(&mut self, first: usize) {
         self.slot_cards.truncate_index(first);
         for (i, obj) in self.old.owners.iter().enumerate().skip(first) {
-            self.old.index.insert(obj.tagged(), i);
+            self.old.index.insert(obj.tagged(), i, obj);
             self.slot_cards.register(i, obj);
         }
     }
@@ -1903,6 +2061,7 @@ impl Objects {
 
 #[derive(Default)]
 pub(super) struct Copies {
+    leaf_arena: LeafArena,
     pub(super) packed_moves: usize,
     leaves: Eden,
     survivors: AddressMap<Object>,
@@ -1950,7 +2109,13 @@ impl Copies {
                 return true;
             }
         }
-        let copy = source.copy(if fresh { None } else { arena });
+        let compact = if !fresh && let Source::Eden(block) = &mut source {
+            let base = std::ptr::from_ref(&**block).expose_provenance();
+            self.leaf_arena.copy(&eden_object(base).unwrap())
+        } else {
+            None
+        };
+        let copy = compact.unwrap_or_else(|| source.copy(if fresh { None } else { arena }));
         let target = copy.tagged();
         // Publish before tracing children so aliases and cycles see the
         // same destination. The copy has its original header and payload.
@@ -2158,6 +2323,43 @@ mod tests {
         table.drain(&mut dirty);
         dirty.sort_unstable();
         assert_eq!(dirty, [(0, 1), (0, 2), (1, 8)]);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn grouped_strings_keep_identity_through_dense_and_sparse_sweeps() {
+        let mut heap = ConsSpace::new(32);
+        let mut roots = (0..5000)
+            .map(|i| heap.string(&format!("text-{i}")).unwrap())
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        assert!(heap.objects.old.index.grouped > 4000);
+        assert!(!heap.objects.owns(roots[0] + 16));
+        let mut keep = roots.clone();
+        for modulus in [3, 31] {
+            for (i, slot) in keep.iter_mut().enumerate() {
+                if (modulus == 3 && i % 3 == 0) || (modulus == 31 && i % 31 != 0) {
+                    *slot = 0;
+                }
+            }
+            heap.collect(&mut keep, true).unwrap();
+            for (i, &slot) in keep.iter().enumerate() {
+                if slot == 0 {
+                    assert!(!heap.objects.owns(roots[i]));
+                } else {
+                    assert_eq!(heap.string_value(slot).unwrap(), format!("text-{i}"));
+                    assert_eq!(
+                        heap.objects.old.owners[heap.objects.old.index[&slot]].tagged(),
+                        slot
+                    );
+                }
+            }
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert!(heap.objects.old.index.is_empty());
+        assert!(heap.objects.old.index.pages.is_empty());
     }
 
     #[test]
