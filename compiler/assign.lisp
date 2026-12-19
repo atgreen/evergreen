@@ -427,6 +427,24 @@ lets the overflow edge invert an in-place operation modulo word size."
                         (when (and (eq (first loc) :reg) (funcall available loc (list piece)))
                           (funcall place loc piece)))))))))))
 
+(defun fragment-free-p (bits piece)
+  (or (null bits)
+      (not (position 1 #+egcl bits #-egcl (the simple-bit-vector bits)
+                     :start (fragment-start piece) :end (fragment-end piece)))))
+
+(defun partial-family-register (pieces registers occupied)
+  ;; One conflict in a cold fragment need not split the hot path.
+  ;; Favor the register covering the greatest total use weight,
+  ;; retaining bank order for ties. All pieces are disjoint.
+  (let ((best nil) (weight 0))
+    (dolist (loc registers)
+      (let* ((bits (aref occupied (second loc)))
+             (score (loop for piece in pieces when (fragment-free-p bits piece)
+                            sum (fragment-weight piece))))
+        (when (> score weight)
+          (setf best loc weight score))))
+    best))
+
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
   ;; phis. Split at existing cuts when no one register covers them.
@@ -461,10 +479,7 @@ lets the overflow edge invert an in-place operation modulo word size."
     (labels ((available (location pieces)
                (let ((bits (aref occupied (second location))))
                  (or (null bits)
-                     (loop for piece in pieces
-                           never (position 1 #+egcl bits #-egcl (the simple-bit-vector bits)
-                                           :start (fragment-start piece)
-                                           :end (fragment-end piece))))))
+                     (loop for piece in pieces always (fragment-free-p bits piece)))))
              (place (location piece)
                (let* ((r (second location))
                       (bits (or (aref occupied r)
@@ -553,11 +568,16 @@ lets the overflow edge invert an in-place operation modulo word size."
                 (let* ((chain (and ties (gethash (first pieces) ties)))
                        (try (and chain (> (car chain) (length pieces))))
                        (shared (and try (choose (rest chain))))
-                       (common (or shared (choose pieces))))
+                       (common (or shared (choose pieces)))
+                       (partial (and incoming (not common) (rest pieces)
+                                     (partial-family-register pieces registers occupied))))
                   ;; Occupancy only grows. A failed chain cannot fit later.
                   (when try (setf (car chain) 0))
                   (dolist (piece (if shared (rest chain) pieces))
-                    (let ((loc (or common (choose (list piece)))))
+                    (let ((loc (or common
+                                   (and partial (fragment-free-p (aref occupied (second partial)) piece)
+                                        partial)
+                                   (choose (list piece)))))
                       (if loc (place loc piece) (push piece spills))))))
         (dolist (args returns)
           (loop for name in (rest args) for r in (rest results) do (try-result name r)))
