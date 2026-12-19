@@ -1691,6 +1691,25 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
+(defvar *case-input* (make-symbol "CASE-INPUT"))
+
+(defun transform-case-test (form env)
+  (let ((s (environment-session env)))
+    (if (or (eq (car form) (standard-name s "FUNCALL")) (/= (length form) 2)
+            (eq (second form) *case-input*))
+        form
+        (let ((code (make-symbol "CODE")) (c *case-input*)
+              (test (standard-name s "TYPEP")))
+          ;; ASCII classification needs no Unicode lookup or case conversion.
+          `(let* ((,c ,(second form)) (,code (,(standard-name s "CHAR-CODE") ,c)))
+             (if (,test ,code '(integer 0 127))
+                 ,(let ((upper `(,test ,code '(integer 65 90)))
+                        (lower `(,test ,code '(integer 97 122))))
+                    (cond ((eq (car form) (standard-name s "UPPER-CASE-P")) upper)
+                          ((eq (car form) (standard-name s "LOWER-CASE-P")) lower)
+                          (t `(if ,upper t ,lower))))
+                 (,(car form) ,c)))))))
+
 (defvar *elt-sequence* (make-symbol "ELT-SEQUENCE"))
 
 (defun transform-elt (form env)
@@ -1721,6 +1740,8 @@
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
   (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
+  (dolist (name '("UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-case-test))
   (setf (gethash (standard-name s "ELT") (session-compiler-macros s)) #'transform-elt)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))

@@ -45,3 +45,12 @@
 (let ((i 0)) (list (handler-case (char/= nil (progn (incf i) #\a)) (type-error () :bad)) i))
 (loop for i in '(4095 4096 8191 8192 8193) collect (let ((a (make-string 8197 :initial-element #\水)) (b (make-string 8201 :initial-element #\水))) (setf (char b (+ 5 i)) #\x) (string= a b :start1 1 :end1 8194 :start2 5 :end2 8198)))
 (let* ((s (make-string 8200 :initial-element #\λ)) (view (make-array 8194 :element-type 'character :displaced-to s :displaced-index-offset 2)) (flat (copy-seq view))) (setf (char s 8195) #\a) (list (string= view flat :end1 8192 :end2 8192) (string= view flat) (string= view s :start2 2 :end2 8196)))
+
+;; Check both the ASCII and general character paths, including code
+;; points adjacent to the two contiguous ranges of ASCII letters.
+(progn (defun case-direct (x) (list (upper-case-p x) (lower-case-p x) (both-case-p x))) t)
+(progn (defun case-call (x) (declare (notinline upper-case-p lower-case-p both-case-p)) (list (upper-case-p x) (lower-case-p x) (both-case-p x))) t)
+(loop for i below 256 always (equal (case-direct (code-char i)) (case-call (code-char i))))
+(loop for c across "ΣσΩωλ漢😀" collect (case-direct c))
+(let ((n 0)) (list (lower-case-p (progn (incf n) #\a)) (upper-case-p (progn (incf n) #\Z)) (both-case-p (progn (incf n) #\λ)) n))
+(handler-case (case-direct 42) (type-error () :bad-character))
