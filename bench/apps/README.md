@@ -1,5 +1,42 @@
 # Application comparison with SBCL
 
+## Updated main after the CLOS changes at a7322aff
+
+![Extra main-thread user CPU by operation](gap-a7322aff.svg)
+
+[Six fresh process groups](fresh-a7322aff.csv) rotated the release
+build from 5a1c9c7d, the new build and SBCL through all six orders.
+The first four groups ran alongside profiling on separate cores.
+The timing process was interrupted after those groups. The last two
+used the same CPUs and caches. Loading was outside the timed request.
+
+| Fresh CL-JSON | 5a1c9c7d | a7322aff | SBCL |
+|---|---:|---:|---:|
+| Median seconds | 4.169 | 4.271 | 1.367 |
+| Peak RSS in KiB | 368,094 | 367,176 | 135,878 |
+| Idle RSS in KiB | 357,566 | 356,800 | 35,748 |
+
+The paired elapsed change was +9.47% (95% bootstrap interval −10.46%
+to +14.79%, 10,000 resamples, seed 430). This run cannot establish
+a regression. EGCL took 3.12× SBCL, 1.54 seconds over the 2× target.
+
+[Matched flamegraphs](flame-warm-a7322aff.svg) and
+[phase times](flame-warm-a7322aff.csv) use the twelfth checked request
+on CPUs 0–1. The EGCL build used frame pointers. There were 2,066
+EGCL samples and 600 SBCL samples, median depths 57 and 32, with
+21 and nine unresolved leaves respectively. Neither recording reported
+lost samples. Decoding accounted for 1.48 extra CPU seconds, encoding
+1.16 and collection 0.43.
+
+Of 160 ms attributed to key interning in EGCL, about 72 ms were in
+the compiler's keyword registry lookup and 70 ms under FIND-SYMBOL.
+The registry hides names outside the current compilation world.
+The package lookup checks the live entry and its status. SBCL spent
+25 ms on this path. For number tokens, EGCL generated a 13,335-byte
+T2 body with a separate 906-byte local function. SBCL generated
+1,706 bytes for the parent. The callee contributed 72 ms in EGCL,
+including character reads. Inlining alone cannot recover that whole cost.
+
 ## Should objects skip the survivor space?
 
 In the [paired profile](flame-warm-fd8a5e8f.svg), 272 ms of CL-JSON
