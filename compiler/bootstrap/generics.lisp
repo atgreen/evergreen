@@ -322,24 +322,98 @@ environment to lose. NIL for any other method."
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
 
+;;; The context of a method body: (NEXT NAME QUALIFIER SPECS ARGUMENTS
+;;; SPREAD), or just NEXT. Without a next method, CALL-NEXT-METHOD calls
+;;; NO-NEXT-METHOD with the generic function and method that NAME,
+;;; QUALIFIER and SPECS identify, and the replacement arguments or else
+;;; the list the form ARGUMENTS makes: the required ARGS, and the &REST
+;;; list if EXTRA, the rest of the lambda list, starts with one.
+;;; A method with only required parameters (no EXTRA) passes its
+;;; arguments, the variables SPREAD, to the next method without consing:
+;;; its generic may give it a prebuilt next-method object, which holds no
+;;; arguments. SPREAD are copies of ARGS when the body may assign them.
+(defun method-context (s next name qualifier specs args extra &optional spread)
+  (list next name qualifier (when (every #'symbolp specs) specs)
+        (cond ((eq (car extra) '&rest) `(,(standard-name s "LIST*") ,@args ,(second extra)))
+              (extra `(,(standard-name s "LIST") ,@args))
+              (t `(,(standard-name s "LIST") ,@(or spread args))))
+        (unless extra (or spread args))))
+
+;;; Copies of the required ARGS for a method with only required
+;;; parameters whose body FORMS may assign one, or NIL.
+(defun method-originals (args extra forms)
+  (unless extra
+    (labels ((mentions (x) (cond ((symbolp x) (member x args))
+                                 ((consp x) (or (mentions (car x)) (mentions (cdr x))))))
+             (assigns (x)
+               (and (consp x)
+                    (or (and (symbolp (car x))
+                             (member (symbol-name (car x))
+                                     '("SETQ" "SETF" "PSETQ" "PSETF" "INCF" "DECF" "PUSH" "POP"
+                                       "PUSHNEW" "ROTATEF" "SHIFTF" "MULTIPLE-VALUE-SETQ" "REMF")
+                                     :test #'string=)
+                             (mentions (cdr x)))
+                        (assigns (car x)) (assigns (cdr x))))))
+      (when (assigns forms)
+        (loop for arg in args collect (gensym "ORIGINAL"))))))
+
+;;; FORMS, which reach ORIGINALS: copies of ARGS on entry.
+(defun bind-originals (originals args forms)
+  (if originals
+      `((let ,(mapcar #'list originals args) (declare (ignorable ,@originals)) ,@forms))
+      forms))
+
+;;; The call of the next method NEXT with the arguments SPREAD.
+(defun spread-next-call (s next spread)
+  (case (length spread)
+    (1 `(,(mop-symbol s "%CALL-NEXT-1") ,next ,@spread))
+    (2 `(,(mop-symbol s "%CALL-NEXT-2") ,next ,@spread))
+    (3 `(,(mop-symbol s "%CALL-NEXT-3") ,next ,@spread))
+    (t `(,(mop-symbol s "%CALL-NEXT-ARGS") ,next ,@spread))))
+
 (defun method-environment (s next &optional (outer *source-environment*))
   ;; The continuation is lexical. A nested closure can retain it after
   ;; the original method returns, including across another generic call.
-  (let ((env (copy-environment (checked-environment s outer)))
-        (args (gensym "REPLACEMENT")))
+  (let* ((env (copy-environment (checked-environment s outer)))
+         (args (gensym "REPLACEMENT"))
+         (context (when (consp next) (list 'quote (subseq next 1 4))))
+         (required (when (consp next) (fifth next)))
+         (spread (when (consp next) (sixth next)))
+         (missing (mop-symbol s "%MISSING-NEXT-METHOD")))
+    (when (consp next) (setf next (car next)))
     ;; Direct calls expand below. Only FUNCTION references need to
     ;; materialize a closure over the next-method continuation.
     (push (list (standard-name s "CALL-NEXT-METHOD")
                 `(lambda (&rest ,args)
-                   (if ,next (,(standard-name s "FUNCALL") ,next ,args)
-                       (,(standard-name s "ERROR") "No next method"))))
+                   (if ,next
+                       ,(if spread
+                            `(if ,args
+                                 (,(standard-name s "APPLY") (function ,(mop-symbol s "%CALL-NEXT"))
+                                  ,next ,args)
+                                 ,(spread-next-call s next spread))
+                            `(,(standard-name s "FUNCALL") ,next ,args))
+                       ,(if context
+                            `(,(standard-name s "APPLY") (function ,missing) ,context
+                              (if ,args ,args ,required))
+                            `(,(standard-name s "ERROR") "No next method")))))
           (environment-local-functions env))
     (push (list (standard-name s "NEXT-METHOD-P") `(lambda () (not (not ,next))))
           (environment-local-functions env))
     (push (cons (standard-name s "CALL-NEXT-METHOD")
                 (lambda (form environment)
                   (declare (ignore environment))
-                  (list* (mop-symbol s "%CALL-NEXT") next (cdr form))))
+                  (if (null context)
+                      (list* (mop-symbol s "%CALL-NEXT") next (cdr form))
+                      (let ((temps (loop for x in (cdr form) collect (gensym "ARG"))))
+                        `(let ,(mapcar #'list temps (cdr form))
+                           (if ,next
+                               ,(if (and spread (null temps))
+                                    (spread-next-call s next spread)
+                                    `(,(mop-symbol s "%CALL-NEXT") ,next ,@temps))
+                               ,(if temps
+                                    `(,missing ,context ,@temps)
+                                    `(,(standard-name s "APPLY") (function ,missing) ,context
+                                      ,required))))))))
           (environment-macros env))
     (push (cons (standard-name s "NEXT-METHOD-P")
                 (lambda (form environment)
@@ -376,6 +450,11 @@ environment to lose. NIL for any other method."
                 (remove-if (lambda (row) (and (equal qualifier (first row))
                                               (equal specs (third row))))
                            (generic-plan-methods plan))))
+    ;; A method on SHARED-INITIALIZE or UPDATE-INSTANCE-FOR-REDEFINED-CLASS
+    ;; retires reader offsets cached for redefined classes.
+    (when (and early (session-function-publisher s))
+      (let ((note (gethash (mop-symbol s "%NOTE-UPDATE-METHODS") (session-helpers s))))
+        (when note (funcall note (generic-plan-state plan)))))
     method))
 
 (defun register-method (s name tail early &optional reader)
@@ -410,7 +489,9 @@ environment to lose. NIL for any other method."
          (w (session-world s))
          (body nil) (fields nil) (ignores-next nil)
          (next (gensym))
-         (*source-environment* (method-environment s next)))
+         (originals (method-originals args extra tail))
+         (*source-environment*
+           (method-environment s (method-context s next name qualifier specs args extra originals))))
     (unless (or (consp (fourth (generic-plan-signature plan)))
                 (member qualifier '(:primary :before :after :around append)))
       (error "Unsupported method qualifier ~S" qualifier))
@@ -419,8 +500,9 @@ environment to lose. NIL for any other method."
                        collect (pop tail))))
       (let ((params (list* next (append args bindings)))
             (forms (append decls
-                           (list (list* (standard-name s "BLOCK")
-                                        (if (consp name) (second name) name) tail)))))
+                           (bind-originals originals args
+                                           (list (list* (standard-name s "BLOCK")
+                                                        (if (consp name) (second name) name) tail))))))
         (when (and (not early) (session-native-file-p s))
           ;; Keep the lexical next-method continuation in scope while
           ;; emitting the native body. LOAD attaches it to the live plan.
@@ -469,7 +551,8 @@ environment to lose. NIL for any other method."
            (args (loop for p in parameters collect (if (consp p) (first p) p)))
            (specs (loop for p in parameters
                         collect (if (consp p) (method-specializer s (second p)) t)))
-           (next (gensym "NEXT")))
+           (next (gensym "NEXT"))
+           (originals (method-originals args extra tail)))
       ;; Adding the method checks QUALIFIER against the combination.
       (when (and (stringp (first tail)) (rest tail)) (pop tail))
       (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
@@ -479,8 +562,10 @@ environment to lose. NIL for any other method."
           (lambda (,next ,@args ,@bindings)
             (declare (ignorable ,next))
             ,@decls
-            (,*method-scope* ,next
-             (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail))))))))
+            (,*method-scope* ,(method-context s next name qualifier specs args extra originals)
+             ,@(bind-originals originals args
+                               `((,(standard-name s "BLOCK") ,(if (consp name) (second name) name)
+                                  ,@tail))))))))))
 
 (defun qualifier-count (tail)
   (loop for x in tail while (and x (atom x)) count t))
@@ -573,25 +658,35 @@ environment to lose. NIL for any other method."
 ;;; Standard generic functions whose standard method is a MOP library
 ;;; function taking the next method first: (NAME REQUIRED SIGNATURE
 ;;; METHOD SPECIALIZERS).
+;;; A generic that allows other keys has a standard method taking &REST.
 (defparameter *standard-generic-rows*
-  '(("UPDATE-INSTANCE-FOR-REDEFINED-CLASS" (instance added discarded plist) (0 :rest nil)
+  '(("UPDATE-INSTANCE-FOR-REDEFINED-CLASS" (instance added discarded plist) (0 :allow nil)
      "%STANDARD-UPDATE-INSTANCE-METHOD" (t t t t))
+    ;; Any initarg reaches it; its standard method takes &REST, so only
+    ;; other methods' keywords become valid initargs (CLHS 7.1.2).
+    ("SHARED-INITIALIZE" (instance slot-names) (0 :allow nil) "%STANDARD-SHARED-INITIALIZE" (t t))
+    ("UPDATE-INSTANCE-FOR-DIFFERENT-CLASS" (previous current) (0 :allow nil)
+     "%STANDARD-UPDATE-FOR-DIFFERENT-CLASS" (t t))
+    ("SLOT-MISSING" (class object slot-name operation) (1 nil nil) "%STANDARD-SLOT-MISSING" (t t t t))
+    ("NO-NEXT-METHOD" (generic-function method) (0 :rest nil) "%STANDARD-NO-NEXT-METHOD" (t t))
+    ("FUNCTION-KEYWORDS" (method) (0 nil nil) "%STANDARD-FUNCTION-KEYWORDS" (t))
+    ("MAKE-LOAD-FORM" (object) (1 nil nil) "%STANDARD-MAKE-LOAD-FORM" (t))
     ("MAKE-INSTANCES-OBSOLETE" (class) (0 nil nil) "%STANDARD-MAKE-INSTANCES-OBSOLETE" (t))
     ("COMPUTE-APPLICABLE-METHODS" (generic-function arguments) (0 nil nil)
      "%STANDARD-COMPUTE-APPLICABLE-METHODS" (t t))
     ("DESCRIBE-OBJECT" (object stream) (0 nil nil) "%STANDARD-DESCRIBE-OBJECT" (t t))
-    ;; The standard INITIALIZE-INSTANCE and REINITIALIZE-INSTANCE call it
-    ;; when a class has methods of its own (CLHS 7.1.5).
-    ;; Any initarg reaches it (slots' and other methods' keywords).
-    ("SHARED-INITIALIZE" (instance slot-names) (0 :allow nil)
-     "%STANDARD-SHARED-INITIALIZE" (t t))))
+    ("PRINT-OBJECT" (object stream) (0 nil nil) "%STANDARD-PRINT-OBJECT" (t t))))
 
 (defun standard-generic-plans (s)
   (loop for (name required signature method specs) in *standard-generic-rows*
         collect (let ((plan (ensure-generic-plan s (standard-name s name) required signature t nil)))
                   (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) specs)))
                                 (generic-plan-methods plan))
-                    (install-method-row s plan :primary (mop-symbol s method) specs signature nil))
+                    (install-method-row s plan :primary (mop-symbol s method) specs
+                                        (if (eq (second signature) :allow)
+                                            (list (first signature) :rest nil)
+                                            signature)
+                                        nil))
                   plan)))
 
 (defun emit-generic-entry (s plan)
@@ -628,7 +723,13 @@ environment to lose. NIL for any other method."
     nil t)
   (emit-generic-entry s (slot-unbound-plan s))
   (emit-generic-entry s (no-applicable-method-plan s))
-  (dolist (plan (standard-generic-plans s)) (emit-generic-entry s plan))
+  (dolist (plan (standard-generic-plans s))
+    (emit-generic-entry s plan)
+    ;; MAKE-INSTANCE's plans check SHARED-INITIALIZE's methods.
+    (when (eq (generic-plan-name plan) (standard-name s "SHARED-INITIALIZE"))
+      (install-definition s
+        `(,(standard-name s "DEFUN") ,(mop-symbol s "%SHARED-INITIALIZATION-STATE") ()
+          ',(generic-plan-state plan)) nil t)))
   (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%REINITIALIZATION-STATE") ()
       ',(generic-plan-state (initialization-plan s t))) nil t)

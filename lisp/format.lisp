@@ -330,7 +330,9 @@
   ;; the printer but have no standard objects or structures to print.
   (unless (fboundp '%object-print-parts) (%invalid-format control))
   (let ((out (%open)))
-    (unless (funcall '%run-user-print value out)
+    ;; A method sees the printer variables PRINC or PRIN1 bound.
+    (unless (let ((*print-escape* escape) (*print-readably* (and escape *print-readably*)))
+              (funcall '%run-user-print value out))
       (let ((parts (funcall '%object-print-parts value)))
         (if (eq (car parts) :structure)
             (progn
