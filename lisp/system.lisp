@@ -150,3 +150,11 @@
                (error "Don't know how to REQUIRE ~A" name)))
             (t (error "Don't know how to REQUIRE ~A" name))))
     nil))
+
+;;; Function objects for operators the compiler expands inline.
+(defun %values-list (list) (values-list list))
+
+(defun %make-string (size &key (initial-element nil supplied) (element-type 'character))
+  (if supplied
+      (make-string size :initial-element initial-element :element-type element-type)
+      (make-string size :element-type element-type)))

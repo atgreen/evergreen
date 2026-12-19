@@ -124,12 +124,12 @@ with tempfile.TemporaryDirectory() as directory:
     assert packets.stdout.splitlines() == ["(1 2 3 4 5)", "(42)", "NIL", "(1 2 3 4)"], packets
     assert not packets.stderr, packets
 
-    def run(forms, *, quiet=True):
+    def run(forms, *, quiet=True, warnings=()):
         if quiet:
             forms = "(progn (setf *compile-verbose* nil) (values))\n" + forms
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,
                            capture_output=True, timeout=90)
-        assert p.returncode == 0 and not p.stderr, p
+        assert p.returncode == 0 and p.stderr.splitlines() == list(warnings), p
         return p.stdout.splitlines()
 
     # Check the interactive and FASL paths, including zero values,
@@ -688,7 +688,7 @@ with tempfile.TemporaryDirectory() as directory:
 (let ((later 10)) (read-later))
 (makunbound 'later)
 (handler-case (read-later) (unbound-variable () :missing))
-""") == [
+""", warnings=["WARNING: undefined variable: LATER"] * 2) == [
         "READ-LATER", "LATER", "WRITE-LATER", "21", "(7 21)", "42", "21",
         "LATER", "10", "LATER", ":MISSING",
     ]
@@ -828,7 +828,8 @@ with tempfile.TemporaryDirectory() as directory:
 
     forward = work / "forward.lisp"
     forward.write_text("(defun read-forward () *forward-value*)")
-    run('(compile-file "forward.lisp")')
+    run('(compile-file "forward.lisp")',
+        warnings=["WARNING: undefined variable: *FORWARD-VALUE*"])
     forward.unlink()
     assert run("""
 (load "forward.fasl")

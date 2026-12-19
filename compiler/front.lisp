@@ -1831,7 +1831,9 @@ slots. Assign each ID before following any edge, including backedges."
                 (constant x))
                ((and (atom x) (pathname-literal (session-world s) x)) (constant x))
                ((md-array-literal-p x) (constant x))
-               ((free-variable-p x) (special-read (symbol-index s x)))
+               ((free-variable-p x)
+                (note-undefined-variable s x)
+                (special-read (symbol-index s x)))
                ((and (atom x) (not (symbolp x)) helper-slot (live-literal-session-p s))
                 (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
@@ -2075,11 +2077,7 @@ slots. Assign each ID before following any edge, including backedges."
                 (let ((value (gensym "REQUIRED")))
                   ;; Like the primitive, return the checked value.
                   (expr `(let ((,value ,(second x)))
-                           (if ,value ,value
-                               (,(standard-name s "ERROR") ',(standard-name s "SIMPLE-TYPE-ERROR")
-                                :datum nil :expected-type nil
-                                :format-control "Requirement ~S failed"
-                                :format-arguments (list ',(second x)))))
+                           (if ,value ,value ,(require-failure s (second x))))
                         vars)))
                ((member (car x) require-ops)
                 (new :vector-call :require (expr (second x) vars)))
@@ -2254,7 +2252,10 @@ slots. Assign each ID before following any edge, including backedges."
                         (return-from expanded-expr-1
                           (apply #'new :call (cdr slot) (expr rhs vars) saved)))))
                   (let ((dst (or (assoc place vars)
-                                 (and (or (globally-special-p s place) (free-variable-p place))
+                                 (and (or (globally-special-p s place)
+                                          (and (free-variable-p place)
+                                               (progn (check-variable-lock s place "Assigning")
+                                                      (note-undefined-variable s place) t)))
                                       (list place :special (symbol-index s place))))))
                     (unless dst (error "Unsupported seed place ~S" place))
                     (let ((src (expr rhs vars)))
@@ -2962,6 +2963,57 @@ slots. Assign each ID before following any edge, including backedges."
               (dolist (label check-labels) (setf (gethash label internal) t))
               (pack-local-homes core internal)))
           (values core (mapcar #'car captures)))))))
+
+(defun require-type-check (s form)
+  ;; (VARIABLE . TYPE) when FORM only tests a variable's type, as
+  ;; (TYPEP X 'TYPE) or a type predicate such as (LISTP X) does.
+  (when (and (consp form) (symbolp (car form)) (consp (cdr form))
+             (symbolp (second form)) (second form) (not (keywordp (second form)))
+             (not (eq (second form) t)))
+    (let ((op (car form)) (var (second form)))
+      (cond ((and (member op (list 'typep (standard-name s "TYPEP")))
+                  (consp (cddr form)) (null (cdddr form))
+                  (consp (third form)) (eq (car (third form)) 'quote))
+             (cons var (second (third form))))
+            ((null (cddr form))
+             (let ((type (cdr (assoc (symbol-name op)
+                                     '(("LISTP" . "LIST") ("CONSP" . "CONS") ("SYMBOLP" . "SYMBOL")
+                                       ("STRINGP" . "STRING") ("CHARACTERP" . "CHARACTER")
+                                       ("FUNCTIONP" . "FUNCTION") ("INTEGERP" . "INTEGER")
+                                       ("%INTEGERP" . "INTEGER") ("FLOATP" . "FLOAT") ("%FLOATP" . "FLOAT")
+                                       ("RATIONALP" . "RATIONAL") ("%RATIONALP" . "RATIONAL")
+                                       ("REALP" . "REAL") ("NUMBERP" . "NUMBER")
+                                       ("SIMPLE-VECTOR-P" . "SIMPLE-VECTOR") ("VECTORP" . "VECTOR")
+                                       ("%VECTORP" . "VECTOR") ("BIT-VECTOR-P" . "BIT-VECTOR")
+                                       ("SIMPLE-BIT-VECTOR-P" . "SIMPLE-BIT-VECTOR")
+                                       ("SIMPLE-STRING-P" . "SIMPLE-STRING") ("ARRAYP" . "ARRAY")
+                                       ("HASH-TABLE-P" . "HASH-TABLE") ("%TABLE-P" . "HASH-TABLE")
+                                       ("PACKAGEP" . "PACKAGE") ("KEYWORDP" . "KEYWORD")
+                                       ("STREAMP" . "STREAM"))
+                                     :test #'string=))))
+               (when type (cons var (standard-name s type)))))))))
+
+(defun require-failure (s test)
+  ;; A failed library precondition. A lone type test of a variable
+  ;; signals a TYPE-ERROR with the value and its expected type; any other
+  ;; precondition reports the first checked value.
+  (let* ((conjuncts (if (and (consp test) (member (car test) (list 'and (standard-name s "AND"))))
+                        (cdr test) (list test)))
+         (checks (loop for c in conjuncts
+                       for check = (require-type-check s c)
+                       when check collect (cons c check)))
+         (fallback `(,(standard-name s "ERROR") ',(standard-name s "SIMPLE-TYPE-ERROR")
+                     :datum ,(cadar checks) :expected-type nil
+                     :format-control "Requirement ~S failed"
+                     :format-arguments (list ',test))))
+    ;; Re-testing several conjuncts inline keeps hot library functions
+    ;; such as %ASH out of T2, so only a lone type test names its type.
+    (if (and checks (null (cdr conjuncts)))
+        (destructuring-bind (form var . type) (first checks)
+          (declare (ignore form))
+          `(,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+            :datum ,var :expected-type ',type))
+        fallback)))
 
 (defun primitive-adapter (s name &optional slots)
   ;; Only address-taken primitives need callable bodies. Keep the same

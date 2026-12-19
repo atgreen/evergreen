@@ -689,11 +689,26 @@
 
 (defun %set (symbol value)
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%check-value-lock symbol "Assigning")
   (%write-cell symbol value))
 
 (defun %makunbound (symbol)
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%check-value-lock symbol "Unbinding")
   (%clear-cell symbol))
+
+;;; COMMON-LISP is locked (CLHS 11.1.2.1.2): only its variables, the
+;;; *EARMUFFED* symbols and the REPL history, take values.
+(defun %check-value-lock (symbol what)
+  (when (eq (symbol-package symbol) (find-package "COMMON-LISP"))
+    (let* ((name (symbol-name symbol)) (n (length name)))
+      (unless (or (and (> n 1) (eql (char name 0) #\*) (eql (char name (- n 1)) #\*))
+                  (%member-test name '("+" "++" "+++" "-" "*" "**" "***" "/" "//" "///")
+                                (lambda (a b) (string= a b))))
+        (error 'egcl-ext:package-locked-error
+               :package (symbol-package symbol)
+               :format-control "~A ~S violates the lock on package COMMON-LISP."
+               :format-arguments (list what symbol))))))
 
 (defun %symbol-plist (symbol)
   (%require (symbolp symbol))

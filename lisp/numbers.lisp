@@ -172,8 +172,9 @@
     product))
 
 (defun %byte (size position)
-  (%require (and (typep size '(integer 0 4611686018427387903))
-                 (typep position '(integer 0 4611686018427387903))))
+  ;; Separate checks, so a failure names the offending argument.
+  (%require (typep size '(integer 0 4611686018427387903)))
+  (%require (typep position '(integer 0 4611686018427387903)))
   (cons size position))
 
 (defun %extract-bits (size position number)

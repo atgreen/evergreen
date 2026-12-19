@@ -30,6 +30,11 @@
                 (progn (%write-cdr tail value)
                        (setf tail (%last value))))))
       (setf lists (%cdrs lists)))
+    ;; A list argument ends in NIL: an atom or dotted tail is an error.
+    (loop while lists do
+      (unless (listp (car lists))
+        (error 'type-error :datum (car lists) :expected-type 'list))
+      (setf lists (cdr lists)))
     (if (eq mode :side) first (cdr head))))
 
 (defun %maplist (fn first &rest more) (%map-tails :collect fn first more))
