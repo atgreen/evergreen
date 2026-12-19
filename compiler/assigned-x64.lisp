@@ -269,6 +269,15 @@
   (restore-tagged-homes c core recipe load store)
   (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
 
+(defun entry-octet-layout-p (machine op)
+  ;; A phi can carry a replacement vector, even in the same home.
+  ;; Only copies of the exact checked SSA argument inherit its layout.
+  (let ((check (first (machine-function-entry-checks machine))))
+    (when (and (consp (cdr check)) (eq (second check) :octets))
+      (let ((owner (copy-source (first (machine-op-inputs op)))))
+        (and (eq :entry (ssa-name-origin owner))
+             (= (ssa-name-variable owner) (first check)))))))
+
 (defun encode-guarded-operation (machine op c load store &optional forward)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
@@ -290,10 +299,11 @@
             (move '(:reg 0) src)
             (egcl.abi::emit-fixnum-guard c 0 255 fail)
             (move '(:reg 0) (assigned-location plan owner at))
-            (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
-            (egcl.abi::octets c #x83 #x78 (- 256 egcl.abi::+heap-tag+)
-                              egcl.abi::+octet-vector-layout+)
-            (branch #x85 fail)
+            (unless (entry-octet-layout-p machine op)
+              (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+              (egcl.abi::octets c #x83 #x78 (- 256 egcl.abi::+heap-tag+)
+                                egcl.abi::+octet-vector-layout+)
+              (branch #x85 fail))
             (egcl.abi::check-array-index
              c (lambda () (move '(:reg 11) (assigned-location plan index at))) fail)
             ;; Untag the index and address the byte. There is no poll
@@ -321,9 +331,11 @@
           (if (eq kind :guard-aref)
               (let ((layout (machine-op-immediate op)))
                 (move '(:reg 0) lhs)
-                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
-                (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+)) layout)
-                (branch #x85 fail)
+                (unless (and (= layout egcl.abi::+octet-vector-layout+)
+                             (entry-octet-layout-p machine op))
+                  (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+                  (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+)) layout)
+                  (branch #x85 fail))
                 (egcl.abi::check-array-index c (lambda () (move '(:reg 11) rhs)) fail
                                              (logbitp 1 (machine-op-fixnum-mask op)))
                 (egcl.abi::emit-array-payload c layout)
@@ -475,7 +487,13 @@
         ;; array guard carries (home kind minimum original-site).
         (sampled (and (consp (cdar checks)) (first checks))))
     (when sampled
-      (assert (and (member (second sampled) '(:octets :vector)) (null (rest checks)))))
+      (assert (and (member (second sampled) '(:octets :vector))
+                   (every (lambda (check) (null (cdr check))) (rest checks))))
+      ;; Keep the unsampled declaration miss separate from the
+      ;; site-specific layout miss so only the latter suppresses it.
+      (when (rest checks)
+        (x64-entry-checks c core (rest checks) load id inline-encoder helper-backoff)
+        (setf checks (list sampled))))
     (flet ((reject (cc)
              (egcl.abi::octets c #x0f cc)
              (egcl.abi::reference c 0 fail)))
@@ -596,6 +614,27 @@
               (unless entry (setf entry (gensym)))
               (if stub (setf (third stub) entry) (setf (gethash id targets) entry)))))))
     entry))
+
+(defun x64-character-codes (cfg schedule)
+  ;; Adjacent checked operations are in separate blocks. Use the
+  ;; fixnum representation across their normal edge only when no
+  ;; other consumer needs the intermediate character.
+  (let ((leaves (move-schedule-leaves schedule)) codes)
+    (dolist (block (cfg-blocks cfg))
+      (let* ((read (car (last (bb-instructions block))))
+             (edge (and read (member (instruction-op read) '(:char :schar))
+                        (find :next (bb-outgoing block) :key #'arc-kind)))
+             (next (and edge (arc-to edge)))
+             (code (and next (not (rest (bb-incoming next))) (first (bb-instructions next)))))
+        (when (and code (eq (instruction-op code) :char-code))
+          (let ((home (first (instruction-args read)))
+                (from (instruction-id read)) (to (instruction-id code)))
+            (when (and (= home (second (instruction-args code)))
+                       (not (mask-member-p home (instruction-live-after code)))
+                       (gethash from leaves) (gethash to leaves))
+              (unless codes (setf codes (make-hash-table)))
+              (setf (gethash from codes) t (gethash to codes) t))))))
+    codes))
 
 (defun x64-scalar-stores (machine schedule)
   ;; Keep the ordinary CODE-CHAR and SETF entry PCs for recovery. A direct
@@ -2711,6 +2750,8 @@
                           (x64-zero-branches machine schedule)))
          (predicate-branches (unless (or force-exit (cfg-origins cfg))
                                (x64-predicate-branches cfg schedule)))
+         (character-codes (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
+                            (x64-character-codes cfg schedule)))
          (scalar-stores (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
                           (x64-scalar-stores machine schedule)))
          (numeric-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
@@ -2910,6 +2951,12 @@
                              (encode-assigned-move c homes load store '(:reg 11) (third inputs))
                              (egcl.abi::octets c #x41 #xc1 #xeb 4 #x44 #x89 #x18)
                              (when dst (encode-assigned-move c homes load store dst (third inputs)))))
+                          ((and (eq (first detail) :char-code) character-codes (gethash id character-codes))
+                           (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                                  (dst (assigned-leaf-output leaf)))
+                             (when dst
+                               (encode-assigned-move c homes load store dst
+                                                     (first (assigned-leaf-inputs leaf))))))
                           ((member (first detail) '(:char :schar))
                            (let* ((leaf (gethash id (move-schedule-leaves schedule)))
                                   (inputs (assigned-leaf-inputs leaf))
@@ -2929,7 +2976,8 @@
                                  (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ miss)
                                  (index))
                                (egcl.abi::emit-string-ref
-                                c #'index miss simple (logbitp 1 (assigned-leaf-fixnum-mask leaf))))
+                                c #'index miss simple (logbitp 1 (assigned-leaf-fixnum-mask leaf))
+                                (and character-codes (gethash id character-codes))))
                              (when dst (encode-assigned-move c homes load store dst '(:reg 0)))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                               detail c homes load store

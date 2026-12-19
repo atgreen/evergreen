@@ -476,7 +476,7 @@
   (cond ((or (= layout +octet-vector-layout+) (= layout +bit-vector-layout+)) (octets c #x48 #xd1 #xe0))
         ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
-(defun emit-string-ref (c load-index failure &optional unwrapped known-fixnum)
+(defun emit-string-ref (c load-index failure &optional unwrapped known-fixnum code)
   (unless unwrapped (resolve-array-index c load-index failure))
   (let ((narrow (fresh-label)) (medium (fresh-label)) (tag (fresh-label)))
     (flet ((branch (cc label)
@@ -498,7 +498,7 @@
       (mark-label c narrow)
       (emit-array-payload c +latin1-string-layout+)
       (mark-label c tag)
-      (emit-array-tag c +string-layout+))))
+      (if code (octets c #xd1 #xe0) (emit-array-tag c +string-layout+)))))
 
 (defun emit-helper (c offset)
   (octets c #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15 then call [r15+disp32]

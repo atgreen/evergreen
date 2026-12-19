@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [shifts and byte writes](#shifts-and-byte-writes), [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
+New results appear first. Jump to [direct character codes and byte-vector entry checks](#direct-character-codes-and-byte-vector-entry-checks),
+[shifts and byte writes](#shifts-and-byte-writes), [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
 [direct character writes](#direct-character-writes),
 [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
 [Babel compiler changes](#keeping-byte-ranges-through-branches),
@@ -16,6 +17,49 @@ New results appear first. Jump to [shifts and byte writes](#shifts-and-byte-writ
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct character codes and byte-vector entry checks
+
+![Warmed Babel and gzip elapsed times](babel-direct-codes.svg)
+
+Compared with de931eef9, the two changes together cut warmed Babel
+time by **5.97%** at the median of six paired comparisons. Every
+group improved. The 95% bootstrap interval was 5.50–17.78%. EGCL
+still took **2.56×** as long as SBCL at the median of the six
+within-group ratios. Compare bars within each row because the shared
+host changed speed during testing.
+
+Checking one byte-vector layout on loop entry alone improved four
+of six groups by a median 3.72% (interval −6.25% to 7.09%).
+The trial with both changes used fresh processes. It also removed
+the character tag round trip from adjacent string reads and
+`CHAR-CODE` when the character has no other use.
+
+| Hot path | EGCL before | EGCL after | SBCL |
+| --- | --- | --- | --- |
+| Byte-vector access | Test heap tag and layout on each access | Check the original argument on entry, retain index and write-value checks | Check the index and access the byte |
+| UTF-16LE octet count | Tag a character, check the tag and unpack it | Shift the loaded scalar once for the fixnum tag | Use the scalar directly |
+
+[Matched profiles and differential flamegraph](babel-direct-codes-flames.svg)
+show the UTF-8 decoder still leading EGCL at 154 of 851 samples.
+Retired instructions per warmed request went from 2.760 billion
+to 2.568 billion with the entry check and 2.463 billion with both
+changes. SBCL retired 718 million. The final build added a check
+for an unused destination in the compiler. It produced the same
+eight converter sizes and retired 2.463 billion instructions again.
+
+**Gzip was inconclusive.** It took 190.13 → 190.83 ms in one pair
+and 193.26 → 188.57 ms in the reversed pair. Each process ran
+108 warmups and 18 timed requests with 115 stable T2 entries
+in Chipz and Salza2.
+
+[Raw timings](babel-direct-codes.csv) cover both trials on CPU 4 of
+a shared x86-64 Linux host. Each used all six launch orders of the
+two EGCL builds and SBCL 2.6.11. After 16 warmups per process,
+ten timed rounds alternated direction. All eight Babel converters
+remained in T2. Intervals resample the six paired changes in process
+medians 10,000 times. Counters and stacks came from separate runs
+after 12 warmups.
 
 ## Shifts and byte writes
 
