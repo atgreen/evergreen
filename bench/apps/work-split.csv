@@ -1,0 +1,92 @@
+app,launch,engine,group,million_instructions,cpu_samples,normalized_ms,profile_user_ms
+json,A,EGCL,Calls and frames,1260.10067,222,258.41691,228.99713
+json,A,EGCL,Other generated,5166.44659,532,619.26934,548.76791
+json,A,EGCL,Other sampled PCs,0,8,9.31232,8.25215
+json,A,EGCL,Residual,380.32603,0,0.0,0.0
+json,A,EGCL,Runtime and external,9335.43789,1085,1262.98352,1119.19771
+json,A,EGCL,Stack moves,4226.5806,551,641.3861,568.36676
+json,A,EGCL,Tests and branches,5161.214,384,446.9914,396.10315
+json,A,EGCL,Unmapped,24.96255,10,11.6404,10.31519
+json,A,SBCL,Calls and frames,940.93954,124,139.95914,115.89377
+json,A,SBCL,Other generated,3460.07209,324,365.69969,302.8192
+json,A,SBCL,Other sampled PCs,0,5,5.64351,4.67314
+json,A,SBCL,Residual,252.50758,0,0.0,0.0
+json,A,SBCL,Runtime and external,844.12975,249,281.04699,232.72217
+json,A,SBCL,Stack moves,967.73958,83,93.68233,77.57406
+json,A,SBCL,Tests and branches,2235.4032,172,194.13687,160.75587
+json,A,SBCL,Unmapped,136.9382,22,24.83146,20.5618
+json,B,EGCL,Calls and frames,1218.16493,228,249.44785,235.46012
+json,B,EGCL,Other generated,5111.71706,552,603.92638,570.06135
+json,B,EGCL,Other sampled PCs,0,11,12.03476,11.35992
+json,B,EGCL,Residual,341.00458,0,0.0,0.0
+json,B,EGCL,Runtime and external,9609.76619,1060,1159.7137,1094.68303
+json,B,EGCL,Stack moves,4054.21513,648,708.95706,669.20245
+json,B,EGCL,Tests and branches,5134.20302,424,463.88548,437.87321
+json,B,EGCL,Unmapped,55.90837,11,12.03476,11.35992
+json,B,SBCL,Calls and frames,968.21088,119,143.31183,110.6828
+json,B,SBCL,Other generated,3617.74521,311,374.53763,289.26344
+json,B,SBCL,Other sampled PCs,0,9,10.83871,8.37097
+json,B,SBCL,Residual,-27.11362,0,0.0,0.0
+json,B,SBCL,Runtime and external,909.63754,248,298.66667,230.66667
+json,B,SBCL,Stack moves,973.37811,72,86.70968,66.96774
+json,B,SBCL,Tests and branches,2248.83557,160,192.68817,148.8172
+json,B,SBCL,Unmapped,146.92628,11,13.24731,10.23118
+babel,A,EGCL,Calls and frames,1.58076,3,0.14039,0.12814
+babel,A,EGCL,Other generated,1159.72042,1804,84.42235,77.05738
+babel,A,EGCL,Other sampled PCs,0,6,0.28078,0.25629
+babel,A,EGCL,Residual,23.77897,0,0.0,0.0
+babel,A,EGCL,Runtime and external,59.39283,237,11.09096,10.12339
+babel,A,EGCL,Stack moves,247.51336,747,34.95759,31.9079
+babel,A,EGCL,Tests and branches,793.00146,622,29.10793,26.56856
+babel,A,SBCL,Calls and frames,1.78473,2,0.10076,0.08081
+babel,A,SBCL,Other generated,375.6032,824,41.51134,33.29555
+babel,A,SBCL,Other sampled PCs,0,3,0.15113,0.12122
+babel,A,SBCL,Residual,69.2492,0,0.0,0.0
+babel,A,SBCL,Runtime and external,7.93283,152,7.65743,6.1419
+babel,A,SBCL,Stack moves,9.9252,8,0.40302,0.32326
+babel,A,SBCL,Tests and branches,250.18483,201,10.12594,8.12185
+babel,A,SBCL,Unmapped,0.02748,1,0.05038,0.04041
+babel,B,EGCL,Calls and frames,2.16859,3,0.13374,0.12765
+babel,B,EGCL,Other generated,1212.22394,1898,84.6141,80.75799
+babel,B,EGCL,Other sampled PCs,0,8,0.35665,0.34039
+babel,B,EGCL,Residual,-66.23777,0,0.0,0.0
+babel,B,EGCL,Runtime and external,56.77166,260,11.59097,11.06274
+babel,B,EGCL,Stack moves,235.44484,771,34.37169,32.80527
+babel,B,EGCL,Tests and branches,844.61142,649,28.93285,27.6143
+babel,B,SBCL,Calls and frames,1.11593,2,0.09077,0.081
+babel,B,SBCL,Other generated,404.165,900,40.8472,36.45045
+babel,B,SBCL,Other sampled PCs,0,2,0.09077,0.081
+babel,B,SBCL,Residual,39.8666,0,0.0,0.0
+babel,B,SBCL,Runtime and external,6.89997,158,7.17095,6.39908
+babel,B,SBCL,Stack moves,7.57923,6,0.27231,0.243
+babel,B,SBCL,Tests and branches,255.06068,253,11.4826,10.24663
+babel,B,SBCL,Unmapped,0.01911,1,0.04539,0.0405
+ppcre,A,EGCL,Calls and frames,319.59072,267,62.14174,54.32165
+ppcre,A,EGCL,Other generated,1655.10126,787,183.16684,160.11663
+ppcre,A,EGCL,Other sampled PCs,0,7,1.62918,1.42416
+ppcre,A,EGCL,Residual,119.07758,0,0.0,0.0
+ppcre,A,EGCL,Runtime and external,2572.84488,1116,259.73849,227.0523
+ppcre,A,EGCL,Stack moves,1582.56153,1168,271.841,237.6318
+ppcre,A,EGCL,Tests and branches,1568.97987,479,111.48274,97.45345
+ppcre,A,SBCL,Calls and frames,199.84304,110,32.35294,22.18487
+ppcre,A,SBCL,Other generated,984.27486,346,101.76471,69.78151
+ppcre,A,SBCL,Residual,40.87681,0,0.0,0.0
+ppcre,A,SBCL,Runtime and external,19.03267,50,14.70588,10.08403
+ppcre,A,SBCL,Stack moves,243.04005,67,19.70588,13.51261
+ppcre,A,SBCL,Tests and branches,631.01205,129,37.94118,26.01681
+ppcre,A,SBCL,Unmapped,40.28473,12,3.52941,2.42017
+ppcre,B,EGCL,Calls and frames,320.3476,228,57.90476,46.78442
+ppcre,B,EGCL,Other generated,1667.24442,697,177.01587,143.02078
+ppcre,B,EGCL,Other sampled PCs,0,5,1.26984,1.02597
+ppcre,B,EGCL,Residual,114.6989,0,0.0,0.0
+ppcre,B,EGCL,Runtime and external,2552.04093,1068,271.2381,219.14805
+ppcre,B,EGCL,Stack moves,1586.6261,1019,258.79365,209.09351
+ppcre,B,EGCL,Tests and branches,1577.274,448,113.77778,91.92727
+ppcre,B,SBCL,Calls and frames,202.64491,107,33.99395,21.5295
+ppcre,B,SBCL,Other generated,964.64935,307,97.53404,61.77156
+ppcre,B,SBCL,Other sampled PCs,0,3,0.9531,0.60363
+ppcre,B,SBCL,Residual,60.89736,0,0.0,0.0
+ppcre,B,SBCL,Runtime and external,16.77657,51,16.20272,10.26172
+ppcre,B,SBCL,Stack moves,252.99502,64,20.33283,12.87746
+ppcre,B,SBCL,Tests and branches,620.06663,118,37.48865,23.74281
+ppcre,B,SBCL,Unmapped,40.32633,11,3.4947,2.21331

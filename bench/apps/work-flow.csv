@@ -1,0 +1,31 @@
+app,launch,pattern,million
+json,A,same register,272.8644
+json,A,different register,210.6274
+json,A,store zero,780.9184
+json,A,store NIL,236.2054
+json,A,same value twice,337.133
+json,B,same register,264.4123
+json,B,different register,203.2073
+json,B,store zero,713.2486
+json,B,store NIL,234.5455
+json,B,same value twice,317.2064
+babel,A,same register,0.9969
+babel,A,different register,24.005
+babel,A,store zero,0.1229
+babel,A,store NIL,21.2941
+babel,A,same value twice,0.256
+babel,B,same register,1.1952
+babel,B,different register,22.21
+babel,B,store zero,0.452
+babel,B,store NIL,19.0265
+babel,B,same value twice,0.4492
+ppcre,A,same register,101.8551
+ppcre,A,different register,65.8652
+ppcre,A,store zero,308.6338
+ppcre,A,store NIL,50.1969
+ppcre,A,same value twice,100.9682
+ppcre,B,same register,102.706
+ppcre,B,different register,66.4718
+ppcre,B,store zero,309.7749
+ppcre,B,store NIL,50.3899
+ppcre,B,same value twice,100.4921
