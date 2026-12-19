@@ -1601,7 +1601,27 @@ fn publish(
     cell.store(value, Ordering::Release);
 }
 
+/// While a saved image's helpers are linked, nothing runs them. Their
+/// text is packed into one run, made executable once at the end, and
+/// their profile counters go to a separate writable area beyond the
+/// largest the text can grow: no `mprotect` and no partly used page for
+/// each body.
+struct ProtectionBatch {
+    /// Text is writable from where the batch began to here.
+    text_writable_end: usize,
+    /// Where the counter area begins, past the most text the batch holds.
+    data_begin: usize,
+    data_next: usize,
+    data_writable_end: usize,
+    /// Text ranges to make executable, in increasing order.
+    executable: Vec<(usize, usize)>,
+}
+
+/// A batch makes this much more of the window writable at a time.
+const BATCH_STEP: usize = 64 << 20;
+
 pub struct Window {
+    protection_batch: Option<ProtectionBatch>,
     closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
@@ -1788,6 +1808,7 @@ impl Window {
             team: team::Team::default(),
             packets: Packets::default(),
             inline_data: Vec::new(),
+            protection_batch: None,
             environment_writable: false,
             before_env_write: None,
             directory_writable: false,
@@ -2025,6 +2046,101 @@ impl Window {
             .ok_or(LoadError::Bounds)?
             .store(list, Ordering::Release);
         Ok(())
+    }
+
+    /// Install helper bodies, at most TEXT_BOUND bytes of text, without
+    /// changing page protection for each, until `end_protection_batch`.
+    /// Nothing may run code installed meanwhile.
+    pub(super) fn begin_protection_batch(&mut self, text_bound: usize) -> Result<(), LoadError> {
+        debug_assert!(self.next.is_multiple_of(PAGE));
+        let data_begin = self
+            .next
+            .checked_add(text_bound)
+            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .filter(|&n| n < WINDOW)
+            .ok_or(LoadError::Memory)?;
+        self.protection_batch = Some(ProtectionBatch {
+            text_writable_end: self.next,
+            data_begin,
+            data_next: data_begin,
+            data_writable_end: data_begin,
+            executable: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Make the batch's text executable, a run of adjacent bodies at a
+    /// time, and return the unused writable tails to no access. Later
+    /// bodies go after the counter area.
+    pub(super) fn end_protection_batch(&mut self) -> Result<(), LoadError> {
+        let Some(batch) = self.protection_batch.take() else { return Ok(()) };
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (start, size) in batch.executable {
+            match runs.last_mut() {
+                Some((_, end)) if *end == start => *end = start + size,
+                _ => runs.push((start, start + size)),
+            }
+        }
+        for (start, end) in runs {
+            let (from, to) = (start / PAGE * PAGE, end.next_multiple_of(PAGE));
+            self.protect(from, to - from, RX)?;
+        }
+        let text_end = self.next.next_multiple_of(PAGE);
+        if batch.text_writable_end > text_end {
+            self.protect(text_end, batch.text_writable_end - text_end, NONE)?;
+        }
+        let data_end = batch.data_next.next_multiple_of(PAGE);
+        if batch.data_writable_end > data_end {
+            self.protect(data_end, batch.data_writable_end - data_end, NONE)?;
+        }
+        self.next = data_end;
+        Ok(())
+    }
+
+    /// Make a new body's pages writable.
+    fn open_body(&mut self, start: usize, size: usize) -> Result<(), LoadError> {
+        let Some(batch) = self.protection_batch.as_mut() else {
+            return self.protect(start, size, RW);
+        };
+        let (text, limit) = (&mut batch.text_writable_end, batch.data_begin);
+        Self::extend_writable(self.base, text, start, size, limit)
+    }
+
+    /// Make a batched body's packed text and its counters writable.
+    fn open_batched(&mut self, text: usize, n: usize, data: usize, size: usize) -> Result<(), LoadError> {
+        let batch = self.protection_batch.as_mut().ok_or(LoadError::Format)?;
+        if text + n > batch.data_begin {
+            return Err(LoadError::Memory);
+        }
+        Self::extend_writable(self.base, &mut batch.text_writable_end, text, n, batch.data_begin)?;
+        Self::extend_writable(self.base, &mut batch.data_writable_end, data, size, WINDOW)
+    }
+
+    fn extend_writable(base: NonNull<u8>, writable_end: &mut usize, start: usize, size: usize, limit: usize) -> Result<(), LoadError> {
+        let end = start + size;
+        if end > *writable_end {
+            let from = (*writable_end).max(start / PAGE * PAGE);
+            let to = end.next_multiple_of(PAGE).max(*writable_end + BATCH_STEP).min(limit);
+            if to < end {
+                return Err(LoadError::Memory);
+            }
+            if unsafe { mprotect(base.as_ptr().add(from), to - from, RW) } != 0 {
+                return Err(LoadError::Memory);
+            }
+            *writable_end = to;
+        }
+        Ok(())
+    }
+
+    /// Make a new body's text executable, now or when the batch ends.
+    fn seal_body(&mut self, start: usize, size: usize) -> Result<(), LoadError> {
+        match self.protection_batch.as_mut() {
+            Some(batch) => {
+                batch.executable.push((start, size));
+                Ok(())
+            }
+            None => self.protect(start, size, RX),
+        }
     }
 
     fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
@@ -2270,10 +2386,16 @@ impl Window {
         if !obj.metadata.osr_entries.is_empty() && baseline.is_none() {
             return Err(LoadError::Resume);
         }
+        // A batched helper packs its text and keeps its counters apart.
+        // Any other body during a batch starts on a page of its own.
+        let batched = self.protection_batch.is_some() && matches!(mode, LinkMode::Helper) && offset == 0;
+        if self.protection_batch.is_some() && !batched {
+            self.next = self.next.next_multiple_of(PAGE);
+        }
         let page = self.next;
         let start = page + offset;
         let packed = matches!(mode, LinkMode::Packed { .. });
-        let n = (offset + obj.text.len()).next_multiple_of(if packed { 16 } else { PAGE });
+        let n = (offset + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { PAGE });
         let revocable = obj
             .patches
             .iter()
@@ -2325,7 +2447,14 @@ impl Window {
             obj.metadata.definition
         };
         let mut new_sites = Vec::new();
-        let data_start = page + n + guard_bytes;
+        let batched = batched && guard_bytes == 0;
+        if self.protection_batch.is_some() && !batched && !page.is_multiple_of(PAGE) {
+            return Err(LoadError::Bounds);
+        }
+        let data_start = match &self.protection_batch {
+            Some(batch) if batched => batch.data_next,
+            _ => page + n + guard_bytes,
+        };
         let mut text = obj.text.to_vec();
         let mut guard_slots = Vec::new();
         let mut next_arity = None;
@@ -2488,7 +2617,8 @@ impl Window {
             let end = (p + 8).min(text.len());
             relative_field(start + p, target, &mut text[p..end])?;
         }
-        let data_size = (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(PAGE);
+        let data_size = (new_sites.len() * size_of::<profile::Counts>())
+            .next_multiple_of(if batched { 16 } else { PAGE });
         if data_size > WINDOW - data_start {
             return Err(LoadError::Memory);
         }
@@ -2504,8 +2634,10 @@ impl Window {
             if data_start > end || guard_bytes != 0 || data_size != 0 {
                 return Err(LoadError::Bounds);
             }
+        } else if batched {
+            self.open_batched(page, n, data_start, data_size)?;
         } else {
-            self.protect(page, n + guard_bytes + data_size, RW)?;
+            self.open_body(page, n + guard_bytes + data_size)?;
         }
         unsafe { self.initialize_profiles(&new_sites) };
         if !guards.is_empty() {
@@ -2544,7 +2676,7 @@ impl Window {
             egcl_sync_text(dest, dest.add(text.len()));
             dest
         };
-        if !packed && let Err(e) = self.protect(page, n, RX) {
+        if !packed && let Err(e) = self.seal_body(page, n) {
             self.protect(page, n + guard_bytes + data_size, NONE)?;
             return Err(e);
         }
@@ -2554,7 +2686,14 @@ impl Window {
             environment: 0,
             version: (u64::from(callable_definition) << 32) | u64::from(obj.metadata.revision),
         });
-        self.next = data_start + data_size;
+        if batched {
+            self.next = page + n;
+            if let Some(batch) = self.protection_batch.as_mut() {
+                batch.data_next = data_start + data_size;
+            }
+        } else {
+            self.next = data_start + data_size;
+        }
         self.profiles.extend(new_sites);
         let id = self.bodies.len();
         for slot in dependencies {

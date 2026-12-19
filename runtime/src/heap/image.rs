@@ -24,8 +24,33 @@ fn pointer(v: usize) -> bool {
     )
 }
 fn checksum(bytes: &[u8]) -> usize {
+    // Hash fixed-size chunks on all cores, then the chunk hashes in order,
+    // so the value does not depend on the core count. Checking a whole
+    // image at startup was a tenth of it.
+    const CHUNK: usize = 8 << 20;
+    let hash = |part: &[u8]| {
+        let mut h = DefaultHasher::new();
+        h.write(part);
+        h.finish()
+    };
+    let chunks: Vec<&[u8]> = bytes.chunks(CHUNK).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(chunks.len()).max(1);
+    let parts: Vec<u64> = if threads == 1 {
+        chunks.iter().map(|c| hash(c)).collect()
+    } else {
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = chunks
+                .chunks(chunks.len().div_ceil(threads))
+                .map(|group| scope.spawn(move || group.iter().map(|c| hash(c)).collect::<Vec<_>>()))
+                .collect();
+            workers.into_iter().flat_map(|w| w.join().expect("checksum worker")).collect()
+        })
+    };
     let mut h = DefaultHasher::new();
-    h.write(bytes);
+    h.write_usize(bytes.len());
+    for part in parts {
+        h.write_u64(part);
+    }
     h.finish() as usize
 }
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP02");
