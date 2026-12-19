@@ -2363,3 +2363,10 @@
 ;; A COPY can read a dead source, so it must not be replayed.
 (egcl.abi::save-test "T1-LITERAL-RETURN" 960 1 1 2 '((1 :constant 1 42) (2 :return 1)))
 (egcl.abi::save-test "T1-COPY-RETURN" 961 1 1 2 '((1 :copy 1 0) (2 :return 1)))
+
+;; T1 stores use the same signed displacement boundary as loads.
+(flet ((store-slot (slot)
+         (egcl.abi::emit-baseline 1 1 17 17
+                                  (list (list 1 :copy slot 0) (list 2 :return slot)))))
+  (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x45 #x80) (store-slot 15)))
+  (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x85 #x78 #xff #xff #xff) (store-slot 16))))

@@ -1,5 +1,36 @@
 # Application comparison with SBCL
 
+## Smaller T1 stack stores on x86-64 Linux
+
+![Paired application cycles for two encoders on two revisions](stores-4adb8939.svg)
+
+The [warm profile](flame-warm-186a4493.svg) led to the character I/O
+paths. In the T1 disassembly of %WRITE-CHAR, 31 of 31 stores to nearby
+frame slots used seven bytes. SBCL used the four-byte form for all
+four nearby stores. Sharing the short load encoder with ordinary stores
+reduced T1 %WRITE-CHAR from 1,077 to 1,011 bytes, %READ-CHAR from 2,678
+to 2,534 and %GET-OUTPUT-STREAM-STRING from 1,636 to 1,543 on 0e7075be.
+Those savings apply before promotion. On 4adb8939 the bundled executable
+shrank from 60,225,488 to 59,805,360 bytes.
+
+[Request data](stores-4adb8939.csv) include an initial request on each
+CPU pair, then alternating requests pinned to one application CPU.
+The first two batches tested a separate store encoder. The next two
+tested the shared encoder with SBCL included in the rotation. Across
+those two batches the warm CL-JSON elapsed medians were 2.887 s before,
+2.936 s after and 0.867 s for SBCL. That leaves EGCL at 3.39× SBCL,
+1.20 s above the 2× target. Timing was too variable to establish a
+speedup. The last two batches repeated the shared change on 4adb8939.
+CL-JSON used 0.90% and 0.76% fewer main-thread cycles, with paired
+median RSS down 0.55% and 0.99%. CL-PPCRE cycles fell 1.16% and 0.15%.
+
+Babel used 0.98% and 1.28% more cycles over requests 2–6. Two longer
+repeats (batches 7–8 in the CSV) reproduced about 2.8% more retired
+instructions during that interval. Over requests 7–12 the instruction
+difference fell below 0.03% as both processes warmed up, while cycles
+changed by −0.08% and +1.15%. The early penalty is repeatable on this
+base. Its cause is unresolved.
+
 ## Fresh CL-JSON requests on merged main at 4adb8939
 
 ![Five-round CL-JSON time and allocation on main](phases-4adb8939.svg)

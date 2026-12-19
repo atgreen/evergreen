@@ -2407,20 +2407,23 @@
                (octets-3 c (if (< reg 8) #x48 #x4c) opcode
                          (logior #x85 (ash (logand reg 7) 3)))
                (disp home))
+             (move-home (opcode reg home)
+               ;; Assigned moves, INVOKE guards, relocations and after-call
+               ;; resumes have fixed widths checked by the loader. Use
+               ;; MEMORY directly at those sites even for nearby T1 homes.
+               (if (and (not shuffle) (< home 16))
+                   (progn
+                     (assert (<= 0 home (1- homes)))
+                     (octets-4 c (if (< reg 8) #x48 #x4c) opcode
+                               (logior #x45 (ash (logand reg 7) 3))
+                               (- 256 (* +word+ (1+ home)))))
+                   (memory opcode reg home)))
              (load-home (reg home)
-               ;; The verifier matches assigned poll reloads and OSR moves
-               ;; against the wide form. Compact ordinary T1 reads only.
-               (cond
-                 ((and (eql home rax-home) (= (pc c) rax-end))
-                  (unless (zerop reg)
-                    (octets-3 c (if (< reg 8) #x48 #x49) #x89 (+ #xc0 (logand reg 7)))))
-                 ((and (not shuffle) (< home 16))
-                  (assert (<= 0 home (1- homes)))
-                  (octets-4 c (if (< reg 8) #x48 #x4c) #x8b
-                            (logior #x45 (ash (logand reg 7) 3))
-                            (- 256 (* +word+ (1+ home)))))
-                 (t (memory #x8b reg home))))
-             (store-home (home reg) (memory #x89 reg home))
+               (if (and (eql home rax-home) (= (pc c) rax-end))
+                   (unless (zerop reg)
+                     (octets-3 c (if (< reg 8) #x48 #x49) #x89 (+ #xc0 (logand reg 7))))
+                   (move-home #x8b reg home)))
+             (store-home (home reg) (move-home #x89 reg home))
              (branch (condition target)
                (if condition (octets-2 c #x0f condition) (emit #xe9))
                (reference c 0 target))
@@ -2671,7 +2674,7 @@
              (destructuring-bind (dst index) operands
                (emit #x48 #x8b #x05)
                (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
-               (store-home dst 0)))
+               (memory #x89 0 dst)))
             ((:checkpoint :osr-header)
              (emit-x64-checkpoint c op id operands transfer #'branch #'resume))
             (:poll (request-poll id))
@@ -2906,7 +2909,7 @@
              (destructuring-bind (dst slot) operands
                (emit #x48 #x8b #x05)
                (reference c +function-slot+ slot)
-               (store-home dst 0)))
+               (memory #x89 0 dst)))
             ((:call :save-call :forward-call :invoke :save-invoke)
              (destructuring-bind (dst slot &rest inputs) operands
                (when (member op '(:save-call :save-invoke))
@@ -3011,7 +3014,7 @@
                   (emit-call-capture c register-bind #'capture))
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
-                    (store-home dst +x64-results-0+))))))
+                    (memory #x89 +x64-results-0+ dst))))))
             ((:bind-special :write-special :read-special)
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
