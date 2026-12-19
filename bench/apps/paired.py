@@ -40,9 +40,9 @@ def main():
     for key in ("EGCL_AUTO_T2", "EGCL_PERF_MAP", "EGCL_PERF_JITDUMP"):
         os.environ.pop(key, None)
     commands = {
-        "original": [str(args.original.resolve(strict=True))],
-        "candidate": [str(args.candidate.resolve(strict=True))],
-        "sbcl": ["sbcl", "--noinform", "--no-sysinit", "--no-userinit", "--disable-debugger"],
+        "original": run.benchmark_command("egcl", args.original.resolve(strict=True)),
+        "candidate": run.benchmark_command("egcl", args.candidate.resolve(strict=True)),
+        "sbcl": run.benchmark_command("sbcl", "sbcl"),
     }
     out = args.output.resolve()
     out.mkdir(parents=True)

@@ -36,6 +36,14 @@ COLD = {"compile-alexandria", "compile-ironclad", "compile-ppcre"}
 WARM = {"brightness", "mix", "floats"}
 LISPS = ("egcl", "sbcl")
 
+
+def benchmark_command(lisp, executable):
+    args = [str(executable), "--noinform", "--no-sysinit", "--no-userinit"]
+    if lisp == "sbcl":
+        args.append("--disable-debugger")
+    return args
+
+
 # Marker lines start on a fresh line: SBCL prints a prompt before each value.
 READY = b'(progn (terpri) (write-line "BENCH-READY") (finish-output) (values))\n'
 GO = (b'(handler-case (progn (bench-app::run) (terpri) (write-line "BENCH-DONE"))'
@@ -241,8 +249,8 @@ def main():
     else:
         egcl, commit = args.egcl.resolve(), args.egcl_commit
     commands = {
-        "egcl": [str(egcl)],
-        "sbcl": [args.sbcl, "--noinform", "--no-sysinit", "--no-userinit", "--disable-debugger"],
+        "egcl": benchmark_command("egcl", egcl),
+        "sbcl": benchmark_command("sbcl", args.sbcl),
     }
     lisps = args.lisp or LISPS
     rows, failures = [], 0
