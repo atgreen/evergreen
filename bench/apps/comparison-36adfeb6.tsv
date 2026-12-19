@@ -1,0 +1,33 @@
+implementation	benchmark	status	version	runs	seconds	peak_kib	idle_kib	timeout_seconds	egcl_commit	first_seconds	platform
+egcl	idle	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.2787562429875834	148096	136648	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	fib	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.027197093004360795	273756	273756	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	tak	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.07495549500163179	273816	273816	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	sort	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.49963265999394935	274000	274000	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	hash	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.29833648799103685	318148	314912	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	babel	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.3954726680094609	325248	325248	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	compile-alexandria	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.816934268004843	287484	287484	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	compile-ironclad	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	21.647608302999288	541260	541064	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.0684356139972806	295592	295592	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	json	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	4.281161976992735	380344	369776	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	brightness	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.018550059001427144	280624	280624	300	36adfeb6d3aad257d5de371e258f447c8305570d	0.013740754991886206	Linux x86-64
+egcl	mix	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.03903416900720913	274380	274380	300	36adfeb6d3aad257d5de371e258f447c8305570d	0.029401438994682394	Linux x86-64
+egcl	floats	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.11984582198783755	273776	273776	300	36adfeb6d3aad257d5de371e258f447c8305570d	0.10584993199154269	Linux x86-64
+egcl	compile-ppcre	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	1.251432967997971	297196	297196	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	log	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.36652861000038683	296160	295884	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+egcl	compression	ok	Evergreen Common Lisp 0.1.0 (R1 preview)	3	0.909203963004984	302920	302920	300	36adfeb6d3aad257d5de371e258f447c8305570d		Linux x86-64
+sbcl	idle	ok	SBCL 2.6.11-2.fc44	3	0.008410932001424953	20076	20076	300			Linux x86-64
+sbcl	fib	ok	SBCL 2.6.11-2.fc44	3	0.03360892500495538	79400	33324	300			Linux x86-64
+sbcl	tak	ok	SBCL 2.6.11-2.fc44	3	0.04454865299339872	79624	33348	300			Linux x86-64
+sbcl	sort	ok	SBCL 2.6.11-2.fc44	3	0.36252003400295507	88252	33528	300			Linux x86-64
+sbcl	hash	ok	SBCL 2.6.11-2.fc44	3	0.117109884013189	100604	33728	300			Linux x86-64
+sbcl	babel	ok	SBCL 2.6.11-2.fc44	3	0.0662048039957881	104908	39956	300			Linux x86-64
+sbcl	compile-alexandria	ok	SBCL 2.6.11-2.fc44	3	0.6729639240074903	98596	36708	300			Linux x86-64
+sbcl	compile-ironclad	ok	SBCL 2.6.11-2.fc44	3	62.784815030987374	461072	46920	300			Linux x86-64
+sbcl	ppcre	ok	SBCL 2.6.11-2.fc44	3	0.1747669229953317	94088	36484	300			Linux x86-64
+sbcl	json	ok	SBCL 2.6.11-2.fc44	3	1.1562013929942623	131240	35804	300			Linux x86-64
+sbcl	brightness	ok	SBCL 2.6.11-2.fc44	3	0.22243225599231664	90100	39628	300		0.1771804159943713	Linux x86-64
+sbcl	mix	ok	SBCL 2.6.11-2.fc44	3	0.07158352099941112	82608	33680	300		0.03402679800637998	Linux x86-64
+sbcl	floats	ok	SBCL 2.6.11-2.fc44	3	0.015032343988423236	80240	33348	300		0.0055777300003683195	Linux x86-64
+sbcl	compile-ppcre	ok	SBCL 2.6.11-2.fc44	3	1.3244493350066477	139260	38844	300			Linux x86-64
+sbcl	log	ok	SBCL 2.6.11-2.fc44	3	0.058892179004033096	94240	36260	300			Linux x86-64
+sbcl	compression	ok	SBCL 2.6.11-2.fc44	3	0.06682049999653827	93292	38784	300			Linux x86-64

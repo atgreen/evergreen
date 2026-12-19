@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 554" width="900" height="554" role="img" aria-labelledby="title"><title id="title">Warm application times with fresh bootstrap builds</title><rect width="900" height="554" fill="#fff"/><g font-family="DejaVu Sans,sans-serif" fill="#132c42">
+<text x="28" y="40" font-size="25" font-weight="700">Warm application time with fresh compiler builds</text>
+<text x="28" y="68" font-size="15" font-weight="400">Median milliseconds per request   ·   Each group has its own scale   ·   Lower is better</text>
+<text x="28" y="111" font-size="18" font-weight="700">Gzip round trip</text>
+<text x="300" y="111" font-size="15" font-weight="400">36 pairs   ·   -10.7% paired change   ·   6.81× SBCL</text>
+<text x="28" y="139" font-size="15" font-weight="400">36adfeb6</text>
+<rect x="146" y="124" width="580.00" height="19" rx="3" fill="#73879b"/>
+<text x="748" y="139" font-size="15" font-weight="400">638.7 ms</text>
+<text x="28" y="168" font-size="15" font-weight="400">08f59c65</text>
+<rect x="146" y="153" width="524.96" height="19" rx="3" fill="#007865"/>
+<text x="748" y="168" font-size="15" font-weight="400">578.1 ms</text>
+<text x="28" y="197" font-size="15" font-weight="400">SBCL</text>
+<rect x="146" y="182" width="77.05" height="19" rx="3" fill="#744495"/>
+<text x="748" y="197" font-size="15" font-weight="400">84.9 ms</text>
+<text x="28" y="246" font-size="18" font-weight="700">Babel UTF-8</text>
+<text x="300" y="246" font-size="15" font-weight="400">12 pairs   ·   -2.9% paired change   ·   4.60× SBCL</text>
+<text x="28" y="274" font-size="15" font-weight="400">36adfeb6</text>
+<rect x="146" y="259" width="580.00" height="19" rx="3" fill="#73879b"/>
+<text x="748" y="274" font-size="15" font-weight="400">329.6 ms</text>
+<text x="28" y="303" font-size="15" font-weight="400">08f59c65</text>
+<rect x="146" y="288" width="563.98" height="19" rx="3" fill="#007865"/>
+<text x="748" y="303" font-size="15" font-weight="400">320.5 ms</text>
+<text x="28" y="332" font-size="15" font-weight="400">SBCL</text>
+<rect x="146" y="317" width="122.63" height="19" rx="3" fill="#744495"/>
+<text x="748" y="332" font-size="15" font-weight="400">69.7 ms</text>
+<text x="28" y="381" font-size="18" font-weight="700">CL-JSON round trip</text>
+<text x="300" y="381" font-size="15" font-weight="400">12 pairs   ·   +2.6% paired change   ·   2.68× SBCL</text>
+<text x="28" y="409" font-size="15" font-weight="400">36adfeb6</text>
+<rect x="146" y="394" width="551.28" height="19" rx="3" fill="#73879b"/>
+<text x="748" y="409" font-size="15" font-weight="400">3,677.7 ms</text>
+<text x="28" y="438" font-size="15" font-weight="400">08f59c65</text>
+<rect x="146" y="423" width="580.00" height="19" rx="3" fill="#007865"/>
+<text x="748" y="438" font-size="15" font-weight="400">3,869.3 ms</text>
+<text x="28" y="467" font-size="15" font-weight="400">SBCL</text>
+<rect x="146" y="452" width="216.14" height="19" rx="3" fill="#744495"/>
+<text x="748" y="467" font-size="15" font-weight="400">1,441.9 ms</text>
+<text x="28" y="527" font-size="14" font-weight="400">Linux x86-64   ·   CPUs 0 and 4   ·   Paired changes use individual ratios before taking the median.</text>
+</g></svg>
