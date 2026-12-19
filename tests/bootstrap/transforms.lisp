@@ -307,7 +307,7 @@
             (assert (eq form (expand-for-core form (environment s :shadowed names))))
             (assert (eq form (expand-for-core form (environment s :notinline names))))))))
     (setf (world-sequence-package w) (define-package w "EGCL-SEQUENCE" :use '("CL")))
-    (dolist (op '("*" "MIN" "MAX" "CHAR/=" "CHAR-NOT-EQUAL"))
+    (dolist (op '("*" "MIN" "MAX" "/=" "CHAR/=" "CHAR-NOT-EQUAL"))
       (let ((names (list (standard-name s op))))
         (dolist (pattern '("(~A x y)" "(funcall #'~A x y)"))
           (let ((form (parse (format nil pattern op))))
