@@ -1,5 +1,37 @@
 # Application comparison with SBCL
 
+## How much does promotion help?
+
+![Elapsed times over twelve requests in each process](tiers-7202cce8.svg)
+
+Across requests 7–12, default EGCL took **2.483 s** for CL-JSON,
+versus **3.022 s** with T2 disabled and **0.777 s** for SBCL.
+Automatic promotion saved 18% against T1 alone. EGCL still took
+3.19× as long as SBCL, leaving 0.928 s to remove to reach 2×.
+CL-PPCRE and Babel took 14% and 31% less time with promotion.
+
+The [interleaved runs](tiers-7202cce8.csv) used PR head 7202cce8
+on CPUs 4–5. Each application had three persistent processes, one
+per configuration. Each group of six requests used all six execution
+orders, with an input boundary after each checked result. T2 counts
+come from the JIT map after the boundary and include setup. Other work
+ran on separate cores. The [earlier sequential runs](tiers-sequential-7202cce8.csv)
+on CPUs 2–3 saw a large shift in SBCL timings, so the chart uses the
+interleaved comparison. These warm medians are separate from the
+fresh-process benchmark.
+
+![Twelfth checked CL-JSON request on merged main and SBCL](flame-warm-430b91c4.svg)
+
+On merged main 430b91c4, [request 12](flame-warm-430b91c4.csv)
+took 2.50 vs 0.60 seconds of main-thread user CPU with native EGCL
+frame pointers on CPUs 0–1. The [leaf samples](tier-share-430b91c4.csv)
+put 0.676 s directly in T1 and 0.659 s in T2 outside collection.
+Only about 5 ms of T1 time had a corresponding T2 name in the JIT
+map. Names can alias or be reused, and absence alone cannot explain
+why a function stayed in T1. The hottest T1 names included sequence
+joining, bounds handling and numeric comparison. Object key handling
+accounted for 0.272 s of the 0.838 s decoding gap.
+
 ## CL-JSON at d433e9a0
 
 ![Matched CL-JSON flamegraphs for EGCL and SBCL](flame-registry-d433e9a0.svg)

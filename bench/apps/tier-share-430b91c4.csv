@@ -1,0 +1,18 @@
+run,stage,leaf,thread_user_seconds
+after,Decode,T1 only name,0.373864
+after,Decode,T2,0.394829
+after,Decode,native or other,0.253319
+after,Encode,T1 only name,0.279525
+after,Encode,T2,0.260307
+after,Encode,native or other,0.356394
+after,GC,GC,0.538085
+after,Missing RUN,Missing RUN,0.003494
+after,Other,T1 only name,0.01747
+after,Other,T1 with T2 name,0.005241
+after,Other,T2,0.003494
+after,Other,native or other,0.013976
+sbcl,Decode,non-GC,0.184472
+sbcl,Encode,non-GC,0.273913
+sbcl,GC,GC,0.121118
+sbcl,Missing RUN,Missing RUN,0.00559
+sbcl,Other,non-GC,0.014907
