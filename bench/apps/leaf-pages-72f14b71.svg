@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 650" width="1150" height="650" font-family="DejaVu Sans,sans-serif" fill="#162d43"><title>CL-JSON with grouped leaf promotions</title><rect width="1150" height="650" fill="#fafbfc"/>
+<text x="34" y="50" font-size="27" font-weight="700">CL-JSON   /   Grouping small strings and doubles</text>
+<text x="34" y="85" font-size="17" font-weight="400">Paired median changes, requests 2–6   ·   Negative means less time or fewer cycles</text>
+<text x="34" y="137" font-size="17" font-weight="700">Build</text>
+<text x="153" y="137" font-size="17" font-weight="700">CPU</text>
+<text x="245" y="137" font-size="17" font-weight="700">Collection time</text>
+<text x="550" y="137" font-size="17" font-weight="700">User cycles</text>
+<text x="851" y="137" font-size="17" font-weight="700">Elapsed time</text>
+<text x="34" y="182" font-size="16" font-weight="600">64 KiB</text>
+<text x="165" y="182" font-size="16" font-weight="400">2</text>
+<path d="M384 176h-102.67" stroke="#08786c" stroke-width="20"/><path d="M384 159v33" stroke="#243e55"/>
+<text x="429" y="182" font-size="15" font-weight="400">-23.33%</text>
+<path d="M672 176h-50.44" stroke="#08786c" stroke-width="20"/><path d="M672 159v33" stroke="#243e55"/>
+<text x="717" y="182" font-size="15" font-weight="400">-2.52%</text>
+<path d="M940 176h-28.24" stroke="#08786c" stroke-width="20"/><path d="M940 159v33" stroke="#243e55"/>
+<text x="1040" y="182" font-size="15" font-weight="400">-7.06%</text>
+<text x="34" y="229" font-size="16" font-weight="600">64 KiB</text>
+<text x="165" y="229" font-size="16" font-weight="400">4</text>
+<path d="M384 223h-116.49" stroke="#08786c" stroke-width="20"/><path d="M384 206v33" stroke="#243e55"/>
+<text x="429" y="229" font-size="15" font-weight="400">-26.48%</text>
+<path d="M672 223h-75.07" stroke="#08786c" stroke-width="20"/><path d="M672 206v33" stroke="#243e55"/>
+<text x="717" y="229" font-size="15" font-weight="400">-3.75%</text>
+<path d="M940 223h-22.76" stroke="#08786c" stroke-width="20"/><path d="M940 206v33" stroke="#243e55"/>
+<text x="1040" y="229" font-size="15" font-weight="400">-5.69%</text>
+<text x="34" y="276" font-size="16" font-weight="600">4 KiB</text>
+<text x="165" y="276" font-size="16" font-weight="400">2</text>
+<path d="M384 270h-94.75" stroke="#08786c" stroke-width="20"/><path d="M384 253v33" stroke="#243e55"/>
+<text x="429" y="276" font-size="15" font-weight="400">-21.53%</text>
+<path d="M672 270h-78.70" stroke="#08786c" stroke-width="20"/><path d="M672 253v33" stroke="#243e55"/>
+<text x="717" y="276" font-size="15" font-weight="400">-3.93%</text>
+<path d="M940 270h-22.79" stroke="#08786c" stroke-width="20"/><path d="M940 253v33" stroke="#243e55"/>
+<text x="1040" y="276" font-size="15" font-weight="400">-5.70%</text>
+<text x="34" y="323" font-size="16" font-weight="600">4 KiB</text>
+<text x="165" y="323" font-size="16" font-weight="400">4</text>
+<path d="M384 317h-9.86" stroke="#08786c" stroke-width="20"/><path d="M384 300v33" stroke="#243e55"/>
+<text x="429" y="323" font-size="15" font-weight="400">-2.24%</text>
+<path d="M672 317h-96.11" stroke="#08786c" stroke-width="20"/><path d="M672 300v33" stroke="#243e55"/>
+<text x="717" y="323" font-size="15" font-weight="400">-4.81%</text>
+<path d="M940 317h71.74" stroke="#c1512c" stroke-width="20"/><path d="M940 300v33" stroke="#243e55"/>
+<text x="1040" y="323" font-size="15" font-weight="400">+17.94%</text>
+<text x="34" y="370" font-size="16" font-weight="600">Revised</text>
+<text x="165" y="370" font-size="16" font-weight="400">2</text>
+<path d="M384 364h-99.83" stroke="#08786c" stroke-width="20"/><path d="M384 347v33" stroke="#243e55"/>
+<text x="429" y="370" font-size="15" font-weight="400">-22.69%</text>
+<path d="M672 364h-68.99" stroke="#08786c" stroke-width="20"/><path d="M672 347v33" stroke="#243e55"/>
+<text x="717" y="370" font-size="15" font-weight="400">-3.45%</text>
+<path d="M940 364h-36.80" stroke="#08786c" stroke-width="20"/><path d="M940 347v33" stroke="#243e55"/>
+<text x="1040" y="370" font-size="15" font-weight="400">-9.20%</text>
+<text x="34" y="417" font-size="16" font-weight="600">Revised</text>
+<text x="165" y="417" font-size="16" font-weight="400">4</text>
+<path d="M384 411h-36.46" stroke="#08786c" stroke-width="20"/><path d="M384 394v33" stroke="#243e55"/>
+<text x="429" y="417" font-size="15" font-weight="400">-8.29%</text>
+<path d="M672 411h-107.98" stroke="#08786c" stroke-width="20"/><path d="M672 394v33" stroke="#243e55"/>
+<text x="717" y="417" font-size="15" font-weight="400">-5.40%</text>
+<path d="M940 411h28.29" stroke="#c1512c" stroke-width="20"/><path d="M940 394v33" stroke="#243e55"/>
+<text x="1040" y="417" font-size="15" font-weight="400">+7.07%</text>
+<text x="34" y="464" font-size="16" font-weight="600">Final</text>
+<text x="165" y="464" font-size="16" font-weight="400">2</text>
+<path d="M384 458h-78.61" stroke="#08786c" stroke-width="20"/><path d="M384 441v33" stroke="#243e55"/>
+<text x="429" y="464" font-size="15" font-weight="400">-17.87%</text>
+<path d="M672 458h-150.47" stroke="#08786c" stroke-width="20"/><path d="M672 441v33" stroke="#243e55"/>
+<text x="717" y="464" font-size="15" font-weight="400">-7.52%</text>
+<path d="M940 458h-28.32" stroke="#08786c" stroke-width="20"/><path d="M940 441v33" stroke="#243e55"/>
+<text x="1040" y="464" font-size="15" font-weight="400">-7.08%</text>
+<text x="34" y="511" font-size="16" font-weight="600">Final</text>
+<text x="165" y="511" font-size="16" font-weight="400">4</text>
+<path d="M384 505h-106.94" stroke="#08786c" stroke-width="20"/><path d="M384 488v33" stroke="#243e55"/>
+<text x="429" y="511" font-size="15" font-weight="400">-24.30%</text>
+<path d="M672 505h-134.11" stroke="#08786c" stroke-width="20"/><path d="M672 488v33" stroke="#243e55"/>
+<text x="717" y="511" font-size="15" font-weight="400">-6.71%</text>
+<path d="M940 505h-74.56" stroke="#08786c" stroke-width="20"/><path d="M940 488v33" stroke="#243e55"/>
+<text x="1040" y="511" font-size="15" font-weight="400">-18.64%</text>
+<text x="34" y="574" font-size="15" font-weight="400">Each metric uses its own scale. Revised and final builds use 4 KiB pages. Final compares against 72f14b71.</text>
+<text x="34" y="609" font-size="15" font-weight="400">Earlier batches compare against 42f6d13c. Times include scheduling delays on a shared Linux x86-64 host.</text>
+</svg>
