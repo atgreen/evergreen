@@ -5,6 +5,7 @@
 //! Since bindings unwind in reverse order, every new path can be released
 //! by undoing one link and truncating the page arena to its previous length.
 
+const DIRECT: usize = 8;
 const BITS: u32 = 5;
 const WIDTH: usize = 1 << BITS;
 
@@ -27,13 +28,20 @@ impl Page {
 
 #[derive(Default)]
 pub(super) struct Table {
+    // The first binding in each bucket owns it until unwound. A
+    // collision uses the radix tree for the entire inner extent.
+    direct: [Option<(u32, usize)>; DIRECT],
     root: Option<usize>,
     pages: Vec<Page>,
 }
 
-// A bind either grows a new root, adds a path at one existing page,
-// or shadows a leaf. Only the shadowed word is a GC root.
+// A bind owns a direct slot or adds a sparse path. In either case
+// only a shadowed value in the undo record is a GC root.
 pub(super) enum Undo {
+    Direct {
+        slot: usize,
+        previous: Option<usize>,
+    },
     Root {
         root: Option<usize>,
         length: usize,
@@ -70,11 +78,12 @@ impl Table {
     }
 
     pub fn empty(&self) -> bool {
-        self.root.is_none() && self.pages.is_empty()
+        self.root.is_none() && self.pages.is_empty() && self.direct.iter().all(Option::is_none)
     }
 
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.pages
+        let tree = self
+            .pages
             .iter_mut()
             .filter(|p| p.shift == 0)
             .flat_map(|page| {
@@ -83,10 +92,20 @@ impl Table {
                     .iter_mut()
                     .enumerate()
                     .filter_map(move |(i, v)| (mask & (1 << i) != 0).then_some(v))
-            })
+            });
+        self.direct
+            .iter_mut()
+            .flatten()
+            .map(|(_, value)| value)
+            .chain(tree)
     }
 
     pub fn lookup(&mut self, index: u32) -> Option<&mut usize> {
+        if let Some((key, value)) = &mut self.direct[index as usize % DIRECT] {
+            if *key == index {
+                return Some(value);
+            }
+        }
         let mut id = self.root?;
         if shift(index) > self.pages[id].shift {
             return None;
@@ -103,6 +122,20 @@ impl Table {
     }
 
     pub fn bind(
+        &mut self,
+        index: u32,
+        value: usize,
+    ) -> Result<Undo, std::collections::TryReserveError> {
+        let slot = index as usize % DIRECT;
+        let cell = &mut self.direct[slot];
+        if cell.is_none_or(|(key, _)| key == index) {
+            let previous = cell.replace((index, value)).map(|(_, old)| old);
+            return Ok(Undo::Direct { slot, previous });
+        }
+        self.bind_sparse(index, value)
+    }
+
+    fn bind_sparse(
         &mut self,
         index: u32,
         value: usize,
@@ -175,6 +208,10 @@ impl Table {
 
     pub fn restore(&mut self, undo: Undo) {
         match undo {
+            Undo::Direct { slot, previous } => match previous {
+                Some(value) => self.direct[slot].as_mut().unwrap().1 = value,
+                None => self.direct[slot] = None,
+            },
             Undo::Root { root, length } => {
                 self.pages.truncate(length);
                 self.root = root;
@@ -191,6 +228,40 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colliding_bindings_keep_their_storage_until_unwound() {
+        let mut table = Table::default();
+        let a = u32::MAX;
+        let b = a - DIRECT as u32;
+        let marker = crate::abi::MARKER_TAG as usize;
+        let outer = table.bind(a, marker).unwrap();
+        assert!(table.pages.is_empty());
+        assert_eq!(table.lookup(b), None);
+        let collision = table.bind(b, 20).unwrap();
+        assert!(!table.pages.is_empty());
+        let shadow = table.bind(a, 30).unwrap();
+        let other = table.bind(b, 40).unwrap();
+        *table.lookup(a).unwrap() = 50;
+        assert_eq!(table.lookup(b).copied(), Some(40));
+        table.restore(other);
+        assert_eq!(table.lookup(a).copied(), Some(50));
+        table.restore(shadow);
+        assert_eq!(table.lookup(a).copied(), Some(marker));
+        assert_eq!(table.lookup(b).copied(), Some(20));
+        table.restore(collision);
+        assert!(!table.empty());
+        table.restore(outer);
+        assert!(table.empty());
+
+        let next = table.bind(b, 0).unwrap();
+        assert!(table.pages.is_empty());
+        assert_eq!(table.lookup(a), None);
+        assert_eq!(table.lookup(b).copied(), Some(0));
+        table.restore(next);
+        assert!(table.empty());
+    }
+
     #[test]
     fn sparse_paths_and_shadowing() {
         let mut table = Table::default();
@@ -225,6 +296,8 @@ mod tests {
             assert_eq!(table.lookup(index).copied(), previous);
         }
         assert!(table.empty());
+        // Force a collision so this also exercises the deepest sparse path.
+        let first = table.bind(u32::MAX - DIRECT as u32, 0).unwrap();
         let undo = table
             .bind(u32::MAX, crate::abi::MARKER_TAG as usize)
             .unwrap();
@@ -232,6 +305,7 @@ mod tests {
         assert_eq!(table.lookup(31), None);
         assert!(table.lookup(u32::MAX).is_some());
         table.restore(undo);
+        table.restore(first);
         assert!(table.empty());
     }
 }

@@ -839,7 +839,7 @@ the names and prepares a private simple vector with the supplied value
 count followed by symbol/value pairs. Control action 15 pushes a scope
 marker followed by bindings in list order. A trailing name gets the
 unbound marker, distinct from a supplied NIL. Indexed symbols use the
-same radix table as lexical SPECIAL bindings. Fresh symbol records hold
+same binding table as lexical SPECIAL bindings. Fresh symbol records hold
 two traced words. An unindexed symbol lookup searches these records
 newest first on a cache miss. Each active control chain caches eight
 symbol addresses and their binding positions. A zero position denotes
