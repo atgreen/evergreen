@@ -1,5 +1,158 @@
 # Application comparison with SBCL
 
+## Where merged main spends time at 84751b79
+
+![CL-JSON main thread flamegraphs for EGCL and SBCL](flame-84751b79.svg)
+
+The [matched CPU profiles](flame-84751b79.csv) on CPUs 4 and 5 put
+the second checked request at 3.63 s for EGCL and 0.81 s for SBCL.
+That is 4.48× in main-thread user CPU, leaving 2.01 s to reach twice
+SBCL on this measure. The elapsed target uses separate unprofiled
+runs. Decoding accounted for 1.274 s of excess CPU, encoding 1.056 s
+and collection 0.451 s. Excluding collection, EGCL sampled 1.143 s
+directly in T1 and 0.956 s directly in T2. These tier totals span
+the phases above. The frame-pointer build and SBCL yielded 1,746
+and 428 samples, with 20 and 8 unresolved leaves respectively.
+
+[Separate instruction samples](instruction-84751b79.csv) on the same
+cores used cpu_core/instructions/upp with period 200003 on the main
+thread. Of the 130,421 additional EGCL samples, 67,364 were outside
+the mapped Lisp bodies. This includes native helpers, collection and
+unresolved addresses. The control and symbol cell helpers alone had
+9,486 and 6,394 samples. The x86-64 control dispatcher saves five
+callee-saved registers in addition to the frame pointer, reserves
+1,112 bytes and selects one of 18 operations through a jump table.
+
+Inside generated code, EGCL had 26,125 explicit stack moves versus
+3,232 for SBCL. Two thirds of EGCL's stack moves were in T1. The
+counts include MOV and VMOV using RBP or RSP, excluding implicit
+stack access. Jump counts include unconditional jumps. The 22 SBCL
+samples inside mapped code without a decoded instruction are separate.
+Instruction samples describe the work performed, without estimating
+how many seconds removing it would save.
+
+## Optional arguments at 84751b79
+
+![CPU cycles and elapsed time for each optional argument trial](optional-84751b79.svg)
+
+In the matched profiles below, READ-CHAR, PEEK-CHAR and WRITE-CHAR
+accounted for 206 ms of EGCL self time. T2 READ-CHAR checked the
+argument count at offsets 0x5c through 0x93 to populate its inputs,
+then checked it again to initialize defaults. SBCL used an indirect
+jump at 0x20 to select the supplied arguments.
+
+A private build initialized omitted arguments to NIL instead of
+tagged zero and skipped the second check for literal NIL defaults
+without supplied-p flags. T2 READ-CHAR shrank from 2,707 to 2,621
+bytes, PEEK-CHAR from 3,908 to 3,782 and WRITE-CHAR from 1,279 to
+1,254. Neither the application nor its inputs changed.
+
+Four [warm pairs](optional-84751b79-warm.csv) on CPUs 4 and 5
+used one process per build, alternating order after one warmup.
+CL-JSON used 1.68% fewer cycles on average, CL-PPCRE 1.36% fewer
+and Babel 0.28% fewer. A separate [stream test](optional-84751b79-writes.csv)
+used 2.22% fewer cycles across four whole-process pairs. CPU times
+in that file are medians in microseconds over five batches per case.
+
+In [four fresh pairs](optional-84751b79-fresh.csv) measuring request
+two, the mean cycle savings fell to 0.20% for CL-JSON and 0.16%
+for CL-PPCRE. All four CL-JSON elapsed pairs favored the original.
+[Unprofiled runs](optional-84751b79-elapsed.csv) on CPUs 6 and 7
+used all six orders of both builds and SBCL. Median paired elapsed
+time fell 9.42% for CL-JSON but rose 9.49% for CL-PPCRE. The host
+was shared and individual results varied widely. The trial's CL-JSON
+median was 7.069 s versus 2.088 s for SBCL (3.38×). These results
+do not establish a reliable application gain. Only the differential
+test and measurements were retained.
+
+## CL-JSON flamegraphs at 384aeb52
+
+![Matched CL-JSON call stacks and excess CPU time](flame-384aeb52.svg)
+
+The [main-thread samples](flame-384aeb52.csv) put 1.433 s of excess
+user CPU time in decoding, 1.408 s in encoding and 0.613 s in GC.
+These are separate costs. The full stacks include GC under its
+callers. The [elapsed comparison](comparison-384aeb52.svg) used
+separate unprofiled processes.
+
+The largest single branch within encoding was association lists.
+Of the 1.080 s gap, 345 ms came from encoding keys to strings under
+ENCODE-OBJECT-MEMBER and 526 ms from the rest of that function,
+including encoding values and writing separators. Another 114 ms
+came from UNENCODABLE-VALUE-ERROR outside that member path.
+The remaining 93 ms includes the list traversal itself. Each sample
+is charged to the innermost ENCODE-JSON-ALIST.
+
+The second checked request on CPUs 6 and 7 used 4.50 s in EGCL
+with frame pointers and 0.99 s in SBCL 2.6.11. At a requested
+997 Hz the main threads yielded 2,205 and 523 samples. Each had
+three samples without RUN. Unresolved leaves numbered 31 and 9.
+Inlining and sampling limit attribution on short paths.
+
+### Restoring dynamic bindings at 84751b79
+
+Across encoding and decoding, EGCL spent 180 ms directly in the
+control helper and 100 ms directly in the symbol cell helper.
+Only some of that work involves special variables. T2
+DECODE-JSON-STRING has seven symbol identity probes. The runtime
+clears a read slot when a binding ends. SBCL restores the previous
+thread value using the binding stack.
+
+Two private builds restored the newest remaining binding in the
+bucket, or a global lookup when the bucket became empty. The second
+also expanded both tables from 32 to 256 slots. Each trial used
+[four alternating pairs](restore-84751b79.csv) against main after one
+warmup per process on CPUs 4 and 5. Values below are mean paired
+changes in user cycles.
+
+| Slots | CL-JSON | CL-PPCRE | Babel |
+|---|---:|---:|---:|
+| 32 | +0.59% | −1.87% | −0.12% |
+| 256 | −0.32% | −2.26% | −0.02% |
+
+CL-PPCRE cycles fell in all eight pairs but median elapsed time
+rose in both trials. CL-JSON median elapsed time fell from 4.229
+to 3.850 s with 32 slots and rose from 3.781 to 3.839 s with 256.
+The host was shared. Neither trial established a repeatable
+CL-JSON gain, so neither change shipped.
+
+## Why the short stream buffer trial was dropped
+
+The 384aeb52 profiles put 404 ms under ENCODE-JSON-TO-STRING
+inside ENCODE-OBJECT-MEMBER versus 59 ms for SBCL. This includes
+encoding the text. Only part of that time goes to the stream.
+
+A private build of 84751b79 detached partially filled private buffers
+of up to 16 characters. It shortened the logical string without
+changing the physical size. This skipped the final allocation and
+copy but kept the full buffer alive with the result.
+
+[Four pairs per workload](detach-84751b79.csv) alternated order on
+CPUs 4 and 5 after one warmup per process. Each CL-JSON request
+allocated 55,920,000 fewer bytes (4.7%). Median collection time
+rose from 635 to 771 ms. CPU cycles increased in every pair, by
+3.31% on average. Median elapsed time barely moved (3.791 to
+3.774 s). CL-PPCRE and Babel allocated the same bytes in each pair.
+Their mean paired cycles fell 0.73% and 0.82%, while median elapsed
+time rose from 857 to 917 ms and 222 to 264 ms on the shared host.
+
+## Full suite at 384aeb52
+
+![Application times and memory](comparison-384aeb52.svg)
+
+All 28 [rows](comparison-384aeb52.tsv) passed three runs on Linux
+x86-64. EGCL led on five workloads. CL-JSON took 4.207 s versus
+1.309 s (3.22×), leaving 1.590 s to reach twice SBCL. Retained
+memory was 356 versus 35 MiB. Both implementations slowed down
+since the d0977504 suite. The smaller ratio can reflect host load.
+
+Babel improved from 252 to 228 ms in the sequential suites.
+[Six fresh-process groups](recheck-384aeb52.csv) on CPUs 10 and 11
+tested all orders of d0977504, 384aeb52 and SBCL. EGCL improved
+in five groups, with a median paired reduction of 6.4%. Changes
+ranged from 41.6% faster to 1.9% slower in elapsed time. SBCL took
+44 to 147 ms. The cycle measurements below provide a second check.
+
 ## Comparing long string spans at 384aeb52
 
 ![String comparison and three application controls](string-384aeb52.svg)

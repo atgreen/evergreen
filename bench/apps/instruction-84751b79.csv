@@ -1,0 +1,8 @@
+implementation,location,stack_moves,jumps,calls_returns,compare_test,remaining,total
+egcl,T2,8796,16229,4269,7958,12659,49911
+egcl,T1,17329,12235,6275,6084,10219,52142
+egcl,outside,0,0,0,0,72561,72561
+egcl,unclassified,0,0,0,0,0,0
+sbcl,SBCL,3232,11239,4891,2894,16718,38974
+sbcl,outside,0,0,0,0,5197,5197
+sbcl,unclassified,0,0,0,0,22,22
