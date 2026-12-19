@@ -1,5 +1,37 @@
 # Application comparison with SBCL
 
+## Unwinding at 42f6d13c
+
+![Cycles when skipping redundant packet swaps](unwind-42f6d13c.svg)
+
+The [matched profiles](flame-warm-2afa2b82.svg) led to the list
+encoder. Its x86-64 T2 code has 71 static calls, 20 to the control
+dispatcher. SBCL has nine calls in the corresponding body. At offsets
+0xd9–0xf1 SBCL saves the old binding and updates the thread-local
+slot directly. At 0x114e–0x1165 EGCL requests unwind operation 7
+and tests the returned destination. These serve different stages
+of dynamic control.
+
+Of 98 dispatcher leaf samples, 31 were unwinding and 23 entering or
+leaving PROGV. We matched the JIT caller's return address to the call
+through 0xa0(%r15) and read the operation loaded into EDX. Three
+samples were unresolved. Nineteen samples were inlined packet swaps,
+about 39 ms of 4.34 CPU seconds. Adjacent bindings often save the
+same stack depth. In a separate build, 11,099,542 of the first
+12 million preserved packets across three requests swapped with
+themselves. Neither CL-PPCRE nor Babel reached 100,000 such transfers.
+
+[Two three-way comparisons](unwind-42f6d13c.csv) isolated a guard
+against self-swaps. It saved 4.19% and 3.33% of warm cycles validating
+[550,000 fields with restarts](restart-rows.lisp). CL-JSON and
+CL-PPCRE used slightly more cycles in both batches. CL-JSON RSS
+changed by −0.01% and −1.27%. Paired elapsed changes of +3.22%
+and −13.76% had bootstrap intervals spanning zero. Pooled warm
+medians were 3.003 s before, 2.987 s with the guard and 0.975 s for
+SBCL. The retained build is 3.08× SBCL, 1.05 s above the 2× goal.
+The guard passed native tests and five differential Lisp files.
+It stays out of the runtime given the application results.
+
 ## CL-JSON on 2afa2b82, merged unchanged as 42f6d13c
 
 ![Matched CL-JSON flamegraphs on request 12](flame-warm-2afa2b82.svg)
