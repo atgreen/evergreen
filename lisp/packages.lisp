@@ -310,9 +310,13 @@
         (unless result (error 'file-error :pathname (pathname (car args))))
         (values (svref result 0) (svref result 1) (svref result 2))))))
 
-(defun %save-lisp-and-die (filename &key executable application toplevel)
+(defun %save-lisp-and-die (filename &key executable application toplevel strip-docstrings)
   (when (and application (not toplevel))
     (error "An application needs a toplevel"))
+  (when strip-docstrings
+    (%strip-docstrings)
+    (unless (member :egcl-no-docstrings *features*)
+      (push :egcl-no-docstrings *features*)))
   (egcl::%save-image (if (stringp filename) filename (namestring filename))
                      executable toplevel))
 
@@ -442,6 +446,22 @@
   (let ((key (%documentation-key object kind)) (docs (%registry-docs *registry*)))
     (if value (setf (gethash key docs) value) (remhash key docs)))
   value)
+
+;;; Every docstring lives in the registry's table, or in the sixth field
+;;; of a package descriptor that no lookup has materialized yet. Saving
+;;; discards this process, so clearing them in place is safe.
+(defun %strip-docstrings ()
+  (let ((registry *registry*))
+    (%call-with-registry-lock
+     (lambda ()
+       (clrhash (%registry-docs registry))
+       (let ((pending (%registry-pending registry)))
+         (maphash (lambda (name row)
+                    (when (sixth row)
+                      (let ((copy (copy-list row)))
+                        (setf (sixth copy) nil)
+                        (setf (gethash name pending) copy))))
+                  pending))))))
 
 (defun %list-all-packages ()
   ;; Descriptors arrive in canonical name order. Copy the reverse list
