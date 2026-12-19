@@ -1,5 +1,50 @@
 # Application comparison with SBCL
 
+## Direct string concatenation at 0e880823
+
+![Warm log redaction and CL-JSON times](join-wall-0e880823.svg)
+
+[Paired timings](join-wall-0e880823.csv) · [Application counters](join-controls-0e880823.csv) · [Log workload](redact-join.lisp)
+
+**Redacting access logs took 56.6% less time** by median paired
+change, with EGCL still taking 1.53× as long as SBCL. CL-JSON was
+inconclusive at +0.8% (95% interval −2.6% to +3.9%). Its warm
+medians were 4.168 s versus SBCL’s 1.422 s (2.93×), leaving 1.324 s
+to reach twice SBCL's time in this batch.
+
+In separate counter runs, each CPU pair supplied five warm comparisons.
+CL-JSON used 0.27% and 0.07% more cycles, about 1% more instructions
+and 0.8% less resident memory. CL-PPCRE cycles changed by −0.33% and
++2.17%. Babel cycles changed by +0.17% and −0.34%. All measurements
+used a shared host. Compare revisions within the same batch.
+
+The CL-JSON key conversion profile led to two paths through CONCATENATE.
+The library handles calls through APPLY. Direct calls with a known
+string result generated a character loop for each input. The resident
+compiler now emits a call per input to copy contiguous strings in
+blocks of up to 4,096 characters. Lists and other vector layouts keep
+their element checks. The result is fresh, even for one input.
+
+[Earlier trials](join-trials-0e880823.csv) also changed the library path. The first added 1.92%
+and 1.16% to CL-JSON cycles. One CL-PPCRE process executed 21.17%
+more instructions. Two fresh comparisons gave −0.50% and −0.16%.
+A version that shared the helper across all sequence result types
+added about 1.2% to CL-JSON cycles on both CPU pairs. We kept the
+change to direct string concatenation. APPLY, MAP and COERCE retain
+their existing paths.
+
+![Log redaction CPU profiles](flame-redaction-0e880823.svg)
+
+Load the log workload after workloads/ppcre/run.lisp in a fresh
+process. Each call to CHECK-REDACTION replaces the client address on
+100,000 lines and checks every result against separately prepared text.
+The chart above uses Linux perf at 997 Hz on CPUs 12–13, with EGCL
+frame pointers and 40 batches after 11 warmups. Widths show shares
+within each profile. The EGCL T2 caller shrank from 10,900 bytes and
+66 static calls to 8,601 bytes and 59 calls. SBCL's caller occupied
+490 bytes with four calls, including a path to
+%CONCATENATE-TO-STRING-SUBSEQ. EGCL still copies the suffix separately.
+
 ## CL-JSON at a5a47d5b
 
 ![Extra CPU time by CL-JSON path](gap-a5a47d5b.svg)

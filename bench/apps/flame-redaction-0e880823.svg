@@ -1,0 +1,352 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1110" viewBox="0 0 1400 1110" fill="#152c41" font-family="DejaVu Sans,sans-serif"><title>Redaction main-thread user CPU per batch</title><rect width="1400" height="1110" fill="#fafbfc"/>
+<text x="26.0" y="41" font-size="27" font-weight="700">Log redaction  /  Main-thread CPU per batch</text>
+<text x="26.0" y="72" font-size="16" font-weight="400">Read upward from CHECK-REDACTION. Width is share within each profile. Hover for inclusive milliseconds. Deep stacks are truncated at 12 frames.</text>
+<text x="26.0" y="111" font-size="20" font-weight="700">EGCL a5a47d5b    ·    75.5 ms    ·    1,465 samples</text>
+<g><title>T2:BENCH-APP::CHECK-REDACTION · 75.14 ms</title><rect x="26.00" y="370" width="1340.96" height="21" fill="#e8bb88"/>
+<text x="30.0" y="385" font-size="12" font-weight="400">BENCH-APP:CHECK-REDACTION</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%STRING= · 6.70 ms</title><rect x="26.00" y="348" width="119.02" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="363" font-size="12" font-weight="400">SEQUENCE:STR…</text>
+</g>
+<g><title>__memcmp_avx2_movbe · 2.16 ms</title><rect x="26.00" y="326" width="38.05" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN · 2.01 ms</title><rect x="64.65" y="326" width="35.29" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::helpers::install · 0.82 ms</title><rect x="100.53" y="326" width="14.12" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%STRING · 0.21 ms</title><rect x="115.25" y="326" width="3.08" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ · 6.60 ms</title><rect x="145.62" y="348" width="117.18" height="21" fill="#acd1e8"/>
+<text x="149.6" y="363" font-size="12" font-weight="400">SEQUENCE:SU…</text>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 1.86 ms</title><rect x="145.62" y="326" width="32.52" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ALLOCATE · 1.80 ms</title><rect x="178.74" y="326" width="31.60" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::allocate_vector · 1.29 ms</title><rect x="178.74" y="304" width="22.40" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::filled_string · 0.98 ms</title><rect x="178.74" y="282" width="16.88" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::helpers::install · 1.03 ms</title><rect x="210.95" y="326" width="17.80" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN · 0.57 ms</title><rect x="229.35" y="326" width="9.52" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%VECTOR-KIND · 0.26 ms</title><rect x="239.47" y="326" width="4.00" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::allocate_vector · 0.10 ms</title><rect x="244.07" y="326" width="1.24" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::service_poll · 6.08 ms</title><rect x="263.40" y="348" width="107.98" height="21" fill="#cbd5e1"/>
+<text x="267.4" y="363" font-size="12" font-weight="400">code:servi…</text>
+</g>
+<g><title>code::collect_at_poll · 6.08 ms</title><rect x="263.40" y="326" width="107.98" height="21" fill="#cbd5e1"/>
+<text x="267.4" y="341" font-size="12" font-weight="400">code:colle…</text>
+</g>
+<g><title>walk::Homes::visit · 5.93 ms</title><rect x="263.40" y="304" width="105.22" height="21" fill="#cbd5e1"/>
+<text x="267.4" y="319" font-size="12" font-weight="400">walk:Homes…</text>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once · 5.88 ms</title><rect x="263.40" y="282" width="104.30" height="21" fill="#cbd5e1"/>
+<text x="267.4" y="297" font-size="12" font-weight="400">core:ops:f…</text>
+</g>
+<g><title>heap::ConsSpace::collect · 3.87 ms</title><rect x="263.40" y="260" width="68.41" height="21" fill="#cbd5e1"/>
+<text x="267.4" y="275" font-size="12" font-weight="400">heap:C…</text>
+</g>
+<g><title>heap::objects::Copies::forward_slot · 1.86 ms</title><rect x="263.40" y="238" width="32.52" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::source · 0.88 ms</title><rect x="263.40" y="216" width="15.04" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::SlotCards::drain · 0.93 ms</title><rect x="296.52" y="238" width="15.96" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::Evacuation::forward_slot · 0.67 ms</title><rect x="313.08" y="238" width="11.36" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::source · 0.26 ms</title><rect x="325.04" y="238" width="4.00" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared · 1.29 ms</title><rect x="332.41" y="260" width="22.40" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::reserve::do_reserve_and_handle · 0.41 ms</title><rect x="332.41" y="238" width="6.76" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow · 0.41 ms</title><rect x="332.41" y="216" width="6.76" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>realloc · 0.41 ms</title><rect x="332.41" y="194" width="6.76" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 0.41 ms</title><rect x="332.41" y="172" width="6.76" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>core::iter::adapters::chain::and_then_or_clear · 0.05 ms</title><rect x="339.77" y="238" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>core::iter::adapters::chain::and_then_or_clear · 0.05 ms</title><rect x="339.77" y="216" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::Evacuation::forward_slot · 0.21 ms</title><rect x="355.41" y="260" width="3.08" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::helpers::Arena::update_roots · 0.10 ms</title><rect x="359.09" y="260" width="1.24" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot · 0.10 ms</title><rect x="360.93" y="260" width="1.24" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_trusted · 0.05 ms</title><rect x="362.77" y="260" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::reserve::do_reserve_and_handle · 0.05 ms</title><rect x="362.77" y="238" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow · 0.05 ms</title><rect x="362.77" y="216" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>realloc · 0.05 ms</title><rect x="362.77" y="194" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>_int_realloc · 0.05 ms</title><rect x="362.77" y="172" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>_int_malloc · 0.05 ms</title><rect x="362.77" y="150" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>unlink_chunk.isra.0 · 0.05 ms</title><rect x="362.77" y="128" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>core::iter::adapters::chain::and_then_or_clear · 0.05 ms</title><rect x="363.69" y="260" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 0.05 ms</title><rect x="368.29" y="282" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>walk::suspend · 0.15 ms</title><rect x="369.21" y="304" width="2.16" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>&lt;core::iter::adapters::chain::Chain&lt;A,B&gt; as core::iter::traits::iterator::Iterator&gt;::try_fold · 0.05 ms</title><rect x="369.21" y="282" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnMut&lt;A&gt; for &amp;mut F&gt;::call_mut · 0.05 ms</title><rect x="369.21" y="260" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::allocate_vector · 1.24 ms</title><rect x="371.97" y="348" width="21.48" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::filled_string · 0.82 ms</title><rect x="371.97" y="326" width="14.12" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%STRING · 0.77 ms</title><rect x="394.05" y="348" width="13.20" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::helpers::install · 0.41 ms</title><rect x="407.86" y="348" width="6.76" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN · 0.31 ms</title><rect x="415.22" y="348" width="4.92" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ALLOCATE · 0.26 ms</title><rect x="420.74" y="348" width="4.00" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%VECTOR-KIND · 0.10 ms</title><rect x="425.34" y="348" width="1.24" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-PACKAGES::%RESIDENT-VALUE · 0.05 ms</title><rect x="427.18" y="348" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::control::control · 0.05 ms</title><rect x="427.18" y="326" width="0.32" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>Unmatched · 0.36 ms</title><rect x="1367.56" y="370" width="5.84" height="21" fill="#cbd5e1"/>
+</g>
+<text x="26.0" y="438" font-size="20" font-weight="700">EGCL 0e880823    ·    21.2 ms    ·    414 samples</text>
+<g><title>T2:BENCH-APP::CHECK-REDACTION · 20.38 ms</title><rect x="26.00" y="697" width="1292.05" height="21" fill="#e8bb88"/>
+<text x="30.0" y="712" font-size="12" font-weight="400">BENCH-APP:CHECK-REDACTION</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%STRING= · 6.83 ms</title><rect x="26.00" y="675" width="432.45" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="690" font-size="12" font-weight="400">SEQUENCE:STRING=</text>
+</g>
+<g><title>__memcmp_avx2_movbe · 2.21 ms</title><rect x="26.00" y="653" width="139.41" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="668" font-size="12" font-weight="400">__memcmp_avx2_…</text>
+</g>
+<g><title>code::service_poll · 2.21 ms</title><rect x="166.01" y="653" width="139.41" height="21" fill="#cbd5e1"/>
+<text x="170.0" y="668" font-size="12" font-weight="400">code:service_p…</text>
+</g>
+<g><title>code::collect_at_poll · 2.21 ms</title><rect x="166.01" y="631" width="139.41" height="21" fill="#cbd5e1"/>
+<text x="170.0" y="646" font-size="12" font-weight="400">code:collect_a…</text>
+</g>
+<g><title>walk::Homes::visit · 2.21 ms</title><rect x="166.01" y="609" width="139.41" height="21" fill="#cbd5e1"/>
+<text x="170.0" y="624" font-size="12" font-weight="400">walk:Homes:vis…</text>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once · 2.21 ms</title><rect x="166.01" y="587" width="139.41" height="21" fill="#cbd5e1"/>
+<text x="170.0" y="602" font-size="12" font-weight="400">core:ops:funct…</text>
+</g>
+<g><title>heap::ConsSpace::collect · 1.64 ms</title><rect x="166.01" y="565" width="103.59" height="21" fill="#cbd5e1"/>
+<text x="170.0" y="580" font-size="12" font-weight="400">heap:ConsS…</text>
+</g>
+<g><title>heap::objects::Copies::forward_slot · 0.72 ms</title><rect x="166.01" y="543" width="44.98" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::source · 0.26 ms</title><rect x="166.01" y="521" width="15.68" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::OwnerIndex::get · 0.05 ms</title><rect x="166.01" y="499" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::SlotCards::drain · 0.51 ms</title><rect x="211.59" y="543" width="31.96" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::Evacuation::forward_slot · 0.21 ms</title><rect x="244.15" y="543" width="12.42" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::source · 0.05 ms</title><rect x="257.18" y="543" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared · 0.41 ms</title><rect x="270.20" y="565" width="25.45" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::reserve::do_reserve_and_handle · 0.10 ms</title><rect x="270.20" y="543" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow · 0.10 ms</title><rect x="270.20" y="521" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>realloc · 0.10 ms</title><rect x="270.20" y="499" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 0.05 ms</title><rect x="270.20" y="477" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>core::iter::adapters::chain::and_then_or_clear · 0.05 ms</title><rect x="296.25" y="565" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::Evacuation::forward_slot · 0.05 ms</title><rect x="299.51" y="565" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN · 1.23 ms</title><rect x="306.02" y="653" width="77.54" height="21" fill="#cbd5e1"/>
+<text x="310.0" y="668" font-size="12" font-weight="400">SEQUENC…</text>
+</g>
+<g><title>code::helpers::install · 0.26 ms</title><rect x="384.16" y="653" width="15.68" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%STRING · 0.10 ms</title><rect x="400.44" y="653" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%JOIN-STRING-INTO · 4.05 ms</title><rect x="459.05" y="675" width="256.63" height="21" fill="#6fc8b3"/>
+<text x="463.1" y="690" font-size="12" font-weight="400">SEQUENCE:JOIN-STRING-INTO</text>
+</g>
+<g><title>code::helpers::install · 1.49 ms</title><rect x="459.05" y="653" width="93.83" height="21" fill="#cbd5e1"/>
+<text x="463.1" y="668" font-size="12" font-weight="400">code:help…</text>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 1.23 ms</title><rect x="553.48" y="653" width="77.54" height="21" fill="#cbd5e1"/>
+<text x="557.5" y="668" font-size="12" font-weight="400">__memmo…</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SUBSEQ · 4.00 ms</title><rect x="716.28" y="675" width="253.37" height="21" fill="#acd1e8"/>
+<text x="720.3" y="690" font-size="12" font-weight="400">SEQUENCE:SUBSEQ</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ALLOCATE · 1.54 ms</title><rect x="716.28" y="653" width="97.08" height="21" fill="#cbd5e1"/>
+<text x="720.3" y="668" font-size="12" font-weight="400">SEQUENCE:…</text>
+</g>
+<g><title>code::allocate_vector · 1.08 ms</title><rect x="716.28" y="631" width="67.78" height="21" fill="#cbd5e1"/>
+<text x="720.3" y="646" font-size="12" font-weight="400">code:…</text>
+</g>
+<g><title>heap::objects::Objects::filled_string · 0.82 ms</title><rect x="716.28" y="609" width="51.50" height="21" fill="#cbd5e1"/>
+<text x="720.3" y="624" font-size="12" font-weight="400">heap…</text>
+</g>
+<g><title>heap::objects::Objects::filled_string · 0.15 ms</title><rect x="784.66" y="631" width="9.17" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 0.82 ms</title><rect x="813.96" y="653" width="51.50" height="21" fill="#cbd5e1"/>
+<text x="818.0" y="668" font-size="12" font-weight="400">__me…</text>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN · 0.62 ms</title><rect x="866.06" y="653" width="38.47" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::helpers::install · 0.46 ms</title><rect x="905.13" y="653" width="28.70" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%VECTOR-KIND · 0.05 ms</title><rect x="934.43" y="653" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::allocate_vector · 0.05 ms</title><rect x="937.69" y="653" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::service_poll · 1.23 ms</title><rect x="970.25" y="675" width="77.54" height="21" fill="#cbd5e1"/>
+<text x="974.3" y="690" font-size="12" font-weight="400">code:se…</text>
+</g>
+<g><title>code::collect_at_poll · 1.23 ms</title><rect x="970.25" y="653" width="77.54" height="21" fill="#cbd5e1"/>
+<text x="974.3" y="668" font-size="12" font-weight="400">code:co…</text>
+</g>
+<g><title>walk::Homes::visit · 1.23 ms</title><rect x="970.25" y="631" width="77.54" height="21" fill="#cbd5e1"/>
+<text x="974.3" y="646" font-size="12" font-weight="400">walk:Ho…</text>
+</g>
+<g><title>core::ops::function::impls::&lt;impl core::ops::function::FnOnce&lt;A&gt; for &amp;mut F&gt;::call_once · 1.23 ms</title><rect x="970.25" y="609" width="77.54" height="21" fill="#cbd5e1"/>
+<text x="974.3" y="624" font-size="12" font-weight="400">core:op…</text>
+</g>
+<g><title>heap::ConsSpace::collect · 0.98 ms</title><rect x="970.25" y="587" width="61.26" height="21" fill="#cbd5e1"/>
+<text x="974.3" y="602" font-size="12" font-weight="400">heap:…</text>
+</g>
+<g><title>heap::objects::SlotCards::drain · 0.46 ms</title><rect x="970.25" y="565" width="28.70" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot · 0.26 ms</title><rect x="999.56" y="565" width="15.68" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::source · 0.10 ms</title><rect x="999.56" y="543" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::Evacuation::forward_slot · 0.15 ms</title><rect x="1015.84" y="565" width="9.17" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::vec::Vec&lt;T,A&gt;::extend_desugared · 0.21 ms</title><rect x="1032.12" y="587" width="12.42" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::reserve::do_reserve_and_handle · 0.05 ms</title><rect x="1032.12" y="565" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc::raw_vec::RawVecInner&lt;A&gt;::finish_grow · 0.05 ms</title><rect x="1032.12" y="543" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>realloc · 0.05 ms</title><rect x="1032.12" y="521" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms · 0.05 ms</title><rect x="1032.12" y="499" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Copies::forward_slot · 0.05 ms</title><rect x="1045.14" y="587" width="2.66" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::allocate_vector · 0.62 ms</title><rect x="1048.40" y="675" width="38.47" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>heap::objects::Objects::filled_string · 0.51 ms</title><rect x="1048.40" y="653" width="31.96" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T2:EGCL-STREAMS::%STRING · 0.56 ms</title><rect x="1087.47" y="675" width="35.22" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>code::helpers::install · 0.31 ms</title><rect x="1123.29" y="675" width="18.94" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%ALLOCATE · 0.10 ms</title><rect x="1142.82" y="675" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>T1:EGCL-SEQUENCE::%SPAN · 0.10 ms</title><rect x="1149.33" y="675" width="5.91" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>Unmatched · 0.87 ms</title><rect x="1318.65" y="697" width="54.75" height="21" fill="#cbd5e1"/>
+<text x="1322.6" y="712" font-size="12" font-weight="400">Unma…</text>
+</g>
+<text x="26.0" y="765" font-size="20" font-weight="700">SBCL 2.6.11    ·    22.0 ms    ·    434 samples</text>
+<g><title>CHECK-REDACTION · 21.90 ms</title><rect x="26.00" y="1024" width="1341.19" height="21" fill="#e8bb88"/>
+<text x="30.0" y="1039" font-size="12" font-weight="400">CHECK-REDACTION</text>
+</g>
+<g><title>SB-KERNEL:%CONCATENATE-TO-STRING-SUBSEQ · 12.27 ms</title><rect x="26.00" y="1002" width="751.05" height="21" fill="#6fc8b3"/>
+<text x="30.0" y="1017" font-size="12" font-weight="400">SB-KERNEL:%CONCATENATE-TO-STRING-SUBSEQ</text>
+</g>
+<g><title>[unknown] · 4.76 ms</title><rect x="26.00" y="980" width="291.36" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="995" font-size="12" font-weight="400">[unknown]</text>
+</g>
+<g><title>lisp_alloc · 4.11 ms</title><rect x="26.00" y="958" width="250.99" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="973" font-size="12" font-weight="400">lisp_alloc</text>
+</g>
+<g><title>gc_alloc_new_region.lto_priv.0 · 4.11 ms</title><rect x="26.00" y="936" width="250.99" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="951" font-size="12" font-weight="400">gc_alloc_new_region.lto_pri…</text>
+</g>
+<g><title>__memset_avx2_unaligned_erms · 3.90 ms</title><rect x="26.00" y="914" width="238.56" height="21" fill="#cbd5e1"/>
+<text x="30.0" y="929" font-size="12" font-weight="400">__memset_avx2_unaligned_er…</text>
+</g>
+<g><title>prepare_pages · 0.05 ms</title><rect x="265.16" y="914" width="2.51" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>LENGTH · 0.91 ms</title><rect x="317.96" y="980" width="55.31" height="21" fill="#cbd5e1"/>
+<text x="322.0" y="995" font-size="12" font-weight="400">LENG…</text>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY · 0.81 ms</title><rect x="373.87" y="980" width="49.10" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>alloc · 0.05 ms</title><rect x="423.57" y="980" width="2.51" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>POSITION · 3.24 ms</title><rect x="777.65" y="1002" width="198.18" height="21" fill="#cbd5e1"/>
+<text x="781.6" y="1017" font-size="12" font-weight="400">POSITION</text>
+</g>
+<g><title>SB-KERNEL:%FIND-POSITION · 1.72 ms</title><rect x="777.65" y="980" width="105.00" height="21" fill="#cbd5e1"/>
+<text x="781.6" y="995" font-size="12" font-weight="400">SB-KERNEL:…</text>
+</g>
+<g><title>SB-VM::SIMD-POSITION8-AVX2 · 0.51 ms</title><rect x="777.65" y="958" width="30.46" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>SB-KERNEL:%COERCE-CALLABLE-TO-FUN · 0.25 ms</title><rect x="883.25" y="980" width="14.93" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>SB-VM::SIMD-CMP-8-32 · 2.43 ms</title><rect x="976.43" y="1002" width="148.49" height="21" fill="#cbd5e1"/>
+<text x="980.4" y="1017" font-size="12" font-weight="400">SB-VM:SIMD-CMP-…</text>
+</g>
+<g><title>__restore_rt · 2.28 ms</title><rect x="1125.52" y="1002" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="1017" font-size="12" font-weight="400">__restore_rt</text>
+</g>
+<g><title>low_level_handle_now_handler · 2.28 ms</title><rect x="1125.52" y="980" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="995" font-size="12" font-weight="400">low_level_hand…</text>
+</g>
+<g><title>interrupt_handle_pending · 2.28 ms</title><rect x="1125.52" y="958" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="973" font-size="12" font-weight="400">interrupt_hand…</text>
+</g>
+<g><title>maybe_gc · 2.28 ms</title><rect x="1125.52" y="936" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="951" font-size="12" font-weight="400">maybe_gc</text>
+</g>
+<g><title>call_into_lisp_ · 2.28 ms</title><rect x="1125.52" y="914" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="929" font-size="12" font-weight="400">call_into_lisp_</text>
+</g>
+<g><title>SB-KERNEL:SUB-GC · 2.28 ms</title><rect x="1125.52" y="892" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="907" font-size="12" font-weight="400">SB-KERNEL:SUB-…</text>
+</g>
+<g><title>SB-KERNEL:SUB-GC · 2.28 ms</title><rect x="1125.52" y="870" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="885" font-size="12" font-weight="400">SB-KERNEL:SUB-…</text>
+</g>
+<g><title>SB-KERNEL:SUB-GC · 2.28 ms</title><rect x="1125.52" y="848" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="863" font-size="12" font-weight="400">SB-KERNEL:SUB-…</text>
+</g>
+<g><title>SB-KERNEL::COLLECT-GARBAGE · 2.28 ms</title><rect x="1125.52" y="826" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="841" font-size="12" font-weight="400">SB-KERNEL:COLL…</text>
+</g>
+<g><title>collect_garbage · 2.28 ms</title><rect x="1125.52" y="804" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="819" font-size="12" font-weight="400">collect_garbage</text>
+</g>
+<g><title>garbage_collect_generation · 2.28 ms</title><rect x="1125.52" y="782" width="139.17" height="21" fill="#cbd5e1"/>
+<text x="1129.5" y="797" font-size="12" font-weight="400">garbage_collec…</text>
+</g>
+<g><title>SB-KERNEL:STRING=* · 0.71 ms</title><rect x="1265.29" y="1002" width="42.88" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>SB-KERNEL:%FIND-POSITION · 0.05 ms</title><rect x="1308.77" y="1002" width="2.51" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY · 0.05 ms</title><rect x="1311.88" y="1002" width="2.51" height="21" fill="#cbd5e1"/>
+</g>
+<g><title>Unmatched · 0.10 ms</title><rect x="1367.79" y="1024" width="5.61" height="21" fill="#cbd5e1"/>
+</g>
+<text x="26.0" y="1087" font-size="15" font-weight="400">40 checked batches after 11 warmups on CPUs 12–13. Green marks string joins. Blue marks subsequences. Inline work appears in the caller.</text>
+</svg>
