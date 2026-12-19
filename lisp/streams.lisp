@@ -71,6 +71,8 @@
                  ((%pp-p target) nil)
                  (t (let ((column (%output-mid-line stream)))
                       (if (integerp column) column 0))))))
+        ;; File streams keep the column in MID-LINE too.
+        ((%input-p stream) (or (%input-mid-line stream) 0))
         ((%gray-stream-p stream) (%gray :line-column stream))
         (t nil)))
 

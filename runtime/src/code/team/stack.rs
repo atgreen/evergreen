@@ -17,6 +17,9 @@ pub(super) struct Stack {
     base: *mut u8,
     bytes: usize,
     link: Box<UnsafeCell<Link>>,
+    /// Stack exhaustion state, swapped in while this stack runs.
+    #[cfg(target_os = "linux")]
+    guard: UnsafeCell<super::super::stack_guard::StackState>,
 }
 
 // SAFETY: The team mutex protects the queue. Only the original carrier
@@ -51,6 +54,11 @@ impl Stack {
                 saved: std::ptr::null_mut(),
                 start: Some(worker),
             })),
+            #[cfg(target_os = "linux")]
+            guard: UnsafeCell::new(super::super::stack_guard::fiber_state(
+                base.addr() + PAGE,
+                base.addr() + bytes,
+            )),
         };
         if unsafe { mprotect(base.add(PAGE), size, RW) } != 0 {
             return None;
@@ -71,7 +79,12 @@ impl Stack {
 
     pub(super) unsafe fn resume(&self) {
         let p = self.link.get();
+        // SAFETY: only the carrier running this stack touches its guard.
+        #[cfg(target_os = "linux")]
+        super::super::stack_guard::switch(unsafe { &mut *self.guard.get() });
         unsafe { swap(&raw mut (*p).home, (*p).saved, p) }
+        #[cfg(target_os = "linux")]
+        super::super::stack_guard::switch(unsafe { &mut *self.guard.get() });
     }
 }
 

@@ -1,0 +1,8 @@
+(with-open-file (s "cols.txt" :direction :output :if-exists :supersede) (write-string "abc" s) (format s "~10Tx~%") (format s "~5Ty~%") (write-string "hello" s) (format s "~3,4@Tz~%"))
+(with-open-file (s "cols.txt") (loop for line = (read-line s nil) while line collect line))
+(with-open-file (s "cols.txt" :direction :output :if-exists :supersede) (format s "12345") (format s "~&~2Tq") (fresh-line s) (format s "~4Tr"))
+(with-open-file (s "cols.txt") (loop for line = (read-line s nil) while line collect line))
+(with-open-file (s "cols.txt" :direction :output :if-exists :supersede) (let ((*print-pretty* t)) (write-string "key: " s) (pprint-logical-block (s '(1 2 3) :prefix "[") (write-string "ab" s) (pprint-newline :mandatory s) (write-string "cd" s)) (terpri s)))
+(with-open-file (s "cols.txt") (loop for line = (read-line s nil) while line collect line))
+(with-open-file (s "cols.txt" :direction :output :if-exists :supersede) (let ((*print-pretty* t) (*print-right-margin* 20)) (write-string "prefix-text " s) (format s "~<~@{~A~^ ~:_~}~:>" '(aaaa bbbb cccc dddd)) (terpri s)))
+(with-open-file (s "cols.txt") (loop for line = (read-line s nil) while line collect line))

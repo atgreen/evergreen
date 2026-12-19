@@ -97,7 +97,9 @@
   (let ((thunk (if (symbolp function) (symbol-function function) function)))
     (unless (functionp thunk)
       (error 'type-error :datum function :expected-type '(or function symbol)))
-    (let ((id (%thread-op 1 thunk name)))
+    ;; An unhandled error in the thread throws to this keyword (see
+    ;; %INVOKE-DEBUGGER); its join then reports a failed thread.
+    (let ((id (%thread-op 1 (lambda () (catch :egcl-thread-unhandled (funcall thunk))) name)))
       (unless id (error "Could not start native thread"))
       (%thread-handle id))))
 
@@ -119,7 +121,10 @@
       (let* ((seen (%thread-events))
              (status (%thread-op 2 thread)))
         (cond ((null status) (error "Unknown or already joined thread"))
-              ((eq status 1) (return (values (%thread-op 5 thread) t)))
+              ((eq status 1)
+               (let ((value (%thread-op 5 thread)))
+                 (when (eq value :egcl-thread-unhandled) (error "Native thread failed"))
+                 (return (values value t))))
               ((eq status 2) (%thread-op 5 thread) (error "Native thread failed"))
               ((%expired start timeout)
                (return (values nil nil)))

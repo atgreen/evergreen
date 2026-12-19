@@ -373,7 +373,10 @@
                (%file-write (%input-source stream) data))
     (error 'stream-error :stream stream))
   (when (and (not binary) (plusp (length data)))
-    (setf (%input-mid-line stream) (not (eql (char data (1- (length data))) #\Newline)))))
+    ;; The column, or NIL at the start of a line, as for terminal streams.
+    (let* ((n (length data)) (newline (position #\Newline data :from-end t))
+           (column (if newline (- n newline 1) (+ (or (%input-mid-line stream) 0) n))))
+      (setf (%input-mid-line stream) (if (eql column 0) nil column)))))
 
 (defun %write-byte (byte stream)
   (let ((out (%stream-endpoint stream nil)))
