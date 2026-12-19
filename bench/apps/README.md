@@ -1,5 +1,43 @@
 # Application comparison with SBCL
 
+## Keyword lookup after integrating main at 661b3830
+
+![Two comparisons of keyword lookup across three applications](keyword-591feaa4.svg)
+
+**The earlier CL-JSON cycle reduction did not repeat consistently.**
+Against 591feaa4, paired warm cycles rose 0.32% on CPU 2 and fell
+1.11% on CPU 4. Instructions rose 0.20% and 0.07%. The paired elapsed
+changes were +0.16% (95% interval −16.20% to +3.70%) and +5.94%
+(−16.29% to +47.35%). Both intervals include zero.
+
+Pooled warm medians were 4.277 s before, 4.450 s after and 1.420 s
+for SBCL. That leaves a **3.13× gap**, or 1.61 s above the 2× target.
+CL-PPCRE cycles changed by +0.99% and −6.12%, Babel by +0.13% and
+−0.87%. Neither control moved consistently across CPUs.
+
+[All 216 observations](keyword-591feaa4.csv) pair the original
+final build comparison below with a repeat after integrating main.
+Each used six rotating orders per CPU, including one initial request.
+The profile below measures work removed on the original base.
+The updated comparison measures the effect on whole applications.
+
+### Rejected two-argument RASSOC trial
+
+![Effect of the fixed entry on three applications](scan-661b3830.svg)
+
+Following the alist encoder into WRITE-JSON-CHARS showed why EGCL
+does more work per character. SBCL emitted 470 bytes and called a
+90-byte leaf scan. EGCL emitted 2,939 bytes and went through a lambda,
+a 1,853-byte T1 keyword entry and a 596-byte T2 scan. The trial gave
+ordinary two-argument RASSOC calls a fixed entry, retaining EQL for
+numbers that can have distinct representations.
+
+[All 108 observations](scan-661b3830.csv) use 661b3830 as the
+baseline. Warm CL-JSON instructions fell 1.79% and 1.33%, but cycles
+rose 0.43% and 0.31%. Elapsed time changed by +0.59% and +8.67%,
+with both intervals crossing zero. Both controls used more cycles
+on both CPUs. The compiler and library changes were discarded.
+
 ## Guarded keyword lookup at d6bf6024
 
 ![Cycles across applications](keyword-313fd122.svg)

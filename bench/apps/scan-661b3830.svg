@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="340" font-family="DejaVu Sans,sans-serif" fill="#142f44"><title>Default RASSOC trial</title><rect width="1110" height="340" fill="#fafbfc"/>
+<text x="32" y="46" font-size="25" font-weight="700">Default RASSOC trial  /  User cycles rose on both CPUs</text>
+<text x="32" y="82" font-size="17" font-weight="400">User cycles, paired median change for requests 2–6. Negative means fewer cycles.</text>
+<text x="32" y="136" font-size="17" font-weight="700">Build</text>
+<text x="173" y="136" font-size="17" font-weight="700">CPU</text>
+<text x="274" y="136" font-size="17" font-weight="700">CL-JSON</text>
+<text x="550" y="136" font-size="17" font-weight="700">CL-PPCRE</text>
+<text x="820" y="136" font-size="17" font-weight="700">Babel</text>
+<text x="32" y="182" font-size="16" font-weight="700">Scan</text>
+<text x="183" y="182" font-size="16" font-weight="400">2</text>
+<path d="M355 176h15.63" stroke="#be512c" stroke-width="20"/><path d="M355 157v37" stroke="#233e55"/>
+<text x="445" y="182" font-size="16" font-weight="400">+0.43%</text>
+<path d="M625 176h38.90" stroke="#be512c" stroke-width="20"/><path d="M625 157v37" stroke="#233e55"/>
+<text x="715" y="182" font-size="16" font-weight="400">+1.08%</text>
+<path d="M895 176h49.08" stroke="#be512c" stroke-width="20"/><path d="M895 157v37" stroke="#233e55"/>
+<text x="985" y="182" font-size="16" font-weight="400">+1.36%</text>
+<text x="32" y="235" font-size="16" font-weight="700">Scan</text>
+<text x="183" y="235" font-size="16" font-weight="400">4</text>
+<path d="M355 229h11.32" stroke="#be512c" stroke-width="20"/><path d="M355 210v37" stroke="#233e55"/>
+<text x="445" y="235" font-size="16" font-weight="400">+0.31%</text>
+<path d="M625 229h2.82" stroke="#be512c" stroke-width="20"/><path d="M625 210v37" stroke="#233e55"/>
+<text x="715" y="235" font-size="16" font-weight="400">+0.08%</text>
+<path d="M895 229h13.01" stroke="#be512c" stroke-width="20"/><path d="M895 210v37" stroke="#233e55"/>
+<text x="985" y="235" font-size="16" font-weight="400">+0.36%</text>
+<text x="32" y="282" font-size="16" font-weight="400">Trial compared with 661b3830. CL-JSON instructions fell 1.79% and 1.33%.</text>
+<text x="32" y="313" font-size="16" font-weight="400">Each row covers five warm requests per application. The CPU number identifies the application thread.</text>
+</svg>
