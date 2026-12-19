@@ -1350,12 +1350,13 @@
               (list (standard-name s "LDB") field (second args))))
         form)))
 
-(defun constant-bit-operation (env op helper x y)
+(defvar *binary-logior* (make-symbol "BINARY-LOGIOR"))
+
+(defun constant-logxor (env helper x y)
   ;; The constant contributes only disjoint bits, so the sum cannot
   ;; carry. Keep the library call for bignums and type errors.
   (let* ((s (environment-session env))
          (mask (standard-name s "LOGAND"))
-         (xor-p (eq op (standard-name s "LOGXOR")))
          (left (typep x '(signed-byte 63)))
          (bits (if left x y))
          (value (gensym)))
@@ -1364,11 +1365,11 @@
                             (or (member name (environment-shadowed env))
                                 (member name (environment-notinline env))
                                 (assoc name (environment-macros env))))
-                          (if xor-p (list mask '+ '-) (list mask '+)))))
+                          (list mask '+ '-))))
       `(let ((,value ,(if left y x)))
          (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
              (+ (,mask ,value ,(lognot bits))
-                ,(if xor-p (list mask bits (list '- -1 value)) bits))
+                (,mask ,bits (- -1 ,value)))
              ,(if left (list helper bits value) (list helper value bits)))))))
 
 (defun transform-binary-comparison (form env)
@@ -1401,9 +1402,11 @@
       (return-from transform-binary-bit-operation (checked-bit-identity numbers (first args))))
     (unless (and numbers (<= 2 (length args) 6))
       (return-from transform-binary-bit-operation form))
-    (let ((helper (intern (if (eq op (standard-name s "LOGIOR")) "%BINARY-LOGIOR" "%BINARY-LOGXOR") numbers)))
+    (let ((helper (if (eq op (standard-name s "LOGIOR")) *binary-logior*
+                      (intern "%BINARY-LOGXOR" numbers))))
       (if (null (cddr args))
-          (or (constant-bit-operation env op helper (first args) (second args))
+          (or (and (not (eq helper *binary-logior*))
+                   (constant-logxor env helper (first args) (second args)))
               (cons helper args))
           ;; Evaluate every argument before the first type check.
           (let ((temps (loop repeat (length args) collect (gensym))))

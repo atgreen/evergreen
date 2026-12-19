@@ -1563,16 +1563,16 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-fixnum-pair c bad-number)
                (a64-cmp c 0 1))
              (decision (if (eq op :exit-ge) :ge :lt) done id)))
-          (:logand
+          ((:logand :logior)
            (destructuring-bind (dst a b &optional slot) operands
              (let ((slow (gensym)) (done (gensym)))
                (load-home 0 a)
                (load-home 1 b)
                (a64-fixnum-pair c slow)
-               (a64-and c 0 0 1)
+               (if (eq op :logior) (a64-orr c 0 0 1) (a64-and c 0 0 1))
                (a64-branch c :al done)
                (mark-label c slow)
-               (a64-integer-helper c 7 (numeric-miss c transfer slot a b +exec-type-error+))
+               (a64-integer-helper c (if (eq op :logior) 9 7) (numeric-miss c transfer slot a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 0))))
           (:character

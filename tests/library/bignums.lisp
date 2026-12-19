@@ -73,3 +73,7 @@
 (let ((n 0)) (list (logior 128 (incf n)) (logxor (incf n) -4) n))
 (defun check-bit-mask (x) (list (handler-case (logior x 128) (type-error (c) (type-error-datum c))) (handler-case (logxor -3 x) (type-error (c) (type-error-datum c)))))
 (mapcar #'check-bit-mask '(nil t 3.5))
+(defun combine-bits (x y) (logior x y))
+(loop for a in *edges* collect (loop for b in *edges* collect (combine-bits a b)))
+(let ((x 1)) (list (logior x (setq x 2)) x (funcall #'logior (setq x 4) (incf x)) x))
+(let ((order nil)) (list (handler-case (logior (progn (push 1 order) 2) (progn (push 2 order) 1) (progn (push 3 order) :later)) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) order))

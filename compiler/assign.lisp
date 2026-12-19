@@ -823,7 +823,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                     (eq code :generic-arithmetic)
                                     (case (instruction-op (machine-op-source op))
                                       (:ash-right (typep (machine-op-immediate op) '(integer 0 62)))
-                                      (:logand (typep (machine-op-immediate op) '(signed-byte 31))))))
+                                      ((:logand :logior) (typep (machine-op-immediate op) '(signed-byte 31))))))
                            (or (member code '(:guard-add :guard-sub :generic-arithmetic))
                                (and (= mask 1) (eq code :leaf)
                                     (eq (instruction-op (machine-op-source op)) :fixnum-test))
@@ -922,7 +922,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                 ;; A poll can relocate the saved values.
                 (assert (if (member :slow-poll (machine-op-clobbers op))
                             (eq :poll (instruction-op inst))
-                            (or (member (instruction-op inst) '(:add :sub :logand))
+                            (or (member (instruction-op inst) '(:add :sub :logand :logior))
                                 (and (eq (instruction-op inst) :ash-right)
                                      (eq (machine-function-target machine) :x64)
                                      (= (length (machine-op-inputs op)) 1)

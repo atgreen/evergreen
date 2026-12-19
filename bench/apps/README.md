@@ -1,6 +1,6 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [CL-JSON verification](#cl-json-after-direct-character-writes),
+New results appear first. Jump to [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
 [direct character writes](#direct-character-writes),
 [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
 [Babel compiler changes](#keeping-byte-ranges-through-branches),
@@ -16,6 +16,38 @@ New results appear first. Jump to [CL-JSON verification](#cl-json-after-direct-c
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct LOGIOR
+
+![Warmed Babel and gzip request times](babel-logior.svg)
+
+Babel took **98.52 ms** with direct LOGIOR, down from **102.31 ms**
+on 5ebea88e. SBCL took **35.01 ms**, leaving a **2.81×** gap.
+All six paired groups improved. The median paired reduction was
+**3.54%** with a 95% bootstrap interval of **2.64–3.91%**.
+One independent gzip pair went from 403.00 to 396.85 ms. More
+process pairs would be needed to establish a gzip improvement.
+
+[Matched CPU flamegraphs](babel-logior-flames.svg) show the helper
+dropping from 25 of 489 samples to zero of 512. In the installed
+UTF-16LE decoder, EGCL used to call the Lisp helper at offset
+`625`, store the result and reload six registers. It now tests
+two tags at `6ab` and `6b5` and executes `or %rdi,%rdx` at `6bf`.
+SBCL uses `or %rcx,%rdi` at `b1` after a register shift.
+EGCL still spills registers to multiply the high byte by 256.
+One warmed request retired 3.12 billion instructions before the
+change and 3.03 billion after it. SBCL retired 718 million.
+
+[Raw timings](babel-logior.csv) compare the 5ebea88e baseline, the
+cf2d033f optimization and SBCL 2.6.11 on a shared Linux x86-64 host.
+Each group ran ten alternating rounds on CPU 4 after sixteen warmups
+per process. All six launch orders were used. All eight T2 converters
+stayed installed throughout timing. Gzip ran twenty alternating rounds
+after 108 warmups per build with 115 stable T2 entries in Chipz and
+Salza2. Bars show medians of process medians. The interval resamples
+the six paired changes 10,000 times. The measurements preceded a
+metadata change excluding LOGIOR from the hosted preview compiler.
+Compare builds within this run because machine load varies across runs.
 
 ## CL-JSON after direct character writes
 

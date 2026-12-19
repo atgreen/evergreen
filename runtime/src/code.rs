@@ -684,7 +684,7 @@ unsafe fn local_integer(
 
 /// ARITHMETIC on two integers, fixnums or bignums, into this thread's
 /// buffer: + (0), - (1), an exact quotient (2), * (5), comparison (6),
-/// LOGAND (7) and a right shift (8). None for other operands or
+/// LOGAND (7), a right shift (8) and LOGIOR (9). None for other operands or
 /// operations, a ratio or a zero divisor, or a full buffer: the caller
 /// then takes the locked path.
 ///
@@ -697,7 +697,7 @@ unsafe fn local_exact(
     r: usize,
     operation: usize,
 ) -> Option<usize> {
-    if !matches!(operation, 0..=2 | 5..=8) {
+    if !matches!(operation, 0..=2 | 5..=9) {
         return None;
     }
     let a = unsafe { crate::data::integer(l) }?;
@@ -717,6 +717,7 @@ unsafe fn local_exact(
                 }
                 5 => a.mul(&b),
                 6 => return Some((a.cmp_value(&b) as isize * 2) as usize),
+                9 => a.bitop(&b, |p, q| p | q),
                 _ => a.bitop(&b, |p, q| p & q),
             }
         }
@@ -936,13 +937,18 @@ unsafe extern "C" fn arithmetic(
         let result = integer_value(objects, &Int::from_i128(n));
         return allocation_result(ctx, result, objects.due());
     }
-    // LOGAND and a right shift by a nonnegative fixnum count. Either
+    // LOGAND, LOGIOR and a right shift by a nonnegative fixnum count. Either
     // operand may be a bignum. Anything else is a type error.
-    if matches!(operation, 7 | 8) {
+    if matches!(operation, 7..=9) {
         let value = (|| {
             let a = unsafe { crate::data::integer(l) }?;
-            if operation == 7 {
-                return Some(a.bitop(&unsafe { crate::data::integer(r) }?, |p, q| p & q));
+            if operation != 8 {
+                let b = unsafe { crate::data::integer(r) }?;
+                return Some(if operation == 9 {
+                    a.bitop(&b, |p, q| p | q)
+                } else {
+                    a.bitop(&b, |p, q| p & q)
+                });
             }
             let count = (r & 1 == 0).then_some(r as i64 >> 1).filter(|&c| c >= 0)?;
             Some(a.ash(-count))

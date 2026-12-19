@@ -1013,6 +1013,20 @@
       (setf (machine-op-fixnum-mask read) 2)
       (allocation-must-fail machine (machine-function-assignment machine)))))
 
+;; OR can preserve arbitrarily high bits even with a small immediate.
+;; Two bounded operands give a fixnum, including after a register copy.
+(dolist (bounded '(nil t))
+  (let* ((core (test-core 2 6 `((1 :constant 2 255)
+                                (2 :logand 3 0 2)
+                                (3 ,@(if bounded '(:logand 4 1 2) '(:copy 4 1)))
+                                (4 :logior 5 3 4) (5 :logior 5 5 2) (6 :return 5))))
+         (machine (build-assigned-machine core 940 1 :target :x64))
+         (combine (live-site machine 4)) (mask (live-site machine 5)))
+    (assert (eq :generic-arithmetic (machine-op-opcode combine)))
+    (assert (= (if bounded 3 1) (machine-op-fixnum-mask combine)))
+    (assert (= 255 (machine-op-immediate mask)))
+    (assert (= (if bounded 1 0) (machine-op-fixnum-mask mask)))))
+
 ;; A right shift cannot grow a fixnum. With two register operands
 ;; LOGAND needs both facts unless a bounded mask is encoded directly.
 (flet ((proved (kind args imm known)

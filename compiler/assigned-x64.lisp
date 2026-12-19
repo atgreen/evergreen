@@ -154,7 +154,7 @@
   (assert (typep imm '(signed-byte 32)))
   (let ((short (typep imm '(signed-byte 8))))
     (egcl.abi::octets c (if (> r 7) #x49 #x48) (if short #x83 #x81)
-                      (+ (mod r 8) (ecase code (:add #xc0) (:sub #xe8) (:logand #xe0))))
+                      (+ (mod r 8) (ecase code (:add #xc0) (:sub #xe8) (:logand #xe0) (:logior #xc8))))
     (egcl.abi::little c imm (if short 1 4))))
 
 (defun x64-multiply-immediate (c dst src value)
@@ -2938,9 +2938,10 @@
                                   (egcl.abi::octets c #x0f #x85)
                                   (egcl.abi::reference c 0 miss))
                           (cond ((eq kind :ash-right) (x64-shift-right-immediate c (second rhs) a))
-                                ((and immediate (eq kind :logand))
+                                ((and immediate (member kind '(:logand :logior)))
                                  (x64-arithmetic-immediate c kind a (ash (second rhs) 1)))
                                 ((eq kind :logand) (x64-rr c #x21 a b))
+                                ((eq kind :logior) (x64-rr c #x09 a b))
                                 (t (x64-checked-arithmetic c kind a b undo)))
                           (egcl.abi::mark-label c done)
                           (moves (list (list (assigned-leaf-output leaf) (list :reg a))))
@@ -3167,7 +3168,7 @@
                         (unless (= b 2) (x64-rr c #x89 2 b)))
                     (x64-rr c #x89 6 0)
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
-                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:logand 7) (:ash-right 8)) 4)
+                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:logand 7) (:ash-right 8) (:logior 9)) 4)
                     ;; The noncollecting host helper clobbers its inputs.
                     ;; Preserve alignment and pop into Lisp argument order.
                     (when failure (egcl.abi::octets c #x56 #x52))
