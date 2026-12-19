@@ -277,9 +277,9 @@
                                       (:x64 (if (eq op :ash-right) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
                                       ((:arm64 :aarch64) '(:x0 :x9 :flags))))))
-      ((and (eq op :logand) (eq target :x64) *select-leaves* *split-arithmetic* analysis
+      ((and (member op '(:logand :logior)) (eq target :x64) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
-       ;; Proven inputs already took the immediate or register leaf above.
+       ;; Preserve a returning slow path unless both input tags are known.
        (let* ((ranges (gethash inst (range-analysis-inputs analysis)))
               ;; Either operand can be the mask. Both inputs have already
               ;; been evaluated and the immediate is a known integer.

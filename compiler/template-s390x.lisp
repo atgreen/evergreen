@@ -1393,17 +1393,17 @@
                (s390-fixnum-pair c bad-number)
                (s390-rre c #xb920 2 3))                   ; CGR
              (decision (if (eq op :exit-ge) 10 4) done id)))
-          (:logand
+          ((:logand :logior)
            (destructuring-bind (dst a b &optional slot) operands
              (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 2 a)
                (load-home 3 b)
                (s390-fixnum-pair c slow)
-               (s390-rre c #xb980 2 3)                    ; NGR
+               (s390-rre c (if (eq op :logior) #xb981 #xb980) 2 3) ; OGR / NGR
                (s390-branch c 15 done)
                (mark-label c slow)
-               (s390-integer-helper c 7 transfer)
+               (s390-integer-helper c (if (eq op :logior) 9 7) transfer)
                (mark-label c done)
                (store-home dst 2))))
           (:character

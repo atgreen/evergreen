@@ -2286,17 +2286,24 @@
          (emit-integer-helper c 8 value count load-home branch transfer)
          (mark-label c done)
          (funcall store-home dst 0))))
-    (:logand
+    ((:logand :logior)
      (destructuring-bind (dst a b &optional slot) operands
        (let ((slow (gensym)) (done (gensym)))
          (funcall load-home 0 a)
          (funcall load-home 2 b)
-         (octets c #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
-         (funcall branch #x85 slow)
-         (octets c #x48 #x21 #xd0)
+         (if (eq op :logior)
+             (progn
+               ;; The low bit of the result checks both operands. The
+               ;; slow path reloads their original values from homes.
+               (octets c #x48 #x09 #xd0 #xa8 +fixnum-mask+)
+               (funcall branch #x85 slow))
+             (progn
+               (octets c #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+               (funcall branch #x85 slow)
+               (octets c #x48 #x21 #xd0)))
          (funcall branch nil done)
          (mark-label c slow)
-         (emit-integer-helper c 7 a b load-home branch
+         (emit-integer-helper c (if (eq op :logior) 9 7) a b load-home branch
                               (numeric-miss c transfer slot a b +exec-type-error+))
          (mark-label c done)
          (funcall store-home dst 0))))))
@@ -2755,12 +2762,12 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (if (or (member op '(:add :sub))
-                     (and (member op '(:logand :ash-right))
+                     (and (member op '(:logand :logior :ash-right))
                           (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
                  (funcall shuffle :numeric id c #'load-home #'store-home
                           (list op bad-number transfer
                                 (numeric-error-label c (fourth operands)
-                                                     (if (eq op :logand) +exec-type-error+ +exec-number-error+))))
+                                                     (if (member op '(:logand :logior)) +exec-type-error+ +exec-number-error+))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number
                                 (and inverted-tests (gethash id inverted-tests))))))
@@ -2878,7 +2885,7 @@
             ((:exit-ge :exit-lt)
              (emit-exit-compare c op operands id shuffle inverted-tests bad-number
                                 #'load-home #'store-home #'branch #'decision))
-            ((:ash-right :logand)
+            ((:ash-right :logand :logior)
              (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))
             (:character
              (destructuring-bind (dst code) operands

@@ -1346,17 +1346,17 @@
              (ppc-fixnum-pair c bad-number)
              (ppc-cmpd c 3 4)
              (ppc-branch c (if (eq op :exit-ge) :ge :lt) done)))
-          (:logand
+          ((:logand :logior)
            (destructuring-bind (dst a b &optional slot) operands
              (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 3 a)
                (load-home 4 b)
                (ppc-fixnum-pair c slow)
-               (ppc-and c 3 3 4)
+               (if (eq op :logior) (ppc-or c 3 3 4) (ppc-and c 3 3 4))
                (ppc-branch c :al done)
                (mark-label c slow)
-               (ppc-integer-helper c 7 transfer)
+               (ppc-integer-helper c (if (eq op :logior) 9 7) transfer)
                (mark-label c done)
                (store-home dst 3))))
           (:character

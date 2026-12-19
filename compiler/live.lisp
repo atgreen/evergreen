@@ -257,6 +257,9 @@
              (and (typep imm '(signed-byte 31))
                   (or (not (minusp imm)) (member (first args) facts)))
              (and (member (first args) facts) (member (second args) facts))))
+        (:logior
+         ;; A bignum can contribute arbitrary high bits to the union.
+         (every (lambda (arg) (member arg facts)) args))
         (:ash-right
          (and (typep imm '(integer 0 62)) (member (first args) facts)))))))
 

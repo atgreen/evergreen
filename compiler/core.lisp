@@ -29,6 +29,7 @@
       (define '(:store :svstore :char-store :schar-store)
               '(:dst :src :src :src :failure-slot) :runtime :one)
       (define '(:add :sub :logand) '(:dst :src :src :failure-slot) :checked :one)
+      (define '(:logior) '(:dst :src :src :failure-slot) :checked :one :support :general)
       (define '(:cons-ref)
               '(:dst :src :src) :checked :one)
       (define '(:ash-right :u16le) '(:dst :src :src) :checked :one :support :general)
