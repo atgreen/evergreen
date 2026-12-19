@@ -189,7 +189,22 @@ impl LocalObjects {
 pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
-pub(super) const COMPILER_NURSERY: usize = 8 << 20;
+pub(super) const SMALL_NURSERY: usize = 8 << 20;
+const LARGE_NURSERY: usize = 128 << 20;
+
+// The compiler and resident REPL allocate both conses and variable-sized
+// objects. Filling either space collects both. Reserve two object budgets
+// for eden and half a budget for each cons semispace. Use the larger
+// pair only when all three reservations fit in a tenth of the heap limit.
+// Zero also covers platforms with no known physical memory size.
+pub(super) fn nursery_budget(limit: usize) -> usize {
+    if limit / 10 >= 3 * LARGE_NURSERY {
+        LARGE_NURSERY
+    } else {
+        SMALL_NURSERY
+    }
+}
+
 const MIN_PROMOTION: usize = 32 << 20;
 const MAX_PROMOTION: usize = 128 << 20;
 pub(super) const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
@@ -958,7 +973,9 @@ impl Eden {
 
     fn ensure(&mut self, capacity: usize) {
         if self.space.is_empty() {
-            self.space = vec![Block::default(); capacity].into_boxed_slice();
+            // SAFETY: Block contains two usize words. Zero is valid for
+            // both. Leave untouched pages to the demand-zero allocator.
+            self.space = unsafe { Box::<[Block]>::new_zeroed_slice(capacity).assume_init() };
         }
     }
 
@@ -1072,6 +1089,7 @@ pub(crate) struct Objects {
     pub(super) satb: super::grove::Deletions,
     prefer_old_writes: bool,
     compiler_promotion_budget: Option<usize>,
+    nursery_budget: usize,
     pub(super) allocated: usize,
     pub(super) promoted: usize,
     pub string_moves: usize,
@@ -1217,7 +1235,7 @@ impl Objects {
         // With threads running, eden failing to grant a buffer triggers
         // the collection (LocalObjects::due), as eden filling does for one
         // thread, so collection frequency follows bytes, not thread count.
-        2 * if self.compiler_heap() { COMPILER_NURSERY } else { 64 * BUDGET } / size_of::<Block>()
+        2 * if self.compiler_heap() { self.nursery_budget } else { 64 * BUDGET } / size_of::<Block>()
     }
 
     /// Build an object of `blocks` blocks directly in eden: a cursor bump
@@ -1599,6 +1617,7 @@ impl Objects {
 
     pub(super) fn configure_compiler(&mut self) {
         self.compiler_promotion_budget = Some(MIN_PROMOTION);
+        self.nursery_budget = nursery_budget(heap_limit());
     }
 
     pub(super) fn compiler_heap(&self) -> bool {
@@ -1615,7 +1634,7 @@ impl Objects {
             // Only evacuation adds promotion debt. Let collect() check
             // that debt at the next collection instead of immediately
             // promoting the survivors we just copied.
-            self.allocated >= COMPILER_NURSERY
+            self.allocated >= self.nursery_budget
         } else {
             self.allocated >= BUDGET || (!self.marking && self.major_due())
         }
@@ -2771,10 +2790,22 @@ mod tests {
     }
 
     #[test]
+    fn compiler_nursery_respects_small_and_unknown_limits() {
+        use super::{LARGE_NURSERY, SMALL_NURSERY, nursery_budget};
+        assert_eq!(nursery_budget(0), SMALL_NURSERY);
+        assert_eq!(nursery_budget(256 << 20), SMALL_NURSERY);
+        assert_eq!(nursery_budget(30 * LARGE_NURSERY - 1), SMALL_NURSERY);
+        assert_eq!(nursery_budget(30 * LARGE_NURSERY), LARGE_NURSERY);
+        assert_eq!(nursery_budget(usize::MAX), LARGE_NURSERY);
+    }
+
+    #[test]
     fn compiler_separates_allocation_from_promotion_pressure() {
         let mut objects = super::Objects::default();
         objects.configure_compiler();
-        objects.allocated = super::COMPILER_NURSERY;
+        objects.allocated = objects.nursery_budget - 1;
+        assert!(!objects.due());
+        objects.allocated += 1;
         assert!(objects.due());
         assert!(!objects.major_due());
         objects.allocated = 0;
@@ -2805,7 +2836,7 @@ mod tests {
         // rooted when fresh variable-sized allocations fill the nursery.
         let transient = roots[1];
         roots[1] = heap.nil();
-        heap.objects.allocated = super::COMPILER_NURSERY;
+        heap.objects.allocated = heap.objects.nursery_budget;
         assert!(heap.objects.due());
         let report = heap.collect(&mut roots, false).unwrap();
         assert!(!heap.objects.major_due());

@@ -15,7 +15,7 @@
          (literal (list 42))
          (helper (egcl-prim:install-code (coerce load-literal 'simple-vector)
                                          (vector #() #() #() (vector literal)))))
-    (dotimes (i 300000) (setq *sink* (cons i nil)))
+    (dotimes (i 4300000) (setq *sink* (cons i nil)))
     (unless (eq (funcall helper) literal)
       (error "Stale installed literal"))
     (values (vector (coerce result 'simple-vector)) #() #() 0 #() 0)))

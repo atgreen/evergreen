@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="445" viewBox="0 0 950 445" font-family="DejaVu Sans,sans-serif" fill="#183249"><title>Changing collection thresholds on CL-JSON</title><rect width="950" height="445" fill="#f8fafc"/>
+<text x="22" y="36" font-size="23" font-weight="700">CL-JSON   /   Which collection threshold matters?</text>
+<text x="22" y="64" font-size="16" font-weight="400">Paired change in warm elapsed time against the default within each run · Lower is faster</text>
+<text x="22" y="102" font-size="15" font-weight="700">Trial</text>
+<text x="193" y="102" font-size="15" font-weight="700">Setting</text>
+<text x="712" y="102" font-size="15" font-weight="700">Median</text>
+<text x="802" y="102" font-size="15" font-weight="700">95% interval</text>
+<path d="M355.0 117v235" stroke="#dce4ec"/>
+<text x="341.0" y="374" font-size="13" font-weight="400">-20%</text>
+<path d="M429.0 117v235" stroke="#dce4ec"/>
+<text x="415.0" y="374" font-size="13" font-weight="400">-10%</text>
+<path d="M503.0 117v235" stroke="#62768a"/>
+<text x="489.0" y="374" font-size="13" font-weight="400">0%</text>
+<path d="M577.0 117v235" stroke="#dce4ec"/>
+<text x="563.0" y="374" font-size="13" font-weight="400">10%</text>
+<path d="M651.0 117v235" stroke="#dce4ec"/>
+<text x="637.0" y="374" font-size="13" font-weight="400">20%</text>
+<text x="22" y="136" font-size="15" font-weight="700">First comparison</text>
+<text x="193" y="136" font-size="15" font-weight="400">Both ×4</text>
+<path d="M500.46 131H588.30" stroke="#62768a" stroke-width="3"/><circle cx="551.39" cy="131" r="5" fill="#62768a"/>
+<text x="712" y="136" font-size="15" font-weight="700">+6.5%</text>
+<text x="802" y="136" font-size="14" font-weight="400">-0.3 to +11.5%</text>
+<text x="193" y="169" font-size="15" font-weight="400">Both ×8</text>
+<path d="M442.17 164H537.13" stroke="#62768a" stroke-width="3"/><circle cx="473.75" cy="164" r="5" fill="#62768a"/>
+<text x="712" y="169" font-size="15" font-weight="700">-4.0%</text>
+<text x="802" y="169" font-size="14" font-weight="400">-8.2 to +4.6%</text>
+<text x="193" y="202" font-size="15" font-weight="400">Both ×16</text>
+<path d="M365.51 197H483.88" stroke="#007c71" stroke-width="3"/><circle cx="450.47" cy="197" r="5" fill="#007c71"/>
+<text x="712" y="202" font-size="15" font-weight="700">-7.1%</text>
+<text x="802" y="202" font-size="14" font-weight="400">-18.6 to -2.6%</text>
+<text x="22" y="235" font-size="15" font-weight="700">Fresh processes</text>
+<text x="193" y="235" font-size="15" font-weight="400">Both ×16</text>
+<path d="M419.27 230H487.72" stroke="#007c71" stroke-width="3"/><circle cx="449.96" cy="230" r="5" fill="#007c71"/>
+<text x="712" y="235" font-size="15" font-weight="700">-7.2%</text>
+<text x="802" y="235" font-size="14" font-weight="400">-11.3 to -2.1%</text>
+<text x="22" y="268" font-size="15" font-weight="700">Separate limits</text>
+<text x="193" y="268" font-size="15" font-weight="400">Conses ×16</text>
+<path d="M491.55 263H565.48" stroke="#62768a" stroke-width="3"/><circle cx="520.32" cy="263" r="5" fill="#62768a"/>
+<text x="712" y="268" font-size="15" font-weight="700">+2.3%</text>
+<text x="802" y="268" font-size="14" font-weight="400">-1.5 to +8.4%</text>
+<text x="193" y="301" font-size="15" font-weight="400">Objects ×16</text>
+<path d="M491.99 296H557.53" stroke="#62768a" stroke-width="3"/><circle cx="507.28" cy="296" r="5" fill="#62768a"/>
+<text x="712" y="301" font-size="15" font-weight="700">+0.6%</text>
+<text x="802" y="301" font-size="14" font-weight="400">-1.5 to +7.4%</text>
+<text x="193" y="334" font-size="15" font-weight="400">Both ×16</text>
+<path d="M393.77 329H462.31" stroke="#007c71" stroke-width="3"/><circle cx="413.12" cy="329" r="5" fill="#007c71"/>
+<text x="712" y="334" font-size="15" font-weight="700">-12.1%</text>
+<text x="802" y="334" font-size="14" font-weight="400">-14.8 to -5.5%</text>
+<text x="22" y="407" font-size="15" font-weight="400">Six pairs in fresh processes and eight in each other trial. Intervals resample pairs within a run.</text>
+<text x="22" y="429" font-size="14" font-weight="400">Diagnostic builds at 976beac7 · Shared Linux x86-64 host · No change to the default in these trials</text>
+</svg>

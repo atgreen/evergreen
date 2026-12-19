@@ -173,7 +173,7 @@ impl ConsSpace {
     }
 
     pub(crate) fn compiler(minimum: usize) -> Self {
-        let cells = minimum.max((4 << 20) / STRIDE);
+        let cells = minimum.max(objects::nursery_budget(objects::heap_limit()) / 2 / STRIDE);
         let mut heap = Self::program(cells);
         heap.objects.configure_compiler();
         heap

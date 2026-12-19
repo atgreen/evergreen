@@ -8,6 +8,8 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 compiler/bootstrap/build-cold.sh --bundle "$out/image"
 bin=$PWD/target/release/egcl
+# Allocate more than 4,194,304 conses in relocation probes to exhaust
+# even the larger compiler nursery.
 # A newly allocated literal must be rewritten in the installed body.
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
 cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.lisp >"$out/roots.lisp"
@@ -120,7 +122,7 @@ cat >dynamic.lisp <<'LISP'
   (defun advance () (incf *counter*)))
 (defmacro sample ()
   (let ((*counter* 100))
-    (dotimes (i 300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil))))
+    (dotimes (i 4300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil))))
     (unless (= (advance) 101) (error "Lost inner binding")))
   (advance))
 (defun main () (values (sample) (sample)))
@@ -145,7 +147,7 @@ cat >nested.lisp <<'LISP'
     (labels ((step-it () (incf n) (+ n *offset*))
              (again () (step-it)))
       (again)
-      (dotimes (i 300000) (setq *sink* (cons i nil)))
+      (dotimes (i 4300000) (setq *sink* (cons i nil)))
       (again)
       (funcall (lambda () (again))))))
 (defun main () (make-answer))
@@ -386,7 +388,7 @@ check '"42"' '(lambda (x) (format nil (if x "~D" "~A") x))' 42
 # Exhaust the nursery from a helper. Read a quoted form after moving
 # collection, then call a second helper with its own relocation table.
 # COPY-LIST keeps B a helper: a lone quoted body needs none (#1113).
-check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil)))) '(+ x 1))
+check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 4300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil)))) '(+ x 1))
                                    (b () (copy-list '(+ x 2)))) (values (a) (b))))" 3
 grep -Eq 'helpers=2 helper-collections=[1-9]' trace || { cat trace >&2; exit 1; }
 check $'-4611686018427387904\n4611686018427387903' \

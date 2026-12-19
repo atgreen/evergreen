@@ -680,15 +680,16 @@ impl ConsSpace {
         }
         // Capture now consumes part of the worker's previous head start.
         // If the first nursery fills before it finishes, overlap one
-        // more minor with marking. Bound that grace by one nursery of
-        // extra debt; forced collections and cons pressure always win.
+        // more minor with marking. Keep the extra promotion debt bounded
+        // by the small nursery even on large heaps. Forced collections
+        // and cons pressure always win.
         if !forced
             && self.objects.compiler_heap()
             && gc.intervals < 4
             && (self.objects.promoted < self.objects.promotion_budget()
                 || (gc.intervals == 0
                     && self.objects.promoted
-                        < self.objects.promotion_budget() + super::objects::COMPILER_NURSERY))
+                        < self.objects.promotion_budget() + super::objects::SMALL_NURSERY))
             && !gc.worker.as_ref()?.is_finished()
         {
             gc.intervals += 1;
