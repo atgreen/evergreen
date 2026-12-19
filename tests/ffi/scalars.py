@@ -7,7 +7,9 @@ See fixture.py for running it against a cross build."""
 from fixture import run
 
 FIXTURE = r"""
+#include <errno.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,6 +68,13 @@ void *identity(void *p) { return p; }
 static int counter;
 void bump(void) { counter++; }
 int count(void) { return counter; }
+
+/* errno as C sets and sees it, and the C ABI's varying widths. */
+int fail_with(int code) { errno = code; return -1; }
+int read_errno(void) { return errno; }
+int c_abi(void) {
+    return sizeof(long) * 10000 + sizeof(wchar_t) * 1000 + sizeof(size_t) * 10 + ((char)-1 < 0);
+}
 """
 
 CHECKS = r"""
@@ -131,6 +140,31 @@ CHECKS = r"""
 (fails (load-foreign-library "libegcl-no-such-library.so") ffi-error)
 (fails (make-callback (lambda () 0) :int nil) ffi-error)
 (fails (foreign-call-buffered (f "count") :int nil nil (null-pointer)) ffi-error)
+;; errno is saved as each call returns: neither allocation, a collection
+;; nor another thread's calls replace it.
+(check (progn (c "fail_with" :int '(:int) 34) (foreign-alloc 1) (make-list 100000) (foreign-last-error)) 34)
+(check (progn (c "fail_with" :int '(:int) 2)
+              (list (egcl-thread:join-thread
+                     (egcl-thread:make-thread
+                      (lambda () (c "fail_with" :int '(:int) 9) (foreign-last-error))))
+                    (foreign-last-error)))
+       '(9 2))
+(check (let ((p (foreign-alloc 4)))
+         (foreign-call-buffered (f "fail_with") :int '(:int)
+                                (list (progn (setf (mem-ref p :int) 11) p)) p)
+         (prog1 (list (mem-ref p :int) (foreign-last-error)) (foreign-free p)))
+       '(-1 11))
+(check (progn (setf (foreign-last-error) 77) (list (foreign-last-error) (c "read_errno" :int nil))) '(77 77))
+(fails (setf (foreign-last-error) "EINTR") type-error)
+(check (let ((abi (foreign-abi-info)))
+         (+ (* 10000 (getf abi :long-size)) (* 1000 (getf abi :wchar-t-size))
+            (* 10 (getf abi :size-t-size)) (if (getf abi :char-signed) 1 0)))
+       (c "c_abi" :int nil))
+(check (let ((abi (foreign-abi-info)))
+         (equal (mapcar #'foreign-type-size '(:long :ulong :size-t :ssize-t :wchar-t))
+                (list (getf abi :long-size) (getf abi :long-size) (getf abi :size-t-size)
+                      (getf abi :size-t-size) (getf abi :wchar-t-size))))
+       t)
 (check (let ((lib (load-foreign-library (namestring (merge-pathnames "libffitest.so")))))
          (close-foreign-library lib)
          (list (egcl-ffi::foreign-library-open lib)

@@ -11,6 +11,8 @@ mod ffi;
 mod posix;
 #[cfg(unix)]
 mod terminal;
+#[cfg(unix)]
+mod process;
 mod unicode;
 mod lockstat;
 mod sockets;
@@ -329,6 +331,9 @@ struct Execution {
     // The statistical profiler asked for a sample at this thread's next
     // poll: the tick of the request, or zero (see sampler.rs).
     sample: AtomicUsize,
+    // errno as the last EGCL-FFI call on this thread left it, captured
+    // as the call returned (EGCL-FFI:FOREIGN-LAST-ERROR).
+    foreign_errno: i32,
 }
 
 
@@ -2882,6 +2887,7 @@ impl Window {
             boundary: std::ptr::null(),
             interrupted: AtomicBool::new(false),
             sample: AtomicUsize::new(0),
+            foreign_errno: 0,
             runtime_error,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,

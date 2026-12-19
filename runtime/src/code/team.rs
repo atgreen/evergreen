@@ -1210,6 +1210,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 boundary: std::ptr::null(),
                 interrupted: AtomicBool::new(false),
                 sample: std::sync::atomic::AtomicUsize::new(0),
+                foreign_errno: 0,
                 ..*exec
             });
             if fiber {
