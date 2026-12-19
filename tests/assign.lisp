@@ -2432,3 +2432,41 @@
          (known (eq (first source) :array-size)))
     (assert (= (machine-op-fixnum-mask op) (if known 3 0)))
     (assert (eq known (equal (machine-op-clobbers op) '(:flags))))))
+
+;; Entry guards prove the original argument only. A computed replacement
+;; or an untyped seed cannot inherit it from the reused frame slot.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (seed '(0 2))
+    (let* ((core (test-core 3 6
+                   `((1 :copy 3 ,seed) (2 :label head) (3 :poll)
+                     (4 :branch-real-ge 3 1 done)
+                     (5 :constant 4 1) (6 :add 5 2 4)
+                     (7 :add 3 3 4) (8 :jump head) (9 :label done) (10 :return 3))))
+           (typed (zerop seed)))
+      (setf (core-function-types core) '((0 . fixnum) (1 . fixnum)))
+      (let* ((m (build-helper-machine core nil))
+             (test (live-site m 4))
+             (step (live-site m 7)))
+        (assert (eq :generic-arithmetic (machine-op-opcode (live-site m 6))))
+        (assert (eq (if typed :guard-add :generic-arithmetic) (machine-op-opcode step)))
+        (assert (= (if typed 3 0) (machine-op-fixnum-mask test)))
+        (when typed
+          (assert (= 3 (machine-op-fixnum-mask step)))
+          (assert (not (machine-op-no-overflow step)))
+          (setf (machine-function-entry-checks m) nil)
+          (allocation-must-fail m (machine-function-assignment m)))))))
+
+;; Both operands may vary. Check a nonliteral stride, a loop-carried
+;; accumulator, and baseline recovery when either guard fails.
+(let* ((egcl.abi::*machine-target* :x64)
+       (ops '((1 :constant 3 0) (2 :constant 4 1) (3 :label head) (4 :poll)
+              (5 :branch-real-ge 3 0 done) (6 :add 1 1 2) (7 :sub 0 0 4)
+              (8 :jump head) (9 :label done) (10 :return 1)))
+       (core (test-core 3 5 ops)))
+  (setf (core-function-types core) '((0 . fixnum) (1 . fixnum) (2 . fixnum)))
+  (let ((m (build-helper-machine core nil)))
+    (assert (eq :guard-add (machine-op-opcode (live-site m 6))))
+    (assert (eq :guard-sub (machine-op-opcode (live-site m 7))))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 6))))
+    (egcl.abi::save-test "DECLARED-BASE" 1 1 3 5 ops)
+    (save-assigned "DECLARED-HOT" m)))
