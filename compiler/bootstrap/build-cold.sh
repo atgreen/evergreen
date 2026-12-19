@@ -74,7 +74,7 @@ if [[ $# == 0 || $bundle == 1 ]]; then
         heat=sparse
     fi
     {
-        cat lisp/asdf.lisp lisp/gray-streams.lisp lisp/ffi.lisp lisp/posix.lisp lisp/sockets.lisp lisp/port-extensions.lisp lisp/concurrency.lisp lisp/mop-protocol.lisp lisp/macroexpand-all.lisp
+        cat lisp/asdf.lisp lisp/gray-streams.lisp lisp/ffi.lisp lisp/posix.lisp lisp/sockets.lisp lisp/terminal.lisp lisp/width-table.lisp lisp/port-extensions.lisp lisp/concurrency.lisp lisp/mop-protocol.lisp lisp/macroexpand-all.lisp
         if (( ${#preload[@]} )); then
             printf '\n(in-package :cl-user)\n'
             cat -- "${preload[0]}"

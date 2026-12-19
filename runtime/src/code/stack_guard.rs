@@ -332,6 +332,8 @@ fn previous(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
     unsafe {
         match action.sa_sigaction {
             libc::SIG_DFL => {
+                // The fault is fatal: leave the terminal as it was.
+                super::terminal::restore_saved();
                 libc::signal(sig, libc::SIG_DFL);
             }
             libc::SIG_IGN => {}
