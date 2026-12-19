@@ -346,6 +346,33 @@ CL-USER> (egcl-ext:explain-optimization 'bump)
 
 `egcl-ext:function-invoke-count` returns the T1 call count. The [tiering guide](tiering.md) describes the rules in detail.
 
+### Reading the machine code
+
+`disassemble` prints the code that calls to a function run now. The
+header names the tier. After promotion, the same call shows the T2
+code.
+
+```lisp
+CL-USER> (disassemble 'bump)
+; COMMON-LISP-USER::BUMP T1 x86-64 (347 bytes)
+  +0000:  push rbp
+  +0001:  mov rbp,rsp
+  ...
+; (+ X 1)
+  +0066:  mov rax,2                         ; resume Before 2, resume Before 3
+  ...
+```
+
+A line such as `; (+ X 1)` names the source form that the following
+instructions come from. Forms are shown for code compiled in the
+running session, such as REPL input, LOAD of a source file and
+COMPILE, but not for code loaded from a FASL. Comments after an
+instruction mark safepoint polls, call returns and the points where
+code can leave T2 for T1 (`resume`). `disassemble` takes a function name, a
+function, a `(setf name)` or a lambda expression. Listings are
+available on Linux x86-64 only. On other platforms it prints a note
+and returns NIL.
+
 ## Threads and shared data
 
 ### Threads

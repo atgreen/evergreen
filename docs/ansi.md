@@ -61,7 +61,6 @@ of them since.
 | `PROG2`, `COPY-STRUCTURE`, `CTYPECASE`, `DO-ALL-SYMBOLS` and `WITH-HASH-TABLE-ITERATOR` are undefined | eg2-zt7e.16 |
 | `TRACE`, `UNTRACE` and `STEP` are undefined | eg2-zt7e.17 |
 | `COMPUTE-APPLICABLE-METHODS` and `DESCRIBE-OBJECT` are undefined. `DESCRIBE` ignores user methods and shows no slots. `MAKE-INSTANCES-OBSOLETE` is undefined | eg2-zt7e.6 |
-| `DISASSEMBLE` is fbound but signals "Undefined function" | eg2-n4j4 |
 | Operators open-coded by the compiler, such as `MAKE-STRING`, `VALUES-LIST`, `VECTOR-PUSH`, `VECTOR-PUSH-EXTEND`, `ARRAY-ELEMENT-TYPE` and `NTH-VALUE`, work in code but are not `FBOUNDP` and cannot be called through a symbol. Standard macros such as `DEFUN` have no `MACRO-FUNCTION` | eg2-zt7e.16 |
 
 ### Language semantics

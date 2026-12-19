@@ -641,6 +641,88 @@
                         (let ((max (ash arity -20)))
                           (cons (logand arity 1048575) (if (eql max 1048575) nil max))))))))
 
+;;; Source forms of code compiled in this session, by the function the
+;;; compiler installed: (OPERATION . FORM) pairs in ascending order.
+;;; Each operation from OPERATION on came from FORM.
+(defvar *function-sources* (make-hash-table :test 'eq :weakness :key :synchronized t))
+
+(defun %record-function-sources (fn sources)
+  (setf (gethash fn *function-sources*) sources)
+  fn)
+
+(defun %source-form-at (sources operation)
+  (let ((form nil))
+    (loop while (and sources (<= (car (car sources)) operation)) do
+      (setf form (cdr (car sources)) sources (cdr sources)))
+    form))
+
+;;; The last operation a listing line names as a resume point, which
+;;; is the one that runs next, or NIL.
+(defun %listing-operation (line)
+  (let ((start (search "resume " line)) (last nil))
+    (loop while start do
+      (let* ((space (position #\Space line :start (+ start 7)))
+             (operation (and space (parse-integer line :start (+ space 1) :junk-allowed t))))
+        (when (and operation (or (null last) (> operation last)))
+          (setf last operation))
+        (setf start (search "resume " line :start2 (+ start 7)))))
+    last))
+
+(defun %source-text (form)
+  (let ((text (let ((*print-length* 4) (*print-level* 3) (*print-pretty* nil))
+                (prin1-to-string form))))
+    (if (> (length text) 76) (concatenate 'string (subseq text 0 73) "...") text)))
+
+;;; Write TEXT, putting each source form above the first instruction
+;;; that resumes in it.
+(defun %write-annotated-listing (text sources)
+  (let ((start 0) (shown nil))
+    (loop while (< start (length text)) do
+      (let* ((end (or (position #\Newline text :start start) (length text)))
+             (line (subseq text start end))
+             (operation (and sources (%listing-operation line)))
+             (form (and operation (%source-form-at sources operation))))
+        (when (and form (not (eq form shown)))
+          (setf shown form)
+          (write-string "; ")
+          (write-string (%source-text form))
+          (terpri))
+        (write-string line)
+        (terpri)
+        (setf start (+ end 1))))))
+
+;;; CL:DISASSEMBLE lists the native code that calls to FN enter now,
+;;; T1 or T2, with its polls, returns and recovery points, and the
+;;; source forms of code compiled in this session. A lambda expression
+;;; is compiled first, and a macro name lists its expander.
+(defun %disassemble (fn)
+  (let* ((function-name-p (or (symbolp fn)
+                              (and (consp fn) (eq (car fn) 'setf) (consp (cdr fn))
+                                   (symbolp (cadr fn)) (null (cddr fn)))))
+         (function
+           (cond ((functionp fn) fn)
+                 ;; COMPILE is published after this library is built.
+                 ((and (consp fn) (eq (car fn) 'lambda))
+                  (funcall (fdefinition 'compile) nil fn))
+                 ((not function-name-p)
+                  (error 'type-error :datum fn
+                                     :expected-type '(or function symbol (cons (eql setf))
+                                                      (cons (eql lambda)))))
+                 ((%read-function (%function-base fn) (consp fn)))
+                 ((and (symbolp fn) (%registry-macro-query *registry*)
+                       (funcall (%registry-macro-query *registry*) fn)))
+                 ((special-operator-p fn) fn)
+                 (t (error 'undefined-function :name fn))))
+         (text (and (functionp function) (%native-body function 7))))
+    (cond ((stringp text)
+           (%write-annotated-listing
+            text (gethash (%native-body function 8) *function-sources*)))
+          ((functionp function)
+           (format t "; No native listing of ~S is available on this platform.~%" fn))
+          ((special-operator-p fn) (format t "; ~S is a special operator and has no code of its own.~%" fn))
+          (t (format t "; ~S is expanded inside the compiler and has no code of its own.~%" fn)))
+    nil))
+
 ;;; The end of an outermost compilation unit (WITH-COMPILATION-UNIT,
 ;;; COMPILE or COMPILE-FILE). As in SBCL, the undefined-variable
 ;;; warnings deferred to UNIT, one per top-level form that used the

@@ -6,7 +6,32 @@
 
 (defvar *elide-snapshots* t)
 
-(defstruct core-function name arity minimum rest-p stack-rest-site homes operations types notinline trip-tests (recovery :all))
+(defstruct core-function name arity minimum rest-p stack-rest-site homes operations types notinline trip-tests (recovery :all)
+  ;; (OPERATION . FORM) in ascending order: each operation from OPERATION
+  ;; on came from source FORM. Only resident compilations record these,
+  ;; for DISASSEMBLE. FASLs do not keep them.
+  sources)
+
+;;; Every cons of the definition being lowered, so that forms a macro
+;;; made are never shown as source. Nested lambdas share the outer set.
+(defvar *core-source-conses* nil)
+
+(defun source-cons-set (definition)
+  ;; Skip the BLOCK that DEFUN wraps around the body, which nobody wrote.
+  (let ((seen (make-hash-table :test 'eq))
+        (pending (loop for form in (cdddr definition)
+                       collect (if (and (consp form) (symbolp (car form))
+                                        (string= (symbol-name (car form)) "BLOCK")
+                                        (consp (cdr form)) (symbolp (cadr form)))
+                                   (cddr form)
+                                   form))))
+    (loop while pending do
+      (let ((x (pop pending)))
+        (loop while (and (consp x) (not (gethash x seen))) do
+          (setf (gethash x seen) t)
+          (push (car x) pending)
+          (setf x (cdr x)))))
+    seen))
 
 (define-condition t2-decline (error)
   ((name :initarg :name :reader decline-name)
@@ -953,12 +978,34 @@ slots. Assign each ID before following any edge, including backedges."
            (array-operators (operator-groups-array-operators groups))
            (control-operators (operator-groups-control-operators groups))
            (double-arrays nil) (notinline nil)
+           ;; Not for COMPILE-FILE: FASLs do not keep source forms.
+           (source-conses (or *core-source-conses*
+                              (when (and (world-resident (session-world s)) (not file-body))
+                                (source-cons-set definition))))
+           ;; Expanded form -> the source form it came from.
+           (origins (when source-conses (make-hash-table :test 'eq)))
+           (source-marks nil) (current-source nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
         (error "Unsupported native definition ~S" kind))
       (labels
           ((emit (op &rest operands)
-             (push (list* (incf id) op operands) ops))
+             (incf id)
+             (when (and current-source (not (eq current-source (cdar source-marks))))
+               (push (cons id current-source) source-marks))
+             (push (list* id op operands) ops))
+           (expand-source (form env &rest options)
+             (let ((x (apply #'expand-for-core form env options)))
+               (when (and origins (consp form) (consp x) (gethash form source-conses))
+                 (setf (gethash x origins) form))
+               x))
+           (with-source (x thunk)
+             (let ((form (and origins (consp x) (gethash x origins))))
+               (if (and form (not (eq form current-source)))
+                   (let ((outer current-source))
+                     (setf current-source form)
+                     (unwind-protect (funcall thunk) (setf current-source outer)))
+                   (funcall thunk))))
            (new (op &rest operands)
              (let ((dst next))
                (incf next)
@@ -989,10 +1036,11 @@ slots. Assign each ID before following any edge, including backedges."
                      (funcall lift
                               (lambda (private-name)
                                 (multiple-value-bind (core free)
-                                    (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
+                                    (let ((*core-source-conses* source-conses))
+                                     (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
                                                 slots :primitive-slot primitive-slot :lift lift :nested t :local-name block-name
                                                 :helper-slot helper-slot :file-body file-body
-                                                :outer-vars bindings :outer-blocks blocks :outer-tags tags)
+                                                :outer-vars bindings :outer-blocks blocks :outer-tags tags))
                                   (setf sources free)
                                   core))))
                (let ((fn (new :function slot)))
@@ -1336,7 +1384,7 @@ slots. Assign each ID before following any edge, including backedges."
            (for-effect (source vars)
              ;; No primary value flows out of a discarded IF. Still expand
              ;; and evaluate its test once, and preserve control transfers.
-             (let ((x (expand-for-core source env)))
+             (let ((x (expand-source source env)))
                (cond ((and (consp x) (eq (car x) 'if))
                       (destructuring-bind (op test yes &optional no) x
                         (declare (ignore op))
@@ -1391,7 +1439,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (error "Duplicate MULTIPLE-VALUE-BIND variable"))
                ;; The producer sees the outer environment. Consume its packet
                ;; before installing even the first special binding.
-               (save-expanded (expand-for-core producer env) vars)
+               (save-expanded (expand-source producer env) vars)
                (let ((homes (loop repeat (length names) collect (prog1 next (incf next))))
                      (cleanup (and (eq context :return) (binding-specials body names))))
                  (bind-fresh-results homes)
@@ -1533,8 +1581,8 @@ slots. Assign each ID before following any edge, including backedges."
            (branch-if-false (test vars else)
              ;; EXIT-GE checks both tags but cannot handle general reals.
              ;; Only lexical reads and literals can bypass argument copies.
-             (let ((x (expand-for-core test env :compiler-macros :predicate)))
-               (cond
+             (let ((x (expand-source test env :compiler-macros :predicate)))
+               (with-source x (lambda () (cond
                  ;; Negating a condition swaps the two edges. Preserve
                  ;; primary-value evaluation and expand the operand once.
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
@@ -1598,7 +1646,7 @@ slots. Assign each ID before following any edge, including backedges."
                     ;; A lexical read cannot change the left operand. For
                     ;; effectful right operands, snapshot it before evaluation.
                     (let* ((value (expr left vars))
-                           (rhs (expand-for-core right env))
+                           (rhs (expand-source right env))
                            (a (if (and (symbolp rhs) (integerp (cdr (assoc rhs vars))))
                                   value (new :copy value)))
                            (b (expanded-expr rhs vars))
@@ -1607,7 +1655,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (emit :jump else)
                       (emit :label yes))))
                  ((binary-order-p x) (order-branch x vars else))
-                 (t (emit :branch-nil (expanded-expr x vars) else)))))
+                 (t (emit :branch-nil (expanded-expr x vars) else)))))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form
                (declare (ignore op))
@@ -1688,7 +1736,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (error "Unsupported LOOP syntax ~S" x))
                (counted i count (second return) (list action) vars context)))
            (expr (source vars)
-             (expanded-expr (expand-for-core source env) vars))
+             (expanded-expr (expand-source source env) vars))
            (standard-function-form-p (source)
              (and (consp source) (symbolp (car source))
                   (eq (symbol-package (car source)) (world-cl-package (session-world s)))
@@ -1736,6 +1784,8 @@ slots. Assign each ID before following any edge, including backedges."
                (unless (member name (environment-shadowed env))
                  (if (eq name 'not) :null (tag-kind s name #'second)))))
            (expanded-expr (x vars)
+             (with-source x (lambda () (expanded-expr-0 x vars))))
+           (expanded-expr-0 (x vars)
              (if (and diagnostic (consp x) (world-resident (session-world s))
                       (standard-function-form-p x))
                  ;; A standard function called with arguments the compiler
@@ -1989,13 +2039,13 @@ slots. Assign each ID before following any edge, including backedges."
                ((scoped-p (car x)) (scoped x vars nil))
                ((eq (car x) (standard-name s "MULTIPLE-VALUE-LIST"))
                 (destructuring-bind (producer) (cdr x)
-                  (save-expanded (expand-for-core producer env) vars)
+                  (save-expanded (expand-source producer env) vars)
                   (packet-list 1)))
                ((eq (car x) 'nth-value)
                 (destructuring-bind (index producer) (cdr x)
                   ;; A producer can assign the variable that supplied INDEX.
                   (let ((saved (new :copy (expr index vars))))
-                    (save-expanded (expand-for-core producer env) vars)
+                    (save-expanded (expand-source producer env) vars)
                     (new :nth-value saved))))
                ((eq (car x) (standard-name s "MULTIPLE-VALUE-BIND")) (value-binding x vars nil))
                ((and rest-home (eq (car x) (standard-name s "APPLY"))
@@ -2601,7 +2651,7 @@ slots. Assign each ID before following any edge, including backedges."
                (when primary (emit :bind-values primary))
                (emit :label done)))
            (packet-call (function forms vars spread &optional primary)
-             (let* ((designator (expand-for-core function env))
+             (let* ((designator (expand-source function env))
                     (name (and (consp designator) (member (car designator) '(function quote))
                                (= (length designator) 2) (second designator)))
                     (identity (eq name (standard-name s "VALUES")))
@@ -2618,7 +2668,7 @@ slots. Assign each ID before following any edge, including backedges."
                (if spread
                    (save-spread forms vars)
                    (dolist (producer forms)
-                     (save-expanded (expand-for-core producer env) vars)))
+                     (save-expanded (expand-source producer env) vars)))
                ;; Snapshot the designator before the arguments, but look
                ;; up a symbol only after their side effects are complete.
                (when target (resolve-designator target))
@@ -2666,7 +2716,7 @@ slots. Assign each ID before following any edge, including backedges."
                result))
            (save-forms (xs vars)
              (dolist (x (butlast xs)) (for-effect x vars))
-             (save-expanded (expand-for-core (car (last xs)) env) vars))
+             (save-expanded (expand-source (car (last xs)) env) vars))
            (checked-results (form vars context)
              (destructuring-bind (spec source) (cdr form)
                (let ((check (the-assertion spec)))
@@ -2685,6 +2735,8 @@ slots. Assign each ID before following any edge, including backedges."
                                (assert-interval (new :peek-primary) check)
                                (when (eq context :return) (emit :return-saved)))))))))
            (save-expanded (x vars)
+             (with-source x (lambda () (save-expanded-0 x vars))))
+           (save-expanded-0 (x vars)
              ;; Every normal successor has exactly one published packet.
              ;; A transfer bypasses the normal pop through the cold dispatcher.
              (let ((op (and (consp x) (car x))))
@@ -2705,7 +2757,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (destructuring-bind (name &optional result) (cdr x)
                     (let ((target (assoc name blocks)))
                       (unless target (error "Unknown block ~S" name))
-                      (save-expanded (expand-for-core result env) vars)
+                      (save-expanded (expand-source result env) vars)
                       (emit :return-from (resolve (cdr target))))))
                  ((eq op (standard-name s "TAGBODY")) (save-tagbody (cdr x) vars))
                  ((eq op (standard-name s "GO"))
@@ -2723,7 +2775,7 @@ slots. Assign each ID before following any edge, including backedges."
                  ((eq op (standard-name s "THROW"))
                   (destructuring-bind (tag result) (cdr x)
                     (let ((key (new :copy (expr tag vars))))
-                      (save-expanded (expand-for-core result env) vars)
+                      (save-expanded (expand-source result env) vars)
                       (emit :throw key))))
                  ((eq op (standard-name s "PROGV"))
                   (destructuring-bind (symbols values &rest body) (cdr x)
@@ -2771,7 +2823,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (destructuring-bind (protected &rest cleanup) (cdr x)
                     (let ((landing (gensym)))
                       (emit :push-cleanup landing)
-                      (save-expanded (expand-for-core protected env) vars)
+                      (save-expanded (expand-source protected env) vars)
                       (emit :begin-cleanup)
                       (emit :label landing)
                       (dolist (action cleanup) (expr action vars))
@@ -2788,7 +2840,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (packet-call function producers vars nil)))
                  ((eq op (standard-name s "MULTIPLE-VALUE-PROG1"))
                   (destructuring-bind (producer &rest cleanup) (cdr x)
-                    (save-expanded (expand-for-core producer env) vars)
+                    (save-expanded (expand-source producer env) vars)
                     (dolist (action cleanup) (expr action vars))))
                  ((eq op (standard-name s "VALUES"))
                   (apply #'emit :save-values (inputs (cdr x) vars)))
@@ -2800,10 +2852,10 @@ slots. Assign each ID before following any edge, including backedges."
                   (destructuring-bind (test yes &optional no) (cdr x)
                     (let ((else (gensym)) (done (gensym)))
                       (branch-if-false test vars else)
-                      (save-expanded (expand-for-core yes env) vars)
+                      (save-expanded (expand-source yes env) vars)
                       (emit :jump done)
                       (emit :label else)
-                      (save-expanded (expand-for-core no env) vars)
+                      (save-expanded (expand-source no env) vars)
                       (emit :label done))))
                  ((computed-call-p x) (computed-call x vars t))
                  ((result-slot x) (named-call x vars t))
@@ -2949,7 +3001,7 @@ slots. Assign each ID before following any edge, including backedges."
              ;; Keep the result context through nested tail forms. Each IF
              ;; arm returns directly, so their value counts may differ.
              (dolist (form (butlast body)) (for-effect form vars))
-             (let* ((form (expand-for-core (car (last body)) env))
+             (let* ((form (expand-source (car (last body)) env))
                     (op (and (consp form) (car form))))
                (cond
                  ((eq op (standard-name s "VALUES"))
@@ -3026,7 +3078,8 @@ slots. Assign each ID before following any edge, including backedges."
                                         :rest-p (not (null (or keys rest-tail))) :homes next
                                         :operations ops :stack-rest-site rest-site
                                         :trip-tests trip-tests :types types
-                                        :notinline notinline :recovery nil)))
+                                        :notinline notinline :recovery nil
+                                        :sources (nreverse source-marks))))
           ;; Private error paths introduce many short-lived temporaries.
           ;; Reuse their homes even when the uncompressed frame fits.
           (when check-labels

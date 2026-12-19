@@ -25,6 +25,8 @@ mod float;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod stack_guard;
 mod helpers;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod listing;
 pub use helpers::HelperRetry;
 mod deflate;
 mod inflate;

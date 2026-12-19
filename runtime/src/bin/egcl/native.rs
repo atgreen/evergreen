@@ -828,8 +828,7 @@ fn decode_arm64(words: &[String]) -> Result<Vec<String>, String> {
     Ok(text.lines().map(str::to_string).collect())
 }
 
-// Adapted from Evergreen c0926876 format_native_listing. Use verified
-// maps instead of recognizing deoptimization stubs from opcode patterns.
+// The listing CL:DISASSEMBLE also prints (egcl_runtime::code::listing).
 #[cfg(target_arch = "x86_64")]
 fn disassemble(
     w: &Window,
@@ -838,74 +837,10 @@ fn disassemble(
     tier: &str,
     mut output: impl Write,
 ) -> Result<(), String> {
-    use iced_x86::{Decoder, DecoderOptions, Formatter, NasmFormatter, OpKind};
-    use std::collections::BTreeMap;
     let bytes = w.text(id).ok_or("missing installed text")?;
     let meta = w.metadata(id).ok_or("missing installed metadata")?;
-    let base = bytes.as_ptr() as u64;
-    let mut notes = BTreeMap::<u32, Vec<String>>::new();
-    for (index, &pc) in meta.polls.iter().enumerate() {
-        let note = match meta.poll_masks.get(index) {
-            Some(mask) => format!("poll roots={mask:#x}"),
-            None => "poll".into(),
-        };
-        notes.entry(pc).or_default().push(note);
-    }
-    for (index, &pc) in meta.returns.iter().enumerate() {
-        let note = match meta.return_masks.get(index) {
-            Some(mask) => format!("return roots={mask:#x}"),
-            None => "return".into(),
-        };
-        notes.entry(pc).or_default().push(note);
-    }
-    for point in &meta.resumes {
-        let row = notes.entry(point.pc).or_default();
-        row.push(format!("resume {:?} {}", point.phase, point.operation));
-        if let Some(reg) = point.primary_register {
-            row.push(format!(
-                "primary={:?}",
-                iced_x86::Register::RAX + u32::from(reg)
-            ));
-        }
-    }
-    for point in &meta.osr_entries {
-        notes
-            .entry(point.pc)
-            .or_default()
-            .push(format!("OSR {}", point.operation));
-    }
-    let mut decoder = Decoder::with_ip(64, bytes, base, DecoderOptions::NONE);
-    let mut formatter = NasmFormatter::new();
-    let mut line = String::new();
-    let mut write = || -> std::io::Result<()> {
-        writeln!(output, "; {name} {tier} x86-64 ({} bytes)", bytes.len())?;
-        while decoder.can_decode() {
-            let insn = decoder.decode();
-            let offset = (insn.ip() - base) as u32;
-            let mut tags = notes.remove(&offset).unwrap_or_default();
-            line.clear();
-            if insn.is_invalid() {
-                for byte in &bytes[offset as usize..decoder.position()] {
-                    writeln!(output, "  db 0x{byte:02x}")?;
-                }
-                continue;
-            }
-            formatter.format(&insn, &mut line);
-            if insn.op0_kind() == OpKind::NearBranch64
-                && let Some(target) = insn.near_branch_target().checked_sub(base)
-                && target < bytes.len() as u64
-            {
-                tags.push(format!("-> +{target:04x}"));
-            }
-            write!(output, "  +{offset:04x}:  {line}")?;
-            if !tags.is_empty() {
-                write!(output, "    ; {}", tags.join(", "))?;
-            }
-            writeln!(output)?;
-        }
-        Ok(())
-    };
-    write().map_err(|e| e.to_string())
+    let text = egcl_runtime::code::listing::x86_64(bytes, meta, name, tier);
+    output.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[path = "application.rs"]
