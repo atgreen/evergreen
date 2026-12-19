@@ -49,6 +49,7 @@ def main():
     deps = run.install_deps()
     with (out / "environment.txt").open("x") as info:
         print(platform.platform(), sorted(os.sched_getaffinity(0)), file=info)
+        print("Checked warmups per process", run.WARMUPS, file=info)
         print("CPU ticks per second", os.sysconf("SC_CLK_TCK"), file=info)
         for label, command in commands.items():
             (out / label).mkdir()
@@ -68,7 +69,7 @@ def main():
             for position, label in enumerate(order, 1):
                 lisp = "sbcl" if label == "sbcl" else "egcl"
                 with (out / f"{group}-{label}.log").open("xb") as log:
-                    elapsed, _, cpu = run.sample(
+                    elapsed, cpu = run.sample(
                         lisp, commands[label], "json", deps, out / label, log, 300)
                 writer.writerow([group, position, label, elapsed, cpu])
                 stream.flush()
