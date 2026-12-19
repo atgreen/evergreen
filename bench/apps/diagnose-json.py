@@ -13,8 +13,8 @@ def main():
     deps = run.install_deps()
     probe = run.WORKLOADS / "json" / "diagnostics.lisp"
     commands = {
-        "egcl": [run.ROOT / "target/release/egcl"],
-        "sbcl": ["sbcl", "--noinform", "--no-sysinit", "--no-userinit", "--disable-debugger"],
+        "egcl": run.benchmark_command("egcl", run.ROOT / "target/release/egcl"),
+        "sbcl": run.benchmark_command("sbcl", "sbcl"),
     }
     for name, command in commands.items():
         forms = run.prelude(name, "json", deps)

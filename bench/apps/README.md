@@ -1,8 +1,70 @@
 # Application comparison with SBCL
 
+## Matching startup settings at 08f59c65
+
+![Time and memory with both implementations skipping startup files](comparison.svg)
+
+EGCL finished ahead on eight of 16 workloads in this run. Peak and
+idle memory remained higher on all 16. CL-JSON took 3.878 vs 1.237 s
+(3.14×) and retained 356 vs 35 MiB. The widest time ratios were REPL
+startup (21.1×) and compression (12.5×).
+
+We reran all 48 EGCL samples with system and user startup files disabled.
+SBCL already skipped both, so the [96 samples](suite-no-init-08f59c65.csv)
+include the same 48 SBCL observations as the previous suite. The
+[medians](comparison.tsv) use three fresh processes per workload on
+CPUs 2–3. Several short tests moved sharply in this separate run.
+The host was shared. The change from five to eight wins cannot be
+attributed to the startup flags alone.
+
+### Isolating the cost of initialization
+
+![Startup across all four modes](startup-08f59c65.svg)
+
+The [startup control](startup-08f59c65.csv) rotates all 24 orders of
+four modes on CPUs 2–3. With the same EGCL binary, skipping startup
+files saved 19.7% of elapsed time on the median paired comparison and
+about 5.3 MiB of idle memory. Suppressing the banner alone had little
+effect. Even with matching settings, EGCL took 25.4× SBCL's time
+on separate medians in this larger control.
+
+For [warm requests](startup-warm-08f59c65.csv), before and after
+use that same EGCL binary with default and isolated startup respectively.
+After request zero, we ran all six orders with SBCL on each of CPUs
+0 and 4. None of the 12-pair timing intervals excluded zero. CL-JSON
+took 3.908 s vs 1.410 s on SBCL (2.77×), leaving 1.09 s to save to
+reach 2×. The paired changes were +1.47% for CL-JSON, −0.52% for
+compression and −0.66% for Babel.
+
+### Rechecking the original CL-JSON milestone
+
+The median fell from 16.826 s at eeef5066 to 3.941 s at 08f59c65,
+a **76.6% reduction**. The median paired reduction was 76.85% (95%
+interval 75.97–76.97%). SBCL took 1.246 s. EGCL is at 3.16× SBCL and
+needs to save 1.45 s to reach 2×. Median idle memory rose from 344
+to 360 MiB in EGCL. SBCL retained 35 MiB.
+
+[Seven complete blocks](paired-no-init-08f59c65.csv) used one CPU pair
+per block on this shared Linux x86-64 host. One block ran on CPUs 0–1,
+three on 2–3 and three on 4–5. Each batch restarted the seeded order.
+A [partial block](paired-no-init-partial-08f59c65.csv) on CPUs 0–1
+stopped after the candidate measurement and is excluded. All three
+engines skipped startup files and used the same CL-JSON test with
+its original ID checksum. Separate medians and paired ratios summarize
+different quantities. The interval resamples paired ratios 10,000 times
+with seed 5066.
+
+| Build | SHA-256 of the executable |
+|---|---|
+| eeef5066 | `a36113f5dca0f90ce104d794245e1cda0e0c7cf157e3207465483563ced79f90` |
+| 08f59c65 | `17c630667105b71213a57dd3a49022f8d437aa8761d2ad60c6f216f80454432f` |
+
+Earlier comparisons below used default EGCL startup unless indicated
+otherwise. SBCL already skipped both startup files.
+
 ## Full suite at 08f59c65
 
-![Elapsed time and memory on 16 workloads](comparison.svg)
+![Elapsed time and memory on 16 workloads](comparison-08f59c65.svg)
 
 EGCL led on five workloads, including Ironclad compilation (20.86 vs
 63.96 s). It used more peak and idle memory across all 16. CL-JSON
@@ -10,7 +72,7 @@ retained 362 MiB vs 35 MiB. A fresh process took **4.034 vs 1.237 s**
 for CL-JSON (3.26×), leaving 1.56 s to save to reach 2×. The largest
 time ratios were startup (34.4×) and gzip round trips (12.8×).
 
-The [medians](comparison.tsv) cover [96 measurements](suite-samples-08f59c65.csv),
+The [medians](comparison-08f59c65.tsv) cover [96 measurements](suite-samples-08f59c65.csv),
 three fresh processes per implementation and workload. EGCL ran first,
 then SBCL on CPUs 2–3. The suite resumed after 63 completed samples.
 Other checks ran on separate cores. Use the paired runs below to
@@ -3463,6 +3525,10 @@ the chart as a target. The [saved results](comparison-a2d16d3d.tsv) hold the
 EGCL commit, both versions and the platform.
 
 ## Run it
+
+The suite, paired runner and JSON diagnostics suppress both startup
+files and the banner in EGCL and SBCL. Keep workload dependencies in
+the explicit setup forms so the runs do not depend on local init files.
 
 Run from the repository root on Linux with Python 3.9+, SBCL, Git and
 [ocicl](https://github.com/ocicl/ocicl):
