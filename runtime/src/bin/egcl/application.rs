@@ -815,7 +815,7 @@ fn eligible_saved(name: &str, heat: u32, background: bool) -> bool {
 // FASL loading and symbol resolution use hash probes. Short output
 // bursts can also finish before the worker has restored its image.
 fn eligible_library(name: &str, heat: u32) -> bool {
-    (heat >= 65_536 && name.starts_with("EGCL-CLOS::"))
+    (heat >= 65_536 && (name.starts_with("EGCL-CLOS::") || matches!(name, "+" | "-")))
         || (heat >= 131_072 && name.starts_with("EGCL-INPUT::"))
         || (heat >= 1_048_576
             && (name.starts_with("EGCL-HASH::")
@@ -823,6 +823,15 @@ fn eligible_library(name: &str, heat: u32) -> bool {
                 || name.starts_with("EGCL-SEQUENCE::")
                 || name.starts_with("EGCL-STREAMS::")
                 || name.starts_with("EGCL-PACKAGES::")))
+}
+
+#[test]
+fn saved_nary_arithmetic_needs_sustained_heat() {
+    for name in ["+", "-"] {
+        assert!(!eligible_library(name, 65_535));
+        assert!(eligible_library(name, 65_536));
+    }
+    assert!(!eligible_library("*", u32::MAX));
 }
 
 #[test]
