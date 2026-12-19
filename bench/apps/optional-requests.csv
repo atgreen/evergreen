@@ -1,0 +1,199 @@
+app,warmups,round,order,build,elapsed_seconds,main_cpu_seconds,main_runnable_seconds
+CL-JSON repeat,12,1,1,before,3.263414,3.246956,0.001897
+CL-JSON repeat,12,1,2,after,2.139412,2.126808,0.002663
+CL-JSON repeat,12,1,3,sbcl,0.799666,0.793646,0.000805
+CL-JSON repeat,12,2,1,before,3.043662,3.03198,0.002064
+CL-JSON repeat,12,2,2,sbcl,1.452645,1.442066,0.00347
+CL-JSON repeat,12,2,3,after,2.598052,2.587787,0.001291
+CL-JSON repeat,12,3,1,after,2.697065,2.683356,0.001536
+CL-JSON repeat,12,3,2,before,2.683375,2.670377,0.002562
+CL-JSON repeat,12,3,3,sbcl,1.011595,1.002691,0.001611
+CL-JSON repeat,12,4,1,after,2.185198,2.173299,0.000543
+CL-JSON repeat,12,4,2,sbcl,0.897464,0.88957,0.00085
+CL-JSON repeat,12,4,3,before,3.175672,3.159268,0.001509
+CL-JSON repeat,12,5,1,sbcl,1.457867,1.446297,0.001546
+CL-JSON repeat,12,5,2,before,1.945271,1.936067,0.000512
+CL-JSON repeat,12,5,3,after,2.572436,2.558638,0.001664
+CL-JSON repeat,12,6,1,sbcl,1.441381,1.432725,0.001573
+CL-JSON repeat,12,6,2,after,2.164909,2.15343,0.000693
+CL-JSON repeat,12,6,3,before,3.148381,3.13608,0.002017
+CL-JSON repeat,12,7,1,before,2.98388,2.973217,0.000931
+CL-JSON repeat,12,7,2,after,3.38326,3.364991,0.002376
+CL-JSON repeat,12,7,3,sbcl,1.44881,1.437763,0.001413
+CL-JSON repeat,12,8,1,before,2.796873,2.784807,0.001359
+CL-JSON repeat,12,8,2,sbcl,1.451703,1.443398,0.001162
+CL-JSON repeat,12,8,3,after,3.239343,3.226207,0.001514
+CL-JSON repeat,12,9,1,after,3.394277,3.380451,0.001433
+CL-JSON repeat,12,9,2,before,2.362891,2.350268,0.001647
+CL-JSON repeat,12,9,3,sbcl,0.972557,0.964483,0.00022
+CL-JSON repeat,12,10,1,after,2.998291,2.985217,0.001503
+CL-JSON repeat,12,10,2,sbcl,1.452547,1.443891,0.001243
+CL-JSON repeat,12,10,3,before,2.807385,2.795112,0.000999
+CL-JSON repeat,12,11,1,sbcl,1.443463,1.433891,0.001346
+CL-JSON repeat,12,11,2,before,3.20979,3.197656,0.000967
+CL-JSON repeat,12,11,3,after,3.030545,3.016536,0.001912
+CL-JSON repeat,12,12,1,sbcl,1.453019,1.444466,0.001278
+CL-JSON repeat,12,12,2,after,3.037376,3.025169,0.001282
+CL-JSON repeat,12,12,3,before,2.952085,2.936825,0.00205
+CL-JSON repeat,12,13,1,before,3.267788,3.254272,0.00113
+CL-JSON repeat,12,13,2,after,3.383103,3.368484,0.003119
+CL-JSON repeat,12,13,3,sbcl,0.934251,0.927355,0.001719
+CL-JSON repeat,12,14,1,before,3.043255,3.027865,0.001211
+CL-JSON repeat,12,14,2,sbcl,1.465737,1.454797,0.001653
+CL-JSON repeat,12,14,3,after,2.880155,2.86317,0.002411
+CL-JSON repeat,12,15,1,after,2.655623,2.644443,0.002134
+CL-JSON repeat,12,15,2,before,2.915332,2.897363,0.002483
+CL-JSON repeat,12,15,3,sbcl,1.156467,1.147492,0.001365
+CL-JSON repeat,12,16,1,after,3.348285,3.334071,0.002119
+CL-JSON repeat,12,16,2,sbcl,1.10056,1.092019,0.002199
+CL-JSON repeat,12,16,3,before,3.305421,3.289167,0.002213
+CL-JSON repeat,12,17,1,sbcl,1.205471,1.194629,0.002065
+CL-JSON repeat,12,17,2,before,3.076577,3.061534,0.001873
+CL-JSON repeat,12,17,3,after,3.291726,3.275416,0.003163
+CL-JSON repeat,12,18,1,sbcl,1.454562,1.443315,0.00351
+CL-JSON repeat,12,18,2,after,2.72318,2.714029,0.00124
+CL-JSON repeat,12,18,3,before,3.403748,3.384569,0.002882
+CL-JSON first,12,1,1,sbcl,1.436907,,
+CL-JSON first,12,1,2,after,3.102907,,
+CL-JSON first,12,1,3,before,2.774187,,
+CL-JSON first,12,2,1,sbcl,1.048884,,
+CL-JSON first,12,2,2,before,2.949262,,
+CL-JSON first,12,2,3,after,3.172702,,
+CL-JSON first,12,3,1,after,2.555856,,
+CL-JSON first,12,3,2,sbcl,1.239771,,
+CL-JSON first,12,3,3,before,3.461562,,
+CL-JSON first,12,4,1,after,3.218122,,
+CL-JSON first,12,4,2,before,2.205788,,
+CL-JSON first,12,4,3,sbcl,1.448986,,
+CL-JSON first,12,5,1,before,3.07012,,
+CL-JSON first,12,5,2,sbcl,1.440169,,
+CL-JSON first,12,5,3,after,3.444336,,
+CL-JSON first,12,6,1,before,1.990488,,
+CL-JSON first,12,6,2,after,3.335307,,
+CL-JSON first,12,6,3,sbcl,1.26493,,
+CL-PPCRE,96,1,1,sbcl,0.214746,,
+CL-PPCRE,96,1,2,after,0.887287,,
+CL-PPCRE,96,1,3,before,0.897709,,
+CL-PPCRE,96,2,1,sbcl,0.216757,,
+CL-PPCRE,96,2,2,before,0.888473,,
+CL-PPCRE,96,2,3,after,0.880614,,
+CL-PPCRE,96,3,1,after,0.88211,,
+CL-PPCRE,96,3,2,sbcl,0.213966,,
+CL-PPCRE,96,3,3,before,0.892879,,
+CL-PPCRE,96,4,1,after,0.88077,,
+CL-PPCRE,96,4,2,before,0.889773,,
+CL-PPCRE,96,4,3,sbcl,0.119535,,
+CL-PPCRE,96,5,1,before,0.866131,,
+CL-PPCRE,96,5,2,sbcl,0.14967,,
+CL-PPCRE,96,5,3,after,0.741163,,
+CL-PPCRE,96,6,1,before,0.891262,,
+CL-PPCRE,96,6,2,after,0.887741,,
+CL-PPCRE,96,6,3,sbcl,0.229026,,
+CL-PPCRE,96,7,1,sbcl,0.239708,,
+CL-PPCRE,96,7,2,after,0.882367,,
+CL-PPCRE,96,7,3,before,0.7523,,
+CL-PPCRE,96,8,1,sbcl,0.215775,,
+CL-PPCRE,96,8,2,before,0.893188,,
+CL-PPCRE,96,8,3,after,0.503651,,
+CL-PPCRE,96,9,1,after,0.704104,,
+CL-PPCRE,96,9,2,sbcl,0.216174,,
+CL-PPCRE,96,9,3,before,0.893,,
+CL-PPCRE,96,10,1,after,0.882892,,
+CL-PPCRE,96,10,2,before,0.891878,,
+CL-PPCRE,96,10,3,sbcl,0.215813,,
+CL-PPCRE,96,11,1,before,0.892367,,
+CL-PPCRE,96,11,2,sbcl,0.214551,,
+CL-PPCRE,96,11,3,after,0.882411,,
+CL-PPCRE,96,12,1,before,0.894699,,
+CL-PPCRE,96,12,2,after,0.885718,,
+CL-PPCRE,96,12,3,sbcl,0.145085,,
+CL-PPCRE,96,13,1,sbcl,0.108071,,
+CL-PPCRE,96,13,2,after,0.847354,,
+CL-PPCRE,96,13,3,before,0.431773,,
+CL-PPCRE,96,14,1,sbcl,0.192754,,
+CL-PPCRE,96,14,2,before,0.861059,,
+CL-PPCRE,96,14,3,after,0.495273,,
+CL-PPCRE,96,15,1,after,0.886052,,
+CL-PPCRE,96,15,2,sbcl,0.216302,,
+CL-PPCRE,96,15,3,before,0.891062,,
+CL-PPCRE,96,16,1,after,0.882659,,
+CL-PPCRE,96,16,2,before,0.891581,,
+CL-PPCRE,96,16,3,sbcl,0.214117,,
+CL-PPCRE,96,17,1,before,0.887856,,
+CL-PPCRE,96,17,2,sbcl,0.215877,,
+CL-PPCRE,96,17,3,after,0.879252,,
+CL-PPCRE,96,18,1,before,0.893398,,
+CL-PPCRE,96,18,2,after,0.630792,,
+CL-PPCRE,96,18,3,sbcl,0.141443,,
+"UTF-8/16, Babel",18,1,1,sbcl,0.063419,,
+"UTF-8/16, Babel",18,1,2,after,0.163792,,
+"UTF-8/16, Babel",18,1,3,before,0.165201,,
+"UTF-8/16, Babel",18,2,1,sbcl,0.053867,,
+"UTF-8/16, Babel",18,2,2,before,0.081009,,
+"UTF-8/16, Babel",18,2,3,after,0.08253,,
+"UTF-8/16, Babel",18,3,1,after,0.110382,,
+"UTF-8/16, Babel",18,3,2,sbcl,0.068749,,
+"UTF-8/16, Babel",18,3,3,before,0.165676,,
+"UTF-8/16, Babel",18,4,1,after,0.165619,,
+"UTF-8/16, Babel",18,4,2,before,0.164923,,
+"UTF-8/16, Babel",18,4,3,sbcl,0.065093,,
+"UTF-8/16, Babel",18,5,1,before,0.163241,,
+"UTF-8/16, Babel",18,5,2,sbcl,0.066282,,
+"UTF-8/16, Babel",18,5,3,after,0.16359,,
+"UTF-8/16, Babel",18,6,1,before,0.164271,,
+"UTF-8/16, Babel",18,6,2,after,0.165781,,
+"UTF-8/16, Babel",18,6,3,sbcl,0.082662,,
+"UTF-8/16, Babel",18,7,1,sbcl,0.042599,,
+"UTF-8/16, Babel",18,7,2,after,0.08245,,
+"UTF-8/16, Babel",18,7,3,before,0.083267,,
+"UTF-8/16, Babel",18,8,1,sbcl,0.034798,,
+"UTF-8/16, Babel",18,8,2,before,0.080494,,
+"UTF-8/16, Babel",18,8,3,after,0.127907,,
+"UTF-8/16, Babel",18,9,1,after,0.165456,,
+"UTF-8/16, Babel",18,9,2,sbcl,0.068473,,
+"UTF-8/16, Babel",18,9,3,before,0.163453,,
+"UTF-8/16, Babel",18,10,1,after,0.168139,,
+"UTF-8/16, Babel",18,10,2,before,0.16717,,
+"UTF-8/16, Babel",18,10,3,sbcl,0.068273,,
+"UTF-8/16, Babel",18,11,1,before,0.163178,,
+"UTF-8/16, Babel",18,11,2,sbcl,0.064754,,
+"UTF-8/16, Babel",18,11,3,after,0.164024,,
+"UTF-8/16, Babel",18,12,1,before,0.164988,,
+"UTF-8/16, Babel",18,12,2,after,0.167098,,
+"UTF-8/16, Babel",18,12,3,sbcl,0.067978,,
+"UTF-8/16, Babel",18,13,1,sbcl,0.067433,,
+"UTF-8/16, Babel",18,13,2,after,0.16325,,
+"UTF-8/16, Babel",18,13,3,before,0.165162,,
+"UTF-8/16, Babel",18,14,1,sbcl,0.064997,,
+"UTF-8/16, Babel",18,14,2,before,0.134859,,
+"UTF-8/16, Babel",18,14,3,after,0.084053,,
+"UTF-8/16, Babel",18,15,1,after,0.081942,,
+"UTF-8/16, Babel",18,15,2,sbcl,0.046734,,
+"UTF-8/16, Babel",18,15,3,before,0.081888,,
+"UTF-8/16, Babel",18,16,1,after,0.082499,,
+"UTF-8/16, Babel",18,16,2,before,0.082311,,
+"UTF-8/16, Babel",18,16,3,sbcl,0.041486,,
+"UTF-8/16, Babel",18,17,1,before,0.081419,,
+"UTF-8/16, Babel",18,17,2,sbcl,0.037027,,
+"UTF-8/16, Babel",18,17,3,after,0.081438,,
+"UTF-8/16, Babel",18,18,1,before,0.084465,,
+"UTF-8/16, Babel",18,18,2,after,0.099219,,
+"UTF-8/16, Babel",18,18,3,sbcl,0.065642,,
+"UTF-8/16, Babel",18,19,1,sbcl,0.0655,,
+"UTF-8/16, Babel",18,19,2,after,0.165169,,
+"UTF-8/16, Babel",18,19,3,before,0.164956,,
+"UTF-8/16, Babel",18,20,1,sbcl,0.069628,,
+"UTF-8/16, Babel",18,20,2,before,0.163657,,
+"UTF-8/16, Babel",18,20,3,after,0.129813,,
+"UTF-8/16, Babel",18,21,1,after,0.083153,,
+"UTF-8/16, Babel",18,21,2,sbcl,0.047874,,
+"UTF-8/16, Babel",18,21,3,before,0.165532,,
+"UTF-8/16, Babel",18,22,1,after,0.16529,,
+"UTF-8/16, Babel",18,22,2,before,0.164924,,
+"UTF-8/16, Babel",18,22,3,sbcl,0.066981,,
+"UTF-8/16, Babel",18,23,1,before,0.163222,,
+"UTF-8/16, Babel",18,23,2,sbcl,0.068672,,
+"UTF-8/16, Babel",18,23,3,after,0.164763,,
+"UTF-8/16, Babel",18,24,1,before,0.165237,,
+"UTF-8/16, Babel",18,24,2,after,0.16492,,
+"UTF-8/16, Babel",18,24,3,sbcl,0.06542,,

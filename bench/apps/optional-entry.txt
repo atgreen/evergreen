@@ -1,0 +1,536 @@
+Installed x86-64 Linux code. Offsets are hexadecimal. Counts cover entire
+functions, including cold paths. Listings show entry excerpts only.
+Counts use linear objdump disassembly. SBCL can embed data after traps,
+so instruction counts are approximate. A call site may never execute.
+
+READ-CHAR
+=========
+
+EGCL bddef688    3379 bytes    141 RBP memory operands    31 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0xa0,%rsp
+     b  cmp    $0x4,%rcx
+     f  ja     0xbdd
+    15  mov    %rcx,(%rsp)
+    19  lea    (%rcx,%rcx,1),%rax
+    1d  mov    %rax,-0x28(%rbp)
+    24  xor    %eax,%eax
+    26  mov    %rax,-0x30(%rbp)
+    2d  xorps  %xmm0,%xmm0
+    30  movups %xmm0,-0x40(%rbp)
+    34  movups %xmm0,-0x50(%rbp)
+    38  movups %xmm0,-0x60(%rbp)
+    3c  movups %xmm0,-0x70(%rbp)
+    40  movups %xmm0,-0x80(%rbp)
+    44  movups %xmm0,-0x90(%rbp)
+    4b  mov    %rax,-0x98(%rbp)
+    52  mov    %rax,-0x8(%rbp)
+    59  mov    %rax,-0x10(%rbp)
+    60  mov    %rax,-0x18(%rbp)
+    67  mov    %rax,-0x20(%rbp)
+    6e  cmp    $0x0,%rcx
+    72  je     0xb2
+    78  mov    %rdi,-0x8(%rbp)
+    7f  cmp    $0x1,%rcx
+    83  je     0xb2
+    89  mov    %rsi,-0x10(%rbp)
+    90  cmp    $0x2,%rcx
+    94  je     0xb2
+    9a  mov    %rdx,-0x18(%rbp)
+    a1  cmp    $0x3,%rcx
+    a5  je     0xb2
+    ab  mov    %r8,-0x20(%rbp)
+    b2  mov    -0x8(%rbp),%rdi
+    b6  mov    -0x28(%rbp),%r9
+    ba  test   %r9,%r9
+    bd  je     0xc8
+    c3  jmp    0xcc
+    c8  mov    0x20(%r15),%rdi
+    cc  mov    $0x2,%edx
+    d1  test   $0x1,%r9b
+    d5  jne    0xc03
+    db  cmp    %r9,%rdx
+    de  jge    0xe9
+    e4  jmp    0xf7
+    e9  mov    -0x1041a80(%rip),%rax        # 0xfffffffffefbe670
+    f0  mov    %rax,-0x10(%rbp)
+    f7  mov    $0x4,%edx
+    fc  test   $0x1,%r9b
+   100  jne    0xc03
+   106  cmp    %r9,%rdx
+   109  jge    0x114
+   10f  jmp    0x11f
+   114  mov    0x20(%r15),%rax
+   118  mov    %rax,-0x18(%rbp)
+   11f  mov    $0x8,%edx
+   124  cmp    %r9,%rdx
+   127  je     0x138
+   12d  mov    0x20(%r15),%rax
+
+EGCL trial    3237 bytes    125 RBP memory operands    31 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0xa0,%rsp
+     b  cmp    $0x4,%rcx
+     f  ja     0xb5c
+    15  mov    %rcx,(%rsp)
+    19  xor    %eax,%eax
+    1b  cmp    $0x0,%rcx
+    1f  cmovbe %rax,%rdi
+    23  cmp    $0x1,%rcx
+    27  cmovbe %rax,%rsi
+    2b  cmp    $0x2,%rcx
+    2f  cmovbe %rax,%rdx
+    33  cmp    $0x3,%rcx
+    37  cmovbe %rax,%r8
+    3b  add    %rcx,%rcx
+    3e  mov    %rsi,-0x10(%rbp)
+    42  mov    %rdx,-0x18(%rbp)
+    46  mov    %r8,-0x20(%rbp)
+    4a  mov    %rcx,%r9
+    4d  test   %r9,%r9
+    50  je     0x5b
+    56  jmp    0x5f
+    5b  mov    0x20(%r15),%rdi
+    5f  mov    $0x2,%edx
+    64  cmp    %r9,%rdx
+    67  jge    0x72
+    6d  jmp    0x80
+    72  mov    -0x1043a09(%rip),%rax        # 0xfffffffffefbc670
+    79  mov    %rax,-0x10(%rbp)
+    80  mov    $0x4,%edx
+    85  cmp    %r9,%rdx
+    88  jge    0x93
+    8e  jmp    0x9e
+    93  mov    0x20(%r15),%rax
+    97  mov    %rax,-0x18(%rbp)
+    9e  mov    $0x8,%edx
+    a3  cmp    %r9,%rdx
+    a6  je     0xb7
+    ac  mov    0x20(%r15),%rax
+    b0  mov    %rax,-0x20(%rbp)
+    b7  mov    -0x1043a4e(%rip),%rdx        # 0xfffffffffefbc670
+    be  mov    %rdi,%rax
+    c1  mov    %eax,%r11d
+    c4  and    $0xf,%r11d
+    c8  cmp    $0x5,%r11d
+    cc  jne    0xdf
+    d2  cmpl   $0x5b,-0x5(%rax)
+    d9  je     0xe8
+    df  mov    0x20(%r15),%rax
+    e3  jmp    0xeb
+    e8  mov    %rdx,%rax
+    eb  mov    %rax,%rdx
+    ee  cmp    0x20(%r15),%rdx
+    f2  je     0xfd
+    f8  jmp    0x3ad
+    fd  mov    %rdi,%rbx
+   100  mov    -0x1043a97(%rip),%rdx        # 0xfffffffffefbc670
+   107  cmp    %rdx,%rbx
+   10a  je     0x115
+
+SBCL 2.6.11    646 bytes    30 RBP memory operands    6 static calls
+     0  pop    0x8(%rbp)
+     3  cmp    $0x8,%ecx
+     6  ja     0x284
+     c  lea    -0x28(%rbp),%rsp
+    10  mov    %rcx,%r10
+    13  cmp    $0x6,%r10
+    17  ja     0x24
+    19  lea    -0x50(%rip),%r8        # 0xffffffffffffffd0
+    20  jmp    *(%r8,%r10,4)
+    24  mov    %rdi,%r9
+    27  mov    %rsi,-0x8(%rbp)
+    2b  mov    %rdx,-0x10(%rbp)
+    2f  jmp    0xef
+    34  mov    %rdi,%r9
+    37  mov    %rsi,%r14
+    3a  mov    %rdx,%r11
+    3d  jmp    0x5f
+    3f  mov    %rdi,%r9
+    42  mov    %rsi,%r14
+    45  jmp    0x5c
+    47  mov    %rdi,%r9
+    4a  jmp    0x57
+    4c  mov    0x810(%r13),%r9
+    53  mov    0x1(%r9),%r9
+    57  lea    -0x78(%r12),%r14
+    5c  mov    %r12,%r11
+    5f  mov    %r14,-0x8(%rbp)
+    63  mov    %r11,-0x10(%rbp)
+    67  jmp    0xef
+    6c  nopl   0x0(%rax)
+    70  mov    0x1(%r9),%r8d
+    74  cmpl   $0xffffff8d,0x59(%r8)
+
+PEEK-CHAR
+=========
+
+EGCL bddef688    3361 bytes    186 RBP memory operands    27 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0xe0,%rsp
+     b  cmp    $0x5,%rcx
+     f  ja     0xc06
+    15  mov    %rcx,(%rsp)
+    19  lea    (%rcx,%rcx,1),%rax
+    1d  mov    %rax,-0x30(%rbp)
+    24  xor    %eax,%eax
+    26  xorps  %xmm0,%xmm0
+    29  movups %xmm0,-0x40(%rbp)
+    2d  movups %xmm0,-0x50(%rbp)
+    31  movups %xmm0,-0x60(%rbp)
+    35  movups %xmm0,-0x70(%rbp)
+    39  movups %xmm0,-0x80(%rbp)
+    3d  movups %xmm0,-0x90(%rbp)
+    44  movups %xmm0,-0xa0(%rbp)
+    4b  movups %xmm0,-0xb0(%rbp)
+    52  movups %xmm0,-0xc0(%rbp)
+    59  movups %xmm0,-0xd0(%rbp)
+    60  mov    %rax,-0x8(%rbp)
+    67  mov    %rax,-0x10(%rbp)
+    6e  mov    %rax,-0x18(%rbp)
+    75  mov    %rax,-0x20(%rbp)
+    7c  mov    %rax,-0x28(%rbp)
+    83  cmp    $0x0,%rcx
+    87  je     0xd8
+    8d  mov    %rdi,-0x8(%rbp)
+    94  cmp    $0x1,%rcx
+    98  je     0xd8
+    9e  mov    %rsi,-0x10(%rbp)
+    a5  cmp    $0x2,%rcx
+    a9  je     0xd8
+    af  mov    %rdx,-0x18(%rbp)
+    b6  cmp    $0x3,%rcx
+    ba  je     0xd8
+    c0  mov    %r8,-0x20(%rbp)
+    c7  cmp    $0x4,%rcx
+    cb  je     0xd8
+    d1  mov    %r9,-0x28(%rbp)
+    d8  mov    -0x8(%rbp),%r9
+    dc  mov    -0x10(%rbp),%r8
+    e0  mov    -0x18(%rbp),%rbx
+    e4  mov    -0x30(%rbp),%r10
+    e8  test   %r10,%r10
+    eb  je     0xf6
+    f1  jmp    0xfa
+    f6  mov    0x20(%r15),%r9
+    fa  mov    $0x2,%edx
+    ff  test   $0x1,%r10b
+   103  jne    0xc2c
+   109  cmp    %r10,%rdx
+   10c  jge    0x117
+   112  jmp    0x11b
+   117  mov    0x20(%r15),%r8
+   11b  mov    $0x4,%edx
+   120  test   $0x1,%r10b
+   124  jne    0xc2c
+   12a  cmp    %r10,%rdx
+   12d  jge    0x138
+
+EGCL trial    3176 bytes    163 RBP memory operands    27 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0xe0,%rsp
+     b  cmp    $0x5,%rcx
+     f  ja     0xb5a
+    15  mov    %rcx,(%rsp)
+    19  xor    %eax,%eax
+    1b  cmp    $0x0,%rcx
+    1f  cmovbe %rax,%rdi
+    23  cmp    $0x1,%rcx
+    27  cmovbe %rax,%rsi
+    2b  cmp    $0x2,%rcx
+    2f  cmovbe %rax,%rdx
+    33  cmp    $0x3,%rcx
+    37  cmovbe %rax,%r8
+    3b  cmp    $0x4,%rcx
+    3f  cmovbe %rax,%r9
+    43  add    %rcx,%rcx
+    46  mov    %rdx,%rbx
+    49  mov    %r8,-0x20(%rbp)
+    4d  mov    %rsi,%r8
+    50  mov    %r9,-0x28(%rbp)
+    54  mov    %rdi,%r9
+    57  mov    %rcx,%r10
+    5a  test   %r10,%r10
+    5d  je     0x68
+    63  jmp    0x6c
+    68  mov    0x20(%r15),%r9
+    6c  mov    $0x2,%edx
+    71  cmp    %r10,%rdx
+    74  jge    0x7f
+    7a  jmp    0x83
+    7f  mov    0x20(%r15),%r8
+    83  mov    $0x4,%edx
+    88  cmp    %r10,%rdx
+    8b  jge    0x96
+    91  jmp    0x9d
+    96  mov    -0x1044a2d(%rip),%rbx        # 0xfffffffffefbb670
+    9d  mov    $0x6,%edx
+    a2  cmp    %r10,%rdx
+    a5  jge    0xb0
+    ab  jmp    0xbb
+    b0  mov    0x20(%r15),%rax
+    b4  mov    %rax,-0x20(%rbp)
+    bb  mov    $0xa,%edx
+    c0  cmp    %r10,%rdx
+    c3  je     0xd4
+    c9  mov    0x20(%r15),%rax
+    cd  mov    %rax,-0x28(%rbp)
+    d4  mov    -0x1044a6b(%rip),%rdx        # 0xfffffffffefbb670
+    db  mov    %r8,%rax
+    de  mov    %eax,%r11d
+    e1  and    $0xf,%r11d
+    e5  cmp    $0x5,%r11d
+    e9  jne    0xfc
+    ef  cmpl   $0x5b,-0x5(%rax)
+    f6  je     0x105
+    fc  mov    0x20(%r15),%rax
+   100  jmp    0x108
+   105  mov    %rdx,%rax
+
+SBCL 2.6.11    3665 bytes    179 RBP memory operands    34 static calls
+     0  pop    0x8(%rbp)
+     3  cmp    $0xa,%ecx
+     6  ja     0xe4f
+     c  lea    -0x50(%rbp),%rsp
+    10  mov    %rcx,%r11
+    13  mov    -0x10(%rbp),%r9
+    17  test   %r11,%r11
+    1a  je     0x6d
+    1c  cmp    $0x51,%dil
+    20  jne    0x5a
+    22  lea    -0x2(%r11),%rcx
+    26  cmp    $0x6,%rcx
+    2a  ja     0x45
+    2c  lea    -0x6b(%rip),%r8        # 0xffffffffffffffc8
+    33  jmp    *(%r8,%rcx,4)
+    37  jmp    0x70
+    39  jmp    0x7b
+    3b  mov    %rdx,%r10
+    3e  jmp    0x80
+    40  mov    %rdx,%r10
+    43  jmp    0x83
+    45  mov    %rdi,-0x8(%rbp)
+    49  mov    %rsi,-0x10(%rbp)
+    4d  mov    %rdx,-0x18(%rbp)
+    51  mov    %r9,-0x20(%rbp)
+    55  jmp    0x12b
+    5a  cmp    %r12,%rdi
+    5d  je     0x22
+    5f  lea    -0x78(%r12),%r8
+    64  cmp    %r8,%rdi
+    67  je     0x22
+    69  int3
+
+WRITE-CHAR
+==========
+
+EGCL bddef688    967 bytes    39 RBP memory operands    7 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0x50,%rsp
+     b  cmp    $0x1,%rcx
+     f  jb     0x340
+    15  cmp    $0x2,%rcx
+    19  ja     0x340
+    1f  mov    %rcx,(%rsp)
+    23  lea    (%rcx,%rcx,1),%rax
+    27  mov    %rax,-0x18(%rbp)
+    2e  xor    %eax,%eax
+    30  mov    %rdi,-0x8(%rbp)
+    37  cmp    $0x1,%rcx
+    3b  cmova  %rsi,%rax
+    3f  mov    %rax,-0x10(%rbp)
+    46  mov    -0x8(%rbp),%rdi
+    4a  mov    -0x10(%rbp),%rbx
+    4e  mov    -0x18(%rbp),%rsi
+    52  mov    $0x4,%edx
+    57  cmp    %rsi,%rdx
+    5a  je     0x64
+    60  mov    0x20(%r15),%rbx
+    64  mov    -0x103e9fb(%rip),%rdx        # 0xfffffffffefc1670
+    6b  mov    %rbx,%rax
+    6e  mov    %eax,%r11d
+    71  and    $0xf,%r11d
+    75  cmp    $0x5,%r11d
+    79  jne    0x8c
+    7f  cmpl   $0x5f,-0x5(%rax)
+    86  je     0x95
+    8c  mov    0x20(%r15),%rax
+    90  jmp    0x98
+
+EGCL trial    939 bytes    33 RBP memory operands    7 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0x50,%rsp
+     b  cmp    $0x1,%rcx
+     f  jb     0x324
+    15  cmp    $0x2,%rcx
+    19  ja     0x324
+    1f  mov    %rcx,(%rsp)
+    23  xor    %eax,%eax
+    25  cmp    $0x1,%rcx
+    29  cmovbe %rax,%rsi
+    2d  add    %rcx,%rcx
+    30  mov    %rsi,%rbx
+    33  mov    %rcx,%rsi
+    36  mov    $0x4,%edx
+    3b  cmp    %rsi,%rdx
+    3e  je     0x48
+    44  mov    0x20(%r15),%rbx
+    48  mov    -0x10409df(%rip),%rdx        # 0xfffffffffefbf670
+    4f  mov    %rbx,%rax
+    52  mov    %eax,%r11d
+    55  and    $0xf,%r11d
+    59  cmp    $0x5,%r11d
+    5d  jne    0x70
+    63  cmpl   $0x5f,-0x5(%rax)
+    6a  je     0x79
+    70  mov    0x20(%r15),%rax
+    74  jmp    0x7c
+    79  mov    %rdx,%rax
+    7c  mov    %rax,%rdx
+    7f  cmp    0x20(%r15),%rdx
+    83  je     0x3a2
+
+SBCL 2.6.11    359 bytes    11 RBP memory operands    2 static calls
+     0  pop    0x8(%rbp)
+     3  lea    -0x2(%rcx),%ebx
+     6  cmp    $0x2,%ebx
+     9  ja     0x165
+     f  lea    -0x10(%rbp),%rsp
+    13  mov    %rsi,%r8
+    16  cmp    $0x2,%rcx
+    1a  je     0x24
+    1c  mov    %rdi,%r10
+    1f  jmp    0xbd
+    24  mov    %rdi,%r10
+    27  mov    0x520(%r13),%r8
+    2e  mov    0x1(%r8),%r8
+    32  jmp    0xbd
+    37  nopw   0x0(%rax,%rax,1)
+    40  mov    0x1(%r8),%edx
+    44  cmpl   $0xffffff8d,0x59(%rdx)
+    48  je     0x150
+    4e  mov    0x5(%rdx),%r9
+    52  shl    $1,%r9
+    55  test   $0x20,%r9b
+    59  jne    0x11e
+    5f  lea    -0x3(%r8),%rdx
+    63  and    $0xfffffffffffffff7,%rdx
+    67  mov    $0x50000003,%r9d
+    6d  test   $0xf,%dl
+    70  jne    0x76
+    72  mov    0x4(%rdx),%r9d
+    76  cmpq   $0x0,0xd(%r9)
+    7b  je     0x10e
+    81  mov    0x5(%r9),%r9
+    85  shl    $1,%r9
+
+ENCODE-OBJECT-MEMBER
+====================
+
+EGCL bddef688    1181 bytes    38 RBP memory operands    12 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0x60,%rsp
+     b  cmp    $0x2,%rcx
+     f  jb     0x470
+    15  cmp    $0x3,%rcx
+    19  ja     0x470
+    1f  mov    %rcx,(%rsp)
+    23  lea    (%rcx,%rcx,1),%rax
+    27  mov    %rax,-0x20(%rbp)
+    2e  xor    %eax,%eax
+    30  mov    %rdi,-0x8(%rbp)
+    37  mov    %rsi,-0x10(%rbp)
+    3e  cmp    $0x2,%rcx
+    42  cmova  %rdx,%rax
+    46  mov    %rax,-0x18(%rbp)
+    4d  mov    -0x20(%rbp),%r8
+    51  mov    $0x6,%edx
+    56  cmp    %r8,%rdx
+    59  je     0xd0
+    5f  mov    -0x4307ace(%rip),%rdi        # 0xfffffffffbcf8598
+    66  mov    0xa8(%r15),%rax
+    6d  mov    0x280(%rax),%r11
+    74  cmpq   $0x0,(%r11)
+    78  jne    0xb1
+    7e  mov    %edi,%r11d
+    81  and    $0x1f0,%r11d
+    88  cmp    %rdi,0x80(%rax,%r11,1)
+    90  jne    0xb1
+    96  mov    0x88(%rax,%r11,1),%rax
+    9e  cmp    $0xf,%rax
+    a2  cmove  0x19(%rdi),%rax
+
+EGCL trial    1163 bytes    36 RBP memory operands    12 static calls
+     0  push   %rbp
+     1  mov    %rsp,%rbp
+     4  sub    $0x60,%rsp
+     b  cmp    $0x2,%rcx
+     f  jb     0x45e
+    15  cmp    $0x3,%rcx
+    19  ja     0x45e
+    1f  mov    %rcx,(%rsp)
+    23  xor    %eax,%eax
+    25  cmp    $0x2,%rcx
+    29  cmovbe %rax,%rdx
+    2d  add    %rcx,%rcx
+    30  mov    %rdi,-0x8(%rbp)
+    34  mov    %rsi,-0x10(%rbp)
+    38  mov    %rdx,-0x18(%rbp)
+    3c  mov    %rcx,%r8
+    3f  mov    $0x6,%edx
+    44  cmp    %r8,%rdx
+    47  je     0xbe
+    4d  mov    -0x4307abc(%rip),%rdi        # 0xfffffffffbcf8598
+    54  mov    0xa8(%r15),%rax
+    5b  mov    0x280(%rax),%r11
+    62  cmpq   $0x0,(%r11)
+    66  jne    0x9f
+    6c  mov    %edi,%r11d
+    6f  and    $0x1f0,%r11d
+    76  cmp    %rdi,0x80(%rax,%r11,1)
+    7e  jne    0x9f
+    84  mov    0x88(%rax,%r11,1),%rax
+    8c  cmp    $0xf,%rax
+    90  cmove  0x19(%rdi),%rax
+    95  cmp    $0xd,%rax
+
+SBCL 2.6.11    394 bytes    18 RBP memory operands    6 static calls
+     0  pop    0x8(%rbp)
+     3  lea    -0x4(%rcx),%ebx
+     6  cmp    $0x2,%ebx
+     9  ja     0x17e
+     f  lea    -0x28(%rbp),%rsp
+    13  cmp    $0x4,%rcx
+    17  je     0x27
+    19  mov    %rdi,-0x18(%rbp)
+    1d  mov    %rsi,-0x20(%rbp)
+    21  mov    %rdx,-0x28(%rbp)
+    25  jmp    0x5d
+    27  mov    0x10(%r13),%rax
+    2b  mov    %rax,-0x8(%rbp)
+    2f  mov    -0x66(%rip),%r8        # 0xffffffffffffffd0
+    36  mov    -0xb(%r8),%r10d
+    3a  mov    (%r10,%r13,1),%r10
+    3e  cmp    $0xffffffffffffffff,%r10
+    42  cmove  0x1(%r8),%r10
+    47  cmp    $0x9,%r10b
+    4b  je     0x180
+    51  mov    %rdi,-0x18(%rbp)
+    55  mov    %rsi,-0x20(%rbp)
+    59  mov    %r10,-0x28(%rbp)
+    5d  mov    0x10(%r13),%rax
+    61  mov    %rax,-0x10(%rbp)
+    65  sub    $0x10,%rsp
+    69  mov    -0x98(%rip),%rdi        # 0xffffffffffffffd8
+    70  mov    -0x28(%rbp),%rsi
+    74  mov    $0x4,%ecx
+    79  mov    %rbp,(%rsp)
+    7d  mov    %rsp,%rbp
+    80  call   *-0x1154db6(%rip)        # 0xfffffffffeeab2d0
