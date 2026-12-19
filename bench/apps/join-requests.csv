@@ -1,0 +1,253 @@
+app,launch,round,order,variant,seconds
+json,FA,0,0,Default,1.917626
+json,FA,0,1,Direct result,3.005207
+json,FA,0,2,SBCL,1.14727
+json,FA,1,0,Default,2.062869
+json,FA,1,1,SBCL,1.334074
+json,FA,1,2,Direct result,2.801099
+json,FA,2,0,SBCL,0.894265
+json,FA,2,1,Default,3.069793
+json,FA,2,2,Direct result,3.190569
+json,FA,3,0,SBCL,1.420516
+json,FA,3,1,Direct result,2.265212
+json,FA,3,2,Default,2.477477
+json,FA,4,0,Direct result,3.196329
+json,FA,4,1,SBCL,1.235609
+json,FA,4,2,Default,2.918362
+json,FA,5,0,Direct result,3.269421
+json,FA,5,1,Default,2.752176
+json,FA,5,2,SBCL,1.428768
+json,FB,0,0,SBCL,1.272593
+json,FB,0,1,Direct result,3.091395
+json,FB,0,2,Default,2.765931
+json,FB,1,0,SBCL,0.982888
+json,FB,1,1,Default,2.967923
+json,FB,1,2,Direct result,3.059773
+json,FB,2,0,Default,3.275195
+json,FB,2,1,SBCL,1.104743
+json,FB,2,2,Direct result,3.36481
+json,FB,3,0,Default,2.795873
+json,FB,3,1,Direct result,3.33426
+json,FB,3,2,SBCL,1.41503
+json,FB,4,0,Direct result,3.41684
+json,FB,4,1,Default,3.319307
+json,FB,4,2,SBCL,1.421064
+json,FB,5,0,Direct result,3.278852
+json,FB,5,1,SBCL,1.143524
+json,FB,5,2,Default,2.885509
+babel,FA,0,0,Default,0.086147
+babel,FA,0,1,Direct result,0.080059
+babel,FA,0,2,SBCL,0.040306
+babel,FA,1,0,Default,0.080273
+babel,FA,1,1,SBCL,0.034746
+babel,FA,1,2,Direct result,0.079626
+babel,FA,2,0,SBCL,0.037429
+babel,FA,2,1,Default,0.164384
+babel,FA,2,2,Direct result,0.164535
+babel,FA,3,0,SBCL,0.060684
+babel,FA,3,1,Direct result,0.161383
+babel,FA,3,2,Default,0.16192
+babel,FA,4,0,Direct result,0.161564
+babel,FA,4,1,SBCL,0.061474
+babel,FA,4,2,Default,0.161107
+babel,FA,5,0,Direct result,0.16097
+babel,FA,5,1,Default,0.161687
+babel,FA,5,2,SBCL,0.034025
+babel,FA,6,0,Default,0.081679
+babel,FA,6,1,Direct result,0.080595
+babel,FA,6,2,SBCL,0.032664
+babel,FA,7,0,Default,0.07946
+babel,FA,7,1,SBCL,0.031255
+babel,FA,7,2,Direct result,0.079263
+babel,FA,8,0,SBCL,0.077344
+babel,FA,8,1,Default,0.161394
+babel,FA,8,2,Direct result,0.161233
+babel,FA,9,0,SBCL,0.074046
+babel,FA,9,1,Direct result,0.162531
+babel,FA,9,2,Default,0.163742
+babel,FA,10,0,Direct result,0.161987
+babel,FA,10,1,SBCL,0.060766
+babel,FA,10,2,Default,0.161482
+babel,FA,11,0,Direct result,0.161684
+babel,FA,11,1,Default,0.162507
+babel,FA,11,2,SBCL,0.063576
+babel,FA,12,0,Default,0.162241
+babel,FA,12,1,Direct result,0.103697
+babel,FA,12,2,SBCL,0.031947
+babel,FA,13,0,Default,0.081034
+babel,FA,13,1,SBCL,0.030822
+babel,FA,13,2,Direct result,0.080756
+babel,FA,14,0,SBCL,0.033009
+babel,FA,14,1,Default,0.079417
+babel,FA,14,2,Direct result,0.146583
+babel,FA,15,0,SBCL,0.061917
+babel,FA,15,1,Direct result,0.161646
+babel,FA,15,2,Default,0.16166
+babel,FA,16,0,Direct result,0.105594
+babel,FA,16,1,SBCL,0.030625
+babel,FA,16,2,Default,0.079597
+babel,FA,17,0,Direct result,0.081283
+babel,FA,17,1,Default,0.080965
+babel,FA,17,2,SBCL,0.044338
+babel,FA,18,0,Default,0.079452
+babel,FA,18,1,Direct result,0.079513
+babel,FA,18,2,SBCL,0.058568
+babel,FA,19,0,Default,0.161322
+babel,FA,19,1,SBCL,0.061057
+babel,FA,19,2,Direct result,0.160625
+babel,FA,20,0,SBCL,0.062948
+babel,FA,20,1,Default,0.163404
+babel,FA,20,2,Direct result,0.163572
+babel,FA,21,0,SBCL,0.061438
+babel,FA,21,1,Direct result,0.161237
+babel,FA,21,2,Default,0.161467
+babel,FA,22,0,Direct result,0.161489
+babel,FA,22,1,SBCL,0.062203
+babel,FA,22,2,Default,0.161541
+babel,FA,23,0,Direct result,0.16116
+babel,FA,23,1,Default,0.1621
+babel,FA,23,2,SBCL,0.060242
+babel,FB,0,0,SBCL,0.076189
+babel,FB,0,1,Direct result,0.160275
+babel,FB,0,2,Default,0.160882
+babel,FB,1,0,SBCL,0.063992
+babel,FB,1,1,Default,0.161214
+babel,FB,1,2,Direct result,0.160464
+babel,FB,2,0,Default,0.163242
+babel,FB,2,1,SBCL,0.0647
+babel,FB,2,2,Direct result,0.162915
+babel,FB,3,0,Default,0.160701
+babel,FB,3,1,Direct result,0.160769
+babel,FB,3,2,SBCL,0.059971
+babel,FB,4,0,Direct result,0.160622
+babel,FB,4,1,Default,0.160987
+babel,FB,4,2,SBCL,0.061298
+babel,FB,5,0,Direct result,0.161743
+babel,FB,5,1,SBCL,0.062388
+babel,FB,5,2,Default,0.161461
+babel,FB,6,0,SBCL,0.062923
+babel,FB,6,1,Direct result,0.162254
+babel,FB,6,2,Default,0.162812
+babel,FB,7,0,SBCL,0.059849
+babel,FB,7,1,Default,0.16133
+babel,FB,7,2,Direct result,0.160629
+babel,FB,8,0,Default,0.161133
+babel,FB,8,1,SBCL,0.078086
+babel,FB,8,2,Direct result,0.161256
+babel,FB,9,0,Default,0.162639
+babel,FB,9,1,Direct result,0.162169
+babel,FB,9,2,SBCL,0.075551
+babel,FB,10,0,Direct result,0.160619
+babel,FB,10,1,Default,0.16157
+babel,FB,10,2,SBCL,0.060465
+babel,FB,11,0,Direct result,0.163062
+babel,FB,11,1,SBCL,0.063832
+babel,FB,11,2,Default,0.16109
+babel,FB,12,0,SBCL,0.061712
+babel,FB,12,1,Direct result,0.160759
+babel,FB,12,2,Default,0.161227
+babel,FB,13,0,SBCL,0.059639
+babel,FB,13,1,Default,0.162624
+babel,FB,13,2,Direct result,0.162553
+babel,FB,14,0,Default,0.161204
+babel,FB,14,1,SBCL,0.062579
+babel,FB,14,2,Direct result,0.161481
+babel,FB,15,0,Default,0.161152
+babel,FB,15,1,Direct result,0.161595
+babel,FB,15,2,SBCL,0.061708
+babel,FB,16,0,Direct result,0.160406
+babel,FB,16,1,Default,0.16122
+babel,FB,16,2,SBCL,0.059767
+babel,FB,17,0,Direct result,0.161916
+babel,FB,17,1,SBCL,0.081884
+babel,FB,17,2,Default,0.13838
+babel,FB,18,0,SBCL,0.040309
+babel,FB,18,1,Direct result,0.079276
+babel,FB,18,2,Default,0.07934
+babel,FB,19,0,SBCL,0.032039
+babel,FB,19,1,Default,0.079148
+babel,FB,19,2,Direct result,0.118045
+babel,FB,20,0,Default,0.162728
+babel,FB,20,1,SBCL,0.062265
+babel,FB,20,2,Direct result,0.162037
+babel,FB,21,0,Default,0.160611
+babel,FB,21,1,Direct result,0.160847
+babel,FB,21,2,SBCL,0.061055
+babel,FB,22,0,Direct result,0.161094
+babel,FB,22,1,Default,0.161368
+babel,FB,22,2,SBCL,0.062514
+babel,FB,23,0,Direct result,0.160175
+babel,FB,23,1,SBCL,0.059947
+babel,FB,23,2,Default,0.161
+ppcre,FA,0,0,Default,0.896917
+ppcre,FA,0,1,Direct result,0.872141
+ppcre,FA,0,2,SBCL,0.211083
+ppcre,FA,1,0,Default,0.587514
+ppcre,FA,1,1,SBCL,0.154562
+ppcre,FA,1,2,Direct result,0.869191
+ppcre,FA,2,0,SBCL,0.211565
+ppcre,FA,2,1,Default,0.898282
+ppcre,FA,2,2,Direct result,0.869543
+ppcre,FA,3,0,SBCL,0.209633
+ppcre,FA,3,1,Direct result,0.871215
+ppcre,FA,3,2,Default,0.895714
+ppcre,FA,4,0,Direct result,0.871905
+ppcre,FA,4,1,SBCL,0.159852
+ppcre,FA,4,2,Default,0.784267
+ppcre,FA,5,0,Direct result,0.875038
+ppcre,FA,5,1,Default,0.897124
+ppcre,FA,5,2,SBCL,0.250682
+ppcre,FA,6,0,Default,0.890335
+ppcre,FA,6,1,Direct result,0.872365
+ppcre,FA,6,2,SBCL,0.212074
+ppcre,FA,7,0,Default,0.896041
+ppcre,FA,7,1,SBCL,0.210121
+ppcre,FA,7,2,Direct result,0.462205
+ppcre,FA,8,0,SBCL,0.106463
+ppcre,FA,8,1,Default,0.744262
+ppcre,FA,8,2,Direct result,0.870244
+ppcre,FA,9,0,SBCL,0.211641
+ppcre,FA,9,1,Direct result,0.872551
+ppcre,FA,9,2,Default,0.899664
+ppcre,FA,10,0,Direct result,0.872714
+ppcre,FA,10,1,SBCL,0.212006
+ppcre,FA,10,2,Default,0.896396
+ppcre,FA,11,0,Direct result,0.873341
+ppcre,FA,11,1,Default,0.897683
+ppcre,FA,11,2,SBCL,0.209659
+ppcre,FB,0,0,SBCL,0.107399
+ppcre,FB,0,1,Direct result,0.761621
+ppcre,FB,0,2,Default,0.574551
+ppcre,FB,1,0,SBCL,0.212012
+ppcre,FB,1,1,Default,0.541791
+ppcre,FB,1,2,Direct result,0.450364
+ppcre,FB,2,0,Default,0.88715
+ppcre,FB,2,1,SBCL,0.211409
+ppcre,FB,2,2,Direct result,0.887591
+ppcre,FB,3,0,Default,0.885586
+ppcre,FB,3,1,Direct result,0.889574
+ppcre,FB,3,2,SBCL,0.209611
+ppcre,FB,4,0,Direct result,0.883111
+ppcre,FB,4,1,Default,0.888205
+ppcre,FB,4,2,SBCL,0.21174
+ppcre,FB,5,0,Direct result,0.883732
+ppcre,FB,5,1,SBCL,0.211889
+ppcre,FB,5,2,Default,0.819472
+ppcre,FB,6,0,SBCL,0.136335
+ppcre,FB,6,1,Direct result,0.738009
+ppcre,FB,6,2,Default,0.88271
+ppcre,FB,7,0,SBCL,0.209537
+ppcre,FB,7,1,Default,0.886276
+ppcre,FB,7,2,Direct result,0.884728
+ppcre,FB,8,0,Default,0.886903
+ppcre,FB,8,1,SBCL,0.163361
+ppcre,FB,8,2,Direct result,0.425125
+ppcre,FB,9,0,Default,0.649876
+ppcre,FB,9,1,Direct result,0.883125
+ppcre,FB,9,2,SBCL,0.212032
+ppcre,FB,10,0,Direct result,0.883889
+ppcre,FB,10,1,Default,0.744337
+ppcre,FB,10,2,SBCL,0.106006
+ppcre,FB,11,0,Direct result,0.812266
+ppcre,FB,11,1,SBCL,0.209439
+ppcre,FB,11,2,Default,0.884616

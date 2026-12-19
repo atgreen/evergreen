@@ -1,0 +1,7 @@
+app,launch,trial,pairs,default_s,trial_s,sbcl_s,default_over_sbcl,trial_over_sbcl,gap_closed_pct,paired_reduction_pct,lower95,upper95,cycles_change_pct,instructions_change_pct,branches_change_pct,branch_misses_change_pct,calls_change_pct,ipc_change_pct
+json,FA,Direct result,6,2.614826,3.097888,1.284841,2.035,2.411,-36.321,-14.159,-46.251,2.317,0.83,-2.679,-2.763,-7.656,-5.454,-3.466
+json,FB,Direct result,6,2.926716,3.306556,1.208058,2.423,2.737,-22.101,-7.431,-16.444,-2.837,2.171,0.456,0.726,-5.581,0.049,-1.681
+babel,FA,Direct result,24,0.161431,0.161065,0.059405,2.717,2.711,0.358,0.195,-0.077,0.443,-0.091,-0.962,-0.425,0.922,-92.344,-0.873
+babel,FB,Direct result,24,0.161209,0.16097,0.061989,2.601,2.597,0.24,0.185,-0.076,0.343,0.227,-0.962,-0.424,-0.859,-92.344,-1.185
+ppcre,FA,Direct result,12,0.896219,0.872023,0.210602,4.256,4.141,3.529,2.677,-4.578,2.888,-2.963,-2.172,-1.643,-15.399,-4.114,0.809
+ppcre,FB,Direct result,12,0.883663,0.883118,0.209574,4.216,4.214,0.081,0.062,-13.295,12.286,-0.464,-0.804,-0.686,-1.539,-2.415,-0.322

@@ -1,0 +1,23 @@
+group,egcl_cpu_ms,sbcl_cpu_ms,difference_ms
+All,1960.0,765.0,1195.0
+Inclusive/%RASSOC,58.13,20.33,37.8
+Inclusive/ENCODE-JSON-ALIST,855.59,239.29,616.29
+Inclusive/WRITE-JSON-CHARS,163.16,33.26,129.9
+Partition/Decode/Key/Convert,130.53,50.82,79.72
+Partition/Decode/Key/Intern,38.75,27.72,11.03
+Partition/Decode/Key/Other,22.43,2.77,19.66
+Partition/Decode/Other,90.76,38.8,51.96
+Partition/Decode/Parse number,165.2,27.72,137.49
+Partition/Decode/Read string,165.2,87.77,77.43
+Partition/Decode/Token,111.16,11.09,100.07
+Partition/Encode/Alist/Error,57.11,17.55,39.55
+Partition/Encode/Alist/Key string,263.1,52.66,210.44
+Partition/Encode/Alist/Member rest,322.25,109.95,212.3
+Partition/Encode/Alist/Other,70.36,17.55,52.81
+Partition/Encode/Error,96.88,116.41,-19.53
+Partition/Encode/Other,157.04,60.05,96.99
+Partition/GC,220.27,127.5,92.77
+Partition/Missing RUN,2.04,2.77,-0.73
+Partition/Other,46.91,13.86,33.05
+Unresolved in stack,37.73,69.29,-31.56
+Unresolved leaf,7.14,23.1,-15.96

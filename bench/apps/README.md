@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [tier coverage](#t2-coverage-and-executed-calls),
+New results appear first. Jump to [local exits](#returning-one-value-at-local-exits),
+[tier coverage](#t2-coverage-and-executed-calls),
 [dynamic bindings](#direct-slots-for-dynamic-bindings),
 [structure tests](#branching-directly-on-structure-tests),
 [optional arguments](#passing-optional-arguments-in-registers),
@@ -22,6 +23,106 @@ New results appear first. Jump to [tier coverage](#t2-coverage-and-executed-call
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Returning one value at local exits
+
+![Warm timings for two fresh launches of EGCL, the direct result trial and SBCL](join-speed.svg)
+
+**Keep the existing compiler.** The experimental change removed 92%
+of Babel’s machine calls, yet elapsed time changed by only 0.2% in
+each launch. CL-JSON slowed down. A machine call count says little
+about the total cost of the work behind those calls.
+
+| Workload | Launch | Default | Direct result trial | SBCL | Default / SBCL | Paired time saved, 95% interval |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | A | 2.615 s | 3.098 s | 1.285 s | 2.04× | −14.2% [−46.3%, +2.3%] |
+| CL-JSON | B | 2.927 s | 3.307 s | 1.208 s | 2.42× | −7.4% [−16.4%, −2.8%] |
+| Babel UTF-8/16 | A | 161.4 ms | 161.1 ms | 59.4 ms | 2.72× | +0.2% [−0.1%, +0.4%] |
+| Babel UTF-8/16 | B | 161.2 ms | 161.0 ms | 62.0 ms | 2.60× | +0.2% [−0.1%, +0.3%] |
+| CL-PPCRE | A | 896.2 ms | 872.0 ms | 210.6 ms | 4.26× | +2.7% [−4.6%, +2.9%] |
+| CL-PPCRE | B | 883.7 ms | 883.1 ms | 209.6 ms | 4.22× | +0.1% [−13.3%, +12.3%] |
+
+[Raw times](join-requests.csv), [paired differences and gap closed](join-summary.csv)
+and [separate counter runs](join-counters.csv) cover the same checked
+requests. Positive savings mean faster execution. Each interval uses
+10,000 bootstrap resamples of complete rounds with seed 5066. Keep
+the two launches separate. CL-JSON’s cycle increases of 0.8% and 2.2%
+were smaller than the elapsed slowdowns on the shared machine.
+
+### How much could the search save?
+
+We followed the widest encoding path through association lists,
+object members and writing key strings. In a [matched CPU profile](join-profile.csv),
+EGCL spent 856 ms in stacks containing `ENCODE-JSON-ALIST` per
+request against 239 ms in SBCL. The corresponding totals for
+`WRITE-JSON-CHARS` were 163 and 33 ms. Only 58 and 20 ms passed
+through the reverse association searches. These inclusive costs overlap.
+Matching SBCL’s search time alone would save about 38 ms out of
+1,960 ms of EGCL user CPU, roughly 2%.
+
+SBCL called a 90-byte equality scan directly. EGCL reached a 596-byte
+T2 scan through the generic T1 keyword handler. The installed inner
+loop below shows a nonempty entry. Both implementations check the
+entry’s tag. EGCL repeats that check before loading the right side
+of the pair. SBCL uses the result of the first check.
+
+```asm
+EGCL T2                              SBCL
+ 85  mov  %eax,%r11d                  2b  lea  -0x7(%rdx),%eax
+ 88  and  $0xf,%r11d                  2e  test $0xf,%al
+ 8c  cmp  $0x1,%r11d                 30  jne  0x54
+ 90  jne  0xb8                        32  mov  0x1(%rdx),%rbx
+ 96  mov  %r8,%rbx                    36  cmp  %rbx,%r8
+ 99  lea  -0x1(%rdi),%r11d            39  jne  0x40
+ 9d  test $0xf,%r11b
+ a1  jne  0x1ec
+ a7  mov  0x7(%rdi),%rdx
+```
+
+We tried expanding two-argument `MEMBER`, `ASSOC` and `RASSOC`
+in the caller when the key permits identity comparison. Other keys
+kept the ordinary call. This exposed a more general issue. An early
+return from a local block could pass the primary result directly,
+but falling through to the same destination still saved and restored
+a multiple-value packet. The first expansion actually increased
+CL-JSON calls. Using a local result instead cut median instructions
+by 2.2% on CL-JSON and 1.4% on CL-PPCRE in the TC counter screen.
+It had little effect on Babel. This screen measured work only.
+
+The chart tests a separate change to the compiler, with ordinary list
+searches unchanged. When only the primary result was needed, the trial
+let the normal path skip packet handling just like an early return.
+It preserved the original destination for paths that still needed
+the packet. The [earlier branch traces](tier-pairs.csv) showed a
+Babel converter calling the packet helpers in its loop. The trial
+cut median calls from 1.74 million to 133 thousand per request
+but retired only 0.96% fewer
+instructions. The two launch medians for cycles changed by less
+than 0.3% each. Seven of the eight installed T2 converter sizes
+matched. The remaining size grew from 28,028 to 34,729 bytes. Local
+function ordinals changed between builds, so we compared size sets
+and did not use the ordinal alone to identify a particular converter.
+
+### Conditions for the local exit tests
+
+The starting tree was EGCL `ce76e6e80` on x86-64 Linux with SBCL
+2.6.11. FA and FB in the data denote launches A and B. B reversed
+startup order. After 11 CL-JSON, 18 Babel or 96 CL-PPCRE warmups
+and three settling requests, we rotated all six request orders in
+a persistent loop on CPU 4. Warmups allowed concurrent work and
+extra REPL turns for compiler workers. Timed requests ran one at
+a time with automatic promotion and stable installed T2 labels.
+Both builds reached 44 JSON functions, eight Babel converters and
+53 CL-PPCRE bodies. TC was an earlier three-build counter comparison.
+
+The CPU profile used a separate EGCL build with frame pointers.
+After 14 warmups and a counter request, we sampled two requests per
+implementation at 997 Hz. The driver appeared in 1,920 of 1,922 EGCL
+samples and 825 of 828 SBCL samples. The profile scales sample
+fractions by the main thread’s user CPU time. Only the partition
+rows add to the request total. They assign identified collection
+work first, then split encoding and decoding by caller. Unresolved
+leaves accounted for about 7 ms on EGCL and 23 ms on SBCL.
 
 ## T2 coverage and executed calls
 
