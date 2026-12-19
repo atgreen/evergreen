@@ -7,8 +7,9 @@
 ![CL-JSON CPU difference by path](gap-5d8992ec.svg)
 
 Loaded CLOS methods now retain profiler labels through T2 promotion.
-Stacks with an unidentified frame outside GC accounted for 49 ms of
-main-thread user CPU time, down from 649 ms at 699a63c3. This measures
+Including GC, stacks with an unidentified frame accounted for 49 ms of
+main-thread user CPU time, down from 649 ms at 699a63c3. Excluding GC,
+the figures were 49 ms and 600 ms respectively. This measures
 profile coverage. The last warm elapsed comparison remains 4.074 s
 against SBCL’s 1.425 s (2.86×).
 
