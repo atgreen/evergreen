@@ -356,7 +356,7 @@ pub(super) unsafe extern "C" fn access(
         };
         // Only diagnostic reads follow the environment wrapper. A string
         // query names the exact descriptor supplied during installation.
-        let function = if matches!(query, 0 | 2 | 4 | 6) {
+        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10) {
             heap.objects.closure_body(function).unwrap_or(function)
         } else {
             function
@@ -418,6 +418,19 @@ pub(super) unsafe extern "C" fn access(
                 } else {
                     2
                 }
+            }
+            // The name the definition published, for printing and
+            // FUNCTION-LAMBDA-EXPRESSION; NIL for an anonymous body.
+            8 => match owner.name.clone() {
+                Some(name) => allocation_result(exec, heap.string(&name), heap.objects.due()),
+                None => exec.nil,
+            },
+            // Required count, plus the maximum argument count (capped at
+            // 2^20 - 1, which also stands for &REST or &KEY) times 2^20.
+            10 => {
+                let arity = &owner.metadata.arity;
+                let max = (*arity.end()).min((1 << 20) - 1) as usize;
+                ((*arity.start() as usize) | (max << 20)) << 1
             }
             _ => exec.nil,
         };

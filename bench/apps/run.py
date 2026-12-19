@@ -30,7 +30,8 @@ WORKLOADS = HERE / "workloads"
 # Compile workloads start each sample with an empty
 # compiled-file cache; every other workload reuses a warm one for its setup.
 SUITE = ("idle", "fib", "tak", "sort", "hash", "babel", "compile-alexandria",
-         "compile-ironclad", "ppcre", "json", "brightness", "mix", "floats", "compile-ppcre")
+         "compile-ironclad", "ppcre", "json", "brightness", "mix", "floats", "compile-ppcre",
+         "log", "compression")
 COLD = {"compile-alexandria", "compile-ironclad", "compile-ppcre"}
 WARM = {"brightness", "mix", "floats"}
 LISPS = ("egcl", "sbcl")

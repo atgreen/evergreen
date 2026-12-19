@@ -1,0 +1,4 @@
+lock-free (NIL NIL NIL NIL T)
+structure (120000 -240000 1.0d0)
+instance (120000 360000)
+cas-loop 80000

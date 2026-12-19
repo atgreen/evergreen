@@ -241,6 +241,14 @@
                           (otherwise (concatenate 'string "#" (%integer-text base 10) "r")))
                         text))))
 
+;;; A function prints with its name when it has one. Kept out of line:
+;;; %ATOM-TEXT is near the frame home limit.
+(defun %function-text (value)
+  (let ((name (nth-value 2 (function-lambda-expression value))))
+    (if name
+        (concatenate 'string "#<FUNCTION " (%object-text name t 10 nil nil) ">")
+        "#<FUNCTION>")))
+
 (defun %atom-text (value escape base control &optional radix)
   (cond ((symbolp value) (%symbol-text value escape base))
         ((stringp value) (if escape (%quoted-text value) value))
@@ -309,7 +317,7 @@
         ((%condition-p value)
          (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
            (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
-        ((functionp value) "#<FUNCTION>")
+        ((functionp value) (%function-text value))
         ((streamp value) "#<STREAM>")
         (t (%standard-object-text value escape base control radix))))
 

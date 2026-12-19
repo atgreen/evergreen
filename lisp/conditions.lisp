@@ -348,7 +348,14 @@
 
 ;;; The hook may transfer to a restart while the signaling context is
 ;;; still active. A normal return continues to the batch debugger.
+;;; EGCL-EXT:*INVOKE-DEBUGGER-HOOK* runs first, as SBCL's does, even
+;;; inside BREAK, which binds *DEBUGGER-HOOK* to NIL.
+(declaim (special egcl-ext:*invoke-debugger-hook*))
 (defun %invoke-debugger (condition)
+  (let ((hook (and (boundp 'egcl-ext:*invoke-debugger-hook*) egcl-ext:*invoke-debugger-hook*)))
+    (when hook
+      (let ((egcl-ext:*invoke-debugger-hook* nil))
+        (funcall hook condition hook))))
   (let ((hook *debugger-hook*))
     (when hook
       (let ((*debugger-hook* nil))

@@ -321,6 +321,8 @@
                (when v (write-string " . ") (write-resident-value v (1- depth)))
                (write-char #\)))))
         ((arrayp v) (format t "~S" v))
+        ;; #<FUNCTION NAME>, with the name the definition published.
+        ((and (functionp v) (not (typep v 'generic-function))) (format t "~S" v))
         (t (format t "#<~A>" (handler-case (class-name (class-of v)) (error () 'object))))))
 
 (declaim (special * ** *** + ++ +++ / // ///))
@@ -400,11 +402,23 @@
                       userinit)))
         (when file (load-init-file file (not (eq userinit :default)) reporter))))))
 
+(defun call-debugger-hooks (condition)
+  ;; As in SBCL, an error no handler takes reaches
+  ;; EGCL-EXT:*INVOKE-DEBUGGER-HOOK*, bound to NIL while it runs. Swank's
+  ;; hook transfers control; one that returns leaves the error to the
+  ;; REPL's report. The REPL still catches ERROR before *DEBUGGER-HOOK*.
+  (let* ((variable 'egcl-ext:*invoke-debugger-hook*)
+         (hook (and (boundp variable) (symbol-value variable))))
+    (when hook
+      (progv (list variable) (list nil)
+        (funcall hook condition hook)))))
+
 (defun resident-batch (s inputs reporter)
   ;; Earlier actions may install packages and macros needed by the
   ;; next reader. Pass paths directly to LOAD, including quotes and spaces.
   (handler-case
-      (loop for (action . source) in inputs do
+      (handler-bind ((error #'call-debugger-hooks))
+       (loop for (action . source) in inputs do
         (ecase action
           (:load (load-in-session s source))
           (:eval
@@ -415,7 +429,7 @@
                  (let ((item (read-target (session-world s) in nil end)))
                    (when (eq item end) (return))
                    (setf results (resident-eval s item))))
-               (when results (fresh-line) (print-resident-results results)))))))
+               (when results (fresh-line) (print-resident-results results))))))))
     (error (c)
       (write-line (condition-text c reporter) *error-output*)
       (finish-output *error-output*)
@@ -474,7 +488,9 @@
                   (unless item (setf pending (subseq pending start)) (return))
                   (when (eq (car item) end) (setf pending nil) (return))
                   (when (eq (car item) :quit) (return-from resident-repl nil))
-                  (print-resident-results (resident-eval s (car item))))))
+                  (print-resident-results
+                   (handler-bind ((error #'call-debugger-hooks))
+                     (resident-eval s (car item)))))))
           (error (c)
             (setf pending nil)
             (write-line (condition-text c reporter) *error-output*)))
