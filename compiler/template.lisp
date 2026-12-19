@@ -1260,17 +1260,79 @@
         (:jump (setf returns (gethash (third op) labels)))
         (otherwise (setf returns nil))))))
 
+(defvar *inline-value-lists* t "Cons a saved call's values into a list inline.")
+
+(defun value-list-drain (remaining)
+  ;; The front end's PACKET-LIST loop over one saved call, as in
+  ;; MULTIPLE-VALUE-LIST: NIL, then pop/cons until empty, then bind.
+  ;; Return the list home and the BIND-VALUES id.
+  (destructuring-bind (&optional init head take test pair poll jump end bind &rest more)
+      remaining
+    (declare (ignore more))
+    (when (and (eq (second init) :nil)
+               (eq (second head) :label)
+               (eq (second take) :pop-value)
+               (eq (second test) :branch-nil) (eql (third test) (fourth take))
+               (eq (second pair) :cons) (eql (third pair) (third init))
+               (eql (fourth pair) (third take)) (eql (fifth pair) (third init))
+               (eq (second poll) :poll)
+               (eq (second jump) :jump) (eql (third jump) (third head))
+               (eq (second end) :label) (eql (third end) (fourth test))
+               (eq (second bind) :bind-values) (null (cddr bind)))
+      (cons (third init) (first bind)))))
+
 (defun result-binding-mode (remaining shuffle selected id c load store)
-  (when (member (second (car remaining)) '(:bind-values :return-saved))
-    (cond (shuffle
-           (when (funcall shuffle :bind-results id c load store (caar remaining))
-             :registers))
-          ((not selected) :recover))))
+  (cond ((member (second (car remaining)) '(:bind-values :return-saved))
+         (cond (shuffle
+                (when (funcall shuffle :bind-results id c load store (caar remaining))
+                  :registers))
+               ((not selected) :recover)))
+        ((and *inline-value-lists* (value-list-drain remaining))
+         (cond (shuffle
+                ;; T2 checks that no move touches the result registers
+                ;; before the list code, as for a register binder.
+                (when (funcall shuffle :bind-results id c load store
+                               (cdr (value-list-drain remaining)))
+                  :register-list))
+               ((not selected) :list)))))
+
+(defun emit-value-list (c root done store)
+  ;; After the RESTORE block of a :LIST binding, RCX and RAX, RDX, R8
+  ;; hold the call's values, as on a normal return. With at most three
+  ;; values and room in the cons block, cons them into ROOT here and jump
+  ;; to DONE, after the drain. No helper or poll runs before the cursor
+  ;; covers the new cells. Return the label of the packet fallback.
+  (let ((slow (fresh-label)))
+    (octets c #x48 #x83 #xf9 3 #x0f #x87)              ; cmp rcx,3 / ja slow
+    (reference c 0 slow)
+    (octets c #x4d #x8b #x5f +exec-cons-next+          ; mov r11,[r15+next]
+            #x48 #x89 #xce                              ; mov rsi,rcx
+            #x48 #xc1 #xe6 4                            ; shl rsi,4
+            #x4c #x01 #xde                              ; add rsi,r11
+            #x49 #x3b #x77 +exec-cons-end+              ; cmp rsi,[r15+end]
+            #x0f #x87)                                  ; ja slow
+    (reference c 0 slow)
+    (octets c #x49 #x8b #x7f +exec-nil+)               ; mov rdi,[r15+nil]
+    (loop for i downfrom 2 to 0
+          for reg in '(8 2 0)
+          for offset = (* i +alignment+) do
+      (let ((skip (fresh-label)))
+        (octets c #x48 #x83 #xf9 i #x0f #x86)           ; cmp rcx,i / jbe skip
+        (reference c 0 skip)
+        (octets c (if (< reg 8) #x49 #x4d) #x89 (+ #x43 (* 8 (mod reg 8))) (+ offset +car-offset+)
+                #x49 #x89 #x7b (+ offset +cdr-offset+)  ; mov [r11+cdr],rdi
+                #x49 #x8d #x7b (+ offset +list-tag+))   ; lea rdi,[r11+cell+tag]
+        (mark-label c skip)))
+    (octets c #x49 #x89 #x77 +exec-cons-next+)         ; mov [r15+next],rsi
+    (funcall store root 7)
+    (octets c #xe9)
+    (reference c 0 done)
+    slow))
 
 (defun emit-call-capture (c mode capture)
   (case mode
-    (:recover (octets c #xeb 25))
-    (:registers nil)
+    ((:recover :list) (octets c #xeb 25))
+    ((:registers :register-list) nil)
     (otherwise (funcall capture))))
 
 (defun emit-register-bind (c destinations store recover)
@@ -2454,7 +2516,8 @@
          (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
          (cold-arithmetic nil)
          (rax-home nil) (rax-end nil)
-         (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
+         (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil)
+         (value-list-ends (make-hash-table)))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
@@ -3177,7 +3240,9 @@
                       (emit-bind-values c operands #'store-home)
                       (mark-label c done)
                       (when exact-rest (mark-label c (car exact-rest)))))
-                   (t (emit-bind-values c operands #'store-home))))
+                   (t (emit-bind-values c operands #'store-home)))
+             (let ((done (gethash id value-list-ends)))
+               (when done (mark-label c done))))
             ((:return :save-values :inline-publish)
              (when (eq op :inline-publish) (assert shuffle))
              (assert (< (length operands) +count-limit+))
@@ -3204,8 +3269,25 @@
                      (record-core-map c contract operands prior-maps op id return-roots))
             (let ((reg (and result-registers (gethash id result-registers))))
               (resume id (cond (reg (+ 16 reg))
-                               ((eq register-bind :registers) 32)
+                               ((member register-bind '(:registers :register-list)) 32)
                                (t 1)))))
+          (when (member register-bind '(:list :register-list))
+            ;; In T1 the after-call resume consumes a recovered packet,
+            ;; as for :RECOVER. T2 resumes with live results. Both arrive
+            ;; here with the values in registers.
+            (destructuring-bind (root . bind) (value-list-drain remaining)
+              (let ((done (fresh-label)))
+                (emit-register-bind c nil #'store-home (eq register-bind :list))
+                (setf (gethash bind value-list-ends) done)
+                (mark-label c (emit-value-list c root done #'store-home))
+                ;; Fallback: keep every value across PREPARE, then
+                ;; capture the packet the unchanged drain consumes.
+                (emit #x50 #x52 #x41 #x50 #x51 #xbe 0 0 0 0)
+                (helper +exec-prepare+)
+                (emit #x85 #xc0 #x59 #x41 #x58 #x5a #x58)
+                (branch #x85 exhausted)
+                (capture)))
+            (setf register-bind nil))
           (when forward
             ;; As for an adjacent RETURN-SAVED, the T1 after-call entry
             ;; consumes a recovered packet. Normal returns skip the load.
