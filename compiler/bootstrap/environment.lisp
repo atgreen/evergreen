@@ -1506,6 +1506,14 @@
             (list (intern "%APPLY-JOIN" sequences) type kind (third args))))))
     form))
 
+(defun joinable-subseq-p (form env)
+  ;; An earlier slice must be copied before a later argument can mutate it.
+  (let ((s (environment-session env)))
+    (and (consp form) (eq (car form) (standard-name s "SUBSEQ"))
+         (member (length form) '(3 4))
+         (named-designator (list 'function (car form)) env)
+         (not (member (car form) (environment-notinline env))))))
+
 (defun transform-sequence-result (form env)
   (let* ((s (environment-session env)) (name (call-name s form))
          (map-p (eq name (standard-name s "MAP")))
@@ -1525,10 +1533,13 @@
       ;; It handles mixed sources, so the caller needs no LISTP tests.
       (let* ((join (and (eq kind :string) (not map-p) (not coerce-p)
                         (world-resident (session-world s))
-                        (intern "%JOIN-STRING-INTO" (world-sequence-package (session-world s)))))
+                        (world-sequence-package (session-world s))))
+             (last-source (and join (car (last sources))))
+             (start (and (joinable-subseq-p last-source env) (make-symbol "START")))
              (head (make-symbol "HEAD"))
              (seqs (loop repeat (length sources) collect (make-symbol "SEQUENCE")))
              (lengths (loop repeat (length sources) collect (make-symbol "LENGTH")))
+             (slice (and start (car (last seqs))))
              (lists (loop repeat (length sources) collect (make-symbol "LISTP")))
              (size (make-symbol "SIZE")) (out (make-symbol "OUTPUT"))
              (pos (make-symbol "POSITION")) (i (make-symbol "INDEX"))
@@ -1593,17 +1604,23 @@
                                        ,(write-element i (cons fn (mapcar #'read-element seqs lists)))))
                               (loop for seq in seqs for listp in lists for len in lengths
                                     collect (if join
-                                                `(,setf ,pos (,join ,out ,pos ,seq ,len))
+                                                `(,setf ,pos (,(intern "%JOIN-STRING-SLICE" join)
+                                                              ,out ,pos ,seq ,(if (eq seq slice) start 0) ,len))
                                                 `(,dotimes (,i ,len)
                                                    ,(write-element pos (read-element seq listp))
                                                    (,setf ,pos (+ ,pos 1))))))
                         ,(finish)))))
           ;; Bind all inputs before inspecting even the first length.
-          `(let* (,@(mapcar #'list seqs sources)
+          `(let* (,@(loop for seq in seqs for source in sources for len in lengths
+                          append (if (eq seq slice)
+                                     `((,seq ,(second source)) (,start ,(third source))
+                                       (,len (,(intern "%SPAN" join) ,seq ,start ,(fourth source))))
+                                     `((,seq ,source))))
                   ,@(loop for seq in seqs for len in lengths for listp in lists
-                          append `((,len (,(standard-name s "LENGTH") ,seq))
-                                   ,@(unless join
-                                       `((,listp (,(standard-name s "LISTP") ,seq))))))
+                          unless (eq seq slice)
+                            append `((,len (,(standard-name s "LENGTH") ,seq))
+                                     ,@(unless join
+                                         `((,listp (,(standard-name s "LISTP") ,seq))))))
                   (,size ,(or (first lengths) 0)))
              ,@(loop for len in (rest lengths)
                      collect (if map-p
