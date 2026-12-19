@@ -32,7 +32,9 @@ the `EGCL-SOCKETS` home.
 Not supported: UDP, Unix-domain sockets, character socket streams (usocket
 refuses them, as on Evergreen), cooperative fiber waits, and sandbox
 policy. A blocking call holds its thread inside a runtime helper, like a
-blocking file read.
+blocking file read. While other threads run, a read or accept first waits
+for readiness in 20 ms slices, so `INTERRUPT-THREAD` wakes the waiting
+thread, runs the interrupt and then resumes the wait.
 
 Run `make test-sockets` for the loopback checks in
 `tests/sockets/sockets.py`. Set `EGCL` and `QEMU_LD_PREFIX` to run them

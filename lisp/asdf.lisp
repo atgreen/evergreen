@@ -7239,7 +7239,7 @@ or whether it's already taken care of by the implementation's underlying run-pro
        (return-from %system
          (wait-process
           (apply 'launch-program (%normalize-system-command command) keys)))))
-    #+(or abcl clasp clisp cormanlisp ecl gcl genera (and lispworks os-windows) mkcl xcl)
+    #+(or abcl clasp clisp cormanlisp ecl egcl gcl genera (and lispworks os-windows) mkcl xcl)
     (let ((%command (%redirected-system-command command input output error-output directory)))
       ;; see comments for these functions
       (%handle-if-does-not-exist input if-input-does-not-exist)
@@ -7261,6 +7261,11 @@ or whether it's already taken care of by the implementation's underlying run-pro
             (- 128 raw-exit-code)
             raw-exit-code))
       #+cormanlisp (win32:system %command)
+      ;; Redirections apply inside the shell. :INTERACTIVE streams are
+      ;; inherited; anything else not redirected is discarded.
+      #+egcl (values (egcl-ext:run-program (list "/bin/sh" "-c" %command)
+                                           :input input :output output
+                                           :error-output error-output))
       #+gcl (system:system %command)
       #+genera (not-implemented-error '%system)
       #+(and lispworks os-windows)
@@ -7363,30 +7368,6 @@ RUN-PROGRAM returns 3 values:
 or an indication of failure via the EXIT-CODE of the process"
     (declare (ignorable input output error-output if-input-does-not-exist if-output-exists
                         if-error-output-exists element-type external-format ignore-error-status))
-    #+egcl
-    (return-from run-program
-      (multiple-value-bind (exit-code out-str err-str)
-          (egcl-ext:run-program command)
-        (flet ((process (spec str)
-                 ;; Handle the common OUTPUT/ERROR-OUTPUT slurp specs directly
-                 ;; (egcl lacks SLURP-INPUT-STREAM's stream methods).
-                 (cond
-                   ((null spec) nil)
-                   ((streamp spec) (write-string str spec) nil)
-                   ((or (eq spec t) (eq spec :interactive)) (write-string str) nil)
-                   ((eq spec :string) str)
-                   ((and (consp spec) (eq (first spec) :string))
-                    (if (getf (rest spec) :stripped)
-                        (string-right-trim '(#\Newline #\Return #\Space #\Tab) str)
-                        str))
-                   ((eq spec :form) (with-input-from-string (s str) (read s nil nil)))
-                   (t str))))
-          (let ((out-result (process output out-str))
-                (err-result (process error-output err-str)))
-            (unless (or ignore-error-status (zerop exit-code))
-              (cerror "Continue anyway."
-                      'subprocess-error :command command :code exit-code))
-            (values out-result err-result exit-code)))))
     #-(or abcl allegro clasp clisp clozure cmucl cormanlisp ecl gcl lispworks mcl mkcl sbcl scl xcl egcl)
     (not-implemented-error 'run-program)
     (apply (if (or force-shell
@@ -7395,7 +7376,7 @@ or an indication of failure via the EXIT-CODE of the process"
                    (and (stringp command)
                         (or (not force-shell-suppliedp)
                             #-(or allegro clisp clozure sbcl) (os-cond ((os-windows-p) t))))
-                   #+(or clasp clisp cormanlisp gcl (and lispworks os-windows) mcl xcl) t
+                   #+(or clasp clisp cormanlisp egcl gcl (and lispworks os-windows) mcl xcl) t
                    ;; A race condition in ECL <= 16.0.0 prevents using ext:run-program
                    #+ecl #.(if-let (ver (parse-version (lisp-implementation-version)))
                                    (lexicographic<= '< ver '(16 0 0)))

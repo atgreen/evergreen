@@ -284,9 +284,13 @@
         (setf end i)))
     args))
 
-(defun %run-program (command)
+(defun %run-program (command &key input output error-output)
   ;; Only string commands request shell parsing. Preserve empty argv entries.
-  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command)))
+  ;; :INTERACTIVE for INPUT, OUTPUT or ERROR-OUTPUT shares this process's
+  ;; descriptor. Otherwise input is empty and output is captured.
+  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command))
+        (inherit (vector (eq input :interactive) (eq output :interactive)
+                         (eq error-output :interactive))))
     (unless (and (consp args) (list-length args))
       (error "Expected a command string or nonempty list of strings"))
     (let ((argv (make-array (length args))) (i 0))
@@ -294,7 +298,10 @@
         (unless (stringp arg) (error 'type-error :datum arg :expected-type 'string))
         (setf (svref argv i) arg)
         (incf i))
-      (let ((result (%capture-process argv)))
+      (when (or (svref inherit 1) (svref inherit 2))
+        (finish-output *standard-output*)
+        (finish-output *error-output*))
+      (let ((result (%capture-process argv inherit)))
         (unless result (error 'file-error :pathname (pathname (car args))))
         (values (svref result 0) (svref result 1) (svref result 2))))))
 
