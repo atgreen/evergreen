@@ -482,24 +482,24 @@
 
 (defun %unread-char (ch &optional stream)
   (let ((in (%input-endpoint stream)))
-    (when (%gray-stream-p in)
-      (%gray :unread-char in ch)
-      (return-from %unread-char nil))
-    (if (not (%input-p in))
-        (%unread-char ch (if (%echo-p in) (echo-stream-input-stream in)
-                             (car (concatenated-stream-streams in))))
-        (let ((source (%input-source in)))
-          (%check-character-input in)
-          (if (integerp source)
-              (let ((i (%input-char-index in)))
-                (if (and (%input-chars in) (< 0 i))
-                    (setf (%input-char-index in) (- i 1))
-                    (progn (%unbuffer-chars in)
-                           (%seek-input source (- (%seek-input source) (%utf-8-length ch))))))
-              (progn
-                (%require (< (%input-start in) (%input-cursor in)))
-                (setf (%input-cursor in) (- (%input-cursor in) 1))))
-          nil))))
+    (unless (%input-p in)
+      (return-from %unread-char
+        (if (%gray-stream-p in)
+            (progn (%gray :unread-char in ch) nil)
+            (%unread-char ch (if (%echo-p in) (echo-stream-input-stream in)
+                                 (car (concatenated-stream-streams in)))))))
+    (let ((source (%input-source in)))
+      (%check-character-input in)
+      (if (integerp source)
+          (let ((i (%input-char-index in)))
+            (if (and (%input-chars in) (< 0 i))
+                (setf (%input-char-index in) (- i 1))
+                (progn (%unbuffer-chars in)
+                       (%seek-input source (- (%seek-input source) (%utf-8-length ch))))))
+          (progn
+            (%require (< (%input-start in) (%input-cursor in)))
+            (setf (%input-cursor in) (- (%input-cursor in) 1))))
+      nil)))
 
 ;;; Refill standard input with what is ready without waiting: :READY,
 ;;; :EOF, or NIL while no whole character has arrived.
