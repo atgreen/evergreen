@@ -176,6 +176,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         (Some(20), args) => unsafe { super::posix::operation(exec, args) },
         // CHAR-NAME and NAME-CHAR beyond the control characters.
         (Some(21), args) => unsafe { super::unicode::operation(exec, args) },
+        // EGCL-TERMINAL: raw mode, window size, resizes and raw reads.
+        #[cfg(unix)]
+        (Some(22), args) => unsafe { super::terminal::operation(exec, args) },
         (Some(0), &[bytes]) => {
             let Some(bytes) = fixnum(bytes).and_then(|n| usize::try_from(n).ok()) else {
                 exec.pending = exec.type_error;
