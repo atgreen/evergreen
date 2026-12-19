@@ -1816,8 +1816,11 @@
 (defun emit-double-map (c operands load store)
   ;; All arrays have the same subscript. Plain vectors are either
   ;; disjoint or identical, so load both lanes before writing either.
-  (destructuring-bind (op (flag next) out a b i limit) operands
+  ;; A list OP is (KIND ORDER) for OUT[I] = (S * A[I]) KIND B[I] with
+  ;; S broadcast in XMM2. ORDER :LEFT means S is the first factor.
+  (destructuring-bind (op (flag next) out a b i limit &optional scale) operands
     (let ((slow (gensym)) (step (gensym)) (save (gensym))
+          (kind (if (consp op) (first op) op))
           (data (- 16 egcl.abi::+heap-tag+)))
       (flet ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
              (branch (cc label)
@@ -1842,15 +1845,32 @@
         (emit #x48 #x8d #x82 0 2 0 0 #x48 #x39 #xc1 #x48 #x0f #x47 #xc8
               #x48 #x83 #xe1 #xfc #x48 #x39 #xca)
         (branch #x83 slow)
+        (when scale
+          (funcall load 0 scale)
+          (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+          (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
+          (branch #x85 slow)
+          (emit #xf2 #x0f #x10 #x50 (- 8 egcl.abi::+heap-tag+) ; MOVSD XMM2, [S]
+                #x66 #x0f #x14 #xd2))                         ; UNPCKLPD XMM2, XMM2
         (funcall load 7 a)
         (funcall load 6 b)
         (funcall load 0 out)
         (egcl.abi::mark-label c step)
         ;; On a fault RDX still points at the first uncommitted lane.
         ;; Replay both in order, including any successful first store.
-        (emit #x66 #x0f #x10 #x44 #x97 data   ; MOVUPD XMM0, [A + i * 4]
-              #x66 #x0f #x10 #x4c #x96 data   ; MOVUPD XMM1, [B + i * 4]
-              #x66 #x0f (ecase op (:add #x58) (:sub #x5c)) #xc1
+        ;; MULPD rounds the product before the separate ADDPD or SUBPD.
+        (cond ((null scale)
+               (emit #x66 #x0f #x10 #x44 #x97 data))  ; MOVUPD XMM0, [A + i * 4]
+              ((eq (second op) :left)
+               (emit #x66 #x0f #x28 #xc2               ; MOVAPD XMM0, XMM2
+                     #x66 #x0f #x10 #x4c #x97 data     ; MOVUPD XMM1, [A + i * 4]
+                     #x66 #x0f #x59 #xc1))             ; MULPD XMM0, XMM1
+              (t
+               (assert (eq (second op) :right))
+               (emit #x66 #x0f #x10 #x44 #x97 data     ; MOVUPD XMM0, [A + i * 4]
+                     #x66 #x0f #x59 #xc2)))            ; MULPD XMM0, XMM2
+        (emit #x66 #x0f #x10 #x4c #x96 data   ; MOVUPD XMM1, [B + i * 4]
+              #x66 #x0f (ecase kind (:add #x58) (:sub #x5c)) #xc1
               #x66 #x0f #x11 #x44 #x90 data   ; MOVUPD [OUT + i * 4], XMM0
               #x48 #x83 #xc2 4 #x48 #x39 #xca)
         (branch #x82 step)
@@ -1880,7 +1900,7 @@
                (if (or (< home arity) (eql home i)) home
                    (cdr (assoc home defs))))
              (bind (dst value)
-               (check (and value (>= dst arity) (/= dst limit) (/= dst i)))
+               (check (and value (>= dst arity) (not (eql dst limit)) (not (eql dst i))))
                (push (cons dst value) defs))
              (copies ()
                (loop while (eq (second (car tail)) :copy) for row = (pop tail)
@@ -1891,43 +1911,88 @@
                              (eql (source (fifth row)) i)))
                  array))
              (new (op &rest args) (list* (incf id) op args)))
-      (let* ((bound (take :copy)) (zero (take :constant)))
+      (let* ((size (when (eq (second (car tail)) :array-size) (pop tail)))
+             (bound (take :copy)) (zero (take :constant)))
+        ;; The bound is an argument or the LENGTH of one. The emitted
+        ;; chunk checks every array against the limit anyway.
+        (when size
+          (check (and (< (fourth size) arity) (>= (third size) arity)
+                      (eql (fourth bound) (third size))))
+          (bind (third size) :length))
         (setf limit (third bound) i (third zero))
-        (check (and (< (fourth bound) arity) (eql (fourth zero) 0)
+        (check (and (if size (eql (source (fourth bound)) :length) (< (fourth bound) arity))
+                    (eql (fourth zero) 0)
                     (>= limit arity) (>= i arity) (/= limit i)
                     (not (core-function-minimum core)) (not (core-function-rest-p core)))))
       (let* ((original tail) (head (take :label))
-             (poll (take :poll)) (test (take :exit-ge))
-             (left (progn (copies) (take :aref))) (a (array-input left))
-             (right (progn (bind (third left) :left) (take :aref))) (b (array-input right))
-             (op (pop tail)) (flag (third left)))
+             (poll (take :poll)) (test (take :exit-ge)) flag value reads (operations 0))
         (declare (ignore poll))
-        (bind (third right) :right)
-        (check (and (eql (third test) i) (eql (fourth test) limit)
-                    (member (second op) '(:add :sub))
-                    (eq (source (fourth op)) :left) (eq (source (fifth op)) :right)))
-        (bind (third op) :result)
-        (copies)
+        (check (and (eql (third test) i) (eql (fourth test) limit)))
+        ;; Evaluate the body symbolically up to the single STORE.
+        (loop for row = (car tail) for op = (second row) do
+          (case op
+            (:copy (copies))
+            (:aref (bind (third (pop tail)) (list :element (array-input row)))
+                   (push (array-input row) reads)
+                   (unless flag (setf flag (third row))))
+            ((:rational-product :add :sub)
+             (pop tail)
+             (incf operations)
+             (bind (third row) (list op (source (fourth row)) (source (fifth row)))))
+            (otherwise (return))))
         (let* ((store (take :store)) (out (array-input store))
                (one (take :constant)) (advance (take :add)) (jump (take :jump))
-               (end (take :label)) (ret (take :return)) (body (copy-core-function core)))
-          (check (eq (source (sixth store)) :result))
+               (end (take :label))
+               ;; DOTIMES without a result form stores NIL in a dead home.
+               (ignored (when (eq (second (car tail)) :nil) (pop tail)))
+               (ret (take :return)) (body (copy-core-function core)))
+          (setf value (source (sixth store)))
           (bind (third store) :stored)
           (bind (third one) :step)
-          (check (and (eql (fourth one) 1) (eql (third advance) i)
+          (when ignored (check (= (length ignored) 3)) (bind (third ignored) :ignored))
+          (check (and flag (eql (fourth one) 1) (eql (third advance) i)
                       (eql (fourth advance) i) (eql (fifth advance) (third one))
                       (eq (third jump) (third head)) (eq (fifth test) (third end))
-                      (equal (cdr ret) (list :return out))))
-          (dolist (row ops) (setf id (max id (first row))))
-          (setf (core-function-operations body)
-                (append (ldiff ops original)
-                        (list (new :label chunk) (new :poll)
-                              (new :double-map (second op) (list flag i) out a b i limit)
-                              (new :branch-nil flag (third head))
-                              (new :branch-eq i limit (third end))
-                              (new :jump chunk))
-                        original))
-          body)))))
+                      (equal (cdr ret) (list :return out))
+                      (consp value) (member (first value) '(:add :sub))))
+          ;; OUT[I] = A[I] op B[I], or OUT[I] = (S * A[I]) op B[I] for a
+          ;; double argument S. Either factor order is kept for NaNs.
+          (destructuring-bind (kind left right) value
+            (flet ((element (x) (and (consp x) (eq (first x) :element) (second x)))
+                   (scalar (x) (and (integerp x) (< x arity) (/= x limit) x)))
+              (check (element right))
+              (let ((product (and (consp left) (eq (first left) :rational-product) left)))
+                ;; Every read and operation must feed the stored value.
+                ;; The packed loop would otherwise skip a signaling step.
+                (check (or (element left)
+                           (and product
+                                (or (and (scalar (second product)) (element (third product)))
+                                    (and (element (second product)) (scalar (third product)))))))
+                (check (and (= operations (if product 2 1))
+                            (equal (sort reads #'<)
+                                   (sort (list (element right)
+                                               (if product
+                                                   (or (element (second product)) (element (third product)))
+                                                   (element left)))
+                                         #'<))))
+                (dolist (row ops) (setf id (max id (first row))))
+                (setf (core-function-operations body)
+                      (append (ldiff ops original)
+                              (list (new :label chunk) (new :poll)
+                                    (if product
+                                        (let ((first-scalar (scalar (second product))))
+                                          (new :double-map (list kind (if first-scalar :left :right))
+                                               (list flag i) out
+                                               (element (if first-scalar (third product) (second product)))
+                                               (element right) i limit
+                                               (if first-scalar (second product) (third product))))
+                                        (new :double-map kind (list flag i) out
+                                             (element left) (element right) i limit))
+                                    (new :branch-nil flag (third head))
+                                    (new :branch-eq i limit (third end))
+                                    (new :jump chunk))
+                              original))
+                body))))))))
 
 (defun emit-octet-sum (c operands load store)
   ;; SSE2 is part of the x86-64 baseline. No interior pointer or SIMD
@@ -2096,8 +2161,13 @@
                                                 (list :element (second sources))
                                                 (list :element (first sources))))))))
         (let* ((one (take :constant)) (advance (take :add)) (back (take :jump))
-               (exit (take :label)) (ret (take :return)) (body (copy-core-function core)))
+               (exit (take :label))
+               ;; DOTIMES without a result form stores NIL in a dead home
+               ;; before the body returns the accumulator.
+               (ignored (when (eq (second (car tail)) :nil) (pop tail)))
+               (ret (take :return)) (body (copy-core-function core)))
           (bind (third one) :step)
+          (when ignored (check (= (length ignored) 3)) (bind (third ignored) :ignored))
           ;; A resident DEFUN can retain its implicit BLOCK landing after
           ;; RETURN. Keep it on the slow path only when unreferenced.
           (when tail
@@ -3624,6 +3694,17 @@
                               (equal (cdr (third tail)) '(:return-saved)))))
           (decline))
         (setf tail (list (car tail))))
+      ;; A resident DEFUN keeps its implicit BLOCK landing after the
+      ;; return. Leave it to the original body when nothing jumps to it.
+      (let ((landing (last tail 2)))
+        (when (and (not choice) (cddr tail)
+                   (eq (second (first landing)) :label)
+                   (equal (cdr (second landing)) '(:return-saved))
+                   (eq (second (car (last tail 3))) :return)
+                   (not (loop for op in ops
+                              thereis (and (not (eq op (first landing)))
+                                           (member (third (first landing)) (cddr op))))))
+          (setf tail (butlast tail 2))))
       (unless (and (plusp n) tail (<= (length tail) 16)) (decline))
       (dolist (op ops) (when (> (first op) id) (setf id (first op))))
       ;; Forward tagged halves across unrelated calls and packet binds.
