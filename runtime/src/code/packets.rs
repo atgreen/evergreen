@@ -354,8 +354,15 @@ impl Packets {
     }
 
     // Collapse the producer suffix into one rooted packet. For a named
-    // call that packet becomes the reservation for the callee's results.
-    fn combine(&mut self, groups: usize, call: bool, nil: usize) -> Result<(), CombineError> {
+    // call that packet becomes the reservation for the callee's results,
+    // unless the call is in tail position and returns its registers.
+    fn combine(
+        &mut self,
+        groups: usize,
+        call: bool,
+        tail: bool,
+        nil: usize,
+    ) -> Result<(), CombineError> {
         let base = self
             .depth
             .checked_sub(groups)
@@ -422,7 +429,7 @@ impl Packets {
                 self.vector = vector;
             }
         }
-        self.depth = base + 1;
+        self.depth = base + usize::from(!(call && tail));
         Ok(())
     }
 }
@@ -444,6 +451,8 @@ pub(super) unsafe extern "C" fn pack(exec: *mut Execution, groups: usize) -> usi
 
 // Noncollecting helper. Generated code must copy stack and register arguments and
 // enter the callee before another service request or packet operation.
+// CALL is 0 for values, 1 for a call whose results are captured into the
+// reserved packet, and 2 for a tail call that returns them in registers.
 pub(super) unsafe extern "C" fn combine(
     exec: *mut Execution,
     groups: usize,
@@ -451,7 +460,7 @@ pub(super) unsafe extern "C" fn combine(
 ) -> *const usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
-    match packets.combine(groups, call != 0, exec.nil) {
+    match packets.combine(groups, call != 0, call == 2, exec.nil) {
         Ok(()) => packets.arguments.as_ptr(),
         Err(error) => {
             exec.pending = match error {
@@ -562,16 +571,27 @@ mod tests {
             packets.slots[packets.depth - 1].prefix = [n, 42, 0, 0];
         }
         assert!(matches!(
-            packets.combine(2, false, 7),
+            packets.combine(2, false, false, 7),
             Err(CombineError::Storage)
         ));
         assert_eq!(packets.depth(), 3);
         packets.slots[1].prefix = [0; 4];
-        assert!(packets.combine(2, false, 7).is_ok());
+        assert!(packets.combine(2, false, false, 7).is_ok());
         assert_eq!(packets.depth(), 2);
         assert_eq!(packets.roots().map(|v| *v).collect::<Vec<_>>(), [42, 42]);
-        assert!(packets.combine(1, true, 7).is_ok());
+        assert!(packets.combine(1, true, false, 7).is_ok());
         assert_eq!(packets.arguments, [1, 42, 7, 7, 7, 7, 7]);
         assert_eq!(packets.roots().map(|v| *v).collect::<Vec<_>>(), [42]);
+    }
+
+    #[test]
+    fn tail_combine_reserves_no_result_packet() {
+        let mut packets = Packets::default();
+        packets.prepare(0).unwrap();
+        packets.slots[0].prefix = [2, 40, 41, 0];
+        assert!(packets.combine(1, true, true, 7).is_ok());
+        assert_eq!(packets.arguments, [2, 40, 41, 7, 7, 7, 7]);
+        assert_eq!(packets.depth(), 0);
+        assert_eq!(packets.roots().count(), 0);
     }
 }

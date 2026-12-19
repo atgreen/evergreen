@@ -1055,11 +1055,14 @@
   (octets c #x48 #x85 #xc0 #x0f #x84)
   (reference c 0 transfer))
 
-(defun emit-combine-values (c groups slot transfer frame &optional site invoke entry)
+(defun emit-combine-values (c groups slot transfer frame &optional site invoke entry results)
+  ;; RESULTS NIL captures the callee's values into the reserved packet.
+  ;; In tail position no packet is reserved: :RECOVER (T1) skips the
+  ;; RESTORE that only a recovery enters, :REGISTERS (T2) keeps them live.
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
   (octets c #xbe) (little c groups 4)
-  (octets c #xba) (little c (if (or slot invoke) 1 0) 4)
+  (octets c #xba) (little c (cond (results 2) ((or slot invoke) 1) (t 0)) 4)
   (emit-helper c +exec-combine+)
   (octets c #x48 #x85 #xc0 #x0f #x84)
   (reference c 0 transfer)
@@ -1089,7 +1092,7 @@
     ;; arguments in registers and the result packet reserved.
     (when entry (mark-label c entry))
     (if invoke (funcall invoke) (emit-named-dispatch c slot transfer frame site))
-    (emit-capture c)))
+    (emit-call-capture c results (lambda () (emit-capture c)))))
 
 (defun emit-saved-results (c)
   (emit-helper c +exec-restore+)
@@ -1314,6 +1317,20 @@
                    (eql (third combine) 1) (fourth combine))
           (values list-home (first combine)))))))
 
+(defvar *tail-combine* t
+  "Pass a named COMBINE-VALUES call's results in registers to its binder or return.")
+
+(defun tail-return-id (remaining operations)
+  ;; The RETURN-SAVED that follows, past labels nothing else refers to.
+  (loop for (id op . operands) in remaining do
+    (case op
+      (:label (when (loop for form in operations
+                          thereis (and (not (eq (second form) :label))
+                                       (member (first operands) (cddr form))))
+                (return nil)))
+      (:return-saved (return id))
+      (t (return nil)))))
+
 (defun spread-call-sites (operations)
   ;; SAVE-VALUES or SAVE-CALL id -> (list-home combine-id entry-label).
   (let ((sites (make-hash-table)))
@@ -1328,7 +1345,8 @@
                   (setf (gethash id sites) (list list-home combine (fresh-label)))))))
     sites))
 
-(defun emit-spread-apply (c fixed list-home entry slow load-home helper branch exhausted)
+(defun emit-spread-apply (c fixed list-home entry slow load-home helper branch exhausted
+                          &optional tail)
   ;; APPLY of a named function with FIXED leading argument homes and a
   ;; proper list of at most 6 - |FIXED| elements: count the list, reserve
   ;; the result packet, load every argument register and join the
@@ -1349,11 +1367,13 @@
             (octets c #x48 #x8b #x40 (- +cdr-offset+ +list-tag+) ; rax = cdr
                     #xff #xc1))))                         ; inc ecx
     (mark-label c counted)
-    ;; PREPARE cannot collect. Keep RCX, with 16-byte alignment.
-    (octets c #x51 #x51 #xbe 0 0 0 0)
-    (funcall helper +exec-prepare+)
-    (octets c #x85 #xc0 #x59 #x59)
-    (funcall branch #x85 exhausted)
+    ;; PREPARE cannot collect. Keep RCX, with 16-byte alignment. A tail
+    ;; call returns its registers and needs no result packet.
+    (unless tail
+      (octets c #x51 #x51 #xbe 0 0 0 0)
+      (funcall helper +exec-prepare+)
+      (octets c #x85 #xc0 #x59 #x59)
+      (funcall branch #x85 exhausted))
     (loop for src in fixed for reg in registers do (funcall load-home reg src))
     (funcall load-home 0 list-home)
     (loop for reg in (nthcdr (length fixed) registers) for i from (length fixed) do
@@ -2750,6 +2770,24 @@
                  (resume id 2)
                  (when (and shuffle (not restored)) (funcall shuffle :after-poll id c #'load-home #'store-home))))
              (helper (offset) (emit-helper c offset))
+             (combine-consumer (combine)
+               ;; The op that takes COMBINE's results: an adjacent
+               ;; BIND-VALUES, or the RETURN-SAVED it falls through to.
+               (let ((after (cdr (member combine operations :key #'first))))
+                 (if (eq (second (first after)) :bind-values)
+                     (values (first (first after)) :bind)
+                     (let ((ret (tail-return-id after operations)))
+                       (and ret (values ret :return))))))
+             (tail-results (combine)
+               ;; :RECOVER or :REGISTERS when the results of COMBINE, a
+               ;; named call, may stay in registers for their consumer.
+               (let ((consumer (and *tail-combine* (combine-consumer combine))))
+                 (when consumer
+                   (cond (shuffle
+                          (and (funcall shuffle :tail-results combine c #'load-home #'store-home
+                                        consumer)
+                               :registers))
+                         ((not selected) :recover)))))
              (control (action &optional key landing (index 0) (literal 0))
                (emit-control-call c action (if landing (length (push landing landings)) index)
                                   (cond (key (lambda () (load-home 8 key)))
@@ -3323,8 +3361,18 @@
                (emit-combine-values c groups nil transfer frame nil (lambda () (invoke target frame)))))
             (:combine-values
              (destructuring-bind (groups slot) operands
-               (emit-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id)
-                                    nil (gethash id spread-entries))))
+               (let ((results (and slot (tail-results id))))
+                 (when results
+                   ;; Hand the callee's registers to an adjacent binder,
+                   ;; or return them as RETURN-SAVED would, without the
+                   ;; packet round trip.
+                   (multiple-value-bind (consumer kind) (combine-consumer id)
+                     (when shuffle
+                       (funcall shuffle :bind-results id c #'load-home #'store-home consumer))
+                     (setf register-bind results)
+                     (when (eq kind :return) (setf forward t))))
+                 (emit-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id)
+                                      nil (gethash id spread-entries) results))))
             ((:nth-value :extend-values :peek-primary :take-primary)
              (emit-packet-result c op operands bad-list transfer #'load-home #'store-home))
             (:pop-value
@@ -3363,7 +3411,8 @@
                (when site
                  (let ((slow (fresh-label)))
                    (emit-spread-apply c operands (first site) (third site) slow
-                                      #'load-home #'helper #'branch exhausted)
+                                      #'load-home #'helper #'branch exhausted
+                                      (tail-results (second site)))
                    (mark-label c slow))))
              (when (eq op :save-values) (prepare 0))
              (unless operands (octets-4 c #x49 #x8b #x47 +exec-nil+))
@@ -3396,19 +3445,26 @@
             ;; packet when at most three values go straight into argument
             ;; registers, or else the packet that the unchanged PACK loop
             ;; and COMBINE-VALUES consume.
-            (let ((entry (third (gethash id spread-sites))) (slow (fresh-label)))
-              (emit-register-bind c nil #'store-home (eq register-bind :spread))
-              (emit #x50 #x52 #x41 #x50 #x51 #xbe 0 0 0 0)
-              (helper +exec-prepare+)
-              (emit #x85 #xc0 #x59 #x41 #x58 #x5a #x58)
-              (branch #x85 exhausted)
-              (emit #x48 #x83 #xf9 3 #x0f #x87)               ; cmp rcx,3 / ja slow
-              (reference c 0 slow)
-              (emit #x48 #x89 #xc7 #x48 #x89 #xd6 #x4c #x89 #xc2 ; rdi,rsi,rdx = rax,rdx,r8
-                    #xe9)
-              (reference c 0 entry)
-              (mark-label c slow)
-              (capture))
+            (let* ((site (gethash id spread-sites))
+                   (entry (third site)) (slow (fresh-label))
+                   (tail (tail-results (second site))))
+              (flet ((reserve ()
+                       (emit #x50 #x52 #x41 #x50 #x51 #xbe 0 0 0 0)
+                       (helper +exec-prepare+)
+                       (emit #x85 #xc0 #x59 #x41 #x58 #x5a #x58)
+                       (branch #x85 exhausted)))
+                (emit-register-bind c nil #'store-home (eq register-bind :spread))
+                ;; A tail call needs no result packet; only the slow path
+                ;; reserves one, for the values it captures.
+                (unless tail (reserve))
+                (emit #x48 #x83 #xf9 3 #x0f #x87)             ; cmp rcx,3 / ja slow
+                (reference c 0 slow)
+                (emit #x48 #x89 #xc7 #x48 #x89 #xd6 #x4c #x89 #xc2 ; rdi,rsi,rdx = rax,rdx,r8
+                      #xe9)
+                (reference c 0 entry)
+                (mark-label c slow)
+                (when tail (reserve))
+                (capture)))
             (setf register-bind nil))
           (when (member register-bind '(:list :register-list))
             ;; In T1 the after-call resume consumes a recovered packet,
