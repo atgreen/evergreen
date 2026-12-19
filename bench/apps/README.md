@@ -1,5 +1,56 @@
 # Application comparison with SBCL
 
+## Should objects skip the survivor space?
+
+In the [paired profile](flame-warm-fd8a5e8f.svg), 272 ms of CL-JSON
+user CPU included forwarding a pointer during collection, counting
+nested calls once. EGCL normally copies a live young cons into survivor
+space, then promotes it if it survives the next collection. How much
+of the second traversal could we avoid?
+
+A private build logged [418 collections](cons-age-5a1c9c7d.csv) on the
+main thread across three requests per application. At each collection
+we compared the number of cons cells in survivor space on entry with
+the number promoted. The table sums these counts for request two.
+Some cells entered survivor space during the previous request.
+
+| Application | In survivor space | Promoted | Share |
+|---|---:|---:|---:|
+| CL-JSON | 2,514,354 | 2,512,727 | 99.94% |
+| CL-PPCRE | 802 | 284 | 35.41% |
+| Babel | 117 | 101 | 86.32% |
+
+![Changes in GC, cycles, elapsed time and resident memory](early-promotion-5a1c9c7d.svg)
+
+[All 216 measurements](early-promotion-5a1c9c7d.csv) compare two private
+policies separately with 5a1c9c7d and SBCL. Each batch used all six
+orders of the three processes. After the first request we pinned the
+application thread to the first CPU of its pair. The two batches ran
+concurrently on CPUs 2–3 and 4–5. Each policy required room for the
+whole used cons nursery in old space and excluded forced collections.
+
+Promoting only cons cells increased CL-JSON collection time by 20% and
+15%. Resident memory rose about 3% in CL-JSON, 2% in CL-PPCRE and 5%
+in Babel. A promoted cons can still point to a young object. This
+requires remembering a block of 32 cons cells for another scan.
+
+Promoting cons cells and other objects together reduced CL-JSON GC
+time by 19.5% and 20.5%, but user cycles fell only 1.3% in both runs.
+The elapsed changes of −3.1% and −4.9% had 95% intervals spanning
+zero (10,000 bootstrap resamples of the five warm pairs, seed 430).
+The baseline took 4.275 and 4.325 s against 1.434 and 1.432 s in
+SBCL, about 3× on this host. Even the trial took 3.915 and 4.208 s.
+Babel GC rose from about 4–6 ms to 9 ms and RSS grew 7–8%.
+
+A [separate lifetime check](short-lived-5a1c9c7d.csv) started with a
+full collection. Each of 60 batches built a 100,000-element list,
+requested a collection while the list was live, checked its length and
+first element, then discarded it. With both groups promoted early,
+final process RSS rose from 272,712 to 340,052 KiB. Repeating with
+EGCL_AUTO_T2=0 gave 140,092 versus 203,992 KiB. These are residency
+snapshots, not counts of reachable objects. The cost of keeping short-lived
+objects in old space outweighs the case for changing the default.
+
 ## CL-JSON after grouped promotion at fd8a5e8f
 
 ![Paired application flamegraphs on the same time scale](flame-warm-fd8a5e8f.svg)
