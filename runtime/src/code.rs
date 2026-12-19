@@ -26,6 +26,7 @@ mod float;
 mod stack_guard;
 mod helpers;
 pub use helpers::HelperRetry;
+mod deflate;
 mod inflate;
 mod image;
 mod live;

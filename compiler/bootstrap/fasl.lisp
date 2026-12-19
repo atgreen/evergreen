@@ -908,6 +908,7 @@
                      (let ((notes (nreverse (car *definition-notes*))) (*definition-notes* nil))
                        (process-top-level s (list (definition-recorder) (list 'quote notes)))))))))))))
     (write-native-file path data)
+    (release-file-session s data)
     (let ((output (truename path)))
       (when verbose
         (let* ((ms (floor (* 1000 (- (get-internal-real-time) start))
@@ -918,6 +919,16 @@
                   (mod seconds 60) (mod ms 1000))
           (finish-output)))
       (values output warnings-p failure-p))))
+
+;;; The FASL is written. Code compiled for this file at compile time can
+;;; still hold the session (a macro's expander closes over it, and runs
+;;; again while later files compile), and with it the file's object code.
+;;; Drop what only writing this file needed: its FASL data and actions.
+;;; Its tables stay: such an expander may still consult them (emptying
+;;; its function table broke lisp-namespace's next file).
+(defun release-file-session (s data)
+  (adjust-array data 0 :fill-pointer 0)
+  (setf (session-actions s) (make-array 0 :adjustable t :fill-pointer 0)))
 
 (defun fasl-link (s link installed)
   (case link
