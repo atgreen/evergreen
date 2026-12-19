@@ -1,0 +1,361 @@
+trial,group,build,request,seconds
+Prototype,0,before,0,0.093668
+Prototype,0,after,0,0.082705
+Prototype,0,sbcl,0,0.036106
+Prototype,0,sbcl,1,0.036286
+Prototype,0,after,1,0.082551
+Prototype,0,before,1,0.089317
+Prototype,0,before,2,0.148167
+Prototype,0,after,2,0.165448
+Prototype,0,sbcl,2,0.064875
+Prototype,0,sbcl,3,0.065227
+Prototype,0,after,3,0.120229
+Prototype,0,before,3,0.087562
+Prototype,0,before,4,0.088231
+Prototype,0,after,4,0.084725
+Prototype,0,sbcl,4,0.036541
+Prototype,0,sbcl,5,0.032488
+Prototype,0,after,5,0.081133
+Prototype,0,before,5,0.161682
+Prototype,0,before,6,0.175271
+Prototype,0,after,6,0.166248
+Prototype,0,sbcl,6,0.067168
+Prototype,0,sbcl,7,0.050288
+Prototype,0,after,7,0.08224
+Prototype,0,before,7,0.086874
+Prototype,0,before,8,0.088213
+Prototype,0,after,8,0.084472
+Prototype,0,sbcl,8,0.045492
+Prototype,0,sbcl,9,0.033753
+Prototype,0,after,9,0.081609
+Prototype,0,before,9,0.087886
+Prototype,1,before,0,0.101144
+Prototype,1,sbcl,0,0.036224
+Prototype,1,after,0,0.082563
+Prototype,1,after,1,0.082015
+Prototype,1,sbcl,1,0.033531
+Prototype,1,before,1,0.085814
+Prototype,1,before,2,0.087753
+Prototype,1,sbcl,2,0.06553
+Prototype,1,after,2,0.163584
+Prototype,1,after,3,0.166517
+Prototype,1,sbcl,3,0.069363
+Prototype,1,before,3,0.176629
+Prototype,1,before,4,0.112029
+Prototype,1,sbcl,4,0.033611
+Prototype,1,after,4,0.081576
+Prototype,1,after,5,0.081743
+Prototype,1,sbcl,5,0.034609
+Prototype,1,before,5,0.08575
+Prototype,1,before,6,0.086356
+Prototype,1,sbcl,6,0.078532
+Prototype,1,after,6,0.163412
+Prototype,1,after,7,0.166547
+Prototype,1,sbcl,7,0.080023
+Prototype,1,before,7,0.176048
+Prototype,1,before,8,0.175047
+Prototype,1,sbcl,8,0.064573
+Prototype,1,after,8,0.163304
+Prototype,1,after,9,0.163537
+Prototype,1,sbcl,9,0.067758
+Prototype,1,before,9,0.173259
+Prototype,2,after,0,0.097154
+Prototype,2,before,0,0.088707
+Prototype,2,sbcl,0,0.036582
+Prototype,2,sbcl,1,0.032276
+Prototype,2,before,1,0.08585
+Prototype,2,after,1,0.160292
+Prototype,2,after,2,0.164625
+Prototype,2,before,2,0.176154
+Prototype,2,sbcl,2,0.06576
+Prototype,2,sbcl,3,0.065704
+Prototype,2,before,3,0.175561
+Prototype,2,after,3,0.167352
+Prototype,2,after,4,0.16438
+Prototype,2,before,4,0.175666
+Prototype,2,sbcl,4,0.063777
+Prototype,2,sbcl,5,0.064311
+Prototype,2,before,5,0.173288
+Prototype,2,after,5,0.165337
+Prototype,2,after,6,0.164189
+Prototype,2,before,6,0.174119
+Prototype,2,sbcl,6,0.084676
+Prototype,2,sbcl,7,0.077892
+Prototype,2,before,7,0.176716
+Prototype,2,after,7,0.167021
+Prototype,2,after,8,0.164068
+Prototype,2,before,8,0.175276
+Prototype,2,sbcl,8,0.06502
+Prototype,2,sbcl,9,0.065282
+Prototype,2,before,9,0.174456
+Prototype,2,after,9,0.165683
+Prototype,3,after,0,0.090689
+Prototype,3,sbcl,0,0.03608
+Prototype,3,before,0,0.087566
+Prototype,3,before,1,0.086811
+Prototype,3,sbcl,1,0.033486
+Prototype,3,after,1,0.126009
+Prototype,3,after,2,0.164174
+Prototype,3,sbcl,2,0.0655
+Prototype,3,before,2,0.173897
+Prototype,3,before,3,0.176512
+Prototype,3,sbcl,3,0.067846
+Prototype,3,after,3,0.165274
+Prototype,3,after,4,0.163927
+Prototype,3,sbcl,4,0.062832
+Prototype,3,before,4,0.173694
+Prototype,3,before,5,0.175495
+Prototype,3,sbcl,5,0.066157
+Prototype,3,after,5,0.163234
+Prototype,3,after,6,0.163949
+Prototype,3,sbcl,6,0.08005
+Prototype,3,before,6,0.173504
+Prototype,3,before,7,0.176236
+Prototype,3,sbcl,7,0.081373
+Prototype,3,after,7,0.16571
+Prototype,3,after,8,0.165052
+Prototype,3,sbcl,8,0.064932
+Prototype,3,before,8,0.174222
+Prototype,3,before,9,0.174773
+Prototype,3,sbcl,9,0.068089
+Prototype,3,after,9,0.162838
+Prototype,4,sbcl,0,0.047384
+Prototype,4,before,0,0.087612
+Prototype,4,after,0,0.084163
+Prototype,4,after,1,0.081803
+Prototype,4,before,1,0.087368
+Prototype,4,sbcl,1,0.033631
+Prototype,4,sbcl,2,0.038875
+Prototype,4,before,2,0.1741
+Prototype,4,after,2,0.165193
+Prototype,4,after,3,0.166604
+Prototype,4,before,3,0.177284
+Prototype,4,sbcl,3,0.06737
+Prototype,4,sbcl,4,0.061232
+Prototype,4,before,4,0.173982
+Prototype,4,after,4,0.165488
+Prototype,4,after,5,0.164819
+Prototype,4,before,5,0.174905
+Prototype,4,sbcl,5,0.065171
+Prototype,4,sbcl,6,0.078019
+Prototype,4,before,6,0.173301
+Prototype,4,after,6,0.164048
+Prototype,4,after,7,0.165803
+Prototype,4,before,7,0.177249
+Prototype,4,sbcl,7,0.080515
+Prototype,4,sbcl,8,0.062552
+Prototype,4,before,8,0.174474
+Prototype,4,after,8,0.16494
+Prototype,4,after,9,0.164668
+Prototype,4,before,9,0.175867
+Prototype,4,sbcl,9,0.067427
+Prototype,5,sbcl,0,0.060472
+Prototype,5,after,0,0.082456
+Prototype,5,before,0,0.088545
+Prototype,5,before,1,0.087077
+Prototype,5,after,1,0.08205
+Prototype,5,sbcl,1,0.03956
+Prototype,5,sbcl,2,0.063714
+Prototype,5,after,2,0.163875
+Prototype,5,before,2,0.175509
+Prototype,5,before,3,0.177225
+Prototype,5,after,3,0.166859
+Prototype,5,sbcl,3,0.068254
+Prototype,5,sbcl,4,0.062449
+Prototype,5,after,4,0.163805
+Prototype,5,before,4,0.175567
+Prototype,5,before,5,0.174626
+Prototype,5,after,5,0.166022
+Prototype,5,sbcl,5,0.065782
+Prototype,5,sbcl,6,0.077382
+Prototype,5,after,6,0.164261
+Prototype,5,before,6,0.175901
+Prototype,5,before,7,0.176508
+Prototype,5,after,7,0.167304
+Prototype,5,sbcl,7,0.080246
+Prototype,5,sbcl,8,0.062778
+Prototype,5,after,8,0.163868
+Prototype,5,before,8,0.175029
+Prototype,5,before,9,0.175042
+Prototype,5,after,9,0.165761
+Prototype,5,sbcl,9,0.067999
+Final allocator,0,before,0,0.101644
+Final allocator,0,after,0,0.082143
+Final allocator,0,sbcl,0,0.036459
+Final allocator,0,sbcl,1,0.035233
+Final allocator,0,after,1,0.083058
+Final allocator,0,before,1,0.089108
+Final allocator,0,before,2,0.086673
+Final allocator,0,after,2,0.08241
+Final allocator,0,sbcl,2,0.034302
+Final allocator,0,sbcl,3,0.033917
+Final allocator,0,after,3,0.146896
+Final allocator,0,before,3,0.176533
+Final allocator,0,before,4,0.176841
+Final allocator,0,after,4,0.168857
+Final allocator,0,sbcl,4,0.069236
+Final allocator,0,sbcl,5,0.062519
+Final allocator,0,after,5,0.164667
+Final allocator,0,before,5,0.175316
+Final allocator,0,before,6,0.175284
+Final allocator,0,after,6,0.164979
+Final allocator,0,sbcl,6,0.066221
+Final allocator,0,sbcl,7,0.088542
+Final allocator,0,after,7,0.162982
+Final allocator,0,before,7,0.175561
+Final allocator,0,before,8,0.177308
+Final allocator,0,after,8,0.167094
+Final allocator,0,sbcl,8,0.080276
+Final allocator,0,sbcl,9,0.062946
+Final allocator,0,after,9,0.163612
+Final allocator,0,before,9,0.175418
+Final allocator,1,before,0,0.101202
+Final allocator,1,sbcl,0,0.036909
+Final allocator,1,after,0,0.082658
+Final allocator,1,after,1,0.081677
+Final allocator,1,sbcl,1,0.033381
+Final allocator,1,before,1,0.08599
+Final allocator,1,before,2,0.093241
+Final allocator,1,sbcl,2,0.065633
+Final allocator,1,after,2,0.164379
+Final allocator,1,after,3,0.166681
+Final allocator,1,sbcl,3,0.0685
+Final allocator,1,before,3,0.175366
+Final allocator,1,before,4,0.175356
+Final allocator,1,sbcl,4,0.063548
+Final allocator,1,after,4,0.163688
+Final allocator,1,after,5,0.164831
+Final allocator,1,sbcl,5,0.066073
+Final allocator,1,before,5,0.174563
+Final allocator,1,before,6,0.174078
+Final allocator,1,sbcl,6,0.079492
+Final allocator,1,after,6,0.163328
+Final allocator,1,after,7,0.166431
+Final allocator,1,sbcl,7,0.08043
+Final allocator,1,before,7,0.176442
+Final allocator,1,before,8,0.175995
+Final allocator,1,sbcl,8,0.064355
+Final allocator,1,after,8,0.163122
+Final allocator,1,after,9,0.164083
+Final allocator,1,sbcl,9,0.067393
+Final allocator,1,before,9,0.128964
+Final allocator,2,after,0,0.098177
+Final allocator,2,before,0,0.088921
+Final allocator,2,sbcl,0,0.035993
+Final allocator,2,sbcl,1,0.031982
+Final allocator,2,before,1,0.08643
+Final allocator,2,after,1,0.082134
+Final allocator,2,after,2,0.08149
+Final allocator,2,before,2,0.08723
+Final allocator,2,sbcl,2,0.035155
+Final allocator,2,sbcl,3,0.035227
+Final allocator,2,before,3,0.147248
+Final allocator,2,after,3,0.166626
+Final allocator,2,after,4,0.164442
+Final allocator,2,before,4,0.148508
+Final allocator,2,sbcl,4,0.03351
+Final allocator,2,sbcl,5,0.033463
+Final allocator,2,before,5,0.086287
+Final allocator,2,after,5,0.161982
+Final allocator,2,after,6,0.164274
+Final allocator,2,before,6,0.175824
+Final allocator,2,sbcl,6,0.079334
+Final allocator,2,sbcl,7,0.078287
+Final allocator,2,before,7,0.176417
+Final allocator,2,after,7,0.166794
+Final allocator,2,after,8,0.164906
+Final allocator,2,before,8,0.174913
+Final allocator,2,sbcl,8,0.064941
+Final allocator,2,sbcl,9,0.065549
+Final allocator,2,before,9,0.173719
+Final allocator,2,after,9,0.164998
+Final allocator,3,after,0,0.09887
+Final allocator,3,sbcl,0,0.036159
+Final allocator,3,before,0,0.087149
+Final allocator,3,before,1,0.086814
+Final allocator,3,sbcl,1,0.032673
+Final allocator,3,after,1,0.080815
+Final allocator,3,after,2,0.094059
+Final allocator,3,sbcl,2,0.065952
+Final allocator,3,before,2,0.174103
+Final allocator,3,before,3,0.177356
+Final allocator,3,sbcl,3,0.067659
+Final allocator,3,after,3,0.166278
+Final allocator,3,after,4,0.164234
+Final allocator,3,sbcl,4,0.063997
+Final allocator,3,before,4,0.173392
+Final allocator,3,before,5,0.174981
+Final allocator,3,sbcl,5,0.065714
+Final allocator,3,after,5,0.164126
+Final allocator,3,after,6,0.164964
+Final allocator,3,sbcl,6,0.080359
+Final allocator,3,before,6,0.173587
+Final allocator,3,before,7,0.176179
+Final allocator,3,sbcl,7,0.07994
+Final allocator,3,after,7,0.164927
+Final allocator,3,after,8,0.164684
+Final allocator,3,sbcl,8,0.06446
+Final allocator,3,before,8,0.173626
+Final allocator,3,before,9,0.174314
+Final allocator,3,sbcl,9,0.067099
+Final allocator,3,after,9,0.162756
+Final allocator,4,sbcl,0,0.058325
+Final allocator,4,before,0,0.087758
+Final allocator,4,after,0,0.083343
+Final allocator,4,after,1,0.0813
+Final allocator,4,before,1,0.08708
+Final allocator,4,sbcl,1,0.033697
+Final allocator,4,sbcl,2,0.033522
+Final allocator,4,before,2,0.085985
+Final allocator,4,after,2,0.107021
+Final allocator,4,after,3,0.166389
+Final allocator,4,before,3,0.176907
+Final allocator,4,sbcl,3,0.067725
+Final allocator,4,sbcl,4,0.061083
+Final allocator,4,before,4,0.173923
+Final allocator,4,after,4,0.165626
+Final allocator,4,after,5,0.164594
+Final allocator,4,before,5,0.087067
+Final allocator,4,sbcl,5,0.035601
+Final allocator,4,sbcl,6,0.042706
+Final allocator,4,before,6,0.086382
+Final allocator,4,after,6,0.082419
+Final allocator,4,after,7,0.082781
+Final allocator,4,before,7,0.088884
+Final allocator,4,sbcl,7,0.044728
+Final allocator,4,sbcl,8,0.033236
+Final allocator,4,before,8,0.086139
+Final allocator,4,after,8,0.082482
+Final allocator,4,after,9,0.121901
+Final allocator,4,before,9,0.14632
+Final allocator,4,sbcl,9,0.035795
+Final allocator,5,sbcl,0,0.048885
+Final allocator,5,after,0,0.082681
+Final allocator,5,before,0,0.089076
+Final allocator,5,before,1,0.08685
+Final allocator,5,after,1,0.082537
+Final allocator,5,sbcl,1,0.033985
+Final allocator,5,sbcl,2,0.033443
+Final allocator,5,after,2,0.081413
+Final allocator,5,before,2,0.157093
+Final allocator,5,before,3,0.178113
+Final allocator,5,after,3,0.157991
+Final allocator,5,sbcl,3,0.038082
+Final allocator,5,sbcl,4,0.032369
+Final allocator,5,after,4,0.081511
+Final allocator,5,before,4,0.087104
+Final allocator,5,before,5,0.086936
+Final allocator,5,after,5,0.08258
+Final allocator,5,sbcl,5,0.035412
+Final allocator,5,sbcl,6,0.042801
+Final allocator,5,after,6,0.081392
+Final allocator,5,before,6,0.137594
+Final allocator,5,before,7,0.176351
+Final allocator,5,after,7,0.166777
+Final allocator,5,sbcl,7,0.080892
+Final allocator,5,sbcl,8,0.062743
+Final allocator,5,after,8,0.163882
+Final allocator,5,before,8,0.17549
+Final allocator,5,before,9,0.174572
+Final allocator,5,after,9,0.164881
+Final allocator,5,sbcl,9,0.068488

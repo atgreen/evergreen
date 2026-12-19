@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [direct character codes and byte-vector entry checks](#direct-character-codes-and-byte-vector-entry-checks),
+New results appear first. Jump to [reusing registers across branches](#reusing-registers-across-branches),
+[direct character codes and byte-vector entry checks](#direct-character-codes-and-byte-vector-entry-checks),
 [shifts and byte writes](#shifts-and-byte-writes), [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
 [direct character writes](#direct-character-writes),
 [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
@@ -17,6 +18,53 @@ New results appear first. Jump to [direct character codes and byte-vector entry 
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Reusing registers across branches
+
+![Warmed Babel times in twelve process groups](babel-registers.svg)
+
+EGCL took **5.83% less time** at the median of twelve paired Babel
+comparisons against 69127532d. Nine groups improved. EGCL still
+took **2.50×** as long as SBCL. The 95% bootstrap interval for
+the reduction was **−1.74% to 6.19%**, so a slowdown remains
+possible. On this busy host individual requests sometimes went
+from roughly 80 to 170 ms within a group. A second way to compare
+the [raw times](babel-registers.csv) is to pair requests in the
+same round. EGCL improved in 103 of 120 rounds. The median of
+those changes within each group was positive in all twelve.
+
+[Matched profiles and differential flamegraph](babel-registers-flames.svg)
+show the UTF-8 decoder at 134 of 690 EGCL samples before and 76
+of 521 after. EGCL retired **7.08% fewer instructions** in a
+separately profiled warmed request, down from 2.463 billion to
+2.289 billion. SBCL retired 718 million.
+
+When a value could not stay in one register for its entire lifetime,
+the allocator previously chose registers independently for every
+piece. T2 now prefers the register covering the largest share of
+weighted uses and checks each piece for conflicts. In the UTF-8
+decoder this removed seven register moves between reading the
+first byte and masking it. EGCL still jumps twice after skipping
+the recovery block. SBCL goes straight from the load through a
+tagged copy to the comparison.
+
+Both versions used the same register preference. The final version
+avoids allocating a list for each occupancy check. The median paired
+reduction was 5.83% for the prototype and 5.78% for the final build.
+Both produced the same eight converter sizes and instruction counts
+within 0.01%. Each used all six launch orders of two EGCL builds
+and SBCL 2.6.11, 16 warmups per process and ten alternating rounds
+on CPU 4. All eight converters stayed in T2. The interval resamples
+the twelve paired changes in process medians 10,000 times.
+
+![Warmed CL-JSON control](json-registers.svg)
+
+**CL-JSON was essentially flat.** Median time increased 0.23%,
+from 3.366 to 3.374 seconds, versus 1.435 seconds for SBCL (2.35×).
+One process group ran all six request orders on CPU 4. The [raw
+data](json-registers.csv) include the 20 warmups per process
+excluded from the medians. All 44 JSON functions stayed in T2
+through timing and had matching code sizes across both builds.
 
 ## Direct character codes and byte-vector entry checks
 
