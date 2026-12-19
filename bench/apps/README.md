@@ -1,5 +1,98 @@
 # Application comparison with SBCL
 
+## Guarded keyword lookup at d6bf6024
+
+![Cycles across applications](keyword-313fd122.svg)
+
+**CL-JSON used 1.57% and 1.96% fewer user cycles.** Interning a
+registered keyword used to search two string tables, one for the
+compilation world and one for the live package. In the resident
+compiler, ordinary keyword entries are external. Until an edit can
+change membership or status, the first lookup supplies both answers.
+A host compiler still checks the package to isolate unrelated symbols.
+
+[All 288 measurements](keyword-313fd122.csv) include the initial
+trial, two extra control batches, and the final code. The baseline
+executable was built from a7322aff, identical in code to 313fd122.
+Each batch ran six orders of baseline, candidate and SBCL. Batches ran
+concurrently on CPUs 2–3 and 4–5. Requests 2–6 pinned the main thread
+to the first CPU. Intervals use 10,000 resamples of paired changes
+with seed 430 and describe variation within those processes.
+
+| Final warm requests | CPU 2 | CPU 4 |
+|---|---:|---:|
+| CL-JSON instructions | −1.20% | −1.45% |
+| CL-JSON elapsed (95% interval) | −9.30% (−17.03 to −1.83%) | −5.06% (−9.40 to +1.70%) |
+| CL-PPCRE user cycles | −0.70% | +0.02% |
+| Babel user cycles | +0.16% | +0.86% |
+
+CL-PPCRE varied from −1.0% to +3.0% in the earlier trial and repeats.
+Babel instructions were effectively flat. In a separate [keyword
+probe](keyword-probe-313fd122.csv), the trial used about 44% fewer
+cycles. Each observation includes two checked loops of 800,000 lookups
+on eight existing names including mixed case and Greek letters after
+warmup. The probe isolates repeated lookups.
+
+The warm elapsed medians were 4.480 s before, 4.021 s after and
+1.435 s for SBCL (2.80×, 1.15 s over the 2× target). The [fresh
+processes](fresh-d6bf6024.csv) gave 4.930, 4.919 and 1.292 s (3.81×,
+2.33 s over target). All six orders after loading gave a paired
+median change of −1.74% (95% interval −10.85% to +6.04%). Timing
+on this shared host is too variable to promise an elapsed speedup.
+
+![Where extra user CPU goes](gap-d6bf6024.svg)
+
+[Matched stacks](flame-warm-d6bf6024.svg) and [CPU seconds](flame-warm-d6bf6024.csv)
+use the same frame-pointer protocol as a7322aff below. Request 12
+yielded 2,047 EGCL samples and 612 SBCL samples with median depths
+57 and 32, 31 and seven unresolved leaves, and no reported sample loss.
+Key interning went from 160 to 79 ms against 22 ms in SBCL. Of 78
+earlier interning samples, 35 included %FIND-SYMBOL. None of the
+39 new samples did. EGCL's T1 FIND-IN-TARGET-PACKAGE grew from
+453 to 768 bytes including the fallback. SBCL's %INTERN used 352
+bytes and %LOOKUP-SYMBOL 879 bytes. Static sizes cover different work.
+
+Encoding association lists now accounts for 0.99 s of excess CPU.
+Reading strings, keys, tokens and numbers together adds 1.08 s.
+Collection across all phases adds 0.47 s.
+
+## Updated main after the CLOS changes at a7322aff
+
+![Extra main-thread user CPU by operation](gap-a7322aff.svg)
+
+[Six fresh process groups](fresh-a7322aff.csv) rotated the release
+build from 5a1c9c7d, the new build and SBCL through all six orders.
+The first four groups ran alongside profiling on separate cores.
+The timing process was interrupted after those groups. The last two
+used the same CPUs and caches. Loading was outside the timed request.
+
+| Fresh CL-JSON | 5a1c9c7d | a7322aff | SBCL |
+|---|---:|---:|---:|
+| Median seconds | 4.169 | 4.271 | 1.367 |
+| Peak RSS in KiB | 368,094 | 367,176 | 135,878 |
+| Idle RSS in KiB | 357,566 | 356,800 | 35,748 |
+
+The paired elapsed change was +9.47% (95% bootstrap interval −10.46%
+to +14.79%, 10,000 resamples, seed 430). This run cannot establish
+a regression. EGCL took 3.12× SBCL, 1.54 seconds over the 2× target.
+
+[Matched flamegraphs](flame-warm-a7322aff.svg) and
+[phase times](flame-warm-a7322aff.csv) use the twelfth checked request
+on CPUs 0–1. The EGCL build used frame pointers. There were 2,066
+EGCL samples and 600 SBCL samples, median depths 57 and 32, with
+21 and nine unresolved leaves respectively. Neither recording reported
+lost samples. Decoding accounted for 1.48 extra CPU seconds, encoding
+1.16 and collection 0.43.
+
+Of 160 ms attributed to key interning in EGCL, about 72 ms were in
+the compiler's keyword registry lookup and 70 ms under FIND-SYMBOL.
+The registry hides names outside the current compilation world.
+The package lookup checks the live entry and its status. SBCL spent
+25 ms on this path. For number tokens, EGCL generated a 13,335-byte
+T2 body with a separate 906-byte local function. SBCL generated
+1,706 bytes for the parent. The callee contributed 72 ms in EGCL,
+including character reads. Inlining alone cannot recover that whole cost.
+
 ## Should objects skip the survivor space?
 
 In the [paired profile](flame-warm-fd8a5e8f.svg), 272 ms of CL-JSON

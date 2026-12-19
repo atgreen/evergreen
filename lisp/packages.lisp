@@ -341,7 +341,7 @@
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
   names home-index packages docs pending macro-query standard-macros adopted-keyword-p
-  keyword-package)
+  keyword-package keyword-edited-p)
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -880,6 +880,17 @@
 (defun %use-package-locked (names &optional (designator *package*))
   (%call-with-registry-lock (lambda () (%use-package-unlocked names designator))))
 
+;; The initial KEYWORD entries and those added by INTERN are external.
+;; Invalidate before publishing any other change to lookup or visibility.
+;; Each registry tracks edits independently.
+(defun %original-keywords-p (pkg)
+  (and (eq pkg (%registry-keyword-package *registry*))
+       (not (%registry-keyword-edited-p *registry*))))
+
+(defun %note-keyword-edit (pkg)
+  (when (eq pkg (%registry-keyword-package *registry*))
+    (setf (%registry-keyword-edited-p *registry*) t)))
+
 (defun %use-package-unlocked (names &optional (designator *package*))
   (let ((pkg (%resolve designator)) (proposed (make-hash-table :test 'equal))
         (additions nil))
@@ -887,6 +898,7 @@
       (unless (member parent (%package-uses pkg))
         (%check-use pkg parent proposed)
         (push parent additions)))
+    (%note-keyword-edit pkg)
     (loop for parent in additions do
       (push parent (%package-uses pkg))
       (push pkg (%package-users parent))))
@@ -931,6 +943,7 @@
           (when (and prior (not (eq (cdr prior) (cdr other)))) (%conflict pkg))
           (setf prior other))
         (setf uses (cdr uses))))
+    (%note-keyword-edit pkg)
     (%detach pkg symbol)
     (remhash name (%package-entries pkg))))
 
@@ -948,6 +961,7 @@
   (let* ((name (if (eq mode :shadow) (string item) (symbol-name item)))
          (entries (%package-entries pkg)) (local (gethash name entries))
          (symbol item) (status :internal))
+    (%note-keyword-edit pkg)
     (cond
       ((eq mode :shadow)
        (if local (setf symbol (cdr local))
@@ -1003,6 +1017,7 @@
           (unless (and status (eq visible symbol)) (%conflict pkg))
           (when (eq status :external) (push (gethash name (%package-entries pkg)) pending)))))
     ;; A local entry stays present. Users consult its status on every lookup.
+    (%note-keyword-edit pkg)
     (dolist (entry pending) (%write-car entry :internal)))
   t)
 
