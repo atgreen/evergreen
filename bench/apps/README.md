@@ -1,5 +1,54 @@
 # Application comparison with SBCL
 
+## Avoiding a temporary substring at 603baabe
+
+![Log redaction and CL-JSON elapsed times](slice-wall-603baabe.svg)
+
+[Elapsed measurements](slice-wall-603baabe.csv) · [Application counters](slice-controls-603baabe.csv) · [Allocation pairs](slice-allocation-603baabe.csv)
+
+Redaction took 22.4 ms versus 29.3 ms before and 20.4 ms on SBCL.
+The paired median fell 23.9% (95% bootstrap interval 20.6–27.0% faster).
+CL-JSON took 4.170 s versus 4.125 s before, a paired change of +0.9%
+(−0.1% to +2.6%). At 2.93 times SBCL’s 1.424 s, EGCL needs to save
+another 1.32 s to reach twice SBCL’s time. Each workload ran all six
+execution orders on each of two CPU pairs (0–1 and 4–5) after warmup.
+
+Separate five-pair counter runs on CPUs 2–3 and 4–5 showed CL-JSON
+cycles changing +0.04% and −1.26%, instructions −0.08% and −0.92%,
+and peak memory within 0.1%. Babel cycles changed +0.56% and −0.65%.
+CL-PPCRE used 2.30% and 0.61% more cycles. A [fresh repeat](slice-recheck-603baabe.csv)
+gave +0.65% and −0.63% with instructions up 0.43% and 0.24%.
+The larger cycle increase did not repeat.
+
+In the [access log workload](redact-join.lisp), each line loses its client
+address and gains an anonymous prefix. The previous compiler copied the
+suffix to a temporary string and then copied that into the result. SBCL
+used %CONCATENATE-TO-STRING-SUBSEQ. Its x86-64 routine had one inline
+allocation sequence, updating the thread pointer at offset 0x177.
+
+EGCL now checks the final SUBSEQ range and copies from the original
+sequence straight into the new string. Earlier inputs still need a
+snapshot because evaluating later arguments can modify them. The T2
+redaction caller shrank from 8,601 to 8,058 bytes and from 59 to 57
+static call sites. SBCL's caller occupied 490 bytes with four calls.
+
+Each EGCL batch allocated 32,318,400 bytes, down from 61,102,400
+(47.1% less). We compared the direct call with one that routed SUBSEQ
+through a separate NOTINLINE function. The latter still allocated
+61,102,400 bytes. Median SBCL allocation was 32.3 MB and 41.9 MB
+respectively. Each process warmed both variants and timed three
+alternating pairs, checking the text on all 100,000 lines per batch.
+
+![Matched profiles with a common time scale](flame-redaction-603baabe.svg)
+
+[Main-thread CPU by path](slice-paths-603baabe.csv) fell from 43.50 to
+32.25 ms per batch versus SBCL’s 22.00 ms. Excluding collection, the
+slice and join routines fell from 15.33 to 9.21 ms. Collection fell
+from 9.24 to 5.19 ms. The profiles used Linux perf at 997 Hz on CPUs
+12–13 with EGCL frame pointers. Median stack depths were 44, 46 and
+25 frames respectively. No lost events were reported. SBCL had 14
+unresolved leaves in 433 samples. Both EGCL profiles had zero.
+
 ## Direct string concatenation at 0e880823
 
 ![Warm log redaction and CL-JSON times](join-wall-0e880823.svg)

@@ -1,0 +1,6 @@
+path,before_ms,after_ms,sbcl_ms,after_minus_sbcl_ms
+Slice and join,15.329,9.207,12.702,-3.495
+Collection,9.238,5.188,2.439,2.75
+Other work in redaction,18.121,17.346,6.707,10.639
+Unmatched,0.812,0.509,0.152,0.356
+All,43.5,32.25,22.0,10.25
