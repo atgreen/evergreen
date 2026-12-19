@@ -389,11 +389,58 @@
                 (format stream "  ~S: unbound~%" (car slot))))))))
   (values))
 
+;;; The standard PRINT-OBJECT method: the printer's default representation
+;;; of OBJECT, which user methods reach with CALL-NEXT-METHOD.
+(defvar *%default-print* nil)
+
+(defun %standard-print-object (next object stream)
+  (declare (ignore next))
+  (let ((*%default-print* object))
+    (format stream (if *print-escape* "~S" "~A") object))
+  object)
+
 ;;; The standard methods of UPDATE-INSTANCE-FOR-REDEFINED-CLASS and
 ;;; MAKE-INSTANCES-OBSOLETE (CLHS 4.3.6).
 (defun %standard-update-instance-method (next instance added discarded plist &rest initargs)
   (declare (ignore next discarded plist))
   (%standard-update-for-redefined-class instance added initargs))
+
+;;; The standard UPDATE-INSTANCE-FOR-DIFFERENT-CLASS (CLHS 7.2.2): the
+;;; local slots CURRENT's class added take their initargs or initforms.
+(defun %standard-update-for-different-class (next previous current &rest initargs)
+  (declare (ignore next))
+  (let ((old (%meta-slots (%instance-class (%instance-storage previous)))) (added nil))
+    (dolist (slot (%meta-slots (%instance-class (%instance-storage current))))
+      (unless (or (fourth slot) (assoc (car slot) old)) (push (car slot) added)))
+    (%run-shared-initialize current (nreverse added) initargs)))
+
+;;; The standard SLOT-MISSING (CLHS): an error.
+(defun %standard-slot-missing (next class object name operation &optional new-value)
+  (declare (ignore next class new-value))
+  (error "The slot ~S is missing from the object ~S (~S)" name object operation))
+
+;;; The standard NO-NEXT-METHOD (CLHS): an error.
+(defun %standard-no-next-method (next generic method &rest args)
+  (declare (ignore next method))
+  (error "There is no next method for ~S with arguments ~S"
+         (or (and (functionp generic) (%generic-state generic) (%generic-function-name generic))
+             generic)
+         args))
+
+;;; FUNCTION-KEYWORDS (CLHS): METHOD's keyword parameters, and whether it
+;;; has &ALLOW-OTHER-KEYS.
+(defun %standard-function-keywords (next method)
+  (declare (ignore next))
+  (let ((signature (svref (%instance-fields (%mop-method method)) 3)))
+    (values (copy-list (third signature)) (eq (second signature) :allow))))
+
+;;; The standard MAKE-LOAD-FORM methods (CLHS): a named class is found by
+;;; name; other objects need a method of their own.
+(defun %standard-make-load-form (next object &optional environment)
+  (declare (ignore next environment))
+  (if (and (%meta-p object) (%meta-name object) (eq (find-class (%meta-name object) nil) object))
+      (list 'find-class (list 'quote (%meta-name object)))
+      (error "~S has no MAKE-LOAD-FORM method to put it in a compiled file" object)))
 
 (defun %standard-make-instances-obsolete (next class)
   (declare (ignore next))

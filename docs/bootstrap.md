@@ -455,7 +455,8 @@ Printer controls *PRINT-READABLY* and *PRINT-ESCAPE* start at NIL
 and T. PRINT-UNREADABLE-OBJECT uses an identity hash for :IDENTITY,
 and signals PRINT-NOT-READABLE before output in readable mode.
 Methods on PRINT-OBJECT share a private dispatch function in the MOP
-package. The general printer and default methods are still incomplete.
+package. Its standard method, which CALL-NEXT-METHOD reaches, prints
+the default representation. The general printer is still incomplete.
 
 Direct calls and APPLY use the same argument cursor. List iteration
 (~{...~}) saves the outer cursor and exhaustion (~^) exits the innermost

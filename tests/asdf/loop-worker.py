@@ -1929,7 +1929,11 @@ def check_primary_cache(call, work):
     assert call("(dotimes (i 40) (split-add *peer* i))") == "NIL"
     assert call("*seen-peer*") == "40"
     assert call("(egcl-ext:generic-method-profile 'split-add)") == "NIL"
-    assert cached("split-add") == ":COLD"
+    # The line now calls the prebuilt chain of the :BEFORE and primary
+    # methods, not one method, so it exports no inlinable target.
+    assert cached("split-add") == ":HOT"
+    assert call("(multiple-value-list (split-add *peer* 10))") == "(13 :NEW)"
+    assert call("*seen-peer*") == "41"
     call("(defparameter *same-base* (make-instance 'cache-base))")
 
     # Even an inapplicable competitor can prevent receiver-only dispatch.

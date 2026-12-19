@@ -754,6 +754,12 @@
                                   (1+ (length (session-actions s)))))))
     (when loadp (record-action s form))))
 
+;;; True while a file unit, such as the bundled REPL's libraries or a
+;;; --cold-file application, is compiled: its structures register at
+;;; load, as a resident LOAD's do, so TYPE-OF, TYPEP, printing and
+;;; dispatch know them (eg2-zt7e.76).
+(defvar *register-file-structures* nil)
+
 (defun runtime-registration-p (s name)
   ;; Immediate registration needs the MOP helper of a running image.
   (let ((mop (world-mop-package (session-world s))))
@@ -1244,7 +1250,8 @@
          ;; in the REPL and as a load action in resident LOAD and
          ;; COMPILE-FILE. Previews and bootstrap builds do not. The
          ;; library and compiler structures are never specializers.
-         (let ((later (and loadp (world-resident w) (session-load-initializer s) t))
+         (let ((later (and loadp (or (world-resident w) *register-file-structures*)
+                           (session-load-initializer s) t))
                (now (and mode (runtime-registration-p s "%REGISTER-STRUCTURE"))))
            (when (and (or now later) (user-home-p w name))
              (let* ((mop (world-mop-package w))
