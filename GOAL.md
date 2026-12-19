@@ -20,6 +20,11 @@ These are interim engineering targets. Preserve the release criteria
 below and report the remaining gap at every checkpoint.
 Continue autonomously toward the release criteria below.
 
+For the current performance investigation, measure and report speed
+only. Skip memory sampling in benchmarks and omit memory usage from
+new charts and comparisons. Preserve historical results. This applies
+to the measurements below while the speed-only focus is in effect.
+
 PROJECT IDENTITY
 
 The implementation is called Evergreen Common Lisp.

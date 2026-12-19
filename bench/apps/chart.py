@@ -33,11 +33,10 @@ TITLES = {
     "log": "Log file / CL-PPCRE",
     "compression": "gzip / Salza2 + Chipz",
 }
-COLUMNS = (("seconds", "Time", "s"), ("peak_kib", "Peak RSS", "MiB"), ("idle_kib", "Idle RSS", "MiB"))
 STATUS = {"failed": "fails", "timeout": "times out", "missing": "not run"}
 
-WIDTH, LEFT, TOP, ROW, BAR, GAP = 1200, 230, 96, 62, 18, 4
-CELL = (WIDTH - LEFT - 20) // len(COLUMNS)
+WIDTH, LEFT, TOP, ROW, BAR, GAP = 980, 244, 96, 62, 18, 4
+CELL = WIDTH - LEFT - 20
 FONT = "font-family=\"-apple-system,'Segoe UI',Helvetica,Arial,sans-serif\""
 
 
@@ -54,19 +53,14 @@ def runs(n):
     return "one fresh process" if n == 1 else f"median of {n} fresh processes"
 
 
-def amount(row, key):
-    if row is None or row["status"] != "ok":
-        return None
-    value = float(row[key])
-    return value if key == "seconds" else value / 1024
+def seconds(row):
+    return float(row["seconds"]) if row and row["status"] == "ok" else None
 
 
-def label(value, unit):
-    if unit == "s":
-        if value < .1:
-            return f"{value * 1000:.1f} ms"
-        return f"{value * 1000:.0f} ms" if value < 1 else f"{value:.2f} s"
-    return f"{value:.0f} MiB"
+def label(value):
+    if value < .1:
+        return f"{value * 1000:.1f} ms"
+    return f"{value * 1000:.0f} ms" if value < 1 else f"{value:.2f} s"
 
 
 def text(x, y, s, size=13, anchor="start", weight="normal", fill="#1f2328", italic=False):
@@ -77,7 +71,7 @@ def text(x, y, s, size=13, anchor="start", weight="normal", fill="#1f2328", ital
 
 def relative_time(table, name):
     """Rank by EGCL time divided by SBCL time, keeping incomplete results last."""
-    egcl, sbcl = (amount(table.get((lisp, name)), "seconds") for lisp in LISPS)
+    egcl, sbcl = (seconds(table.get((lisp, name))) for lisp in LISPS)
     return egcl / sbcl if egcl and sbcl else float("inf")
 
 
@@ -97,9 +91,8 @@ def chart(rows, table, benchmarks):
            f'<rect width="{WIDTH}" height="{height}" fill="#ffffff"/>',
            text(20, 34, "EGCL and SBCL on small applications", 20, weight="600"),
            text(20, 58, subtitle, 12, fill="#59636e")]
-    for i, (_, heading, unit) in enumerate(COLUMNS):
-        out.append(text(LEFT + i * CELL, TOP - 12, f"{heading} ({unit}), shorter is better",
-                        12, weight="600", fill="#59636e"))
+    out.append(text(LEFT, TOP - 12, "Elapsed time · shorter is better · each workload has its own scale",
+                    12, weight="600", fill="#59636e"))
     ratios = {name: relative_time(table, name) for name in benchmarks}
     for j, name in enumerate(sorted(benchmarks, key=ratios.get)):
         y = TOP + j * ROW
@@ -110,7 +103,7 @@ def chart(rows, table, benchmarks):
         title_y = y + (11 if first else BAR + 6)
         out.append(text(20, title_y, TITLES.get(name, name), 14, weight="600"))
         if first:
-            times = " / ".join(label(float(r["first_seconds"]), "s") for r in pair)
+            times = " / ".join(label(float(r["first_seconds"])) for r in pair)
             out.append(text(20, title_y + 34, f"First call  {times}", 11, fill="#59636e"))
         ratio = ratios[name]
         if ratio != float("inf"):
@@ -119,23 +112,21 @@ def chart(rows, table, benchmarks):
             verdict = f"{winner} {factor:.1f}× faster" if factor >= 1.05 else "Within 5% on time"
             out.append(text(20, title_y + 18, verdict, 12, weight="600",
                             fill=color if factor >= 1.05 else "#59636e"))
-        for i, (key, _, unit) in enumerate(COLUMNS):
-            x0 = LEFT + i * CELL
-            values = [amount(r, key) for r in pair]
-            scale = (CELL - 110) / max([v for v in values if v] or [1])
-            for k, ((lisp, (name_, color)), row, value) in enumerate(zip(LISPS.items(), pair, values)):
-                by = y + k * (BAR + GAP)
-                out.append(text(x0, by + BAR - 4, name_, 11, fill="#59636e"))
-                bx = x0 + 40
-                if value is None:
-                    status = STATUS.get(row["status"] if row else "missing", row and row["status"])
-                    out.append(text(bx, by + BAR - 4, status, 12, fill="#9a6700", italic=True))
-                    continue
-                w = max(1.0, value * scale)
-                out.append(f'<rect x="{bx}" y="{by}" width="{w:.1f}" height="{BAR}" rx="2" fill="{color}"/>')
-                out.append(text(bx + w + 6, by + BAR - 4, label(value, unit), 12))
-    out.append(text(20, height - 20, "Each bar pair shares a scale. Warm bars show the second call. First calls show EGCL / SBCL. "
-                    "Only Compile rows time library builds. Peak RSS includes setup.",
+        values = [seconds(r) for r in pair]
+        scale = (CELL - 110) / max([v for v in values if v] or [1])
+        for k, ((name_, color), row, value) in enumerate(zip(LISPS.values(), pair, values)):
+            by = y + k * (BAR + GAP)
+            out.append(text(LEFT, by + BAR - 4, name_, 11, fill="#59636e"))
+            bx = LEFT + 40
+            if value is None:
+                status = STATUS.get(row["status"] if row else "missing", row and row["status"])
+                out.append(text(bx, by + BAR - 4, status, 12, fill="#9a6700", italic=True))
+                continue
+            w = max(1.0, value * scale)
+            out.append(f'<rect x="{bx}" y="{by}" width="{w:.1f}" height="{BAR}" rx="2" fill="{color}"/>')
+            out.append(text(bx + w + 6, by + BAR - 4, label(value), 12))
+    out.append(text(20, height - 20, "Warm bars show the second call. First calls show EGCL / SBCL. "
+                    "Only Compile rows time library builds.",
                     11, fill="#59636e"))
     out.append("</svg>\n")
     return "\n".join(out)
