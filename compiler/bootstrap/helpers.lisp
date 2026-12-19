@@ -902,7 +902,13 @@
       (helper "PROVIDE" #'provide)
       (helper "CHANGE-CLASS" #'change-class)
       (helper "REINITIALIZE-INSTANCE" #'reinitialize-instance)
-      (helper "MAKE-INSTANCE" #'make-instance)
+      ;; A condition class defined in this session makes a condition.
+      (helper "MAKE-INSTANCE"
+              (lambda (class &rest args)
+                (let* ((name (cond ((symbolp class) class)
+                                   ((typep class 'class) (class-name class))))
+                       (ctor (and name (gethash name (session-condition-constructors s)))))
+                  (if ctor (apply ctor args) (apply #'make-instance class args)))))
       (helper "INITIALIZE-INSTANCE" #'initialize-instance)
       (helper "SLOT-EXISTS-P" #'slot-exists-p)
       (helper "SLOT-MAKUNBOUND" #'slot-makunbound)
@@ -912,6 +918,10 @@
       (helper "ADD-METHOD" #'add-method)
       (helper "ALLOCATE-INSTANCE" #'allocate-instance)
       (helper "METHOD-QUALIFIERS" #'method-qualifiers)
+      (helper "MAKE-INSTANCES-OBSOLETE" #'make-instances-obsolete)
+      (helper "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" #'update-instance-for-redefined-class)
+      (helper "COMPUTE-APPLICABLE-METHODS" #'compute-applicable-methods)
+      (helper "DESCRIBE-OBJECT" #'describe-object)
       (helper "CLASS-NAME" #'class-name)
       (helper "CLASS-OF" #'class-of)
       (helper "TYPE-OF" #'type-of)
@@ -1187,8 +1197,11 @@
         ;; The printer's fallback for standard objects and structures.
         (import (list (intern "%RUN-USER-PRINT" (world-mop-package w))
                       (intern "%OBJECT-PRINT-PARTS" (world-mop-package w))
-                      (intern "%STRUCTURE-PRINT-PARTS" (world-mop-package w)))
+                      (intern "%STRUCTURE-PRINT-PARTS" (world-mop-package w))
+                      (intern "%USER-PRINT-METHOD-P" (world-mop-package w)))
                 (world-stream-package w))
+        ;; A user PRINT-OBJECT method reports a condition.
+        (import (intern "%USER-PRINT-METHOD-P" (world-mop-package w)) (world-condition-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-mop-package w))
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-stream-package w))
         ;; The printer reports conditions for ~A and names them for ~S.

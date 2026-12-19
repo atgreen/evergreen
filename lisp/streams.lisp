@@ -375,8 +375,11 @@
 
 ;;; Minimal environment inspection. There is no inspector or editor.
 (defun %describe (object &optional stream)
-  (let ((dest (%print-destination stream)))
-    (%format dest "~&~S~%  [~A]~%" object (type-of object)))
+  (let ((out (cond ((eq stream t) *terminal-io*) ((null stream) *standard-output*) (t stream))))
+    ;; DESCRIBE-OBJECT, a generic function, once the REPL defines it.
+    (if (fboundp 'describe-object)
+        (funcall 'describe-object object out)
+        (%format out "~&~S~%  [~A]~%" object (type-of object))))
   (values))
 
 (defun %inspect (object) (%describe object))

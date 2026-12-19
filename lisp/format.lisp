@@ -302,6 +302,10 @@
                       " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
         ((packagep value)
          (concatenate 'string "#<PACKAGE " (%quoted-text (package-name value)) ">"))
+        ;; A user PRINT-OBJECT method on a condition class comes first.
+        ((and (%condition-p value) (fboundp '%user-print-method-p)
+              (funcall '%user-print-method-p value))
+         (%standard-object-text value escape base control radix))
         ((%condition-p value)
          (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
            (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
