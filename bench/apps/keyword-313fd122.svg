@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="585" font-family="DejaVu Sans,sans-serif" fill="#142f44"><title>Effect of guarded keyword lookup</title><rect width="1110" height="585" fill="#fafbfc"/>
+<text x="32" y="46" font-size="25" font-weight="700">Guarded keyword lookup  /  CL-JSON and independent workloads</text>
+<text x="32" y="82" font-size="17" font-weight="400">User cycles, paired median change for requests 2–6. Negative means fewer cycles.</text>
+<text x="32" y="136" font-size="17" font-weight="700">Build</text>
+<text x="173" y="136" font-size="17" font-weight="700">CPU</text>
+<text x="274" y="136" font-size="17" font-weight="700">CL-JSON</text>
+<text x="550" y="136" font-size="17" font-weight="700">CL-PPCRE</text>
+<text x="820" y="136" font-size="17" font-weight="700">Babel</text>
+<text x="32" y="182" font-size="16" font-weight="700">Trial</text>
+<text x="183" y="182" font-size="16" font-weight="400">2</text>
+<path d="M355 176h-41.26" stroke="#0a796a" stroke-width="20"/><path d="M355 157v37" stroke="#233e55"/>
+<text x="445" y="182" font-size="16" font-weight="400">-1.88%</text>
+<path d="M625 176h-21.89" stroke="#0a796a" stroke-width="20"/><path d="M625 157v37" stroke="#233e55"/>
+<text x="715" y="182" font-size="16" font-weight="400">-1.00%</text>
+<path d="M895 176h-0.67" stroke="#0a796a" stroke-width="20"/><path d="M895 157v37" stroke="#233e55"/>
+<text x="985" y="182" font-size="16" font-weight="400">-0.03%</text>
+<text x="32" y="235" font-size="16" font-weight="700">Trial</text>
+<text x="183" y="235" font-size="16" font-weight="400">4</text>
+<path d="M355 229h-52.47" stroke="#0a796a" stroke-width="20"/><path d="M355 210v37" stroke="#233e55"/>
+<text x="445" y="235" font-size="16" font-weight="400">-2.39%</text>
+<path d="M625 229h65.35" stroke="#be512c" stroke-width="20"/><path d="M625 210v37" stroke="#233e55"/>
+<text x="715" y="235" font-size="16" font-weight="400">+2.97%</text>
+<path d="M895 229h30.78" stroke="#be512c" stroke-width="20"/><path d="M895 210v37" stroke="#233e55"/>
+<text x="985" y="235" font-size="16" font-weight="400">+1.40%</text>
+<text x="32" y="288" font-size="16" font-weight="700">Repeat</text>
+<text x="183" y="288" font-size="16" font-weight="400">2</text>
+<text x="345" y="288" font-size="16" font-weight="400">—</text>
+<path d="M625 282h49.23" stroke="#be512c" stroke-width="20"/><path d="M625 263v37" stroke="#233e55"/>
+<text x="715" y="288" font-size="16" font-weight="400">+2.24%</text>
+<path d="M895 282h-0.90" stroke="#0a796a" stroke-width="20"/><path d="M895 263v37" stroke="#233e55"/>
+<text x="985" y="288" font-size="16" font-weight="400">-0.04%</text>
+<text x="32" y="341" font-size="16" font-weight="700">Repeat</text>
+<text x="183" y="341" font-size="16" font-weight="400">4</text>
+<text x="345" y="341" font-size="16" font-weight="400">—</text>
+<path d="M625 335h-12.61" stroke="#0a796a" stroke-width="20"/><path d="M625 316v37" stroke="#233e55"/>
+<text x="715" y="341" font-size="16" font-weight="400">-0.57%</text>
+<path d="M895 335h25.48" stroke="#be512c" stroke-width="20"/><path d="M895 316v37" stroke="#233e55"/>
+<text x="985" y="341" font-size="16" font-weight="400">+1.16%</text>
+<text x="32" y="394" font-size="16" font-weight="700">Final</text>
+<text x="183" y="394" font-size="16" font-weight="400">2</text>
+<path d="M355 388h-34.64" stroke="#0a796a" stroke-width="20"/><path d="M355 369v37" stroke="#233e55"/>
+<text x="445" y="394" font-size="16" font-weight="400">-1.57%</text>
+<path d="M625 388h-15.37" stroke="#0a796a" stroke-width="20"/><path d="M625 369v37" stroke="#233e55"/>
+<text x="715" y="394" font-size="16" font-weight="400">-0.70%</text>
+<path d="M895 388h3.55" stroke="#be512c" stroke-width="20"/><path d="M895 369v37" stroke="#233e55"/>
+<text x="985" y="394" font-size="16" font-weight="400">+0.16%</text>
+<text x="32" y="447" font-size="16" font-weight="700">Final</text>
+<text x="183" y="447" font-size="16" font-weight="400">4</text>
+<path d="M355 441h-43.05" stroke="#0a796a" stroke-width="20"/><path d="M355 422v37" stroke="#233e55"/>
+<text x="445" y="447" font-size="16" font-weight="400">-1.96%</text>
+<path d="M625 441h0.41" stroke="#be512c" stroke-width="20"/><path d="M625 422v37" stroke="#233e55"/>
+<text x="715" y="447" font-size="16" font-weight="400">+0.02%</text>
+<path d="M895 441h19.01" stroke="#be512c" stroke-width="20"/><path d="M895 422v37" stroke="#233e55"/>
+<text x="985" y="447" font-size="16" font-weight="400">+0.86%</text>
+<text x="32" y="510" font-size="16" font-weight="400">Trial and final builds each compare with the release code at 313fd122 on Linux x86-64.</text>
+<text x="32" y="547" font-size="16" font-weight="400">The extra trial repeats covered CL-PPCRE and Babel. CPU numbers identify the application thread.</text>
+</svg>
