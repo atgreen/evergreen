@@ -18,4 +18,6 @@ for file in tests/ports/*.lisp; do
         status=1
     fi
 done
+# Saving an image after loading code at run time (asdf:make of a program).
+tests/image/run.sh || status=1
 exit $status

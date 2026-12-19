@@ -5,6 +5,10 @@
 
 (defvar *labels*)
 (defvar *source-offsets* nil)
+;;; NIL, or a cell whose car a non-recursive read sets to the character
+;;; position where its form starts: after whitespace, comments and
+;;; skipped #+ and #- forms. LOAD and COMPILE-FILE bind it.
+(defvar *form-start* nil)
 (defvar *suppress*)
 (defvar *depth*)
 (defvar *reading-line* nil)
@@ -497,7 +501,12 @@
                           (setf (aref x i) (resolve (aref x i) seen)))))
                   x)
                  (t x))))
-      (loop for x = (item)
+      (loop for x = (let ((cell (and (not recursive) *form-start*)))
+                      (if cell
+                          (progn (next-char w stream)
+                                 (setf (car cell) (file-position stream))
+                                 (let ((*form-start* nil)) (item)))
+                          (item)))
             unless (eq x +skip+) return
               (cond ((eq x +end+) (if eof-error-p (error 'end-of-file :stream stream) eof-value))
                     ((eq x +dot+) (error "Unexpected dot"))

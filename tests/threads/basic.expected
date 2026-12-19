@@ -33,3 +33,4 @@ load (0)
 load-package "THREAD-TESTS"
 displaced-image-function ((T :CALLED) (NIL :UNDEFINED))
 bignum-kernels (T T T T)
+restarts (4 14 9)

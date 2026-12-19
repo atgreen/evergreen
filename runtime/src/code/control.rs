@@ -717,9 +717,11 @@ pub(super) unsafe extern "C" fn symbol_cell(
             let mut key = link.as_deref().copied().unwrap_or(symbol);
             // Forward callers need the same stable identity as a later
             // DEFUN. Both function cells remain zero until publication.
-            let reserve = mode == 12 && arena.recording.is_none();
+            let reserve = mode == 12;
             if (publishable || reserve) && !arena.functions.contains_key(&key) {
-                let pair = Box::<[AtomicUsize; 2]>::default();
+                let pair = Box::<[AtomicUsize; 3]>::default();
+                // The symbol, so that a saved image can rebuild the cell.
+                pair[2].store(symbol, Ordering::Relaxed);
                 let first = pair.as_ptr().expose_provenance();
                 if let Some(raw) = link.take() {
                     *raw = first;

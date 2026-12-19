@@ -45,3 +45,118 @@ Expose Lisp operations for describing a function and its versions, disassembling
 Use preallocated per-worker sample rings. Capture time, worker, fiber, PC, code generation and bounded physical PCs at sample time. Never allocate, lock, signal Lisp conditions or follow moving objects in asynchronous capture. Do not assume prebuilt Rust std has frame pointers. Use frame-pointer builds through std for full-chain profiling or capture bounded registers and stack bytes for offline DWARF or Windows unwind. Stop at unknown frames and mark truncation. Verify a known call chain through std on each build. Mark transitions and dropped records. Symbolize later against retained metadata and expand inline frames. Expose inclusive and exclusive CPU time, allocations, GC pauses, blocked time and tier events separately. Keep statistical profiling independent of PGO. Export symbolized folded stacks and a Linux perf map for the active code set.
 
 Require native GDB attach before and after registration, source breakpoints, mixed Rust/Lisp backtraces, tagged locals, old and new definitions, parked fiber inspection, inline recovery and retirement. Verify DWARF with LLVM and compare profiler attribution to known loops across promotion. Static tests in tests/targets do not exercise live JIT registration.
+
+## Swank backend support
+
+These EGCL-EXT and EGCL-THREAD operations give a Swank or Slynk backend
+arglists, `M-.` and a structured debugger. `tests/ports/swank-backend.lisp`
+and `tests/threads/terminate.lisp` exercise them.
+
+### Lambda lists and definition sources
+
+The compiler notes each `DEFUN`, `DEFMACRO`, `DEFGENERIC`, `DEFMETHOD`,
+`DEFVAR`, `DEFPARAMETER`, `DEFCONSTANT`, `DEFCLASS`, `DEFSTRUCT`,
+`DEFINE-CONDITION`, `DEFTYPE`, `DEFINE-COMPILER-MACRO`, `DEFSETF`,
+`DEFINE-SETF-EXPANDER`, `DEFINE-MODIFY-MACRO`,
+`DEFINE-METHOD-COMBINATION`, `DEFINE-SYMBOL-MACRO` and `DEFPACKAGE`.
+A macro that expands into one of them counts too. Source `LOAD`, `EVAL`
+and the REPL record a definition when they process it. A FASL records its
+file's definitions in one load action after its last form. The note keeps
+the lambda list as written. Defaults that a FASL literal cannot hold are
+reduced to their variable names.
+
+```lisp
+(egcl-ext:function-lambda-list 'foo)        ; (A &OPTIONAL (B 2) &KEY C), T
+(egcl-ext:definition-source 'foo)           ; "/src/foo.lisp", 312, (4)
+(egcl-ext:definition-source '*bar* :variable)
+(egcl-ext:definition-source (find-class 'point))
+(egcl-ext:definition-source method)         ; a method object
+(egcl-ext:definition-source '(area (:before) (circle)) :method)
+```
+
+`DEFINITION-SOURCE` returns the file's namestring, the character offset
+of the top-level form and the form path, or `NIL`. The offset counts
+characters, not bytes, from the start of the file. The reader notes it
+after whitespace, comments and forms that `#+` or `#-` skip. The form
+path is the number of the top-level form in the file, followed by the
+position of each enclosing `PROGN`, `EVAL-WHEN`, `LOCALLY`, `MACROLET`
+or `SYMBOL-MACROLET` subform after macroexpansion. For example, the
+`DEFPARAMETER` in `(progn (defvar *a* 1) (defparameter *b* 2))` as the
+fifth form has the path `(4 2)`. NAME can be a function name, a symbol,
+or a package name with the `:PACKAGE` kind. It can also be a function,
+generic function, method, class or package object. KIND is one of
+`:FUNCTION`, `:GENERIC-FUNCTION`, `:MACRO`, `:COMPILER-MACRO`,
+`:VARIABLE`, `:CONSTANT`, `:SYMBOL-MACRO`, `:CLASS`, `:STRUCTURE`,
+`:CONDITION`, `:TYPE`, `:SETF-EXPANDER`, `:METHOD-COMBINATION`,
+`:PACKAGE` or `:METHOD`. A method key is (NAME QUALIFIERS
+SPECIALIZER-NAMES), with `(EQL object)` for an EQL specializer. Without
+KIND, the first kind of definition found in that order is returned.
+
+`EVAL` attributes definitions to `EGCL-EXT:*SOURCE-FILE*` and
+`*SOURCE-POSITION*` when they are bound, as a backend does when it
+compiles an editor region. A redefinition without a location forgets the
+old one. `FUNCTION-LAMBDA-LIST` uses a recorded lambda list only while
+the name still holds the function that `DEFUN` made and the argument counts
+agree. Otherwise it falls back to positional names.
+
+`EGCL-EXT:*SOURCE-TRACKING-POLICY*` controls recording of locations:
+
+| Value | Locations are recorded |
+|---|---|
+| `T` (default) | always |
+| `(DEBUG n)` | when the `DEBUG` quality in effect, including the definition's own declarations, is at least n |
+| `NIL` | never. Lambda lists are still recorded |
+
+`EGCL-EXT:CLEAR-DEFINITION-SOURCES` forgets every location and keeps
+the lambda lists. The bundled executable calls it before it saves
+itself, so the build directory is not carried in the image. Do the same
+before `SAVE-LISP-AND-DIE` for an image that should hold no pathnames.
+
+### Frames
+
+```lisp
+(egcl-ext:call-with-debugging-environment
+  (lambda ()
+    (dolist (frame (egcl-ext:compute-backtrace 0 10))
+      (egcl-ext:print-frame frame *standard-output*)
+      (terpri))))
+```
+
+`COMPUTE-BACKTRACE start end` returns frame objects, innermost first,
+from index START below END, or to the outermost frame when END is `NIL`.
+Frame 0 is the caller of `COMPUTE-BACKTRACE`. Inside
+`CALL-WITH-DEBUGGING-ENVIRONMENT`, frame 0 is the caller of that
+function instead. The frames are captured once when it is entered, so
+every call returns the same frame objects with the same indices until
+it returns. A Swank backend should run its debugger inside it. The frames
+are captured from the thread's Lisp frames as `PRINT-THREAD-BACKTRACE`
+records them. Runtime and foreign frames do not appear.
+
+| Function | Result |
+|---|---|
+| `frame-name` | A symbol or `(SETF symbol)`, the printed name when it does not resolve to a symbol (library code), or `NIL` for an anonymous function |
+| `frame-function` | The current definition of that name, or `NIL`. After a redefinition, this is the new function |
+| `frame-arguments` | The values of the frame's parameters on entry, in lambda-list order, `&AUX` excluded. `NIL` if not kept |
+| `frame-arguments-available-p` | True when the function was compiled at `DEBUG` 2 or more |
+| `print-frame` | Prints `(NAME ARG...)`, or `(NAME ...)` without arguments |
+
+### DEBUG 2
+
+A `DEFUN` compiled with a `DEBUG` quality of 2 or more, from a
+`DECLAIM` or its own declarations, keeps its arguments for
+`FRAME-ARGUMENTS`. It binds a special variable around its body, which
+also keeps its frame on the stack. The resident compiler retains no
+Core for such a definition. Callers cannot inline it, and the REPL never
+promotes it to T2. Its `FASL` copy is never inlined, but the runtime can
+still promote it, with the same behavior. Methods and local functions
+do not keep their arguments.
+
+### Terminating a thread
+
+`(egcl-thread:terminate-thread thread)` interrupts THREAD and throws out
+of its function at its next safepoint, as `SB-THREAD:TERMINATE-THREAD`
+does. Its `UNWIND-PROTECT` cleanups run. A parked, sleeping or waiting
+thread wakes to do it. `JOIN-THREAD` then signals an error, as for a
+thread that failed. A thread that has already finished is left as it
+is. Terminating the current thread unwinds it at once. The main thread
+cannot be terminated: that signals an error. It returns THREAD.

@@ -2418,6 +2418,13 @@ on both edges. A miss or hardware trap restores the floating-point state
 and runs the original pure prefix. The integer-only case retains normal
 T2 selection. [Benchmark and controls](../bench/arithmetic/README.md).
 
+The resident worker also samples the first ADD or SUB of a short body
+that only copies, adds, subtracts, multiplies or divides its arguments
+before it returns, such as `(+ (* x x) y)`. The implicit BLOCK landing
+of a DEFUN stays in the original body when nothing jumps to it. With
+at least 32 samples and 95% heap pairs, the same pure prefix keeps
+each intermediate in an XMM register and boxes only the result.
+
 A counted DOTIMES loop with one argument accumulator, an invariant
 argument operand and a single arithmetic update uses the same 256-step
 chunks as vector reductions. For example,
@@ -2821,6 +2828,9 @@ runs the original checked loop from that index. It takes the same exit
 before the first step when hardware traps are unavailable. GC sees
 tagged halves and the index at chunk boundaries.
 The successful path allocates only the boxed return value.
+A DOTIMES without a result form, followed by a read of the
+accumulator, stores NIL in a dead home before the return. The
+recognizer accepts that store and keeps it on the slow path.
 
 ### Scalar double accumulators and named calls on x86-64
 
@@ -2908,6 +2918,23 @@ If only the second lane faults, Lisp stores the first result before
 signaling the condition. Earlier pairs are never repeated. Scalar
 execution also handles an odd final element, short vectors, and
 hosts where the runtime cannot establish hardware trap recovery.
+
+The same loop also accepts a product of a double argument and the
+first element, as in AXPY.
+
+```lisp
+(defun axpy (alpha x y)
+  (declare (type (simple-array double-float (*)) x y))
+  (dotimes (i (length x)) (setf (aref y i) (+ (* alpha (aref x i)) (aref y i))))
+  y)
+```
+
+The bound can be the LENGTH of a declared argument vector. The chunk
+checks that ALPHA is a boxed double and broadcasts it to both lanes.
+MULPD rounds the products before a separate ADDPD or SUBPD, and the
+factors keep their source order. Every element read and operation in
+the body must feed the stored value. Otherwise the packed loop could
+skip a read or step that signals.
 
 ### Summing octets with SSE2
 

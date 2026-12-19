@@ -38,6 +38,26 @@
 
 (defvar *source-environment* nil)
 (defvar *source-form* nil)
+
+;;; Source tracking. LOAD and COMPILE-FILE bind the namestring of the
+;;; file they read and, for each top-level form, its character offset,
+;;; which the reader leaves in *FORM-START*, and its number in the file.
+;;; A definition records them with its lambda list in EGCL-PORTS, at
+;;; once or, in COMPILE-FILE, from a load action at the end of the FASL.
+(defvar *definition-file* nil)
+(defvar *top-level-offset* nil)
+;;; Reversed: the top-level form number, then the subform positions of
+;;; enclosing PROGN, EVAL-WHEN, LOCALLY, MACROLET and SYMBOL-MACROLET
+;;; forms, after macroexpansion, as SBCL's form paths count them.
+(defvar *form-path* nil)
+;;; COMPILE-FILE binds a cell collecting the file's notes.
+(defvar *definition-notes* nil)
+;;; Each top-level form binds a cell for the note of its definition.
+(defvar *definition-note* (list nil))
+;;; NIL while installing a DEFUN that keeps its arguments: give the
+;;; optimizer no Core to promote it to T2 from or to inline it with.
+(defvar *retain-definition-core* t)
+
 ;; Free variables already reported for the current top-level form.
 (defvar *noted-undefined-variables* nil)
 (defvar *active-compile-session* nil)
@@ -292,7 +312,9 @@
                   ;; CLHS 3.2.3.1 requires of EVAL; a lambda body would
                   ;; treat DEFCLASS or IN-PACKAGE as a function call.
                   (evaluate-definition session form)
-                  (funcall (compile-helper session nil (list form) (session-root session))))))
+                  (multiple-value-prog1
+                      (funcall (compile-helper session nil (list form) (session-root session)))
+                    (note-evaluated-definition session form)))))
           (gethash (standard-name s "VALUES") (session-helpers s)) #'values
           (gethash (standard-name s "FUNCALL") (session-helpers s))
           (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
@@ -768,12 +790,16 @@
                    ,@(named-function-body name body (standard-name s "BLOCK"))))))
            now later))))))
 
-(defun process-top-forms (s forms mode loadp env)
+(defun process-top-forms (s forms mode loadp env &optional parent)
   ;; A DECLAIM in a top-level PROGN or EVAL-WHEN is visible to its
   ;; following siblings, even before control returns to PROCESS-SOURCE.
-  (let ((global (eq env (session-root s))))
+  ;; PARENT is the form whose tail FORMS is, for each subform's path.
+  (let ((global (eq env (session-root s)))
+        (index (loop for tail on parent for i from 0 when (eq tail forms) return i)))
     (loop while forms do
-      (let ((form (pop forms)) (scope (if global (session-root s) env)))
+      (let* ((form (pop forms)) (scope (if global (session-root s) env))
+             (*form-path* (cons index *form-path*)))
+        (when index (incf index))
         (unless forms
           (return-from process-top-forms (process-top-level s form mode loadp scope)))
         (process-top-level s form mode loadp scope)))))
@@ -944,7 +970,172 @@
                             result))))))
       (walk form t))))
 
+(defparameter *definition-kinds*
+  '(("DEFUN" . :function) ("DEFMACRO" . :macro) ("DEFGENERIC" . :generic-function)
+    ("DEFMETHOD" . :method) ("DEFVAR" . :variable) ("DEFPARAMETER" . :variable)
+    ("DEFCONSTANT" . :constant) ("DEFCLASS" . :class) ("DEFSTRUCT" . :structure)
+    ("DEFINE-CONDITION" . :condition) ("DEFTYPE" . :type)
+    ("DEFINE-COMPILER-MACRO" . :compiler-macro) ("DEFSETF" . :setf-expander)
+    ("DEFINE-SETF-EXPANDER" . :setf-expander) ("DEFINE-MODIFY-MACRO" . :macro)
+    ("DEFINE-METHOD-COMBINATION" . :method-combination) ("DEFPACKAGE" . :package)
+    ("DEFINE-SYMBOL-MACRO" . :symbol-macro)))
+
+(defun definition-recorder ()
+  ;; EGCL-PORTS defines it after ASDF in the bundled image.
+  (let ((f (and (find-package "EGCL-PORTS") (find-symbol "%NOTE-DEFINITIONS" "EGCL-PORTS"))))
+    (and f (fboundp f) f)))
+
+(defun plain-tree-p (x depth)
+  (if (consp x)
+      (and (plusp depth) (plain-tree-p (car x) (1- depth)) (plain-tree-p (cdr x) (1- depth)))
+      (typep x '(or symbol number character string))))
+
+(defun recorded-lambda-list (list)
+  ;; Defaults may hold objects a FASL literal cannot; keep only names.
+  (cond ((plain-tree-p list 200) list)
+        ((consp list)
+         (loop for tail on list
+               collect (let ((p (car tail)))
+                         (cond ((symbolp p) p)
+                               ((and (consp p) (symbolp (car p))) (car p))
+                               ((and (consp p) (consp (car p)) (consp (cdar p)) (symbolp (cadar p)))
+                                (cadar p))
+                               (t '|...|)))
+               while (consp (cdr tail))))))
+
+(defun method-note-key (s form)
+  ;; (DEFMETHOD name qualifier* specialized-lambda-list . body) gives
+  ;; (name qualifiers specializers) and the unspecialized lambda list.
+  (let ((rest (cddr form)) (qualifiers nil))
+    (loop while (and (consp rest) (car rest) (atom (car rest))) do (push (pop rest) qualifiers))
+    (let ((list (car rest)) (specializers nil) (plain nil) (required t))
+      (unless (and (consp rest) (listp list)) (return-from method-note-key nil))
+      (loop for tail on list for p = (car tail) do
+        (when (member p lambda-list-keywords) (setf required nil))
+        (cond ((and required (consp p))
+               (let ((spec (second p)))
+                 (push (if (and (consp spec) (eq (car spec) (standard-name s "EQL")))
+                           (let ((x (second spec)))
+                             (list 'eql (if (and (consp x) (eq (car x) 'quote)) (second x) x)))
+                           spec)
+                       specializers)
+                 (push (car p) plain)))
+              (t (when required (push t specializers)) (push p plain)))
+        (unless (listp (cdr tail)) (return)))
+      (values (list (second form) (nreverse qualifiers) (nreverse specializers))
+              (nreverse plain)))))
+
+(defun definition-debug (env form)
+  ;; The DEBUG quality in effect, as the definition's own OPTIMIZE
+  ;; declarations leave it.
+  (let ((level (or (second (assoc 'debug (environment-policy env))) 1)))
+    (dolist (x (and (consp form) (consp (cdr form)) (consp (cddr form)) (cdddr form)) level)
+      (cond ((stringp x))
+            ((and (consp x) (eq (car x) 'declare))
+             (dolist (spec (cdr x))
+               (when (and (consp spec) (eq (car spec) 'optimize))
+                 (dolist (q (cdr spec))
+                   (cond ((eq q 'debug) (setf level 3))
+                         ((and (consp q) (eq (car q) 'debug) (integerp (second q)))
+                          (setf level (second q))))))))
+            (t (return level))))))
+
+(defun source-tracking-p (env form)
+  ;; EGCL-EXT:*SOURCE-TRACKING-POLICY*: T, NIL or (DEBUG n).
+  (let* ((var (and (find-package "EGCL-EXT") (find-symbol "*SOURCE-TRACKING-POLICY*" "EGCL-EXT")))
+         (policy (if (and var (boundp var)) (symbol-value var) t)))
+    (cond ((null policy) nil)
+          ((and (consp policy) (string= (symbol-name (car policy)) "DEBUG") (integerp (second policy)))
+           (>= (definition-debug env form) (second policy)))
+          (t t))))
+
+(defun definition-note (s form env)
+  ;; (KIND NAME LAMBDA-LIST FILE OFFSET PATH DEBUGP) for a defining form.
+  (let* ((op (and (consp form) (consp (cdr form)) (car form)))
+         (kind (and op (symbolp op)
+                    (let ((entry (assoc (symbol-name op) *definition-kinds* :test #'string=)))
+                      (and entry (eq op (standard-name s (car entry))) (cdr entry))))))
+    (when (and kind (world-resident (session-world s)) (definition-recorder))
+      (let ((name (second form)) (lambda-list nil))
+        (case kind
+          ((:function :macro :generic-function :type :compiler-macro)
+           (setf lambda-list (and (consp (cddr form)) (third form))))
+          (:structure (setf name (if (consp name) (car name) name)))
+          (:package (setf name (string name)))
+          (:method (multiple-value-setq (name lambda-list) (method-note-key s form))))
+        (when (and name (listp lambda-list))
+          (let ((sourcep (and *definition-file* (source-tracking-p env form))))
+            (list kind name (recorded-lambda-list lambda-list)
+                  (and sourcep *definition-file*) (and sourcep *top-level-offset*)
+                  (and sourcep (reverse *form-path*))
+                  (and (member kind '(:function :method)) (>= (definition-debug env form) 2) t))))))))
+
+;;; At DEBUG 2 or more a DEFUN keeps the values of its parameters on
+;;; entry for EGCL-EXT:FRAME-ARGUMENTS: it binds EGCL-PORTS's
+;;; *FRAME-ARGUMENTS* around its body, which also keeps its frame.
+(defun lambda-list-variables (list)
+  (let ((state :required) (vars nil))
+    (loop for tail on list for p = (car tail) do
+      (cond ((member p '(&optional &rest &body &key &aux)) (setf state p))
+            ((member p lambda-list-keywords))
+            ((eq state '&aux))
+            ((symbolp p) (push p vars))
+            ((and (consp p) (symbolp (car p))) (push (car p) vars))
+            ((and (consp p) (consp (car p)) (consp (cdar p)) (symbolp (cadar p)))
+             (push (cadar p) vars)))
+      (unless (listp (cdr tail)) (return)))
+    (nreverse vars)))
+
+(defun debug-arguments-definition (s form env)
+  (let ((var (and (find-package "EGCL-PORTS") (find-symbol "*FRAME-ARGUMENTS*" "EGCL-PORTS"))))
+    (if (and var (world-resident (session-world s))
+             (consp form) (eq (car form) (standard-name s "DEFUN"))
+             (consp (cdr form)) (consp (cddr form)) (listp (third form))
+             (>= (definition-debug env form) 2))
+        (destructuring-bind (op name lambda-list &rest body) form
+          (let ((head nil))
+            (loop while (or (and (stringp (car body)) (cdr body))
+                            (and (consp (car body)) (eq (caar body) 'declare)))
+                  do (push (pop body) head))
+            `(,op ,name ,lambda-list ,@(nreverse head)
+                  (,(standard-name s "LET")
+                   ((,var (cons (list* ',name ,@(lambda-list-variables lambda-list) nil) ,var)))
+                   ,@body))))
+        form)))
+
+(defun record-definition-note (note mode loadp)
+  (when (and loadp *definition-notes*) (push note (car *definition-notes*)))
+  (when (or mode (not *definition-notes*))
+    (let ((recorder (definition-recorder)))
+      (when recorder (funcall recorder (list note))))))
+
+(defun call-with-eval-source (thunk)
+  ;; EVAL attributes definitions to EGCL-EXT:*SOURCE-FILE* and
+  ;; *SOURCE-POSITION*, as when Swank compiles an editor region.
+  (flet ((ext (name)
+           (let ((var (and (find-package "EGCL-EXT") (find-symbol name "EGCL-EXT"))))
+             (and var (boundp var) (symbol-value var)))))
+    (let* ((file (ext "*SOURCE-FILE*"))
+           (*definition-file* (and file (if (pathnamep file) (namestring file) file)))
+           (*top-level-offset* (and file (ext "*SOURCE-POSITION*")))
+           (*form-path* nil))
+      (funcall thunk))))
+
+(defun note-evaluated-definition (s form)
+  ;; EVAL compiles a DEFUN or DEFMACRO as an ordinary form.
+  (when (and (consp form) (symbolp (car form)))
+    (call-with-eval-source
+     (lambda ()
+       (let ((note (definition-note s form (session-root s))))
+         (when note (record-definition-note note t nil)))))))
+
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
+  (let ((*definition-note* (list nil)))
+    (multiple-value-prog1 (process-top-level-form s input mode loadp env)
+      (let ((note (car *definition-note*)))
+        (when note (record-definition-note note mode loadp))))))
+
+(defun process-top-level-form (s input mode loadp env)
   (when (and (consp input) (eq (car input) (standard-name s "DEFMETHOD")))
     (setf input (method-class-specializers input))
     ;; COMPILE-FILE cannot evaluate an EQL specializer form; load can.
@@ -959,8 +1150,13 @@
                             input *source-form*))
          (*source-environment* env)
          (*noted-undefined-variables* nil)
-         (form (expand-for-core input env :compiler-macros nil))
+         (expanded (expand-for-core input env :compiler-macros nil))
+         (form (debug-arguments-definition s expanded env))
+         (*retain-definition-core* (and *retain-definition-core* (eq form expanded)))
          (op (and (consp form) (car form))) (w (session-world s)))
+    ;; A macro that expands to a definition records it here too.
+    (setf (car *definition-note*)
+          (or (definition-note s form env) (and (not (eq form input)) (definition-note s input env))))
     (cond
       ((eq op (standard-name s "DEFINE-SYMBOL-MACRO"))
        (let ((init (symbol-macro-definition s form)))
@@ -968,11 +1164,11 @@
          (when loadp (record-action s (list :initialize init)))
          (second form)))
       ((eq op 'progn)
-       (process-top-forms s (cdr form) mode loadp env))
+       (process-top-forms s (cdr form) mode loadp env form))
       ((scope-operator-p s op)
        (multiple-value-bind (inner body) (scope-body env form)
          (loop while (and (consp (first body)) (eq (caar body) 'declare)) do (pop body))
-         (process-top-forms s body mode loadp inner)))
+         (process-top-forms s body mode loadp inner form)))
       ((eq op (standard-name s "EVAL-WHEN"))
        (let* ((situations (second form))
               (now (or (and loadp (or (member :compile-toplevel situations)
@@ -982,7 +1178,7 @@
               (later (and loadp (or (member :load-toplevel situations)
                                     (member (standard-name s "LOAD") situations)))))
          (when (or now later)
-           (process-top-forms s (cddr form) now later env))))
+           (process-top-forms s (cddr form) now later env form))))
       ((eq op (cltl2-name s "DEFINE-DECLARATION"))
        (destructuring-bind (operator name args &rest body) form
          (declare (ignore operator))
@@ -1037,7 +1233,7 @@
          (when (getf plan :storage)
            (dolist (definition (vector-structure-definitions w plan))
              (install-definition s definition mode loadp))
-           (return-from process-top-level name))
+           (return-from process-top-level-form name))
          (register-structure-plan s plan (session-helper-installer s))
          (when (and loadp (session-native-file-p s))
            (record-action s (list :layout plan)))
@@ -1138,7 +1334,7 @@
       (t
        (when mode
          (let ((fn (compile-helper s nil (list form) env)))
-           (unless loadp (return-from process-top-level (funcall fn)))
+           (unless loadp (return-from process-top-level-form (funcall fn)))
            (funcall fn)))
        (when loadp
          (unless (session-load-initializer s)
@@ -1157,10 +1353,15 @@
   (finish-output))
 
 (defun process-source (s stream &optional print-forms)
-  (loop with end = (gensym)
+  ;; Bind *FORM-START* for the read alone: code run by a form may READ
+  ;; from streams without positions.
+  (loop with end = (gensym) with start = (list nil)
+        for number from 0
         for form = (progn (when *source-offsets* (clrhash *source-offsets*))
-                          (read-target (session-world s) stream nil end))
+                          (let ((*form-start* start))
+                            (read-target (session-world s) stream nil end)))
         until (eq form end) do
           (when print-forms (report-source-form form))
-          (process-top-level s form))
+          (let ((*top-level-offset* (car start)) (*form-path* (list number)))
+            (process-top-level s form)))
   s)

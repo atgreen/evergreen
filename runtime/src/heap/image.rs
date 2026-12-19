@@ -160,9 +160,10 @@ impl ConsSpace {
                             out[start + 3] = 0;
                             out[start + 4] = encode(out[start + 4])?
                         }
-                        SYMBOL_LAYOUT if out[start + 1] != 0 => {
-                            return Err("dynamic symbol with foreign linkage".into());
-                        }
+                        // The link word addresses a function cell outside
+                        // the heap. The window saves the cell by symbol and
+                        // rewrites the word on restore.
+                        SYMBOL_LAYOUT => out[start + 1] = 0,
                         _ => {}
                     }
                 }

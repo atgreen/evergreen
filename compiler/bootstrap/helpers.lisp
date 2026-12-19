@@ -211,6 +211,19 @@
         (:return (return candidate))
         (otherwise (return nil))))))
 
+(defun double-run-site (ops)
+  ;; A short pure arithmetic prefix returning its result, such as
+  ;; (+ (* x x) y). Sample its first ADD or SUB for two heap operands.
+  ;; LOWER-DOUBLE-RUN checks the value flow and the actual layouts.
+  (let (site)
+    (dolist (op ops)
+      (case (second op)
+        (:copy)
+        ((:add :sub) (unless site (setf site (first op))))
+        ((:rational-product :rational-divide))
+        (:return (return site))
+        (otherwise (return nil))))))
+
 #+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
@@ -221,7 +234,8 @@
                (or filep *sample-helper-operands*) (<= (length ops) 16)
                (null (core-function-notinline core)))
       (let ((site (or (first (helper-pair-site core))
-                      (arithmetic-chain-site ops))))
+                      (arithmetic-chain-site ops)
+                      (double-run-site ops))))
         (when site (return-from helper-profile-mode (list site)))))
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
@@ -354,12 +368,14 @@
                    (if collect-body (funcall collect-body bytes pools core descriptors)
                        (let* ((method (and (eq kind :method)
                                            (<= (length (core-function-operations core)) 5)))
-                              (fields (and (or name published-name method) (packed-core-fields core)))
+                              (fields (and (or name published-name method) *retain-definition-core*
+                                           (packed-core-fields core)))
                               (input (live-helper-pools pools fields (null name)))
                               (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
-                         (cond (name (retain-loaded-core fn name (vector pools fields)))
+                         (cond ((not fields))
+                               (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
                                 (retain-local-core fn published-name local-index (vector pools fields))
                                 (incf local-index)))
@@ -936,6 +952,7 @@
       (helper "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" #'update-instance-for-redefined-class)
       (helper "COMPUTE-APPLICABLE-METHODS" #'compute-applicable-methods)
       (helper "DESCRIBE-OBJECT" #'describe-object)
+      (helper "SHARED-INITIALIZE" #'shared-initialize)
       (helper "CLASS-NAME" #'class-name)
       (helper "CLASS-OF" #'class-of)
       (helper "TYPE-OF" #'type-of)

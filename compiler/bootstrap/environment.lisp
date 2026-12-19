@@ -38,7 +38,11 @@
   ;; reads or writes the global value, but the standard expects a WARNING,
   ;; as SBCL gives, so COMPILE and COMPILE-FILE report it. Note each name
   ;; once per top-level form.
-  (unless (member name *noted-undefined-variables* :test #'eq)
+  (unless (or (member name *noted-undefined-variables* :test #'eq)
+              ;; A global value in the running image, such as a constant
+              ;; that compile-time code defined below top level (iterate's
+              ;; DEFCONST), is defined, as SBCL sees it.
+              #+egcl (and (world-resident (session-world s)) (symbolp name) (boundp name)))
     (push name *noted-undefined-variables*)
     (warn "undefined variable: ~S" name)))
 

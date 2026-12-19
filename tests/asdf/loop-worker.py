@@ -315,6 +315,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_double_reductions(call)
             check_scalar_chunks(call)
             check_double_join(call)
+            check_double_prefix(call)
             check_double_inline(call)
             check_helper_reduction(call)
             check_affine_loop(call, work)
@@ -3211,6 +3212,32 @@ def check_double_join(call):
                 "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "+"
     assert call("(handler-case (either-add nil 1d308 -1d308) "
                 "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "-"
+
+
+def check_double_prefix(call):
+    # A straight-line DEFUN keeps its implicit BLOCK landing. With a
+    # heap-pair profile at the first ADD, the intermediate stays in XMM.
+    for fn, args, expr, inputs in (
+            ("square-plus", "x y", "(+ (* x x) y)", "1.5d0 2d0"),
+            ("sum-squares", "x y", "(- (* x x) (* y y))", "1.5d0 2d0")):
+        assert call(f"(defun {fn} ({args}) {expr})") == fn.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"(dotimes (i 3000) ({fn} {inputs}))") == "NIL"
+            time.sleep(.02)
+        # Only the returned double is boxed.
+        assert call(f"(let ((x 1.5d0) (y 2d0) (n (egcl-prim:clock 5))) "
+                    f"(dotimes (i 10) ({fn} x y)) (- (egcl-prim:clock 5) n))") == "160", fn
+    assert call("(square-plus 1.5d0 2d0)") == "4.25d0"
+    assert call("(sum-squares 1.5d0 2d0)") == "-1.75d0"
+    assert call("(square-plus 3 4)") == "13"
+    assert call("(square-plus 1/2 1.5d0)") == "1.75d0"
+    assert call("(sum-squares 2 1.0)") == "3.0"
+    assert call("(handler-case (square-plus 1d200 1d0) "
+                "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "*"
+    assert call("(handler-case (square-plus 1d0 :bad) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
 
 
 def check_scalar_chunks(call):
