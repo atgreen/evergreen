@@ -564,10 +564,15 @@
                            ,@(named-function-body name body (standard-name s "BLOCK")))))))
           ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
            ;; As in SBCL, the form compiles to an error when it binds a
-           ;; COMMON-LISP function name (CLHS 11.1.2.1.2 item 2).
+           ;; COMMON-LISP function name (CLHS 11.1.2.1.2 item 2). Also as
+           ;; in SBCL, a symbol with no function, macro or special operator
+           ;; definition may be bound, with its SETF name: trivia's
+           ;; optimizer has a local function TYPE.
            (when (and (consp (cdr form)) (listp (second form)))
              (dolist (binding (second form))
-               (when (and (consp binding) (locked-name-p s (car binding)))
+               (when (and (consp binding) (locked-name-p s (car binding))
+                          (let ((name (car binding)))
+                            (fboundp (if (consp name) (second name) name))))
                  (return-from lower-local-call
                    (package-lock-violation-form s (car binding) "Binding as a local function")))))
            (or (and (eq op (standard-name s "FLET")) (direct-local-call s form env t))
