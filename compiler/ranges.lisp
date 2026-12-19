@@ -274,6 +274,8 @@
               ;; the source home. Never infer through an OSR entry.
               ((and test (member kind '(:next :nil)))
                (let* ((value (first (instruction-inputs test)))
+                      (truth (second (instruction-inputs test)))
+                      (origin (ssa-name-origin truth))
                       (source (copy-source value boundary))
                       (bounds (instruction-args test))
                       (prior (or (fact value) (fix-range)))
@@ -282,7 +284,13 @@
                  (cond ((eq kind :nil)
                         ;; A successful test returns its truth operand.
                         ;; Only discard the miss if that too is non-NIL.
-                        (unless (and (fact value) (fact (second (instruction-inputs test)))
+                        (unless (and (fact value)
+                                     (or (fact truth)
+                                         ;; Core emits NIL separately. Restrict the
+                                         ;; symbol to this block even under OSR.
+                                         (and (eq block (ssa-name-block truth))
+                                              (instruction-p origin)
+                                              (eq :symbol (instruction-op origin))))
                                      (= lo (car prior)) (= hi (cdr prior)))
                           (funcall emit edge (mapcar #'fact args))))
                        ((<= lo hi)

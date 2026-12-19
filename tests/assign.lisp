@@ -2414,3 +2414,15 @@
                                   (list (list 1 :copy slot 0) (list 2 :return slot)))))
   (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x45 #x80) (store-slot 15)))
   (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x85 #x78 #xff #xff #xff) (store-slot 16))))
+
+;; A numeric comparison can keep assigned registers only with two
+;; independent fixnum witnesses. Unknown inputs still need the helper.
+(dolist (source '((:array-size 1 0) (:copy 1 0)))
+  (let* ((core (test-core 1 3 `((1 ,@source) (2 :constant 2 128)
+                                (3 :branch-real-ge 1 2 large) (4 :return 1)
+                                (5 :label large) (6 :return 2))))
+         (machine (build-assigned-machine core 939 1 :target :x64))
+         (op (live-site machine 3))
+         (known (eq (first source) :array-size)))
+    (assert (= (machine-op-fixnum-mask op) (if known 3 0)))
+    (assert (eq known (equal (machine-op-clobbers op) '(:flags))))))
