@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 427" role="img" aria-labelledby="title"><title id="title">Warm gzip round trip before and after direct numeric equality</title><rect width="820" height="427" fill="white"/><g font-family="DejaVu Sans,sans-serif" fill="#182737">
+<text x="26" y="38" font-size="24" font-weight="700">Gzip round trip  /  10.2% fewer CPU cycles</text>
+<text x="26" y="66" font-size="15" font-weight="400">Salza2 + Chipz   ·   12 warm pairs on Linux x86-64   ·   Lower is better</text>
+<text x="26" y="106" font-size="17" font-weight="700">Cycles (billions)</text>
+<text x="26" y="133" font-size="15" font-weight="400">EGCL before</text>
+<rect x="150" y="118" width="477.06" height="19" fill="#647990" rx="3"/>
+<text x="668" y="133" font-size="15" font-weight="700">1.527</text>
+<text x="26" y="163" font-size="15" font-weight="400">EGCL after</text>
+<rect x="150" y="148" width="423.33" height="19" fill="#007766" rx="3"/>
+<text x="668" y="163" font-size="15" font-weight="700">1.355</text>
+<text x="26" y="193" font-size="15" font-weight="400">SBCL</text>
+<rect x="150" y="178" width="58.40" height="19" fill="#945518" rx="3"/>
+<text x="668" y="193" font-size="15" font-weight="700">0.187</text>
+<text x="26" y="240" font-size="17" font-weight="700">Instructions (billions)</text>
+<text x="26" y="267" font-size="15" font-weight="400">EGCL before</text>
+<rect x="150" y="252" width="491.15" height="19" fill="#647990" rx="3"/>
+<text x="668" y="267" font-size="15" font-weight="700">9.823</text>
+<text x="26" y="297" font-size="15" font-weight="400">EGCL after</text>
+<rect x="150" y="282" width="439.26" height="19" fill="#007766" rx="3"/>
+<text x="668" y="297" font-size="15" font-weight="700">8.785</text>
+<text x="26" y="327" font-size="15" font-weight="400">SBCL</text>
+<rect x="150" y="312" width="40.30" height="19" fill="#945518" rx="3"/>
+<text x="668" y="327" font-size="15" font-weight="700">0.806</text>
+<text x="26" y="382" font-size="15" font-weight="400">Bars show separate medians. The headline uses the median paired change.</text>
+<text x="26" y="405" font-size="15" font-weight="700">EGCL still used 7.25× the cycles and 10.90× the instructions of SBCL.</text>
+</g></svg>

@@ -328,7 +328,12 @@
                             (world-number-package w))))
         (dolist (pattern '("(~A x y)" "(funcall #'~A x y)"))
           (let ((form (parse (format nil pattern op))))
-            (assert (equal (expand-for-core form env) (list helper (parse "x") (parse "y"))))
+            (if (equal op "=")
+                (progn
+                  (assert (eq 'let (car (expand-for-core form env))))
+                  (assert (eq form (expand-for-core form (environment s :shadowed '(eq)))))
+                  (assert (eq form (expand-for-core form (environment s :notinline '(eq))))))
+                (assert (equal (expand-for-core form env) (list helper (parse "x") (parse "y")))))
             (assert (eq form (expand-for-core form (environment s :shadowed names))))
             (assert (eq form (expand-for-core form (environment s :notinline names))))
             (assert (eq form (expand-for-core form env :compiler-macros nil)))))

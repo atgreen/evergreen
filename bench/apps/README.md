@@ -1,5 +1,40 @@
 # Application comparison with SBCL
 
+## Binary numeric equality
+
+![Gzip round trip CPU cycles and instructions](compression-equal.svg)
+
+Compression and decompression took **11.63% less
+time** (95% bootstrap interval for time saved 10.77–12.23%).
+Separate medians were 640 ms before, 575 ms after and 85 ms on SBCL.
+That leaves EGCL at 6.77× SBCL. On the independent Babel UTF-8 workload,
+elapsed time fell 3.12% (interval 1.67–11.24%) and cycles fell 3.89%.
+Resident memory rose 0.57% for compression and 0.45% for Babel.
+
+In matched profiles at 36adfeb6, compression and decompression took
+286 and 282 ms of user CPU per request on EGCL vs 47 and 33 ms on SBCL.
+Across the request, numeric equality consumed 57 ms on EGCL, including
+27 ms from MATCH-LENGTH and 14 ms from LONGEST-MATCH. The corresponding
+SBCL bodies contained no calls. EGCL now compares tagged fixnums directly
+for two-argument = and shares the fallback call for other numbers and
+type errors. The T2 MATCH-LENGTH body grew from 1,432 to 1,736 bytes.
+An earlier version with two fallback calls took 1,937 bytes.
+
+[Elapsed measurements](compression-equal-wall.csv) include setup request
+zero and all six orders of three persistent processes on CPUs 0 and 2.
+Compression repeated those orders three times per CPU. Intervals resample
+warm pairs 10,000 times with seed 302. [CPU counters](compression-equal-perf.csv)
+use requests 7–12 on CPUs 2 and 4 for compression, CPU 2 for Babel and
+CPU 4 for CL-JSON. Other trials shared the host on separate cores.
+
+Warm CL-JSON took 3.872 s before, 3.747 s after and 1.426 s on SBCL
+(2.63×). EGCL needs to save another 0.90 s to reach twice SBCL's time.
+The paired timing change was inconclusive (−3.13%, interval −6.80% to
++1.40%). Cycles rose 0.49%, instructions 0.38% and resident memory
+0.70%. The counter run ended with signal 15 after both EGCL measurements
+for request 12. The last SBCL counter observation is missing. All six
+EGCL counter pairs and the separate elapsed measurements are complete.
+
 ## Full suite at 36adfeb6
 
 ![Elapsed time, peak and idle memory for 16 workloads](comparison.svg)
