@@ -3,8 +3,11 @@
 high-performance, self-hosting implementation of ANSI Common Lisp,
 following the architecture and implementation plan in this repository.
 
-Explain and close the order-of-magnitude execution gap with optimized
-SBCL on x86-64 Linux for ordinary, undeclared Common Lisp.
+Explain and close the remaining execution gap with optimized SBCL
+on x86-64 Linux for ordinary, undeclared Common Lisp. Before further
+local tuning, test how much work EGCL can eliminate through broader
+T2 coverage, cheaper calls and optimization across function boundaries.
+Use warmed CL-JSON, Babel UTF-8/16 and CL-PPCRE throughout.
 Start each optimization cycle with matched EGCL and SBCL application
 flamegraphs. Follow the widest paths from callers to callees.
 Compare the installed machine code across those paths. Rank shared
@@ -182,11 +185,12 @@ Preserve the following fundamental design decisions.
 
 EXPLAIN THE EXECUTION GAP
 
-Start with the evidence at eeef5066. One Linux x86-64 application
-run took 8.80 seconds in EGCL and 0.80 seconds in SBCL for CL-JSON.
-A separate diagnostic run measured the following totals over five
-rounds. The two runs have different timing conditions. Reproduce
-both on the current machine before drawing conclusions.
+Keep eeef5066 as the historical baseline for the first milestone.
+One Linux x86-64 application run took 8.80 seconds in EGCL and 0.80
+seconds in SBCL for CL-JSON. A separate diagnostic run measured the
+following totals over five rounds. Reproduce both under matched
+conditions when verifying that milestone. Base new experiments on
+the latest verified build and a contemporaneous SBCL comparison.
 
     Phase          EGCL      EGCL GC       SBCL    EGCL / SBCL
     Build records  0.356 s   0.155 s    0.029 s       12.3x
@@ -199,13 +203,72 @@ itself, initialization, barriers and cache effects remain possible
 costs. Telling both encoders the row type still left a large gap.
 Treat these observations as leads. No single cause is established.
 
-CURRENT PRIORITY — AUDIT T2 CODE ACROSS CL-JSON
+CURRENT PRIORITY — FIND WHY EGCL EXECUTES MORE WORK
 
-Pause isolated library tuning while completing this audit. Start with
-the matched application profiles in steps 1–4 below. Before choosing
-a fix, explain which costs recur across encoding, decoding and the
-rest of the round trip. Treat a pervasive compiler or calling
-convention cost as a hypothesis to test.
+At ec36c6fd4, a warmed CL-JSON profile put about 33% of main-thread
+CPU samples in T1, 18% in T2 JSON functions, 14% in other T2 code
+and 35% in native runtime and other code. All 44 tracked JSON functions
+had reached T2. In a separate warmed counter run, EGCL retired about
+2.9x as many instructions as SBCL for CL-JSON, 3.2x for Babel and
+3.6x for CL-PPCRE. CL-JSON retired 3.33 instructions per cycle in
+EGCL and 3.35 in SBCL. These observations motivate the investigation.
+A tier's CPU share alone cannot establish how much time we can save.
+
+Run the following three experiments before resuming isolated library
+or instruction tuning. Use the application profiling procedure below
+for each. Start with the default build and change one factor at a time.
+Keep the inputs, validation, declarations and safety policy matched.
+
+1. Measure the effect of broader T2 coverage.
+
+   Compare T1 only, default automatic T2 and a diagnostic build that
+   aggressively promotes eligible hot application and library functions.
+   Verify which bodies actually run after warmup. Split self CPU time
+   by tier and by application, library and runtime. Explain why hot
+   code remains in T1. Check eligibility, thresholds, compiler failures
+   and calls that still enter old bodies. Report the time and work
+   saved per request, including any shift into callees. Measure the
+   cost of compilation separately. Use the diagnostic result to decide
+   whether changing default promotion policy is worth pursuing.
+
+2. Count calls that actually execute and measure their cost.
+
+   Count calls per validated request within each tier, in both
+   directions between tiers and into runtime helpers. Identify hot
+   caller and callee pairs and the equivalent operation in SBCL.
+   Separate useful callee work from dispatch, argument preparation,
+   frame setup, spills, multiple values, return and recovery. Measure
+   how often slow paths run. Compare the same operation with a
+   same-tier and a cross-tier call, controlling for work inside the
+   callee. Static call sites include cold exits and cannot substitute
+   for dynamic counts.
+
+3. Test what optimization across function boundaries can remove.
+
+   At the most expensive recurring calls, compare the same promoted
+   bodies with and without more aggressive guarded inlining. Inspect
+   installed code before and after. Check whether type, range and
+   layout facts now survive across calls and loop iterations. Count
+   eliminated calls, checks, boxing, temporary objects and frame
+   traffic. Identify what still prevents elimination. Test redefinition,
+   invalidation, deoptimization and exactly-once effects. Keep only
+   general rules that work through the ordinary T1 and T2 system.
+
+For each experiment compare the three applications side by side.
+Report elapsed time, cycles, instructions, branches and instructions
+per cycle for each validated request. Explain how much of the gap
+each mechanism could account for. Collect hardware counters
+and instrumented traces separately from unprofiled timings. On a busy
+machine, repeat in fresh processes with reversed launch order. Report
+variation between launches as well as uncertainty within each launch.
+Treat forced promotion as diagnostic. Confirm any proposed speedup
+with default automatic promotion before claiming a production gain.
+
+ATTRIBUTING THE EXCESS WORK
+
+Apply this audit to the three experiments. Trace costs across encoding,
+decoding and the rest of CL-JSON, and check whether the same causes
+recur in Babel and CL-PPCRE.
 
 1. Select the 20 hottest EGCL functions by self CPU time in the
    matched warm run. Include the dominant callers from the widest
@@ -232,9 +295,8 @@ convention cost as a hypothesis to test.
 
 4. Trace recurring costs back to register allocation, instruction
    selection, inlining, type propagation, tier selection or ABI rules.
-   Check why T2 retained each operation and how SBCL avoided it.
-   Compare T1 alone with automatic promotion. Verify the effect of
-   broader promotion before treating it as a solution.
+   Check where EGCL introduced each operation, which information
+   would let it remove the work and how SBCL handles the same case.
 
 5. Trace temporary objects to their creation sites in separate
    diagnostic runs. Check whether escape analysis, scalar replacement,
@@ -271,8 +333,10 @@ APPLICATION PERFORMANCE
 
 Use Beads for dependencies, current status and evidence. Keep the
 default build and automatic promotion enabled for the primary run.
-Use steps 1–4 to locate the work, then perform the audit above.
-Use steps 5–8 to investigate and verify the highest-ranked cause.
+For each architectural experiment, use steps 1–4 to locate the work
+and the audit above to attribute it. Use steps 5–8 to test the cause
+and verify the result. Rank the three experiments by recoverable
+CL-JSON seconds and evidence from the other two applications.
 
 1. Reproduce the gap. Run make and then
    python3 bench/apps/run.py --runs 3 json
@@ -282,6 +346,11 @@ Use steps 5–8 to investigate and verify the highest-ranked cause.
    It builds 20,000 records, encodes and decodes them, then sums
    their IDs, five times. Measure these phases separately in a
    diagnostic run so record creation and validation are visible.
+   Run the corresponding Babel and CL-PPCRE workloads from bench/apps.
+   Verify all eight Babel converters reach T2 in the default run.
+   Check that the installed tiers of hot application and library
+   functions stay stable during measurement. Record differences
+   between builds and exclude rounds that include a tier change.
 
 2. Capture CPU flamegraphs for both EGCL and optimized SBCL over
    the same timed work, input, CPU placement and warmup state. Start
