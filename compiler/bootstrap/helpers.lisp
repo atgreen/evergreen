@@ -936,6 +936,7 @@
       (helper "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" #'update-instance-for-redefined-class)
       (helper "COMPUTE-APPLICABLE-METHODS" #'compute-applicable-methods)
       (helper "DESCRIBE-OBJECT" #'describe-object)
+      (helper "SHARED-INITIALIZE" #'shared-initialize)
       (helper "CLASS-NAME" #'class-name)
       (helper "CLASS-OF" #'class-of)
       (helper "TYPE-OF" #'type-of)

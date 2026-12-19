@@ -579,7 +579,12 @@ environment to lose. NIL for any other method."
     ("MAKE-INSTANCES-OBSOLETE" (class) (0 nil nil) "%STANDARD-MAKE-INSTANCES-OBSOLETE" (t))
     ("COMPUTE-APPLICABLE-METHODS" (generic-function arguments) (0 nil nil)
      "%STANDARD-COMPUTE-APPLICABLE-METHODS" (t t))
-    ("DESCRIBE-OBJECT" (object stream) (0 nil nil) "%STANDARD-DESCRIBE-OBJECT" (t t))))
+    ("DESCRIBE-OBJECT" (object stream) (0 nil nil) "%STANDARD-DESCRIBE-OBJECT" (t t))
+    ;; The standard INITIALIZE-INSTANCE and REINITIALIZE-INSTANCE call it
+    ;; when a class has methods of its own (CLHS 7.1.5).
+    ;; Any initarg reaches it (slots' and other methods' keywords).
+    ("SHARED-INITIALIZE" (instance slot-names) (0 :allow nil)
+     "%STANDARD-SHARED-INITIALIZE" (t t))))
 
 (defun standard-generic-plans (s)
   (loop for (name required signature method specs) in *standard-generic-rows*

@@ -381,3 +381,12 @@
                  (loop repeat 4 collect
                    (egcl-thread:make-thread
                     (lambda () (loop for i below 200 collect (bignum-kernels i))))))))
+
+;; RESTART-CASE, restarts and handlers in threads, which see the global
+;; condition state rather than the main thread's bindings.
+(check "restarts" (mapcar #'egcl-thread:join-thread
+                          (list (egcl-thread:make-thread (lambda () (loop (restart-case (return 4) (again () nil)))))
+                                (egcl-thread:make-thread (lambda () (restart-case (invoke-restart 'bar 7) (bar (v) (* v 2)))))
+                                (egcl-thread:make-thread
+                                 (lambda () (handler-bind ((error (lambda (c) (invoke-restart (find-restart 'use-value c) 9))))
+                                              (restart-case (error "y") (use-value (v) v))))))))

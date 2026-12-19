@@ -20,7 +20,10 @@
 (defstruct (%fargs (:constructor %make-fargs (items)) (:copier nil))
   items (pos 0)
   ;; Inside ~<...~:>: each argument is a PPRINT-POP of STATE on STREAM.
-  state stream)
+  state stream
+  ;; A popped argument given back, as ~@[ does after testing it: a
+  ;; PPRINT-POP cannot be undone by moving POS.
+  back)
 
 (defun %fargs-of (list) (%make-fargs (coerce list 'simple-vector)))
 
@@ -165,6 +168,10 @@
 
 ;;; Interpretation. CONTROL is kept only for error reports.
 (defun %fmt-next (args control)
+  (let ((back (%fargs-back args)))
+    (when back
+      (setf (%fargs-back args) nil (%fargs-pos args) (+ (%fargs-pos args) 1))
+      (return-from %fmt-next (car back))))
   (when (%fargs-state args)
     (multiple-value-bind (x done) (%pp-pop (%fargs-state args) (%fargs-stream args))
       ;; The block ends here, not just an enclosing ~{ iteration.
@@ -616,9 +623,11 @@
        (let ((clauses (%fd-clauses fd)))
          (cond ((%fd-at fd)
                 (unless (eql (length clauses) 1) (%invalid-format control))
-                (when (%fmt-next args control)
-                  (setf (%fargs-pos args) (- (%fargs-pos args) 1))
-                  (%fmt-run (first clauses) args out control fresh)))
+                (let ((value (%fmt-next args control)))
+                  (when value
+                    (setf (%fargs-pos args) (- (%fargs-pos args) 1))
+                    (when (%fargs-state args) (setf (%fargs-back args) (list value)))
+                    (%fmt-run (first clauses) args out control fresh))))
                ((%fd-colon fd)
                 (unless (eql (length clauses) 2) (%invalid-format control))
                 (%fmt-run (if (%fmt-next args control) (second clauses) (first clauses))
