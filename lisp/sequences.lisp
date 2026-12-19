@@ -152,6 +152,19 @@
           (setf result (cons (aref out (- (- n 1) i)) result))))
       out))
 
+(defun %join-string-into (out pos seq size)
+  ;; The destination is fresh. Copy flat character spans in blocks,
+  ;; retaining element checks for lists and other vector layouts.
+  (when (if (<= size 4096)
+            (egcl-prim:copy-characters out pos seq 0 size)
+            (%replace-long-string out pos seq 0 size))
+    (return-from %join-string-into (+ pos size)))
+  (let ((cells (listp seq)))
+    (dotimes (i size pos)
+      (setf (aref out pos) (if cells (car seq) (aref seq i)))
+      (when cells (setf seq (cdr seq)))
+      (incf pos))))
+
 (defun %join (kind dimension sources)
   (let ((rest sources) (n 0) (pos 0))
     (loop while rest do
