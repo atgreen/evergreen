@@ -1,5 +1,109 @@
 # Application comparison with SBCL
 
+## How long do young strings and other pointer-free objects survive?
+
+The [matched profiles](flame-warm-2afa2b82.svg) on the tree merged at
+42f6d13c put 654 ms of extra main-thread user CPU in collection. About
+45 ms went to hash insertion below the old object registry while
+scanning old pairs. Earlier disassembly at 9a925807
+showed SBCL copying unboxed objects with a region cursor. EGCL adds
+a registry entry per promoted object.
+
+A diagnostic build copied pointer-free eden objects for eight collections
+and promoted on the ninth. It tracked age by address, used 16 MiB
+buffers to prevent overflow and kept forwarded aliases on dirty cards.
+The [210 collections](leaf-age-42f6d13c.csv) cover two checked CL-JSON
+requests. We traced main-thread writes to exclude worker collections.
+Each row reports counts and bytes by collection age, starting at one.
+No eligible object overflowed the buffer. This measures retention under
+the modified policy. It cannot measure release speed or prove that every
+retained object is reachable from live roots.
+
+| Request | At second collection | Still copied at ninth | Retained | Bytes copied at ages 3–9 |
+|---|---:|---:|---:|---:|
+| 1 | 626,949 | 626,663 | 99.95% | 346,123,152 |
+| 2 | 633,335 | 632,200 | 99.82% | 336,259,808 |
+
+Each request had 105 collections. We followed objects first copied
+in collections 1–97 through eight further collections within that
+request. Counts never increased within a cohort. Delaying promotion
+seven collections would avoid only 286 and 1,135 entries in these
+groups, with more than 330 MB of further copying each time. The
+default promotion age stays unchanged.
+
+## Unwinding at 42f6d13c
+
+![Cycles when skipping redundant packet swaps](unwind-42f6d13c.svg)
+
+The [matched profiles](flame-warm-2afa2b82.svg) led to the list
+encoder. Its x86-64 T2 code has 71 static calls, 20 to the control
+dispatcher. SBCL has nine calls in the corresponding body. At offsets
+0xd9–0xf1 SBCL saves the old binding and updates the thread-local
+slot directly. At 0x114e–0x1165 EGCL requests unwind operation 7
+and tests the returned destination. These serve different stages
+of dynamic control.
+
+Of 98 dispatcher leaf samples, 31 were unwinding and 23 entering or
+leaving PROGV. We matched the JIT caller's return address to the call
+through 0xa0(%r15) and read the operation loaded into EDX. Three
+samples were unresolved. Nineteen samples were inlined packet swaps,
+about 39 ms of 4.34 CPU seconds. Adjacent bindings often save the
+same stack depth. In a separate build, 11,099,542 of the first
+12 million preserved packets across three requests swapped with
+themselves. Neither CL-PPCRE nor Babel reached 100,000 such transfers.
+
+[Two three-way comparisons](unwind-42f6d13c.csv) isolated a guard
+against self-swaps. It saved 4.19% and 3.33% of warm cycles validating
+[550,000 fields with restarts](restart-rows.lisp). CL-JSON and
+CL-PPCRE used slightly more cycles in both batches. CL-JSON RSS
+changed by −0.01% and −1.27%. Paired elapsed changes of +3.22%
+and −13.76% had bootstrap intervals spanning zero. Pooled warm
+medians were 3.003 s before, 2.987 s with the guard and 0.975 s for
+SBCL. The retained build is 3.08× SBCL, 1.05 s above the 2× goal.
+The guard passed native tests and five differential Lisp files.
+It stays out of the runtime given the application results.
+
+## CL-JSON on 2afa2b82, merged unchanged as 42f6d13c
+
+![Matched CL-JSON flamegraphs on request 12](flame-warm-2afa2b82.svg)
+
+The [phase breakdown](flame-warm-2afa2b82.csv) separates collection
+from caller time. In this diagnostic build with frame pointers, the
+main thread used 4.34 user CPU seconds versus 0.76 for SBCL. Of the
+3.58 s gap, 0.99 s was under association-list encoding, 0.43 s in key
+decoding, 0.39 s reading strings and 0.65 s in collection. The two
+profiles had 2,119 and 410 samples, including 17 and 9 unknown leaves.
+
+### Rejected experiment with argument copies
+
+ENCODE-OBJECT-MEMBER had 79 frame-pointer references in T1, 42 in T2
+and 18 in SBCL. DECODE-JSON-STRING had 263, 217 and 51 respectively.
+We skipped snapshots for argument results allocated during that
+argument's evaluation. Existing lexical values kept their snapshots.
+The first build lost the T2 specialization for multiplication with a
+captured left operand. Accepting the shorter pattern restored it.
+The corrected build passed default promotion, all 120 library files,
+focused mutation cases and two self-hosted rebuilds.
+
+The release bundle shrank by 282,192 bytes, but T2 member references
+rose from 42 to 44. String decoding stayed at 217. Across 61 matched
+named T2 bodies, code size fell by just 174 bytes. In the
+[release comparisons](inputs-2afa2b82.csv), requests 2–6 used all
+three implementations in rotating order after one initial request.
+The first batch recorded EGCL JIT dumps for CL-JSON. The second
+reversed the initial order and omitted dumps. CPU and instrumentation
+changed together, so we cannot isolate their effects.
+
+CL-JSON cycles changed by −1.83% and +1.49%, while resident memory
+rose 3.74% and 1.94%. Paired median elapsed changes were −4.85%
+and −0.47%, with wide bootstrap intervals spanning zero. Pooled warm
+medians were 3.485 s before, 3.421 s in the experiment and 1.217 s
+for SBCL. The retained build is 2.86× SBCL here, 1.05 s over target.
+CL-PPCRE cycles fell 2.83% and 1.14%. Babel cycles fell 0.92% and
+1.67% warm, but its first request rose 23.44% in the second batch.
+The inconsistent CL-JSON result and memory cost outweighed the smaller
+executable. The compiler change remains outside the release.
+
 ## Smaller T1 stack stores on x86-64 Linux
 
 ![Paired application cycles for two encoders on two revisions](stores-4adb8939.svg)

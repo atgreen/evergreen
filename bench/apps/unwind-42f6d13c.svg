@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="500" viewBox="0 0 1080 500" font-family="DejaVu Sans,sans-serif" fill="#172f44"><title>Avoid swapping a result packet with itself</title><rect width="1080" height="500" fill="#fafbfc"/>
+<text x="32" y="45" font-size="26" font-weight="700">Skipping redundant swaps during unwinding</text>
+<text x="32" y="78" font-size="16" font-weight="400">Median change in main-thread cycles, requests 2–6   ·   Negative means fewer cycles</text>
+<text x="32" y="124" font-size="17" font-weight="700">Workload</text>
+<text x="340" y="124" font-size="17" font-weight="700">CPU 2</text>
+<text x="755" y="124" font-size="17" font-weight="700">CPU 4</text>
+<text x="32" y="173" font-size="16" font-weight="600">CL-JSON</text>
+<path d="M370 167h11.38" stroke="#ba4a2c" stroke-width="21"/><path d="M370 148v38" stroke="#203a56"/>
+<text x="523" y="173" font-size="16" font-weight="400">+0.42%</text>
+<path d="M780 167h19.78" stroke="#ba4a2c" stroke-width="21"/><path d="M780 148v38" stroke="#203a56"/>
+<text x="933" y="173" font-size="16" font-weight="400">+0.73%</text>
+<text x="32" y="234" font-size="16" font-weight="600">Restart recovery</text>
+<path d="M370 228h-113.00" stroke="#087768" stroke-width="21"/><path d="M370 209v38" stroke="#203a56"/>
+<text x="523" y="234" font-size="16" font-weight="400">-4.19%</text>
+<path d="M780 228h-89.85" stroke="#087768" stroke-width="21"/><path d="M780 209v38" stroke="#203a56"/>
+<text x="933" y="234" font-size="16" font-weight="400">-3.33%</text>
+<text x="32" y="295" font-size="16" font-weight="600">CL-PPCRE</text>
+<path d="M370 289h34.47" stroke="#ba4a2c" stroke-width="21"/><path d="M370 270v38" stroke="#203a56"/>
+<text x="523" y="295" font-size="16" font-weight="400">+1.28%</text>
+<path d="M780 289h13.93" stroke="#ba4a2c" stroke-width="21"/><path d="M780 270v38" stroke="#203a56"/>
+<text x="933" y="295" font-size="16" font-weight="400">+0.52%</text>
+<text x="32" y="356" font-size="16" font-weight="600">Babel</text>
+<path d="M370 350h-12.20" stroke="#087768" stroke-width="21"/><path d="M370 331v38" stroke="#203a56"/>
+<text x="523" y="356" font-size="16" font-weight="400">-0.45%</text>
+<path d="M780 350h-8.52" stroke="#087768" stroke-width="21"/><path d="M780 331v38" stroke="#203a56"/>
+<text x="933" y="356" font-size="16" font-weight="400">-0.32%</text>
+<text x="32" y="425" font-size="15" font-weight="400">Two persistent EGCL processes and SBCL rotated through all six orders on each CPU pair.</text>
+<text x="32" y="456" font-size="15" font-weight="400">The first request ran on both CPUs in the pair. Later requests pinned the main thread to the CPU shown.</text>
+</svg>
