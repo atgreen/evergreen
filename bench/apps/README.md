@@ -79,6 +79,37 @@ with 10% invalid fields and checks a sum of 22,700,000. Its
 orders on CPUs 4–5 after one warmup. Allocation fell from 154.4 to 34.4 MB.
 This isolates the handler cost and does not predict whole-application speed.
 
+## Small T1 frames at f63d1ea1
+
+![Paired main-thread cycles](small-frames-f63d1ea1.svg)
+
+**Dropped the trial.** In the decoding profile, key conversion took
+359 ms in EGCL and 56 ms in SBCL. EGCL's LOWER-CASE-P stored the result
+of a call and immediately copied it to another stack slot. SBCL used
+one frame reference and no calls in 118 bytes. EGCL used 19 frame
+references and three static calls in 232 bytes.
+
+A private build applied the existing slot reuse pass to small prebuilt
+functions and reserved an environment slot only when present. It reduced
+LOWER-CASE-P to 15 frame references in 207 bytes and CHAR-UPCASE from
+51 references to 44. The executable shrank by 155,408 bytes.
+
+[All 30 application pairs](small-frames-f63d1ea1.csv) followed one
+checked warmup per process. In persistent processes CL-JSON averaged
+17.5% less elapsed time but only 0.81% fewer main-thread cycles.
+After relaunching processes for each pair and pinning the main thread
+to CPU 0, the median went from 2.680 to 2.692 s. Instructions fell
+1.18% but cycles were flat. CL-PPCRE cycles fell in both batches.
+Babel cycles rose 2.33% in the second batch and median time rose from
+200 to 262 ms. Allocation matched within each pair.
+
+[Startup samples](small-frames-f63d1ea1-start.csv) include process
+launch, compiling a summation function, checking 499500 and exit on
+CPU 2. Group zero warms the file cache. The trial passed bootstrap,
+88 library cases, template tests, default promotion and three targeted
+recovery tests on Linux x86-64. The full cold and self-host suites
+passed on f63d1ea1 before this experiment.
+
 ## Clean build recheck of 850901eb
 
 ![Six fresh CL-JSON comparison groups](restart-clean.svg)
