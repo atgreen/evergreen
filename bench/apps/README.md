@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [structure tests](#branching-directly-on-structure-tests),
+New results appear first. Jump to [dynamic bindings](#direct-slots-for-dynamic-bindings),
+[structure tests](#branching-directly-on-structure-tests),
 [optional arguments](#passing-optional-arguments-in-registers),
 [reusing registers across branches](#reusing-registers-across-branches),
 [direct character codes and byte-vector entry checks](#direct-character-codes-and-byte-vector-entry-checks),
@@ -20,6 +21,116 @@ New results appear first. Jump to [structure tests](#branching-directly-on-struc
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct slots for dynamic bindings
+
+![Warmed CL-JSON and restart validation times](binding-requests.svg)
+
+**Restart validation ran faster in 46 of 48 paired rounds.** The median
+paired reductions were 2.32% and 3.20% in separate launches. CL-JSON
+was 1.42% and 1.87% faster by paired medians, but both intervals
+include zero. An earlier run under counters went the other way.
+**The CL-JSON timing effect remains uncertain.**
+
+| Warmed request | ec36c6fd | Candidate | SBCL 2.6.11 | Candidate / SBCL | Time gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON A | 3.323 s | 3.289 s | 1.414 s | 2.33× | +1.7% |
+| CL-JSON B | 3.431 s | 3.312 s | 1.427 s | 2.32× | +6.0% |
+| Restart rows A | 136.29 ms | 133.30 ms | 25.96 ms | 5.13× | +2.7% |
+| Restart rows B | 137.04 ms | 132.71 ms | 25.99 ms | 5.11× | +3.9% |
+
+[Request times](binding-requests.csv) are unprofiled. CPU 4 on shared
+x86-64 Linux, 12 warmups per fresh process and all six execution orders
+per group. A started SBCL first. B started the baseline first. Medians
+by build and the fraction of the EGCL to SBCL gap closed use the same
+formula as the [structure comparison](#branching-directly-on-structure-tests).
+Chart intervals use 10,000 resamples of paired rounds within each launch,
+with seed 5066. Shared machine load and variation between processes
+remain sources of uncertainty.
+
+The baseline is the tree merged in #1540. The default compiler promoted
+the same 44 CL-JSON and 24 library functions before timing.
+[Restart validation](restart-rows.lisp) processes 550,000 rows, installs
+restarts and checks the total after handling out-of-range values.
+Four application and four library functions stayed at T2. This workload
+isolates the effect on restarts. Its remaining gap is over 5×.
+
+### Following the control calls
+
+In the [previous CL-JSON profile](structure-flames.csv), encoding alists
+accounted for 34.3% of user CPU time. The list encoder tries one encoding
+and can invoke a restart to choose another. We traced 56 of 3,255 CPU
+samples through binding a symbol and another 56 through unwinding.
+These costs span several callers. The two operations together put an
+upper bound of about 3.4% on their direct contribution in that capture.
+
+The installed code for `ENCODE-JSON-LIST-GUESSING-ENCODER` illustrates
+the difference. SBCL saves the old value on its binding stack and
+updates the indexed cell in the thread. EGCL passes the owner, symbol
+and value to the runtime and checks for a pending transfer. Offsets
+are hexadecimal. The two implementations use different calling
+conventions.
+
+```asm
+ EGCL T2                                SBCL 2.6.11
+ 33c  mov  %rbp,%rsi                    d3  mov  $0x1e8,%r14d
+ 33f  mov  $0x11,%edx                   d9  mov  (%r14,%r13,1),%rax
+ 344  mov  -0x78(%rbp),%rcx             dd  mov  0x10(%r13),%r15
+ 34b  mov  -0x60(%rbp),%r8              e1  add  $0x10,%r15
+ 352  mov  %r15,%rdi                    e5  mov  %r15,0x10(%r13)
+ 355  call *0xa0(%r15)                  e9  mov  %rax,-0x10(%r15)
+ 35c  cmpq $0,0x10(%r15)                ed  mov  %r14d,-0x8(%r15)
+ 361  jne  0x114b                       f1  mov  %rcx,(%r14,%r13,1)
+```
+
+EGCL still makes that call. Previously, the runtime calculated the
+height of a sparse tree and followed or created a path for every
+indexed binding. Now it checks one of eight slots using the low three
+index bits. An empty slot or a matching full index avoids the tree.
+Colliding indexes still use the tree. The collector visits both the
+active value and any shadowed value needed on return or unwind.
+
+[Separate counters and samples](binding-samples.csv) come from an
+additional counter request followed by an EGCL request sampled every
+499,979 main-thread user instructions. Both restart launches retired
+6.01% fewer instructions. Samples in the binding table, indexed read
+and binding helpers dropped from 372 to 160 and from 360 to 157.
+Inlining can move samples between helpers, so we also report the
+enclosing control dispatcher separately. CL-JSON retired
+4.52% and 4.88% fewer instructions. Samples in symbol cell lookup,
+resident value lookup and value reads together also fell from 4,958 to
+2,948 and from 5,128 to 2,828. Those paths varied across launches, so
+we cannot attribute the whole difference to binding.
+
+### Application checks
+
+The earlier [counter screen](binding-counters.csv) timed six rounds
+under hardware counters on the same CPU. Negative changes mean fewer
+cycles or instructions. The CL-JSON time regression in this screen
+occurred despite lower cycle counts in all six rounds.
+
+| Workload | Before | Trial | SBCL | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 2.958 s | 3.060 s | 1.429 s | −0.75% | −0.44% |
+| Restart validation | 150.21 ms | 145.35 ms | 32.35 ms | −3.32% | −6.01% |
+| UTF-8/16, Babel | 171.76 ms | 174.17 ms | 73.35 ms | +0.13% | +0.001% |
+| CL-PPCRE | 509.83 ms | 504.19 ms | 122.79 ms | +0.41% | −0.23% |
+
+All eight Babel converters and 42 CL-PPCRE functions were stable at
+T2 after 18 and 96 warmups respectively. Neither control showed a
+convincing speedup.
+
+![CL-JSON CPU profiles for indexed bindings](binding-flames.svg)
+
+[Profile breakdown](binding-flames.csv) compares the preceding EGCL
+and SBCL traces with a new capture under the same settings. Frame
+pointers, 20 warmups, one counter request and two calls sampled at
+997 Hz. Bar widths use a common CPU time scale. The captures were
+made at different times and serve to locate work.
+Encoding alists still accounts for 34.8% of the candidate's CPU
+time, about 1.14 s against 0.24 s in SBCL. The share in the control
+dispatcher rose from 6.08% to 6.55%. Faster bindings leave most of
+this path intact.
 
 ## Branching directly on structure tests
 

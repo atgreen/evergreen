@@ -438,7 +438,11 @@ impl<'a> Chain<'a> {
             .iter_mut()
             .flat_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => std::slice::from_mut(tag),
-                Kind::Binding(Undo::Shadow { previous, .. }) => std::slice::from_mut(previous),
+                Kind::Binding(Undo::Direct {
+                    previous: Some(previous),
+                    ..
+                })
+                | Kind::Binding(Undo::Shadow { previous, .. }) => std::slice::from_mut(previous),
                 Kind::Fresh { pair, .. } => pair.as_mut_slice(),
                 _ => &mut [],
             })

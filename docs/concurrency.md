@@ -523,10 +523,18 @@ need integration. Bootstrap symbol and callable objects remain pinned.
 Linux x86-64 baseline code accepts local SPECIAL declarations on required
 parameters, LET, LET* and free references. Within one bootstrap session
 the symbol pool supplies indexes. Each window owns atomic global cells.
-Each invocation owns an initially empty [radix table](../runtime/src/code/specials.rs)
+Each invocation owns an empty [binding table](../runtime/src/code/specials.rs)
 and a control chain. The execution prefix points to the chain. Generated
 code currently calls noncollecting helpers for reads, writes and binding
 changes. Direct unbound reads propagate bootstrap error token 7.
+
+The first binding in each of eight slots stores the full symbol index
+and value directly. A nested binding of the same index saves the old
+value in its control record. An index with the same low three bits uses
+the sparse radix tree if the slot belongs to another symbol. Bindings
+unwind in reverse order, so the slot owner outlives all collisions.
+The collector traces live values in both locations and saved values in
+the control records. The table moves with its execution on a switch.
 
 For SYMBOL-VALUE, BOUNDP, SET and MAKUNBOUND, check the tagged address
 against the pinned symbol pool bounds and stride. Recover the pool index

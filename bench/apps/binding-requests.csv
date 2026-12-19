@@ -1,0 +1,181 @@
+app,warmups,round,order,build,elapsed_seconds
+CL-JSON A,12,1,1,sbcl,1.40142
+CL-JSON A,12,1,2,after,3.281113
+CL-JSON A,12,1,3,before,3.099391
+CL-JSON A,12,2,1,sbcl,1.435985
+CL-JSON A,12,2,2,before,3.463904
+CL-JSON A,12,2,3,after,3.333492
+CL-JSON A,12,3,1,after,3.297269
+CL-JSON A,12,3,2,sbcl,1.442154
+CL-JSON A,12,3,3,before,3.273596
+CL-JSON A,12,4,1,after,3.420391
+CL-JSON A,12,4,2,before,3.18164
+CL-JSON A,12,4,3,sbcl,1.344087
+CL-JSON A,12,5,1,before,3.479279
+CL-JSON A,12,5,2,sbcl,1.101441
+CL-JSON A,12,5,3,after,2.964303
+CL-JSON A,12,6,1,before,3.371447
+CL-JSON A,12,6,2,after,3.251193
+CL-JSON A,12,6,3,sbcl,1.427466
+CL-JSON B,12,1,1,before,3.410294
+CL-JSON B,12,1,2,after,3.339159
+CL-JSON B,12,1,3,sbcl,1.418022
+CL-JSON B,12,2,1,before,3.489034
+CL-JSON B,12,2,2,sbcl,1.428686
+CL-JSON B,12,2,3,after,3.125956
+CL-JSON B,12,3,1,after,3.050713
+CL-JSON B,12,3,2,before,3.452628
+CL-JSON B,12,3,3,sbcl,1.434546
+CL-JSON B,12,4,1,after,3.299468
+CL-JSON B,12,4,2,sbcl,1.43961
+CL-JSON B,12,4,3,before,3.140106
+CL-JSON B,12,5,1,sbcl,1.426046
+CL-JSON B,12,5,2,before,3.486894
+CL-JSON B,12,5,3,after,3.428872
+CL-JSON B,12,6,1,sbcl,1.424377
+CL-JSON B,12,6,2,after,3.323551
+CL-JSON B,12,6,3,before,3.035946
+Restart rows A,12,1,1,sbcl,0.031524
+Restart rows A,12,1,2,after,0.13336
+Restart rows A,12,1,3,before,0.13783
+Restart rows A,12,2,1,sbcl,0.026341
+Restart rows A,12,2,2,before,0.081938
+Restart rows A,12,2,3,after,0.066394
+Restart rows A,12,3,1,after,0.065473
+Restart rows A,12,3,2,sbcl,0.013711
+Restart rows A,12,3,3,before,0.067133
+Restart rows A,12,4,1,after,0.067236
+Restart rows A,12,4,2,before,0.067968
+Restart rows A,12,4,3,sbcl,0.013412
+Restart rows A,12,5,1,before,0.133965
+Restart rows A,12,5,2,sbcl,0.026214
+Restart rows A,12,5,3,after,0.133362
+Restart rows A,12,6,1,before,0.138269
+Restart rows A,12,6,2,after,0.13468
+Restart rows A,12,6,3,sbcl,0.0264
+Restart rows A,12,7,1,sbcl,0.024834
+Restart rows A,12,7,2,after,0.11519
+Restart rows A,12,7,3,before,0.068697
+Restart rows A,12,8,1,sbcl,0.013516
+Restart rows A,12,8,2,before,0.066851
+Restart rows A,12,8,3,after,0.072413
+Restart rows A,12,9,1,after,0.133878
+Restart rows A,12,9,2,sbcl,0.029694
+Restart rows A,12,9,3,before,0.137095
+Restart rows A,12,10,1,after,0.13412
+Restart rows A,12,10,2,before,0.136924
+Restart rows A,12,10,3,sbcl,0.02629
+Restart rows A,12,11,1,before,0.13612
+Restart rows A,12,11,2,sbcl,0.025937
+Restart rows A,12,11,3,after,0.084028
+Restart rows A,12,12,1,before,0.067416
+Restart rows A,12,12,2,after,0.067326
+Restart rows A,12,12,3,sbcl,0.025865
+Restart rows A,12,13,1,sbcl,0.02434
+Restart rows A,12,13,2,after,0.133244
+Restart rows A,12,13,3,before,0.137164
+Restart rows A,12,14,1,sbcl,0.026206
+Restart rows A,12,14,2,before,0.136224
+Restart rows A,12,14,3,after,0.134617
+Restart rows A,12,15,1,after,0.133591
+Restart rows A,12,15,2,sbcl,0.026049
+Restart rows A,12,15,3,before,0.1361
+Restart rows A,12,16,1,after,0.133904
+Restart rows A,12,16,2,before,0.137034
+Restart rows A,12,16,3,sbcl,0.025945
+Restart rows A,12,17,1,before,0.135823
+Restart rows A,12,17,2,sbcl,0.025927
+Restart rows A,12,17,3,after,0.132898
+Restart rows A,12,18,1,before,0.137043
+Restart rows A,12,18,2,after,0.133584
+Restart rows A,12,18,3,sbcl,0.028963
+Restart rows A,12,19,1,sbcl,0.024672
+Restart rows A,12,19,2,after,0.132437
+Restart rows A,12,19,3,before,0.137548
+Restart rows A,12,20,1,sbcl,0.026043
+Restart rows A,12,20,2,before,0.135831
+Restart rows A,12,20,3,after,0.133769
+Restart rows A,12,21,1,after,0.132954
+Restart rows A,12,21,2,sbcl,0.025941
+Restart rows A,12,21,3,before,0.136361
+Restart rows A,12,22,1,after,0.134032
+Restart rows A,12,22,2,before,0.137318
+Restart rows A,12,22,3,sbcl,0.025978
+Restart rows A,12,23,1,before,0.136939
+Restart rows A,12,23,2,sbcl,0.025917
+Restart rows A,12,23,3,after,0.132962
+Restart rows A,12,24,1,before,0.137376
+Restart rows A,12,24,2,after,0.134256
+Restart rows A,12,24,3,sbcl,0.026175
+Restart rows B,12,1,1,before,0.136937
+Restart rows B,12,1,2,after,0.133724
+Restart rows B,12,1,3,sbcl,0.02616
+Restart rows B,12,2,1,before,0.136878
+Restart rows B,12,2,2,sbcl,0.025926
+Restart rows B,12,2,3,after,0.132458
+Restart rows B,12,3,1,after,0.132872
+Restart rows B,12,3,2,before,0.138155
+Restart rows B,12,3,3,sbcl,0.026044
+Restart rows B,12,4,1,after,0.13265
+Restart rows B,12,4,2,sbcl,0.025947
+Restart rows B,12,4,3,before,0.137002
+Restart rows B,12,5,1,sbcl,0.026043
+Restart rows B,12,5,2,before,0.136795
+Restart rows B,12,5,3,after,0.133694
+Restart rows B,12,6,1,sbcl,0.025972
+Restart rows B,12,6,2,after,0.132105
+Restart rows B,12,6,3,before,0.138199
+Restart rows B,12,7,1,before,0.137749
+Restart rows B,12,7,2,after,0.133864
+Restart rows B,12,7,3,sbcl,0.02589
+Restart rows B,12,8,1,before,0.136957
+Restart rows B,12,8,2,sbcl,0.025979
+Restart rows B,12,8,3,after,0.132456
+Restart rows B,12,9,1,after,0.133714
+Restart rows B,12,9,2,before,0.13913
+Restart rows B,12,9,3,sbcl,0.02876
+Restart rows B,12,10,1,after,0.131481
+Restart rows B,12,10,2,sbcl,0.02634
+Restart rows B,12,10,3,before,0.136617
+Restart rows B,12,11,1,sbcl,0.024295
+Restart rows B,12,11,2,before,0.067129
+Restart rows B,12,11,3,after,0.065864
+Restart rows B,12,12,1,sbcl,0.013282
+Restart rows B,12,12,2,after,0.0962
+Restart rows B,12,12,3,before,0.138715
+Restart rows B,12,13,1,before,0.137981
+Restart rows B,12,13,2,after,0.134023
+Restart rows B,12,13,3,sbcl,0.026623
+Restart rows B,12,14,1,before,0.137935
+Restart rows B,12,14,2,sbcl,0.025206
+Restart rows B,12,14,3,after,0.132301
+Restart rows B,12,15,1,after,0.132648
+Restart rows B,12,15,2,before,0.138446
+Restart rows B,12,15,3,sbcl,0.026214
+Restart rows B,12,16,1,after,0.132478
+Restart rows B,12,16,2,sbcl,0.025914
+Restart rows B,12,16,3,before,0.136609
+Restart rows B,12,17,1,sbcl,0.025866
+Restart rows B,12,17,2,before,0.136493
+Restart rows B,12,17,3,after,0.133801
+Restart rows B,12,18,1,sbcl,0.029256
+Restart rows B,12,18,2,after,0.132033
+Restart rows B,12,18,3,before,0.137896
+Restart rows B,12,19,1,before,0.137084
+Restart rows B,12,19,2,after,0.13387
+Restart rows B,12,19,3,sbcl,0.02628
+Restart rows B,12,20,1,before,0.136985
+Restart rows B,12,20,2,sbcl,0.025799
+Restart rows B,12,20,3,after,0.132766
+Restart rows B,12,21,1,after,0.132839
+Restart rows B,12,21,2,before,0.138166
+Restart rows B,12,21,3,sbcl,0.026035
+Restart rows B,12,22,1,after,0.133011
+Restart rows B,12,22,2,sbcl,0.026009
+Restart rows B,12,22,3,before,0.137004
+Restart rows B,12,23,1,sbcl,0.025961
+Restart rows B,12,23,2,before,0.136726
+Restart rows B,12,23,3,after,0.133438
+Restart rows B,12,24,1,sbcl,0.026269
+Restart rows B,12,24,2,after,0.132323
+Restart rows B,12,24,3,before,0.138677
