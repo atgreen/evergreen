@@ -3027,9 +3027,10 @@
                   (unless (or checks force-exit inline-encoder osr-entries (cfg-origins cfg))
                     (destructuring-bind (operations count drain) detail
                       (x64-exact-rest-stores machine operations count drain))))
-                 (:bind-results
+                 ((:bind-results :tail-results)
                   ;; No intervening split, entry or exit may touch the
                   ;; result registers before they reach the binder.
+                  ;; :TAIL-RESULTS asks the same question without recording.
                   (let* ((bind detail)
                          (key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
                          (after (gethash key (assignment-recipes plan))))
@@ -3041,7 +3042,7 @@
                                    (and after
                                         (loop for (home loc) in (frame-recipe-sources after)
                                               always (equal loc (list :slot home))))))
-                      (setf register-call id))))
+                      (if (eq phase :tail-results) t (setf register-call id)))))
                  (:double-map (emit-double-map c detail load store))
                  (:octet-sum (emit-octet-sum c detail load store))
                  (:double-reduce (emit-double-reduction c detail load store))
