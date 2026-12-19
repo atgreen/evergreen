@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [optional arguments](#passing-optional-arguments-in-registers),
+New results appear first. Jump to [structure tests](#branching-directly-on-structure-tests),
+[optional arguments](#passing-optional-arguments-in-registers),
 [reusing registers across branches](#reusing-registers-across-branches),
 [direct character codes and byte-vector entry checks](#direct-character-codes-and-byte-vector-entry-checks),
 [shifts and byte writes](#shifts-and-byte-writes), [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
@@ -19,6 +20,123 @@ New results appear first. Jump to [optional arguments](#passing-optional-argumen
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Branching directly on structure tests
+
+![Warmed times for CL-JSON and YASON](structure-requests.svg)
+
+The x86-64 change removes work in the three stream routines. **CL-JSON
+elapsed time remains inconclusive.** Across two independent launches,
+the share of the three routines fell from 9.09% to 8.17% of sampled
+instructions. Other parts of the application moved in the opposite
+direction. In B, the three stream routines lost 398 samples while
+`%RESIDENT-VALUE`, `Chain::read_value` and `symbol_cell` gained 447.
+Those symbols cover multiple operations. The samples cannot attribute
+the whole difference to cache misses.
+
+| Warmed request | ea7e1dde | Candidate | SBCL 2.6.11 | Candidate / SBCL | Time gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON A | 3.347 s | 3.399 s | 1.434 s | 2.37× | −2.7% |
+| CL-JSON B | 2.996 s | 2.936 s | 1.379 s | 2.13× | +3.7% |
+| YASON A | 173.61 ms | 173.47 ms | 25.35 ms | 6.84× | +0.1% |
+| YASON B | 176.26 ms | 177.31 ms | 25.20 ms | 7.04× | −0.7% |
+| YASON C | 174.20 ms | 173.51 ms | 25.04 ms | 6.93× | +0.5% |
+| YASON D | 174.57 ms | 175.76 ms | 25.32 ms | 6.94× | −0.8% |
+
+[Raw request times](structure-requests.csv) include every measured round.
+Each row above shows separate medians. Gap closed is the reduction in
+the EGCL median divided by the original difference from SBCL. The
+chart pairs requests within a round, takes the median percentage
+reduction and gives a 95% percentile interval from 10,000 resamples
+of whole rounds (seed 5066). This can differ in sign from comparing
+separate medians. A and C started the baseline first. B and D started
+SBCL first. Each group rotated all six orders on CPU 4 on a shared Linux
+host. CL-JSON retained 44 automatic T2 entries and 24 library entries
+after 12 warmups in both processes. YASON retained 12 T2 application
+functions in each launch, exercised the same T2 `%WRITE-CHAR` and checked
+the encoded result on every request.
+
+### What the generated code does
+
+In the earlier [CL-JSON profile](optional-flames.csv), encoding alists
+took 963 ms of user CPU per request against 242 ms for SBCL. Reading
+JSON strings took 257 ms against 110 ms. Both paths repeatedly check
+stream layouts. SBCL's `WRITE-CHAR` branches on the stream layout at
+offsets 44–48 (hex), then reads the next field at 4e. EGCL used to
+construct a Lisp truth value and test it again. Here is the successful
+path through the installed T2 `%WRITE-CHAR` on x86-64, with addresses
+relative to the function entry.
+
+```asm
+  ea7e1dde                          candidate
+  48  mov  truth(%rip),%rdx         48  lea  -5(%rbx),%r11d
+  4f  mov  %rbx,%rax                4c  test $15,%r11b
+  52  mov  %eax,%r11d               50  jne  miss
+  55  and  $15,%r11d                56  cmpl $95,-5(%rbx)
+  59  cmp  $5,%r11d                 5d  jne  miss
+  5d  jne  make_nil                 63  mov  19(%rbx),%rdx
+  63  cmpl $95,-5(%rax)
+  6a  je   79
+  79  mov  %rdx,%rax
+  7c  mov  %rax,%rdx
+  7f  cmp  32(%r15),%rdx
+  83  je   miss
+  89  mov  %rbx,%rax
+  8c  mov  19(%rax),%rdx
+```
+
+Only a single accepted layout, a known non-NIL success value, an
+uninterrupted fallthrough and a dead Boolean result qualify. A
+proven layout permits reading from the original register. The field
+itself is read anew. T2 code sizes fell from 939 to 889 bytes for
+`%WRITE-CHAR`, 3,237 to 3,137 for `%READ-CHAR` and 3,176 to 3,084
+for `%PEEK-CHAR`. No calling convention changed.
+
+[Separate counters and instruction samples](structure-samples.csv)
+come from one additional request per process for user-mode counters,
+then a further request per EGCL process sampled every 499,979 retired
+instructions on the main thread. A used 0.81% fewer instructions and
+1.25% fewer cycles. B used 0.10% more instructions and 1.42% more
+cycles. Neither launch changed the installed T2 set.
+
+### Independent checks and CPU profiles
+
+The [four-application screen](structure-counters.csv) ran six warmed
+rounds under hardware counters before the final compiler refactoring.
+The three installed stream routines matched the final build after
+normalizing RIP-relative addresses. These are separate measurements
+from the unprofiled timings above. Negative changes mean less work
+or time.
+
+| Workload | Before | Trial | SBCL | Time change | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | 2.132 s | 2.180 s | 0.818 s | +2.26% | −2.26% | −1.69% |
+| UTF-8/16, Babel | 93.86 ms | 95.69 ms | 47.23 ms | +1.96% | −0.20% | −0.02% |
+| CL-PPCRE | 528.94 ms | 468.01 ms | 123.28 ms | −11.52% | −0.18% | +0.001% |
+| YASON | 102.08 ms | 100.93 ms | 28.42 ms | −1.12% | −1.81% | −0.38% |
+
+Babel's eight converters and 42 CL-PPCRE functions stayed at T2.
+Their instruction counts were nearly unchanged. Host speed varied
+enough to make the apparent CL-PPCRE gain and Babel slowdown unreliable.
+In YASON A, the candidate also promoted `%SLOT-OFFSET` after setup.
+B through D used 24 warmups instead of 18. All 16 library T2 names
+matched and stayed stable. The candidate was slower in both launches
+that started SBCL first and faster in C. This leaves a possible small
+regression. The intervals within each launch understate the uncertainty
+across launches.
+
+![CL-JSON CPU profiles on a common time scale](structure-flames.svg)
+
+[CPU time by path](structure-flames.csv) uses two profiled calls
+after 20 warmups and a counter request. The baseline and SBCL traces
+come from the preceding comparison. The candidate used the same
+frame-pointer build settings and 997 Hz sampling. The three captures
+ran at different times. Use the paired measurements for timing claims.
+The three stream routines accounted for 5.41% and 5.01% of CPU samples,
+but together took about 147 ms before and 168 ms in the slower
+candidate capture. The share in `%RESIDENT-VALUE` increased from
+0.83% to 1.94%. Encoding alists remains the widest named path,
+at 34.3% of the candidate's CPU time.
 
 ## Passing optional arguments in registers
 

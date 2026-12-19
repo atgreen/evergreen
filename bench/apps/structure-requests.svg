@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1150" height="1074" viewBox="0 0 1150 1074" font-family="DejaVu Sans, sans-serif" fill="#16324a">
+  <rect x="0" y="0" width="1150.00" height="1074" rx="3" fill="#f8fafc" />
+  <title>Warmed requests on the x86-64 structure test trial</title>
+  <text x="32" y="44" fill="#16324a" font-size="27" font-weight="700">Exact structure tests  /  Unprofiled application times</text>
+  <text x="32" y="79" fill="#16324a" font-size="17" font-weight="400">Median times on a shared Linux host, CPU 4. Each workload has its own scale. Shorter is faster.</text>
+  <rect x="32" y="108" width="18.00" height="15" rx="3" fill="#476483" />
+  <text x="57" y="122" fill="#16324a" font-size="16" font-weight="400">EGCL ea7e1dde</text>
+  <rect x="252" y="108" width="18.00" height="15" rx="3" fill="#177658" />
+  <text x="277" y="122" fill="#16324a" font-size="16" font-weight="400">EGCL candidate</text>
+  <rect x="472" y="108" width="18.00" height="15" rx="3" fill="#ac621d" />
+  <text x="497" y="122" fill="#16324a" font-size="16" font-weight="400">SBCL 2.6.11</text>
+  <text x="782" y="122" fill="#16324a" font-size="16" font-weight="700">Paired time reduction</text>
+  <text x="32" y="175" fill="#16324a" font-size="19" font-weight="700">CL-JSON A</text>
+  <text x="32" y="204" fill="#16324a" font-size="15" font-weight="400">12 warmups, 6 rounds</text>
+  <text x="32" y="230" fill="#16324a" font-size="15" font-weight="700">2.37× SBCL time</text>
+  <rect x="247" y="160" width="393.93" height="19" rx="3" fill="#476483" />
+  <text x="660" y="176" fill="#16324a" font-size="16" font-weight="400">3.347 s</text>
+  <rect x="247" y="185" width="400.00" height="19" rx="3" fill="#177658" />
+  <text x="660" y="201" fill="#16324a" font-size="16" font-weight="400">3.399 s</text>
+  <rect x="247" y="210" width="168.73" height="19" rx="3" fill="#ac621d" />
+  <text x="660" y="226" fill="#16324a" font-size="16" font-weight="400">1.434 s</text>
+  <text x="782" y="175" fill="#16324a" font-size="19" font-weight="700">+1.09%</text>
+  <text x="782" y="203" fill="#16324a" font-size="15" font-weight="400">95% interval -14.49% to +8.05%</text>
+  <text x="782" y="229" fill="#16324a" font-size="15" font-weight="400">Faster in 4 of 6 rounds</text>
+  <rect x="32" y="259" width="1082.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="311" fill="#16324a" font-size="19" font-weight="700">CL-JSON B</text>
+  <text x="32" y="340" fill="#16324a" font-size="15" font-weight="400">12 warmups, 6 rounds</text>
+  <text x="32" y="366" fill="#16324a" font-size="15" font-weight="700">2.13× SBCL time</text>
+  <rect x="247" y="296" width="400.00" height="19" rx="3" fill="#476483" />
+  <text x="660" y="312" fill="#16324a" font-size="16" font-weight="400">2.996 s</text>
+  <rect x="247" y="321" width="392.07" height="19" rx="3" fill="#177658" />
+  <text x="660" y="337" fill="#16324a" font-size="16" font-weight="400">2.936 s</text>
+  <rect x="247" y="346" width="184.12" height="19" rx="3" fill="#ac621d" />
+  <text x="660" y="362" fill="#16324a" font-size="16" font-weight="400">1.379 s</text>
+  <text x="782" y="311" fill="#16324a" font-size="19" font-weight="700">+1.49%</text>
+  <text x="782" y="339" fill="#16324a" font-size="15" font-weight="400">95% interval -39.80% to +19.23%</text>
+  <text x="782" y="365" fill="#16324a" font-size="15" font-weight="400">Faster in 3 of 6 rounds</text>
+  <rect x="32" y="395" width="1082.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="447" fill="#16324a" font-size="19" font-weight="700">YASON A</text>
+  <text x="32" y="476" fill="#16324a" font-size="15" font-weight="400">18 warmups, 24 rounds</text>
+  <text x="32" y="502" fill="#16324a" font-size="15" font-weight="700">6.84× SBCL time</text>
+  <rect x="247" y="432" width="400.00" height="19" rx="3" fill="#476483" />
+  <text x="660" y="448" fill="#16324a" font-size="16" font-weight="400">173.6 ms</text>
+  <rect x="247" y="457" width="399.67" height="19" rx="3" fill="#177658" />
+  <text x="660" y="473" fill="#16324a" font-size="16" font-weight="400">173.5 ms</text>
+  <rect x="247" y="482" width="58.40" height="19" rx="3" fill="#ac621d" />
+  <text x="660" y="498" fill="#16324a" font-size="16" font-weight="400">25.3 ms</text>
+  <text x="782" y="447" fill="#16324a" font-size="19" font-weight="700">-0.10%</text>
+  <text x="782" y="475" fill="#16324a" font-size="15" font-weight="400">95% interval -0.35% to +0.62%</text>
+  <text x="782" y="501" fill="#16324a" font-size="15" font-weight="400">Faster in 11 of 24 rounds</text>
+  <rect x="32" y="531" width="1082.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="583" fill="#16324a" font-size="19" font-weight="700">YASON B</text>
+  <text x="32" y="612" fill="#16324a" font-size="15" font-weight="400">24 warmups, 24 rounds</text>
+  <text x="32" y="638" fill="#16324a" font-size="15" font-weight="700">7.04× SBCL time</text>
+  <rect x="247" y="568" width="397.62" height="19" rx="3" fill="#476483" />
+  <text x="660" y="584" fill="#16324a" font-size="16" font-weight="400">176.3 ms</text>
+  <rect x="247" y="593" width="400.00" height="19" rx="3" fill="#177658" />
+  <text x="660" y="609" fill="#16324a" font-size="16" font-weight="400">177.3 ms</text>
+  <rect x="247" y="618" width="56.84" height="19" rx="3" fill="#ac621d" />
+  <text x="660" y="634" fill="#16324a" font-size="16" font-weight="400">25.2 ms</text>
+  <text x="782" y="583" fill="#16324a" font-size="19" font-weight="700">-0.64%</text>
+  <text x="782" y="611" fill="#16324a" font-size="15" font-weight="400">95% interval -0.85% to -0.11%</text>
+  <text x="782" y="637" fill="#16324a" font-size="15" font-weight="400">Faster in 7 of 24 rounds</text>
+  <rect x="32" y="667" width="1082.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="719" fill="#16324a" font-size="19" font-weight="700">YASON C</text>
+  <text x="32" y="748" fill="#16324a" font-size="15" font-weight="400">24 warmups, 24 rounds</text>
+  <text x="32" y="774" fill="#16324a" font-size="15" font-weight="700">6.93× SBCL time</text>
+  <rect x="247" y="704" width="400.00" height="19" rx="3" fill="#476483" />
+  <text x="660" y="720" fill="#16324a" font-size="16" font-weight="400">174.2 ms</text>
+  <rect x="247" y="729" width="398.41" height="19" rx="3" fill="#177658" />
+  <text x="660" y="745" fill="#16324a" font-size="16" font-weight="400">173.5 ms</text>
+  <rect x="247" y="754" width="57.49" height="19" rx="3" fill="#ac621d" />
+  <text x="660" y="770" fill="#16324a" font-size="16" font-weight="400">25.0 ms</text>
+  <text x="782" y="719" fill="#16324a" font-size="19" font-weight="700">+0.69%</text>
+  <text x="782" y="747" fill="#16324a" font-size="15" font-weight="400">95% interval +0.09% to +1.01%</text>
+  <text x="782" y="773" fill="#16324a" font-size="15" font-weight="400">Faster in 17 of 24 rounds</text>
+  <rect x="32" y="803" width="1082.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="855" fill="#16324a" font-size="19" font-weight="700">YASON D</text>
+  <text x="32" y="884" fill="#16324a" font-size="15" font-weight="400">24 warmups, 24 rounds</text>
+  <text x="32" y="910" fill="#16324a" font-size="15" font-weight="700">6.94× SBCL time</text>
+  <rect x="247" y="840" width="397.29" height="19" rx="3" fill="#476483" />
+  <text x="660" y="856" fill="#16324a" font-size="16" font-weight="400">174.6 ms</text>
+  <rect x="247" y="865" width="400.00" height="19" rx="3" fill="#177658" />
+  <text x="660" y="881" fill="#16324a" font-size="16" font-weight="400">175.8 ms</text>
+  <rect x="247" y="890" width="57.63" height="19" rx="3" fill="#ac621d" />
+  <text x="660" y="906" fill="#16324a" font-size="16" font-weight="400">25.3 ms</text>
+  <text x="782" y="855" fill="#16324a" font-size="19" font-weight="700">-0.59%</text>
+  <text x="782" y="883" fill="#16324a" font-size="15" font-weight="400">95% interval -1.41% to -0.26%</text>
+  <text x="782" y="909" fill="#16324a" font-size="15" font-weight="400">Faster in 5 of 24 rounds</text>
+  <rect x="32" y="939" width="1082.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="982" fill="#16324a" font-size="16" font-weight="400">Each round runs all three builds once. Run order rotates through all six permutations. Positive is faster.</text>
+  <text x="32" y="1010" fill="#16324a" font-size="16" font-weight="400">The interval resamples paired rounds in the same processes. Each row is a fresh launch.</text>
+  <text x="32" y="1038" fill="#16324a" font-size="16" font-weight="400">YASON A had one extra library promotion in the candidate. Warmup and setup are excluded.</text>
+</svg>
