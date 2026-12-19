@@ -1,5 +1,42 @@
 # Application comparison with SBCL
 
+## Reusing binary method history at c673a214
+
+![Log field extraction before and after receiver history reuse and on SBCL](flame-receiver-c673a214.svg)
+
+[The log parser](log-fields.lisp) loads after workloads/ppcre/run.lisp.
+Call `(bench-app::check-response-fields)` for 100 passes over 1,000
+preformatted lines. Each pass scans two fields per line, parses them
+in place and contributes to checked totals. Six requests after ten
+warmups used 1.46, 1.24 and 0.28 main-thread user seconds respectively.
+The stacks include 118, 91 and 4 samples missing the workload root.
+
+Before this change, SCAN went through a second cache even after EGCL
+had proved that only the receiver affects selection. SBCL's 475-byte
+effective method had one static call. EGCL's general T1
+%CACHED-APPLICABLE alone had 39 in 4,352 bytes. Reusing the existing
+receiver history reduced samples under that function from 80/727 to
+15/613. The side-table lookup %PROFILE-EXTRA fell from 36 samples to
+zero. Most scanner work remains.
+
+[Unprofiled pairs with hardware counters](receiver-c673a214.csv)
+alternated checked requests in two persistent processes per workload.
+The second batch reversed starting order. Main threads were pinned
+after request one to CPU 2 then CPU 4. Median paired changes over
+requests 2–6 follow in batch order. Negative numbers mean less work.
+
+| Workload | Instructions | Cycles | Elapsed |
+|---|---:|---:|---:|
+| Log fields | −22.2%, −10.1% | −24.8%, −13.9% | −25.2%, −13.6% |
+| CL-PPCRE | −4.1%, −4.1% | −5.2%, −5.6% | −17.1%, −5.3% |
+| CL-JSON | −0.3%, −0.3% | −1.4%, −0.9% | −1.8%, +8.5% |
+
+Only the second log field batch excluded zero in a 95% paired
+bootstrap interval for elapsed time (−18.6% to −11.2%, 10,000 resamples).
+CL-JSON remains about 3.19× SBCL in the longer post-merge comparison.
+A separate PARSE-INTEGER experiment changed direction between fresh
+processes and was discarded.
+
 ## Why hot library code stayed in T1 at 430b91c4
 
 ![Twelfth request with default and broader T2 selection and SBCL](flame-retention-430b91c4.svg)
