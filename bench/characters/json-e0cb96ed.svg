@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="582" viewBox="0 0 1100 582" font-family="DejaVu Sans,sans-serif" fill="#172c40"><title>Fresh process comparison with the original EGCL baseline</title><rect width="1100" height="582" fill="#f9fbfd"/>
+<text x="31" y="43" font-size="28" font-weight="700">JSON round trips   /   Fresh processes</text>
+<text x="31" y="76" font-size="16" font-weight="400">Median time in seconds. Dots show individual requests. Each workload has its own scale. Shorter is faster.</text>
+<text x="31" y="122" font-size="21" font-weight="700">CL-JSON</text>
+<text x="221" y="122" font-size="18" font-weight="700">75.0% lower median vs eeef5066     ·     2.99× SBCL</text>
+<text x="31" y="170" font-size="16" font-weight="400">EGCL eeef5066</text>
+<rect x="221" y="154" width="705.67" height="20" fill="#8596ab"/>
+<circle cx="950.00" cy="164" r="4.2" stroke="white" fill="#172c40"><title>17.593079 s</title></circle>
+<circle cx="931.25" cy="164" r="4.2" stroke="white" fill="#172c40"><title>17.140564 s</title></circle>
+<circle cx="928.87" cy="164" r="4.2" stroke="white" fill="#172c40"><title>17.083066 s</title></circle>
+<circle cx="910.49" cy="164" r="4.2" stroke="white" fill="#172c40"><title>16.639648 s</title></circle>
+<circle cx="925.93" cy="164" r="4.2" stroke="white" fill="#172c40"><title>17.012272 s</title></circle>
+<circle cx="900.50" cy="164" r="4.2" stroke="white" fill="#172c40"><title>16.398544 s</title></circle>
+<circle cx="926.67" cy="164" r="4.2" stroke="white" fill="#172c40"><title>17.030151 s</title></circle>
+<text x="971" y="170" font-size="17" font-weight="700">17.0302 s</text>
+<text x="31" y="215" font-size="16" font-weight="400">EGCL e0cb96ed</text>
+<rect x="221" y="199" width="176.39" height="20" fill="#007d70"/>
+<circle cx="384.02" cy="209" r="4.2" stroke="white" fill="#172c40"><title>3.934303 s</title></circle>
+<circle cx="397.39" cy="209" r="4.2" stroke="white" fill="#172c40"><title>4.256879 s</title></circle>
+<circle cx="396.61" cy="209" r="4.2" stroke="white" fill="#172c40"><title>4.237961 s</title></circle>
+<circle cx="398.45" cy="209" r="4.2" stroke="white" fill="#172c40"><title>4.282394 s</title></circle>
+<circle cx="398.89" cy="209" r="4.2" stroke="white" fill="#172c40"><title>4.293007 s</title></circle>
+<circle cx="398.87" cy="209" r="4.2" stroke="white" fill="#172c40"><title>4.292666 s</title></circle>
+<circle cx="394.22" cy="209" r="4.2" stroke="white" fill="#172c40"><title>4.180462 s</title></circle>
+<text x="971" y="215" font-size="17" font-weight="700">4.2569 s</text>
+<text x="31" y="260" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="221" y="244" width="58.97" height="20" fill="#5264b5"/>
+<circle cx="272.75" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.248953 s</title></circle>
+<circle cx="280.45" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.434702 s</title></circle>
+<circle cx="280.03" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.424558 s</title></circle>
+<circle cx="279.97" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.423199 s</title></circle>
+<circle cx="279.96" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.422889 s</title></circle>
+<circle cx="280.18" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.428304 s</title></circle>
+<circle cx="274.01" cy="254" r="4.2" stroke="white" fill="#172c40"><title>1.279298 s</title></circle>
+<text x="971" y="260" font-size="17" font-weight="700">1.4232 s</text>
+<text x="31" y="327" font-size="21" font-weight="700">YASON</text>
+<text x="221" y="327" font-size="18" font-weight="700">89.4% lower median vs eeef5066     ·     6.75× SBCL</text>
+<text x="31" y="375" font-size="16" font-weight="400">EGCL eeef5066</text>
+<rect x="221" y="359" width="655.53" height="20" fill="#8596ab"/>
+<circle cx="874.41" cy="369" r="4.2" stroke="white" fill="#172c40"><title>3.870451 s</title></circle>
+<circle cx="777.65" cy="369" r="4.2" stroke="white" fill="#172c40"><title>3.297301 s</title></circle>
+<circle cx="842.29" cy="369" r="4.2" stroke="white" fill="#172c40"><title>3.680152 s</title></circle>
+<circle cx="950.00" cy="369" r="4.2" stroke="white" fill="#172c40"><title>4.318179 s</title></circle>
+<circle cx="930.75" cy="369" r="4.2" stroke="white" fill="#172c40"><title>4.204143 s</title></circle>
+<circle cx="878.65" cy="369" r="4.2" stroke="white" fill="#172c40"><title>3.895515 s</title></circle>
+<text x="971" y="375" font-size="17" font-weight="700">3.8830 s</text>
+<text x="31" y="420" font-size="16" font-weight="400">EGCL e0cb96ed</text>
+<rect x="221" y="404" width="69.56" height="20" fill="#007d70"/>
+<circle cx="282.63" cy="414" r="4.2" stroke="white" fill="#172c40"><title>0.365032 s</title></circle>
+<circle cx="290.70" cy="414" r="4.2" stroke="white" fill="#172c40"><title>0.412850 s</title></circle>
+<circle cx="290.29" cy="414" r="4.2" stroke="white" fill="#172c40"><title>0.410405 s</title></circle>
+<circle cx="290.42" cy="414" r="4.2" stroke="white" fill="#172c40"><title>0.411219 s</title></circle>
+<circle cx="291.39" cy="414" r="4.2" stroke="white" fill="#172c40"><title>0.416933 s</title></circle>
+<circle cx="290.76" cy="414" r="4.2" stroke="white" fill="#172c40"><title>0.413210 s</title></circle>
+<text x="971" y="420" font-size="17" font-weight="700">0.4120 s</text>
+<text x="31" y="465" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="221" y="449" width="10.30" height="20" fill="#5264b5"/>
+<circle cx="233.16" cy="459" r="4.2" stroke="white" fill="#172c40"><title>0.072000 s</title></circle>
+<circle cx="231.30" cy="459" r="4.2" stroke="white" fill="#172c40"><title>0.061000 s</title></circle>
+<circle cx="231.30" cy="459" r="4.2" stroke="white" fill="#172c40"><title>0.061000 s</title></circle>
+<circle cx="231.30" cy="459" r="4.2" stroke="white" fill="#172c40"><title>0.061000 s</title></circle>
+<circle cx="231.30" cy="459" r="4.2" stroke="white" fill="#172c40"><title>0.061000 s</title></circle>
+<circle cx="231.30" cy="459" r="4.2" stroke="white" fill="#172c40"><title>0.061000 s</title></circle>
+<text x="971" y="465" font-size="17" font-weight="700">0.0610 s</text>
+<text x="31" y="519" font-size="15" font-weight="400">CL-JSON used seven randomized groups on CPUs 4–5. YASON used six alternating groups on CPUs 8–9.</text>
+<text x="31" y="548" font-size="15" font-weight="400">Linux x86-64   ·   Shared host   ·   Each group ran all three implementations on the same CPU pair.</text>
+</svg>

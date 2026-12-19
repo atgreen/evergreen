@@ -1,5 +1,27 @@
 # Application comparison with SBCL
 
+## Full suite at e0cb96ed
+
+![Application elapsed time and memory across sixteen workloads](comparison.svg)
+
+All [96 samples](suite-samples-e0cb96ed.csv) passed. The [medians](comparison.tsv)
+cover three fresh processes per workload and implementation on CPUs 0–1.
+EGCL led on five workloads, including both warm pixel and audio loops.
+It retained more memory after collection on all 16. For CL-JSON, median
+retained memory was 360 MiB against 35 MiB on SBCL.
+
+The largest elapsed deficits were CL-JSON (4.171 vs 1.423 s), gzip
+compression and decompression (1.103 vs 0.067 s), and CL-PPCRE matching
+(1.062 vs 0.232 s). Babel took 10.8× SBCL’s time. The new log workload
+took 0.364 vs 0.103 s. The timing for starting a REPL includes startup.
+Only the three compile rows include building dependencies.
+
+The [separate baseline comparison](../characters/json-e0cb96ed.svg)
+showed a 75.0% CL-JSON reduction and an 89.4% YASON reduction against
+eeef5066. The runs used a shared x86-64 Linux host. Parts of the SBCL
+suite overlapped the baseline comparison on other CPU pairs. Compare
+implementations within the same experiment.
+
 ## Character case tests at e0cb96ed
 
 ![Case-preserving replacement and CL-JSON elapsed time](case-wall-e0cb96ed.svg)
@@ -1274,9 +1296,9 @@ owners the intervals included zero.
 
 ## Full suite at 8c551e6d
 
-![Elapsed time, peak and retained memory across fourteen workloads](comparison.svg)
+![Elapsed time, peak and retained memory across fourteen workloads](comparison-8c551e6d.svg)
 
-All [28 rows](comparison.tsv) passed three fresh runs on CPUs 0–1.
+All [28 rows](comparison-8c551e6d.tsv) passed three fresh runs on CPUs 0–1.
 EGCL led on four workloads including Ironclad compilation. SBCL
 used less memory after collection on all fourteen. The full cold
 suite passed and all 25 self-host modules matched SBCL in T1 and T2.
