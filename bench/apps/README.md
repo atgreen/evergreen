@@ -1,5 +1,37 @@
 # Application comparison with SBCL
 
+## Character streams across decoding and encoding at 002cccc6
+
+![Extra user CPU time by path](gap-002cccc6.svg)
+
+The [matched flamegraphs](flame-warm-002cccc6.svg) put 1.439 s of
+extra CPU time in decoding, 1.189 s in encoding and 0.494 s in GC.
+Within decoding, reading strings accounted for 396 ms of the gap,
+object keys 355 ms and tokens 245 ms. Within encoding, writing
+association lists accounted for 867 ms. [Phase totals](flame-warm-002cccc6.csv)
+assign each sample once at each level.
+
+Both paths operate on character streams. Counting a stack once if it
+contains READ-CHAR, PEEK-CHAR, UNREAD-CHAR, WRITE-CHAR or the SBCL
+string stream character callbacks gives 384 ms for EGCL and 87 ms
+for SBCL outside GC. This overlaps the phases above and excludes
+inlined work that leaves no frame.
+
+In the same x86-64 JIT dumps, T2 %WRITE-CHAR occupied 1,279 bytes
+with 12 static calls. At offset 0xe1 a check of the accessor binding
+guards the field load at 0xee. A miss calls the function at 0x103.
+There are six such binding comparisons. SBCL WRITE-CHAR occupied
+359 bytes with two calls, plus a separate 160-byte string output
+callback. T2 %READ-CHAR occupied 4,136 bytes with 41 calls, compared
+with 646 bytes and six calls in the SBCL wrapper. These counts
+include cold paths.
+
+Request 12 followed 11 checked requests in each process on CPUs 2–3.
+EGCL with frame pointers recorded 1,955 samples over 4.080 main-thread
+user seconds, SBCL 2.6.11 recorded 474 over 0.900. Median stack depths
+were 56 and 32. Unknown leaves accounted for 24 and seven samples.
+Use the release comparisons below for elapsed time.
+
 ## Keyword lookup after integrating main at 661b3830
 
 ![Two comparisons of keyword lookup across three applications](keyword-591feaa4.svg)
