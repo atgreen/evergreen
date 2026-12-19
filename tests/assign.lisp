@@ -1160,6 +1160,19 @@
       (setf (machine-op-no-overflow op) t)
       (allocation-must-fail m (machine-function-assignment m)))))
 
+(let* ((hot (make-fragment :start 2 :end 4 :weight 5))
+       (pieces (list (make-fragment :start 0 :end 2 :weight 1) hot
+                     (make-fragment :start 4 :end 6 :weight 1)))
+       (bank '((:reg 2) (:reg 3)))
+       (occupied (vector nil nil #*001000 #*010001)))
+  ;; Cover the hotter fragment even when the first register fits more
+  ;; pieces. Keep bank order on a tie, and allow a fully blocked bank.
+  (assert (equal '(:reg 3) (partial-family-register pieces bank occupied)))
+  (setf (fragment-weight hot) 2)
+  (assert (equal '(:reg 2) (partial-family-register pieces bank occupied)))
+  (setf (aref occupied 2) #*111111 (aref occupied 3) #*111111)
+  (assert (null (partial-family-register pieces bank occupied))))
+
 ;; Copying each sum into the next accumulator must cost no moves.
 ;; If the old accumulator is also returned, its interval interferes.
 (dolist (keep '(nil t))

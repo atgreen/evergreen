@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title" width="1120" height="700" viewBox="0 0 1120 700" font-family="DejaVu Sans,sans-serif"><title id="title">Warmed T2 register allocation, Babel timing trials against SBCL</title><rect width="100%" height="100%" fill="white"/>
+<text x="26" y="38" font-size="25" font-weight="700" fill="#233c53">Babel  /  Reusing registers across branches</text>
+<text x="26" y="70" font-size="15" font-weight="400" fill="#233c53">Warmed times in milliseconds   ·   Shorter is faster   ·   Compare within each row on this shared machine</text>
+<rect x="26" y="90" width="20.00" height="15" fill="#556f8b" rx="2"/>
+<text x="55" y="103" font-size="15" font-weight="600" fill="#233c53">EGCL before</text>
+<rect x="196" y="90" width="20.00" height="15" fill="#187554" rx="2"/>
+<text x="225" y="103" font-size="15" font-weight="600" fill="#233c53">EGCL after</text>
+<rect x="366" y="90" width="20.00" height="15" fill="#ad622b" rx="2"/>
+<text x="395" y="103" font-size="15" font-weight="600" fill="#233c53">SBCL</text>
+<text x="26" y="145" font-size="18" font-weight="700" fill="#233c53">Prototype</text>
+<text x="26" y="186" font-size="15" font-weight="400" fill="#233c53">1</text>
+<rect x="54" y="162" width="174.88" height="12" fill="#556f8b" rx="2"/>
+<text x="234.88478" y="173" font-size="12" font-weight="400" fill="#233c53">88.8</text>
+<rect x="54" y="176" width="164.67" height="12" fill="#187554" rx="2"/>
+<text x="224.66934500000002" y="187" font-size="12" font-weight="400" fill="#233c53">83.6</text>
+<rect x="54" y="190" width="80.80" height="12" fill="#ad622b" rx="2"/>
+<text x="140.802505" y="201" font-size="12" font-weight="400" fill="#233c53">41.0</text>
+<text x="26" y="239" font-size="15" font-weight="400" fill="#233c53">2</text>
+<rect x="54" y="215" width="209.98" height="12" fill="#556f8b" rx="2"/>
+<text x="269.975405" y="226" font-size="12" font-weight="400" fill="#233c53">106.6</text>
+<rect x="54" y="229" width="321.82" height="12" fill="#187554" rx="2"/>
+<text x="381.81526" y="240" font-size="12" font-weight="400" fill="#233c53">163.4</text>
+<rect x="54" y="243" width="128.15" height="12" fill="#ad622b" rx="2"/>
+<text x="188.151455" y="254" font-size="12" font-weight="400" fill="#233c53">65.1</text>
+<text x="26" y="292" font-size="15" font-weight="400" fill="#233c53">3</text>
+<rect x="54" y="268" width="344.49" height="12" fill="#556f8b" rx="2"/>
+<text x="404.48601999999994" y="279" font-size="12" font-weight="400" fill="#233c53">174.9</text>
+<rect x="54" y="282" width="324.07" height="12" fill="#187554" rx="2"/>
+<text x="384.069925" y="293" font-size="12" font-weight="400" fill="#233c53">164.5</text>
+<rect x="54" y="296" width="128.35" height="12" fill="#ad622b" rx="2"/>
+<text x="188.34747000000002" y="307" font-size="12" font-weight="400" fill="#233c53">65.2</text>
+<text x="26" y="345" font-size="15" font-weight="400" fill="#233c53">4</text>
+<rect x="54" y="321" width="342.90" height="12" fill="#556f8b" rx="2"/>
+<text x="402.89721499999996" y="332" font-size="12" font-weight="400" fill="#233c53">174.1</text>
+<rect x="54" y="335" width="322.96" height="12" fill="#187554" rx="2"/>
+<text x="382.95786" y="346" font-size="12" font-weight="400" fill="#233c53">163.9</text>
+<rect x="54" y="349" width="129.68" height="12" fill="#ad622b" rx="2"/>
+<text x="189.682145" y="360" font-size="12" font-weight="400" fill="#233c53">65.8</text>
+<text x="26" y="398" font-size="15" font-weight="400" fill="#233c53">5</text>
+<rect x="54" y="374" width="343.35" height="12" fill="#556f8b" rx="2"/>
+<text x="403.34538999999995" y="385" font-size="12" font-weight="400" fill="#233c53">174.3</text>
+<rect x="54" y="388" width="324.81" height="12" fill="#187554" rx="2"/>
+<text x="384.812615" y="399" font-size="12" font-weight="400" fill="#233c53">164.9</text>
+<rect x="54" y="402" width="125.81" height="12" fill="#ad622b" rx="2"/>
+<text x="185.80715500000002" y="413" font-size="12" font-weight="400" fill="#233c53">63.9</text>
+<text x="26" y="451" font-size="15" font-weight="400" fill="#233c53">6</text>
+<rect x="54" y="427" width="345.29" height="12" fill="#556f8b" rx="2"/>
+<text x="405.292735" y="438" font-size="12" font-weight="400" fill="#233c53">175.3</text>
+<rect x="54" y="441" width="323.21" height="12" fill="#187554" rx="2"/>
+<text x="383.21396" y="452" font-size="12" font-weight="400" fill="#233c53">164.1</text>
+<rect x="54" y="455" width="127.55" height="12" fill="#ad622b" rx="2"/>
+<text x="187.55356" y="466" font-size="12" font-weight="400" fill="#233c53">64.7</text>
+<text x="26" y="503" font-size="15" font-weight="600" fill="#233c53">Median of groups     174.17   /   164.00   /   64.90 ms</text>
+<text x="26" y="535" font-size="15" font-weight="600" fill="#233c53">Paired reduction    5.83%     ·     Remaining gap    2.52×</text>
+<text x="574" y="145" font-size="18" font-weight="700" fill="#233c53">Final allocator</text>
+<text x="574" y="186" font-size="15" font-weight="400" fill="#233c53">1</text>
+<rect x="602" y="162" width="345.47" height="12" fill="#556f8b" rx="2"/>
+<text x="953.47299" y="173" font-size="12" font-weight="400" fill="#233c53">175.4</text>
+<rect x="602" y="176" width="321.70" height="12" fill="#187554" rx="2"/>
+<text x="929.6950899999999" y="187" font-size="12" font-weight="400" fill="#233c53">163.3</text>
+<rect x="602" y="190" width="123.58" height="12" fill="#ad622b" rx="2"/>
+<text x="731.583025" y="201" font-size="12" font-weight="400" fill="#233c53">62.7</text>
+<text x="574" y="239" font-size="15" font-weight="400" fill="#233c53">2</text>
+<rect x="602" y="215" width="343.41" height="12" fill="#556f8b" rx="2"/>
+<text x="951.4113849999999" y="226" font-size="12" font-weight="400" fill="#233c53">174.3</text>
+<rect x="602" y="229" width="322.85" height="12" fill="#187554" rx="2"/>
+<text x="930.854435" y="240" font-size="12" font-weight="400" fill="#233c53">163.9</text>
+<rect x="602" y="243" width="129.73" height="12" fill="#ad622b" rx="2"/>
+<text x="737.73041" y="254" font-size="12" font-weight="400" fill="#233c53">65.9</text>
+<text x="574" y="292" font-size="15" font-weight="400" fill="#233c53">3</text>
+<rect x="602" y="268" width="291.32" height="12" fill="#556f8b" rx="2"/>
+<text x="899.3196599999999" y="279" font-size="12" font-weight="400" fill="#233c53">147.9</text>
+<rect x="602" y="282" width="323.79" height="12" fill="#187554" rx="2"/>
+<text x="931.78526" y="293" font-size="12" font-weight="400" fill="#233c53">164.4</text>
+<rect x="602" y="296" width="70.15" height="12" fill="#ad622b" rx="2"/>
+<text x="678.1517" y="307" font-size="12" font-weight="400" fill="#233c53">35.6</text>
+<text x="574" y="345" font-size="15" font-weight="400" fill="#233c53">4</text>
+<rect x="602" y="321" width="342.51" height="12" fill="#556f8b" rx="2"/>
+<text x="950.5130650000001" y="332" font-size="12" font-weight="400" fill="#233c53">173.9</text>
+<rect x="602" y="335" width="323.43" height="12" fill="#187554" rx="2"/>
+<text x="931.4346" y="346" font-size="12" font-weight="400" fill="#233c53">164.2</text>
+<rect x="602" y="349" width="129.69" height="12" fill="#ad622b" rx="2"/>
+<text x="737.69101" y="360" font-size="12" font-weight="400" fill="#233c53">65.8</text>
+<text x="574" y="398" font-size="15" font-weight="400" fill="#233c53">5</text>
+<rect x="602" y="374" width="172.22" height="12" fill="#556f8b" rx="2"/>
+<text x="780.21543" y="385" font-size="12" font-weight="400" fill="#233c53">87.4</text>
+<rect x="602" y="388" width="187.51" height="12" fill="#187554" rx="2"/>
+<text x="795.50854" y="399" font-size="12" font-weight="400" fill="#233c53">95.2</text>
+<rect x="602" y="402" width="77.32" height="12" fill="#ad622b" rx="2"/>
+<text x="685.323485" y="413" font-size="12" font-weight="400" fill="#233c53">39.3</text>
+<text x="574" y="451" font-size="15" font-weight="400" fill="#233c53">6</text>
+<rect x="602" y="427" width="290.27" height="12" fill="#556f8b" rx="2"/>
+<text x="898.266695" y="438" font-size="12" font-weight="400" fill="#233c53">147.3</text>
+<rect x="602" y="441" width="162.78" height="12" fill="#187554" rx="2"/>
+<text x="770.782085" y="452" font-size="12" font-weight="400" fill="#233c53">82.6</text>
+<rect x="602" y="455" width="79.67" height="12" fill="#ad622b" rx="2"/>
+<text x="687.669755" y="466" font-size="12" font-weight="400" fill="#233c53">40.4</text>
+<text x="574" y="503" font-size="15" font-weight="600" fill="#233c53">Median of groups     160.87   /   163.59   /   51.59 ms</text>
+<text x="574" y="535" font-size="15" font-weight="600" fill="#233c53">Paired reduction    5.78%     ·     Remaining gap    2.49×</text>
+<text x="26" y="592" font-size="18" font-weight="700" fill="#233c53">All 12 groups    /    5.83% median paired time reduction    ·    EGCL took 2.50× as long as SBCL</text>
+<text x="26" y="634" font-size="15" font-weight="400" fill="#233c53">Each group used three fresh processes, 16 warmups each and 10 alternating rounds pinned to CPU 4.</text>
+<text x="26" y="662" font-size="15" font-weight="400" fill="#233c53">All eight Babel converters stayed in T2. The second prototype group shows unusually variable timings.</text>
+</svg>
