@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="918" viewBox="0 0 1080 918" font-family="DejaVu Sans,sans-serif" fill="#152c41"><title>Warm elapsed time after stream and integer output changes</title><rect width="1080" height="918" fill="#fafbfc"/>
+<text x="32" y="45" font-size="28" font-weight="700">Stream classification and integer output</text>
+<text x="32" y="78" font-size="16" font-weight="400">Warm elapsed time in milliseconds. Shorter bars are faster. Each workload has its own scale.</text>
+<text x="32" y="126" font-size="21" font-weight="700">YASON encoding</text>
+<text x="748" y="126" font-size="16" font-weight="600">EGCL takes 7.51× SBCL time</text>
+<text x="33" y="163" font-size="16" font-weight="400">EGCL 6972d007</text>
+<rect x="204" y="144" width="685.00" height="25" fill="#96a7bf"/>
+<text x="901" y="163" font-size="16" font-weight="700">262.7 ms</text>
+<text x="33" y="202" font-size="16" font-weight="400">EGCL a5a47d5b</text>
+<rect x="204" y="183" width="491.12" height="25" fill="#097c76"/>
+<text x="707" y="202" font-size="16" font-weight="700">188.3 ms</text>
+<text x="33" y="241" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="204" y="222" width="65.43" height="25" fill="#cf8d39"/>
+<text x="281" y="241" font-size="16" font-weight="700">25.1 ms</text>
+<text x="32" y="315" font-size="21" font-weight="700">Hexadecimal offsets</text>
+<text x="748" y="315" font-size="16" font-weight="600">EGCL takes 2.76× SBCL time</text>
+<text x="33" y="352" font-size="16" font-weight="400">EGCL 6972d007</text>
+<rect x="204" y="333" width="685.00" height="25" fill="#96a7bf"/>
+<text x="901" y="352" font-size="16" font-weight="700">30.7 ms</text>
+<text x="33" y="391" font-size="16" font-weight="400">EGCL a5a47d5b</text>
+<rect x="204" y="372" width="457.58" height="25" fill="#097c76"/>
+<text x="674" y="391" font-size="16" font-weight="700">20.5 ms</text>
+<text x="33" y="430" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="204" y="411" width="165.53" height="25" fill="#cf8d39"/>
+<text x="382" y="430" font-size="16" font-weight="700">7.4 ms</text>
+<text x="32" y="504" font-size="21" font-weight="700">Storage dispatch</text>
+<text x="748" y="504" font-size="16" font-weight="600">EGCL takes 4.36× SBCL time</text>
+<text x="33" y="541" font-size="16" font-weight="400">EGCL 6972d007</text>
+<rect x="204" y="522" width="685.00" height="25" fill="#96a7bf"/>
+<text x="901" y="541" font-size="16" font-weight="700">28.4 ms</text>
+<text x="33" y="580" font-size="16" font-weight="400">EGCL a5a47d5b</text>
+<rect x="204" y="561" width="624.86" height="25" fill="#097c76"/>
+<text x="841" y="580" font-size="16" font-weight="700">25.9 ms</text>
+<text x="33" y="619" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="204" y="600" width="143.17" height="25" fill="#cf8d39"/>
+<text x="359" y="619" font-size="16" font-weight="700">5.9 ms</text>
+<text x="32" y="693" font-size="21" font-weight="700">Field count</text>
+<text x="748" y="693" font-size="16" font-weight="600">EGCL takes 6.07× SBCL time</text>
+<text x="33" y="730" font-size="16" font-weight="400">EGCL 6972d007</text>
+<rect x="204" y="711" width="664.55" height="25" fill="#96a7bf"/>
+<text x="881" y="730" font-size="16" font-weight="700">28.6 ms</text>
+<text x="33" y="769" font-size="16" font-weight="400">EGCL a5a47d5b</text>
+<rect x="204" y="750" width="685.00" height="25" fill="#097c76"/>
+<text x="901" y="769" font-size="16" font-weight="700">29.5 ms</text>
+<text x="33" y="808" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="204" y="789" width="112.88" height="25" fill="#cf8d39"/>
+<text x="329" y="808" font-size="16" font-weight="700">4.9 ms</text>
+<text x="32" y="877" font-size="15" font-weight="400">Median of 24 warm runs per version across two CPU placements. Each run checks its result.</text>
+<text x="32" y="901" font-size="15" font-weight="400">Each process ran one warmup before the measured series. First-request times are in the accompanying CSV.</text>
+</svg>
