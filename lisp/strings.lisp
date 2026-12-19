@@ -50,9 +50,27 @@
     (26 . "Sub") (27 . "Esc") (28 . "Fs") (29 . "Gs") (30 . "Rs") (31 . "Us")
     (32 . "Space") (127 . "Rubout")))
 
+;;; SBCL's names for the C1 controls, #x80 to #x9F. NIL keeps UXX.
+(defvar *c1-names*
+  #(nil nil "Break-Permitted" "No-Break-Permitted" nil "Next-Line" "Start-Selected-Area"
+    "End-Selected-Area" "Character-Tabulation-Set" "Character-Tabulation-With-Justification"
+    "Line-Tabulation-Set" "Partial-Line-Forward" "Partial-Line-Backward" "Reverse-Linefeed"
+    "Single-Shift-Two" "Single-Shift-Three" "Device-Control-String" "Private-Use-One"
+    "Private-Use-Two" "Set-Transmit-State" "Cancel-Character" "Message-Waiting"
+    "Start-Guarded-Area" "End-Guarded-Area" "Start-String" nil "Single-Character-Introducer"
+    "Control-Sequence-Introducer" "String-Terminator" "Operating-System-Command"
+    "Privacy-Message" "Application-Program-Command"))
+
+;;; As SBCL: the control names above; beyond ASCII the Unicode name, with
+;;; underscores for spaces (NO-BREAK_SPACE), or else UXXXX. Printing ASCII
+;;; characters have no name.
 (defun %char-name (c)
-  (let ((entry (%assoc-scan (lambda (code) (eq code (char-code c))) (%char-names) nil nil nil)))
-    (if entry (cdr entry) nil)))
+  (let* ((code (char-code c))
+         (entry (%assoc-scan (lambda (x) (eq x code)) (%char-names) nil nil nil)))
+    (cond (entry (cdr entry))
+          ((< code 128) nil)
+          ((< code 160) (or (svref *c1-names* (- code 128)) (format nil "U~X" code)))
+          (t (or (egcl-prim:foreign-operation 21 0 code) (format nil "U~X" code))))))
 
 (defun %name-char (name)
   (let* ((text (string name))
@@ -67,8 +85,16 @@
           ((and (> (length text) 1) (%char-equal (char text 0) #\U))
            (let* ((start (if (eq (char text 1) #\+) 2 1))
                   (code (%parse-hex text start)))
-             (if code (code-char code) nil)))
-          (t nil))))
+             (if code (code-char code) (%unicode-name-char text))))
+          (t (%unicode-name-char text)))))
+
+(defun %unicode-name-char (text)
+  ;; A C1 control's name, or any Unicode name, ignoring case.
+  (let ((c1 (position text *c1-names* :test (lambda (a b) (and b (%string-equal a b))))))
+    (if c1
+        (code-char (+ 128 c1))
+        (let ((code (egcl-prim:foreign-operation 21 1 text)))
+          (if code (code-char code) nil)))))
 
 (defun %parse-hex (text start)
   (let ((n (length text)) (value 0))

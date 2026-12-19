@@ -23,17 +23,25 @@ done
 # arithmetic; exact fixnum operations that cannot allocate; stores into
 # nursery conses; a compare-and-swap of a fixnum into an old vector
 # (access-43/0x4); APPLY spreading a list (EXTEND-VALUES, which no longer
-# locks at all); FBOUNDP and SYMBOL-FUNCTION of image functions
-# (symbol-9, READ-FUNCTION); and x86-64 short PROGV lists (locked_control).
-# EGCL_LOCK_TRACE counts the locked fallbacks.
+# locks at all), FBOUNDP and SYMBOL-FUNCTION of image functions
+# (symbol-9, READ-FUNCTION), bignum kernels and printed digits (locked_key),
+# character hashing, comparison and copying (locked_install), and x86-64
+# short PROGV lists (locked_control). EGCL_LOCK_TRACE counts fallbacks.
 trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector 0)))
   (egcl-ext:gc :full t)
   (mapc (function egcl-thread:join-thread)
         (loop repeat 4 collect
           (egcl-thread:make-thread
             (lambda ()
-              (let ((s 0) (f 0.0))
+              (let ((s 0) (f 0.0) (h (make-hash-table :test (quote equal)))
+                    (name (copy-seq "thread-name")) (copy (make-string 11)))
+                (setf (gethash name h) 1)
                 (dotimes (i 300000 s)
+                  (incf s (gethash name h))
+                  (incf s (logcount (logxor (expt 2 70) i)))
+                  (incf s (length (format nil "~D" (+ (expt 2 70) i))))
+                  (when (string= (replace copy name) name)
+                    (incf s))
                   (incf s (mod i 7))
                   (setq f (* 1.5 (mod i 3)))
                   (let ((c (list 0 0)))
@@ -55,7 +63,7 @@ if ! grep -qx LOCK-PROBE-DONE <<<"$trace"; then
     tail -20 <<<"$trace"
     status=1
 fi
-for site in locked_key locked_format locked_arithmetic locked_store_slot symbol-6 symbol-7 symbol-9 access-43/0x4 locked_extend_values locked_control; do
+for site in locked_key locked_format locked_arithmetic locked_store_slot symbol-6 symbol-7 symbol-9 access-43/0x4 locked_extend_values locked_install locked_control; do
     if [[ $site == locked_control && $(uname -m) != x86_64 ]]; then continue; fi
     locked=$(awk -v site=$site '$NF == site {n += $2} END {print n + 0}' <<<"$trace")
     if (( locked < 1000 )); then

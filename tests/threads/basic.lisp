@@ -362,3 +362,22 @@
          (let ((before (probe)))
            (fmakunbound 'uiop:getenv)
            (list before (probe)))))
+
+;; Bignum arithmetic, comparison and kernels (shifts, logical operations,
+;; division, GCD, ISQRT and printed digits) allocate in a worker's own
+;; buffer while threads run.
+;; Their results must match the main thread's, computed alone.
+(defun bignum-kernels (i)
+  (let ((big (+ (expt 3 90) i)) (other (- (expt 2 100) (* 7 i))))
+    (list (+ big other) (- big other) (* big other) (/ (* big 6) 3) (/ big 7)
+          (< big other) (= big (+ big 0)) (- most-negative-fixnum) (/ most-negative-fixnum -1)
+          (ash big 5) (ash big -40) (logand big other) (logior big other) (logxor big (- other))
+          (multiple-value-list (floor big other)) (multiple-value-list (round (- big) 1000003))
+          (gcd big (* other 12)) (isqrt big) (integer-length big) (logcount big)
+          (format nil "~D ~X ~36R" big (- big) other))))
+(check "bignum-kernels"
+       (let ((expected (loop for i below 200 collect (bignum-kernels i))))
+         (mapcar (lambda (thread) (equal (egcl-thread:join-thread thread) expected))
+                 (loop repeat 4 collect
+                   (egcl-thread:make-thread
+                    (lambda () (loop for i below 200 collect (bignum-kernels i))))))))

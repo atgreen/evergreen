@@ -303,6 +303,7 @@
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
                    (pack-local-homes core))
+                 (fit-home-limit core)
                  (let* ((descriptors (loop for op in (core-function-operations core)
                                            when (eq (second op) :structure)
                                              collect (fourth op)))
@@ -1090,7 +1091,10 @@
       (helper "STRING-UPCASE" #'string-upcase)
       (helper "SUBSEQ" #'subseq)
       (helper "REPLACE" #'replace)
-      (helper "SUBTYPEP" #'subtypep)
+      (helper "SUBTYPEP"
+              (lambda (left right &optional env)
+                (checked-environment s env)
+                (subtypep left right)))
       (helper "REDUCE"
               (lambda (fn sequence &rest options)
                 (apply #'reduce (helper-designator s fn)

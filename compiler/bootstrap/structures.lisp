@@ -72,6 +72,14 @@
           :values (loop for slot in slots for var = (getf slot :name)
                         collect (if (member var bound) var (getf slot :init))))))
 
+(defun structure-printer-option (head)
+  ;; DEFSTRUCT's (NAME option...) head: its (:PRINT-FUNCTION [printer]) or
+  ;; (:PRINT-OBJECT [printer]) option, if any. A bare keyword is not one.
+  (and (consp head)
+       (find-if (lambda (option)
+                  (and (consp option) (member (car option) '(:print-function :print-object))))
+                (cdr head))))
+
 (defun structure-plan (world form layouts)
   "Return an ordinary layout and constructor bindings. LAYOUTS maps
 target names to preceding plans. No defaults run at definition time."

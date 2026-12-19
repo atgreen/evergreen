@@ -174,6 +174,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // EGCL-POSIX: Unix calls that report their own errno.
         #[cfg(unix)]
         (Some(20), args) => unsafe { super::posix::operation(exec, args) },
+        // CHAR-NAME and NAME-CHAR beyond the control characters.
+        (Some(21), args) => unsafe { super::unicode::operation(exec, args) },
         (Some(0), &[bytes]) => {
             let Some(bytes) = fixnum(bytes).and_then(|n| usize::try_from(n).ok()) else {
                 exec.pending = exec.type_error;

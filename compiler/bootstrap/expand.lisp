@@ -499,9 +499,26 @@
         (append (ldiff body rest) (cdr rest))
         body)))
 
-(defun expander-lambda (s lambda-list body compiler-p)
+;; DEFTYPE defaults an unsupplied &OPTIONAL or &KEY parameter to * rather
+;; than NIL, unless it names its own default (CLHS DEFTYPE).
+(defun deftype-lambda-list (lambda-list)
+  ;; A dotted tail is a rest parameter and keeps its place.
+  (let ((mode nil) (out nil))
+    (loop while (consp lambda-list) do
+      (let ((p (pop lambda-list)))
+        (push (cond ((member p '(&optional &key)) (setf mode p) p)
+                    ((member p lambda-list-keywords) (setf mode nil) p)
+                    ((and mode (symbolp p)) (list p ''*))
+                    ((and mode (consp p) (null (cdr p))) (list (car p) ''*))
+                    (t p))
+              out)))
+    (nreconc out lambda-list)))
+
+(defun expander-lambda (s lambda-list body compiler-p &optional (name nil namep))
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
   ;; lambda list is retained for the target compiler in the load action.
+  ;; A named definition (DEFMACRO, DEFINE-COMPILER-MACRO, DEFTYPE,
+  ;; MACROLET, DEFINE-SETF-EXPANDER) has an implicit block NAME.
   (let ((whole (gensym)) (env (gensym)) (bindings nil)
         (pattern (copy-list lambda-list)))
     (when (eq (first pattern) '&whole)
@@ -520,9 +537,11 @@
                   `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
                        (cddr ,whole) (cdr ,whole))
                   `(cdr ,whole))
-           ,@(definition-body body))))))
+           ,@(if namep
+                 (named-function-body name body 'block)
+                 (definition-body body)))))))
 
-(defun build-expander (s lambda-list body compiler-p &optional env)
+(defun build-expander (s lambda-list body compiler-p &optional env (name nil namep))
   ;; Extended LOOP binds LOOP-FINISH to a quoted jump to its own
   ;; exit tag. A nullary local macro with exactly one quoted form
   ;; needs only the literal and the usual argument check.
@@ -534,7 +553,9 @@
         (lambda (whole environment)
           (declare (ignore environment))
           (destructuring-bind () (cdr whole) value)))
-      (let ((form (expander-lambda s lambda-list body compiler-p)))
+      (let ((form (if namep
+                      (expander-lambda s lambda-list body compiler-p name)
+                      (expander-lambda s lambda-list body compiler-p))))
         (compile-helper s (second form) (cddr form) env))))
 
 (defun call-name (s form)
@@ -639,7 +660,10 @@
                            (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
          (setf (gethash name table)
                (if modify-p (build-modify-expander s tail)
-                   (build-expander s (first tail) (rest tail) compiler-p)))
+                   (build-expander s (if (eq table (session-types s))
+                                         (deftype-lambda-list (first tail))
+                                         (first tail))
+                                   (rest tail) compiler-p nil name)))
          (when (eq table (session-macros s))
            (let ((old (assoc name (session-source-macros s))))
              (if old (setf (cdr old) (gethash name table))
@@ -679,19 +703,15 @@
            (later (and loadp (world-resident w) (session-load-initializer s) t))
            (now (and mode (runtime-registration-p s "%REGISTER-TYPE"))))
       (when (and (or now later) (symbolp name) (user-home-p w name))
-        (let ((spec (gensym "SPEC")) (mode nil))
+        (let ((spec (gensym "SPEC")))
           (process-top-level
            s `(,(intern "%REGISTER-TYPE" (world-mop-package w)) ',name
                (,(standard-name s "FUNCTION")
                 (lambda (,spec)
                   (,(standard-name s "DESTRUCTURING-BIND")
-                   ,(loop for p in lambda-list
-                          collect (cond ((member p '(&optional &key)) (setf mode p) p)
-                                        ((member p lambda-list-keywords) (setf mode nil) p)
-                                        ((and mode (symbolp p)) (list p ''*))
-                                        (t p)))
+                   ,(deftype-lambda-list lambda-list)
                    (if (consp ,spec) (cdr ,spec) nil)
-                   ,@body))))
+                   ,@(named-function-body name body (standard-name s "BLOCK"))))))
            now later))))))
 
 (defun process-top-forms (s forms mode loadp env)
@@ -733,11 +753,26 @@
             "DEFINE-CONDITION" "DEFPACKAGE" "IN-PACKAGE" "DEFSETF" "DEFINE-SETF-EXPANDER"
             "DECLAIM" "DEFINE-MODIFY-MACRO" "DEFINE-COMPILER-MACRO")))
 
+(defun top-level-wrapper-body (s form)
+  ;; The subforms of a PROGN, LOCALLY, EVAL-WHEN, MACROLET or
+  ;; SYMBOL-MACROLET, which are top-level forms when it is (CLHS 3.2.3.1).
+  (let ((op (car form)))
+    (cond ((member op (list 'progn (standard-name s "LOCALLY"))) (rest form))
+          ((member op (list (standard-name s "EVAL-WHEN") (standard-name s "MACROLET")
+                            (standard-name s "SYMBOL-MACROLET")))
+           (cddr form)))))
+
 (defun definition-form-p (s form)
+  ;; A wrapper defining a macro must also run its subforms in order, so
+  ;; later ones see the macro, as at top level. Alone, DEFMACRO compiles.
   (and (consp form)
        (or (member (car form) (definition-operators s))
-           (and (member (car form) (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")))
-                (some (lambda (x) (definition-form-p s x)) (rest form))))))
+           (some (lambda (x)
+                   (or (definition-form-p s x)
+                       (and (consp x)
+                            (member (car x) (list (standard-name s "DEFMACRO")
+                                                  (standard-name s "DEFINE-SYMBOL-MACRO"))))))
+                 (top-level-wrapper-body s form)))))
 
 ;;; EVAL of a defining form: process it at top level in the global
 ;;; environment, then return what the standard says the macro returns.
@@ -745,7 +780,8 @@
 (defun evaluate-definition (s form)
   (let ((results (multiple-value-list (evaluate-source form)))
         (op (car form)))
-    (cond ((member op (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")))
+    (cond ((member op (list 'progn (standard-name s "EVAL-WHEN") (standard-name s "LOCALLY")
+                            (standard-name s "MACROLET") (standard-name s "SYMBOL-MACROLET")))
            (values-list results))
           ((eq op (standard-name s "DEFCLASS")) (find-class (second form)))
           ((eq op (standard-name s "DEFGENERIC")) (fdefinition (second form)))
@@ -914,6 +950,24 @@
          (when loadp (register-method s (second form) (cddr form) nil))))
       ((and (world-condition-package w) (eq op (standard-name s "DEFINE-CONDITION")))
        (register-condition s form loadp (and mode (session-helper-installer s))))
+      ((and (eq op (standard-name s "DEFSTRUCT")) (structure-printer-option (second form)))
+       ;; :PRINT-FUNCTION and :PRINT-OBJECT become a PRINT-OBJECT method
+       ;; after the structure; without an argument, the default printer.
+       (destructuring-bind (head &rest body) (cdr form)
+         (let* ((option (structure-printer-option head))
+                (name (car head))
+                (stripped (list* op (cons name (remove option (cdr head) :test #'eq)) body))
+                (printer (and (consp option) (cdr option) (second option))))
+           (process-top-level s stripped mode loadp env)
+           (when (and printer (world-mop-package w))
+             (let ((object (make-symbol "OBJECT")) (stream (make-symbol "STREAM")))
+               (process-top-level
+                s `(,(standard-name s "DEFMETHOD") ,(standard-name s "PRINT-OBJECT")
+                    ((,object ,name) ,stream)
+                    (,(standard-name s "FUNCALL") (function ,printer) ,object ,stream
+                     ,@(when (eq (car option) :print-function) '(0))))
+                mode loadp env)))
+           name)))
       ((eq op (standard-name s "DEFSTRUCT"))
        (when (and (or mode (not loadp)) (not (session-helper-installer s)))
          (error "Compile-time DEFSTRUCT execution is not available"))

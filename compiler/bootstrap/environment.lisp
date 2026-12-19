@@ -125,7 +125,7 @@
               (destructuring-bind (name args &rest forms) binding
                 (setf (environment-local-functions next)
                       (remove name (environment-local-functions next) :key #'car))
-                (push (cons name (build-expander s args forms nil env))
+                (push (cons name (build-expander s args forms nil env name))
                       (environment-macros next)))
               (destructuring-bind (name expansion) binding
                 (when (or (globally-special-p s name)
@@ -320,7 +320,7 @@
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
              `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
-               ',name (function ,(expander-lambda s parameters body nil)))))
+               ',name (function ,(expander-lambda s parameters body nil name)))))
           ((and (eq op (standard-name s "DEFUN"))
                 (world-package-library (session-world s)))
            ;; Top-level definitions have their own compile/load protocol.
@@ -1386,6 +1386,16 @@
                   (expand-for-core form (checked-environment s env) :compiler-macros nil)
                 (values next (not (null origins))))))
     (install-constant-query s)
-    (helper "COMPILER-MACRO-FUNCTION"
-            (lambda (name &optional env)
-              (compiler-expander name (checked-environment s env))))))
+    ;; Callers may pass NIL for the null lexical environment (CLHS 3.1.1.3.1),
+    ;; but the built-in transforms read a compiler environment. Return a
+    ;; function that supplies this session's root for NIL, the same one
+    ;; for each expander.
+    (let ((callable (make-hash-table :test 'eq)))
+      (helper "COMPILER-MACRO-FUNCTION"
+              (lambda (name &optional env)
+                (let ((expander (compiler-expander name (checked-environment s env))))
+                  (when expander
+                    (or (gethash expander callable)
+                        (setf (gethash expander callable)
+                              (lambda (form env)
+                                (funcall expander form (checked-environment s env))))))))))))

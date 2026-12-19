@@ -721,13 +721,13 @@
   ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
     :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init
-    :reader-method :short-defsetf :declaration))
+    :reader-method :short-defsetf :declaration :long-defsetf))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
   ;; circular or shared with a pool, stay in the literal table.
   (case kind
-    ((:constant :modify :short-defsetf) 2)
+    ((:constant :modify :short-defsetf :long-defsetf) 2)
     (:generic 4)
     (:method 4)
     (:reader-method 5)
@@ -777,6 +777,12 @@
                                        (named-function-body name (cdddr form) 'block))))
                     ((and (eq op (standard-name s "DEFSETF")) (symbolp (third form)) (third form))
                      (list :short-defsetf (list name (third form)) nil))
+                    ((eq op (standard-name s "DEFSETF"))
+                     ;; The long form. The key carries the store count.
+                     (destructuring-bind (parameters stores &rest body) (cddr form)
+                       (emit-body :long-defsetf (list name (length stores))
+                                  (expander-lambda s (long-defsetf-lambda-list parameters stores)
+                                                   body nil name))))
                     ((eq op (cltl2-name s "DEFINE-DECLARATION"))
                      (emit-body :declaration name (cons 'lambda (cddr form))))
                     ((eq op 'define-modify-macro)
@@ -787,8 +793,12 @@
                                       ((eq op 'deftype) :type)
                                       ((eq op 'define-setf-expander) :place)
                                       (t :compiler-macro))
-                                name (expander-lambda s (third form) (cdddr form)
-                                                      (eq op 'define-compiler-macro))))
+                                name (expander-lambda s (if (eq op 'deftype)
+                                                            (deftype-lambda-list (third form))
+                                                            (third form))
+                                                      (cdddr form)
+                                                      (eq op 'define-compiler-macro)
+                                                      (if (consp name) (second name) name))))
                     ((member op '(:method :reader-method)) (emit-body op name (third form)))
                     ((eq op :condition) (emit-body :condition name (third form)))
                     ((eq op :layout)
@@ -1197,6 +1207,9 @@
       (:short-defsetf
        (setf (gethash (first name) (session-place-expanders s))
              (make-defsetf-expander s (list (second name)))))
+      (:long-defsetf
+       (setf (gethash (first name) (session-place-expanders s))
+             (long-defsetf-expander (second name) fn)))
       (:place (setf (gethash name (session-place-expanders s)) fn))
       (:macro (setf (gethash name (session-macros s)) fn))
       (:declaration (setf (gethash name (session-declarations s)) fn))

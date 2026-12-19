@@ -301,7 +301,7 @@
   (let ((next (expansion-step form env nil)))
     (if (eq next form) (cons 'setf (cdr form)) next)))
 
-(defun make-defsetf-expander (s args)
+(defun make-defsetf-expander (s args &optional name)
   (if (and (symbolp (car args)) (car args))
       (destructuring-bind (update &optional doc) args
         (declare (ignore doc))
@@ -311,19 +311,28 @@
             (values vars (cdr place) (list store)
                     `(,update ,@vars ,store) (cons (car place) vars)))))
       (destructuring-bind (parameters stores &rest body) args
-        (when (stringp (first body)) (pop body))
-        (let ((builder (build-expander s parameters
-                                       `((function (lambda ,stores ,@body))) nil)))
-          (lambda (place env)
-            ;; Leave literal keywords visible to the &KEY parser.
-            (let* ((vars nil) (forms nil) (news (place-temps stores))
-                   (reader (cons (car place)
-                                 (loop for arg in (cdr place) collect
-                                   (if (keywordp arg) arg
-                                       (progn (push arg forms)
-                                              (car (push (gensym "ARG") vars)))))))
-                   (writer (apply (funcall builder reader env) news)))
-              (values (nreverse vars) (nreverse forms) news writer reader)))))))
+        (long-defsetf-expander
+         (length stores)
+         (build-expander s (long-defsetf-lambda-list parameters stores) body nil nil name)))))
+
+(defun long-defsetf-lambda-list (parameters stores)
+  ;; The writer is one expander over the store variables, then the
+  ;; DEFSETF lambda list, so its declarations see both and its body has
+  ;; the implicit block ACCESS-FN, as a macro's does.
+  (append stores parameters))
+
+(defun long-defsetf-expander (store-count builder)
+  ;; BUILDER expands (ACCESS-FN store... argument...) to the writer form.
+  (lambda (place env)
+    ;; Leave literal keywords visible to the &KEY parser.
+    (let* ((vars nil) (forms nil)
+           (news (loop repeat store-count collect (gensym "STORE")))
+           (arguments (loop for arg in (cdr place) collect
+                        (if (keywordp arg) arg
+                            (progn (push arg forms)
+                                   (car (push (gensym "ARG") vars))))))
+           (writer (funcall builder (list* (car place) (append news arguments)) env)))
+      (values (nreverse vars) (nreverse forms) news writer (cons (car place) arguments)))))
 
 (defun install-place-definition (s form loadp)
   (destructuring-bind (op name &rest args) form
@@ -332,8 +341,8 @@
       (error "Invalid target SETF expander name ~S" name))
     (setf (gethash name (session-place-expanders s))
           (if (eq op (standard-name s "DEFSETF"))
-              (make-defsetf-expander s args)
-              (build-expander s (first args) (rest args) nil)))
+              (make-defsetf-expander s args name)
+              (build-expander s (first args) (rest args) nil nil name)))
     (when loadp (record-action s form))))
 
 (defun modify-binder-lambda (s definition)

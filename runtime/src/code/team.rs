@@ -488,8 +488,13 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
         let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
         roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
         chain.swap_local(&mut local);
-        let _heap = team.lock_heap();
-        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+        // While threads run, the cursor lies in this thread's own grant,
+        // which already moved the shared cursor past it: nothing to
+        // publish, and no lock to take on every park.
+        if !team.busy() {
+            let _heap = team.lock_heap();
+            unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+        }
     }
     let epoch = team.epoch();
     let (roots, closing) = team.park(exec, roots);
@@ -1351,7 +1356,19 @@ macro_rules! locked {
 
 locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
-    locked_install = super::helpers::install: (a: u32, b: *const usize, c: usize) -> usize;
+}
+
+/// INSTALL-CODE's bounded string leaves (4 copy, 5 compare, 6 hash
+/// characters) touch only the payloads of their live arguments: no
+/// allocation, no object index, no barrier (characters are immediates).
+/// Installing code and the octet copy, which reads the index, stay locked.
+unsafe extern "C" fn locked_install(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+    if matches!(mode, 4..=6) {
+        return unsafe { super::helpers::install(exec, mode, args, len) };
+    }
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap_named(super::lockstat::Site::Access(1000 + mode, 0));
+    unsafe { super::helpers::install(exec, mode, args, len) }
 }
 
 /// Reads use local bindings or a symbol's value word. Pinned writes
@@ -1402,6 +1419,24 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
     {
         unsafe { refill_if_low(exec, local) };
         if let Some(value) = unsafe { super::local_divide(exec, local, std::slice::from_raw_parts(args, len)) } {
+            return value;
+        }
+    }
+    // Other integer kernels (2) and a bignum's printed digits (3) read
+    // their operands raw; their results fit this thread's buffer.
+    if matches!(mode, 2 | 3)
+        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
+    {
+        unsafe { refill_if_low(exec, local) };
+        let words = unsafe { std::slice::from_raw_parts(args, len) };
+        let operation = match (mode, words) {
+            (2, &[op, x, ref rest @ ..]) => Some((op, x, rest)),
+            (3, &[x, ref radix @ ..]) => Some((20, x, radix)),
+            _ => None,
+        };
+        if let Some((op, x, rest)) = operation
+            && let Some(value) = unsafe { super::local_integer(&mut *exec, local, op, x, rest) }
+        {
             return value;
         }
     }
@@ -1534,6 +1569,13 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
     {
         unsafe { refill_if_low(exec, local) };
         return unsafe { super::arithmetic(exec, l, r, operation) };
+    }
+    // Integer results, bignums included, fit this thread's buffer.
+    if let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() } {
+        unsafe { refill_if_low(exec, local) };
+        if let Some(value) = unsafe { super::local_exact(&mut *exec, local, l, r, operation) } {
+            return value;
+        }
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_arithmetic"));

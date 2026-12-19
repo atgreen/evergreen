@@ -111,13 +111,23 @@
                   ((:variable :function)
                    (dolist (fact info) (apply #'add-binding-fact env kind fact))))))
              ((member key (environment-declaration-names env)))
-             ((or (tag-kind s key #'first)
-                  (and (symbolp key) (member (symbol-name key) +standard-type-names+
-                                             :test #'equal)
-                       (eq key (standard-name s (symbol-name key))))
-                  (gethash key (session-types s))
-                  (gethash key (session-layouts s))
-                  (assoc key (world-class-plans (session-world s))))
+             ;; A type specifier abbreviates (TYPE specifier . names): a
+             ;; type name, or a compound specifier such as (INTEGER 0 25)
+             ;; or (OR NULL FIXNUM), CLHS 3.3.3.
+             ((flet ((type-name-p (name &optional compound)
+                       (or (tag-kind s name #'first)
+                           (and (symbolp name)
+                                (member (symbol-name name)
+                                        (if compound
+                                            (append '("AND" "OR" "NOT" "MEMBER" "EQL" "SATISFIES" "MOD")
+                                                    +standard-type-names+)
+                                            +standard-type-names+)
+                                        :test #'equal)
+                                (eq name (standard-name s (symbol-name name))))
+                           (gethash name (session-types s))
+                           (gethash name (session-layouts s))
+                           (assoc name (world-class-plans (session-world s))))))
+                (if (consp key) (type-name-p (car key) t) (type-name-p key)))
               (dolist (name (cdr spec))
                 (add-binding-fact env :variable name 'type key)))
              (t (error "Unsupported declaration ~S" spec)))))))
@@ -149,9 +159,8 @@
                (apply #'augment-environment (checked-environment s env) options)))
     (install "PARSE-MACRO"
              (lambda (name args body &optional env)
-               (declare (ignore name))
                (checked-environment s env)
-               (expander-lambda s args body nil)))
+               (expander-lambda s args body nil name)))
     (install "ENCLOSE"
              (lambda (form &optional env)
                (unless (eq (first form) 'lambda) (error "Expected a lambda expression"))

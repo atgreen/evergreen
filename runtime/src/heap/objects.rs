@@ -646,6 +646,68 @@ fn place_vector(p: &mut impl Place, values: impl ExactSizeIterator<Item = usize>
     })
 }
 
+/// A pointer-free leaf copied whole: a bignum or a string.
+fn place_leaf(p: &mut impl Place, words: &[[usize; 2]]) -> Option<usize> {
+    p.place(words.len(), HEAP_TAG, |w| {
+        for (block, &pair) in w.iter_mut().zip(words) {
+            *block = Block(pair);
+        }
+    })
+}
+
+/// A bignum's words: a tagged signed limb count, then the magnitude.
+fn bignum_words(n: &crate::bignum::Int) -> Option<Vec<[usize; 2]>> {
+    let len = n.mag.len();
+    let count = u32::try_from(len).ok()?.checked_add(2)?;
+    let signed = isize::try_from(len).ok()?;
+    let mut words = Vec::new();
+    words.try_reserve_exact(len.div_ceil(2) + 1).ok()?;
+    words.push([
+        header(crate::abi::BIGNUM_LAYOUT, count).ok()? as usize,
+        ((if n.neg { -signed } else { signed }) << 1) as usize,
+    ]);
+    for pair in n.mag.chunks(2) {
+        words.push([pair[0] as usize, pair.get(1).copied().unwrap_or(0) as usize]);
+    }
+    Some(words)
+}
+
+/// Where the integer kernels put their results: the shared tables under
+/// the heap lock, or a thread's own buffer without it.
+pub(crate) trait Results {
+    /// A bignum; the caller has ruled out the fixnum range.
+    fn bignum(&mut self, n: &crate::bignum::Int) -> Option<usize>;
+    fn string(&mut self, text: &str) -> Option<usize>;
+    fn pair(&mut self, a: usize, b: usize) -> Option<usize>;
+}
+
+impl Results for Objects {
+    fn bignum(&mut self, n: &crate::bignum::Int) -> Option<usize> {
+        Objects::bignum(self, n)
+    }
+    fn string(&mut self, text: &str) -> Option<usize> {
+        Objects::string(self, text)
+    }
+    fn pair(&mut self, a: usize, b: usize) -> Option<usize> {
+        self.vector([a, b].into_iter())
+    }
+}
+
+/// None when the buffer is full: the caller then takes the locked path.
+impl Results for LocalObjects {
+    fn bignum(&mut self, n: &crate::bignum::Int) -> Option<usize> {
+        place_leaf(self, &bignum_words(n)?)
+    }
+    fn string(&mut self, text: &str) -> Option<usize> {
+        let packed = crate::data::PackedString::new(text)?;
+        let words: Vec<[usize; 2]> = packed.0.iter().map(|w| w.0).collect();
+        place_leaf(self, &words)
+    }
+    fn pair(&mut self, a: usize, b: usize) -> Option<usize> {
+        self.vector([a, b].into_iter())
+    }
+}
+
 fn place_instance(p: &mut impl Place, layout: u32, count: u32, slots: &[usize]) -> Option<usize> {
     let head = header(layout, count).ok()? as usize;
     let words = Object::instance_words(count)?.0;
@@ -1099,18 +1161,7 @@ impl Objects {
     /// A pointer-free leaf: a tagged signed limb count, then the
     /// magnitude. The caller has already ruled out the fixnum range.
     pub(crate) fn bignum(&mut self, n: &crate::bignum::Int) -> Option<usize> {
-        let len = n.mag.len();
-        let count = u32::try_from(len).ok()?.checked_add(2)?;
-        let signed = isize::try_from(len).ok()?;
-        let mut words = Vec::new();
-        words.try_reserve_exact(len.div_ceil(2) + 1).ok()?;
-        words.push(Block([
-            header(crate::abi::BIGNUM_LAYOUT, count).ok()? as usize,
-            ((if n.neg { -signed } else { signed }) << 1) as usize,
-        ]));
-        for pair in n.mag.chunks(2) {
-            words.push(Block([pair[0] as usize, pair.get(1).copied().unwrap_or(0) as usize]));
-        }
+        let words: Vec<Block> = bignum_words(n)?.into_iter().map(Block).collect();
         self.insert(Object::PackedVector(words.into_boxed_slice().into()))
     }
 

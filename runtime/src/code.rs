@@ -9,6 +9,7 @@ mod embedded;
 mod ffi;
 #[cfg(unix)]
 mod posix;
+mod unicode;
 mod lockstat;
 mod sockets;
 mod crypto;
@@ -622,95 +623,175 @@ unsafe extern "C" fn key_operation(
 /// # Safety
 /// The words are live tagged values from a native frame.
 unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[usize]) -> usize {
-    use crate::bignum::Round;
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    let int = |v: usize| unsafe { crate::data::integer(v) };
-    let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
-    let result = (|| {
-        // A 63-bit operand shifted by up to 62 bits fits in i128.
-        // Keep the limb path for results that need a bignum.
-        if op >> 1 == 4
-            && let Some(n) = small(x)
-            && let Some(count @ 0..=62) = rest.first().copied().and_then(small)
-            && let Some(word) = crate::data::fixnum((n as i128) << count)
-        {
-            return Some(word);
-        }
-        // Signed fixnums have one spare bit in i64, including MIN / -1.
-        if op >> 1 == 13 {
-            let q = small(x)?.checked_div(small(*rest.first()?)?)? as i128;
-            return crate::data::fixnum(q).or_else(|| integer_value(objects, &Int::from_i128(q)));
-        }
-        if op >> 1 == 10 && let Some(n) = small(x) {
-            let radix = small(*rest.first()?)?;
-            if !(2..=36).contains(&radix) {
-                return None;
-            }
-            // Even MIN-FIXNUM needs at most 63 binary digits and a sign.
-            let mut buf = [0u8; 64];
-            let mut pos = buf.len();
-            let mut magnitude = n.unsigned_abs();
-            loop {
-                pos -= 1;
-                let digit = magnitude % radix as u64;
-                buf[pos] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit as usize];
-                magnitude /= radix as u64;
-                if magnitude == 0 {
-                    break;
-                }
-            }
-            if n < 0 {
-                pos -= 1;
-                buf[pos] = b'-';
-            }
-            return objects.string(std::str::from_utf8(&buf[pos..]).ok()?);
-        }
-        let a = int(x)?;
-        let b = || rest.first().copied();
-        Some(match op >> 1 {
-            // FLOOR, CEILING, TRUNCATE and ROUND return #(quotient remainder).
-            mode @ 0..=3 => {
-                let mode = [Round::Floor, Round::Ceiling, Round::Truncate, Round::Nearest][mode];
-                let (q, r) = a.divide(&int(b()?)?, mode)?;
-                let q = integer_value(objects, &q)?;
-                let r = integer_value(objects, &r)?;
-                objects.vector([q, r].into_iter())?
-            }
-            4 => integer_value(objects, &a.ash(small(b()?)?))?,
-            5 => integer_value(objects, &a.bitop(&int(b()?)?, |p, q| p & q))?,
-            6 => integer_value(objects, &a.bitop(&int(b()?)?, |p, q| p | q))?,
-            7 => integer_value(objects, &a.bitop(&int(b()?)?, |p, q| p ^ q))?,
-            8 => crate::data::fixnum(a.integer_length() as i128)?,
-            9 => crate::data::fixnum(a.logcount() as i128)?,
-            10 => {
-                let radix = u32::try_from(small(b()?)?).ok().filter(|r| (2..=36).contains(r))?;
-                objects.string(&a.to_radix(radix))?
-            }
-            11 => integer_value(objects, &a.gcd(&int(b()?)?))?,
-            // Exact integer square root by Newton iteration from above.
-            12 if !a.neg => {
-                if a.is_zero() {
-                    return Some(0);
-                }
-                let mut x = Int::from_i128(1).ash(a.integer_length().div_ceil(2) as i64);
-                loop {
-                    let y = x.add(&a.divrem(&x)?.0).ash(-1);
-                    if y.cmp_value(&x) != std::cmp::Ordering::Less {
-                        break integer_value(objects, &x)?;
-                    }
-                    x = y;
-                }
-            }
-            _ => return None,
-        })
-    })();
-    match result {
+    match unsafe { integer_kernel(objects, op, x, rest) } {
         Some(word) => allocation_result(exec, Some(word), objects.due()),
         None => {
             exec.pending = exec.type_error;
             0
         }
     }
+}
+
+/// INTEGER-OPERATION into this thread's buffer, without the heap lock.
+/// None when the operands are invalid or the buffer is full: the caller
+/// then takes the locked path, which reports any error.
+///
+/// # Safety
+/// As for [`integer_operation`].
+unsafe fn local_integer(
+    exec: &mut Execution,
+    local: &mut crate::heap::objects::LocalObjects,
+    op: usize,
+    x: usize,
+    rest: &[usize],
+) -> Option<usize> {
+    let word = unsafe { integer_kernel(local, op, x, rest) }?;
+    let due = local.due();
+    Some(allocation_result(exec, Some(word), due))
+}
+
+/// ARITHMETIC on two integers, fixnums or bignums, into this thread's
+/// buffer: + (0), - (1), an exact quotient (2), * (5), comparison (6),
+/// LOGAND (7) and a right shift (8). None for other operands or
+/// operations, a ratio or a zero divisor, or a full buffer: the caller
+/// then takes the locked path.
+///
+/// # Safety
+/// L and R are live tagged values from a native frame.
+unsafe fn local_exact(
+    exec: &mut Execution,
+    local: &mut crate::heap::objects::LocalObjects,
+    l: usize,
+    r: usize,
+    operation: usize,
+) -> Option<usize> {
+    if !matches!(operation, 0..=2 | 5..=8) {
+        return None;
+    }
+    let a = unsafe { crate::data::integer(l) }?;
+    let n = match operation {
+        8 => {
+            let count = (r & 1 == 0).then_some(r as i64 >> 1).filter(|&c| c >= 0)?;
+            a.ash(-count)
+        }
+        _ => {
+            let b = unsafe { crate::data::integer(r) }?;
+            match operation {
+                0 => a.add(&b),
+                1 => a.sub(&b),
+                2 => {
+                    let (q, r) = a.divrem(&b)?;
+                    r.is_zero().then_some(q)?
+                }
+                5 => a.mul(&b),
+                6 => return Some((a.cmp_value(&b) as isize * 2) as usize),
+                _ => a.bitop(&b, |p, q| p & q),
+            }
+        }
+    };
+    exec.fp_fault = 0;
+    let word = integer_out(local, &n)?;
+    let due = local.due();
+    Some(allocation_result(exec, Some(word), due))
+}
+
+/// The result of an integer operation, allocated in OUT.
+///
+/// # Safety
+/// As for [`integer_operation`].
+unsafe fn integer_kernel(
+    out: &mut impl crate::heap::objects::Results,
+    op: usize,
+    x: usize,
+    rest: &[usize],
+) -> Option<usize> {
+    use crate::bignum::Round;
+    let int = |v: usize| unsafe { crate::data::integer(v) };
+    let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
+    // A 63-bit operand shifted by up to 62 bits fits in i128.
+    // Keep the limb path for results that need a bignum.
+    if op >> 1 == 4
+        && let Some(n) = small(x)
+        && let Some(count @ 0..=62) = rest.first().copied().and_then(small)
+        && let Some(word) = crate::data::fixnum((n as i128) << count)
+    {
+        return Some(word);
+    }
+    // Signed fixnums have one spare bit in i64, including MIN / -1.
+    if op >> 1 == 13 {
+        let q = small(x)?.checked_div(small(*rest.first()?)?)? as i128;
+        return crate::data::fixnum(q).or_else(|| integer_out(out, &Int::from_i128(q)));
+    }
+    if op >> 1 == 10 && let Some(n) = small(x) {
+        let radix = small(*rest.first()?)?;
+        if !(2..=36).contains(&radix) {
+            return None;
+        }
+        // Even MIN-FIXNUM needs at most 63 binary digits and a sign.
+        let mut buf = [0u8; 64];
+        let mut pos = buf.len();
+        let mut magnitude = n.unsigned_abs();
+        loop {
+            pos -= 1;
+            let digit = magnitude % radix as u64;
+            buf[pos] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit as usize];
+            magnitude /= radix as u64;
+            if magnitude == 0 {
+                break;
+            }
+        }
+        if n < 0 {
+            pos -= 1;
+            buf[pos] = b'-';
+        }
+        return out.string(std::str::from_utf8(&buf[pos..]).ok()?);
+    }
+    let a = int(x)?;
+    let b = || rest.first().copied();
+    Some(match op >> 1 {
+        // FLOOR, CEILING, TRUNCATE and ROUND return #(quotient remainder).
+        mode @ 0..=3 => {
+            let mode = [Round::Floor, Round::Ceiling, Round::Truncate, Round::Nearest][mode];
+            let (q, r) = a.divide(&int(b()?)?, mode)?;
+            let q = integer_out(out, &q)?;
+            let r = integer_out(out, &r)?;
+            out.pair(q, r)?
+        }
+        4 => integer_out(out, &a.ash(small(b()?)?))?,
+        5 => integer_out(out, &a.bitop(&int(b()?)?, |p, q| p & q))?,
+        6 => integer_out(out, &a.bitop(&int(b()?)?, |p, q| p | q))?,
+        7 => integer_out(out, &a.bitop(&int(b()?)?, |p, q| p ^ q))?,
+        8 => crate::data::fixnum(a.integer_length() as i128)?,
+        9 => crate::data::fixnum(a.logcount() as i128)?,
+        10 => {
+            let radix = u32::try_from(small(b()?)?).ok().filter(|r| (2..=36).contains(r))?;
+            out.string(&a.to_radix(radix))?
+        }
+        11 => integer_out(out, &a.gcd(&int(b()?)?))?,
+        // Exact integer square root by Newton iteration from above.
+        12 if !a.neg => {
+            if a.is_zero() {
+                return Some(0);
+            }
+            let mut x = Int::from_i128(1).ash(a.integer_length().div_ceil(2) as i64);
+            loop {
+                let y = x.add(&a.divrem(&x)?.0).ash(-1);
+                if y.cmp_value(&x) != std::cmp::Ordering::Less {
+                    break integer_out(out, &x)?;
+                }
+                x = y;
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn integer_out(out: &mut impl crate::heap::objects::Results, n: &Int) -> Option<usize> {
+    if let Some(word) = n.to_i128().and_then(crate::data::fixnum) {
+        return Some(word);
+    }
+    out.bignum(n)
 }
 
 unsafe extern "C" fn allocate_vector(
