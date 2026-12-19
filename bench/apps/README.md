@@ -49,6 +49,26 @@ less time in collection. Babel cycles changed by −5.27% and +9.29%.
 The prototype passed 44 heap tests with one ignored. The mixed results
 leave the original collector in place.
 
+## Buffered input experiment at 850901eb
+
+In the matched profiles, read, peek and write character paths
+accounted for 365 ms in EGCL and 45 ms in SBCL, excluding collection
+and counting nested calls once. SBCL's string input callback takes
+128 bytes, including error paths. Its common path reads the cursor,
+source and end, checks the boundary, advances the cursor and fetches
+the character. The EGCL functions also handle optional arguments,
+stream resolution, refill and fallback to other stream types.
+
+A private build separated the common buffered read and peek paths
+from the other cases. T2 READ-CHAR shrank from 2,707 to 1,699 bytes
+and PEEK-CHAR from 3,908 to 1,705, excluding the new fallback bodies.
+The three stream library comparisons passed. In [four alternating
+warm pairs on CPUs 2–3](buffered-850901eb.csv), CL-JSON instructions
+fell 0.50% and cycles fell 0.62%. Median elapsed went from 2.518 to
+2.521 s. CL-PPCRE cycles rose 0.34% and Babel cycles fell 1.52%.
+Their elapsed medians rose from 0.776 to 1.014 s and 0.342 to
+0.436 s respectively. The split stayed out of the runtime.
+
 ## CL-JSON gap after 850901eb
 
 ![Main-thread CPU gap by phase and individual cost](gap-850901eb.svg)
