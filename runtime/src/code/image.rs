@@ -80,6 +80,15 @@ impl Window {
         } else {
             word(&mut payload, 0)
         }
+        // Recorded code is most of a saved session and compresses about
+        // 3:1. Restore copies and links it anyway, so only the decoding is
+        // extra. The heap stays uncompressed and mapped.
+        let packed = super::deflate::deflate(&payload);
+        let mut framed = Vec::with_capacity(packed.len() + unit.len() + 16);
+        word(&mut framed, packed.len());
+        word(&mut framed, payload.len());
+        framed.extend(&packed);
+        let mut payload = framed;
         payload.extend(unit);
         let mut roots: Vec<_> = self
             .globals
@@ -147,13 +156,25 @@ impl Window {
                 pins,
                 egcl_closure_entry as *const () as usize,
                 versions,
-                |payload, pins, versions| {
+                |framed, pins, versions| {
                     fn next(input: &mut &[u8]) -> Result<usize, String> {
                         let (head, tail) =
                             input.split_at_checked(8).ok_or("short helper header")?;
                         *input = tail;
                         Ok(usize::from_le_bytes(head.try_into().unwrap()))
                     }
+                    // The helper section is deflated; the unit after it is not.
+                    let packed_len = next(framed)?;
+                    let plain_len = next(framed)?;
+                    let (packed, rest) =
+                        framed.split_at_checked(packed_len).ok_or("short helper section")?;
+                    *framed = rest;
+                    let (plain, used) = super::inflate::inflate_raw(packed, plain_len)
+                        .map_err(|e| format!("helper section: {e}"))?;
+                    if plain.len() != plain_len || used != packed_len {
+                        return Err("helper section length mismatch".into());
+                    }
+                    let payload = &mut plain.as_slice();
                     let count = next(payload)?;
                     if count == 0 && arena.is_none() {
                         return Ok(());

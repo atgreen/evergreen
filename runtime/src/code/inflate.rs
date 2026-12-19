@@ -163,6 +163,11 @@ const DISTANCE_EXTRA: [u8; 30] = [
 /// Decode the raw deflate stream at the start of `input`, producing at most
 /// `limit` bytes. Returns the output and the number of input bytes the stream
 /// occupied, so a caller can read a trailer that follows it.
+/// A raw deflate stream of at most LIMIT bytes, for saved images.
+pub(super) fn inflate_raw(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
+    inflate_prefix(input, limit)
+}
+
 fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
     let size = limit;
     let mut bits = Bits {
