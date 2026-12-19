@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="380" viewBox="0 0 940 380" fill="#183249" font-family="DejaVu Sans,sans-serif"><title>Paired changes in user cycles for LOOP ACROSS</title><rect width="940" height="380" fill="#f8fafc"/>
+<text x="22" y="35" font-size="23" font-weight="700">LOOP ACROSS   /   Whole-request cycles</text>
+<text x="22" y="64" font-size="16" font-weight="400">Change from the original build · Each dot is one warm pair · Lower is better</text>
+<text x="22" y="102" font-size="15" font-weight="700">Workload</text>
+<text x="146" y="102" font-size="15" font-weight="700">Variant</text>
+<text x="823" y="102" font-size="15" font-weight="700">Median</text>
+<path d="M340 113v194" stroke="#dce4ec"/>
+<text x="328" y="329" font-size="13" font-weight="400">-4%</text>
+<path d="M415 113v194" stroke="#dce4ec"/>
+<text x="403" y="329" font-size="13" font-weight="400">-3%</text>
+<path d="M490 113v194" stroke="#dce4ec"/>
+<text x="478" y="329" font-size="13" font-weight="400">-2%</text>
+<path d="M565 113v194" stroke="#dce4ec"/>
+<text x="553" y="329" font-size="13" font-weight="400">-1%</text>
+<path d="M640 113v194" stroke="#536b81"/>
+<text x="628" y="329" font-size="13" font-weight="400">0%</text>
+<path d="M715 113v194" stroke="#dce4ec"/>
+<text x="703" y="329" font-size="13" font-weight="400">1%</text>
+<path d="M790 113v194" stroke="#dce4ec"/>
+<text x="778" y="329" font-size="13" font-weight="400">2%</text>
+<text x="22" y="140" font-size="15" font-weight="700">CL-JSON</text>
+<text x="146" y="139" font-size="15" font-weight="400">Saved limit</text>
+<circle cx="595.15" cy="127.0" r="3.6" fill="#007c71"/>
+<circle cx="585.63" cy="129.8" r="3.6" fill="#007c71"/>
+<circle cx="588.01" cy="132.6" r="3.6" fill="#007c71"/>
+<circle cx="598.54" cy="135.4" r="3.6" fill="#007c71"/>
+<circle cx="572.13" cy="138.2" r="3.6" fill="#007c71"/>
+<circle cx="590.67" cy="141.0" r="3.6" fill="#007c71"/>
+<text x="823" y="139" font-size="15" font-weight="700">-0.68%</text>
+<text x="146" y="166" font-size="15" font-weight="400">Typed counters</text>
+<circle cx="638.99" cy="154.0" r="3.6" fill="#426dae"/>
+<circle cx="711.37" cy="156.8" r="3.6" fill="#426dae"/>
+<circle cx="677.32" cy="159.6" r="3.6" fill="#426dae"/>
+<circle cx="725.69" cy="162.4" r="3.6" fill="#426dae"/>
+<circle cx="708.25" cy="165.2" r="3.6" fill="#426dae"/>
+<circle cx="752.57" cy="168.0" r="3.6" fill="#426dae"/>
+<text x="823" y="166" font-size="15" font-weight="700">+0.93%</text>
+<text x="22" y="207" font-size="15" font-weight="700">CL-PPCRE</text>
+<text x="146" y="206" font-size="15" font-weight="400">Saved limit</text>
+<circle cx="510.23" cy="194.0" r="3.6" fill="#007c71"/>
+<circle cx="548.25" cy="196.8" r="3.6" fill="#007c71"/>
+<circle cx="525.45" cy="199.6" r="3.6" fill="#007c71"/>
+<circle cx="545.34" cy="202.4" r="3.6" fill="#007c71"/>
+<circle cx="515.24" cy="205.2" r="3.6" fill="#007c71"/>
+<circle cx="521.82" cy="208.0" r="3.6" fill="#007c71"/>
+<text x="823" y="206" font-size="15" font-weight="700">-1.55%</text>
+<text x="146" y="233" font-size="15" font-weight="400">Typed counters</text>
+<circle cx="481.06" cy="221.0" r="3.6" fill="#426dae"/>
+<circle cx="421.95" cy="223.8" r="3.6" fill="#426dae"/>
+<circle cx="311.85" cy="226.6" r="3.6" fill="#426dae"/>
+<circle cx="396.37" cy="229.4" r="3.6" fill="#426dae"/>
+<circle cx="397.53" cy="232.2" r="3.6" fill="#426dae"/>
+<circle cx="404.85" cy="235.0" r="3.6" fill="#426dae"/>
+<text x="823" y="233" font-size="15" font-weight="700">-3.18%</text>
+<text x="22" y="274" font-size="15" font-weight="700">Babel</text>
+<text x="146" y="273" font-size="15" font-weight="400">Saved limit</text>
+<circle cx="549.53" cy="261.0" r="3.6" fill="#007c71"/>
+<circle cx="636.16" cy="263.8" r="3.6" fill="#007c71"/>
+<circle cx="663.76" cy="266.6" r="3.6" fill="#007c71"/>
+<circle cx="577.81" cy="269.4" r="3.6" fill="#007c71"/>
+<circle cx="654.26" cy="272.2" r="3.6" fill="#007c71"/>
+<circle cx="627.33" cy="275.0" r="3.6" fill="#007c71"/>
+<text x="823" y="273" font-size="15" font-weight="700">-0.11%</text>
+<text x="146" y="300" font-size="15" font-weight="400">Typed counters</text>
+<circle cx="573.73" cy="288.0" r="3.6" fill="#426dae"/>
+<circle cx="605.62" cy="290.8" r="3.6" fill="#426dae"/>
+<circle cx="606.35" cy="293.6" r="3.6" fill="#426dae"/>
+<circle cx="589.23" cy="296.4" r="3.6" fill="#426dae"/>
+<circle cx="791.31" cy="299.2" r="3.6" fill="#426dae"/>
+<circle cx="641.28" cy="302.0" r="3.6" fill="#426dae"/>
+<text x="823" y="300" font-size="15" font-weight="700">-0.45%</text>
+<text x="22" y="361" font-size="14" font-weight="400">Linux x86-64 · User cycles on the application thread, CPU 2 · All six orders after one warmup</text>
+</svg>
