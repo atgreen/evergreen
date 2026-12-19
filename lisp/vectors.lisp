@@ -14,7 +14,10 @@
                    (:conc-name %md-))
   dimensions storage
   ;; Made with :ADJUSTABLE T: ADJUST-ARRAY changes this array in place.
-  adjustable)
+  adjustable
+  ;; The type every stored element must have when STORAGE is a T vector
+  ;; for a narrower declared element type, or NIL (see %MD-CHECKED-TYPE).
+  checked)
 
 (defun %array-displacement (v)
   (%check-array v)

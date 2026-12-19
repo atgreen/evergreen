@@ -1185,9 +1185,10 @@ unsafe extern "C" fn runtime_error(
 /// Signal an error found by compiled code as a Lisp condition, nested at
 /// a call site (FP, PC), as INTERRUPT-THREAD runs a callable at a poll.
 /// ARGS go to %SIGNAL-RUNTIME-ERROR. A handler's non-local exit leaves its
-/// transfer pending; anything else leaves CODE, as before. Workers
-/// running, other targets and invocations that never registered the
-/// signaller (thread operation 35) keep CODE.
+/// transfer pending; anything else leaves CODE, as before. Other targets
+/// and invocations that never registered the signaller (thread operation
+/// 35) keep CODE. While workers run, the caller must not hold the heap
+/// lock: the nested Lisp takes it as any thread does (see locked_key).
 unsafe fn signal_runtime_error(
     exec: &mut Execution,
     fp: usize,
@@ -1197,9 +1198,8 @@ unsafe fn signal_runtime_error(
     at_call: bool,
 ) -> bool {
     exec.pending = code;
-    let busy = unsafe { exec.team.cast::<team::Team>().as_ref() }.is_some_and(|t| t.busy());
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
-    let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64") && !busy) else {
+    let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64")) else {
         return false;
     };
     exec.pending = 0;

@@ -5,7 +5,9 @@
 //! aborting the process (Linux x86-64).
 //!
 //! Each thread that enters Lisp protects one trip page some distance above
-//! the low end of its stack, leaving an emergency area below it. A SIGSEGV
+//! the low end of its stack, leaving an emergency area below it. Fiber
+//! stacks have their own zone, which the carrier swaps in while the fiber
+//! runs. A SIGSEGV
 //! on the trip page, or on the thread's own guard below the stack, is a
 //! stack overflow. When the faulting instruction is Lisp code at a point
 //! where nothing needs undoing, the handler makes the innermost Lisp frame
@@ -33,6 +35,14 @@
 //! its first place at the next Lisp entry or poll once the stack is back
 //! above it. Any other fault goes to the previously installed handler,
 //! which reports the overflow as before.
+//!
+//! TODO(eg2-zt7e.56): AArch64, s390x and ppc64le still end the process.
+//! A port needs: the trip page and zones as here (they are portable);
+//! `recover` decoding the faulting instruction for that target's Lisp
+//! prologue (the store of FP and LR, or the stack-pointer decrement), call
+//! (BL/BLR, BRASL, BL) and epilogue, and the register names of the
+//! execution, FP, SP and PC in its ucontext; the target's transfer flag in
+//! place of CF (docs/abi.md); and `signal_runtime_error` enabled there.
 use super::{Execution, PAGE, WINDOW, control::Chain};
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 use std::cell::Cell;
@@ -197,6 +207,37 @@ pub(super) fn exhausted() -> bool {
         .flatten()
         .is_some_and(|zone| zone.home != 0 && (zone.low..zone.home + PAGE).contains(&current_sp()));
     below && !REPORTED.with(|r| r.replace(true))
+}
+
+/// The guard state of one stack. A fiber keeps its own while it is
+/// suspended; its carrier thread swaps it in for as long as the fiber runs
+/// (see `switch`), so a fault, a trip or a rearm sees the stack in use.
+pub(super) struct StackState {
+    zone: Option<Zone>,
+    reported: bool,
+    exec: usize,
+}
+
+/// The state of a fresh fiber stack from LOW, its lowest usable address,
+/// to TOP. The page just below LOW must be its inaccessible guard. The
+/// trip page is protected at the fiber's first entry into Lisp.
+pub(super) fn fiber_state(low: usize, top: usize) -> StackState {
+    install();
+    let home = (low + EMERGENCY).next_multiple_of(PAGE);
+    let tripped = top - low >= SMALLEST_TRIPPED_STACK && home + PAGE + REARM_MARGIN < top;
+    StackState {
+        zone: Some(Zone { low, top, home: if tripped { home } else { 0 }, trip: 0 }),
+        reported: false,
+        exec: 0,
+    }
+}
+
+/// Exchange this thread's guard state with STATE: once before switching
+/// to a fiber's stack, and again when the carrier's stack resumes.
+pub(super) fn switch(state: &mut StackState) {
+    state.zone = ZONE.with(|z| z.replace(state.zone));
+    state.reported = REPORTED.with(|r| r.replace(state.reported));
+    state.exec = EXEC.with(|e| e.replace(state.exec));
 }
 
 fn locate() -> Option<Zone> {

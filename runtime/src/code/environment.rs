@@ -285,7 +285,12 @@ pub(super) unsafe extern "C" fn access(
                 // collections need not wait for input. Return -2; the
                 // caller yields and asks again for the line.
                 let read = || {
+                    let _reading = STDIN_READER.lock().unwrap_or_else(|e| e.into_inner());
                     let mut line = String::new();
+                    // An end of file LISTEN consumed from a terminal.
+                    if STDIN_EOF.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                        return Ok((0, line));
+                    }
                     std::io::stdin().read_line(&mut line).map(|n| (n, line))
                 };
                 let result = match unsafe {
@@ -750,11 +755,29 @@ pub(super) unsafe extern "C" fn access(
     0
 }
 
+/// Held by the thread reading a line of standard input. A blocked reader
+/// also holds Rust's stdin lock, so LISTEN must not wait for that lock.
+static STDIN_READER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// An end of file that LISTEN or READ-CHAR-NO-HANG read. A terminal
+/// reports Ctrl-D only once, so the next read must still see it.
+static STDIN_EOF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Standard input for LISTEN and READ-CHAR-NO-HANG: the rest of the line
 /// Rust has buffered, or whatever whole characters the descriptor has
 /// ready. Tagged -1 is end of file and -3 means no input is ready yet.
+/// While another thread waits for a line, no input is ready here.
 fn stdin_without_waiting(exec: &mut Execution, heap: &mut ConsSpace) -> usize {
     use std::io::BufRead;
+    use std::sync::atomic::Ordering;
+    let _reading = match STDIN_READER.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return (-3isize as usize) << 1,
+    };
+    if STDIN_EOF.load(Ordering::Acquire) {
+        return (-1isize as usize) << 1;
+    }
     let mut stdin = std::io::stdin().lock();
     let mut fd = libc::pollfd {
         fd: 0,
@@ -802,7 +825,10 @@ fn stdin_without_waiting(exec: &mut Execution, heap: &mut ConsSpace) -> usize {
         unsafe { libc::fcntl(0, libc::F_SETFL, flags) };
     }
     match outcome {
-        Ok(None) => (-1isize as usize) << 1,
+        Ok(None) => {
+            STDIN_EOF.store(true, Ordering::Release);
+            (-1isize as usize) << 1
+        }
         Ok(Some((text, used))) => {
             stdin.consume(used);
             allocation_result(exec, heap.string(&text), heap.objects.due())

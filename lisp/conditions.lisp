@@ -2,7 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; All handler state belongs to the current dynamic environment.
-(declaim (special *handlers* *restarts* *associations*))
+(declaim (special *handlers* *restarts* *associations* *unhandling*))
 
 (defstruct (%condition (:constructor %new (classes fields report)) (:copier nil))
   classes fields report)
@@ -366,8 +366,26 @@
         (funcall hook condition hook))))
   (unless (%match condition 'error)
     (%no-debugger condition))
-  (throw '%unhandled
-    (values '%unhandled (car (%condition-classes condition)) (%report condition))))
+  ;; A failed throw below is itself a runtime error, which may be signalled
+  ;; here again. Return instead, so the runtime keeps its error code.
+  (when (and (boundp '*unhandling*) *unhandling*)
+    (return-from %invoke-debugger nil))
+  (let ((*unhandling* t))
+    ;; Only the main thread's toplevel catches %UNHANDLED. A thread made by
+    ;; MAKE-THREAD catches this keyword at its base and fails its join.
+    (unless (%main-thread-p)
+      (throw :egcl-thread-unhandled :egcl-thread-unhandled))
+    (throw '%unhandled
+      (values '%unhandled (car (%condition-classes condition)) (%report condition)))))
+
+
+(defun %main-thread-p ()
+  (let ((current (find-symbol "CURRENT-THREAD" "EGCL-THREAD"))
+        (all (find-symbol "ALL-THREADS" "EGCL-THREAD")))
+    (or (null current) (null all) (not (fboundp current)) (not (fboundp all))
+        ;; A compiler worker cannot name its thread; keep the old path there.
+        (handler-case (eq (funcall current) (car (funcall all)))
+          (serious-condition () t)))))
 
 ;;; There is no full debugger. At a terminal, offer the active restarts.
 ;;; Otherwise, or when none is chosen, signal an error, so that BREAK or
