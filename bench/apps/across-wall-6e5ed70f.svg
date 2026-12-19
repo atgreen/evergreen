@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="366" viewBox="0 0 980 366" font-family="DejaVu Sans,sans-serif" fill="#183249"><title>EGCL elapsed time before and after changing LOOP ACROSS</title><rect width="980" height="366" fill="#f8fafc"/>
+<text x="22" y="36" font-size="23" font-weight="700">LOOP ACROSS   /   Saving the length and moving the increment</text>
+<text x="22" y="64" font-size="16" font-weight="400">Median elapsed seconds · Bars show time relative to SBCL in the same row · Lower is faster</text>
+<text x="22" y="103" font-size="15" font-weight="700">Workload</text>
+<text x="518" y="103" font-size="15" font-weight="700">Before</text>
+<text x="619" y="103" font-size="15" font-weight="700">After</text>
+<text x="714" y="103" font-size="15" font-weight="700">SBCL</text>
+<text x="811" y="103" font-size="15" font-weight="700">Paired change</text>
+<text x="22" y="144" font-size="16" font-weight="700">CL-JSON</text>
+<rect x="147" y="123" width="151.0" height="10" fill="#8296a5"/>
+<text x="518" y="144" font-size="16" font-weight="400">3.379</text>
+<rect x="147" y="135" width="157.2" height="10" fill="#007c71"/>
+<text x="619" y="144" font-size="16" font-weight="700">3.517</text>
+<rect x="147" y="147" width="62.0" height="10" fill="#426dae"/>
+<text x="714" y="144" font-size="16" font-weight="400">1.387</text>
+<text x="811" y="138" font-size="16" font-weight="700">+4.6%</text>
+<text x="811" y="158" font-size="13" font-weight="400">-6.9 to +6.4%</text>
+<text x="22" y="206" font-size="16" font-weight="700">CL-PPCRE</text>
+<rect x="147" y="185" width="271.4" height="10" fill="#8296a5"/>
+<text x="518" y="206" font-size="16" font-weight="400">0.970</text>
+<rect x="147" y="197" width="264.4" height="10" fill="#007c71"/>
+<text x="619" y="206" font-size="16" font-weight="700">0.945</text>
+<rect x="147" y="209" width="62.0" height="10" fill="#426dae"/>
+<text x="714" y="206" font-size="16" font-weight="400">0.222</text>
+<text x="811" y="200" font-size="16" font-weight="700">-2.0%</text>
+<text x="811" y="220" font-size="13" font-weight="400">-2.9 to +1.0%</text>
+<text x="22" y="268" font-size="16" font-weight="700">Babel</text>
+<rect x="147" y="247" width="239.0" height="10" fill="#8296a5"/>
+<text x="518" y="268" font-size="16" font-weight="400">0.323</text>
+<rect x="147" y="259" width="227.2" height="10" fill="#007c71"/>
+<text x="619" y="268" font-size="16" font-weight="700">0.307</text>
+<rect x="147" y="271" width="62.0" height="10" fill="#426dae"/>
+<text x="714" y="268" font-size="16" font-weight="400">0.084</text>
+<text x="811" y="262" font-size="16" font-weight="700">+1.2%</text>
+<text x="811" y="282" font-size="13" font-weight="400">-12.2 to +5.1%</text>
+<rect x="22" y="305" width="19" height="11" fill="#8296a5"/>
+<text x="48" y="316" font-size="15" font-weight="400">EGCL before</text>
+<rect x="186" y="305" width="19" height="11" fill="#007c71"/>
+<text x="212" y="316" font-size="15" font-weight="400">EGCL after</text>
+<rect x="335" y="305" width="19" height="11" fill="#426dae"/>
+<text x="361" y="316" font-size="15" font-weight="400">SBCL 2.6.11</text>
+<text x="22" y="346" font-size="15" font-weight="400">95% intervals resample warm pairs · 6 pairs per workload · CPU 4 · Linux x86-64</text>
+</svg>

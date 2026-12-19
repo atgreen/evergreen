@@ -1,6 +1,8 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [repeat timings](#collection-repeat-with-local-builds-stopped),
+New results appear first. Jump to the [list guard experiment](#reusing-list-tests-in-t2),
+[loop timings](#elapsed-test-of-loop-across),
+[repeat timings](#collection-repeat-with-local-builds-stopped),
 [assembly comparison](#assembly-comparison-for-cl-json-character-output),
 [collection results](#paired-collection-thresholds-at-5f477a24),
 [instruction audit](#cl-json-instruction-audit-at-976beac7),
@@ -8,6 +10,56 @@ New results appear first. Jump to the [repeat timings](#collection-repeat-with-l
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Reusing list tests in T2
+
+**A smaller function did not produce a clear application win.**
+On the successful edge of a list or cons test, the candidate reused
+the tag check for the same value. That removed the second check at
+0x99–0xa1 in the [installed lookup loop](across-58bcfb86.txt).
+On 6e5ed70f the T2 body shrank from 596 to 554 bytes. The continuing
+miss path took 25 instructions instead of 28, against 13 in SBCL.
+T1 stayed at 742 bytes. We set the candidate aside.
+
+| Workload | Paired instructions | Paired cycles |
+|---|---:|---:|
+| CL-JSON | +1.48% | +2.30% |
+| CL-PPCRE | 0.00% | −0.33% |
+| Babel | 0.00% | +0.59% |
+
+[Main-thread counters](list-proof-6e5ed70f.csv) use one process
+per build and workload on CPU 2. Requests 2–7 covered all six orders
+after warmup. CL-JSON used more instructions in all six pairs, even
+on requests 2–4 when the sets of promoted functions matched.
+
+Repeated requests within one process can hide differences between
+launches. In a [fresh control](list-control-6e5ed70f.csv), two copies
+of the **same baseline binary** differed by 1.34% and 1.14% in
+instructions on requests 2 and 3. The candidate fell between them
+both times. Those two requests cannot establish a speed change.
+The [matched elapsed baseline](#elapsed-test-of-loop-across) remains
+2.44× SBCL.
+
+## Elapsed test of LOOP ACROSS
+
+**We kept the original loop.** Saving the length once and moving
+the increment to the end [cut instructions](#assembly-comparison-for-cl-json-character-output),
+but only two of six CL-JSON requests finished faster. The median
+paired time rose 4.6%. CL-PPCRE improved in five pairs and Babel
+in three. All three intervals include zero.
+
+![Elapsed comparison of the shorter loop](across-wall-6e5ed70f.svg)
+
+The unchanged 6e5ed70f build took **2.44× SBCL** on CL-JSON.
+Its 3.379 seconds left 605 ms to reach twice SBCL and 1.992 seconds
+to reach parity. The private loop build took 2.54× SBCL.
+
+The [checked requests](across-wall-6e5ed70f.csv) ran on CPU 4
+with local builds stopped. Each workload ran once to warm up,
+then in all six orders. The host was shared. Intervals resample
+the six paired changes 10,000 times with seed 302 per workload.
+The bars show independent medians, which can move in a different
+direction from the median of the paired changes.
 
 ## Collection repeat with local builds stopped
 
