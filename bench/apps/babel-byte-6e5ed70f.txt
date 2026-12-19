@@ -1,0 +1,60 @@
+Babel UTF-8 decoder, x86-64 AT&T syntax. Hex offsets from entry.
+Selected path through the first byte load and ASCII test on a valid simple
+octet vector. Each column follows execution order. The starting registers
+and earlier guards differ. Neither column includes writing the character.
+
+EGCL T2, local 73                     SBCL UTF-8-DECODER
+06b4 mov    -0x598(%rbp),%rax         0070 cmp    -0x7(%r10),%rsi
+06bb mov    %eax,%r11d                0074 jae    0x1170
+06be and    $0xf,%r11d                007a mov    %rsi,%rax
+06c2 cmp    $0x7,%r11d                007d sar    $1,%rax
+06c6 jne    0x6d8                     0080 movzbl 0x1(%r10,%rax,1),%edx
+06cc mov    -0x588(%rbp),%r11         0086 lea    (%rdx,%rdx,1),%ecx
+06d3 jmp    0x717                     0089 cmp    $0x100,%ecx
+0717 cmpl   $0x3,-0x7(%rax)           008f jge    0xd0
+071b je     0x843
+0721 cmpl   $0xe,-0x7(%rax)
+0725 je     0x7a4
+072b cmpl   $0xc,-0x7(%rax)
+072f je     0x7f4
+0735 cmpl   $0x8,-0x7(%rax)
+0739 je     0x81e
+081e test   $0x1,%r11b
+0822 jne    0x5e88
+0828 cmp    0x1(%rax),%r11
+082c jae    0x5e88
+0832 shr    $1,%r11
+0835 movzbl 0x9(%rax,%r11,1),%eax
+083b shl    $1,%rax
+083e jmp    0x85c
+085c mov    %rax,-0xc8(%rbp)
+0863 mov    -0x20(%rbp),%r8
+0867 mov    -0x68(%rbp),%rbx
+086b mov    -0xc0(%rbp),%rdi
+0872 mov    -0xc8(%rbp),%rsi
+0879 test   $0x1,%sil
+087d jne    0x7786
+0883 jmp    0x8b9
+08b9 test   $0x1,%sil
+08bd jne    0x776b
+08c3 jmp    0x8f9
+08f9 mov    %rdi,%rax
+08fc test   $0x1,%sil
+0900 jne    0x6eaa
+0906 and    %rsi,%rax
+0909 mov    %rax,%rdx
+090c mov    %rdx,-0x80(%rbp)
+0913 mov    %r8,-0xe8(%rbp)
+091a mov    %rbx,-0xf0(%rbp)
+0921 mov    $0x100,%eax
+0926 mov    %rax,-0x590(%rbp)
+092d mov    %r8,-0x20(%rbp)
+0931 mov    %rbx,-0x68(%rbp)
+0935 mov    -0x80(%rbp),%rsi
+093c mov    -0x590(%rbp),%rdx
+0943 mov    %esi,%eax
+0945 or     %edx,%eax
+0947 test   $0x1,%al
+0949 je     0x96e
+096e cmp    %rdx,%rsi
+0971 jge    0x980

@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [symbol read trial](#symbol-reads-across-fresh-processes),
+New results appear first. Jump to [warmed Babel](#babel-after-automatic-t2-promotion),
+[the symbol read trial](#symbol-reads-across-fresh-processes),
 [list guard experiment](#reusing-list-tests-in-t2),
 [loop timings](#elapsed-test-of-loop-across),
 [repeat timings](#collection-repeat-with-local-builds-stopped),
@@ -11,6 +12,48 @@ New results appear first. Jump to the [symbol read trial](#symbol-reads-across-f
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Babel after automatic T2 promotion
+
+**EGCL took 229.53 ms and SBCL 34.78 ms for the checked round trip.**
+That leaves a 6.60× gap after all eight hot conversion functions
+reached T2. UTF-8 decoding showed the largest isolated gap, 76.78 ms.
+
+![Warmed Babel speed and conversion phases](babel-warm-6e5ed70f.svg)
+
+[Elapsed requests](babel-warm-6e5ed70f.csv) ran on a shared x86-64
+Linux host using CPUs 2–3. Four pairs of fresh processes alternated
+which Lisp ran first. Both Lisps skipped startup files and ran 12
+untimed checks followed by a 250 ms pause and a REPL boundary.
+Each EGCL map showed the same eight T2 conversion entries before and
+after measurement within that process. This applies to the converters.
+Outer Lisp wrappers still ran in T1.
+
+Each full request builds the mixed-script text and checks ten
+round trips per encoding. Separate phases reuse prepared inputs,
+perform ten conversions and check encoded length or decoded text.
+The four phases rotated, with an additional untimed pass before
+recording them. Phase medians need not sum to the full median.
+The machine was busy, and timings varied across launches.
+
+### Why the UTF-8 byte load costs more
+
+A separate profile sampled the application thread during ten
+warmed requests on CPU 4. EGCL spent 774 of 1,285 samples under
+`OCTETS-TO-STRING` and 468 under `STRING-TO-OCTETS`. The eight
+T2 converters accounted for 1,160 samples by themselves.
+
+In the [installed UTF-8 decoder assembly](babel-byte-6e5ed70f.txt),
+the path from the byte access through the ASCII test takes 54
+instructions in EGCL and eight in SBCL. EGCL dispatches on array
+layout, checks the index, tags the byte and tests the result again
+before masking it. SBCL checks bounds and zero-extends the byte
+directly. Both test the ASCII threshold. These are path counts
+with different starting registers and earlier guards. They do
+not measure the speedup available from any one change.
+
+The earlier [full suite](#latest-full-suite-at-fe28f929) used a
+different warmup policy. Use the warmed chart above for Babel.
 
 ## Symbol reads across fresh processes
 
@@ -4162,16 +4205,18 @@ This suite does not replace the paired experiments elsewhere in
 Use it to see broad trends between commits. To decide about a compiler
 change, use a paired protocol.
 
-### First and warmed calls
+### Warm throughput
 
-For `brightness`, `mix` and `floats`, the runner times the same checked
-workload twice in each fresh process. It waits 250 ms between calls on
-both Lisps and requests one untimed REPL response so EGCL can install
-code compiled in the background before timing resumes. The TSV records
-the first median in `first_seconds` and the second in `seconds`. The
-chart displays both and ranks these rows by the second call. First
-calls include any compilation during execution. The fixed wait is
-outside both measurements and does not guarantee promotion.
+Throughput comparisons use only warmed execution. Both Lisps run
+12 untimed checked requests, wait 250 ms and cross a REPL boundary
+before timing. The TSV records the count in `warmups`. Startup and
+cold compilation retain their original definitions. Historical
+TSVs retain their original labels and measurements.
+
+The Babel runner also checks the EGCL code map before and after
+measurement. Missing or changing T2 converter entries invalidate
+the sample. Other workloads are labelled warm. Verify their hot
+functions separately before attributing a result to T2.
 
 The pixel and audio kernels use identical array declarations and
 `(optimize (speed 3) (safety 1))` on both implementations. They use

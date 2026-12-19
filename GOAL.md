@@ -346,7 +346,10 @@ Use steps 5–8 to investigate and verify the highest-ranked cause.
    shifted elsewhere. Time independent runs without profiling.
    Alternate old and new builds under matched conditions. Report
    raw samples, medians and uncertainty per docs/validation.md.
-   Separate first call, warmup and steady state where measurable.
+   Compare only steady-state throughput after matching warmups on
+   both Lisps. Verify hot EGCL functions reached automatic T2 before
+   reporting a T2 comparison. Exclude first calls and warmup timings.
+   Startup and cold compilation are separate workloads.
    Check an independent caller and run the full bench/apps suite
    at milestones. Retain slow rows, failures and regressions.
    Re-rank costs after each change and move to the next largest
@@ -597,7 +600,7 @@ The central engineering objective is to produce a Common Lisp
 implementation capable of outperforming SBCL on meaningful workloads.
 
 Use steady-state execution time after automatic T2 promotion as
-the primary metric. Report warmup separately. Compare both ordinary
+the throughput metric. Record the warmup protocol. Compare both ordinary
 and type-declared Lisp with SBCL compiled for speed. Record compiler
 versions, optimization settings, safety policy and type declarations.
 Match declarations and safety within each comparison. Label forced

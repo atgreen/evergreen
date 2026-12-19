@@ -99,9 +99,13 @@ def chart(rows, table, benchmarks):
         if j % 2 == 0:
             out.append(f'<rect x="10" y="{y - 6}" width="{WIDTH - 20}" height="{ROW}" fill="#f6f8fa"/>')
         pair = [table.get((lisp, name)) for lisp in LISPS]
-        first = all(r and r.get("first_seconds") for r in pair)
+        first = all(r and r.get("first_seconds") for r in pair)  # Historical TSV files.
+        warmed = all(r and int(r.get("warmups", 0)) > 0 for r in pair)
+        title = TITLES.get(name, name)
+        if warmed and not title.endswith(" (warm)"):
+            title += " (warm)"
         title_y = y + (11 if first else BAR + 6)
-        out.append(text(20, title_y, TITLES.get(name, name), 14, weight="600"))
+        out.append(text(20, title_y, title, 14, weight="600"))
         if first:
             times = " / ".join(label(float(r["first_seconds"])) for r in pair)
             out.append(text(20, title_y + 34, f"First call  {times}", 11, fill="#59636e"))
@@ -125,9 +129,12 @@ def chart(rows, table, benchmarks):
             w = max(1.0, value * scale)
             out.append(f'<rect x="{bx}" y="{by}" width="{w:.1f}" height="{BAR}" rx="2" fill="{color}"/>')
             out.append(text(bx + w + 6, by + BAR - 4, label(value), 12))
-    out.append(text(20, height - 20, "Warm bars show the second call. First calls show EGCL / SBCL. "
-                    "Only Compile rows time library builds.",
-                    11, fill="#59636e"))
+    if "warmups" in rows[0]:
+        footer = "Warm bars exclude warmup. Startup and compilation measure separate cold operations."
+    else:
+        footer = ("Warm bars show the second call. First calls show EGCL / SBCL. "
+                  "Only Compile rows time library builds.")
+    out.append(text(20, height - 20, footer, 11, fill="#59636e"))
     out.append("</svg>\n")
     return "\n".join(out)
 

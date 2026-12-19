@@ -20,6 +20,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -33,7 +34,9 @@ SUITE = ("idle", "fib", "tak", "sort", "hash", "babel", "compile-alexandria",
          "compile-ironclad", "ppcre", "json", "brightness", "mix", "floats", "compile-ppcre",
          "log", "compression")
 COLD = {"compile-alexandria", "compile-ironclad", "compile-ppcre"}
-WARM = {"brightness", "mix", "floats"}
+WARM = set(SUITE) - COLD - {"idle"}
+# The eight hot Babel converters can take nine REPL turns to reach T2.
+WARMUPS = 12
 LISPS = ("egcl", "sbcl")
 
 
@@ -100,9 +103,29 @@ def cpu_ticks(pid):
     return int(fields[11]) + int(fields[12])  # utime and stime across all threads
 
 
+def babel_converters(path):
+    """Use published identities, since generated local numbers vary by process."""
+    if not path.is_file():
+        raise Failed("missing EGCL code map for Babel")
+    entries = frozenset(line for line in path.read_text(errors="replace").splitlines()
+                        if " T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-" in line)
+    if len(entries) != 8 or len({line.split()[-1] for line in entries}) != 8:
+        raise Failed(f"expected eight distinct warmed Babel T2 converters, found {len(entries)} entries")
+    return entries
+
+
 def sample(lisp, command, name, deps, cache, log, timeout):
-    """Return elapsed seconds, optional first-run seconds and process CPU seconds."""
+    """Return measured elapsed and process CPU seconds, excluding throughput warmup."""
+    if lisp == "egcl" and name == "babel":
+        with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+            return measure(lisp, command, name, deps, cache, log, timeout, Path(tmp) / "jit.map")
+    return measure(lisp, command, name, deps, cache, log, timeout, None)
+
+
+def measure(lisp, command, name, deps, cache, log, timeout, code_map):
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
+    if code_map:
+        env["EGCL_PERF_MAP"] = str(code_map)
     start = time.monotonic()
     child = subprocess.Popen(command, cwd=WORK, env=env, start_new_session=True,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -123,7 +146,6 @@ def sample(lisp, command, name, deps, cache, log, timeout):
         cpu = (cpu_ticks(child.pid) - ticks) / os.sysconf("SC_CLK_TCK")
         return end - start
 
-    first = None
     try:
         if name == "idle":
             child.stdin.write(READY)
@@ -135,7 +157,8 @@ def sample(lisp, command, name, deps, cache, log, timeout):
             child.stdin.flush()
             receive(child, log, [b"BENCH-READY"], start + timeout, "setup")
             if name in WARM:
-                first = execute()
+                for _ in range(WARMUPS):
+                    execute()
                 # Give background compilation time to finish between calls.
                 time.sleep(0.25)
                 # Return to the REPL once before starting the next timer.
@@ -143,11 +166,14 @@ def sample(lisp, command, name, deps, cache, log, timeout):
                 child.stdin.write(READY)
                 child.stdin.flush()
                 receive(child, log, [b"BENCH-READY"], time.monotonic() + timeout, "warmup")
+            converters = babel_converters(code_map) if code_map else None
             elapsed = execute()
+            if code_map and babel_converters(code_map) != converters:
+                raise Failed("Babel converters changed during measurement")
         child.stdin.close()
         tail, _ = child.communicate(timeout=30)
         log.write(tail)
-        return elapsed, first, cpu
+        return elapsed, cpu
     finally:
         if child.poll() is None:
             with_suppressed(os.killpg, child.pid, signal.SIGKILL)
@@ -262,17 +288,14 @@ def main():
                         print(f"  {status}; see {log_path}", flush=True)
                         failures += 1
                         break
-                    seconds, first, _ = samples[-1]
-                    if first is not None:
-                        print(f"  first call {first:.4f} s", flush=True)
+                    seconds, _ = samples[-1]
                     print(f"  {seconds:.4f} s", flush=True)
                 rows.append({"implementation": lisp, "benchmark": name, "status": status,
                              "version": lisp_version, "runs": len(samples) if status == "ok" else 0,
                              "seconds": statistics.median(s[0] for s in samples) if status == "ok" else "",
                              "timeout_seconds": args.timeout,
                              "egcl_commit": commit if lisp == "egcl" else "",
-                             "first_seconds": (statistics.median(s[1] for s in samples)
-                                               if name in WARM and status == "ok" else ""),
+                             "warmups": WARMUPS if name in WARM else 0,
                              "platform": platform_name()})
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", newline="") as out:
