@@ -2,7 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; All handler state belongs to the current dynamic environment.
-(declaim (special *handlers* *restarts* *associations*))
+(declaim (special *handlers* *restarts* *associations* *unhandling*))
 
 (defstruct (%condition (:constructor %new (classes fields report)) (:copier nil))
   classes fields report)
@@ -270,6 +270,12 @@
   (error 'type-error :datum datum :expected-type '(integer 0 #x10ffff)))
 
 (defun %report (condition)
+  ;; A user PRINT-OBJECT method reports the condition (CLHS 9.1.3).
+  (when (and (fboundp '%user-print-method-p) (funcall '%user-print-method-p condition))
+    (return-from %report
+      (let ((stream (make-string-output-stream)) (*print-escape* nil))
+        (funcall 'print-object condition stream)
+        (get-output-stream-string stream))))
   (when (and (%match condition 'floating-point-overflow) (not (%condition-report condition)))
     (return-from %report (format nil "Floating-point overflow in ~S"
                                  (cons (%arithmetic-error-operation condition)
@@ -306,12 +312,16 @@
               (if control
                   (apply #'format nil control (%simple-condition-format-arguments condition))))))))
 
+(declaim (special egcl::*warning-observer*))
 (defun %warn (datum &rest args)
   (let ((c (%coerce-condition datum args 'simple-warning)))
     (unless (%match c 'warning)
       (error 'type-error :datum c :expected-type 'warning))
     (restart-case (signal c)
       (muffle-warning () :report "Skip this warning." (return-from %warn nil)))
+    ;; COMPILE and COMPILE-FILE count only the warnings no handler muffled.
+    (let ((observer (if (boundp 'egcl::*warning-observer*) egcl::*warning-observer* nil)))
+      (when observer (funcall observer c)))
     (let ((text (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
           ;; *ERROR-OUTPUT* when the streams library is present (CLHS WARN);
           ;; found at run time, so units without it still link.
@@ -349,13 +359,73 @@
 
 ;;; The hook may transfer to a restart while the signaling context is
 ;;; still active. A normal return continues to the batch debugger.
+;;; EGCL-EXT:*INVOKE-DEBUGGER-HOOK* runs first, as SBCL's does, even
+;;; inside BREAK, which binds *DEBUGGER-HOOK* to NIL.
+(declaim (special egcl-ext:*invoke-debugger-hook*))
 (defun %invoke-debugger (condition)
+  (let ((hook (and (boundp 'egcl-ext:*invoke-debugger-hook*) egcl-ext:*invoke-debugger-hook*)))
+    (when hook
+      (let ((egcl-ext:*invoke-debugger-hook* nil))
+        (funcall hook condition hook))))
   (let ((hook *debugger-hook*))
     (when hook
       (let ((*debugger-hook* nil))
         (funcall hook condition hook))))
-  (throw '%unhandled
-    (values '%unhandled (car (%condition-classes condition)) (%report condition))))
+  (unless (%match condition 'error)
+    (%no-debugger condition))
+  ;; A failed throw below is itself a runtime error, which may be signalled
+  ;; here again. Return instead, so the runtime keeps its error code.
+  (when (and (boundp '*unhandling*) *unhandling*)
+    (return-from %invoke-debugger nil))
+  (let ((*unhandling* t))
+    ;; Only the main thread's toplevel catches %UNHANDLED. A thread made by
+    ;; MAKE-THREAD catches this keyword at its base and fails its join.
+    (unless (%main-thread-p)
+      (throw :egcl-thread-unhandled :egcl-thread-unhandled))
+    (throw '%unhandled
+      (values '%unhandled (car (%condition-classes condition)) (%report condition)))))
+
+
+(defun %main-thread-p ()
+  (let ((current (find-symbol "CURRENT-THREAD" "EGCL-THREAD"))
+        (all (find-symbol "ALL-THREADS" "EGCL-THREAD")))
+    (or (null current) (null all) (not (fboundp current)) (not (fboundp all))
+        ;; A compiler worker cannot name its thread; keep the old path there.
+        (handler-case (eq (funcall current) (car (funcall all)))
+          (serious-condition () t)))))
+
+;;; There is no full debugger. At a terminal, offer the active restarts.
+;;; Otherwise, or when none is chosen, signal an error, so that BREAK or
+;;; INVOKE-DEBUGGER at the REPL returns to the prompt as an error does.
+;;; Streams are found at run time, so units without them still link.
+(defun %no-debugger (condition)
+  (let* ((report (%report condition))
+         (text (format nil "Debugger invoked on ~A~@[: ~A~]" (car (%condition-classes condition))
+                       (and report (plusp (length report)) report)))
+         (in (find-symbol "*STANDARD-INPUT*" "COMMON-LISP"))
+         (out (find-symbol "*ERROR-OUTPUT*" "COMMON-LISP"))
+         (tty (find-symbol "INTERACTIVE-STREAM-P" "COMMON-LISP"))
+         (restarts (compute-restarts condition)))
+    (when (and restarts in out tty (boundp in) (boundp out) (fboundp tty)
+               (funcall tty (symbol-value in)))
+      (let ((out (symbol-value out)))
+        (format out "~&~A~%Restarts:~%" text)
+        (loop for r in restarts for i from 0
+              do (let ((report (%restart-report r)))
+                   (format out "  ~D: [~A] ~A~%" i (%restart-name r)
+                           (cond ((stringp report) report)
+                                 ((functionp report)
+                                  (let ((text (make-string-output-stream)))
+                                    (funcall report text)
+                                    (get-output-stream-string text)))
+                                 (t "")))))
+        (format out "Choose a restart, or press Enter to return to the top level: ")
+        (finish-output out)
+        (let* ((line (read-line (symbol-value in) nil ""))
+               (n (parse-integer line :junk-allowed t)))
+          (when (and n (< -1 n (length restarts)))
+            (invoke-restart-interactively (nth n restarts))))))
+    (error 'simple-error :format-control "~A" :format-arguments (list text))))
 
 (defun %error (datum &rest args)
   (let ((condition (%coerce-condition datum args 'simple-error)))

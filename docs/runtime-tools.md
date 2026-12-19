@@ -168,7 +168,8 @@ executable, delete its inputs and check its binary and character reads.
 ```
 
 EXPLAIN-OPTIMIZATION returns a plist with :TIER, :INVOCATIONS,
-:CODE-BYTES and :REASON. :RESIDENT-BASELINE means the current
+:CODE-BYTES, :REASON and :ARITY, which is (REQUIRED . MAXIMUM) with a
+NIL maximum for &REST or &KEY. :RESIDENT-BASELINE means the current
 entry is T1 in the helper arena. The ordinary Linux x86-64 REPL
 automatically promotes hot named REPL and FASL definitions between
 inputs. A profiled bundle requires an explicit promotion mode.

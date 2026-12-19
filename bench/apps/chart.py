@@ -30,6 +30,8 @@ TITLES = {
     "compile-ironclad": "Compile Ironclad",
     "ppcre": "Access log / CL-PPCRE",
     "json": "Round trip / CL-JSON",
+    "log": "Log file / CL-PPCRE",
+    "compression": "gzip / Salza2 + Chipz",
 }
 COLUMNS = (("seconds", "Time", "s"), ("peak_kib", "Peak RSS", "MiB"), ("idle_kib", "Idle RSS", "MiB"))
 STATUS = {"failed": "fails", "timeout": "times out", "missing": "not run"}

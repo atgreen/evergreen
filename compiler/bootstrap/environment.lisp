@@ -33,6 +33,15 @@
       (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))
 
+(defun note-undefined-variable (s name)
+  ;; A free reference to a variable never proclaimed special. It still
+  ;; reads or writes the global value, but the standard expects a WARNING,
+  ;; as SBCL gives, so COMPILE and COMPILE-FILE report it. Note each name
+  ;; once per top-level form.
+  (unless (member name *noted-undefined-variables* :test #'eq)
+    (push name *noted-undefined-variables*)
+    (warn "undefined variable: ~S" name)))
+
 (defun bind-variable (env name kind &optional expansion)
   (when (globally-special-p (environment-session env) name)
     (when (eq kind :symbol-macro) (error "Cannot bind special ~S as a symbol macro" name))
@@ -219,7 +228,10 @@
                     (and (member (symbol-name op)
                                  '("+" "-" "*" "/" "1+" "1-" "ZEROP" "=" "<" ">" "<=" ">="
                                    "EQ" "EQL" "NOT" "NULL" "ATOM" "CONS" "CAR" "CDR" "LIST"
-                                   "LOGAND" "LOGIOR" "LOGXOR" "ASH" "AREF" "LENGTH" "VALUES")
+                                   "LOGAND" "LOGIOR" "LOGXOR" "ASH" "AREF" "LENGTH" "VALUES"
+                                   "PLUSP" "MINUSP" "ODDP" "EVENP" "CONSP" "LISTP" "ENDP"
+                                   "SYMBOLP" "CADR" "CDDR" "FIRST" "REST" "SECOND"
+                                   "MOD" "REM" "MIN" "MAX" "ABS" "EQUAL" "SVREF" "CHAR" "SCHAR")
                                  :test #'string=)
                          (eq op (standard-name s (symbol-name op)))
                          (not (assoc op (environment-macros env)))
@@ -296,6 +308,66 @@
          (let ,slots
            (,(standard-name s "TAGBODY") ,start ,@(nreverse blocks)))))))
 
+(defun self-tail-definition (s form)
+  ;; A resident DEFUN whose body calls the function itself only in tail
+  ;; position, with arguments LOCAL-TAIL-GROUP can move, loops instead of
+  ;; growing the stack (CLHS 3.2.2.3 lets a self call be local). The body
+  ;; becomes the entry of a one-function group; the DEFUN keeps its name,
+  ;; lambda list and implicit block. Anything else is left unchanged.
+  (or (and (world-resident (session-world s))
+           (eq (car form) (standard-name s "DEFUN"))
+           (consp (cdr form)) (consp (cddr form))
+           (let ((name (second form)) (args (third form)) (body (cdddr form))
+                 (doc nil) (decls nil))
+             (and (symbolp name) name (listp args)
+                  (every (lambda (arg) (and (symbolp arg) (not (member arg lambda-list-keywords))))
+                         args)
+                  (progn
+                    (loop (cond ((and (stringp (car body)) (cdr body) (not doc))
+                                 (setf doc (list (pop body))))
+                                ((and (consp (car body)) (eq (caar body) 'declare))
+                                 (push (pop body) decls))
+                                (t (return))))
+                    (setf decls (nreverse decls))
+                    (and body (null (cdr body)) (self-call-p name (car body))))
+                  (let ((group (local-tail-group
+                                s `(labels ((,name ,args ,@decls ,(tail-if-form s (car body))))
+                                     (,name ,@args))
+                                (session-root s))))
+                    (and group `(,(car form) ,name ,args ,@doc ,@decls ,group))))))
+      form))
+
+(defun self-call-p (name form)
+  ;; FORM contains a call of NAME outside quoted data.
+  (and (consp form) (not (eq (car form) 'quote))
+       (or (eq (car form) name)
+           (loop for tail = form then (cdr tail) while (consp tail)
+                 thereis (self-call-p name (car tail))))))
+
+(defun tail-if-form (s form)
+  ;; Rewrite COND, WHEN, UNLESS and single-form PROGN in tail position as
+  ;; IF, the only branch LOCAL-TAIL-TRANSFER follows. Other forms stay.
+  (flet ((is (name) (and (consp form) (eq (car form) (standard-name s name)))))
+    (cond ((atom form) form)
+          ((and (eq (car form) 'if) (<= 3 (length form) 4))
+           `(if ,(second form) ,(tail-if-form s (third form)) ,(tail-if-form s (fourth form))))
+          ((and (member (car form) (list 'progn (standard-name s "PROGN"))) (= (length form) 2))
+           (tail-if-form s (second form)))
+          ((and (or (is "WHEN") (is "UNLESS")) (= (length form) 3))
+           (let ((branch (tail-if-form s (third form))))
+             (if (is "WHEN") `(if ,(second form) ,branch nil) `(if ,(second form) nil ,branch))))
+          ((and (is "COND")
+                (every (lambda (clause) (and (consp clause) (consp (cdr clause)) (null (cddr clause))))
+                       (cdr form)))
+           (labels ((clauses (rows)
+                      (if (null rows) nil
+                          (destructuring-bind (test value) (car rows)
+                            (if (and (eq test t) (null (cdr rows)))
+                                (tail-if-form s value)
+                                `(if ,test ,(tail-if-form s value) ,(clauses (cdr rows))))))))
+             (clauses (cdr form))))
+          (t form))))
+
 (defun install-symbol-macro (s name expansion)
   (unless (and (symbolp name) (not (known-constant-p s name))
                (not (globally-special-p s name)))
@@ -319,6 +391,8 @@
            ;; only if control actually reaches this definition.
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
+             (when (locked-name-p s name)
+               (return-from lower-local-call (package-lock-violation-form s name "Defining")))
              `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
                ',name (function ,(expander-lambda s parameters body nil name)))))
           ((and (eq op (standard-name s "DEFUN"))
@@ -328,6 +402,10 @@
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
              (check-target-function-name s name)
+             ;; Portable code defines a standard function only if it is
+             ;; missing, so the violation is an error only when reached.
+             (when (locked-name-p s name)
+               (return-from lower-local-call (package-lock-violation-form s name "Defining")))
              `(,(intern "%PUBLISH-FUNCTION" (world-package-library (session-world s)))
                ',name
                (function (lambda ,parameters
@@ -786,6 +864,19 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (or (constant-type-test s args :env env) form)))
 
+;;; SLOT-VALUE of a constant slot name: each call site keeps the offset
+;;; it last found for an instance's class in a private symbol cell.
+(defun transform-slot-value (form env)
+  (let* ((s (environment-session env)) (name (third form))
+         (mop (world-mop-package (session-world s))))
+    (if (and mop (eq (car form) (standard-name s "SLOT-VALUE"))
+             (= (length form) 3)
+             (consp name) (eq (car name) 'quote) (consp (cdr name)) (null (cddr name))
+             (symbolp (second name)))
+        (list (intern "%SLOT-VALUE-AT" mop) (second form) name
+              (list 'quote (make-symbol "SLOT-OFFSET")))
+        form)))
+
 (defvar *format-plan* (make-symbol "FORMAT-PLAN"))
 
 (defun integer-format-plan (control i)
@@ -899,23 +990,61 @@
              (match (if predicate (list test projected) (list test item projected))))
         ;; Share the callback site between traversal paths. DONE must be
         ;; independent of RESULT because a successful FIND can return NIL.
-        `(let* (,@(unless predicate `((,item ,(first args))))
-                (,seq ,(second args))
-                (,listp (,(cl-name "LISTP") ,seq))
-                (,limit (if ,listp nil (,(cl-name "LENGTH") ,seq)))
-                (,i 0) (,result ,(when (eq kind :count) 0)) (,done nil))
-           (,(cl-name "LOOP") ,(make-symbol "WHILE")
-            (if ,done nil (if ,listp ,seq (not (eq ,i ,limit))))
-            ,(make-symbol "DO")
-            (let ((,value (if ,listp (car ,seq) (,(cl-name "AREF") ,seq ,i))))
-              (if ,match
-                  ,(if (eq kind :count)
-                       `(,setf ,result (+ ,result 1))
-                       `(progn (,setf ,result ,(if (eq kind :find) value i))
-                               (,setf ,done t))))
-              (if ,listp (,setf ,seq (cdr ,seq)))
-              (,setf ,i (+ ,i 1))))
-           ,result)))))
+        (flet ((scan (listp-form access)
+                 `(let* ((,listp ,listp-form)
+                         (,limit (if ,listp nil (,(cl-name "LENGTH") ,seq)))
+                         (,i 0) (,result ,(when (eq kind :count) 0)) (,done nil))
+                    (,(cl-name "LOOP") ,(make-symbol "WHILE")
+                     (if ,done nil (if ,listp ,seq (not (eq ,i ,limit))))
+                     ,(make-symbol "DO")
+                     (let ((,value (if ,listp (car ,seq) (,(cl-name access) ,seq ,i))))
+                       (if ,match
+                           ,(if (eq kind :count)
+                                `(,setf ,result (+ ,result 1))
+                                `(progn (,setf ,result ,(if (eq kind :find) value i))
+                                        (,setf ,done t))))
+                       (if ,listp (,setf ,seq (cdr ,seq)))
+                       (,setf ,i (+ ,i 1))))
+                    ,result))
+               (direct (access)
+                 ;; Characters are immediate, so EQL is EQ on a string.
+                 ;; Elsewhere EQ settles EQL for immediate items.
+                 (let* ((exit (make-symbol "SCAN")) (immediate (make-symbol "IMMEDIATE"))
+                        (eql-test (and (not predicate) (eq test 'eql)))
+                        (match (cond ((not eql-test) match)
+                                     ((equal access "SCHAR") `(eq ,item ,value))
+                                     (t `(if (eq ,item ,value) t
+                                             (if ,immediate nil (eql ,item ,value)))))))
+                   `(let ((,limit (,(cl-name "LENGTH") ,seq)) (,i 0)
+                          (,result ,(when (eq kind :count) 0))
+                          ,@(when (and eql-test (not (equal access "SCHAR")))
+                              `((,immediate (,(cl-name "TYPEP") ,item
+                                             '(,(cl-name "OR") ,(cl-name "FIXNUM")
+                                               ,(cl-name "CHARACTER") ,(cl-name "SYMBOL")))))))
+                      (,(cl-name "BLOCK") ,exit
+                        ;; One body form: the seed lowers LOOP WHILE test DO form.
+                        (,(cl-name "LOOP") ,(make-symbol "WHILE") (< ,i ,limit) ,(make-symbol "DO")
+                         (progn
+                           (let ((,value (,(cl-name access) ,seq ,i)))
+                             (if ,match
+                                 ,(if (eq kind :count)
+                                      `(,setf ,result (+ ,result 1))
+                                      `(progn (,setf ,result ,(if (eq kind :find) value i))
+                                              (,(cl-name "RETURN-FROM") ,exit nil)))))
+                           (,setf ,i (+ ,i 1)))))
+                      ,result))))
+          `(let* (,@(unless predicate `((,item ,(first args))))
+                  (,seq ,(second args)))
+             ;; With the default EQL test and no key, give simple strings
+             ;; and simple vectors their own direct element access. A
+             ;; callback keeps its single shared site in the general scan.
+             ,(if (or key predicate (not (eq test 'eql)))
+                  (scan `(,(cl-name "LISTP") ,seq) "AREF")
+                  `(if (,(cl-name "SIMPLE-STRING-P") ,seq)
+                       ,(direct "SCHAR")
+                       (if (,(cl-name "SIMPLE-VECTOR-P") ,seq)
+                           ,(direct "SVREF")
+                           ,(scan `(,(cl-name "LISTP") ,seq) "AREF"))))))))))
 
 (defun identity-eql-literal-p (form)
   ;; CASE quotes each key. Inspect only a well-formed QUOTE and use
@@ -948,6 +1077,9 @@
            ,value
            (,(intern "%BIT-OPERAND" numbers) ,value)))))
 
+(defvar *ash-count* (make-symbol "ASH-COUNT"))
+(defvar *powers-of-two* (coerce (loop for i from 0 to 61 collect (ash 1 i)) 'simple-vector))
+
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
@@ -967,6 +1099,21 @@
                   (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
                       (,(intern "%PRODUCT" numbers) ,value ,(ash 1 count))
                       (,(standard-name s "ASH") ,value ',count)))))
+            ;; A computed count. Fixnums shift inline: right through the
+            ;; Core shift, left as a checked product by a power of two.
+            ;; The general call names *ASH-COUNT* so it stays a call.
+            ((and numbers (or (symbolp count) (consp count)) (not (eq count *ash-count*)))
+             (let* ((value (gensym "VALUE"))
+                    (fallback `(,(standard-name s "ASH") ,value ,*ash-count*)))
+               `(let ((,value ,(first args)) (,*ash-count* ,count))
+                  (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                      (if (,*fixnum-test* ,*ash-count* -62 -1)
+                          (,*ash-right* ,value (- 0 ,*ash-count*))
+                          (if (,*fixnum-test* ,*ash-count* 0 61)
+                              (,(intern "%PRODUCT" numbers) ,value
+                               (,(standard-name s "SVREF") ',*powers-of-two* ,*ash-count*))
+                              ,fallback))
+                      ,fallback))))
             (t form)))))
 
 (defun mask-fixnum (env operand mask fallback &optional (shift 0))
@@ -1339,6 +1486,23 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
+(defvar *elt-sequence* (make-symbol "ELT-SEQUENCE"))
+
+(defun transform-elt (form env)
+  ;; Index simple vectors and strings directly. The general call that
+  ;; remains names *ELT-SEQUENCE*, so it is not transformed again.
+  (let ((s (environment-session env)))
+    (if (or (eq (car form) (standard-name s "FUNCALL")) (/= (length form) 3)
+            (eq (second form) *elt-sequence*))
+        form
+        (let ((index (make-symbol "INDEX")) (seq *elt-sequence*))
+          `(let ((,seq ,(second form)) (,index ,(third form)))
+             (if (,(standard-name s "SIMPLE-VECTOR-P") ,seq)
+                 (,(standard-name s "SVREF") ,seq ,index)
+                 (if (,(standard-name s "SIMPLE-STRING-P") ,seq)
+                     (,(standard-name s "SCHAR") ,seq ,index)
+                     (,(car form) ,seq ,index))))))))
+
 (defun install-constant-query (s)
   (setf (gethash (standard-name s "CONSTANTP") (session-helpers s))
         (lambda (form &optional env)
@@ -1352,6 +1516,7 @@
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
   (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
+  (setf (gethash (standard-name s "ELT") (session-compiler-macros s)) #'transform-elt)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
@@ -1373,6 +1538,7 @@
     (setf (gethash (standard-name s (first scan)) (session-compiler-macros s)) #'transform-scan))
   (setf (gethash (standard-name s "FORMAT") (session-compiler-macros s)) #'transform-format)
   (setf (gethash (standard-name s "TYPEP") (session-compiler-macros s)) #'transform-typep)
+  (setf (gethash (standard-name s "SLOT-VALUE") (session-compiler-macros s)) #'transform-slot-value)
   (flet ((helper (name fn)
            (setf (gethash (standard-name s name) (session-helpers s)) fn)))
     (helper "MACROEXPAND-1"

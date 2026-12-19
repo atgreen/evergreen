@@ -2137,6 +2137,18 @@ numbers cannot be compared directly with Miser's chart.
 | `compile-ironclad` | Compile and load Ironclad (about 41,000 lines) from source, then check a SHA-256 digest |
 | `ppcre` | Parse 100,000 Apache log lines with CL-PPCRE and count clients and statuses |
 | `json` | Encode and decode 20,000 records with CL-JSON, five times |
+| `log` | Read a 40,000-line Apache access log file with READ-LINE, match each line with CL-PPCRE and count clients and statuses (Miser's `log`) |
+| `compression` | gzip 2.1 MB of generated text and binary data with Salza2 and inflate it with Chipz (Miser's `compression`) |
+
+`log` and `compression` are Miser's application workloads
+(tests/bench/benchmarks in Miser). Miser reads the Elastic Apache log
+sample and the Canterbury corpus; these generate comparable inputs
+during setup instead, so they need no download beyond the pinned
+libraries. Miser's `sudoku` (Screamer), `fft` (Bordeaux-FFT and a
+LibriVox WAV), `imago`, `maxima` and Coalton workloads are not ported:
+their libraries and data were not available offline. On one shared
+x86-64 host, a single timed run of `log` took 0.79 s on EGCL against
+0.16 s on SBCL 2.6.11, and `compression` took 1.70 s against 0.07 s.
 
 To add a workload, make `workloads/NAME/run.lisp`. Begin it with
 `(in-package :bench-app)` and define `RUN`. Put untimed `ASDF:LOAD-SYSTEM`

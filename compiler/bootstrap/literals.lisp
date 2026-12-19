@@ -124,6 +124,11 @@ Edges are indices. Assign an index before traversing any children."
                  ;; Detached literal graphs still snapshot character codes.
                  (simple-string (if metadata (list :text x)
                                     (list :string (map 'vector #'char-code x))))
+                 ;; A literal cannot be modified, so a string with a fill
+                 ;; pointer, as WITH-OUTPUT-TO-STRING makes, is its text.
+                 (string (let ((text (coerce x 'simple-string)))
+                           (if metadata (list :text text)
+                               (list :string (map 'vector #'char-code text)))))
                  (simple-bit-vector (list :bits (copy-seq x)))
                  ((vector (unsigned-byte 8))
                   ;; Host upgrades can erase the requested element type.

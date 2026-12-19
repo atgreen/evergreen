@@ -253,7 +253,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
+                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" "MAKE-INSTANCES-OBSOLETE" "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
@@ -1238,9 +1238,14 @@ slots. Assign each ID before following any edge, including backedges."
                       spec)
                      (bounds (cons 'integer bounds))
                      ((type-test-form s spec nil :env env) nil)
-                     ;; An array of any rank carries no fact. Reject other
-                     ;; specifiers this compiler cannot interpret.
+                     ;; An array of any rank carries no fact.
                      ((array-spec-p spec) nil)
+                     ;; In user code a declaration this compiler cannot
+                     ;; represent, such as (OR STRUCTURE-OBJECT
+                     ;; STANDARD-OBJECT) or a type a FASL defined, just
+                     ;; carries no fact: implementations may ignore type
+                     ;; declarations. Library builds still reject it.
+                     ((world-resident (session-world s)) nil)
                      (t (error "Unsupported seed type ~S" spec)))))
            (array-spec-p (spec)
              (and (consp spec)
@@ -1787,7 +1792,10 @@ slots. Assign each ID before following any edge, including backedges."
                ;; Arrays of rank other than one live in the vector library.
                ((and (consp x) (eq (car x) (standard-name s "AREF"))
                      (not (eql (length (cdr x)) 2)) (md-array-library))
-                (expr (cons (intern "%MD-AREF" (md-array-library)) (cdr x)) vars))
+                (expr (cons (intern (if (eql (length (cdr x)) 3) "%MD-AREF2" "%MD-AREF")
+                                    (md-array-library))
+                            (cdr x))
+                      vars))
                ((and (consp x) (member (car x) (list (standard-name s "ARRAY-TOTAL-SIZE")
                                                      (standard-name s "ROW-MAJOR-AREF")))
                      (md-array-library))
@@ -1837,7 +1845,9 @@ slots. Assign each ID before following any edge, including backedges."
                 (constant x))
                ((and (atom x) (pathname-literal (session-world s) x)) (constant x))
                ((md-array-literal-p x) (constant x))
-               ((free-variable-p x) (special-read (symbol-index s x)))
+               ((free-variable-p x)
+                (note-undefined-variable s x)
+                (special-read (symbol-index s x)))
                ((and (atom x) (not (symbolp x)) helper-slot (live-literal-session-p s))
                 (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
@@ -1869,8 +1879,13 @@ slots. Assign each ID before following any edge, including backedges."
                            (constant name))))
                   (let ((slot (or (slot-for (list name))
                                   (and primitive-slot (funcall primitive-slot name)))))
-                    (unless slot (error "Unknown function object ~S" name))
-                    (new :function (cdr slot)))))
+                    (cond (slot (new :function (cdr slot)))
+                          ;; FUNCALL and NOT compile inline and have no slot,
+                          ;; but the running image has their functions.
+                          ((and helper-slot (world-resident (session-world s)))
+                           (new :call (cdr (slot-for (list (standard-name s "FDEFINITION"))))
+                                (constant name)))
+                          (t (error "Unknown function object ~S" name))))))
                ((inline-eq-p (call-name s x))
                 (destructuring-bind (left right)
                     (inputs (if (eq (car x) 'eq) (cdr x) (cddr x)) vars)
@@ -2076,11 +2091,7 @@ slots. Assign each ID before following any edge, including backedges."
                 (let ((value (gensym "REQUIRED")))
                   ;; Like the primitive, return the checked value.
                   (expr `(let ((,value ,(second x)))
-                           (if ,value ,value
-                               (,(standard-name s "ERROR") ',(standard-name s "SIMPLE-TYPE-ERROR")
-                                :datum nil :expected-type nil
-                                :format-control "Requirement ~S failed"
-                                :format-arguments (list ',(second x)))))
+                           (if ,value ,value ,(require-failure s (second x))))
                         vars)))
                ((member (car x) require-ops)
                 (new :vector-call :require (expr (second x) vars)))
@@ -2220,7 +2231,8 @@ slots. Assign each ID before following any edge, including backedges."
                       (return-from expanded-expr-1
                         (expr `(,(standard-name s "LET*")
                                 (,@(mapcar #'list temps (cdr place)) (,value ,rhs))
-                                (,(intern "%MD-SET-AREF" (md-array-library))
+                                (,(intern (if (eql (length temps) 3) "%MD-SET-AREF2" "%MD-SET-AREF")
+                                          (md-array-library))
                                  ,(first temps) ,value ,@(rest temps)))
                               vars))))
                   (when (and (consp place)
@@ -2254,7 +2266,10 @@ slots. Assign each ID before following any edge, including backedges."
                         (return-from expanded-expr-1
                           (apply #'new :call (cdr slot) (expr rhs vars) saved)))))
                   (let ((dst (or (assoc place vars)
-                                 (and (or (globally-special-p s place) (free-variable-p place))
+                                 (and (or (globally-special-p s place)
+                                          (and (free-variable-p place)
+                                               (progn (check-variable-lock s place "Assigning")
+                                                      (note-undefined-variable s place) t)))
                                       (list place :special (symbol-index s place))))))
                     (unless dst (error "Unsupported seed place ~S" place))
                     (let ((src (expr rhs vars)))
@@ -2962,6 +2977,57 @@ slots. Assign each ID before following any edge, including backedges."
               (dolist (label check-labels) (setf (gethash label internal) t))
               (pack-local-homes core internal)))
           (values core (mapcar #'car captures)))))))
+
+(defun require-type-check (s form)
+  ;; (VARIABLE . TYPE) when FORM only tests a variable's type, as
+  ;; (TYPEP X 'TYPE) or a type predicate such as (LISTP X) does.
+  (when (and (consp form) (symbolp (car form)) (consp (cdr form))
+             (symbolp (second form)) (second form) (not (keywordp (second form)))
+             (not (eq (second form) t)))
+    (let ((op (car form)) (var (second form)))
+      (cond ((and (member op (list 'typep (standard-name s "TYPEP")))
+                  (consp (cddr form)) (null (cdddr form))
+                  (consp (third form)) (eq (car (third form)) 'quote))
+             (cons var (second (third form))))
+            ((null (cddr form))
+             (let ((type (cdr (assoc (symbol-name op)
+                                     '(("LISTP" . "LIST") ("CONSP" . "CONS") ("SYMBOLP" . "SYMBOL")
+                                       ("STRINGP" . "STRING") ("CHARACTERP" . "CHARACTER")
+                                       ("FUNCTIONP" . "FUNCTION") ("INTEGERP" . "INTEGER")
+                                       ("%INTEGERP" . "INTEGER") ("FLOATP" . "FLOAT") ("%FLOATP" . "FLOAT")
+                                       ("RATIONALP" . "RATIONAL") ("%RATIONALP" . "RATIONAL")
+                                       ("REALP" . "REAL") ("NUMBERP" . "NUMBER")
+                                       ("SIMPLE-VECTOR-P" . "SIMPLE-VECTOR") ("VECTORP" . "VECTOR")
+                                       ("%VECTORP" . "VECTOR") ("BIT-VECTOR-P" . "BIT-VECTOR")
+                                       ("SIMPLE-BIT-VECTOR-P" . "SIMPLE-BIT-VECTOR")
+                                       ("SIMPLE-STRING-P" . "SIMPLE-STRING") ("ARRAYP" . "ARRAY")
+                                       ("HASH-TABLE-P" . "HASH-TABLE") ("%TABLE-P" . "HASH-TABLE")
+                                       ("PACKAGEP" . "PACKAGE") ("KEYWORDP" . "KEYWORD")
+                                       ("STREAMP" . "STREAM"))
+                                     :test #'string=))))
+               (when type (cons var (standard-name s type)))))))))
+
+(defun require-failure (s test)
+  ;; A failed library precondition. A lone type test of a variable
+  ;; signals a TYPE-ERROR with the value and its expected type; any other
+  ;; precondition reports the first checked value.
+  (let* ((conjuncts (if (and (consp test) (member (car test) (list 'and (standard-name s "AND"))))
+                        (cdr test) (list test)))
+         (checks (loop for c in conjuncts
+                       for check = (require-type-check s c)
+                       when check collect (cons c check)))
+         (fallback `(,(standard-name s "ERROR") ',(standard-name s "SIMPLE-TYPE-ERROR")
+                     :datum ,(cadar checks) :expected-type nil
+                     :format-control "Requirement ~S failed"
+                     :format-arguments (list ',test))))
+    ;; Re-testing several conjuncts inline keeps hot library functions
+    ;; such as %ASH out of T2, so only a lone type test names its type.
+    (if (and checks (null (cdr conjuncts)))
+        (destructuring-bind (form var . type) (first checks)
+          (declare (ignore form))
+          `(,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+            :datum ,var :expected-type ',type))
+        fallback)))
 
 (defun primitive-adapter (s name &optional slots)
   ;; Only address-taken primitives need callable bodies. Keep the same

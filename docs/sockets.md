@@ -6,6 +6,11 @@ Provide the `EGCL::%SOCKET-*` primitives, `EGCL-EXT:IO-TIMEOUT` and
 `backend/egcl.lisp` loads unchanged. As in Evergreen, these are adapter
 interfaces for usocket, not a portable sockets API.
 
+The `EGCL-SOCKETS` package adds what a full usocket backend needs beyond
+them: UDP, socket options, non-blocking accept, portable error kinds,
+name lookups, and character and bivalent streams. See
+[EGCL-SOCKETS](#egcl-sockets) below.
+
 ## Status
 
 `lisp/sockets.lisp` defines them in the bundled REPL. The runtime half is
@@ -25,14 +30,156 @@ the `EGCL-SOCKETS` home.
 | Readiness | `%SOCKET-LISTENER-READY-P listener &optional timeout-ms` and `%SOCKET-WAIT-FOR-INPUT stream &optional timeout-ms` poll one descriptor. A negative timeout waits indefinitely and zero polls. The listener polls by default; the stream waits, as on Evergreen. Buffered input and end of file count as ready. `LISTEN` reads ready bytes into the buffer, so no data is lost. |
 | Timeouts | `%SOCKET-READ-TIMEOUT stream &optional timeout-ms` reads or sets `SO_RCVTIMEO`. NIL clears it. A read that times out signals `IO-TIMEOUT`, a `STREAM-ERROR` and `SIMPLE-CONDITION`, and the stream stays usable. |
 | Names | `%SOCKET-LOCAL-NAME`, `%SOCKET-PEER-NAME` and `%SOCKET-LISTENER-LOCAL-NAME` return `(octets port)`. The vector has 4 octets for IPv4 and 16 for IPv6. A closed listener answers NIL, as does `%SOCKET-LOCAL-PORT`. `%SOCKET-FD` returns the descriptor. |
-| Errors | An OS failure signals `SOCKET-OS-ERROR`, a `FILE-ERROR` and `SIMPLE-CONDITION`. `SOCKET-OS-ERROR-ERRNO` returns its errno, or NIL for a host that did not resolve, so usocket maps `ECONNREFUSED`, `EADDRINUSE` and the others to its own conditions. A closed handle fails with `EBADF`. |
+| Errors | An OS failure signals `SOCKET-OS-ERROR`, a `FILE-ERROR` and `SIMPLE-CONDITION`. `SOCKET-OS-ERROR-ERRNO` returns its errno, or NIL for a host that did not resolve. `SOCKET-OS-ERROR-KIND` returns a portable keyword (see below). A closed handle fails with `EBADF`. |
 | Element types | `EGCL-INTERNAL::%EXPAND-TYPE-SPEC` returns `(UNSIGNED-BYTE 8)` or `CHARACTER` for a type equivalent to one of them, such as `FLEXI-STREAMS:OCTET`. |
-| Permission | The CLI enables networking with `Window::enable_network`. An embedder that does not enable it cannot open connections or listeners. |
+| Permission | The CLI enables networking with `Window::enable_network`. An embedder that does not enable it cannot open connections, listeners or datagram sockets, or look up names. |
 
-Not supported: UDP, Unix-domain sockets, character socket streams (usocket
-refuses them, as on Evergreen), cooperative fiber waits, and sandbox
-policy. A blocking call holds its thread inside a runtime helper, like a
-blocking file read.
+Not supported: Unix-domain sockets, cooperative fiber waits, connect
+deadlines that span several addresses, and sandbox policy. A blocking
+call holds its thread inside a runtime helper, like a blocking file read.
+While other threads run, a read, receive or accept first waits for
+readiness in 20 ms slices, so `INTERRUPT-THREAD` wakes the waiting
+thread, runs the interrupt and then resumes the wait.
+
+## EGCL-SOCKETS
+
+These functions are exported from `EGCL-SOCKETS`. Timeouts are in
+seconds, a real number, or NIL for none. A host is a name, a numeric
+address string, or an octet vector of 4 (IPv4) or 16 (IPv6) elements.
+A listener is the same integer handle as `%SOCKET-LISTEN` returns, and a
+TCP connection is a `SOCKET-STREAM`, so the primitives above work on
+both.
+
+### TCP
+
+| Function | Behaviour |
+|---|---|
+| `socket-connect host port &key timeout element-type nodelay` | A connected stream. `TIMEOUT` bounds the connect. `NODELAY` sets `TCP_NODELAY`. |
+| `socket-listen host port &key (backlog 5) (reuse-address t) ipv6-only` | A listener handle. `IPV6-ONLY` sets `IPV6_V6ONLY` before an IPv6 listener binds, so `"::"` with `:ipv6-only nil` accepts IPv4 clients too. |
+| `socket-accept listener &key (wait t) element-type` | The next connection. With `:wait nil`, it answers NIL at once when no connection is pending. The listener is non-blocking, so this cannot hang even when another thread takes the connection first. |
+| `socket-close socket` | Close a stream, listener handle or datagram socket. Answer NIL. |
+| `socket-local-name socket`, `socket-peer-name socket` | Two values: the address octets and the port. They accept a stream, listener handle or datagram socket. |
+
+`ELEMENT-TYPE` is `(UNSIGNED-BYTE 8)` (the default) for an octet stream,
+or `CHARACTER`, a subtype of it, or `:DEFAULT` for a
+`CHARACTER-SOCKET-STREAM`. A character stream encodes and decodes UTF-8
+and is bivalent: `READ-BYTE`, `WRITE-BYTE` and octet vectors work on it
+too, sharing the same buffers, so a protocol can switch between text
+headers and a binary body. Its `STREAM-ELEMENT-TYPE` is `CHARACTER`.
+Malformed input reads as U+FFFD, as `EGCL-EXT:OCTETS-TO-STRING` decodes
+it. `UNREAD-CHAR` steps back over the character's octets, so a following
+`READ-BYTE` sees them again. The exception is a character whose octets
+straddled a buffer refill: it is held aside for the next `READ-CHAR`, and
+`READ-BYTE` does not see it.
+
+### Options
+
+`(socket-option socket option)` reads an option and
+`(setf (socket-option socket option) value)` sets it. `SOCKET` is a
+stream, a listener handle or a datagram socket.
+
+| Option | Socket option | Value |
+|---|---|---|
+| `:tcp-nodelay` (or `:nodelay`) | `TCP_NODELAY` | boolean |
+| `:keepalive` | `SO_KEEPALIVE` | boolean |
+| `:reuse-address` | `SO_REUSEADDR` | boolean |
+| `:broadcast` | `SO_BROADCAST` | boolean |
+| `:receive-timeout` | `SO_RCVTIMEO` | seconds or NIL |
+| `:send-timeout` | `SO_SNDTIMEO` | seconds or NIL |
+| `:receive-buffer` | `SO_RCVBUF` | bytes |
+| `:send-buffer` | `SO_SNDBUF` | bytes |
+| `:ipv6-only` | `IPV6_V6ONLY` | boolean |
+
+A timeout reads back as an exact rational, in microseconds' precision. A
+read that times out signals `IO-TIMEOUT`; a write that times out signals
+it too. The OS may round a buffer size (Linux doubles it). An option the
+socket does not support, such as `:tcp-nodelay` on a datagram socket,
+signals `SOCKET-OS-ERROR`. An unknown option signals `TYPE-ERROR`.
+
+### UDP
+
+| Function | Behaviour |
+|---|---|
+| `udp-open &key host port local-host local-port family ipv6-only` | A `DATAGRAM-SOCKET`. `FAMILY` is `:ipv4` or `:ipv6`, by default that of `HOST` or `LOCAL-HOST` (IPv4 when both are possible), else `:ipv4`. `LOCAL-HOST` or `LOCAL-PORT` binds it (the wildcard address by default). `HOST` and `PORT` connect it. |
+| `udp-bind socket host port` | Bind. Answer the socket. |
+| `udp-connect socket host port` | Connect. A connected socket sends to its peer by default and receives only from it. Answer the socket. |
+| `udp-send socket octets &key start end host port` | Send one datagram to `HOST` and `PORT`, or to the connected peer when `HOST` is NIL. Answer the count sent. An IPv6 socket reaches an IPv4 host through its mapped address. |
+| `udp-receive socket octets &key start end` | Receive one datagram into `OCTETS`. Answer three values: the count, the sender's address octets and its port. A longer datagram is truncated. A receive timeout signals `SOCKET-OS-ERROR` with kind `:timeout`. |
+
+A connected socket also reports an ICMP refusal: the next receive fails
+with kind `:connection-refused`.
+
+### Names
+
+| Function | Behaviour |
+|---|---|
+| `resolve-host host` | The addresses of `HOST` as a list of octet vectors, in resolver order, without duplicates. |
+| `reverse-lookup address` | The host name for an address (octets or a numeric string). An address without a name fails with kind `:host-not-found`. |
+
+### Error kinds
+
+`(socket-os-error-kind condition)`, also exported from `EGCL-EXT`, maps a
+`SOCKET-OS-ERROR` or `IO-TIMEOUT` to one keyword, and any other condition
+to NIL. The runtime classifies errno with the target's own values, so the
+keywords are portable where the errno numbers are not. The kinds, and
+the errno values behind them on Linux, are:
+
+| Kind | errno |
+|---|---|
+| `:interrupted` | `EINTR` |
+| `:bad-file-descriptor` | `EBADF`, `ENOTSOCK`, and a closed handle |
+| `:operation-not-permitted` | `EPERM`, `EACCES` |
+| `:invalid-argument` | `EINVAL` |
+| `:out-of-memory` | `ENOMEM` |
+| `:no-buffers` | `ENOBUFS` |
+| `:protocol-not-supported` | `EPROTONOSUPPORT`, `EPROTOTYPE`, `ENOPROTOOPT` |
+| `:socket-type-not-supported` | `EAFNOSUPPORT`, `ESOCKTNOSUPPORT` |
+| `:operation-not-supported` | `EOPNOTSUPP` |
+| `:address-in-use` | `EADDRINUSE` |
+| `:address-not-available` | `EADDRNOTAVAIL` |
+| `:network-down` | `ENETDOWN` |
+| `:network-unreachable` | `ENETUNREACH` |
+| `:network-reset` | `ENETRESET` |
+| `:connection-aborted` | `ECONNABORTED`, `EPIPE` |
+| `:connection-reset` | `ECONNRESET` |
+| `:already-shutdown` | `ESHUTDOWN` |
+| `:timeout` | `ETIMEDOUT`, and an expired receive, send or connect timeout |
+| `:would-block` | `EAGAIN` |
+| `:connection-refused` | `ECONNREFUSED` |
+| `:host-down` | `EHOSTDOWN` |
+| `:host-unreachable` | `EHOSTUNREACH` |
+| `:not-connected` | `ENOTCONN` |
+| `:in-progress` | `EINPROGRESS`, `EALREADY` |
+| `:host-not-found` | a name that did not resolve (`EAI_NONAME` and the like) |
+| `:try-again` | `EAI_AGAIN` |
+| `:no-recovery` | `EAI_FAIL` |
+| `:other` | anything else |
+
+The names and grouping follow Miser's `SOCKET-ERROR-KIND`, which follow
+usocket's conditions.
+
+## Mapping for the usocket backend
+
+The pinned usocket fork (github.com/atgreen/usocket, `backend/egcl.lisp`)
+lives outside this repository and is not changed here. The table gives
+the change for each part of usocket that it refuses or leaves out today.
+Miser's backend (`tests/bench/deps/usocket/miser.patch` in Miser) is the
+model; its `MISER-SOCKET` calls map one to one.
+
+| usocket | EGCL-SOCKETS |
+|---|---|
+| `socket-connect` `:protocol :stream`, any `:element-type` | `(socket-connect host port :timeout connection-timeout :element-type element-type :nodelay nodelay)`, then `(setf (socket-option s :receive-timeout) read-timeout)` |
+| `socket-connect` `:protocol :datagram` | `(udp-open :host host :port port :local-host local-host :local-port local-port)` wrapped in `make-datagram-socket`, `:connected-p (and host port t)` |
+| `socket-listen` with any `:element-type` | `(socket-listen host port :backlog backlog :reuse-address reuse)`. For the wildcard host, try `"::"` with `:ipv6-only nil` and fall back to `"0.0.0.0"` on `:socket-type-not-supported` or `:address-not-available`. |
+| `socket-accept` with any `:element-type` | `(socket-accept listener :element-type element-type)` |
+| `socket-send` on a datagram socket | `(udp-send s buffer :start offset :end (+ offset size) :host host :port port)` |
+| `socket-receive` on a datagram socket | `(udp-receive s buffer :end length)`, returning `(values buffer count host port)` |
+| `get-local-name`, `get-peer-name` on any socket | `socket-local-name`, `socket-peer-name` |
+| `get-hosts-by-name` | `resolve-host` |
+| `get-host-by-address` | `reverse-lookup` |
+| `socket-option` `:receive-timeout`, `:send-timeout`, `:reuse-address`, `:broadcast`, `:tcp-nodelay`, `:keepalive` (option.lisp) | `socket-option` with the same keyword |
+| `handle-condition` | `(case (socket-os-error-kind c) ...)` to usocket's conditions, as Miser's backend does: `:connection-refused` to `connection-refused-error`, `:address-in-use` to `address-in-use-error`, `:timeout` to `timeout-error`, `:host-not-found` to `ns-host-not-found-error`, `:try-again` to `ns-try-again-error`, and so on |
+| `wait-for-input-internal` on a datagram socket | `%socket-wait-for-input` takes streams only; use `%socket-listener-ready-p` on `(datagram-socket-handle s)`, which polls any handle |
 
 Run `make test-sockets` for the loopback checks in
 `tests/sockets/sockets.py`. Set `EGCL` and `QEMU_LD_PREFIX` to run them

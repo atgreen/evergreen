@@ -73,9 +73,50 @@
 (defun %short-site-name () nil)
 
 ;;; Native functions keep no source, so the lambda expression is unknown.
+;;; The third value is the name the definition published, if any.
 (defun %function-lambda-expression (function)
   (%require (functionp function))
-  (values nil t nil))
+  (values nil t (%function-name function)))
+
+;;; %PUBLISH-FUNCTION names a body "PACKAGE::NAME", "#::NAME" when the
+;;; symbol has no package, or with "SETF-" before either for a writer.
+;;; Library bodies carry build-time names such as "EGCL-SEQUENCE::%MAPCAR"
+;;; or "CAR"; report the exported symbol they define. NIL for anonymous
+;;; code and names that no longer resolve.
+(defun %function-name (function)
+  (let ((text (%native-body function 4)))
+    (when (stringp text)
+      (or (%parse-function-name text 0)
+          (and (> (length text) 5) (string= "SETF-" text :end2 5)
+               (let ((symbol (%parse-function-name text 5)))
+                 (and symbol (list 'setf symbol))))
+          (%library-function-name function text)))))
+
+(defun %name-colons (text start)
+  (do ((i start (+ i 1)))
+      ((>= (+ i 1) (length text)) nil)
+    (when (and (char= (char text i) #\:) (char= (char text (+ i 1)) #\:))
+      (return i))))
+
+(defun %parse-function-name (text start)
+  (let ((colons (%name-colons text start)))
+    (when colons
+      (let ((home (subseq text start colons)) (name (subseq text (+ colons 2))))
+        (if (string= home "#")
+            (make-symbol name)
+            (let ((package (find-package home)))
+              (and package (values (find-symbol name package)))))))))
+
+(defun %library-function-name (function text)
+  (let* ((colons (%name-colons text 0))
+         (name (if colons (subseq text (+ colons 2)) text))
+         (name (if (and (> (length name) 1) (char= (char name 0) #\%)) (subseq name 1) name)))
+    (dolist (home '("COMMON-LISP" "EGCL-EXT" "EGCL-THREAD" "EGCL-MOP" "EGCL-GRAY-STREAMS"))
+      (let* ((package (find-package home))
+             (symbol (and package (find-symbol name package))))
+        ;; Read the function cell directly: FDEFINITION signals for macros.
+        (when (and symbol (eq (%diagnostic-body symbol) function))
+          (return symbol))))))
 
 (defun %file-author (pathspec)
   (probe-file pathspec)
@@ -101,7 +142,19 @@
              (dolist (path (if (listp pathnames) pathnames (list pathnames)))
                ;; LOAD is %LOAD-SOURCE here, present only with the resident compiler.
                (funcall (fdefinition (quote %load-source)) path)))
+            ;; As SBCL's *MODULE-PROVIDER-FUNCTIONS*: ASDF muffles the
+            ;; deprecation of REQUIRE-SYSTEM and returns NIL when it has
+            ;; no system of that name.
             ((find-package "ASDF")
-             (funcall (intern "REQUIRE-SYSTEM" "ASDF") name))
+             (unless (funcall (intern "MODULE-PROVIDE-ASDF" "ASDF") name)
+               (error "Don't know how to REQUIRE ~A" name)))
             (t (error "Don't know how to REQUIRE ~A" name))))
     nil))
+
+;;; Function objects for operators the compiler expands inline.
+(defun %values-list (list) (values-list list))
+
+(defun %make-string (size &key (initial-element nil supplied) (element-type 'character))
+  (if supplied
+      (make-string size :initial-element initial-element :element-type element-type)
+      (make-string size :element-type element-type)))

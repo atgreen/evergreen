@@ -363,6 +363,43 @@
                        ((> pa pb) (return nil)))))))
       (values (mapcar #'fifth (stable-sort applicable #'earlier)) t))))
 
+;;; COMPUTE-APPLICABLE-METHODS (CLHS 7.6.6): the methods applicable to
+;;; ARGUMENTS, most specific first. Keyword arguments are not checked.
+(defun %standard-compute-applicable-methods (next gf arguments)
+  (declare (ignore next))
+  (let* ((state (%mop-generic gf)) (order (cddr state)) (sorted nil))
+    (dolist (row (car state))
+      (when (and (>= (length arguments) (length (third row))) (%applicable row arguments))
+        (setf sorted (%insert row sorted arguments order nil))))
+    (mapcar #'%row-method sorted)))
+
+;;; The standard DESCRIBE-OBJECT: the object and its type, and the slots
+;;; of a standard object or condition.
+(defun %standard-describe-object (next object stream)
+  (declare (ignore next))
+  (format stream "~&~S~%  [~S]~%" object (type-of object))
+  (let ((storage (%instance-storage object)))
+    (when (%instance-p storage)
+      (let ((slots (%meta-slots (%instance-class storage))))
+        (when slots
+          (format stream "~%Slots:~%")
+          (dolist (slot slots)
+            (if (%slot-boundp object (car slot))
+                (format stream "  ~S = ~S~%" (car slot) (%slot-value object (car slot)))
+                (format stream "  ~S: unbound~%" (car slot))))))))
+  (values))
+
+;;; The standard methods of UPDATE-INSTANCE-FOR-REDEFINED-CLASS and
+;;; MAKE-INSTANCES-OBSOLETE (CLHS 4.3.6).
+(defun %standard-update-instance-method (next instance added discarded plist &rest initargs)
+  (declare (ignore next discarded plist))
+  (%standard-update-for-redefined-class instance added initargs))
+
+(defun %standard-make-instances-obsolete (next class)
+  (declare (ignore next))
+  (%make-class-obsolete (if (%meta-p class) class (find-class class)))
+  class)
+
 ;;; COMPUTE-CLASS-PRECEDENCE-LIST (CLHS 4.3.5, AMOP 5.5): computed afresh
 ;;; from the direct superclasses.
 (defun %compute-class-precedence-list (class)

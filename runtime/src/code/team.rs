@@ -1406,10 +1406,11 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
 }
 
 /// Identity hashes (mode 0) take their own reader-writer lock and EQL
-/// (mode 1) is pure, so neither needs the heap lock. Integer operations
-/// allocate and stay locked.
+/// (mode 1) is pure, so neither needs the heap lock. A wrong argument
+/// count (mode 4) signals in nested Lisp, which must not hold it. Integer
+/// operations allocate and stay locked.
 unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
-    if mode <= 1 {
+    if mode <= 1 || mode == 4 {
         return unsafe { super::key_operation(exec, mode, args, len) };
     }
     // Fixnum division is pure: only its result pair needs a buffer.

@@ -241,6 +241,14 @@
                           (otherwise (concatenate 'string "#" (%integer-text base 10) "r")))
                         text))))
 
+;;; A function prints with its name when it has one. Kept out of line:
+;;; %ATOM-TEXT is near the frame home limit.
+(defun %function-text (value)
+  (let ((name (nth-value 2 (function-lambda-expression value))))
+    (if name
+        (concatenate 'string "#<FUNCTION " (%object-text name t 10 nil nil) ">")
+        "#<FUNCTION>")))
+
 (defun %atom-text (value escape base control &optional radix)
   (cond ((symbolp value) (%symbol-text value escape base))
         ((stringp value) (if escape (%quoted-text value) value))
@@ -256,10 +264,13 @@
         ((characterp value)
          (if escape
              (concatenate 'string "#\\"
-               (case (char-code value)
-                 (32 "Space") (10 "Newline") (9 "Tab") (13 "Return")
-                 (12 "Page") (8 "Backspace") (127 "Rubout")
-                 (otherwise (string value))))
+               ;; Name controls, spaces and characters with no visible
+               ;; glyph; other graphic characters print as themselves.
+               (let ((code (char-code value)))
+                 (cond ((typep code '(integer 33 126)) (string value))
+                       ((and (> code 160) (graphic-char-p value)) (string value))
+                       ((char-name value))
+                       (t (concatenate 'string "U" (%integer-text code 16))))))
              (string value)))
         ((typep value 'single-float) (%float-text value nil control))
         ((typep value 'double-float) (%float-text value t control))
@@ -299,10 +310,14 @@
                       " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
         ((packagep value)
          (concatenate 'string "#<PACKAGE " (%quoted-text (package-name value)) ">"))
+        ;; A user PRINT-OBJECT method on a condition class comes first.
+        ((and (%condition-p value) (fboundp '%user-print-method-p)
+              (funcall '%user-print-method-p value))
+         (%standard-object-text value escape base control radix))
         ((%condition-p value)
          (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
            (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
-        ((functionp value) "#<FUNCTION>")
+        ((functionp value) (%function-text value))
         ((streamp value) "#<STREAM>")
         (t (%standard-object-text value escape base control radix))))
 

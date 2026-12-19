@@ -97,7 +97,9 @@
   (let ((thunk (if (symbolp function) (symbol-function function) function)))
     (unless (functionp thunk)
       (error 'type-error :datum function :expected-type '(or function symbol)))
-    (let ((id (%thread-op 1 thunk name)))
+    ;; An unhandled error in the thread throws to this keyword (see
+    ;; %INVOKE-DEBUGGER); its join then reports a failed thread.
+    (let ((id (%thread-op 1 (lambda () (catch :egcl-thread-unhandled (funcall thunk))) name)))
       (unless id (error "Could not start native thread"))
       (%thread-handle id))))
 
@@ -119,7 +121,10 @@
       (let* ((seen (%thread-events))
              (status (%thread-op 2 thread)))
         (cond ((null status) (error "Unknown or already joined thread"))
-              ((eq status 1) (return (values (%thread-op 5 thread) t)))
+              ((eq status 1)
+               (let ((value (%thread-op 5 thread)))
+                 (when (eq value :egcl-thread-unhandled) (error "Native thread failed"))
+                 (return (values value t))))
               ((eq status 2) (%thread-op 5 thread) (error "Native thread failed"))
               ((%expired start timeout)
                (return (values nil nil)))
@@ -284,9 +289,13 @@
         (setf end i)))
     args))
 
-(defun %run-program (command)
+(defun %run-program (command &key input output error-output)
   ;; Only string commands request shell parsing. Preserve empty argv entries.
-  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command)))
+  ;; :INTERACTIVE for INPUT, OUTPUT or ERROR-OUTPUT shares this process's
+  ;; descriptor. Otherwise input is empty and output is captured.
+  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command))
+        (inherit (vector (eq input :interactive) (eq output :interactive)
+                         (eq error-output :interactive))))
     (unless (and (consp args) (list-length args))
       (error "Expected a command string or nonempty list of strings"))
     (let ((argv (make-array (length args))) (i 0))
@@ -294,7 +303,10 @@
         (unless (stringp arg) (error 'type-error :datum arg :expected-type 'string))
         (setf (svref argv i) arg)
         (incf i))
-      (let ((result (%capture-process argv)))
+      (when (or (svref inherit 1) (svref inherit 2))
+        (finish-output *standard-output*)
+        (finish-output *error-output*))
+      (let ((result (%capture-process argv inherit)))
         (unless result (error 'file-error :pathname (pathname (car args))))
         (values (svref result 0) (svref result 1) (svref result 2))))))
 
@@ -602,7 +614,12 @@
                         ((eq tier 2) :optimized)
                         ((eq (%native-body body 3) 1) :resident-baseline)
                         ((not calls) :entry-counter-disabled)
-                        (t :baseline-installed)))))
+                        (t :baseline-installed))
+          ;; (REQUIRED . MAXIMUM), with NIL for &REST or &KEY.
+          :arity (let ((arity (%native-body body 5)))
+                   (and (integerp arity)
+                        (let ((max (ash arity -20)))
+                          (cons (logand arity 1048575) (if (eql max 1048575) nil max))))))))
 
 ;;; Threads may define the same function at once, for example by loading
 ;;; one file together. Installing and confirming a body is atomic, so a
@@ -677,11 +694,26 @@
 
 (defun %set (symbol value)
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%check-value-lock symbol "Assigning")
   (%write-cell symbol value))
 
 (defun %makunbound (symbol)
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%check-value-lock symbol "Unbinding")
   (%clear-cell symbol))
+
+;;; COMMON-LISP is locked (CLHS 11.1.2.1.2): only its variables, the
+;;; *EARMUFFED* symbols and the REPL history, take values.
+(defun %check-value-lock (symbol what)
+  (when (eq (symbol-package symbol) (find-package "COMMON-LISP"))
+    (let* ((name (symbol-name symbol)) (n (length name)))
+      (unless (or (and (> n 1) (eql (char name 0) #\*) (eql (char name (- n 1)) #\*))
+                  (%member-test name '("+" "++" "+++" "-" "*" "**" "***" "/" "//" "///")
+                                (lambda (a b) (string= a b))))
+        (error 'egcl-ext:package-locked-error
+               :package (symbol-package symbol)
+               :format-control "~A ~S violates the lock on package COMMON-LISP."
+               :format-arguments (list what symbol))))))
 
 (defun %symbol-plist (symbol)
   (%require (symbolp symbol))
@@ -1422,11 +1454,41 @@
       (setf (%readtable-bypass table) nil)
       t)))
 
+(defun %feature-true-p (x)
+  (cond ((symbolp x)
+         (dolist (f *features* nil) (when (eq f x) (return t))))
+        ((and (consp x) (eq (car x) :not)) (not (%feature-true-p (second x))))
+        ((and (consp x) (eq (car x) :and))
+         (dolist (y (cdr x) t) (unless (%feature-true-p y) (return nil))))
+        ((and (consp x) (eq (car x) :or))
+         (dolist (y (cdr x) nil) (when (%feature-true-p y) (return t))))
+        (t (error "Invalid feature expression ~S" x))))
+
+(defun %read-feature-conditional (stream sub)
+  ;; #+ and #- for readtables that copy the standard dispatch functions,
+  ;; such as cl-interpol's: a skipped form gives no values, so a list
+  ;; reader sees the closing character after it. READ is called through
+  ;; its symbol, as in %READ-STANDARD-SYNTAX.
+  (flet ((next () (funcall (fdefinition 'read) stream t nil t)))
+    (let* ((expression (let ((*package* (find-package "KEYWORD")) (*read-suppress* nil))
+                         (next)))
+           (wanted (eq (%feature-true-p expression) (eq sub #\+))))
+      (if (and wanted (not *read-suppress*))
+          (next)
+          (let ((*read-suppress* t)) (next) (values))))))
+
 (defun %make-standard-macro-function (char)
-  (if (eq char #\;)
-      (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values))
-      ;; CHAR, not C, names the syntax when another character copies it.
-      (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char))))
+  (cond ((eq char #\;)
+         (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values)))
+        ((eq char #\#)
+         (lambda (stream c)
+           (declare (ignore c))
+           (let ((sub (peek-char nil stream t nil t)))
+             (if (or (eq sub #\+) (eq sub #\-))
+                 (%read-feature-conditional stream (read-char stream))
+                 (%read-standard-syntax "#" stream #\#)))))
+        ;; CHAR, not C, names the syntax when another character copies it.
+        (t (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char)))))
 
 (defun %standard-macro-function (char)
   ;; A readtable merge can copy a standard handler back onto its own
@@ -1439,11 +1501,13 @@
 
 (defun %standard-dispatch-function ()
   (lambda (stream sub arg)
-    (%read-standard-syntax (with-output-to-string (out)
-                             (write-char #\# out)
-                             (when arg (princ arg out))
-                             (write-char sub out))
-                           stream nil (char-upcase sub))))
+    (if (and (null arg) (or (eq sub #\+) (eq sub #\-)))
+        (%read-feature-conditional stream sub)
+        (%read-standard-syntax (with-output-to-string (out)
+                                 (write-char #\# out)
+                                 (when arg (princ arg out))
+                                 (write-char sub out))
+                               stream nil (char-upcase sub)))))
 
 (defun %set-macro-character (char function &optional non-terminating (table *readtable*))
   (%check-character char)

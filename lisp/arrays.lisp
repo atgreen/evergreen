@@ -44,6 +44,39 @@
         index)
       (car subscripts)))
 
+;;; The storage of every element type below upgrades to T, but SBCL
+;;; keeps a specialized store for it and so signals TYPE-ERROR on a
+;;; wrong element. Arrays of rank other than one check stores against
+;;; the declared type, widened to such a store so that no element SBCL
+;;; accepts is rejected. Other element types are not checked.
+(defun %md-checked-type (type)
+  (flet ((width (bits)
+           (cond ((not (typep bits '(integer 1 64))) nil)
+                 ((typep bits '(integer 1 8)) 8) ((typep bits '(integer 9 16)) 16)
+                 ((typep bits '(integer 17 32)) 32) (t 64))))
+    (cond ((or (eq type 'fixnum) (eq type 'single-float)) type)
+          ((and (consp type) (consp (cdr type)) (null (cddr type))
+                (member (car type) '(signed-byte unsigned-byte)))
+           (let ((bits (width (second type))))
+             (and bits (not (and (eq (car type) 'unsigned-byte) (eql bits 8)))
+                  (list (car type) bits))))
+          (t nil))))
+
+(defun %md-check-element (type value)
+  ;; Constant types: TYPEP of a computed type parses it on every store.
+  ;; SBCL's fixnums are wider than EGCL's.
+  (unless (cond ((eq type 'fixnum) (or (typep value 'fixnum) (typep value '(signed-byte 64))))
+                ((eq type 'single-float) (typep value 'single-float))
+                ((eq (car type) 'signed-byte)
+                 (case (second type)
+                   (8 (typep value '(signed-byte 8))) (16 (typep value '(signed-byte 16)))
+                   (32 (typep value '(signed-byte 32))) (t (typep value '(signed-byte 64)))))
+                (t (case (second type)
+                     (16 (typep value '(unsigned-byte 16))) (32 (typep value '(unsigned-byte 32)))
+                     (t (typep value '(unsigned-byte 64))))))
+    (error 'type-error :datum value :expected-type type))
+  value)
+
 ;;; Arrays of rank other than one. The compiler sends MAKE-ARRAY with
 ;;; such dimensions, and AREF with other than one subscript, here.
 (defun %make-md-array (dimensions &key (element-type t) (initial-element nil initial-p)
@@ -54,7 +87,10 @@
   (%require (not (and initial-p contents-p)))
   (when (and displaced-to (or initial-p contents-p))
     (error "A displaced array takes no initial element or contents"))
-  (let ((total 1))
+  (let ((total 1)
+        (checked (and (eq (%upgraded-array-element-type element-type) t)
+                      (%md-checked-type element-type))))
+    (when (and checked initial-p) (%md-check-element checked initial-element))
     (dolist (n dimensions)
       (%require (typep n '(integer 0 4294967293)))
       (setf total (* total n)))
@@ -73,7 +109,8 @@
       (when contents-p
         (labels ((walk (x dims)
                    (if (null dims)
-                       (progn (setf (aref storage i) x) (setf i (+ i 1)))
+                       (progn (when checked (%md-check-element checked x))
+                              (setf (aref storage i) x) (setf i (+ i 1)))
                        (progn
                          (%require (eq (length x) (car dims)))
                          (if (listp x)
@@ -82,6 +119,7 @@
           (walk initial-contents dimensions)))
       (let ((array (%new-md-array (%copy-dimensions dimensions) storage)))
         (when adjustable (setf (%md-adjustable array) t))
+        (setf (%md-checked array) checked)
         array))))
 
 ;;; ADJUST-ARRAY for arrays of rank other than one (CLHS ADJUST-ARRAY). The
@@ -95,7 +133,8 @@
   (%require (%array-p array))
   (%require (and (listp dimensions) (eq (length dimensions) (length (%md-dimensions array)))))
   (when fill-pointer (error "An array of rank ~D cannot have a fill pointer" (length dimensions)))
-  (let* ((type (if type-p element-type (array-element-type (%md-storage array))))
+  (let* ((type (cond (type-p element-type) ((%md-checked array))
+                     (t (array-element-type (%md-storage array)))))
          (new (apply #'%make-md-array dimensions :element-type type
                      (append (when initial-p (list :initial-element initial-element))
                              (when contents-p (list :initial-contents initial-contents))
@@ -105,7 +144,8 @@
       (%copy-md-overlap array new))
     (if (%md-adjustable array)
         (progn (setf (%md-dimensions array) (%md-dimensions new)
-                     (%md-storage array) (%md-storage new))
+                     (%md-storage array) (%md-storage new)
+                     (%md-checked array) (%md-checked new))
                array)
         new)))
 
@@ -133,8 +173,31 @@
     (aref (%md-storage array) index)))
 
 (defun %md-set-aref (array value &rest subscripts)
-  (let ((index (%md-index array subscripts)))
+  (let ((index (%md-index array subscripts)) (checked (%md-checked array)))
+    (when checked (%md-check-element checked value))
     (setf (aref (%md-storage array) index) value)))
+
+;;; Two subscripts, the common case, without a subscript list. Anything
+;;; unusual, including every error, takes the general path.
+(defun %md-index2 (array i j)
+  (and (%array-p array)
+       (let* ((dimensions (%md-dimensions array)) (rest (cdr dimensions)))
+         (and rest (null (cdr rest))
+              (typep i '(integer 0 4294967293)) (%below i (car dimensions))
+              (typep j '(integer 0 4294967293)) (%below j (car rest))
+              (+ (* i (car rest)) j)))))
+
+(defun %md-aref2 (array i j)
+  (let ((index (%md-index2 array i j)))
+    (if index (aref (%md-storage array) index) (%md-aref array i j))))
+
+(defun %md-set-aref2 (array value i j)
+  (let ((index (%md-index2 array i j)))
+    (if index
+        (let ((checked (%md-checked array)))
+          (when checked (%md-check-element checked value))
+          (setf (aref (%md-storage array) index) value))
+        (%md-set-aref array value i j))))
 
 (defun %md-total-size (array)
   (if (%array-p array) (length (%md-storage array)) (array-total-size array)))
@@ -144,7 +207,9 @@
 
 (defun %md-set-row-major-aref (array index value)
   (if (%array-p array)
-      (setf (aref (%md-storage array) index) value)
+      (let ((checked (%md-checked array)))
+        (when checked (%md-check-element checked value))
+        (setf (aref (%md-storage array) index) value))
       (setf (row-major-aref array index) value)))
 
 (defun %md-same-shape (a b)

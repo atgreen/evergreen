@@ -38,6 +38,8 @@
 
 (defvar *source-environment* nil)
 (defvar *source-form* nil)
+;; Free variables already reported for the current top-level form.
+(defvar *noted-undefined-variables* nil)
 (defvar *active-compile-session* nil)
 
 (defun standard-name (s name)
@@ -99,7 +101,9 @@
                  "DEFINE-CONDITION" "DEFSTRUCT" "DEFSETF" "DEFINE-SETF-EXPANDER"
                  "DEFVAR" "DEFPARAMETER" "DECLAIM" "DEFPACKAGE" "IN-PACKAGE"
                  "LAMBDA" "SETF" "DOLIST" "DOTIMES" "MULTIPLE-VALUE-BIND"
-                 "MULTIPLE-VALUE-LIST")
+                 "MULTIPLE-VALUE-LIST" "NTH-VALUE" "DEFINE-SYMBOL-MACRO" "LOOP-FINISH"
+                 ;; Local macros, global in other implementations.
+                 "CALL-METHOD" "PPRINT-POP" "PPRINT-EXIT-IF-LIST-EXHAUSTED")
                :test #'equal)))
 
 (defun target-fboundp (s name)
@@ -120,8 +124,44 @@
            (eq name (find-symbol (symbol-name name) (world-cl-package (session-world s))))
            (special-operator-p (find-symbol (symbol-name name) "COMMON-LISP")))))
 
+(defun locked-name-p (s name)
+  ;; The running image locks COMMON-LISP: no definition of its functions,
+  ;; macros or non-variable symbols. The bootstrap defines them itself.
+  (let ((base (if (consp name) (second name) name)))
+    (and (world-resident (session-world s)) (symbolp base) (symbol-package base)
+         (equal (symbol-home (session-world s) base) "COMMON-LISP"))))
+
+(defun standard-variable-name-p (name)
+  ;; The COMMON-LISP symbols that name variables: *EARMUFFED* ones and
+  ;; the REPL's history variables.
+  (let ((text (symbol-name name)))
+    (or (and (> (length text) 1) (char= (char text 0) #\*)
+             (char= (char text (1- (length text))) #\*))
+        (member text '("+" "++" "+++" "-" "*" "**" "***" "/" "//" "///") :test #'string=))))
+
+(defun package-lock-violation-form (s name what)
+  `(,(standard-name s "ERROR")
+    ',(target-symbol (session-world s) "EGCL-EXT" "PACKAGE-LOCKED-ERROR")
+    :package (,(standard-name s "FIND-PACKAGE") "COMMON-LISP")
+    :format-control "~A ~S violates the lock on package COMMON-LISP."
+    :format-arguments (list ,what ',name)))
+
+(defun package-lock-violation (s name what)
+  (error (target-symbol (session-world s) "EGCL-EXT" "PACKAGE-LOCKED-ERROR")
+         :package (symbol-package (if (consp name) (second name) name))
+         :format-control "~A ~S violates the lock on package COMMON-LISP."
+         :format-arguments (list what name)))
+
+(defun check-function-lock (s name what)
+  (when (locked-name-p s name) (package-lock-violation s name what)))
+
+(defun check-variable-lock (s name what)
+  (when (and (locked-name-p s name) (not (standard-variable-name-p name)))
+    (package-lock-violation s name what)))
+
 (defun target-fmakunbound (s name)
   (check-target-function-name s name)
+  (check-function-lock s name "Undefining")
   ;; Keep forwarding cells alive for callers compiled before a later
   ;; redefinition. Previously captured function objects remain callable.
   (let ((link (gethash name (session-helper-links s))))
@@ -588,8 +628,12 @@
 (defun install-target-constant (s name value)
   (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
   (multiple-value-bind (old present) (gethash name (session-constants s))
-    (when (and present (not (eql old value)))
-      (error "Incompatible redefinition of ~S" name)))
+    (when present
+      (cond ((eql old value))
+            ;; Keep the first of EQUALP values, as ALEXANDRIA:DEFINE-CONSTANT
+            ;; expects; it cannot see this session's table to reuse it.
+            ((equalp old value) (setf value old))
+            (t (error "Incompatible redefinition of ~S" name)))))
   ;; COMPILE-FILE has its own table and no resident publisher. Only a
   ;; top-level evaluation or LOAD may publish into the live symbol cell.
   #+egcl
@@ -603,14 +647,20 @@
   name)
 
 (defun install-definition (s form now loadp)
+  (setf form (self-tail-definition s form))
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
                          (= 2 (length name))) (second name) name)))
-      (unless (and (symbolp base) (symbol-package base)
-                   (or (and (eq op (standard-name s "DEFMACRO"))
+      (unless (and (symbolp base)
+                   ;; User code may name a definition with an uninterned
+                   ;; symbol, as zip's DEFINE-RECORD does a constant.
+                   (or (symbol-package base) (world-resident (session-world s)))
+                   (or (null (symbol-package base))
+                       (and (eq op (standard-name s "DEFMACRO"))
                             (member name (session-seed-definitions s)))
                        (not (member (symbol-home (session-world s) base)
                                     '("COMMON-LISP" "KEYWORD") :test #'equal))))
+        (check-function-lock s name "Defining")
         (error "Invalid bootstrap definition name ~S" name)))
     (cond
       ((eq op (standard-name s "DEFCONSTANT"))
@@ -701,7 +751,11 @@
     (declare (ignore op))
     (let* ((w (session-world s))
            (later (and loadp (world-resident w) (session-load-initializer s) t))
-           (now (and mode (runtime-registration-p s "%REGISTER-TYPE"))))
+           ;; A top-level DEFTYPE in COMPILE-FILE also takes effect at
+           ;; once, as in SBCL: a later macro in the same file may ask
+           ;; SUBTYPEP about it (serapeum's DISPATCH-CASE checks).
+           (now (and (or mode (and loadp (session-native-file-p s)))
+                     (runtime-registration-p s "%REGISTER-TYPE"))))
       (when (and (or now later) (symbolp name) (user-home-p w name))
         (let ((spec (gensym "SPEC")))
           (process-top-level
@@ -729,6 +783,7 @@
 
 (defun declare-target-special (s name)
   ;; Only dedicated target symbols may receive a host proclamation.
+  (check-variable-lock s name "Proclaiming special")
   (unless (and (symbolp name) (symbol-package name)
                (not (known-constant-p s name))
                (not (member (symbol-home (session-world s) name)
@@ -891,7 +946,11 @@
 
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
   (when (and (consp input) (eq (car input) (standard-name s "DEFMETHOD")))
-    (setf input (method-class-specializers input)))
+    (setf input (method-class-specializers input))
+    ;; COMPILE-FILE cannot evaluate an EQL specializer form; load can.
+    (let ((later (and (session-native-file-p s) (not (session-function-publisher s))
+                      (load-time-eql-method s input))))
+      (when later (setf input later))))
   ;; A compiled file rebuilds the objects in it with MAKE-LOAD-FORM.
   #+egcl
   (when (and loadp (session-native-file-p s) (load-form-tree-p input))
@@ -899,6 +958,7 @@
   (let* ((*source-form* (if (and *source-offsets* (gethash input *source-offsets*))
                             input *source-form*))
          (*source-environment* env)
+         (*noted-undefined-variables* nil)
          (form (expand-for-core input env :compiler-macros nil))
          (op (and (consp form) (car form))) (w (session-world s)))
     (cond

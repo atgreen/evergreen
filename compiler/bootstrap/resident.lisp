@@ -55,6 +55,7 @@
 (defun write-fdefinition (fn name)
   (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
   (check-target-function-name (resident-session) name)
+  (check-function-lock (resident-session) name "Setting the definition of")
   (publish-loaded-function (resident-session) name fn)
   fn)
 
@@ -75,6 +76,7 @@
   (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
   (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
   (let ((s (or *active-compile-session* (resident-session))))
+    (check-function-lock s name "Setting the macro function of")
     (setf (gethash name (session-macros s)) fn)))
 
 (defun save-structure-slots (object &key (slot-names nil supplied) environment)
@@ -129,7 +131,82 @@
                 (gethash (list 'setf macro) (session-helpers s)) #'write-macro-function))
         (setf (gethash '(setf fdefinition) (session-helpers s)) #'write-fdefinition
               (gethash '(setf symbol-function) (session-helpers s)) #'write-symbol-function)
+        ;; Standard functions the resident compiler implements itself
+        ;; still need function cells, for FBOUNDP and FUNCALL of a symbol.
+        (let ((publish (gethash (private-helper-symbol w "%PUBLISH-FUNCTION") (session-helpers s))))
+          (funcall publish (standard-name s "COMPILE") #'compile-function)
+          (funcall publish (standard-name s "COPY-STRUCTURE") #'copy-structure-object))
+        (flet ((names (form) (list 'quote (cdr form))))
+          (setf (gethash (standard-name s "TRACE") (session-macros s))
+                (lambda (form env) (declare (ignore env)) (list 'trace-functions (names form)))
+                (gethash (standard-name s "UNTRACE") (session-macros s))
+                (lambda (form env) (declare (ignore env)) (list 'untrace-functions (names form)))
+                ;; No single stepper: STEP evaluates its form, as the
+                ;; standard permits.
+                (gethash (standard-name s "STEP") (session-macros s))
+                (lambda (form env)
+                  (declare (ignore env))
+                  (destructuring-bind (form) (cdr form) (list 'let nil form)))))
         s)))
+
+;;; CL:TRACE and CL:UNTRACE. A traced function's cell holds a wrapper
+;;; that reports each call and its values on *TRACE-OUTPUT*, indented by
+;;; the depth of traced calls, as SBCL does. Rows are (NAME ORIGINAL WRAPPER).
+(defvar *traced-functions* nil)
+(defvar *trace-depth* 0)
+
+(defun trace-wrapper (name original)
+  (lambda (&rest args)
+    (let ((depth *trace-depth*))
+      (format *trace-output* "~&~vT~D: ~S~%" (* 2 (1+ depth)) depth (cons name args))
+      (finish-output *trace-output*)
+      (let ((values (let ((*trace-depth* (1+ depth)))
+                      (multiple-value-list (apply original args)))))
+        (format *trace-output* "~&~vT~D: ~S returned~{ ~S~}~%" (* 2 (1+ depth)) depth name values)
+        (finish-output *trace-output*)
+        (values-list values)))))
+
+(defun trace-functions (names)
+  (if (null names)
+      (mapcar #'car *traced-functions*)
+      (let ((traced nil))
+        (dolist (name names (nreverse traced))
+          (cond ((assoc name *traced-functions* :test #'equal) (push name traced))
+                ((or (not (fboundp name)) (and (symbolp name) (read-macro-function name)))
+                 (warn "~S is not a function, not tracing." name))
+                (t (let* ((original (fdefinition name))
+                          (wrapper (trace-wrapper name original)))
+                     (write-fdefinition wrapper name)
+                     (push (list name original wrapper) *traced-functions*)
+                     (push name traced))))))))
+
+(defun untrace-functions (names)
+  (dolist (name (or names (mapcar #'car *traced-functions*)) t)
+    (let ((row (assoc name *traced-functions* :test #'equal)))
+      (when row
+        (setf *traced-functions* (remove row *traced-functions*))
+        ;; A later redefinition replaced the wrapper: keep it.
+        (when (and (fboundp name) (eq (fdefinition name) (third row)))
+          (write-fdefinition (second row) name))))))
+
+;;; CL:COPY-STRUCTURE. A structure's layout is known only to the session
+;;; that defined it, so compile one copier per structure name and reuse
+;;; it until another structure is defined.
+(defvar *structure-copiers* nil)
+
+(defun copy-structure-object (object)
+  (let* ((s (resident-session)) (name (type-of object))
+         (generation (length (session-layout-order s))))
+    (unless (and (typep object 'structure-object) (symbolp name)
+                 (gethash name (session-layouts s)))
+      (error 'type-error :datum object :expected-type 'structure-object))
+    (let ((entry (assoc name *structure-copiers*)))
+      (unless (and entry (eql (cadr entry) generation))
+        (let ((copier (let ((x (gensym "OBJECT")))
+                        (install-cold-helper s `(lambda (,x) (%copy-structure ,name ,x)) nil nil t))))
+          (setf entry (list name generation copier)
+                *structure-copiers* (cons entry (remove name *structure-copiers* :key #'car)))))
+      (funcall (caddr entry) object))))
 
 (defun prepare-resident-input (s)
   (dolist (definition (reverse *pending-macros*))
@@ -154,18 +231,35 @@
 ;;; compiled in the null lexical environment; with a name, the result
 ;;; becomes its macro function if it names a macro, else its definition.
 ;;; Returns the function or name, WARNINGS-P and FAILURE-P.
+(defun call-noting-warnings (fn)
+  ;; WARNINGS-P and FAILURE-P, then FN's primary value: whether FN
+  ;; signaled a warning that no handler muffled, and whether one was not
+  ;; a STYLE-WARNING. An enclosing observer still sees each warning.
+  (let* ((var (find-symbol "*WARNING-OBSERVER*" "EGCL"))
+         (outer (and (boundp var) (symbol-value var)))
+         (warnings-p nil) (failure-p nil)
+         (value (progv (list var)
+                    (list (lambda (c)
+                            (setf warnings-p t)
+                            (unless (typep c 'style-warning) (setf failure-p t))
+                            (when outer (funcall outer c))))
+                  (funcall fn))))
+    (values warnings-p failure-p value)))
+
 (defun compile-function (name &optional (definition nil definitionp))
   (unless (or (null name) (symbolp name)
               (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (symbolp (cadr name)) (null (cddr name))))
     (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
   (let ((macro (and name (symbolp name) (read-macro-function name))))
     (cond (definitionp
-           (let ((fn (if (functionp definition)
-                         definition
-                         (evaluate-source (list 'function definition)))))
-             (cond ((null name) (values fn nil nil))
-                   (macro (write-macro-function fn name) (values name nil nil))
-                   (t (write-fdefinition fn name) (values name nil nil)))))
+           (multiple-value-bind (warnings-p failure-p fn)
+               (if (functionp definition)
+                   (values nil nil definition)
+                   (call-noting-warnings
+                    (lambda () (evaluate-source (list 'function definition)))))
+             (cond ((null name) (values fn warnings-p failure-p))
+                   (macro (write-macro-function fn name) (values name warnings-p failure-p))
+                   (t (write-fdefinition fn name) (values name warnings-p failure-p)))))
           ((null name)
            (error 'type-error :datum name :expected-type '(and function-name (not null))))
           ((or macro (target-fboundp (resident-session) name)) (values name nil nil))
@@ -216,26 +310,37 @@
 (defun load-source (source &rest keys)
   (apply #'load-in-session (resident-session) source keys))
 
-(defun load-in-session (s source &key (verbose *load-verbose*) (print *load-print*)
-                                (if-does-not-exist t) (external-format :default))
+(defun load-in-session (s source &rest keys)
+  ;; Like *PACKAGE*, the compilation policy is the caller's again after
+  ;; LOAD: a file's (DECLAIM (OPTIMIZE ...)) applies to that file only,
+  ;; as COMPILE-FILE's does. Other proclamations remain global.
+  (let ((policy (environment-policy (session-root s))))
+    (unwind-protect (apply #'load-file-in-session s source keys)
+      (unless (eq policy (environment-policy (session-root s)))
+        (let ((root (copy-environment (session-root s))))
+          (setf (environment-policy root) policy
+                (session-root s) root))))))
+
+(defun load-file-in-session (s source &key (verbose *load-verbose*) (print *load-print*)
+                                      (if-does-not-exist t) (external-format :default))
   (let ((*package* *package*) (*readtable* *readtable*)
         (*load-print* print) (*load-verbose* verbose)
         (*load-pathname* nil) (*load-truename* nil))
     (when (streamp source)
       (when verbose (format t "~&; Loading ~A~%" source))
-      (return-from load-in-session (load-forms s source)))
+      (return-from load-file-in-session (load-forms s source)))
     (unless (member external-format '(:default :utf-8))
       (error "Unsupported source encoding ~S" external-format))
     ;; CLHS LOAD and COMPILE-FILE bind these to the merged pathname.
     (setf *load-pathname* (pathname (merge-pathnames source)))
     (with-open-file (file *load-pathname* :element-type '(unsigned-byte 8)
                           :if-does-not-exist (and if-does-not-exist :error))
-      (unless file (return-from load-in-session nil))
+      (unless file (return-from load-file-in-session nil))
       (setf *load-truename* (truename *load-pathname*))
       ;; A comment line, as other implementations print it.
       (when verbose (format t "~&; Loading ~A~%" *load-truename*))
       (when (eql (read-byte file nil) 0)
-        (return-from load-in-session (load-native-file s file)))
+        (return-from load-file-in-session (load-native-file s file)))
       (file-position file :start)
       (with-input-from-string (input (source-text file))
         (load-forms s input)))))
@@ -321,6 +426,8 @@
                (when v (write-string " . ") (write-resident-value v (1- depth)))
                (write-char #\)))))
         ((arrayp v) (format t "~S" v))
+        ;; #<FUNCTION NAME>, with the name the definition published.
+        ((and (functionp v) (not (typep v 'generic-function))) (format t "~S" v))
         (t (format t "#<~A>" (handler-case (class-name (class-of v)) (error () 'object))))))
 
 (declaim (special * ** *** + ++ +++ / // ///))
@@ -400,11 +507,23 @@
                       userinit)))
         (when file (load-init-file file (not (eq userinit :default)) reporter))))))
 
+(defun call-debugger-hooks (condition)
+  ;; As in SBCL, an error no handler takes reaches
+  ;; EGCL-EXT:*INVOKE-DEBUGGER-HOOK*, bound to NIL while it runs. Swank's
+  ;; hook transfers control; one that returns leaves the error to the
+  ;; REPL's report. The REPL still catches ERROR before *DEBUGGER-HOOK*.
+  (let* ((variable 'egcl-ext:*invoke-debugger-hook*)
+         (hook (and (boundp variable) (symbol-value variable))))
+    (when hook
+      (progv (list variable) (list nil)
+        (funcall hook condition hook)))))
+
 (defun resident-batch (s inputs reporter)
   ;; Earlier actions may install packages and macros needed by the
   ;; next reader. Pass paths directly to LOAD, including quotes and spaces.
   (handler-case
-      (loop for (action . source) in inputs do
+      (handler-bind ((error #'call-debugger-hooks))
+       (loop for (action . source) in inputs do
         (ecase action
           (:load (load-in-session s source))
           (:eval
@@ -415,7 +534,7 @@
                  (let ((item (read-target (session-world s) in nil end)))
                    (when (eq item end) (return))
                    (setf results (resident-eval s item))))
-               (when results (fresh-line) (print-resident-results results)))))))
+               (when results (fresh-line) (print-resident-results results))))))))
     (error (c)
       (write-line (condition-text c reporter) *error-output*)
       (finish-output *error-output*)
@@ -474,7 +593,9 @@
                   (unless item (setf pending (subseq pending start)) (return))
                   (when (eq (car item) end) (setf pending nil) (return))
                   (when (eq (car item) :quit) (return-from resident-repl nil))
-                  (print-resident-results (resident-eval s (car item))))))
+                  (print-resident-results
+                   (handler-bind ((error #'call-debugger-hooks))
+                     (resident-eval s (car item)))))))
           (error (c)
             (setf pending nil)
             (write-line (condition-text c reporter) *error-output*)))

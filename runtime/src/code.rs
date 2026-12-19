@@ -18,6 +18,8 @@ mod events;
 mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod stack_guard;
 mod helpers;
 pub use helpers::HelperRetry;
 mod inflate;
@@ -209,13 +211,28 @@ unsafe extern "C" {
     fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
     fn munmap(addr: *mut u8, len: usize) -> i32;
     fn egcl_closure_entry();
-    fn egcl_enter(
+    #[link_name = "egcl_enter"]
+    fn egcl_enter_asm(
         exec: *mut Execution,
         callable: usize,
         count: usize,
         args: *const usize,
         prefix: *mut usize,
     ) -> usize;
+}
+
+/// Enter Lisp from the host. Lisp running out of stack on this thread
+/// then signals STORAGE-CONDITION (see stack_guard.rs).
+unsafe fn egcl_enter(
+    exec: *mut Execution,
+    callable: usize,
+    count: usize,
+    args: *const usize,
+    prefix: *mut usize,
+) -> usize {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    stack_guard::prepare(exec);
+    unsafe { egcl_enter_asm(exec, callable, count, args, prefix) }
 }
 
 #[repr(C)]
@@ -1168,9 +1185,10 @@ unsafe extern "C" fn runtime_error(
 /// Signal an error found by compiled code as a Lisp condition, nested at
 /// a call site (FP, PC), as INTERRUPT-THREAD runs a callable at a poll.
 /// ARGS go to %SIGNAL-RUNTIME-ERROR. A handler's non-local exit leaves its
-/// transfer pending; anything else leaves CODE, as before. Workers
-/// running, other targets and invocations that never registered the
-/// signaller (thread operation 35) keep CODE.
+/// transfer pending; anything else leaves CODE, as before. Other targets
+/// and invocations that never registered the signaller (thread operation
+/// 35) keep CODE. While workers run, the caller must not hold the heap
+/// lock: the nested Lisp takes it as any thread does (see locked_key).
 unsafe fn signal_runtime_error(
     exec: &mut Execution,
     fp: usize,
@@ -1180,9 +1198,8 @@ unsafe fn signal_runtime_error(
     at_call: bool,
 ) -> bool {
     exec.pending = code;
-    let busy = unsafe { exec.team.cast::<team::Team>().as_ref() }.is_some_and(|t| t.busy());
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
-    let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64") && !busy) else {
+    let Some(callable) = signaller.filter(|_| cfg!(target_arch = "x86_64")) else {
         return false;
     };
     exec.pending = 0;
@@ -1198,6 +1215,8 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
     let exec = unsafe { &mut *exec };
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    stack_guard::rearm();
     if exec.boundary.is_null() {
         if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             .and_then(|c| c.handshake.take())
@@ -1693,6 +1712,8 @@ impl Window {
             unsafe { munmap(p, WINDOW) };
             return Err(LoadError::Memory);
         };
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        stack_guard::register_window(base.as_ptr().addr());
         // Layout of the writable part is slots, symbols, strings, moving roots.
         let first = slots + symbols + strings.len().max(pool_capacity);
         let literal_roots = std::ptr::slice_from_raw_parts_mut(
@@ -2984,6 +3005,8 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         // Exclusive ownership and synchronous invocation exclude active PCs.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        stack_guard::unregister_window(self.base.as_ptr().addr());
         unsafe { munmap(self.base.as_ptr(), WINDOW) };
     }
 }

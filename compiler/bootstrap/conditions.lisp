@@ -418,7 +418,11 @@
   (let ((pkg (lookup-package (session-world s) "EGCL-EXT")))
     (when pkg
       (register-condition s
-        (list nil (intern "INTERRUPT-CONDITION" pkg) (list (standard-name s "CONDITION")) nil) t)))
+        (list nil (intern "INTERRUPT-CONDITION" pkg) (list (standard-name s "CONDITION")) nil) t)
+      ;; Redefining or assigning a COMMON-LISP symbol (CLHS 11.1.2.1.2).
+      (register-condition s
+        (list nil (intern "PACKAGE-LOCKED-ERROR" pkg)
+              (list (standard-name s "PACKAGE-ERROR") (standard-name s "SIMPLE-CONDITION")) nil) t)))
   (let ((pkg (lookup-package (session-world s) "EGCL-FIBER")))
     (when pkg
       (register-condition s

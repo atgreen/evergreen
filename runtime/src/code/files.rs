@@ -6,7 +6,7 @@
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
 };
 
 enum Source {
@@ -130,6 +130,34 @@ impl Inputs {
             stream.seek_relative(-(width as i64)).ok()?;
         }
         Some((ch as usize) << 1)
+    }
+
+    /// The next run of whole UTF-8 characters already in the read buffer,
+    /// refilling it when empty. Ok(None) is end of file. Err(true) asks
+    /// for the per-character path: a character split across refills or
+    /// an invalid sequence. Err(false) is an I/O error.
+    pub(super) fn chunk(&mut self, id: usize) -> Result<Option<String>, bool> {
+        let stream = self.open.get_mut(&id).ok_or(false)?;
+        let bytes = loop {
+            match stream.fill_buf() {
+                Ok(bytes) => break bytes,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return Err(false),
+            }
+        };
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let valid = match std::str::from_utf8(bytes) {
+            Ok(text) => text.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        if valid == 0 {
+            return Err(true);
+        }
+        let text = std::str::from_utf8(&bytes[..valid]).map_err(|_| false)?.to_owned();
+        stream.consume(valid);
+        Ok(Some(text))
     }
 
     pub(super) fn embedded(&mut self, data: &[u8]) -> Option<usize> {

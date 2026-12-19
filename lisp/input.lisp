@@ -9,7 +9,10 @@
   ;; (:CREATED name), (:REPLACE final temp) or (:RENAME final temp).
   commit
   ;; A file stream's pathname, as OPEN was given it (CLHS PATHNAME).
-  pathname)
+  pathname
+  ;; Character input files only: decoded characters read ahead of the
+  ;; consumer, and the index of the next one to deliver.
+  chars (char-index 0))
 
 ;;; A string source makes a string stream, a file handle a file stream.
 (defun %input-stream-type (stream)
@@ -77,8 +80,10 @@
             (let ((n (case position (:start 0) (:end -1)
                            (otherwise
                             (%require (and (integerp position) (<= 0 position))) position))))
+              (%unbuffer-chars stream)
               (when (%seek-input source n) t))
-            (%seek-input source)))))
+            (let ((here (%seek-input source)))
+              (and here (- here (%buffered-bytes stream))))))))
   (let ((start (%input-start stream)))
     (if position
         (let ((limit (- (%input-end stream) start)))
@@ -146,10 +151,72 @@
             (t (write-char ch out) (setf empty nil))))))
 
 (defun %file-char (stream peek errorp value)
+  (let ((chars (%input-chars stream)) (i (%input-char-index stream)))
+    (when chars
+      (when (eq i (length chars))
+        ;; Refill from the runtime's byte buffer. -2 asks for the
+        ;; per-character path below.
+        (let ((chunk (%file-character (%input-source stream) 2)))
+          (cond ((stringp chunk)
+                 (setf chars chunk i 0 (%input-chars stream) chunk (%input-char-index stream) 0))
+                ((eql chunk -1) (return-from %file-char (%eof stream errorp value)))
+                ((null chunk) (error 'stream-error :stream stream)))))
+      (when (< i (length chars))
+        (unless peek (setf (%input-char-index stream) (+ i 1)))
+        (return-from %file-char (char chars i)))))
   (let ((n (%file-character (%input-source stream) (if peek 1 0))))
     (cond ((null n) (error 'stream-error :stream stream))
           ((eql n -1) (%eof stream errorp value))
           (t (code-char n)))))
+
+(defun %buffered-bytes (stream)
+  ;; The encoded length of the characters read ahead of the consumer.
+  (let ((chars (%input-chars stream)) (bytes 0))
+    (when chars
+      (loop for i from (%input-char-index stream) below (length chars)
+            do (incf bytes (%utf-8-length (char chars i)))))
+    bytes))
+
+(defun %unbuffer-chars (stream)
+  ;; Return read-ahead characters to the file so its position is the
+  ;; consumer's again.
+  (let ((bytes (%buffered-bytes stream)))
+    (unless (eql bytes 0)
+      (let ((source (%input-source stream)))
+        (%seek-input source (- (%seek-input source) bytes))))
+    (when (%input-chars stream)
+      (setf (%input-chars stream) "" (%input-char-index stream) 0))))
+
+(defun %file-line (stream errorp value)
+  ;; Copy each buffered run up to the newline instead of single characters.
+  (let ((pieces nil))
+    (flet ((done (missing)
+             (return-from %file-line
+               (values (cond ((null pieces) (%eof stream errorp value))
+                             ((null (cdr pieces)) (car pieces))
+                             (t (let ((line (make-string (loop for p in pieces sum (length p))))
+                                      (at 0))
+                                  (dolist (p (nreverse pieces) line)
+                                    (replace line p :start1 at)
+                                    (incf at (length p))))))
+                       missing))))
+      (loop
+        (let ((ch (%file-char stream t nil nil)))
+          (unless ch (done t))
+          (let* ((chars (%input-chars stream)) (i (%input-char-index stream))
+                 (end (if chars (length chars) 0)))
+            (if (< i end)
+                (let ((j i))
+                  (loop while (and (< j end) (not (eql (char chars j) #\Newline))) do (incf j))
+                  (push (subseq chars i j) pieces)
+                  (setf (%input-char-index stream) (if (< j end) (+ j 1) j))
+                  (when (< j end) (done nil)))
+                (progn
+                  (%file-char stream nil t nil)
+                  (when (eql ch #\Newline)
+                    (unless pieces (push "" pieces))
+                    (done nil))
+                  (push (string ch) pieces)))))))))
 
 (defun %read-char (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
@@ -223,7 +290,8 @@
       (return-from %read-line (%joined-line stream errorp value))))
   (%check-character-input stream)
   (when (integerp (%input-source stream))
-    (return-from %read-line (%joined-line stream errorp value)))
+    (return-from %read-line
+      (if (%input-chars stream) (%file-line stream errorp value) (%joined-line stream errorp value))))
   (unless (%available stream) (return-from %read-line (values (%eof stream errorp value) t)))
   (let* ((start (%input-cursor stream)) (end (%input-end stream))
          (source (%input-source stream)) (i start))
@@ -240,7 +308,19 @@
 
 (defun %open (file &key (direction :input) (element-type :default)
                    (external-format :default) (if-exists :error)
-                   (if-does-not-exist (if (eq direction :input) :error :create)))
+                   (if-does-not-exist (case direction (:input :error) (:probe nil) (t :create))))
+  (when (eq direction :probe)
+    ;; A closed stream naming the file (CLHS OPEN :PROBE).
+    (let ((path (pathname file)))
+      (unless (probe-file path)
+        (case if-does-not-exist
+          ((nil) (return-from %open nil))
+          (:create (%close (%open path :direction :output :if-exists :append)))
+          (t (error 'file-error :pathname path))))
+      (let ((stream (%input 0 0 0 nil)))
+        (setf (%input-direction stream) :probe (%input-pathname stream) path
+              (%input-closed stream) t)
+        (return-from %open stream))))
   (let* ((path (pathname file)) (name (%physical-filename path))
          (binary (if (member element-type '((unsigned-byte 8) (mod 256) (integer 0 255))
                              :test #'equal)
@@ -274,6 +354,7 @@
       (let ((stream (%input handle 0 0 nil)))
         (setf (%input-direction stream) direction (%input-binary stream) binary
               (%input-pathname stream) path
+              (%input-chars stream) (and input (not binary) "")
               (%input-commit stream)
               (cond (input nil)
                     (replace (list (if (eq if-exists :rename) :rename :replace) name temp))
@@ -292,7 +373,10 @@
                (%file-write (%input-source stream) data))
     (error 'stream-error :stream stream))
   (when (and (not binary) (plusp (length data)))
-    (setf (%input-mid-line stream) (not (eql (char data (1- (length data))) #\Newline)))))
+    ;; The column, or NIL at the start of a line, as for terminal streams.
+    (let* ((n (length data)) (newline (position #\Newline data :from-end t))
+           (column (if newline (- n newline 1) (+ (or (%input-mid-line stream) 0) n))))
+      (setf (%input-mid-line stream) (if (eql column 0) nil column)))))
 
 (defun %write-byte (byte stream)
   (let ((out (%stream-endpoint stream nil)))
@@ -401,13 +485,29 @@
         (let ((source (%input-source in)))
           (%check-character-input in)
           (if (integerp source)
-              (%seek-input source (- (%seek-input source) (%utf-8-length ch)))
+              (let ((i (%input-char-index in)))
+                (if (and (%input-chars in) (< 0 i))
+                    (setf (%input-char-index in) (- i 1))
+                    (progn (%unbuffer-chars in)
+                           (%seek-input source (- (%seek-input source) (%utf-8-length ch))))))
               (progn
                 (%require (< (%input-start in) (%input-cursor in)))
                 (setf (%input-cursor in) (- (%input-cursor in) 1))))
           nil))))
 
-;;; Only buffered standard input is known to be ready without blocking.
+;;; Refill standard input with what is ready without waiting: :READY,
+;;; :EOF, or NIL while no whole character has arrived.
+(defun %stdin-ready (in)
+  (if (not (eq (%input-cursor in) (%input-end in)))
+      :ready
+      (let ((line (%stdin-line t)))
+        (cond ((stringp line)
+               (setf (%input-source in) line (%input-cursor in) 0 (%input-end in) (length line))
+               :ready)
+              ((eql line -1) :eof)
+              ((eql line -3) nil)
+              (t (error 'stream-error :stream in))))))
+
 (defun %listen (&optional stream)
   (let ((in (%input-endpoint stream)))
     (cond ((%gray-stream-p in) (if (%gray :listen in) t nil))
@@ -415,7 +515,7 @@
           ((not (%input-p in))
            (let ((inputs (concatenated-stream-streams in)))
              (and inputs (%listen (car inputs)))))
-          ((%input-standard in) (not (eq (%input-cursor in) (%input-end in))))
+          ((%input-standard in) (eq (%stdin-ready in) :ready))
           ((integerp (%input-source in))
            (if (%file-char in t nil nil) t nil))
           (t (not (eq (%input-cursor in) (%input-end in)))))))
@@ -426,8 +526,11 @@
     (when (%gray-stream-p in)
       (return-from %read-char-no-hang
         (%gray-element in (%gray :read-char-no-hang in) errorp value)))
-    (if (and (%input-p in) (%input-standard in) (not (%listen in)))
-        nil
+    (if (and (%input-p in) (%input-standard in))
+        (case (%stdin-ready in)
+          (:ready (%read-char in errorp value))
+          (:eof (%eof in errorp value))
+          (t nil))
         (%read-char in errorp value))))
 
 (defun %clear-input (&optional stream)
@@ -453,7 +556,8 @@
 
 (defun %interactive-stream-p (stream)
   (let ((in (if (%input-p stream) stream nil)))
-    (and (%input-p in) (%input-standard in) t)))
+    ;; Standard input is interactive only when it is a terminal.
+    (and (%input-p in) (%input-standard in) (%tty-input) t)))
 
 ;;; Ask on *QUERY-IO* until the reply starts with an accepted answer.
 (defun %ask (control args yes no)

@@ -22,3 +22,7 @@
               (type-error () t)))
     (assert (handler-case (egcl-ext:set-funcallable-instance-function p 3)
               (type-error () t)))))
+
+;; The first class test of a fresh instance reads its captured state,
+;; which can still lie in the thread's unpublished cons buffer.
+(assert (typep (allocate-instance (find-class 'callable-test)) 'callable-test))

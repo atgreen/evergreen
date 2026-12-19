@@ -312,18 +312,58 @@ pub fn character_text(value: usize, escape: bool) -> Option<String> {
     if !escape {
         return Some(ch.to_string());
     }
-    let name = match ch {
-        ' ' => "Space",
-        '\n' => "Newline",
-        '\t' => "Tab",
-        '\r' => "Return",
-        '\x0c' => "Page",
-        '\x08' => "Backspace",
-        '\x7f' => "Rubout",
+    let code = ch as u32;
+    let name = match code {
+        0..=32 => CONTROL_NAMES[code as usize],
+        127 => "Rubout",
+        128..=160 => C1_NAMES[code as usize - 128],
         _ => return Some(format!("#\\{ch}")),
     };
     Some(format!("#\\{name}"))
 }
+
+/// Character names shared with CHAR-NAME in lisp/strings.lisp.
+const CONTROL_NAMES: [&str; 33] = [
+    "Nul", "Soh", "Stx", "Etx", "Eot", "Enq", "Ack", "Bel", "Backspace", "Tab", "Newline", "Vt",
+    "Page", "Return", "So", "Si", "Dle", "Dc1", "Dc2", "Dc3", "Dc4", "Nak", "Syn", "Etb", "Can",
+    "Em", "Sub", "Esc", "Fs", "Gs", "Rs", "Us", "Space",
+];
+
+const C1_NAMES: [&str; 33] = [
+    "U80",
+    "U81",
+    "Break-Permitted",
+    "No-Break-Permitted",
+    "U84",
+    "Next-Line",
+    "Start-Selected-Area",
+    "End-Selected-Area",
+    "Character-Tabulation-Set",
+    "Character-Tabulation-With-Justification",
+    "Line-Tabulation-Set",
+    "Partial-Line-Forward",
+    "Partial-Line-Backward",
+    "Reverse-Linefeed",
+    "Single-Shift-Two",
+    "Single-Shift-Three",
+    "Device-Control-String",
+    "Private-Use-One",
+    "Private-Use-Two",
+    "Set-Transmit-State",
+    "Cancel-Character",
+    "Message-Waiting",
+    "Start-Guarded-Area",
+    "End-Guarded-Area",
+    "Start-String",
+    "U99",
+    "Single-Character-Introducer",
+    "Control-Sequence-Introducer",
+    "String-Terminator",
+    "Operating-System-Command",
+    "Privacy-Message",
+    "Application-Program-Command",
+    "NO-BREAK_SPACE",
+];
 
 /// Bit position of string lane I within its native word. Lane I starts at
 /// payload byte I * BITS / 8 on either byte order, where compiled code

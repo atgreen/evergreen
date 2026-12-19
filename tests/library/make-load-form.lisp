@@ -29,6 +29,8 @@
 (defparameter *mlf-read* (length (read-from-string \"#.(make-array 10 :fill-pointer 4)\")))
 " out))
   (let ((fasl (compile-file path :verbose nil :print nil)))
+    ;; The file defines these only when it is loaded.
+    (declare (special *mlf-loaded-b* *mlf-loaded-list* *mlf-loaded-point* *mlf-read*))
     (setf *mlf-order* nil)
     (load fasl)
     (prog1 (list (reverse *mlf-order*)

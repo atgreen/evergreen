@@ -251,6 +251,30 @@
                (setf y (+ y (/ (- (- f p) err) (* 2d0 y)))))
              (%scale-float y k))))))
 
+;;; sqrt(X^2 + Y^2) without intermediate overflow or underflow. Scale
+;;; the larger magnitude near 1, form both squares exactly with
+;;; %TWO-PRODUCT, and correct the root from the exact residual.
+(defun %hypot-double (x y)
+  (let ((a (abs x)) (b (abs y)))
+    (when (< a b) (rotatef a b))
+    (cond ((zerop a) a)
+          ((not (%finite-nonzero-float-p a)) a)
+          ((zerop b) a)
+          (t
+           (multiple-value-bind (mantissa exponent) (%float-parts a)
+             (let* ((k (+ exponent (integer-length mantissa)))
+                    (sa (%scale-float a (- k)))
+                    (sb (%scale-float b (- k))))
+               (multiple-value-bind (pa ea) (%two-product sa sa)
+                 (multiple-value-bind (pb eb) (%two-product sb sb)
+                   (let* ((high (+ pa pb))
+                          (low (+ (- pb (- high pa)) (+ ea eb)))
+                          (root (%sqrt-double high)))
+                     (multiple-value-bind (pr er) (%two-product root root)
+                       (%scale-float
+                        (+ root (/ (+ (- (- high pr) er) low) (* 2d0 root)))
+                        k)))))))))))
+
 (defun %sqrt (x)
   (cond ((complexp x) (error "SQRT of a complex number is not supported yet"))
         ((minusp x)
@@ -432,6 +456,55 @@
         (if (minusp (if (floatp x) (%float-sign x) x))
             (%in-format proto (%pi-double))
             (%in-format proto 0d0)))))
+
+;;; Neither zero, an infinity nor a NaN.
+(defun %finite-nonzero-float-p (x)
+  (multiple-value-bind (field fraction)
+      (if (%double-p x)
+          (let ((hi (egcl-prim:double-high x)))
+            (values (ldb (byte 11 20) hi) (logior (ldb (byte 20 0) hi) (egcl-prim:double-low x))))
+          (let ((bits (egcl-prim:single-bits x)))
+            (values (ldb (byte 8 23) bits) (ldb (byte 23 0) bits))))
+    (not (or (eql field (if (%double-p x) 2047 255))
+             (and (eql field 0) (eql fraction 0))))))
+
+;;; BASE to the nonzero integer POWER, rounded once in BASE's format.
+;;; Square the odd mantissa as an integer, keeping 160 bits and a
+;;; sticky bit, so neither overflow nor repeated rounding of a
+;;; reciprocal intrudes. Out-of-range results overflow or underflow
+;;; through a native multiply, which honors the trap mask.
+(defun %float-integer-power (base power)
+  (multiple-value-bind (m e negative) (%float-parts base)
+    (loop while (evenp m) do (setf m (ash m -1) e (+ e 1)))
+    (let ((n (abs power)) (rm 1) (re 0) (inexact nil)
+          (one (if (and negative (oddp power)) (%float -1 base) (%float 1 base))))
+      (flet ((trim (x)
+               (let ((excess (- (integer-length x) 160)))
+                 (if (> excess 0)
+                     (progn (unless (eql (ldb (byte excess 0) x) 0) (setf inexact t))
+                            (values (ash x (- excess)) excess))
+                     (values x 0)))))
+        (loop
+          (when (oddp n)
+            (multiple-value-bind (x shift) (trim (* rm m))
+              (setf rm x re (+ re e shift))))
+          (setf n (ash n -1))
+          (when (eql n 0) (return))
+          (multiple-value-bind (x shift) (trim (* m m))
+            (setf m x e (+ e e shift)))))
+      ;; Below the last kept bit, so a truncated value never looks
+      ;; exact or lands on a rounding tie.
+      (when inexact (setf rm (logior (ash rm 2) 1) re (- re 2)))
+      (let* ((length (integer-length rm))
+             (high (if (plusp power) (+ re length) (- 1 re length)))
+             (double (%double-p base)))
+        (cond ((> high (if double 1025 129)) (%scale-float one 2000))
+              ((< high (if double -1076 -151)) (%scale-float one -2000))
+              (t (let ((magnitude
+                         (if (plusp power)
+                             (if (>= re 0) (ash rm re) (/ rm (ash 1 (- re))))
+                             (if (>= re 0) (/ 1 (ash rm re)) (/ (ash 1 (- re)) rm)))))
+                   (* (%float magnitude base) one))))))))
 
 ;;; A floating zero power needs only the result format, even for a
 ;;; zero or negative real base. Other real powers use EXP and LOG.
