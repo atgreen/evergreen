@@ -1,4 +1,28 @@
 # Application comparison with SBCL
+## Control helper experiments at 58bd6989
+
+![Control helper trials across three applications](control-58bd6989.svg)
+
+The [72 observations](control-58bd6989.csv) compare each trial with its
+own unchanged build. Moving PROGV scratch space into a separate routine
+reduced the x86-64 control helper’s stack reservation from 1,112 to 536
+bytes. The initial 7.42% reduction in CL-PPCRE cycles disappeared on
+58bd6989. CL-JSON used about 1.3% fewer cycles on both revisions, but
+the elapsed change went from −3.83% to +1.87%.
+
+Checking owners before popping records and skipping self-swaps of
+delivered values brought the reservation down to 264 bytes. Against
+unchanged 58bd6989, CL-JSON elapsed time fell 5.84% and CL-PPCRE fell
+2.83%, while Babel rose 30.78%. Babel cycle changes ranged from −34%
+to +20%. With that spread and only four pairs, the results do not
+establish a repeatable elapsed win. Neither trial is in the runtime.
+
+Each pair alternated execution order in two persistent processes after
+one warm-up. The chart reports mean percentage changes within pairs.
+Linux x86-64 user counters cover the application thread on CPUs 0 and 1.
+Other tests ran concurrently. These are EGCL comparisons only. The
+[matched SBCL profile](flame-84751b79.svg) below remains the reference
+for the CPU gap.
 
 ## Where merged main spends time at 84751b79
 
