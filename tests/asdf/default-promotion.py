@@ -1246,6 +1246,15 @@ def check(work, disabled, dump=None):
                     assert call("(list (changing-byte *bytes* 0) (changing-byte '(4 5) 1))") == "((0 2) (5 2))"
                     for args in ("*bytes* -1", "*bytes* 4", "*short* 1"):
                         assert call(f"(handler-case (file-elt {args}) (type-error () :bad))") == ":BAD"
+                assert call('(defun join-range (s i j) (concatenate \'string ">" (subseq s i j)))') == "JOIN-RANGE"
+                for tier in (1, 2):
+                    if tier == 2:
+                        assert call('(dotimes (i 20000) (join-range "abc" 1 3))') == "NIL"
+                        promoted("join-range")
+                    assert call('(join-range "abc" 1 nil)') == '">bc"'
+                    for bounds in ("-1 2", "2 1", "1 5"):
+                        assert call(f'(handler-case (join-range "abc" {bounds}) '
+                                    '(type-error () :bad))') == ":BAD"
                 check_branch_tests(work, call, promoted)
                 check_primary_inlining(work, call, promoted)
                 assert call("(defun probe (x) (- x 1))") == "PROBE"

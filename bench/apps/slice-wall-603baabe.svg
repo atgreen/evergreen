@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="490" viewBox="0 0 1020 490" font-family="DejaVu Sans,sans-serif" fill="#192e44"><title>Warm median elapsed time for access log redaction and CL-JSON</title><rect width="1020" height="490" fill="#f8fafc"/>
+<text x="28" y="40" font-size="25" font-weight="700">Final substring  /  Warm elapsed time</text>
+<text x="28" y="72" font-size="16" font-weight="400">Medians across 12 checked requests per version. Each workload uses its own scale. Shorter is faster.</text>
+<text x="28" y="113" font-size="18" font-weight="700">Redact 100,000 access log lines</text>
+<text x="486" y="113" font-size="16" font-weight="600">Paired change -23.9%  (95% interval -27.0% to -20.6%)</text>
+<text x="28" y="148" font-size="16" font-weight="400">EGCL 0e880823</text>
+<rect x="199" y="133" width="644.00" height="19" fill="#8094a9"/>
+<text x="855" y="148" font-size="16" font-weight="700">29.3 ms</text>
+<text x="28" y="181" font-size="16" font-weight="400">EGCL 603baabe</text>
+<rect x="199" y="166" width="492.70" height="19" fill="#007c72"/>
+<text x="704" y="181" font-size="16" font-weight="700">22.4 ms</text>
+<text x="28" y="214" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="199" y="199" width="447.50" height="19" fill="#5366ba"/>
+<text x="658" y="214" font-size="16" font-weight="700">20.4 ms</text>
+<text x="28" y="280" font-size="18" font-weight="700">CL-JSON round trip</text>
+<text x="486" y="280" font-size="16" font-weight="600">Paired change +0.9%  (95% interval -0.1% to +2.6%)</text>
+<text x="28" y="315" font-size="16" font-weight="400">EGCL 0e880823</text>
+<rect x="199" y="300" width="637.11" height="19" fill="#8094a9"/>
+<text x="848" y="315" font-size="16" font-weight="700">4.125 s</text>
+<text x="28" y="348" font-size="16" font-weight="400">EGCL 603baabe</text>
+<rect x="199" y="333" width="644.00" height="19" fill="#007c72"/>
+<text x="855" y="348" font-size="16" font-weight="700">4.170 s</text>
+<text x="28" y="381" font-size="16" font-weight="400">SBCL 2.6.11</text>
+<rect x="199" y="366" width="219.98" height="19" fill="#5366ba"/>
+<text x="431" y="381" font-size="16" font-weight="700">1.424 s</text>
+<text x="28" y="448" font-size="15" font-weight="400">All six execution orders on each CPU pair after one warmup. Intervals resample within-pair percentage changes.</text>
+<text x="28" y="474" font-size="15" font-weight="400">Linux x86-64  ·  CPUs 0–1 and 4–5  ·  Shared host  ·  10,000 bootstrap draws</text>
+</svg>
