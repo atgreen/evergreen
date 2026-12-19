@@ -263,6 +263,12 @@
   (error 'type-error :datum datum :expected-type '(integer 0 #x10ffff)))
 
 (defun %report (condition)
+  ;; A user PRINT-OBJECT method reports the condition (CLHS 9.1.3).
+  (when (and (fboundp '%user-print-method-p) (funcall '%user-print-method-p condition))
+    (return-from %report
+      (let ((stream (make-string-output-stream)) (*print-escape* nil))
+        (funcall 'print-object condition stream)
+        (get-output-stream-string stream))))
   (when (and (%match condition 'floating-point-overflow) (not (%condition-report condition)))
     (return-from %report (format nil "Floating-point overflow in ~S"
                                  (cons (%arithmetic-error-operation condition)

@@ -222,7 +222,12 @@ pub(super) unsafe extern "C" fn access(
         };
     }
     if mode == 40 {
-        let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        // The captured cell can still lie in a lone thread's inline cons
+        // buffer, which the heap cannot read until the cursor is published.
+        if unsafe { super::team::parallel(exec) }.is_none() {
+            heap.advance(exec.cons_next);
+        }
         // Only expose a capture to another closure of the same function.
         if let &[value, exemplar] = args
             && let Some(body) = heap.objects.closure_body(value)

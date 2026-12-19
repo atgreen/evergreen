@@ -786,6 +786,19 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (or (constant-type-test s args :env env) form)))
 
+;;; SLOT-VALUE of a constant slot name: each call site keeps the offset
+;;; it last found for an instance's class in a private symbol cell.
+(defun transform-slot-value (form env)
+  (let* ((s (environment-session env)) (name (third form))
+         (mop (world-mop-package (session-world s))))
+    (if (and mop (eq (car form) (standard-name s "SLOT-VALUE"))
+             (= (length form) 3)
+             (consp name) (eq (car name) 'quote) (consp (cdr name)) (null (cddr name))
+             (symbolp (second name)))
+        (list (intern "%SLOT-VALUE-AT" mop) (second form) name
+              (list 'quote (make-symbol "SLOT-OFFSET")))
+        form)))
+
 (defvar *format-plan* (make-symbol "FORMAT-PLAN"))
 
 (defun integer-format-plan (control i)
@@ -1447,6 +1460,7 @@
     (setf (gethash (standard-name s (first scan)) (session-compiler-macros s)) #'transform-scan))
   (setf (gethash (standard-name s "FORMAT") (session-compiler-macros s)) #'transform-format)
   (setf (gethash (standard-name s "TYPEP") (session-compiler-macros s)) #'transform-typep)
+  (setf (gethash (standard-name s "SLOT-VALUE") (session-compiler-macros s)) #'transform-slot-value)
   (flet ((helper (name fn)
            (setf (gethash (standard-name s name) (session-helpers s)) fn)))
     (helper "MACROEXPAND-1"

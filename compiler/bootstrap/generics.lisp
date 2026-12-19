@@ -544,6 +544,25 @@
                           '(t) '(0 :rest nil) nil))
     plan))
 
+;;; Standard generic functions whose standard method is a MOP library
+;;; function taking the next method first: (NAME REQUIRED SIGNATURE
+;;; METHOD SPECIALIZERS).
+(defparameter *standard-generic-rows*
+  '(("UPDATE-INSTANCE-FOR-REDEFINED-CLASS" (instance added discarded plist) (0 :rest nil)
+     "%STANDARD-UPDATE-INSTANCE-METHOD" (t t t t))
+    ("MAKE-INSTANCES-OBSOLETE" (class) (0 nil nil) "%STANDARD-MAKE-INSTANCES-OBSOLETE" (t))
+    ("COMPUTE-APPLICABLE-METHODS" (generic-function arguments) (0 nil nil)
+     "%STANDARD-COMPUTE-APPLICABLE-METHODS" (t t))
+    ("DESCRIBE-OBJECT" (object stream) (0 nil nil) "%STANDARD-DESCRIBE-OBJECT" (t t))))
+
+(defun standard-generic-plans (s)
+  (loop for (name required signature method specs) in *standard-generic-rows*
+        collect (let ((plan (ensure-generic-plan s (standard-name s name) required signature t nil)))
+                  (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) specs)))
+                                (generic-plan-methods plan))
+                    (install-method-row s plan :primary (mop-symbol s method) specs signature nil))
+                  plan)))
+
 (defun emit-generic-entry (s plan)
   (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
          (signature (generic-plan-signature plan))
@@ -578,6 +597,7 @@
     nil t)
   (emit-generic-entry s (slot-unbound-plan s))
   (emit-generic-entry s (no-applicable-method-plan s))
+  (dolist (plan (standard-generic-plans s)) (emit-generic-entry s plan))
   (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%REINITIALIZATION-STATE") ()
       ',(generic-plan-state (initialization-plan s t))) nil t)
@@ -590,13 +610,15 @@
   ;; MOP unit emits the entry even for the incremental compiler.
   (slot-unbound-plan s)
   (no-applicable-method-plan s)
+  (standard-generic-plans s)
   (initialization-plan s t)
   ;; The MOP library supplies the initialization entry and shares its
   ;; method set with MAKE-INSTANCE for applicable keyword validation.
   (dolist (plan (reverse (world-generics (session-world s))))
     (unless (member (generic-plan-name plan)
-                    (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
-                          (standard-name s "SLOT-UNBOUND") (standard-name s "NO-APPLICABLE-METHOD")))
+                    (list* (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
+                          (standard-name s "SLOT-UNBOUND") (standard-name s "NO-APPLICABLE-METHOD")
+                          (mapcar (lambda (row) (standard-name s (car row))) *standard-generic-rows*)))
       (emit-generic-entry s plan))))
 
 (defun image-class-plan (s name)
@@ -625,7 +647,8 @@
            ;; Options a user metaclass gives meaning to (AMOP 5.4.2).
            (class-options nil) (user-metaclass nil))
       (unless (and name (symbolp name)
-                   (or (not prior) (and (world-resident w) (equal bases (cdr prior))))
+                   ;; A running image redefines a class (CLHS 4.3.6).
+                   (or (not prior) (world-resident w))
                    (= (length bases) (length (remove-duplicates bases))))
         (error "Invalid or duplicate class ~S" name))
       (dolist (option options)
@@ -721,7 +744,9 @@
                         ,@(when class-options
                             (list `',(loop for (key . values) in (reverse class-options)
                                            append (list key values)))))))
-        (unless prior (push (cons name bases) (world-class-plans w)))
+        (if prior
+            (setf (cdr prior) bases)
+            (push (cons name bases) (world-class-plans w)))
         (process-top-level s install now loadp env)
         (dolist (method (nreverse methods))
           (when (and now (session-helper-installer s))

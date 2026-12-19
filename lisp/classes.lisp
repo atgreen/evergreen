@@ -7,7 +7,14 @@
   name metaclass parents precedence direct-slots slots shared (field-count 0) defaults pending waiters
   ;; The class's own slots, as an instance of a user metaclass, and the
   ;; DEFCLASS options that metaclass was given.
-  fields options)
+  fields options
+  ;; NIL until the class is redefined incompatibly or its instances are
+  ;; made obsolete. Then a fresh token that ends each current instance's
+  ;; fields; an instance whose fields lack it is obsolete (CLHS 4.3.6).
+  layout
+  ;; MAKE-INSTANCE's plan for this class, valid for one class generation
+  ;; and one set of INITIALIZE-INSTANCE methods.
+  plan)
 
 (defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
   class fields)
@@ -74,15 +81,39 @@
                 (%meta-parents meta) (mapcar #'resolve (cddr spec))))))
     table))
 
+;;; Whether META or a superclass is TARGET, or is named TARGET when
+;;; BY-NAME. Visit each superclass once, so a lattice of diamonds takes
+;;; time linear in its size.
+(defun %some-superclass (meta target by-name)
+  (let ((seen nil) (stack (list meta)))
+    (loop while stack do
+      (let ((class (car stack)))
+        (setf stack (cdr stack))
+        (unless (member class seen)
+          (when (eq target (if by-name (%meta-name class) class))
+            (return-from %some-superclass t))
+          (setf seen (cons class seen))
+          (dolist (parent (%meta-parents class)) (setf stack (cons parent stack))))))
+    nil))
+
 (defun %inherits-name (meta name)
-  (or (eq (%meta-name meta) name)
-      (dolist (parent (%meta-parents meta))
-        (when (%inherits-name parent name) (return t)))))
+  ;; A user class records the names of its superclasses, as FIND-CLASS
+  ;; knows them. Bootstrap and forward-referenced classes record none.
+  (let ((order (%meta-precedence meta)))
+    (cond ((eq (%meta-name meta) name) t)
+          (order (loop (cond ((null order) (return nil))
+                             ((eq (car order) name) (return t)))
+                       (setf order (cdr order))))
+          (t (%some-superclass meta name t)))))
 
 (defun %subclass-p (child parent)
   (or (eq child parent)
-      (dolist (direct (%meta-parents child))
-        (when (%subclass-p direct parent) (return t)))))
+      ;; The usual hit: PARENT is the class its name finds.
+      #+egcl
+      (let ((name (%meta-name parent)))
+        (and (%meta-precedence child) (%inherits-name child name)
+             (eq parent (gethash name (%classes-table)))))
+      (%some-superclass child parent nil)))
 
 (defun %class-instance-p (object name)
   #+egcl
@@ -110,6 +141,7 @@
 ;;; zero-argument initializer and a shared flag. The most specific
 ;;; direct slot selects storage. Only its defining class owns the cell.
 (defun %install-class (table metaclass name bases order slots &optional defaults)
+  #+egcl (%note-class-change)
   (let* ((existing (gethash name table))
          (pending (and existing (%meta-pending existing)))
          (old (unless pending existing))
@@ -128,20 +160,41 @@
                                  (equal (second a) (second b))
                                  (eq (fourth a) (fourth b))))
                           slots (%meta-direct-slots old)))
-        (error "Incompatible class redefinition: ~S" name)))
+        ;; Bootstrap classes cannot be redefined.
+        (unless (%meta-precedence old) (error "Incompatible class redefinition: ~S" name))
+        (return-from %install-class
+          (%redefine-class table old metaclass bases order slots defaults))))
     (setf (%meta-metaclass class) (%lookup-class table metaclass t)
           (%meta-parents class) (mapcar (lambda (base) (%lookup-class table base t)) bases)
           (%meta-precedence class) order
           (%meta-direct-slots class) slots
           (%meta-defaults class) defaults)
-    (dolist (base order)
-      (dolist (slot (if (eq base name) slots
+    (when old
+      (setf effective (%effective-slot-rows table class nil))
+      (setf (%meta-direct-slots old) slots
+            (%meta-defaults old) defaults)
+      (dolist (row effective)
+        (setf (car (cddr (assoc (car row) (%meta-slots old)))) (third row)))
+      (return-from %install-class old))
+    (%layout-class table class nil)
+    (setf (%meta-pending class) nil
+          (gethash name table) class)))
+
+;;; The effective slot rows (NAME INITARGS INITFUNCTION CELL) of CLASS from
+;;; its precedence list, most specific direct slot first, adding each
+;;; shared row to %META-SHARED and counting local fields. A slot CLASS
+;;; itself shares keeps its cell from RETAINED, the old shared rows.
+(defun %effective-slot-rows (table class retained)
+  (let ((name (%meta-name class)) (effective nil))
+    (dolist (base (%meta-precedence class))
+      (dolist (slot (if (eq base name) (%meta-direct-slots class)
                         (%meta-direct-slots (%lookup-class table base t))))
         (let ((row (assoc (car slot) effective)))
           (unless row
             (let ((cell (when (fourth slot)
                           (if (eq base name)
-                              (vector (car slot) '%unbound)
+                              (or (fourth (assoc (car slot) retained))
+                                  (vector (car slot) '%unbound))
                               (fourth (assoc (car slot) (%meta-slots (%lookup-class table base t))))))))
               (setf row (list (car slot) nil nil cell))
               (if cell
@@ -150,28 +203,135 @@
               (push row effective)))
           (setf (car (cdr row)) (append (second row) (second slot)))
           (unless (third row) (setf (car (cddr row)) (third slot))))))
-    (when old
-      (setf (%meta-direct-slots old) slots
-            (%meta-defaults old) defaults)
-      (dolist (row effective)
-        (setf (car (cddr (assoc (car row) (%meta-slots old)))) (third row)))
-      (return-from %install-class old))
+    effective))
+
+;;; Compute CLASS's slots and storage afresh. RETAINED is its previous
+;;; %META-SHARED: a user metaclass's protocol row and the cells of shared
+;;; slots it still defines keep their identity and value.
+(defun %layout-class (table class retained)
+  (setf (%meta-shared class) nil (%meta-field-count class) 0)
+  (let ((effective (%effective-slot-rows table class retained)))
     ;; Merge inherited initforms before evaluating each new shared
     ;; slot once. An inherited cell can already be explicitly unbound.
-    (dolist (slot slots)
+    (dolist (slot (%meta-direct-slots class))
       (when (fourth slot)
         (let ((row (assoc (car slot) effective)))
-          (when (third row)
+          (when (and (third row) (not (assoc (car slot) retained)))
             (setf (svref (fourth row) 1) (funcall (third row)))))))
-    (setf (%meta-pending class) nil
-          (%meta-slots class) (nreverse effective)
-          (gethash name table) class)))
+    (when (and retained (%protocol-class-p retained))
+      (push (car retained) (%meta-shared class)))
+    (setf (%meta-slots class) (nreverse effective))))
+
+;;; DEFCLASS changed the slots or superclasses of CLASS (CLHS 4.3.6): keep
+;;; its identity, lay it and its subclasses out again and make their
+;;; instances obsolete. Each instance is updated when next accessed.
+(defun %redefine-class (table class metaclass bases order slots defaults)
+  (let ((retained (%own-shared-rows class)))
+    (setf (%meta-metaclass class) (%lookup-class table metaclass t)
+          (%meta-parents class) (mapcar (lambda (base) (%lookup-class table base t)) bases)
+          (%meta-precedence class) order
+          (%meta-direct-slots class) slots
+          (%meta-defaults class) defaults)
+    (%layout-class table class retained))
+  (%make-class-obsolete class)
+  ;; Superclasses before subclasses: a precedence list is longer than
+  ;; that of each of its superclasses.
+  (let ((name (%meta-name class)) (subclasses nil))
+    (maphash (lambda (key sub)
+               (when (and (eq key (%meta-name sub)) (not (eq sub class))
+                          (%meta-precedence sub) (not (%meta-pending sub))
+                          (member name (%meta-precedence sub)))
+                 (push sub subclasses)))
+             table)
+    (dolist (sub (sort subclasses #'< :key (lambda (sub) (length (%meta-precedence sub)))))
+      #+egcl
+      (setf (%meta-precedence sub) (mapcar #'%meta-name (%compute-precedence sub)))
+      (%layout-class table sub (%own-shared-rows sub))
+      (%make-class-obsolete sub)))
+  class)
+
+;;; The rows of %META-SHARED that CLASS owns: the protocol row of a user
+;;; metaclass and the cells of the shared slots it defines directly.
+(defun %own-shared-rows (class)
+  (let ((out nil))
+    (dolist (row (%meta-shared class) (nreverse out))
+      (let ((direct (assoc (car row) (%meta-direct-slots class))))
+        (when (or (eq (car row) '%mop-protocol) (and direct (fourth direct)))
+          (push row out))))))
+
+;;; MAKE-INSTANCES-OBSOLETE: every existing instance is updated on its
+;;; next access. Cached slot offsets and dispatch results are dropped.
+(defun %make-class-obsolete (class)
+  #+egcl (%note-class-change)
+  (setf (%meta-layout class) (list (%meta-name class)))
+  #+egcl (%flush-dispatch-caches)
+  class)
+
+;;; A new fields vector for CLASS, ending in its layout token if it has one.
+(defun %new-fields (class)
+  (let ((layout (%meta-layout class)) (count (%meta-field-count class)))
+    (if layout
+        (let ((fields (make-array (+ count 1))))
+          (setf (svref fields count) layout)
+          fields)
+        (make-array count))))
+
+;;; The fields of the standard instance OBJECT, updated first if its class
+;;; was redefined since they were made.
+(defun %live-fields (object)
+  (let* ((fields (%instance-fields object))
+         (layout (%meta-layout (%instance-class object))))
+    (if (or (null layout)
+            (let ((n (length fields))) (and (oddp n) (eq (svref fields (- n 1)) layout))))
+        fields
+        (%update-obsolete-instance object fields))))
+
+;;; Local slots both layouts have keep their values. The added ones, and
+;;; the discarded ones with their values, go to
+;;; UPDATE-INSTANCE-FOR-REDEFINED-CLASS, which initializes the added ones.
+(defun %update-obsolete-instance (object old)
+  (let* ((class (%instance-class object))
+         (new (%new-fields class)) (added nil) (discarded nil) (plist nil) (i 0))
+    (dolist (slot (%meta-slots class))
+      (unless (fourth slot)
+        (let ((offset (%slot-offset old (car slot))))
+          (setf (svref new i) (car slot)
+                (svref new (+ i 1)) (if offset (svref old offset) '%unbound))
+          (unless offset (push (car slot) added))
+          (setf i (+ i 2)))))
+    (loop for j from 0 below (- (length old) 1) by 2
+          for name = (svref old j)
+          unless (%slot-offset new name)
+            do (push name discarded)
+               (unless (eq (svref old (+ j 1)) '%unbound)
+                 (setf plist (list* name (svref old (+ j 1)) plist))))
+    (setf (%instance-fields object) new)
+    (setf added (nreverse added) discarded (nreverse discarded))
+    #+egcl
+    (if (fboundp 'update-instance-for-redefined-class)
+        (funcall 'update-instance-for-redefined-class object added discarded plist)
+        (%standard-update-for-redefined-class object added))
+    #-egcl (%standard-update-for-redefined-class object added)
+    (%instance-fields object)))
+
+;;; The standard UPDATE-INSTANCE-FOR-REDEFINED-CLASS: SHARED-INITIALIZE
+;;; of the added slots with INITARGS, so each added slot takes its initform.
+(defun %standard-update-for-redefined-class (object added &optional initargs)
+  (let ((storage #+egcl (%instance-storage object) #-egcl object))
+    (dolist (slot (%meta-slots (%instance-class storage)))
+      (let ((supplied (loop for tail on initargs by #'cddr
+                            when (member (car tail) (second slot)) return (cdr tail))))
+        (cond (supplied (%write-slot object (car slot) (car supplied)))
+              ((and (member (car slot) added) (third slot) (not (fourth slot))
+                    (not (%slot-boundp object (car slot))))
+               (%write-slot object (car slot) (funcall (third slot)))))))
+    object))
 
 (defun %slot-fields (object name)
   #+egcl (when (functionp object) (setq object (%instance-storage object)))
   (cond ((%instance-p object)
          (let ((shared (%meta-shared (%instance-class object))))
-           (or (and shared (fourth (assoc name shared))) (%instance-fields object))))
+           (or (and shared (fourth (assoc name shared))) (%live-fields object))))
         ;; A class holds the slots its metaclass defines.
         ((and (%meta-p object) (%meta-fields object))
          (let ((shared (%meta-shared (%meta-metaclass object))))
@@ -242,7 +402,7 @@
   (when (%instance-p object)
     (let ((shared (%meta-shared (%instance-class object))))
       (unless shared
-        (let* ((fields (%instance-fields object))
+        (let* ((fields (%live-fields object))
                (value (svref fields (%required-offset fields name))))
           (return-from %slot-value
             (if (eq value '%unbound)
@@ -254,6 +414,22 @@
             (return-from %slot-value
               (funcall 'egcl-mop:slot-value-using-class class object slotd)))))))
   (%raw-slot-value object name))
+
+;;; SLOT-VALUE at a call site with a constant slot name. CELL holds
+;;; (CLASS . OFFSET) from the last standard instance read there; a class
+;;; with class slots, a user metaclass or obsolete instances has none.
+#+egcl
+(defun %slot-value-at (object name cell)
+  (when (%instance-p object)
+    (let ((class (%instance-class object))
+          (line (%read-cell cell nil)))
+      (unless (or (%meta-shared class) (%meta-layout class))
+        (if (and line (eq (car line) class))
+            (let ((value (svref (%instance-fields object) (cdr line))))
+              (unless (eq value '%unbound) (return-from %slot-value-at value)))
+            (let ((offset (%slot-offset (%instance-fields object) name)))
+              (when offset (set cell (cons class offset))))))))
+  (%slot-value object name))
 
 (defun %raw-slot-value (object name)
   #+egcl
@@ -271,7 +447,7 @@
   (when (%instance-p object)
     (let ((shared (%meta-shared (%instance-class object))))
       (unless shared
-        (let ((fields (%instance-fields object)))
+        (let ((fields (%live-fields object)))
           (return-from %write-slot (setf (svref fields (%required-offset fields name)) value))))
       (when (%protocol-class-p shared)
         (multiple-value-bind (class slotd) (%mop-slot-access object name)
@@ -326,7 +502,7 @@
 (defun %initialize-fields (class args previous &optional allocate-only)
   (unless (%meta-precedence class) (error "Not a user class"))
   (let ((slots (%meta-slots class))
-        (fields (make-array (%meta-field-count class)))
+        (fields (%new-fields class))
         (i 0))
     (%check-initargs slots args)
     (dolist (slot slots)

@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* egcl-mop::*type-expanders*))
+(declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* *derived-type-index* *effective-methods* *class-generation* egcl-mop::*type-expanders*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -12,6 +12,11 @@
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
     (setf *derived-types* (cons (cons name expander) kept)))
+  ;; Indexed by name, so expanding a type costs the same however many
+  ;; DEFTYPEs the image has.
+  (setf (gethash name (or (%read-cell '*derived-type-index* nil)
+                          (setf *derived-type-index* (make-hash-table :test 'eq))))
+        expander)
   (%register-type-expander name expander)
   name)
 
@@ -29,15 +34,12 @@
                 (nreverse kept)))))
 
 (defun %expand-type (spec)
-  (let ((rows (%read-cell '*derived-types* nil)))
-    (when rows
+  (let ((index (%read-cell '*derived-type-index* nil)))
+    (when index
       (dotimes (i 128)
-        (let ((head (if (consp spec) (car spec) spec)) (row nil) (tail rows))
-          (loop while (and tail (not row)) do
-            (when (eq (car (car tail)) head) (setf row (car tail)))
-            (setf tail (cdr tail)))
-          (unless row (return))
-          (setf spec (funcall (cdr row) spec)))))
+        (let ((expander (gethash (if (consp spec) (car spec) spec) index)))
+          (unless expander (return))
+          (setf spec (funcall expander spec)))))
     spec))
 
 ;;; Structures defined in a resident session register their name, their
@@ -345,6 +347,7 @@
 (defun %set-find-class (name class)
   (%require (symbolp name))
   (when class (%require (%meta-p class)))
+  (%note-class-change)
   (let* ((registry (%class-registry)) (table (car registry))
          (names (%primitive-precedences)))
     ;; A replaced or removed name must follow the live table from now
@@ -397,6 +400,13 @@
   (not (member (%meta-name metaclass) '(standard-class egcl-ext:funcallable-standard-class
                                         structure-class built-in-class))))
 
+;;; Instances of a class whose metaclass is FUNCALLABLE-STANDARD-CLASS or
+;;; a subclass of it are functions.
+(defun %funcallable-metaclass-p (metaclass)
+  (or (eq (%meta-name metaclass) 'egcl-ext:funcallable-standard-class)
+      (and (%meta-precedence metaclass)
+           (%class-member-p 'egcl-ext:funcallable-standard-class (%meta-precedence metaclass)))))
+
 (defun %initialize-class-fields (class options)
   (let ((metaclass (%meta-metaclass class)))
     (setf (%meta-options class) options)
@@ -406,7 +416,11 @@
                (or (%user-metaclass-p metaclass)
                    (some (lambda (p) (%user-metaclass-p (%meta-metaclass p))) (%meta-parents class))))
       (dolist (parent (%meta-parents class))
-        (unless (funcall 'egcl-mop:validate-superclass class parent)
+        ;; EGCL has no FUNCALLABLE-STANDARD-OBJECT: the implicit
+        ;; STANDARD-OBJECT of a funcallable class stands in for it.
+        (unless (or (and (eq (%meta-name parent) 'standard-object)
+                         (%funcallable-metaclass-p metaclass))
+                    (funcall 'egcl-mop:validate-superclass class parent))
           (error "~S cannot be a superclass of ~S: define a VALIDATE-SUPERCLASS method"
                  (%meta-name parent) (%meta-name class)))))
     (when (%user-metaclass-p metaclass)
@@ -486,10 +500,115 @@
 (defun %make-instance (class &rest args)
   ;; Validate before any user methods or instance initforms run. Use the
   ;; same applicable methods for validation and standard combination.
-  (let* ((meta (if (%meta-p class) class (find-class class)))
-         (args (%defaulted-initargs (%classes-table) meta args))
+  (let ((meta (if (%meta-p class) class (find-class class))))
+    ;; A condition class makes a condition (MAKE-CONDITION's initargs).
+    (when (%class-member-p 'condition (%meta-precedence meta))
+      (return-from %make-instance (apply #'make-condition (%meta-name meta) args)))
+    (%make-standard-instance meta args)))
+
+;;; Advanced by every class definition or redefinition, which can change
+;;; any class's slots, defaults or precedence.
+(defun %class-generation () (%read-cell '*class-generation* 0))
+
+(defun %note-class-change ()
+  (setf *class-generation* (+ (%class-generation) 1)))
+
+;;; What MAKE-INSTANCE of a class needs besides the initargs:
+;;; #(GENERATION METHODS SORTED STANDARD-ONLY DEFAULTS KEYS FUNCALLABLE
+;;; COMBINATION). SORTED are the INITIALIZE-INSTANCE methods applicable
+;;; to an instance of the class: no EQL specializer matches a new
+;;; object. STANDARD-ONLY when that is just the standard method;
+;;; DEFAULTS are the default initarg rows in precedence order and KEYS
+;;; the slots' initargs. NIL for a class whose metaclass computes
+;;; defaults or reaches slots through the MOP protocol.
+(defun %instance-plan (meta state)
+  (let ((plan (%meta-plan meta)))
+    (if (and plan (eql (svref plan 0) (%class-generation)) (eq (svref plan 1) (car state)))
+        plan
+        (setf (%meta-plan meta) (%compute-instance-plan meta state)))))
+
+(defun %compute-instance-plan (meta state)
+  (unless (or (null (%meta-precedence meta)) (%meta-pending meta)
+              (and (%meta-shared meta) (%protocol-class-p (%meta-shared meta))))
+    (let* ((probe (%new-instance meta nil))
+           (sorted (%applicable-methods (car state) (list probe) (cdr state)))
+           (defaults nil) (keys nil))
+      (dolist (name (%meta-precedence meta))
+        (dolist (row (%meta-defaults (%lookup-class (%classes-table) name t)))
+          (unless (assoc (car row) defaults) (push row defaults))))
+      (dolist (slot (%meta-slots meta))
+        (dolist (key (second slot)) (push key keys)))
+      (vector (%class-generation) (car state) sorted
+              (and sorted (null (cdr sorted)) (%standard-initialize-row-p (car sorted)))
+              (nreverse defaults) keys (%funcallable-metaclass-p (%meta-metaclass meta))
+              (%standard-plan nil sorted)))))
+
+(defun %standard-initialize-row-p (row)
+  (and (eq (first row) :primary)
+       (or (eq (second row) '%standard-initialize) (eq (second row) #'%standard-initialize))))
+
+;;; ARGS followed by the default initargs it does not supply.
+(defun %planned-initargs (defaults args)
+  (let ((missing nil))
+    (dolist (row defaults)
+      (unless (loop for tail on args by #'cddr thereis (eq (car tail) (car row)))
+        (setf missing (list* (funcall (cdr row)) (car row) missing))))
+    (if missing (append args (nreverse missing)) args)))
+
+;;; Each initarg is a slot's or :ALLOW-OTHER-KEYS (CLHS 7.1.2).
+(defun %check-planned-initargs (keys args)
+  (let ((unknown nil) (allow nil))
+    (loop while args do
+      (unless (cdr args) (error "Missing initarg value"))
+      (cond ((eq (car args) :allow-other-keys) (unless allow (setf allow (cdr args))))
+            ((not (member (car args) keys)) (unless unknown (setf unknown args))))
+      (setf args (cddr args)))
+    (when (and unknown (not (car allow)))
+      (error "Unknown initarg ~S" (car unknown)))))
+
+;;; Allocation and the standard INITIALIZE-INSTANCE in one pass: each
+;;; slot takes its leftmost initarg, else its initform.
+(defun %planned-fields (meta args)
+  (let ((fields (%new-fields meta)) (i 0))
+    (dolist (slot (%meta-slots meta))
+      (let ((supplied (and (second slot)
+                           (loop for tail on args by #'cddr
+                                 when (member (car tail) (second slot)) return (cdr tail))))
+            (shared (fourth slot)))
+        (if shared
+            (when supplied (setf (svref shared 1) (car supplied)))
+            (progn
+              (setf (svref fields i) (car slot)
+                    (svref fields (+ i 1)) (cond (supplied (car supplied))
+                                                 ((third slot) (funcall (third slot)))
+                                                 (t '%unbound)))
+              (setf i (+ i 2))))))
+    fields))
+
+(defun %make-standard-instance (meta args)
+  (let* ((state (%initialization-state))
+         (plan (%instance-plan meta state)))
+    (if (null plan)
+        (%make-unplanned-instance meta args)
+        (let ((args (%planned-initargs (svref plan 4) args)))
+          (if (svref plan 3)
+              (progn
+                (%check-planned-initargs (svref plan 5) args)
+                (let ((storage (%new-instance meta (%planned-fields meta args))))
+                  (if (svref plan 6) (%callable-wrapper (cons storage nil)) storage)))
+              (let* ((storage (%new-instance meta (%initialize-fields meta nil nil t)))
+                     (object (if (svref plan 6) (%callable-wrapper (cons storage nil)) storage))
+                     (sorted (svref plan 2))
+                     (combination (svref plan 7)))
+                (%check-initargs (%meta-slots meta) args sorted)
+                (%invoke-chain 'initialize-instance (car state) (cdr state) sorted
+                               (svref combination 0) t (cons object args) combination)
+                object))))))
+
+(defun %make-unplanned-instance (meta args)
+  (let* ((args (%defaulted-initargs (%classes-table) meta args))
          (storage (%new-instance meta (%initialize-fields meta nil nil t)))
-         (object (if (eq (%meta-name (%meta-metaclass meta)) 'egcl-ext:funcallable-standard-class)
+         (object (if (%funcallable-metaclass-p (%meta-metaclass meta))
                      (%callable-wrapper (cons storage nil))
                      storage))
          (state (%initialization-state))
@@ -506,7 +625,7 @@
   (declare (ignore initargs))
   (let* ((meta (if (%meta-p class) class (find-class class)))
          (storage (%new-instance meta (%initialize-fields meta nil nil t))))
-    (if (eq (%meta-name (%meta-metaclass meta)) 'egcl-ext:funcallable-standard-class)
+    (if (%funcallable-metaclass-p (%meta-metaclass meta))
         (%callable-wrapper (cons storage nil))
         storage)))
 
@@ -514,6 +633,9 @@
   (%change-instance-class object (if (%meta-p class) class (find-class class)) args))
 
 (defun %typep (object type &optional environment)
+  ;; A class object and a standard instance: test the instance's class.
+  (when (and (%meta-p type) (%instance-p object))
+    (return-from %typep (%subclass-p (%instance-class object) type)))
   (setf type (%expand-type type))
   (when (%array-p object)
     (multiple-value-bind (hit known) (%md-typep object type)
@@ -740,6 +862,7 @@
     (let ((kind (%stream-kind object)))
       (return-from %classes (if (eq kind 'stream) '(stream) (list kind 'stream)))))
   (when (packagep object) (return-from %classes '(package)))
+  (when (hash-table-p object) (return-from %classes '(hash-table)))
   ;; Arrays of rank other than one.
   (when (arrayp object) (return-from %classes '(array)))
   (when (random-state-p object) (return-from %classes '(random-state)))
@@ -907,6 +1030,45 @@
                 (list* owner excluded table (cons classes sorted) entries)))))
     sorted))
 
+;;; With several required arguments and only class specializers, the
+;;; applicable methods and their order depend only on the arguments'
+;;; class precedence lists. Keep the last few, per method list, in the
+;;; profile. Keyword arguments are still checked on every call.
+(defun %cached-applicable (methods args descriptor profile &optional receiver-classes)
+  (let ((order (cdr descriptor)))
+    (unless (and profile (cdr order) methods)
+      (return-from %cached-applicable (%applicable-methods methods args descriptor profile receiver-classes)))
+    (let ((cache (svref (%profile-extra profile) 1)))
+      (unless (and cache (eq (car cache) methods))
+        (setf cache (list* methods (%class-only-methods-p methods) nil)
+              (svref (%profile-extra profile) 1) cache))
+      (unless (second cache)
+        (return-from %cached-applicable (%applicable-methods methods args descriptor profile receiver-classes)))
+      (let ((classes nil) (tail args))
+        (dolist (i order)
+          (declare (ignore i))
+          (unless tail
+            (return-from %cached-applicable (%applicable-methods methods args descriptor profile receiver-classes)))
+          (setf classes (cons (%classes (car tail)) classes) tail (cdr tail)))
+        (dolist (entry (cddr cache))
+          (when (%same-rows-p (car entry) classes)
+            (%check-arguments (car descriptor) (cdr entry) tail)
+            (return-from %cached-applicable (cdr entry))))
+        (let ((sorted (%applicable-methods methods args descriptor profile receiver-classes)))
+          (when (and sorted (not (member nil classes)))
+            (let ((entries (cddr cache)))
+              (setf (svref (%profile-extra profile) 1)
+                    (list* methods t (cons classes sorted)
+                           (if (and entries (cdr entries) (cddr entries) (cdddr entries)
+                                    (cddddr entries) (cdr (cddddr entries)))
+                               nil entries)))))
+          sorted)))))
+
+(defun %class-only-methods-p (methods)
+  (dolist (row methods t)
+    (dolist (spec (third row))
+      (when (consp spec) (return-from %class-only-methods-p nil)))))
+
 (defun %select (methods qualifier)
   (let ((result nil))
     (loop while methods do
@@ -967,7 +1129,7 @@
                                          args))))))
     (apply (second (car rows)) next args)))
 
-(defun %invoke-chain (name methods descriptor sorted chain around args)
+(defun %invoke-chain (name methods descriptor sorted chain around args &optional plan)
   (when (and (null chain) (fourth (car descriptor)))
     (return-from %invoke-chain
       (%append-method-results name sorted (fourth (car descriptor)) args)))
@@ -978,14 +1140,50 @@
                     (%invoke-chain name methods descriptor sorted (cdr chain) around
                                    (if replacement
                                        (%check-replacement methods descriptor sorted replacement)
-                                       args))))))
+                                       args)
+                                   plan)))))
         (apply (car chain) next args))
-      (let ((primary (%select sorted :primary)))
+      (let ((primary (if plan (svref plan 1) (%select sorted :primary))))
         (if (not primary) (error "No primary method for ~A" name))
-        (%run-auxiliary (%select sorted :before) args)
+        (%run-auxiliary (if plan (svref plan 2) (%select sorted :before)) args)
         (multiple-value-prog1
-            (%invoke-chain name methods descriptor sorted primary nil args)
-          (%run-auxiliary (%select sorted :after) args)))))
+            (%invoke-chain name methods descriptor sorted primary nil args plan)
+          (%run-auxiliary (if plan (svref plan 3) (%select sorted :after)) args)))))
+
+;;; Standard method combination of SORTED, the applicable rows most
+;;; specific first: #(AROUND PRIMARY BEFORE AFTER) method functions, in
+;;; calling order. Computed once per row list and kept in the profile,
+;;; which retires it with the generic's method list.
+;;; Caches kept beside a receiver profile, whose native reader lines
+;;; require exactly 16 slots: #(combination-plans applicable-by-classes).
+(declaim (special *profile-extras*))
+
+(defun %profile-extra (profile)
+  (let ((table (or (%read-cell '*profile-extras* nil)
+                   (setf *profile-extras*
+                         (make-hash-table :test 'eq :weakness :key :synchronized t)))))
+    (or (gethash profile table)
+        (setf (gethash profile table) (vector nil nil)))))
+
+(defun %clear-profile-extra (profile)
+  (let ((table (%read-cell '*profile-extras* nil)))
+    (when table (remhash profile table))))
+
+(defun %standard-plan (profile sorted)
+  (let ((cached (and profile (svref (%profile-extra profile) 0))))
+    ;; Only a history hit returns the same row list again; otherwise
+    ;; compare the rows.
+    (loop while cached do
+      (when (or (eq (car (car cached)) sorted) (%same-rows-p (car (car cached)) sorted))
+        (return-from %standard-plan (cdr (car cached))))
+      (setf cached (cdr cached)))
+    (let ((plan (vector (%select sorted :around) (%select sorted :primary)
+                        (%select sorted :before) (%select sorted :after))))
+      (when profile
+        (let ((old (svref (%profile-extra profile) 0)))
+          (setf (svref (%profile-extra profile) 0)
+                (cons (cons sorted plan) (if (and old (cdr old) (cddr old) (cdddr old)) nil old)))))
+      plan)))
 
 ;; Keep four receiver classes per method set. Store class identities in
 ;; traced slots. A replacement method list starts a fresh profile.
@@ -993,10 +1191,28 @@
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
 ;; 13 the method-list generation, 14 the unary method history and its
 ;; EQL exclusions, 15 a bounded history of
-;; additional reader offsets. A line is an immutable #(class function offset
+;; additional reader offsets. Native reader lines require exactly these
+;; 16 slots, so %PROFILE-EXTRA keeps standard combination plans by row
+;; list and applicable methods by argument classes beside it. A line is an immutable #(class function offset
 ;; methods) published with one store, so a caller running in parallel
 ;; with a writer never pairs one class with another's function or slot.
 ;; Keys and counts are statistics; concurrent updates may be lost.
+;;; A class was redefined: its instances' layout and every class's
+;;; precedence may have changed. Retire each profile's cached lines,
+;;; offsets and histories, as a replaced method list would.
+(defun %flush-dispatch-caches ()
+  (let ((table (%read-cell '*receiver-profiles* nil)))
+    (when table
+      (maphash (lambda (name profile)
+                 (declare (ignore name))
+                 (setf (svref profile 11) nil (svref profile 12) nil
+                       (svref profile 14) nil (svref profile 15) nil
+                       (svref profile 0) nil)
+                 (%clear-profile-extra profile))
+               table)))
+  (setf *effective-methods* nil)
+  nil)
+
 (defun %receiver-profile (name)
   (let ((table (%read-cell '*receiver-profiles* nil)))
     (when table (gethash name table))))
@@ -1021,6 +1237,7 @@
           (aref profile 13) (1+ (or (aref profile 13) 0))
           (aref profile 14) nil (aref profile 15) nil
           (aref profile 0) methods (aref profile 1) 0 (aref profile 2) 0)
+    (%clear-profile-extra profile)
     (dotimes (i 4)
       (setf (aref profile (+ 3 i)) nil (aref profile (+ 7 i)) 0)))
   (incf (aref profile 1))
@@ -1150,11 +1367,12 @@
 ;;; The standard method of NO-APPLICABLE-METHOD (CLHS 7.6.6).
 (defun %standard-no-applicable-method (next generic-function &rest arguments)
   (declare (ignore next))
-  (let ((context (and (boundp '*missing-method-context*) *missing-method-context*)))
-    (error "No applicable method for ~A with arguments ~S"
-           (if (and context (eq generic-function (car context)))
-               (cdr context) generic-function)
-           arguments)))
+  (let* ((context (and (boundp '*missing-method-context*) *missing-method-context*))
+         (names (%read-cell '*generic-names* nil))
+         (name (if (and context (eq generic-function (car context)))
+                   (cdr context)
+                   (and names (gethash generic-function names)))))
+    (error "No applicable method for ~S with arguments ~S" (or name generic-function) arguments)))
 
 ;;; No method applies to ARGS: call NO-APPLICABLE-METHOD, whose methods
 ;;; may return the call's values. Through its symbol, so the MOP unit
@@ -1257,7 +1475,7 @@
                 ((and (cdr specs) (cdr args) (null (cddr specs)) (null (cddr args))
                       (%matches (second specs) (second args)))
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
-    (let ((sorted (%applicable-methods methods args descriptor profile receiver-classes)))
+    (let ((sorted (%cached-applicable methods args descriptor profile receiver-classes)))
       (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
@@ -1271,7 +1489,8 @@
             (apply (second (car sorted)) nil args))
           (if (and (null (fourth (car descriptor))) (%only-primaries-p sorted))
               (%invoke-primaries methods descriptor sorted sorted args)
-              (%invoke-chain name methods descriptor sorted (%select sorted :around) t args))))))
+              (let ((plan (%standard-plan profile sorted)))
+                (%invoke-chain name methods descriptor sorted (svref plan 0) t args plan)))))))
 
 (defun %dispatch-optional (name state a b profile)
   ;; Only the unary entry calls this helper. Check the live signature
@@ -1295,7 +1514,8 @@
                (or (null (cdr specs)) (eq t (second specs))))
       ;; Only generated readers carry a slot name. Shared slots live
       ;; outside the instance vector and keep their ordinary method.
-      (let ((reader (sixth (car methods))))
+      ;; A redefined class can have obsolete instances: no offset.
+      (let ((reader (and (not (%meta-layout class)) (sixth (car methods)))))
         (setf (aref profile (+ 11 index))
               (vector class (second (car methods))
                       (and reader (%slot-offset (%instance-fields receiver) reader))
@@ -1307,7 +1527,7 @@
   (let ((class (%receiver-class receiver)))
     (when (and class (not (eq class (svref profile 3)))
                (not (eq class (svref profile 4)))
-               (symbolp (car (third row))) (sixth row))
+               (symbolp (car (third row))) (sixth row) (not (%meta-layout class)))
       (let ((offset (%slot-offset (%instance-fields receiver) (sixth row))))
         (when offset
           (setf (svref profile 15)
