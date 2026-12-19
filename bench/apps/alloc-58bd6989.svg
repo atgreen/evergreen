@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1090" height="538" viewBox="0 0 1090 538" font-family="DejaVu Sans,sans-serif"><title>CL-JSON allocation by phase and encoding path</title><rect width="1090" height="538" fill="white"/>
+<text x="32" y="44" font-size="26" font-weight="700" fill="#152945">CL-JSON   /   Encoding accounts for the allocation gap</text>
+<text x="32" y="80" font-size="16" font-weight="700" fill="#116a77">EGCL  58bd6989</text>
+<text x="222" y="80" font-size="16" font-weight="700" fill="#7a55a7">SBCL  2.6.11</text>
+<text x="556" y="80" font-size="15" font-weight="400" fill="#152945">Allocated MB, including temporary objects</text>
+<text x="32" y="127" font-size="17" font-weight="700" fill="#152945">Checked request  ·  five rounds combined</text>
+<text x="32" y="179" font-size="15" font-weight="700" fill="#152945">Build records</text>
+<rect x="164" y="153" width="18.81" height="17" rx="2" fill="#116a77"/>
+<text x="191.8113642222222" y="167" font-size="14" font-weight="700" fill="#116a77">48.7</text>
+<rect x="164" y="177" width="10.48" height="17" rx="2" fill="#7a55a7"/>
+<text x="183.4806556" y="191" font-size="14" font-weight="700" fill="#7a55a7">27.1</text>
+<text x="32" y="253" font-size="15" font-weight="700" fill="#152945">Encode</text>
+<rect x="164" y="227" width="273.71" height="17" rx="2" fill="#116a77"/>
+<text x="446.7140122222222" y="241" font-size="14" font-weight="700" fill="#116a77">708.9</text>
+<rect x="164" y="251" width="142.91" height="17" rx="2" fill="#7a55a7"/>
+<text x="315.90664133333337" y="265" font-size="14" font-weight="700" fill="#7a55a7">370.1</text>
+<text x="32" y="327" font-size="15" font-weight="700" fill="#152945">Decode</text>
+<rect x="164" y="301" width="165.50" height="17" rx="2" fill="#116a77"/>
+<text x="338.49957777777774" y="315" font-size="14" font-weight="700" fill="#116a77">428.6</text>
+<rect x="164" y="325" width="184.13" height="17" rx="2" fill="#7a55a7"/>
+<text x="357.1349988888889" y="339" font-size="14" font-weight="700" fill="#7a55a7">476.9</text>
+<text x="32" y="401" font-size="15" font-weight="700" fill="#152945">Check IDs</text>
+<rect x="164" y="375" width="1.24" height="17" rx="2" fill="#116a77"/>
+<text x="174.23555555555555" y="389" font-size="14" font-weight="700" fill="#116a77">3.2</text>
+<rect x="164" y="399" width="0.00" height="17" rx="2" fill="#7a55a7"/>
+<text x="173.0" y="413" font-size="14" font-weight="700" fill="#7a55a7">0.0</text>
+<text x="562" y="127" font-size="17" font-weight="700" fill="#152945">Encoder variants  ·  one batch of 20,000 rows</text>
+<text x="562" y="179" font-size="15" font-weight="700" fill="#152945">Original</text>
+<rect x="694" y="153" width="271.83" height="17" rx="2" fill="#116a77"/>
+<text x="974.8263293793103" y="167" font-size="14" font-weight="700" fill="#116a77">141.8</text>
+<rect x="694" y="177" width="141.85" height="17" rx="2" fill="#7a55a7"/>
+<text x="844.8528858482758" y="191" font-size="14" font-weight="700" fill="#7a55a7">74.0</text>
+<text x="562" y="253" font-size="15" font-weight="700" fill="#152945">Generic rows</text>
+<rect x="694" y="227" width="250.96" height="17" rx="2" fill="#116a77"/>
+<text x="953.9592275862069" y="241" font-size="14" font-weight="700" fill="#116a77">130.9</text>
+<rect x="694" y="251" width="121.16" height="17" rx="2" fill="#7a55a7"/>
+<text x="824.1565259034483" y="265" font-size="14" font-weight="700" fill="#7a55a7">63.2</text>
+<text x="562" y="327" font-size="15" font-weight="700" fill="#152945">Known alists</text>
+<rect x="694" y="301" width="146.05" height="17" rx="2" fill="#116a77"/>
+<text x="849.0477793103448" y="315" font-size="14" font-weight="700" fill="#116a77">76.2</text>
+<rect x="694" y="325" width="88.63" height="17" rx="2" fill="#7a55a7"/>
+<text x="791.6263386482758" y="339" font-size="14" font-weight="700" fill="#7a55a7">46.2</text>
+<text x="562" y="401" font-size="15" font-weight="700" fill="#152945">Streamed rows</text>
+<rect x="694" y="375" width="102.08" height="17" rx="2" fill="#116a77"/>
+<text x="805.0769065931034" y="389" font-size="14" font-weight="700" fill="#116a77">53.2</text>
+<rect x="694" y="399" width="63.43" height="17" rx="2" fill="#7a55a7"/>
+<text x="766.432498537931" y="413" font-size="14" font-weight="700" fill="#7a55a7">33.1</text>
+<text x="32" y="468" font-size="15" font-weight="400" fill="#152945">Each encoder produced the same 1,320,395 characters. Bars on the right show the median of three runs per variant.</text>
+<text x="32" y="499" font-size="14" font-weight="400" fill="#486079">The two panels use different scales. SBCL reports approximate allocation, so a zero can hide small allocations.</text>
+</svg>

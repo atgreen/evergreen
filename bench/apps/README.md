@@ -1,4 +1,31 @@
 # Application comparison with SBCL
+## CL-JSON allocation at 58bd6989
+
+![Where the two implementations allocate memory](alloc-58bd6989.svg)
+
+The [allocation counters](alloc-58bd6989.csv) point to encoding.
+Over five rounds it allocated 338.8 MB more in EGCL. Decoding
+allocated 48.3 MB less despite taking more CPU in the earlier
+matched profile. Allocation measures bytes created, including
+short-lived objects. It does not measure retained memory or time.
+
+On CPUs 4 and 5 after one checked warm-up, the phase probe read
+EGCL-PRIM:CLOCK 5 or SB-EXT:GET-BYTES-CONSED around the four forms
+in [each round](workloads/json/diagnostics.lisp). Both passed the ID
+sum check. The encoder probe used a separate warmed process per Lisp.
+It compared the original encoder, ENCODE-ROWS with ENCODE-JSON, then
+ENCODE-ROWS with ENCODE-JSON-ALIST. The fourth variant wrote each
+row directly with WITH-OBJECT and ENCODE-OBJECT-MEMBER, skipping the
+per-row temporary output stream. Every variant matched the original
+text in all three runs. None of these substitutions change the timed
+benchmark.
+
+For 20,000 rows, selecting the encoding dynamically cost an extra
+54.7 MB in EGCL versus 17.0 MB in SBCL, comparing generic rows with
+known alists. CL-JSON first tries to encode a list as an array and
+can use a restart to switch to an object. The comparison includes
+the failed attempt, generic dispatch and condition handling. It
+does not isolate any one of those costs.
 ## Skipping nonmoving values during collection at 58bd6989
 
 ![Early tag checks in two groups](gc-filter-58bd6989.svg)
