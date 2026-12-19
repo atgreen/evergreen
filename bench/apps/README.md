@@ -1,5 +1,32 @@
 # Application comparison with SBCL
 
+## CL-JSON at a5a47d5b
+
+![Extra CPU time by CL-JSON path](gap-a5a47d5b.svg)
+
+[Matched flamegraphs](flame-warm-a5a47d5b.svg) · [Path totals](flame-warm-a5a47d5b.csv) · [Warm elapsed pairs](../dispatch/json-a5a47d5b.csv)
+
+The unprofiled warm medians were **3.899 s for EGCL and 1.436 s for
+SBCL (2.71×)**. In a separate profile, decoding accounted for 1.305 s
+of the extra main-thread user CPU time, encoding 0.991 s and collection
+0.411 s. The profiles cover request 12 after 11 warmups on CPUs 0–1
+with Linux perf at 997 Hz and EGCL frame pointers. Each chart scales
+samples to that process’s measured main-thread user time. Collection
+has its own category in the difference chart.
+
+Within decoding, reading strings added 355 ms and processing object
+keys added 321 ms. In the x86-64 disassembly, DECODE-JSON-STRING
+occupied 5,427 bytes with 49 call sites in T2 and 2,076 bytes with 21
+in SBCL. These are static counts, including cold paths.
+
+Both implementations read the dynamically bound stream twice in
+STRING-STREAM-ACCUMULATOR-ADD. SBCL indexes the thread by an offset
+stored in the symbol. EGCL checks a cache keyed by symbol address and
+can call a resolver. Across the entire request, stacks containing
+EGCL’s %RESIDENT-VALUE accounted for 74 ms, including just 6 ms
+directly under DECODE-JSON-STRING. Speeding up those misses alone
+would leave most of the decoding gap intact.
+
 ## CL-JSON method profiles at 5d8992ec
 
 [Matched flamegraphs](flame-warm-5d8992ec.svg) · [Path totals](flame-warm-5d8992ec.csv)
