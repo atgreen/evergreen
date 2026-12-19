@@ -204,6 +204,13 @@ old code identity, counters and relocation pools. Temporary evaluation
 forms outside named definitions do not gain retained Core or worker
 eligibility through this mechanism.
 
+When perf output is enabled, methods loaded from FASLs also label
+their nested functions in installation order. For example,
+`T2:COMMON-LISP-USER::DESCRIBE-ITEM/METHOD-PRIMARY/INTEGER/LOCAL-0`
+identifies the first lifted function in the primary method on INTEGER.
+The labels are diagnostic only. They leave reflection and promotion
+eligibility unchanged.
+
 For a generic function G, use these calls to inspect first-argument
 dispatches and the first four receiver classes observed.
 

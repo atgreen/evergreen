@@ -199,11 +199,15 @@ with tempfile.TemporaryDirectory() as tmp:
         tag, _, _, _, _, linked = struct.unpack("<8s4QI", f.read(44))
         assert tag == b"EGUNIT02" and linked > 0
     methods = set()
+    method_locals = set()
     frozen = 0
     for i, line in enumerate((cwd / "profile.map").read_text().splitlines(), 1):
         addr, size, name = line.split()
         if name.startswith("T1:COMMON-LISP-USER::DESCRIBE-ITEM/METHOD-PRIMARY/"):
-            methods.add(name.rsplit("/", 1)[1])
+            if "/LOCAL-" in name:
+                method_locals.add(name)
+            else:
+                methods.add(name.rsplit("/", 1)[1])
         if i <= linked:
             if args.release:
                 assert name.startswith("T2:"), (i, name)
@@ -220,5 +224,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert start == len(dump) and len(sizes) == 2
     assert lines[3] == f"(:TIER 1 :INVOCATIONS 2 :CODE-BYTES {sizes[0]} :REASON :RESIDENT-BASELINE :ARITY (1 . 1))"
     assert {"T", "NUMBER", "INTEGER", "STRING", "SYMBOL"} <= methods, methods
+    assert "T1:COMMON-LISP-USER::DESCRIBE-ITEM/METHOD-PRIMARY/INTEGER/LOCAL-0" in method_locals, method_locals
     assert frozen == linked, (frozen, linked)
     print(f"Matched {i} perf code records, redefinition, FASL counters and CLOS profiles")

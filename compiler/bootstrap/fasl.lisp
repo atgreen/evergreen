@@ -1178,9 +1178,10 @@
                (incf i))
               (t (return-from apply-fasl-action
                    (apply-fasl-effect s (aref (fasl-effects) (- op 64))
-                                      (car stack) (when (plusp i) (aref installed (1- i)))))))))))
+                                      (car stack) (when (plusp i) (aref installed (1- i)))
+                                      installed))))))))
 
-(defun apply-fasl-effect (s kind name fn)
+(defun apply-fasl-effect (s kind name fn installed)
   (let ((w (session-world s)))
     (ecase kind
       (:package (unless (find-package (string (car name)))
@@ -1220,6 +1221,11 @@
                (dolist (spec specs)
                  (setf label (concatenate 'string label "/"
                                           (if (symbolp spec) (symbol-name spec) "EQL"))))
+               ;; The last body is the method. Give its lifted functions
+               ;; perf labels without naming them for reflection or tiering.
+               (dotimes (i (1- (length installed)))
+                 (egcl-prim::library-helper "%NATIVE-BODY" (aref installed i)
+                                            (vector (format nil "~A/LOCAL-~D" label i))))
                (egcl-prim::library-helper "%NATIVE-BODY" fn (vector label))))
            (install-method-row s plan qualifier fn specs signature t reader nil
                                (and (eq qualifier :primary)
