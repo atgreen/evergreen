@@ -663,9 +663,18 @@
                  (emit (%plan-text op (take) control)))))))
       (%send-plan-pieces dest pieces size))))
 
+(defun %check-format-destination (destination)
+  ;; A single conversion cannot request a fresh line. Preserve the
+  ;; early closed-stream error and the callbacks on indirect streams.
+  (when destination
+    (if (%output-p destination)
+        (when (%output-closed destination)
+          (error 'stream-error :stream destination))
+        (%mid-line destination))))
+
 (defun %format-one (destination value op prefix suffix)
   ;; Resolve the destination before printing, as in %RENDER-PLAN.
-  (%mid-line destination)
+  (%check-format-destination destination)
   (let ((text (%plan-text op value nil)))
     (unless (or prefix suffix) (return-from %format-one (%send destination text)))
     (let* ((start (if prefix (length prefix) 0))
@@ -680,7 +689,7 @@
   ;; A single conversion already supplies fresh text. Resolve the
   ;; destination before printing, as in the multi-operation renderer.
   (if (and args plan (null (cdr plan)) (member (car plan) '(:d :f :a :s)))
-      (progn (%mid-line destination)
+      (progn (%check-format-destination destination)
              (%send destination (%plan-text (car plan) (car args) nil)))
       (%render-plan destination plan args nil)))
 
