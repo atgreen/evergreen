@@ -31,6 +31,24 @@ and 850901eb in separate empty trees reproduced the expected 42 and
 the CPU profiles were compiled separately and include the matching
 helper in the trial.
 
+## Cons forwarding experiment at 850901eb
+
+At 0x40bc3d and 0x40bc47 SBCL 2.6.11 stores the destination in the
+old CDR and a marker in the old CAR. EGCL loads a separate forwarding
+word at 0x45de85. A private build kept a side bitmap to distinguish
+ordinary list data from copied cells and stored destinations in the
+evacuated CDR. For a full 4 MiB nursery this cuts forwarding storage
+from 2 MiB to 32 KiB.
+
+[Two groups of four alternating warm pairs](cons-forwarding-850901eb.csv)
+used opposite starting orders. CL-JSON cycles fell 1.48% on CPUs 0–1
+and 1.86% on CPUs 2–3. Median elapsed rose from 3.220 to 3.251 s and
+from 2.592 to 2.819 s. Mean paired collection time changed by −4.64%
+and +3.54%. CL-PPCRE cycles rose 0.41% and 0.44% despite about 28%
+less time in collection. Babel cycles changed by −5.27% and +9.29%.
+The prototype passed 44 heap tests with one ignored. The mixed results
+leave the original collector in place.
+
 ## CL-JSON gap after 850901eb
 
 ![Main-thread CPU gap by phase and individual cost](gap-850901eb.svg)
