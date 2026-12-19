@@ -1,4 +1,56 @@
 # Application comparison with SBCL
+
+## CL-JSON restart transfers against 58bd6989
+
+![Matched CL-JSON profiles before and after private restart tags, and SBCL](flame-restarts-58bd6989.svg)
+
+**7% less allocation, no clear elapsed win.** CL-JSON tries an array
+encoder before recovering through a restart for association lists.
+Passing the selected clause and arguments through a private catch tag
+saves 83.2 MB per warm request (1,189,451,680 to 1,106,251,040 bytes).
+It removes captured cells and transfer functions from RESTART-CASE.
+Ordinary RESTART-BIND still invokes its function.
+
+The [phase counts](flame-restarts-58bd6989.csv) estimate main-thread
+user CPU from one checked warm request per build, with EGCL frame
+pointers enabled. Encoding fell 125 ms, including 77 ms in error
+handling outside the alist encoder. Decoding rose 118 ms. The full
+profiles took 4.49, 4.50 and 0.86 CPU seconds. Sampling cannot tell us
+whether the decoding increase is repeatable. Decoding accounts for
+1.71 s of the remaining gap, including 0.54 s processing keys and
+0.41 s reading strings. Parent rows include their children. GC has
+its own row in the CSV and appears under callers in the flamegraphs.
+
+[Fresh process measurements](restarts-58bd6989-fresh.csv) cover all six
+orders of main, trial and SBCL 2.6.11. Seconds are separate medians of
+the first checked request after loading. Change is the median of the
+six within-group trial/main ratios minus one. Intervals use the 2.5th
+and 97.5th percentiles of 10,000 paired bootstrap draws (seed 58).
+
+| Application and CPUs | Main | Private tags | SBCL | Change (95% interval) | Trial/SBCL |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON 0–1 | 5.299 | 5.387 | 1.320 | +9.9% (−16.4 to +35.8%) | 4.08× |
+| CL-JSON 10–11 | 7.377 | 7.128 | 2.401 | +1.4% (−9.8 to +6.3%) | 2.97× |
+| CL-PPCRE 0–1 | 1.399 | 1.296 | 0.226 | +0.4% (−18.8 to +79.0%) | 5.74× |
+
+[Warm counters](restarts-58bd6989-warm.csv) cover four alternating
+pairs after a warm-up. Across CPUs 0–1 and 2–3 (tags and tags-repeat),
+CL-JSON used fewer cycles in all eight pairs, averaging 2.2% and 2.6%
+less. CL-PPCRE averaged 3.1% and 1.5% fewer cycles. Babel averaged
+1.2% fewer then 12.2% more, including one 56.7% increase. Neither
+control changed allocation. The earlier values and direct experiments
+kept transfer functions and saved only 32 and 56 MB on CL-JSON.
+
+The independent [row validation probe](restart-rows.lisp) checks
+1,100,000 fields with two recovery choices. Load the file and call
+`(validate-rows 1100000)` for a total of 54,450,000. Its median fell
+from 412 to 328 ms across four warm pairs. Allocations fell from
+432,800,048 to 239,200,048 bytes and mean paired cycles fell 21.1%.
+This isolates restart costs. It cannot predict application speedups.
+BOUNDED-FIELD shrank from 5,393 to 4,750 bytes of T1 code and from
+65 to 58 static calls. SBCL used 530 bytes and reserved stack space
+for two restart records. EGCL still allocates those records on the heap.
+
 ## CL-JSON allocation at 58bd6989
 
 ![Where the two implementations allocate memory](alloc-58bd6989.svg)
