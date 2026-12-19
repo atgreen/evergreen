@@ -1,5 +1,43 @@
 # Application comparison with SBCL
 
+## Smaller dynamic binding records at 6f1a05f5
+
+![Warm elapsed changes across paired requests](binding-wall-6f1a05f5.svg)
+
+**Restart validation ran faster in 22 of 24 warm pairs.** The paired
+median improvement was 5.0% (95% interval 2.4–9.4%) in the first batch
+and 1.5% (0.9–3.2%) in fresh processes. The [row validator](restart-rows.lisp)
+took 158 ms in the repeat versus 161 ms before and 27 ms on SBCL.
+The repeat's two initial requests were mixed, with one 55% slower.
+This comparison supports a warm improvement only.
+
+CL-JSON took 4.107 s before and 3.962 s after versus 1.192 s on
+SBCL 2.6.11. The paired median change was −0.5% (−11.3% to +6.7%).
+The gap remains **3.32×**, or 1.58 s above twice SBCL. SBCL was faster
+in this batch than at the previous checkpoint. Compare builds within
+a batch. First requests took 4.624, 4.627 and 1.444 s respectively.
+
+[Elapsed samples](binding-wall-6f1a05f5.csv) use all six orders after
+one initial request on each CPU pair (0–1 and 2–3, then 2–3 and 4–5).
+Each interval resamples 12 paired changes 10,000 times with seed 430.
+[Separate counters](binding-counters-6f1a05f5.csv) on CPUs 2 and 4
+showed 2.9% and 1.2% fewer CL-JSON cycles. CL-PPCRE cycles changed
+−1.3% and +0.2%, with 1.0% and 0.6% more instructions. Babel cycles
+fell 0.2% and 0.5%. Median paired resident memory changed less than
+1% for each workload. All comparisons use ac91b291 as the baseline.
+
+[Matched flamegraphs](flame-warm-6f1a05f5.svg) · [CPU difference](gap-6f1a05f5.svg) · [Path totals](flame-warm-6f1a05f5.csv)
+
+The list encoder in SBCL saves a thread offset and its old value in
+16 bytes at offsets 0x189–0x1a7. EGCL uses a shared control stack for
+bindings, catches and cleanups. An undo action restores the old root,
+clears one path or reinstates a shadowed word. Storing these alternatives
+in a union reduced the record stride from 88 to 56 bytes and the
+control helper's stack reservation from 1,208 to 984 bytes on x86-64.
+The CL-JSON control subtree took 281 ms versus 263 ms in the preceding
+sample. The profiles do not establish a time saving there. Request 12
+yielded 2,158 EGCL and 598 SBCL samples, with 28 and 11 unknown leaves.
+
 ## Single-conversion FORMAT at 32e57172
 
 ![Warm timing changes and uncertainty](format-wall-32e57172.svg)

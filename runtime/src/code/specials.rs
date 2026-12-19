@@ -31,13 +31,23 @@ pub(super) struct Table {
     pages: Vec<Page>,
 }
 
-pub(super) struct Undo {
-    root: Option<usize>,
-    length: usize,
-    // First modified slot in a preexisting page. A previous value can
-    // occur only in a leaf, so no internal page index is ever traced.
-    touched: Option<(usize, usize)>,
-    pub previous: Option<usize>,
+// A bind either grows a new root, adds a path at one existing page,
+// or shadows a leaf. Only the shadowed word is a GC root.
+pub(super) enum Undo {
+    Root {
+        root: Option<usize>,
+        length: usize,
+    },
+    Clear {
+        id: usize,
+        slot: usize,
+        length: usize,
+    },
+    Shadow {
+        id: usize,
+        slot: usize,
+        previous: usize,
+    },
 }
 
 fn shift(index: u32) -> u32 {
@@ -97,11 +107,10 @@ impl Table {
         index: u32,
         value: usize,
     ) -> Result<Undo, std::collections::TryReserveError> {
-        let mut undo = Undo {
+        let length = self.pages.len();
+        let mut undo = Undo::Root {
             root: self.root,
-            length: self.pages.len(),
-            previous: None,
-            touched: None,
+            length,
         };
         let height = shift(index);
         let mut id = match self.root {
@@ -128,9 +137,19 @@ impl Table {
             let i = slot(index, level);
             let old = self.pages[id].get(i);
             if level == 0 {
-                if id < undo.length {
-                    undo.touched = Some((id, i));
-                    undo.previous = old;
+                if id < length {
+                    undo = match old {
+                        Some(previous) => Undo::Shadow {
+                            id,
+                            slot: i,
+                            previous,
+                        },
+                        None => Undo::Clear {
+                            id,
+                            slot: i,
+                            length,
+                        },
+                    };
                 }
                 self.pages[id].set(i, value);
                 return Ok(undo);
@@ -138,9 +157,13 @@ impl Table {
             if let Some(child) = old {
                 id = child;
             } else {
-                if id < undo.length {
+                if id < length {
                     self.pages.try_reserve((level / BITS) as usize)?;
-                    undo.touched = Some((id, i));
+                    undo = Undo::Clear {
+                        id,
+                        slot: i,
+                        length,
+                    };
                 }
                 let child = self.push(level - BITS);
                 self.pages[id].set(i, child);
@@ -151,14 +174,16 @@ impl Table {
     }
 
     pub fn restore(&mut self, undo: Undo) {
-        self.pages.truncate(undo.length);
-        self.root = undo.root;
-        if let Some((id, i)) = undo.touched {
-            if let Some(word) = undo.previous {
-                self.pages[id].set(i, word);
-            } else {
-                self.pages[id].present &= !(1 << i);
+        match undo {
+            Undo::Root { root, length } => {
+                self.pages.truncate(length);
+                self.root = root;
             }
+            Undo::Clear { id, slot, length } => {
+                self.pages.truncate(length);
+                self.pages[id].present &= !(1 << slot);
+            }
+            Undo::Shadow { id, slot, previous } => self.pages[id].words[slot] = previous,
         }
     }
 }
