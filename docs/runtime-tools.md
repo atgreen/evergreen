@@ -315,6 +315,77 @@ the first four classes and the total includes every class. The next
 observation after method replacement clears the history and both
 direct offsets.
 
+## Sample Lisp call stacks
+
+EGCL-PROFILE is a statistical profiler built into the REPL. It needs no
+external tool, and it reports Lisp names, tiers and call paths.
+
+```lisp
+(defun hot (n) (let ((s 0)) (dotimes (i n s) (setf s (logand (+ s i) #xffff)))))
+(defun driver () (loop repeat 50 sum (hot 1000000)))
+(egcl-profile:with-profiling (:interval 0.002 :report :flat)
+  (driver))
+(egcl-profile:report egcl-profile:*profile* :type :graph)
+(egcl-profile:callers egcl-profile:*profile* 'hot)  ; (("COMMON-LISP-USER::DRIVER" . 41))
+(egcl-profile:save-profile egcl-profile:*profile* "run.prof")
+(egcl-profile:write-speedscope egcl-profile:*profile* "run.speedscope.json")
+```
+
+WITH-PROFILING returns the values of its body and sets `*PROFILE*`.
+START-PROFILING and STOP-PROFILING do the same in two steps. STOP-PROFILING
+returns the profile. Only one recording runs at a time. The options are:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `:interval` | 0.01 | Seconds between samples, at least 100 µs |
+| `:max-samples` | 100000 | Samples kept. Later samples count as dropped |
+| `:max-depth` | 128 | Frames kept per sample, innermost first, at most 512 |
+| `:threads` | all | A thread or list of threads to sample |
+| `:observe` | T | Note the function running when each sample was asked for |
+
+A sampler thread wakes every interval. It asks each thread that is running
+Lisp for a sample at its next poll, as INTERRUPT-THREAD does. Threads that
+are parked, waiting, sleeping or in a blocking POSIX call are not sampled.
+The program runs with two threads while the profile records. The thread
+walks its own frames at the poll and records them in tables the runtime
+reserved at the start. Taking a sample allocates nothing. A full table
+drops the sample and the report shows the count. Frames are interned by
+definition, revision, tier and name. A profile holds only these strings
+and numbers. It does not keep code alive, and it stays valid when a
+function is redefined.
+
+A poll is not where the thread was when the sampler asked. A small
+function without a poll of its own has returned before its caller's next
+poll, so the poll charges the time to the caller. This is safepoint bias.
+On Linux x86-64 the sampler also sends SIGPROF to each thread it asks. The
+handler notes the interrupted PC. The sample keeps the function at that
+PC, or marks it as runtime or foreign code. In FLAT and REPORT, the
+corrected self count (`:attribution :corrected`, the default) charges the
+noted function. The observed count (`:attribution :observed`) charges the
+frame that answered at its poll. REPORT prints both. The call tree uses
+only the polled frames. The handler uses SA_RESTART. A foreign call that
+blocks in a system call that does not restart, such as `poll`, can see
+EINTR. Pass `:observe nil` to send no signal.
+
+Each sample also records its thread, its time and the tier (T1 or T2) of
+its innermost frame. The T2% column of the flat report shows the share
+of self samples that ran in T2 code.
+
+| Function | Result |
+|---|---|
+| `flat` | Entries by decreasing self count: ENTRY-NAME, -SELF, -CORRECTED-SELF, -OBSERVED-SELF, -TOTAL, -T1, -T2 |
+| `report` | Prints a `:flat` table or a `:graph` call tree |
+| `call-tree`, `print-call-tree` | The tree as `(name count . children)`, merged by name |
+| `callers`, `callees` | An alist of neighbouring functions to sample counts |
+| `save-profile`, `load-profile` | A readable text file. A malformed file signals INVALID-PROFILE |
+| `write-speedscope` | JSON for <https://www.speedscope.app>, one sampled profile per thread, unit weight per sample |
+| `compare`, `print-comparison` | Change in each function's share of self samples between two profiles |
+
+FLAT, REPORT, CALL-TREE, CALLERS, CALLEES and COMPARE accept `:thread`
+with a thread ID from PROFILE-THREADS. The main thread is 0. SAMPLE-FRAMES
+and SAMPLE-OBSERVED describe one sample. Run `tests/threads/run.sh` to
+check the profiler with the other thread cases.
+
 ## Linux perf
 
 Set EGCL_PERF_MAP=1 to create /tmp/perf-PID.map and

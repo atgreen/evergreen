@@ -152,8 +152,9 @@ Explicit ASDF registries take precedence. If you move the executable,
   assumption such as “both arguments are small integers.” If it fails,
   deoptimization lets T1 resume with the original Lisp values.
 - **Profiling.** Ask `(egcl-ext:explain-optimization 'bump)` why a definition
-  stayed in T1. Inspect which classes reach generic functions, record events
-  or [profile native Lisp code with Linux perf](docs/runtime-tools.md#linux-perf).
+  stayed in T1. Inspect which classes reach generic functions, record events,
+  [sample Lisp call stacks](docs/runtime-tools.md#sample-lisp-call-stacks)
+  with EGCL-PROFILE or [profile native Lisp code with Linux perf](docs/runtime-tools.md#linux-perf).
 - **Application delivery.** [Carry files and shared libraries](docs/runtime-tools.md)
   inside an executable. On Linux the loader can open embedded ELF libraries
   from memory.
