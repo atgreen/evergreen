@@ -1,5 +1,28 @@
 # Application comparison with SBCL
 
+## CL-JSON after integrating the profiler at 186a4493
+
+![Twelfth checked CL-JSON request on merged EGCL and SBCL](flame-warm-186a4493.svg)
+
+[Paired release runs](profiler-merge-186a4493.csv) compare c673a214
+with the merged build, including the new terminal and profiler code.
+EGCL's sampler was off. For requests 2–6, median paired CL-JSON cycles
+changed by +0.85% and −1.22%, instructions by +0.43% and −1.38%.
+Resident memory rose 2.71% and 2.45%. CL-PPCRE cycles rose 0.34% and
+2.55%, Babel cycles changed by −0.01% and +0.28%. Each batch alternated
+two persistent processes and pinned their main threads after request
+one. The repeat reversed the starting order and moved from CPUs 2–3
+to 4–5. Other cores were busy during part of the comparison.
+CL-JSON elapsed changes of +13.78% and −2.40% were inconclusive.
+
+[The profile breakdown](flame-warm-186a4493.csv) uses one separate
+request per implementation with native frame pointers in EGCL.
+Decoding accounted for 1.207 s of the sampled CPU gap, including
+0.378 s in keys and 0.325 s reading strings. Encoding added 0.935 s
+and collection 0.539 s. One stack in each recording lacked the request
+root. These individual profiles locate work under variable load.
+Use repeated release runs to compare application speeds.
+
 ## Reusing binary method history at c673a214
 
 ![Log field extraction before and after receiver history reuse and on SBCL](flame-receiver-c673a214.svg)
