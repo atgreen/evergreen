@@ -77,6 +77,11 @@
                                return (or (svref entries (+ i 12)) (%callable-binding fn))))))
             (%lookup-designator state fn ticket))))))
 
+(defun %forward-designators (table successor)
+  ;; A released COMPILE-FILE session: its resolvers read SUCCESSOR now.
+  (let ((state (%table-symbol-miss table)))
+    (when state (setf (car state) nil (cdr state) successor))))
+
 (defun %retire-designators (table)
   ;; In-flight lookups may finish writing the old ticket. Only the
   ;; current ticket can be reached through the session's resolver.
