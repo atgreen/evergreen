@@ -1,0 +1,7 @@
+path,previous_ms,after_ms,sbcl_ms,after_minus_previous_ms
+Compress,186.8579,180.1702,49.8407,-6.6877
+Decompress,261.5605,219.9586,31.9387,-41.6019
+Other,31.5816,33.8712,1.2206,2.2896
+REPLACE and SUBSEQ,42.7162,2.0404,0.0000,-40.6757
+AREF calls,18.8275,0.0000,0.0000,-18.8275
+Inflate state machine,199.8144,181.5985,21.7672,-18.2159
