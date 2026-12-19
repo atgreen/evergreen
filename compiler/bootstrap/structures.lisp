@@ -99,6 +99,7 @@ target names to preceding plans. No defaults run at definition time."
                   ((eq key :type)
                    (unless (and (= 1 (length args))
                                 (or (eq (car args) (target-symbol world "CL" "VECTOR"))
+                                    (eq (car args) (target-symbol world "CL" "LIST"))
                                     (and (consp (car args)) (eq (caar args) (target-symbol world "CL" "VECTOR"))
                                          (= 2 (length (car args))))))
                      (error "Unsupported structure representation ~S" args))
@@ -182,26 +183,32 @@ target names to preceding plans. No defaults run at definition time."
     (setf (gethash name layouts) plan)))
 
 (defun vector-structure-definitions (world plan)
-  ;; An unnamed vector structure defines functions only. In particular
-  ;; its name remains available for a separate DEFTYPE.
+  ;; An unnamed vector or list structure defines functions only. In
+  ;; particular its name remains available for a separate DEFTYPE.
   (let* ((storage (getf plan :storage))
+         (list-p (eq storage (target-symbol world "CL" "LIST")))
          (element (if (consp storage) (second storage) t))
          (slots (getf plan :slots))
          (object (make-symbol "OBJECT")) (value (make-symbol "VALUE"))
-         (aref (target-symbol world "CL" "AREF"))
+         (aref (target-symbol world "CL" (if list-p "NTH" "AREF")))
          (setf (target-symbol world "CL" "SETF"))
          (defun (target-symbol world "CL" "DEFUN"))
          (copier (getf plan :copier)))
     (append
      (loop for ctor in (getf plan :constructors)
            collect `(,defun ,(getf ctor :name) ,(getf ctor :lambda-list)
-                      (,(target-symbol world "CL" "MAKE-ARRAY") ,(length slots)
-                       :element-type ',element
-                       :initial-contents (list ,@(getf ctor :values)))))
+                      ,(if list-p
+                           `(list ,@(getf ctor :values))
+                           `(,(target-symbol world "CL" "MAKE-ARRAY") ,(length slots)
+                             :element-type ',element
+                             :initial-contents (list ,@(getf ctor :values))))))
      (when copier
-       (list `(,defun ,copier (,object) (,(target-symbol world "CL" "COPY-SEQ") ,object))))
+       (list `(,defun ,copier (,object)
+                (,(target-symbol world "CL" (if list-p "COPY-LIST" "COPY-SEQ")) ,object))))
      (loop for slot in slots for accessor = (getf slot :accessor)
-           for ref = (list aref object (getf slot :index))
+           for ref = (if list-p
+                         (list aref (getf slot :index) object)
+                         (list aref object (getf slot :index)))
            collect `(,defun ,accessor (,object) ,ref)
            unless (getf slot :read-only)
              collect `(,defun (,setf ,accessor) (,value ,object) (,setf ,ref ,value))))))

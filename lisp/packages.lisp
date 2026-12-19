@@ -1429,11 +1429,41 @@
       (setf (%readtable-bypass table) nil)
       t)))
 
+(defun %feature-true-p (x)
+  (cond ((symbolp x)
+         (dolist (f *features* nil) (when (eq f x) (return t))))
+        ((and (consp x) (eq (car x) :not)) (not (%feature-true-p (second x))))
+        ((and (consp x) (eq (car x) :and))
+         (dolist (y (cdr x) t) (unless (%feature-true-p y) (return nil))))
+        ((and (consp x) (eq (car x) :or))
+         (dolist (y (cdr x) nil) (when (%feature-true-p y) (return t))))
+        (t (error "Invalid feature expression ~S" x))))
+
+(defun %read-feature-conditional (stream sub)
+  ;; #+ and #- for readtables that copy the standard dispatch functions,
+  ;; such as cl-interpol's: a skipped form gives no values, so a list
+  ;; reader sees the closing character after it. READ is called through
+  ;; its symbol, as in %READ-STANDARD-SYNTAX.
+  (flet ((next () (funcall (fdefinition 'read) stream t nil t)))
+    (let* ((expression (let ((*package* (find-package "KEYWORD")) (*read-suppress* nil))
+                         (next)))
+           (wanted (eq (%feature-true-p expression) (eq sub #\+))))
+      (if (and wanted (not *read-suppress*))
+          (next)
+          (let ((*read-suppress* t)) (next) (values))))))
+
 (defun %make-standard-macro-function (char)
-  (if (eq char #\;)
-      (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values))
-      ;; CHAR, not C, names the syntax when another character copies it.
-      (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char))))
+  (cond ((eq char #\;)
+         (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values)))
+        ((eq char #\#)
+         (lambda (stream c)
+           (declare (ignore c))
+           (let ((sub (peek-char nil stream t nil t)))
+             (if (or (eq sub #\+) (eq sub #\-))
+                 (%read-feature-conditional stream (read-char stream))
+                 (%read-standard-syntax "#" stream #\#)))))
+        ;; CHAR, not C, names the syntax when another character copies it.
+        (t (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char)))))
 
 (defun %standard-macro-function (char)
   ;; A readtable merge can copy a standard handler back onto its own
@@ -1446,11 +1476,13 @@
 
 (defun %standard-dispatch-function ()
   (lambda (stream sub arg)
-    (%read-standard-syntax (with-output-to-string (out)
-                             (write-char #\# out)
-                             (when arg (princ arg out))
-                             (write-char sub out))
-                           stream nil (char-upcase sub))))
+    (if (and (null arg) (or (eq sub #\+) (eq sub #\-)))
+        (%read-feature-conditional stream sub)
+        (%read-standard-syntax (with-output-to-string (out)
+                                 (write-char #\# out)
+                                 (when arg (princ arg out))
+                                 (write-char sub out))
+                               stream nil (char-upcase sub)))))
 
 (defun %set-macro-character (char function &optional non-terminating (table *readtable*))
   (%check-character char)

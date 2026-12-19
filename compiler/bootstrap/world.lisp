@@ -168,7 +168,9 @@
 
 (defun target-symbol (world package name &optional internal)
   (let ((pkg (if package
-                 (or (gethash package (world-packages world)) (symbol-error world package nil))
+                 ;; Includes packages a compiled library such as UIOP made
+                 ;; directly in the running image (UIOP:DEFINE-PACKAGE).
+                 (or (registered-package world package) (symbol-error world package nil))
                  (world-current world))))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
       ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a

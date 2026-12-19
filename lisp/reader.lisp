@@ -63,14 +63,24 @@
                  errorp value t *read-suppress* recursive)))
 
 ;;; Read forms until CHAR, which is consumed. Whitespace before it is skipped.
+;;; A macro character is called here, not through READ: when it returns no
+;;; values, as #+ does for a skipped form, the next character may be CHAR,
+;;; and READ would read past it (a readtable such as cl-interpol's reads
+;;; lists through this function).
 (defun %read-delimited-list (char &optional stream recursive)
   (declare (ignore recursive))
   (let* ((in (if (eq stream t) *terminal-io* (or stream *standard-input*)))
          (head (cons nil nil)) (tail head))
     (loop while t do
-      (when (eq (peek-char t in) char)
-        (read-char in)
-        (return-from %read-delimited-list (cdr head)))
-      (let ((cell (list (%read in t nil t))))
-        (setf (cdr tail) cell)
-        (setf tail cell)))))
+      (let ((next (peek-char t in)))
+        (when (eq next char)
+          (read-char in)
+          (return-from %read-delimited-list (cdr head)))
+        (let* ((macro (get-macro-character next))
+               (values (if macro
+                           (multiple-value-list (funcall macro in (read-char in)))
+                           (list (%read in t nil t)))))
+          (when values
+            (let ((cell (list (car values))))
+              (setf (cdr tail) cell)
+              (setf tail cell))))))))
