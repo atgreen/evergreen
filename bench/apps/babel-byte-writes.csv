@@ -1,0 +1,565 @@
+trial,group,build,request,seconds,cpu_seconds
+Shift alone,0,before,0,0.214067,
+Shift alone,0,after,0,0.195896,
+Shift alone,0,sbcl,0,0.069551,
+Shift alone,0,sbcl,1,0.069018,
+Shift alone,0,after,1,0.197554,
+Shift alone,0,before,1,0.203448,
+Shift alone,0,before,2,0.199722,
+Shift alone,0,after,2,0.196325,
+Shift alone,0,sbcl,2,0.067695,
+Shift alone,0,sbcl,3,0.067433,
+Shift alone,0,after,3,0.172289,
+Shift alone,0,before,3,0.099386,
+Shift alone,0,before,4,0.100571,
+Shift alone,0,after,4,0.09978,
+Shift alone,0,sbcl,4,0.062264,
+Shift alone,0,sbcl,5,0.065173,
+Shift alone,0,after,5,0.19453,
+Shift alone,0,before,5,0.199854,
+Shift alone,0,before,6,0.19972,
+Shift alone,0,after,6,0.130519,
+Shift alone,0,sbcl,6,0.036296,
+Shift alone,0,sbcl,7,0.054572,
+Shift alone,0,after,7,0.096062,
+Shift alone,0,before,7,0.09974,
+Shift alone,0,before,8,0.145994,
+Shift alone,0,after,8,0.197791,
+Shift alone,0,sbcl,8,0.081382,
+Shift alone,0,sbcl,9,0.065748,
+Shift alone,0,after,9,0.195192,
+Shift alone,0,before,9,0.105954,
+Shift alone,1,before,0,0.115119,
+Shift alone,1,sbcl,0,0.036041,
+Shift alone,1,after,0,0.096756,
+Shift alone,1,after,1,0.096619,
+Shift alone,1,sbcl,1,0.033017,
+Shift alone,1,before,1,0.097737,
+Shift alone,1,before,2,0.098044,
+Shift alone,1,sbcl,2,0.035215,
+Shift alone,1,after,2,0.095985,
+Shift alone,1,after,3,0.097992,
+Shift alone,1,sbcl,3,0.037798,
+Shift alone,1,before,3,0.099586,
+Shift alone,1,before,4,0.098515,
+Shift alone,1,sbcl,4,0.033791,
+Shift alone,1,after,4,0.09623,
+Shift alone,1,after,5,0.09671,
+Shift alone,1,sbcl,5,0.034779,
+Shift alone,1,before,5,0.097947,
+Shift alone,1,before,6,0.098357,
+Shift alone,1,sbcl,6,0.044088,
+Shift alone,1,after,6,0.095921,
+Shift alone,1,after,7,0.097654,
+Shift alone,1,sbcl,7,0.043929,
+Shift alone,1,before,7,0.099732,
+Shift alone,1,before,8,0.09768,
+Shift alone,1,sbcl,8,0.034243,
+Shift alone,1,after,8,0.096154,
+Shift alone,1,after,9,0.096372,
+Shift alone,1,sbcl,9,0.035421,
+Shift alone,1,before,9,0.097447,
+Shift alone,2,after,0,0.109952,
+Shift alone,2,before,0,0.100781,
+Shift alone,2,sbcl,0,0.036024,
+Shift alone,2,sbcl,1,0.031694,
+Shift alone,2,before,1,0.097432,
+Shift alone,2,after,1,0.096944,
+Shift alone,2,after,2,0.096414,
+Shift alone,2,before,2,0.099081,
+Shift alone,2,sbcl,2,0.033846,
+Shift alone,2,sbcl,3,0.034566,
+Shift alone,2,before,3,0.098904,
+Shift alone,2,after,3,0.098289,
+Shift alone,2,after,4,0.096856,
+Shift alone,2,before,4,0.099335,
+Shift alone,2,sbcl,4,0.033676,
+Shift alone,2,sbcl,5,0.033019,
+Shift alone,2,before,5,0.097462,
+Shift alone,2,after,5,0.097347,
+Shift alone,2,after,6,0.096177,
+Shift alone,2,before,6,0.098383,
+Shift alone,2,sbcl,6,0.043673,
+Shift alone,2,sbcl,7,0.042759,
+Shift alone,2,before,7,0.099355,
+Shift alone,2,after,7,0.178433,
+Shift alone,2,after,8,0.196138,
+Shift alone,2,before,8,0.1308,
+Shift alone,2,sbcl,8,0.034335,
+Shift alone,2,sbcl,9,0.034547,
+Shift alone,2,before,9,0.097825,
+Shift alone,2,after,9,0.097599,
+Shift alone,3,after,0,0.111805,
+Shift alone,3,sbcl,0,0.036074,
+Shift alone,3,before,0,0.099051,
+Shift alone,3,before,1,0.098094,
+Shift alone,3,sbcl,1,0.033643,
+Shift alone,3,after,1,0.134278,
+Shift alone,3,after,2,0.195906,
+Shift alone,3,sbcl,2,0.065529,
+Shift alone,3,before,2,0.19921,
+Shift alone,3,before,3,0.169018,
+Shift alone,3,sbcl,3,0.03696,
+Shift alone,3,after,3,0.097594,
+Shift alone,3,after,4,0.097937,
+Shift alone,3,sbcl,4,0.063641,
+Shift alone,3,before,4,0.199855,
+Shift alone,3,before,5,0.122844,
+Shift alone,3,sbcl,5,0.035977,
+Shift alone,3,after,5,0.096185,
+Shift alone,3,after,6,0.096365,
+Shift alone,3,sbcl,6,0.047175,
+Shift alone,3,before,6,0.098195,
+Shift alone,3,before,7,0.099358,
+Shift alone,3,sbcl,7,0.044803,
+Shift alone,3,after,7,0.09743,
+Shift alone,3,after,8,0.096657,
+Shift alone,3,sbcl,8,0.033876,
+Shift alone,3,before,8,0.108882,
+Shift alone,3,before,9,0.199246,
+Shift alone,3,sbcl,9,0.068325,
+Shift alone,3,after,9,0.193622,
+Shift alone,4,sbcl,0,0.04917,
+Shift alone,4,before,0,0.099643,
+Shift alone,4,after,0,0.098723,
+Shift alone,4,after,1,0.09619,
+Shift alone,4,before,1,0.098753,
+Shift alone,4,sbcl,1,0.033506,
+Shift alone,4,sbcl,2,0.03378,
+Shift alone,4,before,2,0.097462,
+Shift alone,4,after,2,0.09759,
+Shift alone,4,after,3,0.098344,
+Shift alone,4,before,3,0.101525,
+Shift alone,4,sbcl,3,0.036245,
+Shift alone,4,sbcl,4,0.032365,
+Shift alone,4,before,4,0.098048,
+Shift alone,4,after,4,0.096836,
+Shift alone,4,after,5,0.096667,
+Shift alone,4,before,5,0.099036,
+Shift alone,4,sbcl,5,0.035048,
+Shift alone,4,sbcl,6,0.04374,
+Shift alone,4,before,6,0.09772,
+Shift alone,4,after,6,0.096819,
+Shift alone,4,after,7,0.098068,
+Shift alone,4,before,7,0.100845,
+Shift alone,4,sbcl,7,0.04372,
+Shift alone,4,sbcl,8,0.033002,
+Shift alone,4,before,8,0.097912,
+Shift alone,4,after,8,0.096895,
+Shift alone,4,after,9,0.096286,
+Shift alone,4,before,9,0.099534,
+Shift alone,4,sbcl,9,0.037332,
+Shift alone,5,sbcl,0,0.080589,
+Shift alone,5,after,0,0.197311,
+Shift alone,5,before,0,0.201867,
+Shift alone,5,before,1,0.198645,
+Shift alone,5,after,1,0.19642,
+Shift alone,5,sbcl,1,0.065918,
+Shift alone,5,sbcl,2,0.066599,
+Shift alone,5,after,2,0.195605,
+Shift alone,5,before,2,0.20066,
+Shift alone,5,before,3,0.201103,
+Shift alone,5,after,3,0.19816,
+Shift alone,5,sbcl,3,0.068853,
+Shift alone,5,sbcl,4,0.064023,
+Shift alone,5,after,4,0.10607,
+Shift alone,5,before,4,0.098628,
+Shift alone,5,before,5,0.098866,
+Shift alone,5,after,5,0.096656,
+Shift alone,5,sbcl,5,0.036137,
+Shift alone,5,sbcl,6,0.044652,
+Shift alone,5,after,6,0.177802,
+Shift alone,5,before,6,0.11855,
+Shift alone,5,before,7,0.100659,
+Shift alone,5,after,7,0.099376,
+Shift alone,5,sbcl,7,0.045139,
+Shift alone,5,sbcl,8,0.0329,
+Shift alone,5,after,8,0.094954,
+Shift alone,5,before,8,0.098379,
+Shift alone,5,before,9,0.097782,
+Shift alone,5,after,9,0.095524,
+Shift alone,5,sbcl,9,0.035651,
+Shift and byte stores,0,before,0,0.098654,
+Shift and byte stores,0,after,0,0.093132,
+Shift and byte stores,0,sbcl,0,0.037243,
+Shift and byte stores,0,sbcl,1,0.037537,
+Shift and byte stores,0,after,1,0.092451,
+Shift and byte stores,0,before,1,0.101221,
+Shift and byte stores,0,before,2,0.098029,
+Shift and byte stores,0,after,2,0.092816,
+Shift and byte stores,0,sbcl,2,0.035308,
+Shift and byte stores,0,sbcl,3,0.034977,
+Shift and byte stores,0,after,3,0.09096,
+Shift and byte stores,0,before,3,0.09897,
+Shift and byte stores,0,before,4,0.1004,
+Shift and byte stores,0,after,4,0.093991,
+Shift and byte stores,0,sbcl,4,0.038004,
+Shift and byte stores,0,sbcl,5,0.032664,
+Shift and byte stores,0,after,5,0.09151,
+Shift and byte stores,0,before,5,0.099673,
+Shift and byte stores,0,before,6,0.09862,
+Shift and byte stores,0,after,6,0.092584,
+Shift and byte stores,0,sbcl,6,0.036975,
+Shift and byte stores,0,sbcl,7,0.048658,
+Shift and byte stores,0,after,7,0.091161,
+Shift and byte stores,0,before,7,0.098993,
+Shift and byte stores,0,before,8,0.100097,
+Shift and byte stores,0,after,8,0.093732,
+Shift and byte stores,0,sbcl,8,0.04454,
+Shift and byte stores,0,sbcl,9,0.034248,
+Shift and byte stores,0,after,9,0.091715,
+Shift and byte stores,0,before,9,0.099049,
+Shift and byte stores,1,before,0,0.11127,
+Shift and byte stores,1,sbcl,0,0.03526,
+Shift and byte stores,1,after,0,0.092007,
+Shift and byte stores,1,after,1,0.090839,
+Shift and byte stores,1,sbcl,1,0.033399,
+Shift and byte stores,1,before,1,0.096917,
+Shift and byte stores,1,before,2,0.09676,
+Shift and byte stores,1,sbcl,2,0.033386,
+Shift and byte stores,1,after,2,0.091118,
+Shift and byte stores,1,after,3,0.09357,
+Shift and byte stores,1,sbcl,3,0.037037,
+Shift and byte stores,1,before,3,0.098992,
+Shift and byte stores,1,before,4,0.098431,
+Shift and byte stores,1,sbcl,4,0.033771,
+Shift and byte stores,1,after,4,0.091267,
+Shift and byte stores,1,after,5,0.09205,
+Shift and byte stores,1,sbcl,5,0.035211,
+Shift and byte stores,1,before,5,0.096955,
+Shift and byte stores,1,before,6,0.09767,
+Shift and byte stores,1,sbcl,6,0.045125,
+Shift and byte stores,1,after,6,0.091041,
+Shift and byte stores,1,after,7,0.093504,
+Shift and byte stores,1,sbcl,7,0.042111,
+Shift and byte stores,1,before,7,0.099946,
+Shift and byte stores,1,before,8,0.098335,
+Shift and byte stores,1,sbcl,8,0.034755,
+Shift and byte stores,1,after,8,0.090587,
+Shift and byte stores,1,after,9,0.091313,
+Shift and byte stores,1,sbcl,9,0.036209,
+Shift and byte stores,1,before,9,0.097923,
+Shift and byte stores,2,after,0,0.139563,
+Shift and byte stores,2,before,0,0.098633,
+Shift and byte stores,2,sbcl,0,0.037601,
+Shift and byte stores,2,sbcl,1,0.044029,
+Shift and byte stores,2,before,1,0.199689,
+Shift and byte stores,2,after,1,0.186763,
+Shift and byte stores,2,after,2,0.185964,
+Shift and byte stores,2,before,2,0.199974,
+Shift and byte stores,2,sbcl,2,0.065905,
+Shift and byte stores,2,sbcl,3,0.066425,
+Shift and byte stores,2,before,3,0.201141,
+Shift and byte stores,2,after,3,0.188322,
+Shift and byte stores,2,after,4,0.186573,
+Shift and byte stores,2,before,4,0.200191,
+Shift and byte stores,2,sbcl,4,0.063477,
+Shift and byte stores,2,sbcl,5,0.064457,
+Shift and byte stores,2,before,5,0.199592,
+Shift and byte stores,2,after,5,0.185359,
+Shift and byte stores,2,after,6,0.185751,
+Shift and byte stores,2,before,6,0.199647,
+Shift and byte stores,2,sbcl,6,0.079503,
+Shift and byte stores,2,sbcl,7,0.078549,
+Shift and byte stores,2,before,7,0.200292,
+Shift and byte stores,2,after,7,0.188582,
+Shift and byte stores,2,after,8,0.185591,
+Shift and byte stores,2,before,8,0.200313,
+Shift and byte stores,2,sbcl,8,0.064747,
+Shift and byte stores,2,sbcl,9,0.065568,
+Shift and byte stores,2,before,9,0.198685,
+Shift and byte stores,2,after,9,0.186255,
+Shift and byte stores,3,after,0,0.202638,
+Shift and byte stores,3,sbcl,0,0.067494,
+Shift and byte stores,3,before,0,0.199984,
+Shift and byte stores,3,before,1,0.198731,
+Shift and byte stores,3,sbcl,1,0.063607,
+Shift and byte stores,3,after,1,0.185023,
+Shift and byte stores,3,after,2,0.186327,
+Shift and byte stores,3,sbcl,2,0.065612,
+Shift and byte stores,3,before,2,0.1985,
+Shift and byte stores,3,before,3,0.201334,
+Shift and byte stores,3,sbcl,3,0.067367,
+Shift and byte stores,3,after,3,0.186595,
+Shift and byte stores,3,after,4,0.185026,
+Shift and byte stores,3,sbcl,4,0.063576,
+Shift and byte stores,3,before,4,0.198379,
+Shift and byte stores,3,before,5,0.159773,
+Shift and byte stores,3,sbcl,5,0.033979,
+Shift and byte stores,3,after,5,0.09086,
+Shift and byte stores,3,after,6,0.090342,
+Shift and byte stores,3,sbcl,6,0.04242,
+Shift and byte stores,3,before,6,0.09721,
+Shift and byte stores,3,before,7,0.09894,
+Shift and byte stores,3,sbcl,7,0.041349,
+Shift and byte stores,3,after,7,0.092669,
+Shift and byte stores,3,after,8,0.091772,
+Shift and byte stores,3,sbcl,8,0.033571,
+Shift and byte stores,3,before,8,0.098297,
+Shift and byte stores,3,before,9,0.09736,
+Shift and byte stores,3,sbcl,9,0.035983,
+Shift and byte stores,3,after,9,0.091179,
+Shift and byte stores,4,sbcl,0,0.049883,
+Shift and byte stores,4,before,0,0.099584,
+Shift and byte stores,4,after,0,0.093992,
+Shift and byte stores,4,after,1,0.092352,
+Shift and byte stores,4,before,1,0.098915,
+Shift and byte stores,4,sbcl,1,0.03342,
+Shift and byte stores,4,sbcl,2,0.032765,
+Shift and byte stores,4,before,2,0.097139,
+Shift and byte stores,4,after,2,0.145478,
+Shift and byte stores,4,after,3,0.188374,
+Shift and byte stores,4,before,3,0.203984,
+Shift and byte stores,4,sbcl,3,0.068569,
+Shift and byte stores,4,sbcl,4,0.061606,
+Shift and byte stores,4,before,4,0.199221,
+Shift and byte stores,4,after,4,0.186796,
+Shift and byte stores,4,after,5,0.186113,
+Shift and byte stores,4,before,5,0.162903,
+Shift and byte stores,4,sbcl,5,0.035627,
+Shift and byte stores,4,sbcl,6,0.042477,
+Shift and byte stores,4,before,6,0.097493,
+Shift and byte stores,4,after,6,0.103902,
+Shift and byte stores,4,after,7,0.187321,
+Shift and byte stores,4,before,7,0.200974,
+Shift and byte stores,4,sbcl,7,0.080759,
+Shift and byte stores,4,sbcl,8,0.063055,
+Shift and byte stores,4,before,8,0.198313,
+Shift and byte stores,4,after,8,0.186876,
+Shift and byte stores,4,after,9,0.185798,
+Shift and byte stores,4,before,9,0.201694,
+Shift and byte stores,4,sbcl,9,0.067307,
+Shift and byte stores,5,sbcl,0,0.049264,
+Shift and byte stores,5,after,0,0.092847,
+Shift and byte stores,5,before,0,0.100702,
+Shift and byte stores,5,before,1,0.098716,
+Shift and byte stores,5,after,1,0.092346,
+Shift and byte stores,5,sbcl,1,0.033705,
+Shift and byte stores,5,sbcl,2,0.033612,
+Shift and byte stores,5,after,2,0.090836,
+Shift and byte stores,5,before,2,0.098948,
+Shift and byte stores,5,before,3,0.099966,
+Shift and byte stores,5,after,3,0.093937,
+Shift and byte stores,5,sbcl,3,0.037137,
+Shift and byte stores,5,sbcl,4,0.032312,
+Shift and byte stores,5,after,4,0.09137,
+Shift and byte stores,5,before,4,0.098982,
+Shift and byte stores,5,before,5,0.098152,
+Shift and byte stores,5,after,5,0.091971,
+Shift and byte stores,5,sbcl,5,0.035,
+Shift and byte stores,5,sbcl,6,0.042582,
+Shift and byte stores,5,after,6,0.091339,
+Shift and byte stores,5,before,6,0.180375,
+Shift and byte stores,5,before,7,0.201428,
+Shift and byte stores,5,after,7,0.163706,
+Shift and byte stores,5,sbcl,7,0.045217,
+Shift and byte stores,5,sbcl,8,0.032889,
+Shift and byte stores,5,after,8,0.090886,
+Shift and byte stores,5,before,8,0.143294,
+Shift and byte stores,5,before,9,0.200233,
+Shift and byte stores,5,after,9,0.187224,
+Shift and byte stores,5,sbcl,9,0.067728,
+Gzip combined,0,before,0,0.194367,
+Gzip combined,0,after,0,0.188553,
+Gzip combined,0,after,1,0.186377,
+Gzip combined,0,before,1,0.194213,
+Gzip combined,0,before,2,0.192894,
+Gzip combined,0,after,2,0.186867,
+Gzip combined,0,after,3,0.186111,
+Gzip combined,0,before,3,0.194486,
+Gzip combined,0,before,4,0.19479,
+Gzip combined,0,after,4,0.208961,
+Gzip combined,0,after,5,0.38264,
+Gzip combined,0,before,5,0.322016,
+Gzip combined,0,before,6,0.192877,
+Gzip combined,0,after,6,0.342009,
+Gzip combined,0,after,7,0.383748,
+Gzip combined,0,before,7,0.236995,
+Gzip combined,0,before,8,0.194676,
+Gzip combined,0,after,8,0.381682,
+Gzip combined,0,after,9,0.352962,
+Gzip combined,0,before,9,0.195038,
+Gzip combined,0,before,10,0.242963,
+Gzip combined,0,after,10,0.382744,
+Gzip combined,0,after,11,0.306734,
+Gzip combined,0,before,11,0.197315,
+Gzip combined,0,before,12,0.1932,
+Gzip combined,0,after,12,0.18769,
+Gzip combined,0,after,13,0.214957,
+Gzip combined,0,before,13,0.30208,
+Gzip combined,0,before,14,0.192884,
+Gzip combined,0,after,14,0.252253,
+Gzip combined,0,after,15,0.38416,
+Gzip combined,0,before,15,0.284107,
+Gzip combined,0,before,16,0.192699,
+Gzip combined,0,after,16,0.355935,
+Gzip combined,0,after,17,0.384852,
+Gzip combined,0,before,17,0.210591,
+Gzip combined,0,before,18,0.397559,
+Gzip combined,0,after,18,0.384064,
+Gzip combined,0,after,19,0.381067,
+Gzip combined,0,before,19,0.397459,
+Excluded - T2 changed,0,after,0,0.200795,0.19995
+Excluded - T2 changed,0,before,0,0.192717,0.191368
+Excluded - T2 changed,0,before,1,0.267168,0.265884
+Excluded - T2 changed,0,after,1,0.38153,0.37758
+Excluded - T2 changed,0,after,2,0.37894,0.378354
+Excluded - T2 changed,0,before,2,0.397326,0.393674
+Excluded - T2 changed,0,before,3,0.217505,0.216229
+Excluded - T2 changed,0,after,3,0.185431,0.183535
+Excluded - T2 changed,0,after,4,0.184296,0.184591
+Excluded - T2 changed,0,before,4,0.232722,0.231173
+Excluded - T2 changed,0,before,5,0.395574,0.394539
+Excluded - T2 changed,0,after,5,0.379873,0.377106
+Excluded - T2 changed,0,after,6,0.377868,0.376964
+Excluded - T2 changed,0,before,6,0.39635,0.393027
+Excluded - T2 changed,0,before,7,0.398064,0.397218
+Excluded - T2 changed,0,after,7,0.382804,0.379928
+Excluded - T2 changed,0,after,8,0.380354,0.379318
+Excluded - T2 changed,0,before,8,0.396602,0.393548
+Excluded - T2 changed,0,before,9,0.397237,0.394919
+Excluded - T2 changed,0,after,9,0.383325,0.379937
+Excluded - T2 changed,0,after,10,0.380413,0.378942
+Excluded - T2 changed,0,before,10,0.398167,0.394257
+Excluded - T2 changed,0,before,11,0.398143,0.396982
+Excluded - T2 changed,0,after,11,0.383697,0.379558
+Excluded - T2 changed,0,after,12,0.380116,0.378237
+Excluded - T2 changed,0,before,12,0.396225,0.392365
+Excluded - T2 changed,0,before,13,0.397518,0.395734
+Excluded - T2 changed,0,after,13,0.370678,0.367344
+Excluded - T2 changed,0,after,14,0.185637,0.185245
+Excluded - T2 changed,0,before,14,0.194148,0.192272
+Excluded - T2 changed,0,before,15,0.307363,0.305694
+Excluded - T2 changed,0,after,15,0.38029,0.377273
+Excluded - T2 changed,0,after,16,0.345511,0.344701
+Excluded - T2 changed,0,before,16,0.19388,0.19195
+Excluded - T2 changed,0,before,17,0.253517,0.253513
+Excluded - T2 changed,0,after,17,0.380061,0.377839
+Excluded - T2 changed,0,after,18,0.38048,0.379276
+Excluded - T2 changed,0,before,18,0.398059,0.395346
+Excluded - T2 changed,0,before,19,0.395915,0.39448
+Excluded - T2 changed,0,after,19,0.380002,0.377251
+Excluded - T2 changed,0,after,20,0.380162,0.378152
+Excluded - T2 changed,0,before,20,0.39714,0.393884
+Excluded - T2 changed,0,before,21,0.393401,0.392252
+Excluded - T2 changed,0,after,21,0.380049,0.376634
+Excluded - T2 changed,0,after,22,0.381131,0.380165
+Excluded - T2 changed,0,before,22,0.397057,0.394039
+Excluded - T2 changed,0,before,23,0.395853,0.394183
+Excluded - T2 changed,0,after,23,0.381409,0.378215
+Excluded - T2 changed,0,after,24,0.380038,0.379492
+Excluded - T2 changed,0,before,24,0.397355,0.393468
+Excluded - T2 changed,0,before,25,0.396993,0.394803
+Excluded - T2 changed,0,after,25,0.320956,0.316828
+Excluded - T2 changed,0,after,26,0.183964,0.183031
+Excluded - T2 changed,0,before,26,0.19319,0.191561
+Excluded - T2 changed,0,before,27,0.192067,0.191319
+Excluded - T2 changed,0,after,27,0.185918,0.183723
+Excluded - T2 changed,0,after,28,0.183854,0.183032
+Excluded - T2 changed,0,before,28,0.193483,0.19168
+Excluded - T2 changed,0,before,29,0.194036,0.193209
+Excluded - T2 changed,0,after,29,0.188558,0.185592
+Excluded - T2 changed,0,after,30,0.185283,0.184884
+Excluded - T2 changed,0,before,30,0.192372,0.190611
+Excluded - T2 changed,0,before,31,0.191895,0.191004
+Excluded - T2 changed,0,after,31,0.185281,0.183589
+Excluded - late T2 changes with counters,0,before,0,0.205701,0.20437
+Excluded - late T2 changes with counters,0,after,0,0.187778,0.185211
+Excluded - late T2 changes with counters,0,after,1,0.187017,0.186003
+Excluded - late T2 changes with counters,0,before,1,0.195536,0.192771
+Excluded - late T2 changes with counters,0,before,2,0.193045,0.191976
+Excluded - late T2 changes with counters,0,after,2,0.188477,0.186088
+Excluded - late T2 changes with counters,0,after,3,0.20175,0.200759
+Excluded - late T2 changes with counters,0,before,3,0.277768,0.274009
+Excluded - late T2 changes with counters,0,before,4,0.192356,0.191169
+Excluded - late T2 changes with counters,0,after,4,0.344862,0.342425
+Excluded - late T2 changes with counters,0,after,5,0.383905,0.381248
+Excluded - late T2 changes with counters,0,before,5,0.231209,0.227646
+Excluded - late T2 changes with counters,0,before,6,0.236094,0.23489
+Excluded - late T2 changes with counters,0,after,6,0.384587,0.380934
+Excluded - late T2 changes with counters,0,after,7,0.325255,0.323991
+Excluded - late T2 changes with counters,0,before,7,0.193087,0.190586
+Excluded - late T2 changes with counters,0,before,8,0.194301,0.194566
+Excluded - late T2 changes with counters,0,after,8,0.330583,0.328338
+Excluded - late T2 changes with counters,0,after,9,0.337646,0.336345
+Excluded - late T2 changes with counters,0,before,9,0.193609,0.191824
+Excluded - late T2 changes with counters,0,before,10,0.193214,0.191771
+Excluded - late T2 changes with counters,0,after,10,0.218639,0.216161
+Excluded - late T2 changes with counters,0,after,11,0.385763,0.385162
+Excluded - late T2 changes with counters,0,before,11,0.208649,0.20682
+Excluded - late T2 changes with counters,0,before,12,0.1936,0.193097
+Excluded - late T2 changes with counters,0,after,12,0.187555,0.185689
+Excluded - late T2 changes with counters,0,after,13,0.361115,0.35747
+Excluded - late T2 changes with counters,0,before,13,0.275753,0.272091
+Excluded - late T2 changes with counters,0,before,14,0.191771,0.191435
+Excluded - late T2 changes with counters,0,after,14,0.186227,0.184259
+Excluded - late T2 changes with counters,0,after,15,0.187546,0.187189
+Excluded - late T2 changes with counters,0,before,15,0.2559,0.252829
+Gzip with counters,0,after,0,0.204247,0.202582
+Gzip with counters,0,before,0,0.192576,0.190537
+Gzip with counters,0,before,1,0.188883,0.18961
+Gzip with counters,0,after,1,0.275667,0.274304
+Gzip with counters,0,after,2,0.376861,0.375165
+Gzip with counters,0,before,2,0.342149,0.338759
+Gzip with counters,0,before,3,0.191404,0.19041
+Gzip with counters,0,after,3,0.18501,0.183231
+Gzip with counters,0,after,4,0.300988,0.299531
+Gzip with counters,0,before,4,0.191015,0.189825
+Gzip with counters,0,before,5,0.191217,0.190171
+Gzip with counters,0,after,5,0.18329,0.18218
+Gzip with counters,0,after,6,0.182726,0.182294
+Gzip with counters,0,before,6,0.191209,0.189452
+Gzip with counters,0,before,7,0.217403,0.216543
+Gzip with counters,0,after,7,0.380053,0.377549
+Gzip with counters,0,after,8,0.376767,0.37589
+Gzip with counters,0,before,8,0.394801,0.391663
+Gzip with counters,0,before,9,0.201128,0.201061
+Gzip with counters,0,after,9,0.182762,0.181369
+Gzip with counters,0,after,10,0.182027,0.181588
+Gzip with counters,0,before,10,0.191289,0.189865
+Gzip with counters,0,before,11,0.190153,0.189888
+Gzip with counters,0,after,11,0.183917,0.181878
+Gzip with counters,0,after,12,0.182052,0.182284
+Gzip with counters,0,before,12,0.190877,0.189135
+Gzip with counters,0,before,13,0.18994,0.189735
+Gzip with counters,0,after,13,0.183672,0.181993
+Gzip with counters,0,after,14,0.198801,0.198545
+Gzip with counters,0,before,14,0.396999,0.394134
+Gzip with counters,0,before,15,0.394065,0.392526
+Gzip with counters,0,after,15,0.377771,0.374842
+Gzip repeat,0,before,0,0.193977,0.192981
+Gzip repeat,0,after,0,0.183822,0.181904
+Gzip repeat,0,after,1,0.181775,0.181509
+Gzip repeat,0,before,1,0.254144,0.251933
+Gzip repeat,0,before,2,0.395157,0.394413
+Gzip repeat,0,after,2,0.365697,0.362954
+Gzip repeat,0,after,3,0.183463,0.182141
+Gzip repeat,0,before,3,0.307374,0.30511
+Gzip repeat,0,before,4,0.395738,0.394409
+Gzip repeat,0,after,4,0.377216,0.373861
+Gzip repeat,0,after,5,0.376157,0.375203
+Gzip repeat,0,before,5,0.396857,0.393897
+Gzip repeat,0,before,6,0.397636,0.395492
+Gzip repeat,0,after,6,0.377375,0.37464
+Gzip repeat,0,after,7,0.377147,0.375196
+Gzip repeat,0,before,7,0.398621,0.394506
+Gzip repeat,0,before,8,0.395862,0.394051
+Gzip repeat,0,after,8,0.378203,0.374653
+Gzip repeat,0,after,9,0.378393,0.37763
+Gzip repeat,0,before,9,0.396551,0.394382
+Gzip repeat,0,before,10,0.398839,0.397462
+Gzip repeat,0,after,10,0.379592,0.377131
+Gzip repeat,0,after,11,0.376552,0.375539
+Gzip repeat,0,before,11,0.298132,0.295186
+Gzip repeat,0,before,12,0.327635,0.326096
+Gzip repeat,0,after,12,0.376795,0.374467
+Gzip repeat,0,after,13,0.376306,0.374649
+Gzip repeat,0,before,13,0.397896,0.395172
+Gzip repeat,0,before,14,0.399442,0.397985
+Gzip repeat,0,after,14,0.379473,0.375572
+Gzip repeat,0,after,15,0.375753,0.374561
+Gzip repeat,0,before,15,0.398024,0.394805
+Gzip repeat,0,before,16,0.397443,0.39611
+Gzip repeat,0,after,16,0.3801,0.376018
+Gzip repeat,0,after,17,0.376181,0.375325
+Gzip repeat,0,before,17,0.193442,0.191335
