@@ -300,6 +300,22 @@ def check_saved_arithmetic(call, dump, disabled):
         for m in markers:
             check_frame(dump, m)
     assert all(installed(dump, m) for m in markers) != disabled
+    if not disabled:
+        # T2 keeps a list of register arguments in its frame: four
+        # arguments through APPLY allocate no pairs.
+        assert int(call("(let ((l (list 1 2 3)) (start (egcl-prim:clock 5))) "
+                        "(dotimes (i 10000) (apply #'+ i l)) (- (egcl-prim:clock 5) start))")) < 16 * 10000
+    # Bignum sums allocate inside the fold, so collections move the
+    # bignums the frame cells refer to. Cover register, packet and heap
+    # list lengths (7 to 20 arguments).
+    b = 2**70
+    assert call(f"(let ((b (expt 2 70))) (loop for i below 20000 sum (apply #'+ (* b i) b (list b i))))") == (
+        str(sum(b * i + 2 * b + i for i in range(20000))))
+    assert call(f"(let ((b (expt 2 70))) (loop for i below 20000 sum (apply #'- (* b i) b (list b i))))") == (
+        str(sum(b * i - 2 * b - i for i in range(20000))))
+    for n in (7, 13, 20):
+        assert call(f"(loop for i below 5000 sum (apply #'+ i (loop for k below {n - 1} collect (expt 2 (+ 64 k)))))") == (
+            str(sum(i + sum(2**(64 + k) for k in range(n - 1)) for i in range(5000))))
     # Leave the fixnum path: no arguments, one argument, overflow, ratios,
     # floats and a non-number, through the promoted entries.
     assert call("(list (funcall #'+) (apply #'+ '(5)) (apply #'- '(5)) (apply #'- 10 '(1 2)))") == "(0 5 -5 7)"
