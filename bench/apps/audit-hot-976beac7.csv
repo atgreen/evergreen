@@ -1,0 +1,21 @@
+EGCL,self_samples,self_ms,retired_samples,SBCL_operation
+code::control::control,122,247.97,3280,Binding stack updates in encoder and decoder callers
+heap::Evacuation::forward_slot,51,103.66,1472,scav_list_pointer and scav1
+heap::objects::Copies::forward_slot,50,101.63,920,scav1 and heap_scavenge
+T2:EGCL-STREAMS::%WRITE-CHAR,47,95.53,2275,WRITE-CHAR and CHARACTER-OUT
+heap::ConsSpace::collect,39,79.27,533,collect_garbage and scavenge routines
+code::control::symbol_cell,38,77.24,1649,Dynamic value loads in callers and symbol access
+T2:EGCL-INPUT::%READ-CHAR,38,77.24,1936,READ-CHAR and string input methods
+T2:JSON::WRITE-JSON-CHARS,36,73.17,1256,JSON::WRITE-JSON-CHARS
+T1:EGCL-SEQUENCE::%JOIN,36,73.17,787,String concatenation and UB32-BASH-COPY
+T2:JSON::DECODE-JSON-STRING,32,65.04,810,JSON::DECODE-JSON-STRING
+T2:JSON::CAMEL-CASE-SPLIT,30,60.98,620,JSON::CAMEL-CASE-SPLIT
+T2:EGCL-SEQUENCE::%RASSOC-EQ,26,52.85,1781,SB-KERNEL:%RASSOC-EQ
+__memmove_avx_unaligned_erms,23,46.75,210,memmove and UB32-BASH-COPY
+heap::objects::OwnerIndex::get,21,42.68,555,Heap metadata lookup; no direct equivalent identified
+code::control::Chain::read_value,21,42.68,610,Dynamic value loads in callers
+T2:JSON::PARSE-NUMBER,20,40.65,607,JSON::PARSE-NUMBER
+T1:CHAR,19,38.62,291,Character loads in callers and vector access helpers
+T1:EGCL-SEQUENCE::%SUBSEQ,19,38.62,492,SUBSEQ and string copy routines
+heap::objects::Objects::source,18,36.59,811,Collector object lookup and forwarding
+heap::objects::Objects::filled_string,18,36.59,1188,String allocation and initialization in callers

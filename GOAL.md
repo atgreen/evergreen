@@ -7,6 +7,8 @@ Explain and close the order-of-magnitude execution gap with optimized
 SBCL on x86-64 Linux for ordinary, undeclared Common Lisp.
 Start each optimization cycle with matched EGCL and SBCL application
 flamegraphs. Follow the widest paths from callers to callees.
+Compare the installed machine code across those paths. Rank shared
+causes by how much CL-JSON elapsed time they could save in total.
 Find the largest amount of application time we can recover by removing
 work. Make the remaining work cheaper only after checking why it runs.
 Follow the evidence into the library, runtime, calling convention,
@@ -197,20 +199,65 @@ itself, initialization, barriers and cache effects remain possible
 costs. Telling both encoders the row type still left a large gap.
 Treat these observations as leads. No single cause is established.
 
+CURRENT PRIORITY — AUDIT T2 CODE ACROSS CL-JSON
+
+Pause isolated library tuning while completing this audit. Start with
+the matched application profiles in steps 1–4 below. Before choosing
+a fix, explain which costs recur across encoding, decoding and the
+rest of the round trip. Treat a pervasive compiler or calling
+convention cost as a hypothesis to test.
+
+1. Select the 20 hottest EGCL functions by self CPU time in the
+   matched warm run. Include the dominant callers from the widest
+   branches to expose work they could eliminate. Record the installed
+   tier and match each operation to optimized SBCL, including inlined
+   code, runtime helpers and work absent on one side. Report how much
+   of the request the selected functions cover.
+
+2. Compare installed disassembly side by side. Measure retired
+   instructions and cycles per checked request on both systems.
+   Attribute the excess to executed paths using instruction samples,
+   call counts and loop frequencies. Distinguish estimates from direct
+   counts. Static code size and call sites alone cannot establish cost.
+   Separate hot paths from cold exits and time spent compiling.
+
+3. Publish a table by cause across all callers. Break out spills and
+   reloads, calls and frame setup, argument and multiple-value handling,
+   type checks and generic arithmetic, dynamic bindings and lookups,
+   allocation and collection. Show excess instructions, CPU time,
+   estimated recoverable elapsed time and uncertainty. Reconcile with
+   request totals, leave unexplained costs visible and count each
+   operation once. Never sum nested inclusive times or assume that
+   removing a fraction of instructions saves the same fraction of time.
+
+4. Trace recurring costs back to register allocation, instruction
+   selection, inlining, type propagation, tier selection or ABI rules.
+   Check why T2 retained each operation and how SBCL avoided it.
+   Compare T1 alone with automatic promotion. Verify the effect of
+   broader promotion before treating it as a solution.
+
+5. Trace temporary objects to their creation sites in separate
+   diagnostic runs. Check whether escape analysis, scalar replacement,
+   stack allocation or eliminating intermediate results can remove
+   work while preserving identity, lifetime and observable behavior.
+   Measure the effect on execution and GC time. Keep benchmark runs
+   and charts speed-only.
+
 SELECTING AND VERIFYING FIXES
 
-Use the application flamegraph procedure below to rank candidates by
-recoverable seconds per workload and reach across programs. Record
-the call path, estimated savings and uncertainty in Beads before
-tuning. A wide caller with little self time can be the best target
-when one change eliminates many descendants. Avoid double counting
-nested frames or adding overlapping worker time to elapsed time.
-Prefer removing repeated work at its source. If the evidence
-points to a shared ABI or representation cost, prototype a compatible
-change and measure it across both tiers before committing to a redesign.
-Check library algorithms and temporary objects with equal care. Use
-the T2 coverage inventory below to select relevant tools. Completing
-that inventory is secondary to reducing measured application costs.
+Rank shared causes by recoverable seconds across the entire CL-JSON
+round trip and reach across other programs. Prioritize changes with
+a credible path to reducing total elapsed time by 10–20% or more.
+This is a planning target. Use small experiments to test a larger
+hypothesis. If no cause reaches that range, document the evidence
+and pursue the largest supported opportunity. Resume library tuning
+when the audit identifies a substantial shared cost there.
+
+Before implementation, record the affected paths, predicted savings,
+uncertainty and independent workload in Beads. Prefer eliminating work
+at its source. Prototype ABI changes compatibly across both tiers.
+Compare observed savings with the prediction and update the ranking
+after each experiment. Use the T2 coverage inventory below as a guide.
 
 For each milestone rebuild the baseline and candidate under matched
 conditions. Report median time for each, the ratio to contemporaneous
@@ -224,7 +271,8 @@ APPLICATION PERFORMANCE
 
 Use Beads for dependencies, current status and evidence. Keep the
 default build and automatic promotion enabled for the primary run.
-Use these steps to choose the next change.
+Use steps 1–4 to locate the work, then perform the audit above.
+Use steps 5–8 to investigate and verify the highest-ranked cause.
 
 1. Reproduce the gap. Run make and then
    python3 bench/apps/run.py --runs 3 json
@@ -246,7 +294,8 @@ Use these steps to choose the next change.
    compiler and GC threads. Check stack depth, unresolved samples
    and lost events on both systems. If stacks are unreliable, report
    that limitation and use phase timings, call counters and leaf
-   samples to verify attribution. Measure allocation and GC separately.
+   samples to verify attribution. Diagnose allocation separately and
+   isolate GC time from its callers.
 
 3. Compare the graphs side by side. Build a differential flamegraph
    for corresponding paths, aligning equivalent operations even when
@@ -355,8 +404,8 @@ Distinguish three claims in Beads and performance reports.
   mechanism. Show fewer traversals, bytes allocated, calls, checks
   or instructions and quantify the effect on the affected routine.
 - Application improvement means a validated end-to-end workload
-  improves beyond measurement noise. Report the remaining SBCL gap,
-  memory impact and any tradeoffs on other workloads. A smaller
+  improves beyond measurement noise. Report the remaining SBCL gap
+  and any speed tradeoffs on other workloads. A smaller
   function or a faster microbenchmark alone supports no such claim.
 
 When results are inconclusive, record that outcome and investigate
