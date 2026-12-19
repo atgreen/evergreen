@@ -838,6 +838,26 @@
   (assert (not (last-check '((1 :branch-nil 1 join) (2 :car 2 0) (3 :label join)
                              (4 :cdr 4 0) (5 :return 4))))))
 
+(flet ((reader-proof (prefix owner layout)
+         (let* ((ops (append prefix
+                             `((5 :structure 4 (:read 1 ((,layout nil))) ,owner)
+                               (6 :return 4))))
+                (machine (build-assigned-machine (test-core 2 5 ops) 929 1 :target :x64))
+                (proofs (x64-access-proofs machine (schedule-assignment machine))))
+           (emit-assigned-x64 machine)
+           (and proofs (gethash 5 proofs)))))
+  ;; The first read proves only the layout of its own SSA receiver.
+  (let ((prefix '((1 :structure 2 (:read 0 ((7 nil))) 0)
+                  (2 :copy 3 0) (3 :poll) (4 :label next))))
+    (assert (eq :record (reader-proof prefix 3 7)))
+    (assert (not (reader-proof prefix 1 7)))
+    (assert (not (reader-proof prefix 3 8))))
+  (assert (not (reader-proof '((1 :branch-nil 1 join)
+                               (2 :structure 2 (:read 0 ((7 nil))) 0)
+                               (3 :label join)) 0 7)))
+  (assert (not (reader-proof '((1 :structure 2 (:read 0 ((7 nil))) 0)
+                               (2 :copy 0 1)) 0 7))))
+
 ;; The cache lookup can return NIL. Only its own non-NIL edge
 ;; establishes a four-element vector, including through a copy.
 (flet ((line-read (index &optional (test 4) miss)

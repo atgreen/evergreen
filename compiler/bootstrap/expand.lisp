@@ -1244,7 +1244,8 @@
          (when (and loadp (session-native-file-p s))
            (record-action s (list :layout plan)))
          (dolist (definition (structure-definitions w plan))
-           (install-definition s definition mode loadp))
+           (install-definition s definition mode loadp)
+           (install-private-reader s w name definition))
          ;; Let code dispatch on and test the structure at run time:
          ;; register its lineage with a compiled type test, immediately
          ;; in the REPL and as a load action in resident LOAD and

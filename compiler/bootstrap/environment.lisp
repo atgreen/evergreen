@@ -765,7 +765,28 @@
         (third entry)))))
 
 (defvar *instance-field* (make-symbol "INSTANCE-FIELD"))
+(defvar *structure-reader* (make-symbol "STRUCTURE-READER"))
 (defvar *structure-test* (make-symbol "STRUCTURE-TEST"))
+
+(defun install-private-reader (s w name definition)
+  ;; Only the image builder owns these private DEFSTRUCT definitions.
+  ;; Keep the functions for indirect calls and leave writers linked.
+  ;; COMPILER-EXPANDER handles NOTINLINE and lexical shadowing.
+  (when (and (symbol-package name)
+             (eq (symbol-package name) (world-current w))
+             (member (symbol-package name)
+                     (list (world-input-package w) (world-stream-package w)))
+             (member (car (fourth definition)) '(%structure-ref %structure-p)))
+    (let ((reader (second definition))
+          (prefix (if (eq (car (fourth definition)) '%structure-p)
+                      (list *structure-test* name)
+                      (list *structure-reader* name (third (fourth definition))))))
+      (setf (gethash reader (session-compiler-macros s))
+            (lambda (call environment)
+              (declare (ignore environment))
+              (if (and (eq (car call) reader) (= 2 (length call)))
+                  (append prefix (cdr call))
+                  call))))))
 
 (defun octet-vector-type-p (s spec)
   (equal spec (list (standard-name s "VECTOR") '(unsigned-byte 8))))

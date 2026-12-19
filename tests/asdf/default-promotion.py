@@ -192,19 +192,14 @@ def check_saved_streams(call, dump, disabled):
         if not disabled:
             check_frame(dump, marker)
     if not disabled:
-        # Sparse bundles keep accessor Core for the caller. Check the
-        # linked binding guards even when the accessors never tier up.
-        # The target now encodes closed state, removing one reader guard.
+        # Direct reads share a layout proof. The mutable cursor still
+        # uses one linked writer with an old-to-young barrier.
         code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
-                   for i in range(len(code) - 9)) == 6
-        # The cursor is the only tagged store outside the growth helper.
+                   for i in range(len(code) - 9)) == 1
         assert code.count(bytes.fromhex("c6 04 0e 01")) == 1
-        # Optional stream receivers share a single checked entry layout.
-        entry = code.index(bytes.fromhex("44 8d 58 fb 41 f6 c3 0f 0f 85"))
-        layout = code[entry + 17:entry + 21]
-        assert sum(code.count(bytes.fromhex(op) + layout)
-                   for op in ("81 78 fb", "81 7f fb")) == 1
+        start = code.index(bytes.fromhex("81 78 fb"))
+        assert code.count(code[start:start+7]) == 3
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\x s) '
                 r'(write-string "" s) (egcl-ext:gc :full t) '
                 r'(list (fresh-line s) (fresh-line s) (length (get-output-stream-string s)) '

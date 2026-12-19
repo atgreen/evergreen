@@ -1915,6 +1915,8 @@ slots. Assign each ID before following any edge, including backedges."
                            (new :structure (list :class-or-nil *instance-field* 0) home))
                           (index (new :structure (list :read *instance-field* index) home))
                           (t (new :structure (list :test *instance-field* nil) home (constant t)))))))
+               ((eq (car x) *structure-reader*)
+                (expanded-expr (cons '%structure-ref (cdr x)) vars))
                ((eq (car x) *structure-test*)
                 (expanded-expr (cons '%structure-p (cdr x)) vars))
                ((member (car x) '(%allocate-structure %structure-p %copy-structure
@@ -2434,7 +2436,7 @@ slots. Assign each ID before following any edge, including backedges."
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
-                          (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test* *instance-field*))))
+                          (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test* *structure-reader* *instance-field*))))
                  (or (if (functionp slots) (funcall slots name)
                          (assoc name slots :test #'equal))
                      (and primitive-slot (eq (car x) (standard-name s "FUNCALL"))
