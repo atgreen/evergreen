@@ -112,17 +112,17 @@ for module in core emitter destructure library output strings input-stream integ
                     echo "Accepted $entry in $tier" >&2
                     exit 1
                 fi
-                # A failed library precondition is a SIMPLE-TYPE-ERROR naming it.
+                # Check the datum and expected type where the runtime supplies both.
+                match=-Fqx
                 case "$(uname -m):$entry" in
                     x86_64:bad-store) expected='egcl: unhandled TYPE-ERROR: The value 2 is not of type BIT' ;;
                     x86_64:bad-index) expected='egcl: unhandled TYPE-ERROR: The value 65 is not of type (INTEGER 0 (65))' ;;
-                    *:bad-sbit|*:bad-fill|*:bad-bit) expected='egcl: (type error|unhandled SIMPLE-TYPE-ERROR: Requirement .* failed)' ;;
+                    x86_64:bad-sbit) expected='egcl: unhandled TYPE-ERROR: The value #*0 is not of type SIMPLE-BIT-VECTOR' ;;
+                    x86_64:bad-bit) expected='egcl: unhandled TYPE-ERROR: The value #(1) is not of type BIT-VECTOR' ;;
+                    *:bad-sbit|*:bad-fill|*:bad-bit) match=-Eqx; expected='egcl: (type error|unhandled SIMPLE-TYPE-ERROR: Requirement .* failed)' ;;
                     *) expected='egcl: type error' ;;
                 esac
-                case $entry in
-                    bad-sbit|bad-fill|bad-bit) grep -Eqx "$expected" "$out/error" ;;
-                    *) grep -Fqx "$expected" "$out/error" ;;
-                esac || { cat "$out/error" >&2; exit 1; }
+                grep "$match" "$expected" "$out/error" || { cat "$out/error" >&2; exit 1; }
             done
         fi
         if [[ $module == complex ]]; then
