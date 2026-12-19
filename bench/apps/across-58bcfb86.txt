@@ -1,0 +1,118 @@
+Installed x86-64 code, AT&T syntax, hexadecimal offsets from each entry.
+Selected continuing paths only. Rows are in execution order within each
+column. They are not necessarily equivalent instruction by instruction.
+
+WRITE-JSON-CHARS   /   loop control for the next simple-string element
+EGCL at 58bcfb86 and two private variants. SBCL 2.6.11 from the matched
+976beac7 capture. SBCL increments earlier in the body. Only its increment
+and loop-end check are shown. EGCL includes nearby copies and the poll.
+Calls, element access and escaping are outside these slices.
+
+EGCL T2   /   typed counters          SBCL
+0767 mov    0x20(%r15),%rax           0080 addq   $0x2,-0x28(%rbp)
+076b mov    %rax,-0x20(%rbp)          01ae mov    -0x28(%rbp),%r8
+0772 add    $0x2,%rbx                 01b2 cmp    -0x30(%rbp),%r8
+0776 jmp    0x16c                     01b6 jl     0x60
+016c cmpb   $0x0,0x157(%r15)
+0174 jne    0x8e9
+017a cmp    %rsi,%rbx
+017d jge    0x190
+0183 mov    %rsi,-0x48(%rbp)
+0187 mov    %rbx,-0x50(%rbp)
+018b jmp    0x1c1
+
+EGCL T2   /   before                  EGCL T2   /   saved length and step
+07c3 mov    0x20(%r15),%rdx           079e mov    0x20(%r15),%rax
+07c7 jmp    0x5f                      07a2 mov    %rax,-0x20(%rbp)
+005f cmpb   $0x0,0x157(%r15)          07a9 rex test $0x1,%dl
+0067 jne    0x844                     07ad jne    0xabf
+006d cmp    0x20(%r15),%rdx           07b3 add    $0x2,%rdx
+0071 je     0xb72                     07b7 jo     0xabb
+0b72 mov    %rdx,-0x20(%rbp)          07bd jmp    0x173
+0b76 jmp    0x80                      0173 cmpb   $0x0,0x157(%r15)
+0080 test   $0x1,%sil                 017b jne    0x876
+0084 jne    0xae1                     0181 mov    %rdx,-0x98(%rbp)
+008a add    $0x2,%rsi                 0188 mov    %rdx,-0x50(%rbp)
+008e jo     0xadd                     018c mov    -0x98(%rbp),%rsi
+0094 mov    %rsi,-0x48(%rbp)          0193 mov    -0x48(%rbp),%rdx
+009b mov    %r8,%rbx                  019a mov    %esi,%eax
+009e mov    $0x0,%edi                 019c or     %edx,%eax
+00a3 mov    %rbx,%rax                 019e test   $0x1,%al
+00a6 mov    %eax,%r11d                01a0 je     0x1c5
+00a9 and    $0xf,%r11d                01c5 cmp    %rdx,%rsi
+00ad cmp    $0x1,%r11d                01c8 jge    0x1d3
+00b1 jne    0xb61                     01ce jmp    0x204
+0b61 mov    %r8,-0x28(%rbp)
+0b65 mov    %rsi,-0x38(%rbp)
+0b69 mov    %rbx,-0x50(%rbp)
+0b6d jmp    0xfd
+00fd mov    -0x50(%rbp),%rax
+0104 mov    %eax,%r11d
+0107 and    $0xf,%r11d
+010b cmp    $0x5,%r11d
+010f jne    0x13e
+013e mov    %eax,%r11d
+0141 and    $0xf,%r11d
+0145 cmp    $0x7,%r11d
+0149 jne    0xa46
+014f cmpl   $0x3,-0x7(%rax)
+0153 je     0x19a
+0159 cmpl   $0xe,-0x7(%rax)
+015d je     0x19a
+0163 cmpl   $0xc,-0x7(%rax)
+0167 je     0x19a
+016d cmpl   $0x8,-0x7(%rax)
+0171 je     0x19a
+0177 mov    %eax,%r11d
+017a and    $0xf,%r11d
+017e cmp    $0x7,%r11d
+0182 jne    0xa46
+0188 mov    -0x7(%rax),%r11d
+018c sub    $0x5,%r11d
+0190 cmp    $0x3,%r11d
+0194 jae    0xa46
+019a mov    0x1(%rax),%rax
+019e mov    %rax,-0x58(%rbp)
+01a5 mov    -0x48(%rbp),%rsi
+01ac mov    -0x58(%rbp),%rdx
+01b3 mov    %esi,%eax
+01b5 or     %edx,%eax
+01b7 test   $0x1,%al
+01b9 je     0x1de
+01de cmp    %rdx,%rsi
+01e1 jge    0x1ec
+01e7 jmp    0x21d
+
+RASSOC-EQ   /   full iteration on a non-NIL pair that does not match
+Both from the matched 976beac7 capture. Assume no poll request.
+EGCL excludes NIL before reading CDR. SBCL checks NIL after equality.
+
+EGCL T2                               SBCL
+0018 cmpb   $0x0,0x157(%r15)          0020 lea    -0x7(%rcx),%eax
+0020 jne    0x190                     0023 test   $0xf,%al
+0026 cmp    0x20(%r15),%rsi           0025 jne    0x57
+002a je     0x35                      0027 mov    -0x7(%rcx),%rdx
+0030 jmp    0x66                      002b lea    -0x7(%rdx),%eax
+0066 lea    -0x1(%rsi),%r11d          002e test   $0xf,%al
+006a test   $0xf,%r11b                0030 jne    0x54
+006e jne    0x208                     0032 mov    0x1(%rdx),%rbx
+0074 mov    -0x1(%rsi),%rdi           0036 cmp    %rbx,%r8
+0078 mov    %rdi,%rax                 0039 jne    0x40
+007b cmp    0x20(%r15),%rax           0040 mov    0x1(%rcx),%rcx
+007f je     0xb8                      0044 cmp    %r12,%rcx
+0085 mov    %eax,%r11d                0047 jne    0x20
+0088 and    $0xf,%r11d
+008c cmp    $0x1,%r11d
+0090 jne    0xb8
+0096 mov    %r8,%rbx
+0099 lea    -0x1(%rdi),%r11d
+009d test   $0xf,%r11b
+00a1 jne    0x1ec
+00a7 mov    0x7(%rdi),%rdx
+00ab mov    %rdi,-0x28(%rbp)
+00af cmp    %rdx,%rbx
+00b2 je     0x180
+00b8 mov    0x20(%r15),%rax
+00bc mov    %rax,-0x38(%rbp)
+00c3 mov    0x7(%rsi),%rsi
+00c7 jmp    0x18

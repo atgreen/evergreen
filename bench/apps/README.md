@@ -1,11 +1,94 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [collection results](#paired-collection-thresholds-at-5f477a24),
+New results appear first. Jump to the [repeat timings](#collection-repeat-with-local-builds-stopped),
+[assembly comparison](#assembly-comparison-for-cl-json-character-output),
+[collection results](#paired-collection-thresholds-at-5f477a24),
 [instruction audit](#cl-json-instruction-audit-at-976beac7),
 [gzip profile](#faster-gzip-round-trips-with-direct-array-reads-and-bulk-copies),
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Collection repeat with local builds stopped
+
+**CL-JSON improved in all six pairs.** The median paired reduction
+was 11.8%, close to the [earlier 12.0%](#paired-collection-thresholds-at-5f477a24).
+Median time fell from 3.897 to 3.437 seconds against SBCL's 1.403.
+That leaves EGCL at **2.45× SBCL**, 631 ms above twice SBCL and
+2.034 seconds short of parity. CL-PPCRE improved in four pairs,
+but the interval includes a slowdown.
+
+![Paired elapsed times on CPU 4](nursery-repeat-5f477a24.svg)
+
+The [repeat](nursery-repeat-5f477a24.csv) used the same binaries,
+one warmup and all six orders on CPU 4. Local builds stopped for
+the run. Other users still shared the host. The intervals resample
+paired changes 10,000 times with seed 302.
+
+## Assembly comparison for CL-JSON character output
+
+**The shortest loop lost on CL-JSON cycles.** Saving the length once
+and moving the index increment to the end cut user cycles by 0.68%
+in the median pair. Adding type declarations for the two generated
+counters increased cycles by 0.93% relative to the original. The
+[installed assembly side by side](across-58bcfb86.txt) shows how
+these paths differ from SBCL.
+
+![Paired changes in application cycles](across-58bcfb86.svg)
+
+### Following one character
+
+In `WRITE-JSON-CHARS`, SBCL loads the string length at offset 0x53,
+before the loop. The increment at 0x80 and the three instructions
+at 0x1ae–0x1b6 advance and test the index. EGCL expands `LOOP FOR
+... ACROSS` with the length calculation inside the loop. On each
+iteration it checks for a list, handles multiple vector layouts and
+tests the numeric types of the index and limit.
+
+| EGCL build | T1 bytes | T2 bytes | Instructions on the selected T2 path | CL-JSON instructions | CL-JSON cycles |
+|---|---:|---:|---:|---:|---:|
+| 58bcfb86 | 3,585 | 2,939 | 60 | reference | reference |
+| Saved limit and increment at end | 3,583 | 2,872 | 20 | −1.14% | −0.68% |
+| Also declare private counters as fixnums | 4,090 | 2,905 | 11 | −1.19% | +0.93% |
+
+The path follows one continuing iteration over a simple string with
+no pending poll. It includes the poll check and nearby copies. These
+are counts along a chosen path through the installed code. SBCL
+schedules the increment earlier, so its four instructions describe
+only the increment and test. Both implementations still fetch and
+escape the character separately.
+
+With typed counters, T2 compares two registers directly. It also
+saves both values to the frame and reloads them after calls. The
+larger T1 body and the extra register moves are possible costs.
+These runs do not isolate the reason for the cycle increase.
+
+[Raw counters](across-58bcfb86.csv) use `before`, `step` and `after`
+for the three rows in order. On a shared Linux x86-64 machine, one
+low-priority process ran a checked request at a time. After one
+warmup per build, requests 2–7 covered all six orders on CPU 2.
+The simpler change used fewer cycles on every CL-JSON and CL-PPCRE
+pair. CL-PPCRE paired cycles fell 1.55% with the saved limit and
+3.18% with typed counters. Babel instruction counts were flat.
+The chart shows application-thread user cycles. The [elapsed repeat](#collection-repeat-with-local-builds-stopped)
+measures the collection change separately.
+
+### How widely the extra operations recur
+
+In a second [matched loop](across-58bcfb86.txt), an unsuccessful
+`RASSOC-EQ` search step on a non-NIL pair took 28 instructions in
+EGCL and 13 in SBCL. T2 checked the list tag again before reading
+the CDR despite the preceding CONSP test. It also polled and wrote
+two frame slots. SBCL kept the traversal in registers.
+
+In the [instruction audit](#cl-json-instruction-audit-at-976beac7),
+1,154 EGCL samples on loads immediately followed a store to the same
+frame slot in the listing. Of those, 782 loaded into the same
+register. SBCL had two adjacent reload samples and neither used the
+same register. The EGCL sites spanned 123 names but accounted for
+only 1.94% of all retired instruction samples. Branches can enter at
+the load, and recovery can require the stored value. Adjacency alone
+does not prove that a move can be removed.
 
 ## Paired collection thresholds at 5f477a24
 
