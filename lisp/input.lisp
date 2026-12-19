@@ -230,6 +230,12 @@
   ;; contain input characters, and only need a refill at the boundary.
   (let ((end (%input-end stream)))
     (unless end
+      ;; A character input file with decoded characters in hand: deliver
+      ;; the next one directly. Only open character input files have CHARS.
+      (let ((chars (%input-chars stream)) (i (%input-char-index stream)))
+        (when (and chars (< i (length chars)) (not (%input-closed stream)))
+          (setf (%input-char-index stream) (+ i 1))
+          (return-from %read-char (char chars i))))
       (%check-character-input stream)
       (return-from %read-char (%file-char stream nil errorp value)))
     (when (%input-closed stream) (error 'stream-error :stream stream))

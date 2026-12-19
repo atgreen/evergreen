@@ -18,9 +18,27 @@
 
 ;;; Types
 
+;;; The running target's C ABI, which the runtime reports, as the vector
+;;; #(sizeof(long) sizeof(wchar_t) sizeof(size_t) char-signed-p). Read
+;;; once per process: an image may be restored on another target.
+(defvar *abi* nil)
+(push (lambda () (setf *abi* nil)) egcl-ext:*init-hooks*)
+
+(defun %abi ()
+  (or *abi* (setf *abi* (egcl-prim:foreign-operation 15))))
+
+(defun foreign-abi-info ()
+  "A plist describing the C ABI of the running target: the sizes in bytes
+of long, wchar_t and size_t, and whether plain char is signed."
+  (let ((abi (%abi)))
+    (list :long-size (svref abi 0) :wchar-t-size (svref abi 1)
+          :size-t-size (svref abi 2) :char-signed (and (svref abi 3) t))))
+
 ;;; A type code is a byte: the size in bytes, plus 16 for a signed
 ;;; integer and 32 for a float or double. The second value says how
-;;; Lisp converts the bits.
+;;; Lisp converts the bits. Types whose width varies between C ABIs take
+;;; it from the runtime. :CHAR is signed, as in CFFI, whatever C's plain
+;;; char is; FOREIGN-ABI-INFO reports that.
 (defun %type-code (type)
   (case (if (keywordp type) type
             (and (symbolp type) (intern (symbol-name type) :keyword)))
@@ -31,9 +49,13 @@
     ((:ushort :uint16 :unsigned-short) (values 2 :integer))
     ((:int :int32) (values 20 :integer))
     ((:uint :uint32 :unsigned-int) (values 4 :integer))
-    ;; C long is 64 bits on every EGCL target.
-    ((:long :long-long :int64) (values 24 :integer))
-    ((:ulong :unsigned-long :unsigned-long-long :uint64 :size-t) (values 8 :integer))
+    ((:long-long :int64) (values 24 :integer))
+    ((:unsigned-long-long :uint64) (values 8 :integer))
+    (:long (values (+ 16 (svref (%abi) 0)) :integer))
+    ((:ulong :unsigned-long) (values (svref (%abi) 0) :integer))
+    ((:size-t :uintptr-t) (values (svref (%abi) 2) :integer))
+    ((:ssize-t :intptr-t :ptrdiff-t) (values (+ 16 (svref (%abi) 2)) :integer))
+    (:wchar-t (values (svref (%abi) 1) :integer))
     (:float (values 36 :float))
     (:double (values 40 :double))
     ((:pointer :string) (values 8 :pointer))
@@ -298,6 +320,19 @@
                    (incf at 9)))))
     octets))
 
+;;; errno as this thread's last FOREIGN-CALL or FOREIGN-CALL-BUFFERED left
+;;; it. The runtime saves it as the call returns, before the collector or
+;;; any runtime code can change it.
+(defun foreign-last-error ()
+  "Return errno as the current thread's last foreign call left it."
+  (egcl-prim:foreign-operation 14))
+
+(defun (setf foreign-last-error) (code)
+  "Set the saved errno of the current thread to CODE. The next foreign call
+starts with errno set to CODE."
+  (check-type code (signed-byte 32))
+  (egcl-prim:foreign-operation 14 code))
+
 (defun foreign-call (pointer return-type argument-types arguments &optional fixed-count)
   (unless (and (listp argument-types) (listp arguments)
                (list-length argument-types)
@@ -385,3 +420,5 @@
 
 (defun callback-error (callback)
   (error 'type-error :datum callback :expected-type 'foreign-callback))
+
+(export '(foreign-last-error foreign-abi-info) :egcl-ffi)

@@ -42,6 +42,9 @@
 //! listener. Operation 2 takes an optional second argument: NIL accepts
 //! without waiting and answers NIL when no connection is pending.
 //!
+//! Pipes to child processes (process.rs) share the table: operations 3,
+//! 4, 5, 7 and 11 accept them.
+//!
 //! A timeout of NIL means none. Operation 6 with 0 clears the timeout;
 //! operation 7 waits indefinitely for a negative timeout and polls for 0.
 //! An address fills the first 4 (IPv4) or 16 (IPv6) octets and returns
@@ -119,6 +122,9 @@ enum Socket {
     Connection(TcpStream),
     /// A UDP socket, and whether it is IPv6.
     Datagram(UdpSocket, bool),
+    /// One end of a pipe to a child process (process.rs). Reads, writes,
+    /// waits, close and the descriptor work as for a connection.
+    Pipe(std::fs::File),
 }
 
 impl Socket {
@@ -127,8 +133,15 @@ impl Socket {
             Self::Listener(l) => l.as_raw_fd(),
             Self::Connection(c) => c.as_raw_fd(),
             Self::Datagram(d, _) => d.as_raw_fd(),
+            Self::Pipe(p) => p.as_raw_fd(),
         }
     }
+}
+
+/// Register the parent's end of a pipe, as a handle operations 3, 4, 5,
+/// 7 and 11 accept.
+pub(super) fn register_pipe(pipe: std::fs::File) -> usize {
+    register(Socket::Pipe(pipe))
 }
 
 #[derive(Default)]
@@ -151,6 +164,16 @@ fn register(socket: Socket) -> usize {
     let id = table.next;
     table.open.insert(id, Arc::new(socket));
     id << 1
+}
+
+/// Remove a pipe from the table and return it, for tests.
+#[cfg(test)]
+pub(super) fn take_pipe(handle: usize) -> Option<std::fs::File> {
+    let socket = table().open.remove(&(handle >> 1))?;
+    match Arc::try_unwrap(socket) {
+        Ok(Socket::Pipe(file)) => Some(file),
+        _ => None,
+    }
 }
 
 fn lookup(handle: usize) -> Option<Arc<Socket>> {
@@ -601,9 +624,6 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
             };
-            let Socket::Connection(stream) = &*socket else {
-                return CLOSED;
-            };
             let (Some(start), Some(end)) = (fixnum(start), fixnum(end)) else {
                 exec.pending = exec.type_error;
                 return 0;
@@ -616,12 +636,18 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let mut stream = stream;
-            loop {
-                let result = if op == 4 {
+            fn transfer(mut stream: impl Read + Write, op: isize, bytes: &mut [u8]) -> std::io::Result<usize> {
+                if op == 4 {
                     stream.read(bytes)
                 } else {
                     stream.write_all(bytes).map(|()| bytes.len())
+                }
+            }
+            loop {
+                let result = match &*socket {
+                    Socket::Connection(stream) => transfer(stream, op, bytes),
+                    Socket::Pipe(pipe) => transfer(pipe, op, bytes),
+                    Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
                 };
                 match result {
                     Ok(n) => break (start as usize + n) << 1,
@@ -676,7 +702,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 let timeout = match &*socket {
                     Socket::Connection(c) => c.read_timeout(),
                     Socket::Datagram(d, _) => d.read_timeout(),
-                    Socket::Listener(_) => Ok(None),
+                    Socket::Listener(_) | Socket::Pipe(_) => Ok(None),
                 };
                 timeout
                     .ok()
