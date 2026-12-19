@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [local exits](#returning-one-value-at-local-exits),
+New results appear first. Jump to [the CL-JSON gap](#where-the-cl-json-time-goes),
+[local exits](#returning-one-value-at-local-exits),
 [tier coverage](#t2-coverage-and-executed-calls),
 [dynamic bindings](#direct-slots-for-dynamic-bindings),
 [structure tests](#branching-directly-on-structure-tests),
@@ -23,6 +24,226 @@ New results appear first. Jump to [local exits](#returning-one-value-at-local-ex
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Where the CL-JSON time goes
+
+![Warmed application medians in two fresh processes](work-speed.svg)
+
+**CL-JSON took 2.30× and 2.27× as long as SBCL.** The two launches
+agree on why. EGCL retired **2.89× as many instructions** and spent
+**2.70–2.72× as many cycles** on the application thread. It sustained
+3.41–3.42 instructions per cycle against 3.19–3.21 in SBCL. The
+first question is why so much more code runs.
+
+| Launch | EGCL elapsed | SBCL elapsed | EGCL main user | SBCL main user | EGCL instructions | SBCL instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 3.268 s | 1.422 s | 3.250 s | 1.105 s | 25.56 B | 8.84 B |
+| B | 3.223 s | 1.422 s | 3.210 s | 1.120 s | 25.52 B | 8.84 B |
+
+Each row compares medians from six interleaved, validated requests in
+fresh processes. B reversed the startup order. [Individual times](work-times.csv)
+include user CPU on the main thread. Elapsed time also includes waiting
+and work on other threads can overlap it. On this shared machine the
+two measures gave different ratios. [Separate counters](work-totals.csv)
+exclude workers and cover one validated request per engine per launch.
+
+![Estimated excess instructions per CL-JSON request by location and operation](work-gap.svg)
+
+### Two large sources of extra work
+
+**Runtime and external code plus generated stack moves account for
+about 71% of the estimated main-thread CPU difference.** The table
+partitions the [sampled locations](work-split.csv) once. Each entry
+is EGCL minus SBCL. The CPU columns estimate where samples landed.
+They cannot tell us how many seconds a change will save.
+
+| Location | Extra instructions A | Extra instructions B | Extra user CPU A | Extra user CPU B |
+| --- | ---: | ---: | ---: | ---: |
+| Runtime and external libraries | 8.49 B | 8.70 B | 982 ms | 861 ms |
+| Generated stack loads and stores | 3.26 B | 3.08 B | 548 ms | 622 ms |
+| Generated comparisons and conditional branches | 2.93 B | 2.89 B | 253 ms | 271 ms |
+| Generated calls, returns and frame operations | 0.32 B | 0.25 B | 118 ms | 106 ms |
+| Other generated code | 1.71 B | 1.49 B | 254 ms | 229 ms |
+| Unmapped, unmatched and sampling residual | 0.02 B | 0.28 B | −10 ms | 0 ms |
+| **Total** | **16.72 B** | **16.69 B** | **2,145 ms** | **2,090 ms** |
+
+A library routine written in Lisp counts as generated code. A Rust or
+C helper counts entirely in the first row, including its own stack
+moves. Equivalent operations can be on opposite sides of this boundary.
+The [instruction breakdown by tier and helper family](work-detail.csv)
+lets us inspect both. Moving a check into the caller can change rows
+without saving work.
+
+### Where the extra calls go
+
+Hardware counted **308 million calls** per round trip against **146.5
+million** in SBCL. The [sampled call destinations](work-edges.csv)
+explain why comparing only Lisp functions misses so much work.
+
+* About 70–73 million EGCL calls went from generated Lisp into native
+  helpers. Around 94–97 million calls stayed inside runtime and external
+  code, versus 17–18 million in SBCL. About 13 million SBCL targets from
+  Lisp remain unidentified. We cannot treat those as zero-cost calls.
+* The [hot pairs](work-pairs.csv) connect the wide
+  [alist encoding branch](join-profile.csv) to dynamic control operations.
+  The list encoder sets up handlers and a restart to retry the input
+  as an object. Other users include the string decoder. In EGCL the
+  control dispatcher saves six registers and reserves a frame before
+  choosing an operation. Even an ordinary symbol read can enter a
+  separate general dispatcher and call a separate lookup routine.
+  [SBCL's binding path](#following-the-control-calls) updates an indexed
+  thread slot inline.
+* The control dispatcher and symbol operations together executed
+  3.27–3.48 billion instructions in EGCL. Their [own sampled user
+  time](work-families.csv) was 363–370 ms. Eliminating **half** of that
+  cost would save about 0.18 s of CPU at unchanged throughput elsewhere.
+  This is a planning scenario. The binding semantics and error paths
+  still have to work. Allocation, collection, argument packets and
+  other helpers account for the rest of the runtime row.
+
+### What forces a value back onto the stack
+
+In the installed x86-64 code for ordinary character output, EGCL
+stores the cursor twice. It reloads it for the checked string write,
+then reloads it again and checks the low bit again for the increment.
+SBCL's string output function keeps the cursor in a register.
+These are executed excerpts, with unrelated instructions omitted.
+Offsets are hexadecimal.
+
+```asm
+EGCL T2 %WRITE-CHAR                    SBCL CHARACTER-OUT
+ eb  mov  %rdi,-0x30(%rbp)              d  mov  0xa5(%r9),%rdx
+ f2  mov  %rdi,-0x28(%rbp)             28  mov  -7(%rdi),%rax
+10e  mov  -0x30(%rbp),%r11             2c  cmp  %rdx,%rax
+129  test $1,%r11b                     2f  je   grow
+133  cmp  1(%rax),%r11                 31  lea  2(%rdx),%rax
+155  mov  %edx,9(%rax,%r11,2)          35  mov  %rax,0xa5(%r9)
+15e  mov  -0x28(%rbp),%rdi             47  cmpb $0x51,%r10b
+162  test $1,%dil                      4b  jne  slow
+16c  add  $2,%rdi                      53  mov  %esi,1(%rdi,%rdx,2)
+```
+
+SBCL also executes its outer WRITE-CHAR function. The excerpt illustrates
+one difference inside the operation. It does not compare whole-call costs.
+[Instruction selection](../../compiler/select.lisp) admits only a
+restricted set of character stores to the register path.
+[The ordinary store template](../../compiler/template.lisp) reloads
+inputs from their stack slots. The checked store's success already
+establishes an integer index. Preserving that fact and keeping the
+value live through the write are separate compiler problems.
+
+Across the whole request a [local register trace](work-flow.csv)
+estimated 264–273 million reloads where the destination appeared to
+retain the value. Even perfect removal would save only about 1% of
+instructions. Another 713–781 million stores wrote zeros. The garbage
+collector can inspect stack slots. Skipping initialization requires
+proving which slots are live at each collection point. These counts
+are subsets of the stack row and must not be added to it.
+
+### Cross-checks on independent applications
+
+Babel spent nearly all its execution in eight promoted converters.
+It retired 2.28 B instructions versus 0.71 B. Generated code accounted
+for an estimated 235–248 M stack moves versus 8–10 M, and 793–845 M
+comparisons and conditional branches versus 250–255 M. This workload
+exposes the cost even when very little time crosses into the runtime.
+
+CL-PPCRE retired 7.82 B instructions versus 2.16 B. Native code
+accounted for 2.54–2.55 B of the difference. Generated stack moves
+accounted for another 1.33–1.34 B. In both CL-JSON and CL-PPCRE, T1
+alone accounted for about three fifths of EGCL's generated stack moves.
+Library frames therefore matter even when application bodies reach T2.
+
+The best shared target is to keep checked values in registers across
+ordinary operations, including their success paths, and materialize
+the recovery state only where a slow path needs it. For T1, first
+measure how much frame initialization can go away by reusing slots
+whose values are dead. The independent
+test is whether stack traffic falls in CL-PPCRE and Babel as well as
+CL-JSON. For the runtime, measure the work eliminated by bypassing
+the general dispatcher on common symbol operations. Avoid counting
+a helper's disappearance as a win if its work simply moves elsewhere.
+
+### How the measurements were checked
+
+The default executable was built at `ce76e6e80` with automatic
+promotion. The following report-only merge did not change the code.
+SBCL 2.6.11 used the same workload, dependencies, declarations and
+validation. We warmed both on logical CPUs 4 and 5 for 12 JSON, 128
+Babel and 116 CL-PPCRE requests. Each then ran three settling requests
+on CPU 4 in the measurement loop. Both launches kept their installed
+T2 sets unchanged from the start of timing through the last profile.
+There were 44 tracked JSON functions, eight Babel converters and
+53 CL-PPCRE bodies in T2. Calls to T1 still count. The earlier
+[T1-only comparison](#t2-coverage-and-executed-calls) measures its effect.
+
+* Timing alternated the engine that ran first in each round. There
+  were six rounds per launch for CL-JSON and CL-PPCRE, twelve for
+  Babel. [Paired ratios and intervals](work-variation.csv) use the
+  median of within-round ratios and 10,000 whole-round bootstrap
+  resamples with seed 5066. These differ from the ratio of medians.
+  Both JSON intervals stayed above 2×. They describe variation
+  within each launch on this shared host.
+* A separate perf run sampled all taken user branches on the main
+  thread. For each pair of adjacent edges after skipping the newest
+  edge, we decoded from the older target through the newer branch
+  using Capstone 5 and text read from the running benchmark. We
+  discarded missing spans and invalid endpoints. Each observed
+  instruction carries the hardware taken-branch count per request
+  divided by the number of sampled spans, including discarded ones.
+  The table leaves the difference from measured totals visible.
+  CL-JSON reconstructed 97.1–100.3% of instructions, 98.5–100.1% of
+  branches and 97.7–99.3% of calls. The JSON edge table distributes
+  measured calls according to observed call pairs. L means generated
+  Lisp, R means runtime or external and ? means unresolved.
+* Reconstruction is less precise on short runs, especially Babel.
+  The SBCL instruction estimates there were 5.6–9.7% low. Use
+  counters for totals. We dropped an earlier short Babel probe and
+  one where the tier set changed. All retained profiles covered
+  two requests for JSON, 48 for Babel and ten for CL-PPCRE per
+  sampling pass. No sampling was active during elapsed timings.
+* An independent user CPU profile at 997 Hz provided the
+  [20 hottest locations](work-hot.csv) by self samples in each
+  engine, including runtime functions. In JSON they cover 35–36%
+  of EGCL and 49–50% of SBCL. We mapped sampled instruction addresses
+  to the same installed text. Profile milliseconds use that pass's
+  measured user CPU. Normalized milliseconds in the table above
+  apply the sample fractions to the unprofiled median user CPU.
+  Using the profile interval directly gives 0.86–0.89 s excess in
+  native code and 0.49–0.60 s at generated stack moves. Interrupts
+  can land after a costly instruction. Treat these locations as
+  evidence for investigation, especially around loads and branches.
+* Stack moves count MOV-family accesses based directly on RBP or RSP.
+  Push, pop, call, return and frame adjustments count separately.
+  Comparisons include CMP and TEST. Register tracking follows copies
+  between frame slots and registers only within a sampled span and
+  forgets values across unsupported operations. The resulting
+  patterns overlap. They are candidates for compiler analysis.
+
+### Matching the application functions promoted to T2
+
+![Default and broader library promotion with the same tracked application functions](matched-speed.svg)
+
+This follow-up to the [earlier promotion test](#what-more-t2-changed)
+used its original `ba5cde6ae` builds. We matched the names of promoted
+application functions before timing. The engines warmed for 12 JSON,
+18 Babel or 96 CL-PPCRE requests, with extra REPL turns between
+requests to drain pending promotions. Then they settled for three
+requests and ran sequentially. We reversed startup order for B and
+rotated measurement order on the same shared host. A separate build
+on other CPUs may have overlapped the second Babel launch.
+
+| Workload | Matched application bodies | Default → broader library bodies | Instruction change A / B | Cycle change A / B |
+| --- | ---: | ---: | ---: | ---: |
+| CL-JSON | 44 | 24 → 205 / 207 | −5.7% / −3.9% | +9.4% / +10.5% |
+| Babel | 8 | 28 → 139 | −0.06% / −0.06% | +0.46% / +0.61% |
+| CL-PPCRE | 42 | 15 → 193 | −3.8% / −3.8% | −5.0% / −1.6% |
+
+[Elapsed rounds](matched-requests.csv), [paired changes and intervals](matched-summary.csv)
+and [counter measurements](matched-counters.csv) show no reliable
+elapsed improvement. CL-JSON had 83–86% more branch misses.
+Promoting more library functions by itself lost cycles even with
+the same JSON coverage. We kept the default policy.
 
 ## Returning one value at local exits
 

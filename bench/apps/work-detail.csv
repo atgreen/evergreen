@@ -1,0 +1,1064 @@
+app,launch,engine,family,operation,million_instructions
+json,A,EGCL,T2,jcc,1639.9869
+json,A,EGCL,T1,stack write,1627.49023
+json,A,EGCL,T2,compare,1593.63228
+json,A,EGCL,T1,stack read,1052.52064
+json,A,EGCL,T1,jcc,1004.75014
+json,A,EGCL,T2,stack write,976.83272
+json,A,EGCL,T1,compare,922.84468
+json,A,EGCL,T2,reg,914.62643
+json,A,EGCL,T2,read,814.12987
+json,A,EGCL,T2,stack read,569.73701
+json,A,EGCL,T1,read,483.95327
+json,A,EGCL,T1,frame,459.4832
+json,A,EGCL,T2,frame,438.55283
+json,A,EGCL,T2,other,429.25728
+json,A,EGCL,T2,jump,399.86242
+json,A,EGCL,T2,bit,388.65852
+json,A,EGCL,T1,bit,388.28916
+json,A,EGCL,T2,immediate,363.51129
+json,A,EGCL,bindings,frame,354.36965
+json,A,EGCL,allocate,frame,307.03007
+json,A,EGCL,runtime,frame,298.44247
+json,A,EGCL,bindings,compare,296.68801
+json,A,EGCL,runtime,other,279.66669
+json,A,EGCL,bindings,jcc,265.04621
+json,A,EGCL,runtime,compare,260.52156
+json,A,EGCL,T1,reg,258.49008
+json,A,EGCL,T1,immediate,249.93325
+json,A,EGCL,allocate,jcc,248.85595
+json,A,EGCL,allocate,other,247.68632
+json,A,EGCL,runtime,jcc,233.03506
+json,A,EGCL,allocate,compare,230.75734
+json,A,EGCL,bindings,other,228.11026
+json,A,EGCL,control,other,217.86054
+json,A,EGCL,allocate,reg,216.25998
+json,A,EGCL,T1,jump,206.44117
+json,A,EGCL,packets,frame,205.70245
+json,A,EGCL,runtime,reg,198.49994
+json,A,EGCL,control,read,196.59159
+json,A,EGCL,T1,other,195.02181
+json,A,EGCL,control,frame,186.52654
+json,A,EGCL,runtime,read,185.01832
+json,A,EGCL,allocate,bit,184.86442
+json,A,EGCL,control,compare,168.08935
+json,A,EGCL,runtime,bit,159.28628
+json,A,EGCL,bindings,reg,156.54686
+json,A,EGCL,control,stack write,141.37234
+json,A,EGCL,bindings,read,140.78752
+json,A,EGCL,control,jcc,140.11037
+json,A,EGCL,T2,call,131.03028
+json,A,EGCL,control,write,129.70674
+json,A,EGCL,bindings,bit,123.27373
+json,A,EGCL,packets,other,118.84141
+json,A,EGCL,control,stack read,117.14852
+json,A,EGCL,allocate,read,96.67985
+json,A,EGCL,GC,frame,93.75575
+json,A,EGCL,packets,jcc,89.13876
+json,A,EGCL,packets,compare,88.83096
+json,A,EGCL,allocate,write,88.12302
+json,A,EGCL,control,reg,86.33778
+json,A,EGCL,external,jcc,85.72218
+json,A,EGCL,T1,return,84.06006
+json,A,EGCL,packets,read,84.02928
+json,A,EGCL,external,compare,82.95198
+json,A,EGCL,T1,call,79.01215
+json,A,EGCL,install,frame,70.27064
+json,A,EGCL,install,other,69.34724
+json,A,EGCL,T2,return,67.96215
+json,A,EGCL,external,write,66.48471
+json,A,EGCL,external,other,64.94571
+json,A,EGCL,numbers,frame,62.42175
+json,A,EGCL,runtime,jump,61.22134
+json,A,EGCL,runtime,write,58.23568
+json,A,EGCL,install,compare,56.3581
+json,A,EGCL,GC,read,54.91144
+json,A,EGCL,T2,write,54.44974
+json,A,EGCL,control,bit,52.51061
+json,A,EGCL,install,jcc,51.95657
+json,A,EGCL,bindings,write,51.24863
+json,A,EGCL,GC,reg,50.10977
+json,A,EGCL,packets,reg,50.07899
+json,A,EGCL,GC,compare,49.61729
+json,A,EGCL,packets,write,49.58651
+json,A,EGCL,allocate,immediate,48.69389
+json,A,EGCL,numbers,reg,48.57077
+json,A,EGCL,external,read,46.90866
+json,A,EGCL,runtime,immediate,46.2315
+json,A,EGCL,install,bit,45.83136
+json,A,EGCL,GC,jcc,45.7698
+json,A,EGCL,GC,other,44.35392
+json,A,EGCL,install,reg,42.6918
+json,A,EGCL,control,jump,42.6918
+json,A,EGCL,numbers,jcc,42.384
+json,A,EGCL,install,read,41.55294
+json,A,EGCL,runtime,return,41.52216
+json,A,EGCL,numbers,compare,40.41408
+json,A,EGCL,external,reg,37.39765
+json,A,EGCL,external,bit,37.18219
+json,A,EGCL,numbers,other,36.04333
+json,A,EGCL,bindings,return,35.36617
+json,A,EGCL,control,immediate,34.62745
+json,A,EGCL,bindings,immediate,30.93386
+json,A,EGCL,allocate,jump,29.67188
+json,A,EGCL,numbers,bit,27.14792
+json,A,EGCL,packets,bit,26.77856
+json,A,EGCL,bindings,jump,25.39346
+json,A,EGCL,packets,immediate,23.91603
+json,A,EGCL,packets,return,22.59249
+json,A,EGCL,allocate,return,21.51519
+json,A,EGCL,T1,write,19.82229
+json,A,EGCL,external,frame,19.39137
+json,A,EGCL,GC,bit,18.86811
+json,A,EGCL,numbers,stack read,17.91393
+json,A,EGCL,GC,stack write,17.79081
+json,A,EGCL,bindings,call,16.31338
+json,A,EGCL,runtime,call,15.85168
+json,A,EGCL,runtime,stack read,15.32842
+json,A,EGCL,GC,stack read,14.92828
+json,A,EGCL,external,return,14.5897
+json,A,EGCL,runtime,stack write,14.22034
+json,A,EGCL,numbers,immediate,13.2046
+json,A,EGCL,numbers,write,13.17382
+json,A,EGCL,allocate,call,12.77368
+json,A,EGCL,numbers,stack write,12.65056
+json,A,EGCL,control,call,12.25042
+json,A,EGCL,GC,write,12.00418
+json,A,EGCL,control,return,11.9734
+json,A,EGCL,numbers,read,11.88106
+json,A,EGCL,allocate,stack write,11.88106
+json,A,EGCL,GC,jump,11.3578
+json,A,EGCL,packets,stack read,11.26546
+json,A,EGCL,numbers,call,10.4344
+json,A,EGCL,GC,call,10.37285
+json,A,EGCL,packets,stack write,9.75725
+json,A,EGCL,install,jump,9.69569
+json,A,EGCL,packets,call,9.44945
+json,A,EGCL,external,stack write,7.87967
+json,A,EGCL,packets,jump,7.66421
+json,A,EGCL,unknown,stack write,7.47953
+json,A,EGCL,external,stack read,6.95627
+json,A,EGCL,numbers,jump,6.71003
+json,A,EGCL,install,return,5.07869
+json,A,EGCL,GC,immediate,4.40153
+json,A,EGCL,install,stack write,4.33997
+json,A,EGCL,install,call,3.87827
+json,A,EGCL,GC,return,3.84749
+json,A,EGCL,numbers,return,3.72438
+json,A,EGCL,unknown,stack read,3.66282
+json,A,EGCL,external,jump,3.60126
+json,A,EGCL,bindings,stack write,3.57048
+json,A,EGCL,bindings,stack read,3.04722
+json,A,EGCL,unknown,read,2.64708
+json,A,EGCL,unknown,jcc,2.49318
+json,A,EGCL,unknown,compare,2.1546
+json,A,EGCL,unknown,frame,2.09304
+json,A,EGCL,external,call,2.03148
+json,A,EGCL,external,immediate,1.63134
+json,A,EGCL,unknown,reg,0.89262
+json,A,EGCL,unknown,call,0.86184
+json,A,EGCL,unknown,other,0.83106
+json,A,EGCL,unknown,jump,0.70794
+json,A,EGCL,unknown,immediate,0.52326
+json,A,EGCL,unknown,bit,0.24624
+json,A,EGCL,unknown,write,0.21546
+json,A,EGCL,unknown,return,0.1539
+json,A,SBCL,Lisp,compare,1122.59225
+json,A,SBCL,Lisp,jcc,1112.81095
+json,A,SBCL,Lisp,other,811.9912
+json,A,SBCL,Lisp,read,800.49011
+json,A,SBCL,Lisp,reg,760.18255
+json,A,SBCL,Lisp,frame,699.98994
+json,A,SBCL,Lisp,stack read,485.08798
+json,A,SBCL,Lisp,stack write,482.65161
+json,A,SBCL,Lisp,bit,395.58729
+json,A,SBCL,Lisp,write,319.98823
+json,A,SBCL,Lisp,jump,219.23727
+json,A,SBCL,Lisp,immediate,152.59544
+json,A,SBCL,runtime,jcc,126.69112
+json,A,SBCL,runtime,compare,126.65529
+json,A,SBCL,Lisp,call,126.47615
+json,A,SBCL,Lisp,return,114.47345
+json,A,SBCL,runtime,read,107.20018
+json,A,SBCL,runtime,other,107.09269
+json,A,SBCL,runtime,reg,95.98572
+json,A,SBCL,runtime,frame,61.12417
+json,A,SBCL,runtime,bit,60.0493
+json,A,SBCL,runtime,write,29.0931
+json,A,SBCL,unknown,jcc,27.01502
+json,A,SBCL,unknown,compare,23.86207
+json,A,SBCL,unknown,read,19.34763
+json,A,SBCL,runtime,jump,17.19789
+json,A,SBCL,runtime,call,16.12302
+json,A,SBCL,runtime,return,14.72569
+json,A,SBCL,external,compare,12.64762
+json,A,SBCL,external,jcc,12.61179
+json,A,SBCL,unknown,reg,12.39681
+json,A,SBCL,unknown,other,12.21767
+json,A,SBCL,unknown,jump,10.13959
+json,A,SBCL,runtime,immediate,9.81713
+json,A,SBCL,external,other,9.38718
+json,A,SBCL,unknown,bit,9.35135
+json,A,SBCL,external,read,8.169
+json,A,SBCL,external,write,7.98985
+json,A,SBCL,unknown,frame,7.91819
+json,A,SBCL,unknown,write,7.02247
+json,A,SBCL,unknown,return,6.59252
+json,A,SBCL,external,reg,5.6968
+json,A,SBCL,external,return,4.65776
+json,A,SBCL,runtime,stack write,3.29626
+json,A,SBCL,runtime,stack read,2.86632
+json,A,SBCL,external,bit,1.43316
+json,A,SBCL,external,frame,1.3615
+json,A,SBCL,external,immediate,1.3615
+json,A,SBCL,unknown,call,0.42995
+json,A,SBCL,external,stack read,0.35829
+json,A,SBCL,external,stack write,0.32246
+json,A,SBCL,unknown,stack read,0.28663
+json,A,SBCL,unknown,immediate,0.2508
+json,A,SBCL,external,jump,0.10749
+json,A,SBCL,external,call,0.10749
+json,A,SBCL,unknown,stack write,0.10749
+json,B,EGCL,T2,jcc,1644.22105
+json,B,EGCL,T2,compare,1595.9633
+json,B,EGCL,T1,stack write,1523.08625
+json,B,EGCL,T1,stack read,1018.34155
+json,B,EGCL,T1,jcc,987.5429
+json,B,EGCL,T2,stack write,960.3734
+json,B,EGCL,T1,compare,906.47577
+json,B,EGCL,T2,reg,905.56848
+json,B,EGCL,T2,read,811.08824
+json,B,EGCL,T2,stack read,552.41394
+json,B,EGCL,T1,read,464.62799
+json,B,EGCL,T1,frame,438.78263
+json,B,EGCL,T2,other,433.28987
+json,B,EGCL,T2,frame,426.37489
+json,B,EGCL,T2,jump,400.87283
+json,B,EGCL,T1,bit,380.69187
+json,B,EGCL,T2,bit,380.32405
+json,B,EGCL,bindings,frame,362.49713
+json,B,EGCL,T2,immediate,357.27411
+json,B,EGCL,allocate,frame,307.76577
+json,B,EGCL,runtime,other,306.46615
+json,B,EGCL,bindings,compare,298.6684
+json,B,EGCL,runtime,frame,281.25834
+json,B,EGCL,bindings,jcc,268.97321
+json,B,EGCL,T1,reg,261.29807
+json,B,EGCL,runtime,compare,258.25744
+json,B,EGCL,packets,frame,252.69112
+json,B,EGCL,allocate,other,251.26889
+json,B,EGCL,allocate,jcc,251.12177
+json,B,EGCL,T1,immediate,242.04892
+json,B,EGCL,bindings,other,238.68951
+json,B,EGCL,control,other,235.69792
+json,B,EGCL,runtime,jcc,235.03585
+json,B,EGCL,allocate,compare,231.87261
+json,B,EGCL,control,read,227.26262
+json,B,EGCL,allocate,reg,213.31005
+json,B,EGCL,control,frame,206.27246
+json,B,EGCL,T1,jump,204.01651
+json,B,EGCL,runtime,read,191.73138
+json,B,EGCL,T1,other,190.23559
+json,B,EGCL,runtime,reg,188.24937
+json,B,EGCL,control,compare,179.59338
+json,B,EGCL,runtime,bit,179.54434
+json,B,EGCL,allocate,bit,179.152
+json,B,EGCL,control,stack write,165.98411
+json,B,EGCL,bindings,reg,165.66533
+json,B,EGCL,control,jcc,151.07521
+json,B,EGCL,packets,other,143.54719
+json,B,EGCL,bindings,read,143.49815
+json,B,EGCL,control,write,142.93416
+json,B,EGCL,bindings,bit,131.04137
+json,B,EGCL,control,stack read,130.57547
+json,B,EGCL,T2,call,126.55399
+json,B,EGCL,packets,read,105.90713
+json,B,EGCL,packets,jcc,105.61287
+json,B,EGCL,packets,compare,103.45501
+json,B,EGCL,allocate,write,97.74156
+json,B,EGCL,allocate,read,96.12316
+json,B,EGCL,GC,frame,93.22966
+json,B,EGCL,control,reg,90.7285
+json,B,EGCL,T1,return,81.43496
+json,B,EGCL,T1,call,78.73762
+json,B,EGCL,external,jcc,76.55523
+json,B,EGCL,external,compare,74.27476
+json,B,EGCL,GC,read,70.08163
+json,B,EGCL,T2,return,66.28084
+json,B,EGCL,runtime,write,64.6134
+json,B,EGCL,packets,reg,61.00878
+json,B,EGCL,install,frame,60.29767
+json,B,EGCL,install,other,60.22411
+json,B,EGCL,runtime,jump,60.00341
+json,B,EGCL,GC,compare,58.11528
+json,B,EGCL,external,other,57.40416
+json,B,EGCL,T2,write,57.20799
+json,B,EGCL,packets,write,57.08539
+json,B,EGCL,bindings,write,56.61949
+json,B,EGCL,external,write,55.61412
+json,B,EGCL,GC,jcc,53.06391
+json,B,EGCL,control,bit,51.51907
+json,B,EGCL,GC,other,50.44014
+json,B,EGCL,GC,reg,50.0478
+json,B,EGCL,install,compare,49.60642
+json,B,EGCL,numbers,frame,48.35584
+json,B,EGCL,allocate,immediate,47.42403
+json,B,EGCL,runtime,immediate,47.05621
+json,B,EGCL,control,jump,46.811
+json,B,EGCL,install,jcc,45.73207
+json,B,EGCL,external,read,44.82478
+json,B,EGCL,install,bit,41.24468
+json,B,EGCL,runtime,return,39.67533
+json,B,EGCL,install,read,37.83624
+json,B,EGCL,install,reg,37.71363
+json,B,EGCL,bindings,return,35.87454
+json,B,EGCL,control,immediate,35.58028
+json,B,EGCL,numbers,reg,35.16342
+json,B,EGCL,numbers,jcc,33.32433
+json,B,EGCL,external,bit,33.03008
+json,B,EGCL,numbers,compare,32.98103
+json,B,EGCL,external,reg,32.88295
+json,B,EGCL,packets,bit,32.44157
+json,B,EGCL,bindings,immediate,30.70056
+json,B,EGCL,allocate,jump,29.64615
+json,B,EGCL,packets,immediate,28.15036
+json,B,EGCL,packets,return,27.41472
+json,B,EGCL,numbers,other,27.29211
+json,B,EGCL,bindings,jump,26.38483
+json,B,EGCL,T1,write,23.17255
+json,B,EGCL,allocate,return,21.57867
+json,B,EGCL,numbers,bit,20.86755
+json,B,EGCL,GC,bit,20.62234
+json,B,EGCL,runtime,stack write,18.90586
+json,B,EGCL,runtime,call,17.36102
+json,B,EGCL,bindings,call,16.84607
+json,B,EGCL,GC,write,16.77251
+json,B,EGCL,GC,stack write,16.77251
+json,B,EGCL,runtime,stack read,16.47826
+json,B,EGCL,unknown,stack write,16.38017
+json,B,EGCL,external,frame,14.81081
+json,B,EGCL,GC,stack read,13.78092
+json,B,EGCL,numbers,stack read,13.56023
+json,B,EGCL,control,call,13.53571
+json,B,EGCL,packets,stack read,13.46215
+json,B,EGCL,control,return,13.36406
+json,B,EGCL,external,return,13.33954
+json,B,EGCL,packets,stack write,13.19241
+json,B,EGCL,allocate,call,12.9472
+json,B,EGCL,allocate,stack write,11.86827
+json,B,EGCL,packets,call,11.74566
+json,B,EGCL,GC,jump,11.01003
+json,B,EGCL,packets,jump,10.02918
+json,B,EGCL,numbers,read,9.58779
+json,B,EGCL,GC,call,9.53875
+json,B,EGCL,numbers,stack write,9.51423
+json,B,EGCL,numbers,immediate,9.3671
+json,B,EGCL,numbers,write,8.38626
+json,B,EGCL,install,jump,8.36173
+json,B,EGCL,unknown,stack read,7.79775
+json,B,EGCL,numbers,call,7.52801
+json,B,EGCL,bindings,stack write,6.69429
+json,B,EGCL,external,stack write,6.59621
+json,B,EGCL,unknown,read,6.57169
+json,B,EGCL,numbers,jump,5.98318
+json,B,EGCL,unknown,jcc,5.95866
+json,B,EGCL,unknown,compare,5.51727
+json,B,EGCL,bindings,stack read,5.14945
+json,B,EGCL,external,stack read,5.10041
+json,B,EGCL,install,return,4.24217
+json,B,EGCL,GC,return,4.19313
+json,B,EGCL,install,stack write,3.82531
+json,B,EGCL,install,call,3.72722
+json,B,EGCL,unknown,frame,3.53105
+json,B,EGCL,GC,immediate,3.53105
+json,B,EGCL,numbers,return,3.33488
+json,B,EGCL,external,jump,2.59925
+json,B,EGCL,unknown,reg,2.20691
+json,B,EGCL,unknown,other,2.15787
+json,B,EGCL,unknown,call,2.13335
+json,B,EGCL,external,call,1.71649
+json,B,EGCL,unknown,jump,1.39771
+json,B,EGCL,external,immediate,1.32415
+json,B,EGCL,unknown,immediate,0.83372
+json,B,EGCL,unknown,write,0.73564
+json,B,EGCL,unknown,bit,0.49042
+json,B,EGCL,unknown,return,0.19617
+json,B,SBCL,Lisp,compare,1126.93341
+json,B,SBCL,Lisp,jcc,1121.90216
+json,B,SBCL,Lisp,other,855.00761
+json,B,SBCL,Lisp,read,810.37221
+json,B,SBCL,Lisp,reg,793.37472
+json,B,SBCL,Lisp,frame,724.46691
+json,B,SBCL,Lisp,stack read,488.4058
+json,B,SBCL,Lisp,stack write,484.97231
+json,B,SBCL,Lisp,bit,406.03598
+json,B,SBCL,Lisp,write,374.21668
+json,B,SBCL,Lisp,jump,216.81995
+json,B,SBCL,Lisp,immediate,161.91807
+json,B,SBCL,runtime,compare,138.73349
+json,B,SBCL,runtime,jcc,137.81563
+json,B,SBCL,Lisp,call,127.58314
+json,B,SBCL,Lisp,return,116.16083
+json,B,SBCL,runtime,read,111.50352
+json,B,SBCL,runtime,other,110.68764
+json,B,SBCL,runtime,reg,102.49485
+json,B,SBCL,runtime,bit,66.25621
+json,B,SBCL,runtime,frame,61.73487
+json,B,SBCL,runtime,write,33.859
+json,B,SBCL,unknown,jcc,28.82774
+json,B,SBCL,unknown,compare,25.46224
+json,B,SBCL,unknown,read,20.83892
+json,B,SBCL,runtime,jump,18.2553
+json,B,SBCL,runtime,call,17.5754
+json,B,SBCL,runtime,return,16.48756
+json,B,SBCL,external,jcc,14.1759
+json,B,SBCL,external,compare,13.59799
+json,B,SBCL,unknown,other,13.39402
+json,B,SBCL,unknown,reg,12.30618
+json,B,SBCL,external,other,11.21834
+json,B,SBCL,unknown,jump,11.08236
+json,B,SBCL,runtime,immediate,10.70842
+json,B,SBCL,external,read,9.96053
+json,B,SBCL,unknown,frame,9.85854
+json,B,SBCL,unknown,bit,9.68857
+json,B,SBCL,external,write,9.55259
+json,B,SBCL,unknown,write,8.39676
+json,B,SBCL,external,reg,6.05111
+json,B,SBCL,unknown,return,5.98312
+json,B,SBCL,external,return,4.62332
+json,B,SBCL,runtime,stack write,4.58932
+json,B,SBCL,runtime,stack read,4.0794
+json,B,SBCL,external,bit,2.10769
+json,B,SBCL,external,frame,1.46178
+json,B,SBCL,external,immediate,1.18982
+json,B,SBCL,unknown,immediate,0.61191
+json,B,SBCL,external,stack read,0.37395
+json,B,SBCL,unknown,call,0.30595
+json,B,SBCL,external,stack write,0.27196
+json,B,SBCL,external,jump,0.16997
+json,B,SBCL,unknown,stack read,0.16997
+json,B,SBCL,external,call,0.10199
+babel,A,EGCL,T2,jcc,436.27918
+babel,A,EGCL,T2,reg,396.51439
+babel,A,EGCL,T2,compare,354.76938
+babel,A,EGCL,T2,jump,207.55397
+babel,A,EGCL,T2,bit,168.82708
+babel,A,EGCL,T2,immediate,164.06091
+babel,A,EGCL,T2,stack write,147.91873
+babel,A,EGCL,T2,other,117.43023
+babel,A,EGCL,T2,stack read,97.70318
+babel,A,EGCL,T2,read,88.65223
+babel,A,EGCL,T2,write,14.97795
+babel,A,EGCL,packets,frame,10.90143
+babel,A,EGCL,allocate,write,6.1455
+babel,A,EGCL,allocate,other,6.04307
+babel,A,EGCL,packets,other,5.1349
+babel,A,EGCL,packets,read,4.50328
+babel,A,EGCL,packets,compare,4.39745
+babel,A,EGCL,packets,jcc,4.39745
+babel,A,EGCL,packets,write,3.19566
+babel,A,EGCL,allocate,jcc,3.07275
+babel,A,EGCL,packets,reg,2.16799
+babel,A,EGCL,packets,return,1.45443
+babel,A,EGCL,external,other,1.33494
+babel,A,EGCL,T2,call,1.16765
+babel,A,EGCL,packets,immediate,1.09595
+babel,A,EGCL,T1,jcc,1.01742
+babel,A,EGCL,T1,stack read,1.01742
+babel,A,EGCL,T1,compare,0.93548
+babel,A,EGCL,T1,stack write,0.87403
+babel,A,EGCL,packets,bit,0.69649
+babel,A,EGCL,external,read,0.53261
+babel,A,EGCL,T1,reg,0.39946
+babel,A,EGCL,T1,read,0.39263
+babel,A,EGCL,packets,call,0.3858
+babel,A,EGCL,T1,bit,0.33117
+babel,A,EGCL,external,jcc,0.32435
+babel,A,EGCL,GC,frame,0.29703
+babel,A,EGCL,install,other,0.28338
+babel,A,EGCL,install,frame,0.25606
+babel,A,EGCL,T2,frame,0.22534
+babel,A,EGCL,T1,jump,0.21509
+babel,A,EGCL,install,compare,0.21168
+babel,A,EGCL,runtime,jcc,0.20485
+babel,A,EGCL,install,jcc,0.19802
+babel,A,EGCL,runtime,compare,0.19461
+babel,A,EGCL,external,compare,0.17754
+babel,A,EGCL,install,bit,0.17754
+babel,A,EGCL,install,read,0.17754
+babel,A,EGCL,T1,other,0.17071
+babel,A,EGCL,T1,immediate,0.16388
+babel,A,EGCL,install,reg,0.15705
+babel,A,EGCL,runtime,read,0.15022
+babel,A,EGCL,GC,reg,0.13315
+babel,A,EGCL,runtime,frame,0.12291
+babel,A,EGCL,T1,frame,0.10925
+babel,A,EGCL,allocate,compare,0.10243
+babel,A,EGCL,runtime,write,0.08535
+babel,A,EGCL,runtime,other,0.06146
+babel,A,EGCL,GC,other,0.06146
+babel,A,EGCL,GC,read,0.05121
+babel,A,EGCL,GC,compare,0.04097
+babel,A,EGCL,GC,jcc,0.04097
+babel,A,EGCL,install,jump,0.03756
+babel,A,EGCL,runtime,jump,0.03756
+babel,A,EGCL,T2,return,0.03414
+babel,A,EGCL,runtime,bit,0.03414
+babel,A,EGCL,runtime,return,0.03414
+babel,A,EGCL,runtime,reg,0.03414
+babel,A,EGCL,T1,write,0.03073
+babel,A,EGCL,external,write,0.02731
+babel,A,EGCL,T1,call,0.02731
+babel,A,EGCL,runtime,call,0.0239
+babel,A,EGCL,GC,call,0.02048
+babel,A,EGCL,GC,bit,0.02048
+babel,A,EGCL,GC,jump,0.02048
+babel,A,EGCL,T1,return,0.01707
+babel,A,EGCL,install,return,0.01707
+babel,A,EGCL,external,reg,0.01707
+babel,A,EGCL,external,return,0.01707
+babel,A,EGCL,install,call,0.01707
+babel,A,EGCL,install,stack write,0.01707
+babel,A,EGCL,GC,return,0.01024
+babel,A,EGCL,GC,stack read,0.01024
+babel,A,EGCL,runtime,stack write,0.01024
+babel,A,EGCL,runtime,immediate,0.01024
+babel,A,EGCL,external,bit,0.00683
+babel,A,SBCL,Lisp,reg,136.17257
+babel,A,SBCL,Lisp,jcc,128.82295
+babel,A,SBCL,Lisp,compare,121.36188
+babel,A,SBCL,Lisp,other,94.41225
+babel,A,SBCL,Lisp,bit,79.65347
+babel,A,SBCL,Lisp,read,33.30536
+babel,A,SBCL,Lisp,write,15.43817
+babel,A,SBCL,Lisp,immediate,9.73893
+babel,A,SBCL,Lisp,stack read,8.85344
+babel,A,SBCL,Lisp,jump,6.88244
+babel,A,SBCL,external,other,1.89313
+babel,A,SBCL,Lisp,frame,1.25191
+babel,A,SBCL,Lisp,stack write,1.07176
+babel,A,SBCL,runtime,compare,0.94962
+babel,A,SBCL,runtime,jcc,0.92672
+babel,A,SBCL,external,read,0.79389
+babel,A,SBCL,runtime,other,0.76489
+babel,A,SBCL,runtime,reg,0.53588
+babel,A,SBCL,runtime,read,0.52977
+babel,A,SBCL,external,jcc,0.42748
+babel,A,SBCL,runtime,bit,0.28702
+babel,A,SBCL,Lisp,call,0.27328
+babel,A,SBCL,Lisp,return,0.25954
+babel,A,SBCL,external,compare,0.24427
+babel,A,SBCL,runtime,frame,0.12672
+babel,A,SBCL,runtime,call,0.08092
+babel,A,SBCL,runtime,return,0.07939
+babel,A,SBCL,external,write,0.06107
+babel,A,SBCL,runtime,stack write,0.05801
+babel,A,SBCL,runtime,stack read,0.05649
+babel,A,SBCL,external,reg,0.03053
+babel,A,SBCL,external,return,0.03053
+babel,A,SBCL,runtime,jump,0.02901
+babel,A,SBCL,unknown,jump,0.02748
+babel,A,SBCL,runtime,immediate,0.02595
+babel,A,SBCL,runtime,write,0.00153
+babel,B,EGCL,T2,jcc,462.93632
+babel,B,EGCL,T2,reg,421.8523
+babel,B,EGCL,T2,compare,378.55255
+babel,B,EGCL,T2,jump,207.21153
+babel,B,EGCL,T2,bit,181.47405
+babel,B,EGCL,T2,immediate,169.08091
+babel,B,EGCL,T2,stack write,142.12325
+babel,B,EGCL,T2,other,124.07845
+babel,B,EGCL,T2,stack read,90.13803
+babel,B,EGCL,T2,read,86.43035
+babel,B,EGCL,T2,write,19.387
+babel,B,EGCL,packets,frame,12.06869
+babel,B,EGCL,packets,other,5.8014
+babel,B,EGCL,packets,read,4.99719
+babel,B,EGCL,packets,compare,4.90845
+babel,B,EGCL,packets,jcc,4.90845
+babel,B,EGCL,packets,write,3.66886
+babel,B,EGCL,allocate,write,2.95894
+babel,B,EGCL,allocate,other,2.93675
+babel,B,EGCL,packets,reg,2.40986
+babel,B,EGCL,T1,jcc,1.62506
+babel,B,EGCL,T1,stack write,1.62228
+babel,B,EGCL,packets,return,1.60842
+babel,B,EGCL,T1,stack read,1.56128
+babel,B,EGCL,allocate,jcc,1.51413
+babel,B,EGCL,T1,compare,1.49749
+babel,B,EGCL,external,other,1.4448
+babel,B,EGCL,T2,call,1.30892
+babel,B,EGCL,packets,immediate,1.20077
+babel,B,EGCL,packets,bit,0.80976
+babel,B,EGCL,T1,read,0.72101
+babel,B,EGCL,external,read,0.61009
+babel,B,EGCL,T1,reg,0.60177
+babel,B,EGCL,T2,frame,0.5574
+babel,B,EGCL,T1,bit,0.52412
+babel,B,EGCL,packets,call,0.41597
+babel,B,EGCL,install,frame,0.39101
+babel,B,EGCL,external,jcc,0.33555
+babel,B,EGCL,install,other,0.33555
+babel,B,EGCL,T1,jump,0.33278
+babel,B,EGCL,install,compare,0.29118
+babel,B,EGCL,install,jcc,0.26622
+babel,B,EGCL,T1,immediate,0.26067
+babel,B,EGCL,install,bit,0.24404
+babel,B,EGCL,GC,frame,0.24126
+babel,B,EGCL,install,reg,0.2274
+babel,B,EGCL,T1,other,0.22462
+babel,B,EGCL,install,read,0.22185
+babel,B,EGCL,external,compare,0.19689
+babel,B,EGCL,runtime,jcc,0.18303
+babel,B,EGCL,runtime,compare,0.17471
+babel,B,EGCL,runtime,other,0.17471
+babel,B,EGCL,T1,frame,0.1553
+babel,B,EGCL,GC,reg,0.10815
+babel,B,EGCL,runtime,frame,0.09983
+babel,B,EGCL,allocate,compare,0.09429
+babel,B,EGCL,runtime,stack write,0.09151
+babel,B,EGCL,runtime,stack read,0.08319
+babel,B,EGCL,runtime,read,0.08319
+babel,B,EGCL,T2,return,0.07765
+babel,B,EGCL,external,write,0.05546
+babel,B,EGCL,install,jump,0.05269
+babel,B,EGCL,GC,other,0.04992
+babel,B,EGCL,T1,write,0.04437
+babel,B,EGCL,GC,read,0.0416
+babel,B,EGCL,allocate,frame,0.03882
+babel,B,EGCL,T1,call,0.03605
+babel,B,EGCL,allocate,bit,0.03605
+babel,B,EGCL,allocate,reg,0.03605
+babel,B,EGCL,T1,return,0.03328
+babel,B,EGCL,GC,jcc,0.03328
+babel,B,EGCL,GC,compare,0.03328
+babel,B,EGCL,install,return,0.03051
+babel,B,EGCL,external,reg,0.03051
+babel,B,EGCL,external,return,0.03051
+babel,B,EGCL,install,stack write,0.02218
+babel,B,EGCL,allocate,read,0.02218
+babel,B,EGCL,install,call,0.01941
+babel,B,EGCL,GC,call,0.01664
+babel,B,EGCL,GC,bit,0.01664
+babel,B,EGCL,GC,jump,0.01664
+babel,B,EGCL,allocate,immediate,0.01109
+babel,B,EGCL,GC,return,0.00832
+babel,B,EGCL,GC,stack read,0.00832
+babel,B,EGCL,runtime,return,0.00832
+babel,B,EGCL,runtime,write,0.00832
+babel,B,EGCL,runtime,jump,0.00832
+babel,B,EGCL,runtime,reg,0.00832
+babel,B,EGCL,runtime,bit,0.00832
+babel,B,EGCL,runtime,immediate,0.00832
+babel,B,EGCL,allocate,call,0.00277
+babel,B,EGCL,allocate,jump,0.00277
+babel,B,SBCL,Lisp,reg,143.08063
+babel,B,SBCL,Lisp,jcc,130.83036
+babel,B,SBCL,Lisp,compare,124.23032
+babel,B,SBCL,Lisp,other,100.66927
+babel,B,SBCL,Lisp,bit,93.28853
+babel,B,SBCL,Lisp,read,36.10097
+babel,B,SBCL,Lisp,write,15.3099
+babel,B,SBCL,Lisp,immediate,8.39376
+babel,B,SBCL,Lisp,jump,7.32194
+babel,B,SBCL,Lisp,stack read,6.9279
+babel,B,SBCL,runtime,compare,1.15563
+babel,B,SBCL,runtime,jcc,1.14828
+babel,B,SBCL,runtime,other,0.94538
+babel,B,SBCL,external,other,0.91745
+babel,B,SBCL,Lisp,frame,0.78071
+babel,B,SBCL,Lisp,stack write,0.65133
+babel,B,SBCL,runtime,read,0.64692
+babel,B,SBCL,runtime,reg,0.44108
+babel,B,SBCL,external,read,0.38815
+babel,B,SBCL,runtime,bit,0.29994
+babel,B,SBCL,external,jcc,0.21172
+babel,B,SBCL,Lisp,call,0.17496
+babel,B,SBCL,Lisp,return,0.16026
+babel,B,SBCL,external,compare,0.1235
+babel,B,SBCL,runtime,stack read,0.08969
+babel,B,SBCL,runtime,stack write,0.08675
+babel,B,SBCL,runtime,call,0.08675
+babel,B,SBCL,runtime,return,0.08528
+babel,B,SBCL,runtime,frame,0.06469
+babel,B,SBCL,runtime,jump,0.05293
+babel,B,SBCL,runtime,immediate,0.04705
+babel,B,SBCL,runtime,write,0.03823
+babel,B,SBCL,external,write,0.03529
+babel,B,SBCL,unknown,jump,0.01911
+babel,B,SBCL,external,reg,0.01764
+babel,B,SBCL,external,return,0.01764
+ppcre,A,EGCL,T1,stack write,552.60199
+ppcre,A,EGCL,T2,jcc,487.58015
+ppcre,A,EGCL,T2,compare,468.42187
+ppcre,A,EGCL,T1,stack read,392.6903
+ppcre,A,EGCL,T2,stack write,382.96938
+ppcre,A,EGCL,T1,jcc,315.96264
+ppcre,A,EGCL,T2,reg,307.31778
+ppcre,A,EGCL,T1,compare,297.01521
+ppcre,A,EGCL,T2,stack read,254.29987
+ppcre,A,EGCL,T2,read,240.28924
+ppcre,A,EGCL,T2,bit,214.98721
+ppcre,A,EGCL,runtime,compare,173.55152
+ppcre,A,EGCL,runtime,frame,170.97042
+ppcre,A,EGCL,T1,read,169.11639
+ppcre,A,EGCL,runtime,jcc,147.15162
+ppcre,A,EGCL,runtime,other,145.01403
+ppcre,A,EGCL,runtime,read,126.07387
+ppcre,A,EGCL,packets,frame,121.20977
+ppcre,A,EGCL,T1,bit,120.87532
+ppcre,A,EGCL,T1,reg,119.72655
+ppcre,A,EGCL,T2,frame,118.68684
+ppcre,A,EGCL,T2,other,118.28696
+ppcre,A,EGCL,runtime,reg,117.86526
+ppcre,A,EGCL,T1,frame,111.00899
+ppcre,A,EGCL,T2,jump,93.31938
+ppcre,A,EGCL,packets,other,85.96871
+ppcre,A,EGCL,runtime,bit,85.95417
+ppcre,A,EGCL,T1,immediate,73.84846
+ppcre,A,EGCL,packets,compare,65.7489
+ppcre,A,EGCL,packets,jcc,65.59622
+ppcre,A,EGCL,T2,immediate,63.79309
+ppcre,A,EGCL,packets,read,62.66613
+ppcre,A,EGCL,T1,jump,62.49163
+ppcre,A,EGCL,T1,other,55.05371
+ppcre,A,EGCL,install,other,46.50337
+ppcre,A,EGCL,runtime,jump,44.00952
+ppcre,A,EGCL,install,frame,40.30874
+ppcre,A,EGCL,packets,reg,35.86634
+ppcre,A,EGCL,install,compare,35.24833
+ppcre,A,EGCL,bindings,frame,33.10348
+ppcre,A,EGCL,install,jcc,32.52182
+ppcre,A,EGCL,packets,write,30.15158
+ppcre,A,EGCL,T1,call,28.96645
+ppcre,A,EGCL,install,bit,28.12305
+ppcre,A,EGCL,control,frame,27.77406
+ppcre,A,EGCL,T2,call,26.82887
+ppcre,A,EGCL,bindings,compare,25.89822
+ppcre,A,EGCL,install,read,25.70191
+ppcre,A,EGCL,bindings,jcc,25.38927
+ppcre,A,EGCL,install,reg,25.31656
+ppcre,A,EGCL,allocate,frame,23.76791
+ppcre,A,EGCL,runtime,immediate,23.30985
+ppcre,A,EGCL,runtime,write,22.66276
+ppcre,A,EGCL,numbers,frame,22.03021
+ppcre,A,EGCL,numbers,compare,20.16891
+ppcre,A,EGCL,bindings,reg,20.1471
+ppcre,A,EGCL,bindings,other,20.11802
+ppcre,A,EGCL,runtime,return,20.01623
+ppcre,A,EGCL,control,other,19.26007
+ppcre,A,EGCL,external,jcc,19.04922
+ppcre,A,EGCL,allocate,compare,18.76567
+ppcre,A,EGCL,T2,return,18.37305
+ppcre,A,EGCL,numbers,jcc,18.30761
+ppcre,A,EGCL,external,compare,18.30034
+ppcre,A,EGCL,numbers,reg,18.14039
+ppcre,A,EGCL,allocate,jcc,17.85683
+ppcre,A,EGCL,bindings,bit,16.82439
+ppcre,A,EGCL,packets,bit,16.34453
+ppcre,A,EGCL,control,read,16.01007
+ppcre,A,EGCL,allocate,other,15.79195
+ppcre,A,EGCL,T1,return,15.72652
+ppcre,A,EGCL,numbers,other,15.39933
+ppcre,A,EGCL,external,other,14.71589
+ppcre,A,EGCL,control,stack write,14.48323
+ppcre,A,EGCL,external,read,14.38144
+ppcre,A,EGCL,control,compare,14.20694
+ppcre,A,EGCL,numbers,bit,13.58893
+ppcre,A,EGCL,bindings,read,13.39989
+ppcre,A,EGCL,packets,stack read,13.33446
+ppcre,A,EGCL,T1,write,13.08725
+ppcre,A,EGCL,runtime,call,12.76007
+ppcre,A,EGCL,allocate,reg,12.7528
+ppcre,A,EGCL,packets,immediate,12.07663
+ppcre,A,EGCL,packets,return,11.97484
+ppcre,A,EGCL,external,write,11.50951
+ppcre,A,EGCL,control,jcc,10.62976
+ppcre,A,EGCL,packets,stack write,10.37528
+ppcre,A,EGCL,allocate,write,10.04083
+ppcre,A,EGCL,control,reg,9.99721
+ppcre,A,EGCL,packets,jump,9.85179
+ppcre,A,EGCL,control,stack read,9.01566
+ppcre,A,EGCL,allocate,read,8.94296
+ppcre,A,EGCL,bindings,write,8.32495
+ppcre,A,EGCL,runtime,stack write,8.07047
+ppcre,A,EGCL,control,write,7.56152
+ppcre,A,EGCL,allocate,bit,7.14709
+ppcre,A,EGCL,external,reg,6.84173
+ppcre,A,EGCL,external,bit,6.69631
+ppcre,A,EGCL,control,bit,6.07103
+ppcre,A,EGCL,numbers,read,5.66387
+ppcre,A,EGCL,install,jump,5.5839
+ppcre,A,EGCL,packets,call,5.39486
+ppcre,A,EGCL,control,jump,5.19128
+ppcre,A,EGCL,external,return,4.66779
+ppcre,A,EGCL,runtime,stack read,4.4424
+ppcre,A,EGCL,bindings,immediate,4.04251
+ppcre,A,EGCL,bindings,return,3.83893
+ppcre,A,EGCL,GC,frame,3.70805
+ppcre,A,EGCL,allocate,jump,3.64262
+ppcre,A,EGCL,T2,write,2.90828
+ppcre,A,EGCL,control,immediate,2.90101
+ppcre,A,EGCL,numbers,jump,2.8283
+ppcre,A,EGCL,install,stack write,2.69743
+ppcre,A,EGCL,install,return,2.67562
+ppcre,A,EGCL,numbers,immediate,2.60291
+ppcre,A,EGCL,allocate,immediate,2.38479
+ppcre,A,EGCL,install,call,2.37025
+ppcre,A,EGCL,numbers,stack write,2.35571
+ppcre,A,EGCL,control,return,1.83221
+ppcre,A,EGCL,GC,reg,1.79586
+ppcre,A,EGCL,bindings,call,1.70134
+ppcre,A,EGCL,allocate,return,1.62136
+ppcre,A,EGCL,numbers,return,1.6141
+ppcre,A,EGCL,numbers,write,1.54866
+ppcre,A,EGCL,bindings,jump,1.45414
+ppcre,A,EGCL,numbers,stack read,1.39597
+ppcre,A,EGCL,allocate,call,1.37416
+ppcre,A,EGCL,numbers,call,1.33054
+ppcre,A,EGCL,GC,other,0.91611
+ppcre,A,EGCL,control,call,0.85794
+ppcre,A,EGCL,GC,jcc,0.72707
+ppcre,A,EGCL,GC,compare,0.71253
+ppcre,A,EGCL,GC,read,0.69072
+ppcre,A,EGCL,GC,bit,0.33445
+ppcre,A,EGCL,GC,stack read,0.31991
+ppcre,A,EGCL,GC,jump,0.30537
+ppcre,A,EGCL,GC,call,0.29083
+ppcre,A,EGCL,GC,stack write,0.13087
+ppcre,A,EGCL,GC,return,0.13087
+ppcre,A,EGCL,GC,immediate,0.03635
+ppcre,A,EGCL,GC,write,0.02181
+ppcre,A,SBCL,Lisp,compare,319.01916
+ppcre,A,SBCL,Lisp,jcc,311.99288
+ppcre,A,SBCL,Lisp,other,261.97528
+ppcre,A,SBCL,Lisp,reg,228.64105
+ppcre,A,SBCL,Lisp,read,202.34392
+ppcre,A,SBCL,Lisp,frame,146.40432
+ppcre,A,SBCL,Lisp,stack read,133.9324
+ppcre,A,SBCL,Lisp,bit,109.11848
+ppcre,A,SBCL,Lisp,stack write,109.10765
+ppcre,A,SBCL,Lisp,write,93.23627
+ppcre,A,SBCL,Lisp,jump,51.13271
+ppcre,A,SBCL,Lisp,immediate,37.82716
+ppcre,A,SBCL,Lisp,call,27.35811
+ppcre,A,SBCL,Lisp,return,26.0806
+ppcre,A,SBCL,unknown,jcc,7.57842
+ppcre,A,SBCL,unknown,other,6.56075
+ppcre,A,SBCL,unknown,compare,5.53225
+ppcre,A,SBCL,unknown,reg,4.28722
+ppcre,A,SBCL,unknown,read,4.2764
+ppcre,A,SBCL,unknown,bit,3.9083
+ppcre,A,SBCL,unknown,return,2.98806
+ppcre,A,SBCL,runtime,compare,2.45757
+ppcre,A,SBCL,unknown,write,2.31683
+ppcre,A,SBCL,runtime,jcc,2.31683
+ppcre,A,SBCL,external,jcc,2.2194
+ppcre,A,SBCL,external,compare,1.78634
+ppcre,A,SBCL,runtime,other,1.75386
+ppcre,A,SBCL,runtime,reg,1.52651
+ppcre,A,SBCL,runtime,read,1.42907
+ppcre,A,SBCL,unknown,frame,1.28833
+ppcre,A,SBCL,external,other,1.25585
+ppcre,A,SBCL,unknown,jump,1.24503
+ppcre,A,SBCL,runtime,bit,0.76867
+ppcre,A,SBCL,external,read,0.66041
+ppcre,A,SBCL,external,bit,0.50884
+ppcre,A,SBCL,external,write,0.45471
+ppcre,A,SBCL,external,return,0.42223
+ppcre,A,SBCL,external,reg,0.4114
+ppcre,A,SBCL,unknown,stack read,0.30314
+ppcre,A,SBCL,runtime,return,0.22735
+ppcre,A,SBCL,runtime,call,0.22735
+ppcre,A,SBCL,runtime,frame,0.2057
+ppcre,A,SBCL,runtime,stack write,0.18405
+ppcre,A,SBCL,runtime,stack read,0.09744
+ppcre,A,SBCL,runtime,immediate,0.08661
+ppcre,A,SBCL,runtime,jump,0.03248
+ppcre,B,EGCL,T1,stack write,555.58879
+ppcre,B,EGCL,T2,jcc,488.37437
+ppcre,B,EGCL,T2,compare,469.26639
+ppcre,B,EGCL,T1,stack read,397.93519
+ppcre,B,EGCL,T2,stack write,379.51411
+ppcre,B,EGCL,T1,jcc,319.53538
+ppcre,B,EGCL,T2,reg,305.18931
+ppcre,B,EGCL,T1,compare,300.09787
+ppcre,B,EGCL,T2,stack read,253.58801
+ppcre,B,EGCL,T2,read,242.74608
+ppcre,B,EGCL,T2,bit,217.68803
+ppcre,B,EGCL,runtime,compare,185.33859
+ppcre,B,EGCL,runtime,frame,182.13614
+ppcre,B,EGCL,T1,read,171.47521
+ppcre,B,EGCL,runtime,jcc,156.83211
+ppcre,B,EGCL,runtime,other,154.27942
+ppcre,B,EGCL,runtime,read,134.14109
+ppcre,B,EGCL,runtime,reg,122.67259
+ppcre,B,EGCL,T1,reg,121.25237
+ppcre,B,EGCL,T1,bit,121.12241
+ppcre,B,EGCL,T2,other,119.86464
+ppcre,B,EGCL,T2,frame,118.47227
+ppcre,B,EGCL,packets,frame,111.36653
+ppcre,B,EGCL,T1,frame,111.02308
+ppcre,B,EGCL,T2,jump,94.47242
+ppcre,B,EGCL,runtime,bit,90.30923
+ppcre,B,EGCL,T1,immediate,74.17164
+ppcre,B,EGCL,packets,other,72.25017
+ppcre,B,EGCL,T2,immediate,63.65923
+ppcre,B,EGCL,T1,jump,62.55926
+ppcre,B,EGCL,packets,jcc,57.21255
+ppcre,B,EGCL,packets,read,56.46531
+ppcre,B,EGCL,T1,other,56.28895
+ppcre,B,EGCL,packets,compare,56.24253
+ppcre,B,EGCL,runtime,jump,45.76726
+ppcre,B,EGCL,install,other,39.1767
+ppcre,B,EGCL,control,frame,34.04813
+ppcre,B,EGCL,install,frame,33.81607
+ppcre,B,EGCL,bindings,frame,33.49118
+ppcre,B,EGCL,packets,reg,33.06419
+ppcre,B,EGCL,install,compare,29.27694
+ppcre,B,EGCL,T1,call,28.78032
+ppcre,B,EGCL,packets,write,27.35546
+ppcre,B,EGCL,T2,call,27.08163
+ppcre,B,EGCL,install,jcc,27.02593
+ppcre,B,EGCL,runtime,immediate,24.62641
+ppcre,B,EGCL,bindings,compare,24.49182
+ppcre,B,EGCL,bindings,jcc,24.1298
+ppcre,B,EGCL,runtime,write,24.12516
+ppcre,B,EGCL,control,other,23.50787
+ppcre,B,EGCL,install,bit,23.41041
+ppcre,B,EGCL,allocate,frame,23.19691
+ppcre,B,EGCL,numbers,frame,21.73492
+ppcre,B,EGCL,install,read,21.57712
+ppcre,B,EGCL,runtime,return,21.09907
+ppcre,B,EGCL,install,reg,21.01089
+ppcre,B,EGCL,numbers,compare,20.76954
+ppcre,B,EGCL,bindings,reg,20.58389
+ppcre,B,EGCL,control,read,19.53962
+ppcre,B,EGCL,T2,return,19.07085
+ppcre,B,EGCL,numbers,jcc,18.92233
+ppcre,B,EGCL,numbers,reg,18.82486
+ppcre,B,EGCL,allocate,compare,18.435
+ppcre,B,EGCL,bindings,other,17.75274
+ppcre,B,EGCL,control,stack write,17.65527
+ppcre,B,EGCL,external,jcc,17.31646
+ppcre,B,EGCL,control,compare,17.18651
+ppcre,B,EGCL,allocate,jcc,16.97301
+ppcre,B,EGCL,bindings,bit,16.66205
+ppcre,B,EGCL,external,compare,16.57851
+ppcre,B,EGCL,numbers,other,16.19328
+ppcre,B,EGCL,T1,return,15.91945
+ppcre,B,EGCL,allocate,other,14.72201
+ppcre,B,EGCL,T1,write,14.32751
+ppcre,B,EGCL,numbers,bit,14.2254
+ppcre,B,EGCL,packets,bit,14.18363
+ppcre,B,EGCL,external,other,13.66381
+ppcre,B,EGCL,runtime,call,13.00475
+ppcre,B,EGCL,bindings,read,13.00011
+ppcre,B,EGCL,external,read,12.99547
+ppcre,B,EGCL,control,jcc,12.86087
+ppcre,B,EGCL,allocate,reg,12.21574
+ppcre,B,EGCL,control,reg,12.08114
+ppcre,B,EGCL,packets,immediate,11.42673
+ppcre,B,EGCL,packets,return,11.06007
+ppcre,B,EGCL,control,stack read,10.58202
+ppcre,B,EGCL,external,write,10.22001
+ppcre,B,EGCL,packets,stack read,10.16431
+ppcre,B,EGCL,allocate,write,9.24999
+ppcre,B,EGCL,control,write,9.10611
+ppcre,B,EGCL,packets,jump,9.06898
+ppcre,B,EGCL,bindings,write,8.97152
+ppcre,B,EGCL,allocate,read,8.6884
+ppcre,B,EGCL,packets,stack write,8.43777
+ppcre,B,EGCL,runtime,stack write,8.27533
+ppcre,B,EGCL,control,bit,7.60235
+ppcre,B,EGCL,allocate,bit,6.42347
+ppcre,B,EGCL,external,bit,6.33993
+ppcre,B,EGCL,external,reg,6.20069
+ppcre,B,EGCL,control,jump,6.20069
+ppcre,B,EGCL,numbers,read,5.75978
+ppcre,B,EGCL,packets,call,5.56485
+ppcre,B,EGCL,runtime,stack read,4.69693
+ppcre,B,EGCL,install,jump,4.68765
+ppcre,B,EGCL,bindings,immediate,4.4788
+ppcre,B,EGCL,external,return,4.20032
+ppcre,B,EGCL,bindings,return,4.12606
+ppcre,B,EGCL,control,immediate,3.62481
+ppcre,B,EGCL,GC,frame,3.50878
+ppcre,B,EGCL,allocate,jump,3.46236
+ppcre,B,EGCL,numbers,jump,2.80795
+ppcre,B,EGCL,numbers,immediate,2.77082
+ppcre,B,EGCL,numbers,stack write,2.63622
+ppcre,B,EGCL,T2,write,2.42737
+ppcre,B,EGCL,install,return,2.27421
+ppcre,B,EGCL,control,return,2.26957
+ppcre,B,EGCL,allocate,immediate,2.26028
+ppcre,B,EGCL,install,stack write,2.23708
+ppcre,B,EGCL,install,call,2.0375
+ppcre,B,EGCL,allocate,return,1.7219
+ppcre,B,EGCL,bindings,call,1.68477
+ppcre,B,EGCL,GC,reg,1.67549
+ppcre,B,EGCL,bindings,jump,1.60587
+ppcre,B,EGCL,numbers,write,1.60587
+ppcre,B,EGCL,numbers,return,1.52233
+ppcre,B,EGCL,numbers,stack read,1.50376
+ppcre,B,EGCL,numbers,call,1.43414
+ppcre,B,EGCL,allocate,call,1.30883
+ppcre,B,EGCL,control,call,0.96538
+ppcre,B,EGCL,GC,other,0.87255
+ppcre,B,EGCL,GC,compare,0.67762
+ppcre,B,EGCL,GC,jcc,0.6637
+ppcre,B,EGCL,GC,read,0.61264
+ppcre,B,EGCL,GC,bit,0.36202
+ppcre,B,EGCL,GC,jump,0.25991
+ppcre,B,EGCL,GC,call,0.25527
+ppcre,B,EGCL,GC,stack read,0.16244
+ppcre,B,EGCL,GC,return,0.12067
+ppcre,B,EGCL,GC,stack write,0.04177
+ppcre,B,EGCL,GC,immediate,0.01857
+ppcre,B,EGCL,GC,write,0.01857
+ppcre,B,SBCL,Lisp,compare,313.62052
+ppcre,B,SBCL,Lisp,jcc,306.44611
+ppcre,B,SBCL,Lisp,other,253.33504
+ppcre,B,SBCL,Lisp,reg,232.17902
+ppcre,B,SBCL,Lisp,read,192.24711
+ppcre,B,SBCL,Lisp,frame,148.7518
+ppcre,B,SBCL,Lisp,stack read,139.91129
+ppcre,B,SBCL,Lisp,stack write,113.08374
+ppcre,B,SBCL,Lisp,bit,111.97527
+ppcre,B,SBCL,Lisp,write,84.7873
+ppcre,B,SBCL,Lisp,jump,51.955
+ppcre,B,SBCL,Lisp,immediate,38.17061
+ppcre,B,SBCL,Lisp,call,28.28964
+ppcre,B,SBCL,Lisp,return,25.60348
+ppcre,B,SBCL,unknown,jcc,7.56204
+ppcre,B,SBCL,unknown,other,6.18836
+ppcre,B,SBCL,unknown,compare,5.80074
+ppcre,B,SBCL,unknown,read,4.33185
+ppcre,B,SBCL,unknown,reg,4.26385
+ppcre,B,SBCL,unknown,bit,3.95103
+ppcre,B,SBCL,unknown,return,3.11458
+ppcre,B,SBCL,external,jcc,2.61815
+ppcre,B,SBCL,unknown,write,2.10812
+ppcre,B,SBCL,external,compare,2.08772
+ppcre,B,SBCL,runtime,compare,1.7069
+ppcre,B,SBCL,runtime,jcc,1.6525
+ppcre,B,SBCL,external,other,1.55049
+ppcre,B,SBCL,unknown,jump,1.53009
+ppcre,B,SBCL,runtime,other,1.27167
+ppcre,B,SBCL,unknown,frame,1.10846
+ppcre,B,SBCL,runtime,read,0.96566
+ppcre,B,SBCL,external,read,0.82285
+ppcre,B,SBCL,runtime,reg,0.75484
+ppcre,B,SBCL,external,bit,0.65964
+ppcre,B,SBCL,external,return,0.49643
+ppcre,B,SBCL,external,reg,0.49643
+ppcre,B,SBCL,external,write,0.48963
+ppcre,B,SBCL,runtime,bit,0.44203
+ppcre,B,SBCL,unknown,stack read,0.36722
+ppcre,B,SBCL,runtime,return,0.16321
+ppcre,B,SBCL,runtime,call,0.15641
+ppcre,B,SBCL,runtime,immediate,0.10881
+ppcre,B,SBCL,runtime,frame,0.10201
+ppcre,B,SBCL,runtime,stack read,0.0884
+ppcre,B,SBCL,runtime,stack write,0.0816
+ppcre,B,SBCL,runtime,jump,0.0612

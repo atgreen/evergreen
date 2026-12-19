@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="550" viewBox="0 0 1120 550" role="img" aria-labelledby="title desc"><title id="title">Where CL-JSON spends its extra instructions</title><desc id="desc">Billions per round trip. The lower four rows count generated Lisp only. Each instruction belongs to one row.</desc>
+<rect x="0" y="0" width="1120.0" height="550" rx="0" fill="#ffffff"/>
+<text x="30" y="43" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="27" fill="#1a3244">Where CL-JSON spends its extra instructions</text>
+<text x="30" y="73" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#475c70">Billions per round trip. The lower four rows count generated Lisp only. Each instruction belongs to one row.</text>
+<text x="290" y="118" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#1a3244">Launch A</text>
+<text x="703" y="118" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#1a3244">Launch B</text>
+<rect x="30" y="140" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="171" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">Runtime and external</text>
+<rect x="290" y="154" width="288.7" height="21" rx="3" fill="#6c4385"/>
+<text x="591" y="171" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">8.49</text>
+<rect x="703" y="154" width="295.8" height="21" rx="3" fill="#6c4385"/>
+<text x="1011" y="171" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">8.70</text>
+<rect x="30" y="198" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="229" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">Stack moves</text>
+<rect x="290" y="212" width="110.8" height="21" rx="3" fill="#c66923"/>
+<text x="413" y="229" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">3.26</text>
+<rect x="703" y="212" width="104.7" height="21" rx="3" fill="#c66923"/>
+<text x="820" y="229" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">3.08</text>
+<rect x="30" y="256" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="287" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">Tests and branches</text>
+<rect x="290" y="270" width="99.5" height="21" rx="3" fill="#258c8e"/>
+<text x="401" y="287" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">2.93</text>
+<rect x="703" y="270" width="98.1" height="21" rx="3" fill="#258c8e"/>
+<text x="813" y="287" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">2.89</text>
+<rect x="30" y="314" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="345" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">Calls and frames</text>
+<rect x="290" y="328" width="10.9" height="21" rx="3" fill="#657989"/>
+<text x="313" y="345" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">0.32</text>
+<rect x="703" y="328" width="8.5" height="21" rx="3" fill="#657989"/>
+<text x="723" y="345" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">0.25</text>
+<rect x="30" y="372" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="403" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">Other generated</text>
+<rect x="290" y="386" width="58.0" height="21" rx="3" fill="#b6c5d3"/>
+<text x="360" y="403" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">1.71</text>
+<rect x="703" y="386" width="50.8" height="21" rx="3" fill="#b6c5d3"/>
+<text x="766" y="403" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="600" font-size="17" fill="#1a3244">1.49</text>
+<text x="290" y="461" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="18" fill="#1a3244">16.72 B extra</text>
+<text x="703" y="461" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="18" fill="#1a3244">16.69 B extra</text>
+<text x="30" y="461" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="18" fill="#1a3244">Measured difference</text>
+<text x="30" y="500" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="15" fill="#475c70">Bars estimate executed paths from hardware branch samples. Totals come from separate instruction counters.</text>
+<text x="30" y="525" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="15" fill="#475c70">Unmapped code and sampling differences are listed in the data. Instruction counts do not predict time saved.</text>
+</svg>

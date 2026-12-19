@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="696" viewBox="0 0 1120 696" role="img" aria-labelledby="title desc">
+<title id="title">Warmed requests with matched application promotion</title><desc id="desc">Two fresh launches compare default promotion, broader library promotion and SBCL. Times are medians per checked request. See the linked data for uncertainty.</desc>
+<rect width="1120" height="696" fill="#fff"/>
+<text x="32" y="42" font-family="system-ui,sans-serif" font-size="28" fill="#203344" font-weight="700">Does promoting more library code save time?</text>
+<text x="32" y="74" font-family="system-ui,sans-serif" font-size="17" fill="#516273" font-weight="400">Warmed median per validated request   ·   Shared x86-64 Linux   ·   Shorter is faster</text>
+<text x="218" y="116" font-family="system-ui,sans-serif" font-size="18" fill="#203344" font-weight="650">Launch A</text>
+<text x="668" y="116" font-family="system-ui,sans-serif" font-size="18" fill="#203344" font-weight="650">Launch B   ·   reversed startup order</text>
+<path d="M32 134H1088" stroke="#dce2e7"/>
+<text x="32" y="158" font-family="system-ui,sans-serif" font-size="20" fill="#203344" font-weight="700">CL-JSON</text>
+<text x="32" y="197" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">Default EGCL</text>
+<rect x="218" y="182" width="294.94" height="18" rx="3" fill="#148259"/>
+<text x="523" y="197" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">3.304 s</text>
+<rect x="668" y="182" width="293.17" height="18" rx="3" fill="#148259"/>
+<text x="971" y="197" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">3.284 s</text>
+<text x="32" y="228" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">Broader T2 trial</text>
+<rect x="218" y="213" width="293.42" height="18" rx="3" fill="#a05016"/>
+<text x="521" y="228" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">3.287 s</text>
+<rect x="668" y="213" width="310.00" height="18" rx="3" fill="#a05016"/>
+<text x="988" y="228" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">3.473 s</text>
+<text x="32" y="259" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">SBCL</text>
+<rect x="218" y="244" width="128.12" height="18" rx="3" fill="#386fb1"/>
+<text x="356" y="259" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">1.435 s</text>
+<rect x="668" y="244" width="122.48" height="18" rx="3" fill="#386fb1"/>
+<text x="800" y="259" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">1.372 s</text>
+<path d="M32 294H1088" stroke="#dce2e7"/>
+<text x="32" y="318" font-family="system-ui,sans-serif" font-size="20" fill="#203344" font-weight="700">Babel UTF-8/16</text>
+<text x="32" y="357" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">Default EGCL</text>
+<rect x="218" y="342" width="310.00" height="18" rx="3" fill="#148259"/>
+<text x="538" y="357" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">161.2 ms</text>
+<rect x="668" y="342" width="155.42" height="18" rx="3" fill="#148259"/>
+<text x="833" y="357" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">80.8 ms</text>
+<text x="32" y="388" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">Broader T2 trial</text>
+<rect x="218" y="373" width="309.56" height="18" rx="3" fill="#a05016"/>
+<text x="538" y="388" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">161.0 ms</text>
+<rect x="668" y="373" width="234.96" height="18" rx="3" fill="#a05016"/>
+<text x="913" y="388" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">122.2 ms</text>
+<text x="32" y="419" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">SBCL</text>
+<rect x="218" y="404" width="118.02" height="18" rx="3" fill="#386fb1"/>
+<text x="346" y="419" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">61.4 ms</text>
+<rect x="668" y="404" width="78.11" height="18" rx="3" fill="#386fb1"/>
+<text x="756" y="419" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">40.6 ms</text>
+<path d="M32 454H1088" stroke="#dce2e7"/>
+<text x="32" y="478" font-family="system-ui,sans-serif" font-size="20" fill="#203344" font-weight="700">CL-PPCRE</text>
+<text x="32" y="517" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">Default EGCL</text>
+<rect x="218" y="502" width="221.23" height="18" rx="3" fill="#148259"/>
+<text x="449" y="517" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">628.2 ms</text>
+<rect x="668" y="502" width="310.00" height="18" rx="3" fill="#148259"/>
+<text x="988" y="517" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">880.3 ms</text>
+<text x="32" y="548" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">Broader T2 trial</text>
+<rect x="218" y="533" width="280.86" height="18" rx="3" fill="#a05016"/>
+<text x="509" y="548" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">797.6 ms</text>
+<rect x="668" y="533" width="304.41" height="18" rx="3" fill="#a05016"/>
+<text x="982" y="548" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">864.5 ms</text>
+<text x="32" y="579" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="550">SBCL</text>
+<rect x="218" y="564" width="71.45" height="18" rx="3" fill="#386fb1"/>
+<text x="299" y="579" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">202.9 ms</text>
+<rect x="668" y="564" width="74.53" height="18" rx="3" fill="#386fb1"/>
+<text x="753" y="579" font-family="system-ui,sans-serif" font-size="16" fill="#203344" font-weight="400">211.7 ms</text>
+<text x="32" y="643" font-family="system-ui,sans-serif" font-size="16" fill="#516273" font-weight="400">Both launches use the same scale within each application. Both builds promoted the same tracked application functions.</text>
+<text x="32" y="670" font-family="system-ui,sans-serif" font-size="16" fill="#516273" font-weight="400">EGCL ba5cde6ae   ·   SBCL 2.6.11   ·   CPU 4   ·   6 CL-JSON, 12 Babel and 6 CL-PPCRE rounds per launch</text>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" role="img" aria-labelledby="title desc"><title id="title">Warmed application speed on the shared host</title><desc id="desc">Median elapsed time per checked request. Shorter bars are faster. Each application has its own scale.</desc>
+<rect x="0" y="0" width="1120.0" height="540" rx="0" fill="#ffffff"/>
+<text x="30" y="43" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="27" fill="#1a3244">Warmed application speed on the shared host</text>
+<text x="30" y="73" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#475c70">Median elapsed time per checked request. Shorter bars are faster. Each application has its own scale.</text>
+<text x="238" y="115" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#1a3244">Launch A</text>
+<text x="667" y="115" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#1a3244">Launch B  ·  reversed launch order</text>
+<rect x="30" y="131" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="157" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="20" fill="#1a3244">CL-JSON</text>
+<text x="30" y="186" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#13795b">EGCL</text>
+<rect x="238" y="170" width="294.0" height="19" rx="3" fill="#13795b"/>
+<text x="543" y="186" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">3.268 s</text>
+<rect x="667" y="170" width="289.9" height="19" rx="3" fill="#13795b"/>
+<text x="968" y="186" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">3.223 s</text>
+<text x="30" y="217" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#3266a6">SBCL</text>
+<rect x="238" y="201" width="128.0" height="19" rx="3" fill="#3266a6"/>
+<text x="377" y="217" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">1.422 s</text>
+<rect x="667" y="201" width="127.9" height="19" rx="3" fill="#3266a6"/>
+<text x="806" y="217" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">1.422 s</text>
+<rect x="30" y="244" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="270" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="20" fill="#1a3244">Babel UTF-8/16</text>
+<text x="30" y="299" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#13795b">EGCL</text>
+<rect x="238" y="283" width="294.0" height="19" rx="3" fill="#13795b"/>
+<text x="543" y="299" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">161.1 ms</text>
+<rect x="667" y="283" width="293.6" height="19" rx="3" fill="#13795b"/>
+<text x="972" y="299" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">160.9 ms</text>
+<text x="30" y="330" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#3266a6">SBCL</text>
+<rect x="238" y="314" width="114.0" height="19" rx="3" fill="#3266a6"/>
+<text x="363" y="330" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">62.5 ms</text>
+<rect x="667" y="314" width="113.9" height="19" rx="3" fill="#3266a6"/>
+<text x="792" y="330" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">62.4 ms</text>
+<rect x="30" y="357" width="1060.0" height="1" rx="0" fill="#d2dce4"/>
+<text x="30" y="383" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="20" fill="#1a3244">CL-PPCRE</text>
+<text x="30" y="412" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#13795b">EGCL</text>
+<rect x="238" y="396" width="294.0" height="19" rx="3" fill="#13795b"/>
+<text x="543" y="412" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">893.7 ms</text>
+<rect x="667" y="396" width="290.9" height="19" rx="3" fill="#13795b"/>
+<text x="969" y="412" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">884.2 ms</text>
+<text x="30" y="443" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="17" fill="#3266a6">SBCL</text>
+<rect x="238" y="427" width="69.5" height="19" rx="3" fill="#3266a6"/>
+<text x="319" y="443" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">211.3 ms</text>
+<rect x="667" y="427" width="69.5" height="19" rx="3" fill="#3266a6"/>
+<text x="748" y="443" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="16" fill="#1a3244">211.4 ms</text>
+<text x="30" y="507" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="15" fill="#475c70">Default EGCL ce76e6e80   ·   SBCL 2.6.11   ·   CPU 4   ·   6 CL-JSON, 12 Babel and 6 CL-PPCRE rounds per launch</text>
+</svg>
