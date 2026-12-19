@@ -187,11 +187,15 @@
 
 (defun resident-generic-plan (s name)
   ;; Adopt the linked entry's mutable state. Replacing the callable would
-  ;; strand captured functions and discard the linked methods.
-  (when (session-function-publisher s)
+  ;; strand captured functions and discard the linked methods. COMPILE-FILE
+  ;; adopts it too: a method defined at compile time belongs to the live
+  ;; generic, and a separate plan would shadow that generic for every
+  ;; later DEFMETHOD in the image (ironclad's compile-time MAKE-LOAD-FORM
+  ;; methods did).
+  (when (world-resident (session-world s))
     (let* ((fn (handler-case (fdefinition name) (undefined-function () nil)))
-           (state (and fn (funcall (gethash (mop-symbol s "%GENERIC-STATE")
-                                            (session-helpers s)) fn))))
+           (reader (gethash (mop-symbol s "%GENERIC-STATE") (session-helpers s)))
+           (state (and fn reader (funcall reader fn))))
       (when state
         (setf (gethash name (session-helper-generics s))
               (make-generic-plan :name name :arity (length (cddr state)) :state state))))))
