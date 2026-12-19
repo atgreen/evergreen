@@ -2673,6 +2673,36 @@ fn check_key_hash(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
+    {
+        let mut w = Window::reserve(1).unwrap();
+        let write = w.install(verify(&files["SCALAR-STORE"]).unwrap()).unwrap();
+        let text = w.conses.string("ab").unwrap();
+        let tag = egcl_runtime::abi::CHARACTER_TAG as usize;
+        for scalar in [0, 65, 0x7ff, 0xd7ff, 0xe000, 0x1f600, 0x10ffff] {
+            let value = unsafe { w.invoke(write, &[text, 2, scalar * 2]) }.unwrap()[1];
+            assert_eq!(value, (scalar << 4) | tag);
+        }
+        let join = w.install(verify(&files["SCALAR-JOIN"]).unwrap()).unwrap();
+        let nil = w.conses.nil();
+        let code = 0xd841 * 2;
+        let masked = unsafe { w.invoke(join, &[text, 0, code, 0]) }.unwrap()[1];
+        assert_eq!(masked, (65 << 4) | tag);
+        assert!(unsafe { w.invoke(join, &[text, 0, code, nil]) }.is_err());
+        let wide = unsafe { w.invoke(join, &[text, 0, 0x10000 * 2, nil]) }.unwrap()[1];
+        assert_eq!(wide, (0x10000 << 4) | tag);
+        for args in [
+            [text, 0, 0xd800 * 2],
+            [text, 0, 0xdfff * 2],
+            [text, 0, 0x110000 * 2],
+            [text, 0, usize::MAX - 1],
+            [text, 0, tag],
+            [text, 4, 130],
+            [text, tag, 130],
+            [0, 0, 130],
+        ] {
+            assert!(unsafe { w.invoke(write, &args) }.is_err());
+        }
+    }
     // The indexed error helper owns all three arguments through a GC.
     {
         let mut w = Window::reserve(2).unwrap();

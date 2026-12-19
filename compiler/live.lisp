@@ -786,7 +786,7 @@
                 (:leaf
                  ;; Keep the checking operation, including its error
                  ;; edge. Only the field load and result store disappear.
-                 (when (member (instruction-op inst) '(:car :cdr :svref))
+                 (when (member (instruction-op inst) '(:car :cdr :svref :schar-store))
                    (setf (machine-op-outputs op) nil)))))
             (keep (machine-op-inputs op))
             (keep (recovery-inputs (recovery-names (instruction-before inst)) op))))))))

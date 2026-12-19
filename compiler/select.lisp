@@ -70,7 +70,7 @@
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
   no-overflow interval-proof in-bounds)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
-  osr-headers fixnum-entries reused-blocks unused-store-results)
+  osr-headers fixnum-entries reused-blocks unused-store-results scalar-edges)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))
@@ -110,7 +110,7 @@
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
-                        :array-size :svref :char :schar)))))
+                        :array-size :svref :char :schar :schar-store)))))
 
 (defun singleton-integer (fact)
   (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))
@@ -275,12 +275,16 @@
       ((and (eq op :logand) (eq target :x64) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
        ;; Proven inputs already took the immediate or register leaf above.
-       (let* ((rhs (second (gethash inst (range-analysis-inputs analysis))))
-              ;; Assigned leaves carry untagged immediates, including
-              ;; those rebuilt for the returning integer helper.
-              (mask (and (integer-fact-p rhs) (target-immediate target op rhs) (car rhs))))
+       (let* ((ranges (gethash inst (range-analysis-inputs analysis)))
+              ;; Either operand can be the mask. Both inputs have already
+              ;; been evaluated and the immediate is a known integer.
+              (rhs (target-immediate target op (second ranges)))
+              (lhs (unless rhs (target-immediate target op (first ranges))))
+              (mask (when (or rhs lhs) (ash (or rhs lhs) -1))))
          (make-machine-op :source inst :opcode :generic-arithmetic
-                          :inputs (if mask (list (first inputs)) inputs)
+                          :inputs (cond (rhs (list (first inputs)))
+                                        (lhs (list (second inputs)))
+                                        (t inputs))
                           :immediate mask :outputs outputs :clobbers '(:slow-arithmetic :flags))))
       (t
        ;; Until selected individually, template operations consume and
@@ -425,13 +429,15 @@
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
   (check-type target (member :x64 :arm64 :s390x :aarch64))
-  (let* ((sites (make-hash-table)) singles
+  (let* ((sites (make-hash-table)) singles scalar-edges
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
       (setf (aref blocks (bb-index block))
             (loop for inst in (bb-instructions block)
                   for selected = (or (and low-sites (gethash inst low-sites))
                                      (select-operation inst target analysis guard-fixnums))
+                  when (and analysis (eq target :x64) (eq (instruction-op inst) :code-char))
+                    do (setf scalar-edges (range-analysis-edges analysis))
                   when (member :single-scratch (machine-op-clobbers selected))
                     do (unless singles (setf singles (make-hash-table)))
                        (setf (gethash (instruction-id inst) singles) selected)
@@ -439,7 +445,7 @@
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (make-machine-function :cfg cfg :regions regions :target target
-                           :blocks blocks :sites sites
+                           :blocks blocks :sites sites :scalar-edges scalar-edges
                            :single-runs (and singles (single-runs (cfg-core cfg) singles sites)))))
 
 (defun fixnum-dependencies (machine root)

@@ -550,6 +550,95 @@
                      (not (assigned-leaf-mixed-add leaf)))
             (instruction-id op)))))))
 
+(defun x64-scalar-entry (block code schedule ranges)
+  ;; A merge may include arbitrary integers. Redirect only direct jumps
+  ;; whose own incoming argument is entirely inside a scalar interval.
+  ;; Leave every edge shuffle, import and ordinary resume PC alone.
+  (let* ((label (first (bb-instructions block)))
+         (pos (position (first (instruction-inputs code)) (bb-parameters block)))
+         (targets (move-schedule-targets schedule)) entry)
+    (when (and pos (eq (instruction-op label) :label)
+               (eq code (second (bb-instructions block)))
+               (not (gethash (instruction-id label) (move-schedule-after schedule)))
+               (not (gethash (instruction-id code) (move-schedule-before schedule))))
+      (dolist (edge (bb-incoming block))
+        (when (eq (arc-kind edge) :jump)
+          (let* ((jump (car (last (bb-instructions (arc-from edge)))))
+                 (id (instruction-id jump))
+                 (target (gethash id targets))
+                 (stub (and target (assoc target (move-schedule-stubs schedule))))
+                 (interval (nth pos (gethash edge ranges))))
+            (when (and (eq (instruction-op jump) :jump)
+                       (or (not target) stub) interval
+                       (or (<= 0 (car interval) (cdr interval) #xd7ff)
+                           (<= #xe000 (car interval) (cdr interval) #x10ffff)))
+              (unless entry (setf entry (gensym)))
+              (if stub (setf (third stub) entry) (setf (gethash id targets) entry)))))))
+    entry))
+
+(defun x64-scalar-stores (machine schedule)
+  ;; Keep the ordinary CODE-CHAR and SETF entry PCs for recovery. A direct
+  ;; write may skip both only when neither Lisp result escapes the pair.
+  (let ((leaves (move-schedule-leaves schedule))
+        (ranges (machine-function-scalar-edges machine)) pairs)
+    (when ranges
+      (dolist (block (cfg-blocks (machine-function-cfg machine)))
+        ;; A checked operation ends its block. Follow only the normal
+        ;; fallthrough into a single-predecessor store.
+        (let* ((code (car (last (bb-instructions block))))
+               (edge (and code (eq (instruction-op code) :code-char)
+                          (find-if (lambda (e) (member (arc-kind e) '(:next :after-call)))
+                                   (bb-outgoing block))))
+               (next (and edge (arc-to edge)))
+               (write (and next (not (rest (bb-incoming next))) (first (bb-instructions next)))))
+          (when (and write (eq (instruction-op write) :schar-store))
+            (let* ((from (instruction-id code)) (to (instruction-id write))
+                   (args (instruction-args write)) (value (fourth args))
+                   (leaf (gethash from leaves)) (sink (gethash to leaves))
+                   (inputs (and sink (assigned-leaf-inputs sink)))
+                   (moves (append (gethash from (move-schedule-after schedule))
+                                  (gethash to (move-schedule-before schedule)))))
+              (when (and leaf sink (not (assigned-leaf-output sink))
+                         (= value (first (instruction-args code)))
+                         (not (member value (list (second args) (third args))))
+                         (not (mask-member-p value (instruction-live-after write)))
+                         ;; Defer independent shuffles until the store commits.
+                         ;; Neither address input may need a preceding move.
+                         (not (loop for (dst src) in moves
+                                    thereis (or (member dst (list (first inputs) (second inputs))
+                                                        :test #'equal)
+                                                (equal src (assigned-leaf-output leaf))))))
+                (unless pairs (setf pairs (make-hash-table)))
+                (let ((done (gensym))
+                      (entry (and ranges (x64-scalar-entry block code schedule ranges))))
+                  (setf (gethash from pairs) (list (first (assigned-leaf-inputs leaf))
+                                                   (first inputs) (second inputs) done entry moves)
+                        (gethash to pairs) done))))))))
+    pairs))
+
+(defun emit-x64-scalar-store (c homes load store pair)
+  ;; Rotate the fixnum tag to the sign bit. One unsigned comparison
+  ;; rejects non-fixnums, negative codes and the entire surrogate range
+  ;; and above. On any miss replay both original operations unchanged.
+  (destructuring-bind (source owner index done entry moves) pair
+    (let ((slow (gensym)))
+      (encode-assigned-move c homes load store '(:reg 0) source)
+      (egcl.abi::octets c #x48 #xd1 #xc8 #x48 #x3d #x00 #xd8 #x00 #x00 #x0f #x83)
+      (egcl.abi::reference c 0 slow)
+      (when entry (egcl.abi::mark-label c entry))
+      (encode-assigned-move c homes load store '(:reg 0) owner)
+      (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+      (egcl.abi::check-writable-string c slow)
+      (egcl.abi::check-array-index c (lambda () (encode-assigned-move c homes load store '(:reg 11) index)) slow)
+      ;; No safepoint or branch while RAX holds the interior pointer.
+      (egcl.abi::octets c #x4a #x8d #x44 #x58 (- 16 egcl.abi::+heap-tag+))
+      (encode-assigned-move c homes load store '(:reg 11) source)
+      (egcl.abi::octets c #x41 #xd1 #xeb #x44 #x89 #x18)
+      (loop for (dst src) in moves do (encode-assigned-move c homes load store dst src))
+      (egcl.abi::octets c #xe9)
+      (egcl.abi::reference c 0 done)
+      (egcl.abi::mark-label c slow))))
+
 (defun x64-predicate-branches (cfg schedule)
   ;; Delay a pure interval or tag test to the adjacent branch. The input
   ;; location remains valid only across an empty move schedule. The
@@ -2597,7 +2686,9 @@
                           (x64-zero-branches machine schedule)))
          (predicate-branches (unless (or force-exit (cfg-origins cfg))
                                (x64-predicate-branches cfg schedule)))
-         (numeric-stubs nil) (guard-stubs nil) (string-stubs nil) (pairs nil) (retries nil)
+         (scalar-stores (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
+                          (x64-scalar-stores machine schedule)))
+         (numeric-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (fused-entry nil)
          (reader-exit (and reader-layouts (gensym)))
@@ -2738,6 +2829,8 @@
                           (funcall store (first detail) 2))
                         t))))
                  (:leaf
+                  (let ((pair (and scalar-stores (gethash id scalar-stores))))
+                    (when (consp pair) (emit-x64-scalar-store c homes load store pair)))
                   (let ((source (and predicate-branches (gethash id predicate-branches))))
                     (cond ((eq source :omit) nil)
                           ((eq (first source) :overflow)
@@ -2759,6 +2852,39 @@
                            (egcl.abi::emit-tag-branch c (second source) (second (second detail))))
                           (source
                            (encode-interval-branch c homes load store source (second (second detail))))
+                          ((eq (first detail) :schar-store)
+                           (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                                  (inputs (assigned-leaf-inputs leaf))
+                                  (dst (assigned-leaf-output leaf))
+                                  (args (second detail))
+                                  (slot (fifth args))
+                                  (miss (if slot (gensym) (third detail))))
+                             (when slot
+                               (push (list miss
+                                           (egcl.abi::indexed-miss c (third detail) slot
+                                                                   (second args) (third args) (fourth args))
+                                           (parallel-moves
+                                            (remove-duplicates
+                                             (loop for home in (rest args) for src in inputs
+                                                   collect (list (list :slot home) src))
+                                             :key #'first :test #'equal)))
+                                     store-stubs))
+                             (encode-assigned-move c homes load store '(:reg 11) (third inputs))
+                             (egcl.abi::octets c #x41 #x83 #xe3 egcl.abi::+tag-mask+
+                                               #x41 #x83 #xfb egcl.abi::+character-tag+ #x0f #x85)
+                             (egcl.abi::reference c 0 miss)
+                             (encode-assigned-move c homes load store '(:reg 0) (first inputs))
+                             (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ miss)
+                             (egcl.abi::check-writable-string c miss)
+                             (egcl.abi::check-array-index
+                              c (lambda () (encode-assigned-move c homes load store '(:reg 11)
+                                                                  (second inputs))) miss)
+                             ;; Form the address only after checking layout and bounds.
+                             ;; No call or poll can occur before the store.
+                             (egcl.abi::octets c #x4a #x8d #x44 #x58 (- 16 egcl.abi::+heap-tag+))
+                             (encode-assigned-move c homes load store '(:reg 11) (third inputs))
+                             (egcl.abi::octets c #x41 #xc1 #xeb 4 #x44 #x89 #x18)
+                             (when dst (encode-assigned-move c homes load store dst (third inputs)))))
                           ((member (first detail) '(:char :schar))
                            (let* ((leaf (gethash id (move-schedule-leaves schedule)))
                                   (inputs (assigned-leaf-inputs leaf))
@@ -2955,6 +3081,8 @@
                   (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
                         do (encode-assigned-move c homes load store reg slot)))
                  (:after
+                  (let ((done (and scalar-stores (gethash id scalar-stores))))
+                    (when (and done (symbolp done)) (egcl.abi::mark-label c done)))
                   (when return-barriers
                     (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
                            (after (gethash key (assignment-recipes plan))))
@@ -2991,6 +3119,11 @@
                  (:stubs
                   ;; Displacement can change both scratch registers. Dispatch
                   ;; errors with the original string and logical index.
+                  (loop for (miss target restore) in store-stubs do
+                    (egcl.abi::mark-label c miss)
+                    (moves restore)
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 target))
                   (loop for (miss target (owner index)) in string-stubs do
                     (egcl.abi::mark-label c miss)
                     (encode-assigned-move c homes load store '(:reg 0) owner)
