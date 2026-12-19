@@ -47,5 +47,7 @@
 (defun main ()
   (assert (string= (asdf:asdf-version) "3.3.7"))
   (provide-builtin-modules)
+  ;; Keep the lambda lists of the bundled ports, not their build paths.
+  (funcall (find-symbol "CLEAR-DEFINITION-SOURCES" "EGCL-EXT"))
   (egcl-ext:save-lisp-and-die "egcl-asdf" :application t :executable t
                              :toplevel #'start-asdf-repl))

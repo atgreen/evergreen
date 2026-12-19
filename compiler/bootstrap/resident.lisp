@@ -268,8 +268,11 @@
 (defun evaluate-source (form)
   ;; EVAL can be called inside an ASD load. Use the global lexical
   ;; environment and restore the outer source reader on return.
+  ;; Definitions record the location EGCL-EXT:*SOURCE-FILE* and
+  ;; *SOURCE-POSITION* give, as when Swank compiles an editor region.
   (let ((s (resident-session)))
-    (call-with-source-reader s (lambda () (process-top-level s form t nil)))))
+    (call-with-eval-source
+     (lambda () (call-with-source-reader s (lambda () (process-top-level s form t nil)))))))
 
 ;;; What a top-level form returns, for LOAD :PRINT: a defining form
 ;;; returns what the standard says its macro does (cf. EVALUATE-DEFINITION).
@@ -292,10 +295,14 @@
    s (lambda ()
        (let ((w (session-world s)) (end (gensym)))
          (when (world-resident w) (prepare-resident-input s))
-         (loop for form = (read-target w input nil end)
+         (loop with start = (list nil)
+               for number from 0
+               for form = (let ((*form-start* start)) (read-target w input nil end))
                for before = *package*
                until (eq form end) do
-                 (let ((values (multiple-value-list (process-top-level s form t nil))))
+                 (let ((values (let ((*top-level-offset* (car start))
+                                     (*form-path* (list number)))
+                                 (multiple-value-list (process-top-level s form t nil)))))
                    ;; :PRINT T (*LOAD-PRINT*) shows each top-level form's values.
                    (when *load-print*
                      (dolist (value (definition-values s form values))
@@ -325,7 +332,8 @@
                                       (if-does-not-exist t) (external-format :default))
   (let ((*package* *package*) (*readtable* *readtable*)
         (*load-print* print) (*load-verbose* verbose)
-        (*load-pathname* nil) (*load-truename* nil))
+        (*load-pathname* nil) (*load-truename* nil)
+        (*definition-file* nil))
     (when (streamp source)
       (when verbose (format t "~&; Loading ~A~%" source))
       (return-from load-file-in-session (load-forms s source)))
@@ -342,6 +350,7 @@
       (when (eql (read-byte file nil) 0)
         (return-from load-file-in-session (load-native-file s file)))
       (file-position file :start)
+      (setf *definition-file* (namestring *load-truename*))
       (with-input-from-string (input (source-text file))
         (load-forms s input)))))
 

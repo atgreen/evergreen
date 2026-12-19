@@ -4,7 +4,7 @@
 ;;; User units resolve names through their live Lisp package registry.
 ;;; The shared reader follows this adapter in the private reader package.
 (declaim (special *labels* *source-offsets* *suppress* *depth* *reading-line*
-                  *feature-expression* +skip+ +dot+ +end+))
+                  *feature-expression* +skip+ +dot+ +end+ *form-start*))
 
 (defun binary32-value (bits) (egcl-prim:bits-single bits))
 (defun binary64-value (low high) (egcl-prim:words-double low high))
@@ -43,20 +43,20 @@
               :literal-validator (lambda (world value) (declare (ignore world)) value)))
 
 (defun %read-from-string (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
-  (let ((*source-offsets* nil) (*reading-line* nil)
+  (let ((*source-offsets* nil) (*reading-line* nil) (*form-start* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
     (read-text (%reader-world) text errorp value start end
                preserve-whitespace *read-suppress*)))
 
 (defun %read-preserving-whitespace (&optional stream (errorp t) value recursive)
-  (let ((*source-offsets* nil) (*reading-line* nil)
+  (let ((*source-offsets* nil) (*reading-line* nil) (*form-start* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
     (read-target (%reader-world)
                  (if (eq stream t) *terminal-io* (or stream *standard-input*))
                  errorp value nil *read-suppress* recursive)))
 
 (defun %read (&optional stream (errorp t) value recursive)
-  (let ((*source-offsets* nil) (*reading-line* nil)
+  (let ((*source-offsets* nil) (*reading-line* nil) (*form-start* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
     (read-target (%reader-world)
                  (if (eq stream t) *terminal-io* (or stream *standard-input*))

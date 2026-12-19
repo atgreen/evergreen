@@ -1,0 +1,7 @@
+busy (:FAILED T NIL)
+sleeping (:FAILED T NIL)
+waiting (:FAILED T NIL)
+finished T
+self :FAILED
+main (:ERROR SIMPLE-ERROR)
+survivor :FINE
