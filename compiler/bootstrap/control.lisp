@@ -91,6 +91,11 @@
                  (,set ,tail (cdr ,tail))))))))))
 
 (defun expand-do-symbols (s form &key host)
+  (let ((all (eq (car form) (standard-name s "DO-ALL-SYMBOLS"))))
+    ;; DO-ALL-SYMBOLS (VAR [RESULT]) has no package form.
+    (when all
+      (destructuring-bind (op (var &optional result) &rest body) form
+        (setf form `(,op (,var nil ,result) ,@body))))
   (destructuring-bind (op (var &optional (pkg (standard-name s "*PACKAGE*")) result) &rest body) form
     (unless (and (symbolp var) var (not (eq var t)) (not (keywordp var)))
       (error "Invalid symbol iteration variable ~S" var))
@@ -98,8 +103,19 @@
            (external (eq op (standard-name s "DO-EXTERNAL-SYMBOLS")))
            (decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
                         collect (pop body)))
-           (snapshot (if host `(target-package-symbols ',w ,pkg ,external)
-                         `(,(intern "%PACKAGE-SYMBOLS" (world-package-library w)) ,pkg ,external))))
+           (snapshot (cond
+                       (all
+                        ;; Every symbol present in some registered package.
+                        (let ((each (gensym "PACKAGE")) (found (gensym "FOUND")))
+                          `(let ((,found nil))
+                             (,(standard-name s "DOLIST") (,each (,(standard-name s "LIST-ALL-PACKAGES")))
+                              (,(standard-name s "SETF") ,found
+                               (,(standard-name s "NCONC")
+                                (,(intern "%PACKAGE-SYMBOLS" (world-package-library w)) ,each nil t)
+                                ,found)))
+                             ,found)))
+                       (host `(target-package-symbols ',w ,pkg ,external))
+                       (t `(,(intern "%PACKAGE-SYMBOLS" (world-package-library w)) ,pkg ,external)))))
       (flet ((name (sym) (if host sym (standard-name s (symbol-name sym)))))
         `(,(name 'block) nil
            (let ((,tail ,snapshot) (,var nil))
@@ -114,7 +130,101 @@
                       (,(name 'tagbody) ,@body)
                       (,(name 'go) ,step))))
              (,(name 'setf) ,var nil)
-             ,result))))))
+             ,result)))))))
+
+(defvar *load-time-value-cells* nil)
+
+(defun expand-load-time-value (s form value)
+  ;; COMPILE, EVAL and LOAD of source evaluate FORM once, now, in the
+  ;; global environment (CLHS 3.2.2.2). A compiled file evaluates it when
+  ;; the file is loaded, before the top-level form that contains it.
+  ;; Another expansion of the same form shares its cell. Compile-time
+  ;; code in a file, and the bootstrap, evaluate it on first use.
+  (let* ((resident (world-resident (session-world s)))
+         (file (and resident (session-native-file-p s)))
+         (cells (and resident
+                     (or *load-time-value-cells*
+                         (setf *load-time-value-cells*
+                               (make-hash-table :test 'eq :weakness :key)))))
+         (cell (and cells (gethash form cells)))
+         (fresh (null cell)))
+    (when fresh
+      (setf cell (if file
+                     ;; A loaded file's actions and functions share only
+                     ;; interned symbols: name the cell by the file and
+                     ;; the action that initializes it.
+                     (intern (format nil "%LOAD-TIME-VALUE ~A ~D"
+                                     (namestring *compile-file-truename*)
+                                     (length (session-actions s)))
+                             (lookup-package (session-world s) "EGCL"))
+                     (make-symbol "LOAD-TIME-VALUE")))
+      (when cells (setf (gethash form cells) cell)))
+    (let ((quoted (list 'quote cell)))
+      (cond ((not resident))
+            (file
+             (when fresh
+               (record-action s (funcall (session-load-initializer s)
+                                         `(,(standard-name s "SET") ,quoted ,value)
+                                         (1+ (length (session-actions s)))))))
+            (t
+             (unless (boundp cell) (set cell (evaluate-source value)))
+             (return-from expand-load-time-value
+               `(,(standard-name s "SYMBOL-VALUE") ,quoted))))
+      `(if (,(standard-name s "BOUNDP") ,quoted)
+           (,(standard-name s "SYMBOL-VALUE") ,quoted)
+           (,(standard-name s "SET") ,quoted ,value)))))
+
+(defun expand-with-hash-table-iterator (s form)
+  ;; Snapshot the keys, as LOOP's hash path does, and look each value up
+  ;; when it is reached. A key removed since the snapshot is skipped, so
+  ;; REMHASH of the current entry is safe. The iterator returns MORE,
+  ;; KEY and VALUE.
+  (destructuring-bind (op (name table) &body body) form
+    (declare (ignore op))
+    (unless (and (symbolp name) name)
+      (error "Invalid WITH-HASH-TABLE-ITERATOR ~S" form))
+    (flet ((n (name) (standard-name s name)))
+      (let ((keys (gensym "KEYS")) (index (gensym "INDEX")) (hash (gensym "TABLE"))
+            (next (gensym "NEXT")) (key (gensym "KEY")) (value (gensym "VALUE"))
+            (found (gensym "FOUND")) (top (gensym "TOP")))
+        `(let* ((,hash ,table)
+                (,keys (,(intern "%TABLE-VALUES" (world-hash-package (session-world s))) ,hash t))
+                (,index 0))
+           (,(n "FLET") ((,next ()
+                          (,(n "BLOCK") ,next
+                           (,(n "TAGBODY")
+                            ,top
+                            (if (,(n ">=") ,index (,(n "LENGTH") ,keys))
+                                (,(n "RETURN-FROM") ,next nil))
+                            (let ((,key (,(n "SVREF") ,keys ,index)))
+                              (,(n "SETF") ,index (+ ,index 1))
+                              (,(n "MULTIPLE-VALUE-BIND") (,value ,found) (,(n "GETHASH") ,key ,hash)
+                                (if ,found
+                                    (,(n "RETURN-FROM") ,next (,(n "VALUES") t ,key ,value)))))
+                            (,(n "GO") ,top)))))
+            (,(n "MACROLET") ((,name () '(,next)))
+             ,@body)))))))
+
+(defun expand-ctypecase (s form env)
+  ;; As CCASE: save the place once, test its current value, and on a
+  ;; miss offer STORE-VALUE, then test the replacement.
+  (destructuring-bind (op keyplace &rest clauses) form
+    (declare (ignore op))
+    (multiple-value-bind (vars inits stores writer reader) (target-place s keyplace env)
+      (let* ((retry (gensym "RETRY")) (done (gensym "DONE")) (key (gensym "KEY"))
+             (type (cons (standard-name s "OR") (mapcar #'car clauses)))
+             (correction (list (condition-symbol s "%CHECK-TYPE-ERROR") key
+                               (list 'quote type) nil)))
+        `(let* ,(mapcar #'list vars inits)
+           (,(standard-name s "BLOCK") ,done
+             (,(standard-name s "TAGBODY")
+               ,retry
+               (let ((,key ,reader))
+                 (,(standard-name s "RETURN-FROM") ,done
+                   (cond ,@(loop for (type . body) in clauses
+                                 collect `((,(standard-name s "TYPEP") ,key ',type) (progn ,@body)))
+                         (t ,(store-form s stores correction writer)
+                            (,(standard-name s "GO") ,retry))))))))))))
 
 (defun expand-with-package-iterator (s form)
   ;; Snapshot the accessible symbols of each package before BODY runs,
@@ -597,21 +707,33 @@
             (declare (ignore op))
             (unless (and (listp vars) (every #'symbolp vars))
               (error "Invalid MULTIPLE-VALUE-SETQ variables ~S" vars))
-            `(,(standard-name s "VALUES")
-              (,(standard-name s "SETF") (,(standard-name s "VALUES") ,@vars) ,value)))))
-  ;; LOAD-TIME-VALUE evaluates FORM once, on first use, and keeps the
-  ;; value in a private symbol cell. READ-ONLY-P is advisory.
+            ;; With no variables the result is still the primary value.
+            (if vars
+                `(,(standard-name s "VALUES")
+                  (,(standard-name s "SETF") (,(standard-name s "VALUES") ,@vars) ,value))
+                `(,(standard-name s "VALUES") ,value)))))
+  ;; LOAD-TIME-VALUE keeps FORM's value in a private symbol cell.
+  ;; READ-ONLY-P is advisory.
   (setf (gethash (standard-name s "LOAD-TIME-VALUE") (session-macros s))
         (lambda (form env)
           (declare (ignore env))
           (destructuring-bind (op value &optional read-only-p) form
             (declare (ignore op read-only-p))
-            (let ((cell (list 'quote (make-symbol "LOAD-TIME-VALUE"))))
-              `(if (,(standard-name s "BOUNDP") ,cell)
-                   (,(standard-name s "SYMBOL-VALUE") ,cell)
-                   (,(standard-name s "SET") ,cell ,value))))))
+            (expand-load-time-value (or *active-compile-session* s) form value))))
   (setf (gethash (standard-name s "WITH-PACKAGE-ITERATOR") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-with-package-iterator s form)))
+  (setf (gethash (standard-name s "WITH-HASH-TABLE-ITERATOR") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-with-hash-table-iterator s form)))
+  (setf (gethash (standard-name s "DO-ALL-SYMBOLS") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-do-symbols s form)))
+  (setf (gethash (standard-name s "CTYPECASE") (session-macros s))
+        (lambda (form env) (expand-ctypecase s form env)))
+  (setf (gethash (standard-name s "PROG2") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op first second &rest forms) form
+            (declare (ignore op))
+            `(progn ,first (prog1 ,second ,@forms)))))
   ;; Evergreen lib/boot.lisp DOLIST, with target control names. Each
   ;; iteration binds a fresh cell and the result sees a final NIL.
   (setf (gethash (standard-name s "DOLIST") (session-macros s))

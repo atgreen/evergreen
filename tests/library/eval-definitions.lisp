@@ -16,8 +16,8 @@
                           v))
     (error (e) (list :error (type-of e)))))
 
-(list (ed-value '(defvar *ed-v* 1)) *ed-v*)
-(list (ed-value '(defvar *ed-v* 2)) *ed-v*)
+(list (ed-value '(defvar *ed-v* 1)) (symbol-value '*ed-v*))
+(list (ed-value '(defvar *ed-v* 2)) (symbol-value '*ed-v*))
 (list (ed-value '(deftype ed-type () 'integer)) (typep 3 'ed-type))
 (list (ed-value '(defclass ed-class () ((a :initarg :a :reader ed-a))))
       (ed-a (make-instance 'ed-class :a 5)))
@@ -31,7 +31,7 @@
 (ed-value '(progn (defvar *ed-w* 3) *ed-w*))
 
 ;; The same forms below top level, in a LET.
-(list (let ((y 5)) (defvar *ed-lexical* y)) *ed-lexical*)
+(list (let ((y 5)) (defvar *ed-lexical* y)) (symbol-value '*ed-lexical*))
 (progn (let () (defclass ed-class-2 () ((a :initform 3 :reader ed-a2)))) (ed-a2 (make-instance 'ed-class-2)))
 (progn (let () (defstruct ed-struct-2 a)) (ed-struct-2-a (make-ed-struct-2 :a 9)))
 (let ((*package* *package*)) (let () (in-package :ed-package)) (package-name *package*))

@@ -885,16 +885,16 @@
                (when state (setf (gethash name (session-functions s)) t)))
              (session-functions parent))
     ;; WARNINGS-P and FAILURE-P (CLHS COMPILE-FILE): any warning, and any
-    ;; warning other than a STYLE-WARNING. The handler only notes them.
-    (handler-bind ((warning (lambda (c)
-                              (setf warnings-p t)
-                              (unless (typep c 'style-warning) (setf failure-p t)))))
-      (call-with-source-reader
-       s (lambda ()
-           (with-open-file (file input :element-type '(unsigned-byte 8))
-             (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-             (with-input-from-string (in (source-text file))
-               (process-source s in print))))))
+    ;; warning other than a STYLE-WARNING, that no handler muffled.
+    (multiple-value-setq (warnings-p failure-p)
+      (call-noting-warnings
+       (lambda ()
+         (call-with-source-reader
+          s (lambda ()
+              (with-open-file (file input :element-type '(unsigned-byte 8))
+                (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
+                (with-input-from-string (in (source-text file))
+                  (process-source s in print))))))))
     (write-native-file path data)
     (let ((output (truename path)))
       (when verbose

@@ -33,6 +33,15 @@
       (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))
 
+(defun note-undefined-variable (s name)
+  ;; A free reference to a variable never proclaimed special. It still
+  ;; reads or writes the global value, but the standard expects a WARNING,
+  ;; as SBCL gives, so COMPILE and COMPILE-FILE report it. Note each name
+  ;; once per top-level form.
+  (unless (member name *noted-undefined-variables* :test #'eq)
+    (push name *noted-undefined-variables*)
+    (warn "undefined variable: ~S" name)))
+
 (defun bind-variable (env name kind &optional expansion)
   (when (globally-special-p (environment-session env) name)
     (when (eq kind :symbol-macro) (error "Cannot bind special ~S as a symbol macro" name))
@@ -219,7 +228,10 @@
                     (and (member (symbol-name op)
                                  '("+" "-" "*" "/" "1+" "1-" "ZEROP" "=" "<" ">" "<=" ">="
                                    "EQ" "EQL" "NOT" "NULL" "ATOM" "CONS" "CAR" "CDR" "LIST"
-                                   "LOGAND" "LOGIOR" "LOGXOR" "ASH" "AREF" "LENGTH" "VALUES")
+                                   "LOGAND" "LOGIOR" "LOGXOR" "ASH" "AREF" "LENGTH" "VALUES"
+                                   "PLUSP" "MINUSP" "ODDP" "EVENP" "CONSP" "LISTP" "ENDP"
+                                   "SYMBOLP" "CADR" "CDDR" "FIRST" "REST" "SECOND"
+                                   "MOD" "REM" "MIN" "MAX" "ABS" "EQUAL" "SVREF" "CHAR" "SCHAR")
                                  :test #'string=)
                          (eq op (standard-name s (symbol-name op)))
                          (not (assoc op (environment-macros env)))
@@ -296,6 +308,66 @@
          (let ,slots
            (,(standard-name s "TAGBODY") ,start ,@(nreverse blocks)))))))
 
+(defun self-tail-definition (s form)
+  ;; A resident DEFUN whose body calls the function itself only in tail
+  ;; position, with arguments LOCAL-TAIL-GROUP can move, loops instead of
+  ;; growing the stack (CLHS 3.2.2.3 lets a self call be local). The body
+  ;; becomes the entry of a one-function group; the DEFUN keeps its name,
+  ;; lambda list and implicit block. Anything else is left unchanged.
+  (or (and (world-resident (session-world s))
+           (eq (car form) (standard-name s "DEFUN"))
+           (consp (cdr form)) (consp (cddr form))
+           (let ((name (second form)) (args (third form)) (body (cdddr form))
+                 (doc nil) (decls nil))
+             (and (symbolp name) name (listp args)
+                  (every (lambda (arg) (and (symbolp arg) (not (member arg lambda-list-keywords))))
+                         args)
+                  (progn
+                    (loop (cond ((and (stringp (car body)) (cdr body) (not doc))
+                                 (setf doc (list (pop body))))
+                                ((and (consp (car body)) (eq (caar body) 'declare))
+                                 (push (pop body) decls))
+                                (t (return))))
+                    (setf decls (nreverse decls))
+                    (and body (null (cdr body)) (self-call-p name (car body))))
+                  (let ((group (local-tail-group
+                                s `(labels ((,name ,args ,@decls ,(tail-if-form s (car body))))
+                                     (,name ,@args))
+                                (session-root s))))
+                    (and group `(,(car form) ,name ,args ,@doc ,@decls ,group))))))
+      form))
+
+(defun self-call-p (name form)
+  ;; FORM contains a call of NAME outside quoted data.
+  (and (consp form) (not (eq (car form) 'quote))
+       (or (eq (car form) name)
+           (loop for tail = form then (cdr tail) while (consp tail)
+                 thereis (self-call-p name (car tail))))))
+
+(defun tail-if-form (s form)
+  ;; Rewrite COND, WHEN, UNLESS and single-form PROGN in tail position as
+  ;; IF, the only branch LOCAL-TAIL-TRANSFER follows. Other forms stay.
+  (flet ((is (name) (and (consp form) (eq (car form) (standard-name s name)))))
+    (cond ((atom form) form)
+          ((and (eq (car form) 'if) (<= 3 (length form) 4))
+           `(if ,(second form) ,(tail-if-form s (third form)) ,(tail-if-form s (fourth form))))
+          ((and (member (car form) (list 'progn (standard-name s "PROGN"))) (= (length form) 2))
+           (tail-if-form s (second form)))
+          ((and (or (is "WHEN") (is "UNLESS")) (= (length form) 3))
+           (let ((branch (tail-if-form s (third form))))
+             (if (is "WHEN") `(if ,(second form) ,branch nil) `(if ,(second form) nil ,branch))))
+          ((and (is "COND")
+                (every (lambda (clause) (and (consp clause) (consp (cdr clause)) (null (cddr clause))))
+                       (cdr form)))
+           (labels ((clauses (rows)
+                      (if (null rows) nil
+                          (destructuring-bind (test value) (car rows)
+                            (if (and (eq test t) (null (cdr rows)))
+                                (tail-if-form s value)
+                                `(if ,test ,(tail-if-form s value) ,(clauses (cdr rows))))))))
+             (clauses (cdr form))))
+          (t form))))
+
 (defun install-symbol-macro (s name expansion)
   (unless (and (symbolp name) (not (known-constant-p s name))
                (not (globally-special-p s name)))
@@ -319,6 +391,8 @@
            ;; only if control actually reaches this definition.
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
+             (when (locked-name-p s name)
+               (return-from lower-local-call (package-lock-violation-form s name "Defining")))
              `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
                ',name (function ,(expander-lambda s parameters body nil name)))))
           ((and (eq op (standard-name s "DEFUN"))
@@ -328,6 +402,10 @@
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
              (check-target-function-name s name)
+             ;; Portable code defines a standard function only if it is
+             ;; missing, so the violation is an error only when reached.
+             (when (locked-name-p s name)
+               (return-from lower-local-call (package-lock-violation-form s name "Defining")))
              `(,(intern "%PUBLISH-FUNCTION" (world-package-library (session-world s)))
                ',name
                (function (lambda ,parameters

@@ -33,7 +33,9 @@
               (first (gensym "LOOP-FIRST")) (accumulators nil)
               (result nil) (boolean-result-p nil)
               (pending nil) (checks nil) (parallel nil) (it nil)
-              (numeric-vars nil) (drivers 0) (leading-step nil))
+              (numeric-vars nil) (drivers 0) (leading-step nil)
+              ;; MAIN is BODY as it was before the first action.
+              (main nil) (main-started nil))
           (labels
               ((take ()
                  (unless remaining (error "Missing operand in LOOP: ~S" clauses))
@@ -262,9 +264,14 @@
                               (emit `(unless ,first
                                        (setq ,sequence ,(if (equal step ''cdr) `(cdr ,sequence)
                                                             `(funcall ,step ,sequence)))))
-                              (emit `(when (,(if (equal mode "ON") 'atom 'endp) ,sequence)
-                                       ,@(when cursor-var `((setq ,cursor-var ,sequence)))
-                                       (go ,end)))
+                              ;; A plain ON variable is tested after its AND
+                              ;; group steps, so the other variables advance
+                              ;; once more (SBCL); IN, ACROSS and a destructured
+                              ;; ON stop before the group steps.
+                              (let ((test `(when (,(if (equal mode "ON") 'atom 'endp) ,sequence)
+                                             ,@(when cursor-var `((setq ,cursor-var ,sequence)))
+                                             (go ,end))))
+                                (if cursor-var (push test checks) (emit test)))
                               (assign-pattern var (if (equal mode "IN") `(car ,sequence) sequence))))))
                      ((equal mode "=")
                       (let* ((init (take)) (step init))
@@ -354,16 +361,27 @@
                      (bind-initial-pattern (caar vars) (cadar vars)))))
                 ((at "REPEAT")
                  (take)
-                 (let ((count (bind (gensym "LOOP-COUNT") (take))))
-                   (emit `(when (<= ,count 0) (go ,end)))
-                   (emit `(decf ,count))))
+                 (let ((count (bind (gensym "LOOP-COUNT") (take)))
+                       (forms nil))
+                   (push `(when (<= ,count 0) (go ,end)) forms)
+                   (push `(decf ,count) forms)
+                   ;; REPEAT is a termination test that may follow main
+                   ;; clauses, but it still runs with the drivers, before
+                   ;; the first action: the body runs COUNT times.
+                   (if (not main-started)
+                       (setq body (append forms body))
+                       (let ((cell (do ((tail body (cdr tail)))
+                                       ((eq (cdr tail) main) tail))))
+                         (setf (cdr cell) (append forms main) main (cdr cell))))))
                 ((member (key) '("WHILE" "UNTIL") :test #'equal)
                  (let ((whilep (at "WHILE")))
                    (take)
                    (let ((test (take))) (emit `(when ,(if whilep `(not ,test) test) (go ,end))))))
                 ((at "INITIALLY") (take) (setq initially (append initially (forms))))
                 ((at "FINALLY") (take) (setq finally (append finally (forms))))
-                (t (emit (action)))))
+                (t (unless main-started
+                     (setq main body main-started t))
+                   (emit (action)))))
             (let* ((flag (unless (and leading-step (= drivers 1)) first))
                    (execution
                     `(macrolet ((,(standard-name s "LOOP-FINISH") () '(go ,end)))

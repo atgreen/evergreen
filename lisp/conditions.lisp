@@ -305,12 +305,16 @@
               (if control
                   (apply #'format nil control (%simple-condition-format-arguments condition))))))))
 
+(declaim (special egcl::*warning-observer*))
 (defun %warn (datum &rest args)
   (let ((c (%coerce-condition datum args 'simple-warning)))
     (unless (%match c 'warning)
       (error 'type-error :datum c :expected-type 'warning))
     (restart-case (signal c)
       (muffle-warning () :report "Skip this warning." (return-from %warn nil)))
+    ;; COMPILE and COMPILE-FILE count only the warnings no handler muffled.
+    (let ((observer (if (boundp 'egcl::*warning-observer*) egcl::*warning-observer* nil)))
+      (when observer (funcall observer c)))
     (let ((text (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
           ;; *ERROR-OUTPUT* when the streams library is present (CLHS WARN);
           ;; found at run time, so units without it still link.
