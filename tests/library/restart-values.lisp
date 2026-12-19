@@ -17,3 +17,4 @@
 (restart-case (let ((item (find-restart 'leave))) (catch item (invoke-restart item)) :wrong) (leave () :correct))
 (restart-case (let ((outer (find-restart 'leave))) (restart-case (invoke-restart outer 9) (leave (n) (list :wrong n)))) (leave (n) (list :outer n)))
 (restart-bind ((jump (lambda (v) (* 2 v)))) (invoke-restart 'jump 18))
+(let ((*break-on-signals* nil)) (handler-bind ((type-error (lambda (c) (declare (ignore c)) (invoke-restart 'use-value 42)))) (restart-case (error 'type-error :datum 1 :expected-type 'string) (use-value (v) v))))

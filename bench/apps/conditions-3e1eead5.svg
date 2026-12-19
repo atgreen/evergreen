@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="506" viewBox="0 0 1120 506" font-family="DejaVu Sans,sans-serif" fill="#102c40"><title>Reading dynamic bindings once</title><rect width="1120" height="506" fill="#f9fbfc"/>
+<text x="32" y="45" font-size="26" font-weight="700">Reading handler and restart bindings once</text>
+<text x="32" y="80" font-size="17" font-weight="400">Median paired changes in user cycles and instructions. Bars to the left of zero indicate less work.</text>
+<text x="32" y="126" font-size="17" font-weight="700">Application</text>
+<text x="340" y="126" font-size="17" font-weight="700">Cycles</text>
+<text x="786" y="126" font-size="17" font-weight="700">Instructions</text>
+<text x="32" y="183" font-size="17" font-weight="700">CL-JSON</text>
+<path d="M482 165h-64.80" stroke="#086c75" stroke-width="15"/>
+<text x="539" y="171" font-size="16" font-weight="400">-2.70%</text>
+<path d="M482 189h-43.90" stroke="#3863ad" stroke-width="15"/>
+<text x="539" y="195" font-size="16" font-weight="400">-1.83%</text>
+<path d="M482 151v51" stroke="#435966"/>
+<path d="M914 165h-50.85" stroke="#086c75" stroke-width="15"/>
+<text x="971" y="171" font-size="16" font-weight="400">-2.12%</text>
+<path d="M914 189h-25.62" stroke="#3863ad" stroke-width="15"/>
+<text x="971" y="195" font-size="16" font-weight="400">-1.07%</text>
+<path d="M914 151v51" stroke="#435966"/>
+<text x="32" y="253" font-size="17" font-weight="700">Restart validation</text>
+<path d="M482 235h-186.01" stroke="#086c75" stroke-width="15"/>
+<text x="539" y="241" font-size="16" font-weight="400">-7.75%</text>
+<path d="M482 259h-163.78" stroke="#3863ad" stroke-width="15"/>
+<text x="539" y="265" font-size="16" font-weight="400">-6.82%</text>
+<path d="M482 221v51" stroke="#435966"/>
+<path d="M914 235h-205.58" stroke="#086c75" stroke-width="15"/>
+<text x="971" y="241" font-size="16" font-weight="400">-8.57%</text>
+<path d="M914 259h-205.40" stroke="#3863ad" stroke-width="15"/>
+<text x="971" y="265" font-size="16" font-weight="400">-8.56%</text>
+<path d="M914 221v51" stroke="#435966"/>
+<text x="32" y="323" font-size="17" font-weight="700">CL-PPCRE</text>
+<path d="M482 305h19.58" stroke="#086c75" stroke-width="15"/>
+<text x="539" y="311" font-size="16" font-weight="400">+0.82%</text>
+<path d="M482 329h-42.35" stroke="#3863ad" stroke-width="15"/>
+<text x="539" y="335" font-size="16" font-weight="400">-1.76%</text>
+<path d="M482 291v51" stroke="#435966"/>
+<path d="M914 305h-3.48" stroke="#086c75" stroke-width="15"/>
+<text x="971" y="311" font-size="16" font-weight="400">-0.15%</text>
+<path d="M914 329h-8.67" stroke="#3863ad" stroke-width="15"/>
+<text x="971" y="335" font-size="16" font-weight="400">-0.36%</text>
+<path d="M914 291v51" stroke="#435966"/>
+<text x="32" y="393" font-size="17" font-weight="700">Babel</text>
+<path d="M482 375h-5.86" stroke="#086c75" stroke-width="15"/>
+<text x="539" y="381" font-size="16" font-weight="400">-0.24%</text>
+<path d="M482 399h4.24" stroke="#3863ad" stroke-width="15"/>
+<text x="539" y="405" font-size="16" font-weight="400">+0.18%</text>
+<path d="M482 361v51" stroke="#435966"/>
+<path d="M914 375h-0.03" stroke="#086c75" stroke-width="15"/>
+<text x="971" y="381" font-size="16" font-weight="400">-0.00%</text>
+<path d="M914 399h-0.05" stroke="#3863ad" stroke-width="15"/>
+<text x="971" y="405" font-size="16" font-weight="400">-0.00%</text>
+<path d="M914 361v51" stroke="#435966"/>
+<rect x="32" y="451" width="17" height="17" fill="#086c75"/>
+<text x="57" y="466" font-size="16" font-weight="400">CPU 2</text>
+<rect x="167" y="451" width="17" height="17" fill="#3863ad"/>
+<text x="192" y="466" font-size="16" font-weight="400">CPU 4</text>
+<text x="310" y="466" font-size="16" font-weight="400">Five warm requests per CPU, compared with e07e696b on Linux x86-64.</text>
+</svg>

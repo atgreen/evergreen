@@ -120,14 +120,15 @@
                       (if (packagep package) (package-name package) package))
               (format nil "Package ~A does not exist" package)))))
 
-(defun %handlers () (if (boundp '*handlers*) *handlers* nil))
+;; Read the dynamic binding once, defaulting to NIL for an unbound cell.
+(defun %handlers () (%read-cell '*handlers* nil))
 
 (declaim (special *break-on-signals*))
 
 (defun %dispatch (condition)
   ;; CLHS SIGNAL: enter the debugger first when the condition is of type
   ;; *BREAK-ON-SIGNALS*. Bind it to NIL so the break does not recurse.
-  (let ((type (and (boundp '*break-on-signals*) *break-on-signals*)))
+  (let ((type (%read-cell '*break-on-signals* nil)))
     (when (and type (typep condition type))
       (let ((*break-on-signals* nil))
         (break "~A~%(*BREAK-ON-SIGNALS* is ~S)" condition type))))
@@ -391,7 +392,7 @@
         (funcall hook condition hook))))
   ;; Inside EGCL-PRIM::%CALL-ON-WORKER, hand the condition to the caller,
   ;; which signals it again in its own dynamic environment.
-  (let ((box (and (boundp '*worker-unhandled*) *worker-unhandled*)))
+  (let ((box (%read-cell '*worker-unhandled* nil)))
     (when box
       (setf (car box) condition)
       (throw box box)))
@@ -399,7 +400,7 @@
     (%no-debugger condition))
   ;; A failed throw below is itself a runtime error, which may be signalled
   ;; here again. Return instead, so the runtime keeps its error code.
-  (when (and (boundp '*unhandling*) *unhandling*)
+  (when (%read-cell '*unhandling* nil)
     (return-from %invoke-debugger nil))
   (let ((*unhandling* t))
     ;; Only the main thread's toplevel catches %UNHANDLED. A thread made by
@@ -481,8 +482,8 @@
                      (:copier nil))
   name action test report interactive)
 
-(defun %restarts () (if (boundp '*restarts*) *restarts* nil))
-(defun %associations () (if (boundp '*associations*) *associations* nil))
+(defun %restarts () (%read-cell '*restarts* nil))
+(defun %associations () (%read-cell '*associations* nil))
 
 (defun %associated (restart condition)
   (let ((unrestricted t))

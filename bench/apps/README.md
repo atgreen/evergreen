@@ -1,5 +1,49 @@
 # Application comparison with SBCL
 
+## Reading condition bindings once at 3e1eead5
+
+![Cycles and instructions by workload and CPU](conditions-3e1eead5.svg)
+
+**CL-JSON executed 1–2% fewer instructions.** The independent
+[restart workload](restart-rows.lisp) validating 550,000 rows executed
+8.6% fewer instructions and took 6.8–7.8% fewer cycles. CL-PPCRE cycles
+moved in opposite directions (+0.82% and −1.76%). Babel stayed within
+0.25% on both CPUs. These are paired medians from requests 2–6 per CPU
+in the [counter runs](conditions-3e1eead5.csv). The baseline e07e696b
+has the same code as the squash merge 0c4e1903.
+
+| Warm elapsed | Before | After | SBCL 2.6.11 | After / SBCL | Paired change (95% interval) |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON | 4.178 s | 4.125 s | 1.436 s | 2.87× | −1.6% (−5.3% to +3.3%) |
+| Restart validation | 173 ms | 161 ms | 26.6 ms | 6.05× | −7.4% (−8.5% to +31.4%) |
+
+Both intervals include zero. The [separate timing runs](conditions-wall-3e1eead5.csv)
+used all six execution orders on each CPU pair (2–3 and 4–5).
+Times are medians across 12 warm requests per version. The intervals
+resample paired percentage changes 10,000 times with seed 430.
+First requests, excluded above, took 4.860, 4.479 and 1.384 seconds
+respectively for CL-JSON. The warm median still needs to fall by
+1.25 seconds to reach twice SBCL's time.
+
+![Extra CPU time by path](gap-3e1eead5.svg)
+
+[Matched flamegraphs](flame-warm-3e1eead5.svg) · [Path totals](flame-warm-3e1eead5.csv)
+
+CL-JSON's list encoder installs handlers and restarts while identifying
+the input shape. SBCL loads a thread slot at offset 0xc4 in the encoder.
+EGCL's T1 %HANDLERS called BOUNDP at 0x44 before probing the binding
+again at 0x69. Using %READ-CELL with a NIL default removes one of three
+static calls in each of the handler, restart and association readers.
+
+In the [previous profile](flame-warm-eeb1bc56.svg), the readers and
+dispatch's bound check accounted for about 95 ms outside GC. In the
+new profile the readers accounted for 30 ms with no BOUNDP samples on
+those paths. This is a sampling estimate across two runs. Request 12
+yielded 2,122 EGCL and 607 SBCL samples with 18 and 15 unknown leaves.
+The largest remaining CPU differences include decoding (+1.50 s),
+association-list encoding (+0.90 s) and collection (+0.48 s).
+Collection is counted separately in the path totals.
+
 ## Private stream readers at eeb1bc56
 
 ![Warm elapsed time for CL-JSON and log redaction](stream-wall-eeb1bc56.svg)
