@@ -1,5 +1,64 @@
 # Application comparison with SBCL
 
+## Instance allocation at 8c551e6d
+
+![Application elapsed time relative to SBCL](gap-8c551e6d.svg)
+
+**CL-PPCRE improved by 2.1% in paired runs. CL-JSON stayed near
+3.36× SBCL.** The first CL-JSON request took 2.691 seconds, leaving
+1.09 seconds to remove to reach 2× SBCL in this batch. Both EGCL
+builds ran much faster than in the previous session. Only compare
+revisions measured together.
+
+| First checked request | f63d1ea1 | 8c551e6d | SBCL | Median paired change (95% interval) |
+|---|---:|---:|---:|---:|
+| CL-JSON | 2.680 s | 2.691 s | 0.801 s | +1.19% (−3.83% to +2.41%) |
+| CL-PPCRE | 550 ms | 535 ms | 116 ms | −2.07% (−9.22% to −1.03%) |
+| Babel | 201 ms | 200 ms | 35 ms | −0.36% (−1.03% to +62.04%) |
+
+[Fresh runs](layout-f63d1ea1-fresh.csv) used all six execution orders on
+CPUs 0–1. Intervals use 10,000 paired bootstrap draws (seed 58).
+Babel varied widely. CL-JSON median idle RSS went from 350 to 348 MiB.
+The cache costs 128 bytes per allocator. CL-JSON allocated the same
+1,080,651,040 bytes per warm request.
+
+### Why construction was expensive
+
+The string stream constructor in SBCL bumps an allocation pointer
+and stores a known header. The EGCL T2 constructor called the runtime
+for both the character buffer and the stream. The runtime hashed the
+layout number to check the size of every instance, including conditions
+and restarts. Each allocator now saves 16 recent layout and size pairs.
+An exact hit skips hashing. A collision consults the original table.
+The encoded size includes any trailing untraced words.
+
+The [matched flamegraphs](flame-layout-f63d1ea1.svg) and
+[phase totals](flame-layout-f63d1ea1.csv) cover one warm request per
+implementation on CPUs 2–3. Both EGCL runs took 2.49 main-thread user
+seconds. SBCL took 0.61. The aggregate constructor fell from 21 of
+1,221 samples to 16 of 1,460. Seven samples in hashing below it fell
+to zero. These small counts support the assembly finding but give an
+imprecise estimate of time saved. Decoding still accounts for 0.84 s
+of the gap, encoding 0.62 s and collection 0.40 s.
+
+[Warm counters](layout-f63d1ea1-warm.csv) used four alternating pairs
+after a checked warmup per process. Reversing the starting order on
+CPUs 2–3 gave a second check.
+
+| Mean paired cycle change | CPUs 0–1 | CPUs 2–3 |
+|---|---:|---:|
+| CL-JSON | −1.27% | −0.52% |
+| CL-PPCRE | −2.06% | −1.89% |
+| Babel | −0.64% | +2.23% |
+
+The independent [restart workload](restart-rows.lisp) checks the
+sum of validated fields. At 1.1 million rows, median time fell from
+166.2 to 155.8 ms against SBCL's 37.7 ms. The median paired change
+was −5.23% (−12.65% to −2.41%). At 110,000 rows it was −6.18%
+(−14.62% to +0.06%). [All row samples](layout-f63d1ea1-rows.csv)
+use CPUs 4–5 and six execution orders after a warmup.
+
+
 ## Condition handlers and local exits at f63d1ea1
 
 ![Paired elapsed changes and allocation](handlers-850901eb.svg)
