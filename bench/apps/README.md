@@ -1,4 +1,35 @@
 # Application comparison with SBCL
+## Clean build recheck of 850901eb
+
+![Six fresh CL-JSON comparison groups](restart-clean.svg)
+
+**CL-JSON allocated 7% less. Elapsed time remains inconclusive.**
+The [fresh observations](restart-clean-fresh.csv) put EGCL at
+3.76× SBCL on CPUs 2–3. Reaching 2× would require saving another
+2.386 s per request at these medians. The trial ran faster in two
+groups and slightly slower in the other four.
+Separate medians favor the trial by 2%, while the median change
+within groups was +0.33% (95% paired bootstrap interval −8.25%
+to +0.62%, 10,000 draws, seed 58). CL-PPCRE changed by −0.81%
+(−24.37% to +81.73%) and remained 4.86× SBCL.
+
+The [four warm pairs](restart-clean-warm.csv) on CPUs 0–1 reproduced
+the 83,200,640-byte saving exactly. CL-JSON cycles averaged 0.50%
+higher, reversing the small decreases in the earlier builds. Median
+elapsed rose from 4.363 to 4.479 s. CL-PPCRE and Babel cycles fell
+1.05% and 0.88%. Row validation allocated 44.7% less and used
+16.8% fewer cycles. Its separate elapsed medians rose from 319 to
+339 ms, despite three of four pairs being faster. Other verification
+ran on different cores of the same host.
+
+Use this clean comparison for the restart change. The earlier trial
+reused a bootstrap executable that predated the new restart protocol.
+The application loaded the new code, but cold macro expansion failed
+when the old helper received a private tag. Rebuilding 58bd6989
+and 850901eb in separate empty trees reproduced the expected 42 and
+43 from the cold condition test. The frame-pointer builds used for
+the CPU profiles were compiled separately and include the matching
+helper in the trial.
 
 ## CL-JSON gap after 850901eb
 

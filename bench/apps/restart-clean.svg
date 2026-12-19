@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="485" viewBox="0 0 960 485" font-family="DejaVu Sans,sans-serif" fill="#162c43"><title>CL-JSON first request after loading in six fresh groups</title><rect width="960" height="485" fill="#fafbfd"/>
+<text x="30" y="45" font-size="30" font-weight="700" fill="#162c43">CL-JSON on clean builds</text>
+<text x="30" y="79" font-size="17" font-weight="400" fill="#162c43">First checked request after loading   /   Six execution orders   /   Elapsed seconds</text>
+<text x="30" y="124" font-size="18" font-weight="700" fill="#a94b18">Main 58bd6989   5.209 s</text>
+<text x="332" y="124" font-size="18" font-weight="700" fill="#1669af">EGCL 850901eb   5.103 s</text>
+<text x="634" y="124" font-size="18" font-weight="700" fill="#087463">SBCL 2.6.11   1.359 s</text>
+<path d="M116 150 L116 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="111" y="416" font-size="16" font-weight="400" fill="#162c43">0</text>
+<path d="M245 150 L245 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="240" y="416" font-size="16" font-weight="400" fill="#162c43">1</text>
+<path d="M374 150 L374 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="369" y="416" font-size="16" font-weight="400" fill="#162c43">2</text>
+<path d="M503 150 L503 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="498" y="416" font-size="16" font-weight="400" fill="#162c43">3</text>
+<path d="M632 150 L632 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="627" y="416" font-size="16" font-weight="400" fill="#162c43">4</text>
+<path d="M761 150 L761 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="756" y="416" font-size="16" font-weight="400" fill="#162c43">5</text>
+<path d="M890 150 L890 395" stroke="#d4e0e9" stroke-width="1"/>
+<text x="885" y="416" font-size="16" font-weight="400" fill="#162c43">6</text>
+<text x="30" y="175" font-size="16" font-weight="400" fill="#162c43">Run 1</text>
+<circle cx="804.41" cy="164" r="5.5" fill="#a94b18"><title>58bd6989 5.3365 s</title></circle>
+<circle cx="808.17" cy="176" r="5.5" fill="#1669af"><title>restart 5.3656 s</title></circle>
+<circle cx="277.16" cy="170" r="5.5" fill="#087463"><title>sbcl 1.2493 s</title></circle>
+<text x="30" y="217" font-size="16" font-weight="400" fill="#162c43">Run 2</text>
+<circle cx="771.56" cy="206" r="5.5" fill="#a94b18"><title>58bd6989 5.0819 s</title></circle>
+<circle cx="740.41" cy="218" r="5.5" fill="#1669af"><title>restart 4.8404 s</title></circle>
+<circle cx="307.36" cy="212" r="5.5" fill="#087463"><title>sbcl 1.4834 s</title></circle>
+<text x="30" y="259" font-size="16" font-weight="400" fill="#162c43">Run 3</text>
+<circle cx="808.51" cy="248" r="5.5" fill="#a94b18"><title>58bd6989 5.3683 s</title></circle>
+<circle cx="811.87" cy="260" r="5.5" fill="#1669af"><title>restart 5.3943 s</title></circle>
+<circle cx="305.39" cy="254" r="5.5" fill="#087463"><title>sbcl 1.4682 s</title></circle>
+<text x="30" y="301" font-size="16" font-weight="400" fill="#162c43">Run 4</text>
+<circle cx="814.70" cy="290" r="5.5" fill="#a94b18"><title>58bd6989 5.4163 s</title></circle>
+<circle cx="815.85" cy="302" r="5.5" fill="#1669af"><title>restart 5.4252 s</title></circle>
+<circle cx="307.12" cy="296" r="5.5" fill="#087463"><title>sbcl 1.4815 s</title></circle>
+<text x="30" y="343" font-size="16" font-weight="400" fill="#162c43">Run 5</text>
+<circle cx="769.03" cy="332" r="5.5" fill="#a94b18"><title>58bd6989 5.0622 s</title></circle>
+<circle cx="692.26" cy="344" r="5.5" fill="#1669af"><title>restart 4.4671 s</title></circle>
+<circle cx="242.96" cy="338" r="5.5" fill="#087463"><title>sbcl 0.9842 s</title></circle>
+<text x="30" y="385" font-size="16" font-weight="400" fill="#162c43">Run 6</text>
+<circle cx="672.10" cy="374" r="5.5" fill="#a94b18"><title>58bd6989 4.3108 s</title></circle>
+<circle cx="676.01" cy="386" r="5.5" fill="#1669af"><title>restart 4.3412 s</title></circle>
+<circle cx="213.75" cy="380" r="5.5" fill="#087463"><title>sbcl 0.7577 s</title></circle>
+<text x="30" y="459" font-size="16" font-weight="400" fill="#162c43">Medians above. Within runs, EGCL changed by +0.3% against main (95% interval −8.3% to +0.6%).</text>
+</svg>
