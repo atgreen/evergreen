@@ -4935,6 +4935,18 @@ fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
     for i in 0..3 {
         let mut w = Window::reserve(1).unwrap();
         let target = w
+            .install(verify(&files[&format!("LAYOUT-BRANCH-{i}")]).unwrap())
+            .unwrap();
+        let nil = w.conses.nil();
+        let hit = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[2, 44]).unwrap();
+        let other = w.conses.instance(FIRST_INSTANCE_LAYOUT + 1, &[2]).unwrap();
+        for (value, expected) in [(hit, 44), (other, nil), (nil, nil), (42, nil)] {
+            assert_eq!(unsafe { w.invoke(target, &[value]) }.unwrap()[1], expected);
+        }
+    }
+    for i in 0..3 {
+        let mut w = Window::reserve(1).unwrap();
+        let target = w
             .install(verify(&files[&format!("LAYOUT-TEST-{i}")]).unwrap())
             .unwrap();
         let nil = w.conses.nil();

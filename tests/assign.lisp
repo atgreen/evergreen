@@ -388,6 +388,23 @@
     (assert (null (tag-branches kind '(:symbol 1 0) 2)))
     (assert (null (tag-branches kind '(:nil 1) 0)))))
 
+(flet ((structure-pairs (truth variants result)
+         (let* ((core (test-core 1 3
+                                 `((1 ,@truth) (2 :structure 2 (:test nil ,variants) 0 1)
+                                   (3 :branch-nil 2 miss) (4 :return ,@(when result (list result)))
+                                   (5 :label miss) (6 :return))))
+                (machine (build-assigned-machine core 938 1 :target :x64)))
+           (emit-assigned-x64 machine)
+           (x64-predicate-branches (machine-function-cfg machine)
+                                   (schedule-assignment machine)))))
+  (let ((pairs (structure-pairs '(:symbol 1 0) '((21 nil)) nil)))
+    (assert (eq :omit (gethash 1 pairs)))
+    (assert (eq :omit (gethash 2 pairs)))
+    (assert (equal '(:structure 21) (cdr (gethash 3 pairs)))))
+  (assert (null (structure-pairs '(:nil 1) '((21 nil)) nil)))
+  (assert (null (structure-pairs '(:symbol 1 0) '((21 nil) (22 nil)) nil)))
+  (assert (null (structure-pairs '(:symbol 1 0) '((21 nil)) 2))))
+
 (flet ((repeat-test (high)
          (let* ((core (test-core 1 3
                                  `((1 :symbol 1 0) (2 :fixnum-test 2 0 1 0 100)
@@ -1703,6 +1720,19 @@
         for machine = (build-assigned-machine (test-core 3 4 ops) 920 1 :bank bank)
         do (assert (eq :leaf (machine-op-opcode (live-site machine 1))))
            (save-assigned (format nil "LAYOUT-TEST-~D" i) machine)))
+
+(let* ((base egcl.abi::+first-instance-layout+)
+       (ops `((1 :symbol 1 0) (2 :structure 2 (:test nil ((,base nil))) 0 1)
+              (3 :branch-nil 2 miss) (4 :structure 3 (:read 1 ((,base nil))) 0)
+              (5 :return 3) (6 :label miss) (7 :nil 3) (8 :return 3))))
+  ;; Exercise the SIB byte for R12, a high base register and stack homes.
+  (loop for bank in '(nil (12 13 14 2) (13 12 14 2)) for i from 0
+        for machine = (build-assigned-machine (test-core 1 4 ops) 921 1 :bank bank)
+        for schedule = (schedule-assignment machine)
+        for pairs = (x64-predicate-branches (machine-function-cfg machine) schedule) do
+          (assert (equal (cdr (gethash 3 pairs)) (list :structure base)))
+          (assert (eq :record (gethash 4 (x64-access-proofs machine schedule))))
+          (save-assigned (format nil "LAYOUT-BRANCH-~D" i) machine)))
 
 (let ((base egcl.abi::+first-instance-layout+))
   (flet ((reader (variants)

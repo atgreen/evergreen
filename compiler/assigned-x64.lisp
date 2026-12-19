@@ -700,26 +700,36 @@
       (egcl.abi::mark-label c slow))))
 
 (defun x64-predicate-branches (cfg schedule)
-  ;; Delay a pure interval or tag test to the adjacent branch. The input
-  ;; location remains valid only across an empty move schedule. The
-  ;; Boolean must be dead on both successors, including recovery uses.
+  ;; Delay an assigned predicate to the adjacent branch. A structure
+  ;; operation ends its Core block, so check the unique fallthrough as
+  ;; well. The input location must survive unchanged and the predicate
+  ;; result must die on both successors, including recovery uses.
   (let ((leaves (move-schedule-leaves schedule)) pairs)
     (dolist (block (cfg-blocks cfg))
       (loop for tail on (bb-instructions block)
             for prior = nil then test
-            for test = (car tail) for branch = (second tail)
-            when (and (or (eq (instruction-op test) :fixnum-test)
-                          ;; Core emits :NIL separately. Only a literal
-                          ;; symbol guarantees a non-NIL success value.
-                          (and (eq (instruction-op test) :tag-test)
-                               prior (eq (instruction-op prior) :symbol)
-                               (= (first (instruction-args prior))
-                                  (third (instruction-args test)))))
-                      branch (eq (instruction-op branch) :branch-nil)) do
+            for test = (car tail) for op = (instruction-op test)
+            for layout = (when (and (eq op :structure)
+                                    (eq :test (first (instruction-immediate test))))
+                           (let ((variants (third (instruction-immediate test))))
+                             (and (null (cdr variants)) (caar variants))))
+            for branch = (if layout
+                             (let* ((edge (find :next (bb-outgoing block) :key #'arc-kind))
+                                    (next (and edge (arc-to edge))))
+                               (and next (null (rest (bb-incoming next)))
+                                    (first (bb-instructions next))))
+                             (second tail))
+            when (and branch (eq (instruction-op branch) :branch-nil)
+                      (or layout (member op '(:fixnum-test :tag-test)))) do
         (let* ((args (instruction-args test)) (result (first args))
+               (value (if layout (third args) (second args)))
+               (truth (if layout (fourth args) (third args)))
+               ;; Core emits :NIL separately. A symbol denotes non-NIL.
+               (literal (and prior (eq (instruction-op prior) :symbol)
+                             (= (first (instruction-args prior)) truth)))
                (from (instruction-id test)) (to (instruction-id branch))
                (leaf (gethash from leaves)))
-          (when (and leaf (gethash to leaves)
+          (when (and leaf (gethash to leaves) (or literal (eq op :fixnum-test))
                      (= result (first (instruction-args branch)))
                      (not (mask-member-p result (instruction-live-after branch)))
                      (null (gethash from (move-schedule-after schedule)))
@@ -728,17 +738,16 @@
             (setf (gethash from pairs) :omit
                   (gethash to pairs)
                   (cons (first (assigned-leaf-inputs leaf))
-                        (if (eq :tag (assigned-leaf-interval-proof leaf))
-                            (list (fourth args) (fifth args) :tag)
-                            (cdddr args))))
-            (when (and (= (second args) (third args)) (eq :range (assigned-leaf-interval-proof leaf)))
+                        (cond (layout (list :structure layout))
+                              ((eq :tag (assigned-leaf-interval-proof leaf))
+                               (list (fourth args) (fifth args) :tag))
+                              (t (cdddr args)))))
+            (when (and (= value truth) (eq :range (assigned-leaf-interval-proof leaf)))
               (setf (gethash to pairs) :omit))
             ;; The truth symbol is now unused. Only drop its load if it
             ;; feeds this test alone and no intervening move reads it.
-            (when (and prior (eq (instruction-op prior) :symbol)
-                       (= (first (instruction-args prior)) (third args))
-                       (/= (second args) (third args))
-                       (not (mask-member-p (third args) (instruction-live-after test)))
+            (when (and literal (/= value truth)
+                       (not (mask-member-p truth (instruction-live-after test)))
                        (gethash (instruction-id prior) leaves)
                        (null (gethash (instruction-id prior) (move-schedule-after schedule)))
                        (null (gethash from (move-schedule-before schedule))))
@@ -1062,6 +1071,13 @@
              (unless dst (return-from encode-x64-leaf nil))
              (finish r)))
           (otherwise
+           ;; There is no error edge requiring the original receiver in
+           ;; RAX once the exact layout has already been checked.
+           (when (and (eq op :structure) (eq access-proof :record))
+             (let ((a (or (x64-assigned-register src) 0)))
+               (input a src)
+               (load-field a (- (* 8 (1+ (second (second args)))) egcl.abi::+instance-tag+))
+               (return-from encode-x64-leaf (finish r))))
            (when (and (eq op :structure) (eq (car (second args)) :primary-line))
              (assert (= 3 (length inputs)))
              (egcl.abi::emit-primary-line c (lambda (reg index)
@@ -1119,9 +1135,6 @@
                        (input 0 (second inputs))
                        (egcl.abi::mark-label c done)))
                     (:read
-                     (when (eq access-proof :record)
-                       (load-field 0 (- (* 8 (1+ index)) egcl.abi::+instance-tag+))
-                       (return-from encode-x64-leaf (finish r)))
                      ;; Both failures need the original object in RAX.
                      (let* ((id (caar variants))
                             (slot (or reader-error
@@ -2920,6 +2933,20 @@
                                  ;; Retarget only the pending stub's final jump.
                                  (setf (second stub) miss)
                                  (encode-interval-branch c homes load store guard miss))))
+                          ((eq :structure (second source))
+                           (let* ((a (or (x64-assigned-register (first source)) 0))
+                                  (base (mod a 8)) (miss (second (second detail))))
+                             (encode-assigned-move c homes load store (list :reg a) (first source))
+                             (x64-test-pointer-tag c a egcl.abi::+instance-tag+)
+                             (egcl.abi::octets c #x0f #x85)
+                             (egcl.abi::reference c 0 miss)
+                             (when (> a 7) (egcl.abi::octets c #x41))
+                             (egcl.abi::octets c #x81 (+ #x78 base))
+                             (when (= base 4) (egcl.abi::octets c #x24))
+                             (egcl.abi::octets c (- 256 egcl.abi::+instance-tag+))
+                             (egcl.abi::little c (third source) 4)
+                             (egcl.abi::octets c #x0f #x85)
+                             (egcl.abi::reference c 0 miss)))
                           ((keywordp (second source))
                            (encode-assigned-move c homes load store '(:reg 0) (first source))
                            (egcl.abi::emit-tag-branch c (second source) (second (second detail))))
