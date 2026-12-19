@@ -249,6 +249,15 @@ with tempfile.TemporaryDirectory() as directory:
     wrapped = compressed(payload, 15)
     member = compressed(payload, 31)
     stored = compressed(b"abc", -15, 0)
+    # Dynamic codes longer than the decoder's 10-bit table: rare bytes in
+    # a skewed sample. Then a run copied with a 1-byte period.
+    def skewed(count, seed=7):
+        for _ in range(count):
+            seed = (seed * 1103515245 + 12345) % 2**31
+            yield (seed >> 8) % 4096 * (seed >> 20) % 4096 // 64 % 256 if seed % 7 == 0 else seed % 3
+    sample = bytes(skewed(12000)) + b"x" * 3000
+    rare = compressed(sample, -15, 9)
+    checksum = sum((i + 1) * x for i, x in enumerate(sample)) % 1000000007
     forms = f"""
 (egcl-ext:octets-to-string (egcl-ext:inflate {vector(stored)}))
 (defparameter *expected* (egcl-ext:inflate {vector(raw)} :deflate))
@@ -256,6 +265,8 @@ with tempfile.TemporaryDirectory() as directory:
 (equalp *expected* (egcl-ext:inflate {vector(wrapped)} :zlib))
 (length (egcl-ext:inflate {vector(member + member)} :gzip))
 (length (egcl-ext:inflate '(3 0)))
+(let ((v (egcl-ext:inflate {vector(rare)} :deflate)))
+  (list (length v) (mod (loop for x across v for i from 1 sum (* i x)) 1000000007)))
 (defun bad-stream (bytes kind)
   (handler-case (egcl-ext:inflate bytes kind) (stream-error () :invalid)))
 (bad-stream #(7) :deflate)
@@ -264,6 +275,7 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (egcl-ext:inflate #(0) :bad) (type-error () :bad-format))
 """
     assert run(forms) == ['"abc"', '*EXPECTED*', '(16384 69 76)', 'T', '32768', '0',
+                          f"({len(sample)} {checksum})",
                           'BAD-STREAM', ':INVALID', ':INVALID', ':INVALID', ':BAD-FORMAT']
 
     assert run(r"""(list (char-code #\Null) (char-code #\nul) (char-code #\Linefeed))

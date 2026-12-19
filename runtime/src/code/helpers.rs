@@ -87,9 +87,24 @@ type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 /// named slots included, exactly.
 pub(super) struct Recorded {
     pub(super) id: usize,
-    pub(super) bytes: Vec<u8>,
+    pub(super) bytes: RecordedCode,
     pub(super) slots: Vec<u32>,
     pub(super) used: u32,
+}
+
+/// A recorded body's object bytes: its own, or, for a body restored from
+/// an image, its place in that image's helper section, which the arena
+/// keeps compressed (`saved_code`) until the program saves itself again.
+pub(super) enum RecordedCode {
+    Owned(Vec<u8>),
+    Saved(std::ops::Range<usize>),
+}
+
+/// The deflated helper section of the image this arena was restored from.
+pub(super) struct SavedCode {
+    pub(super) packed: Vec<u8>,
+    /// Each chunk's deflated and inflated length.
+    pub(super) table: Vec<(usize, usize)>,
 }
 
 const MAX_LIVE_CALLEE_BYTES: usize = 4096;
@@ -152,6 +167,7 @@ pub(super) struct Arena {
     originals: std::cell::OnceCell<std::collections::HashMap<usize, u32>>,
     pub(super) code: Window,
     pub(super) recording: Option<Vec<Recorded>>,
+    pub(super) saved_code: Option<SavedCode>,
     // The slots the last link assigned, and a plan to follow instead.
     last_plan: Vec<u32>,
     pub(super) replay: Option<Vec<u32>>,
@@ -597,6 +613,7 @@ impl Window {
                 // Record every helper from the start, so that any session
                 // can be saved (SAVE-LISP-AND-DIE, ASDF program-op).
                 recording: Some(Vec::new()),
+                saved_code: None,
                 last_plan: Vec::new(),
                 replay: None,
                 collections: Default::default(),
@@ -1054,7 +1071,7 @@ impl Arena {
         if let Some(objects) = &mut self.recording {
             objects.push(Recorded {
                 id: self.code.bodies.len() - 1,
-                bytes: bytes.into_owned(),
+                bytes: RecordedCode::Owned(bytes.into_owned()),
                 slots: self.last_plan.clone(),
                 used: self.used,
             })

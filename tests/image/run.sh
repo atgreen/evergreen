@@ -44,3 +44,30 @@ else
     echo "FAIL saved image: expected '$expected', got '$actual'"
     exit 1
 fi
+
+# Save again from a restored image: its toplevel loads more code and
+# saves. The restored code is written out from the first image's helper
+# section, which the program keeps compressed, with the code loaded since.
+cat > "$work/more.lisp" <<'LISP'
+(in-package :app)
+(defun add2 (x) (+ x 2))
+(defun main2 () (format t "~A ~A~%" (twice #'add2 1) (area (make-sq :side 4))))
+LISP
+cat > "$work/stage.lisp" <<'LISP'
+(in-package :app)
+(defun resave ()
+  (load (compile-file "more.lisp"))
+  (egcl-ext:save-lisp-and-die "app2" :executable t :application t :toplevel (intern "MAIN2" "APP")))
+LISP
+(cd "$work" && "$egcl" --no-init --eval '(load (compile-file "app.lisp"))' \
+   --eval '(load (compile-file "stage.lisp"))' \
+   --eval '(egcl-ext:save-lisp-and-die "stage" :executable t :toplevel (intern "RESAVE" "APP"))' >/dev/null 2>&1)
+(cd "$work" && ./stage >/dev/null 2>&1)
+actual=$(cd "$work/elsewhere" && ../app2 2>&1)
+expected="5 16"
+if [[ "$actual" == "$expected" ]]; then
+    echo "PASS image saved again after restoring"
+else
+    echo "FAIL resaved image: expected '$expected', got '$actual'"
+    exit 1
+fi
