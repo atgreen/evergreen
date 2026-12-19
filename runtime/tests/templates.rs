@@ -136,6 +136,25 @@ fn native_pipeline() {
     check_dynamic_exit(&files);
     check_revoked_catch(&files);
     {
+        let mut w = Window::reserve(1).unwrap();
+        let base = w.install(verify(&files["DECLARED-BASE"]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files["DECLARED-HOT"]).unwrap(), base, &[])
+            .unwrap();
+        for id in [base, hot] {
+            let sum = unsafe { w.invoke_values(id, &[6, 4, 8], None) }.unwrap();
+            assert_eq!(sum, [28]);
+            // Overflow on the second iteration. The accumulator must resume
+            // at the failed addition, with the first iteration complete.
+            let start = isize::MAX as usize - 3;
+            let big = unsafe { w.invoke_values(id, &[6, start, 2], None) }.unwrap()[0];
+            assert_eq!(integer_value(big), Some((1i128 << 62) + 1));
+            // A bignum on entry must take the baseline path.
+            let next = unsafe { w.invoke_values(id, &[2, big, 4], None) }.unwrap()[0];
+            assert_eq!(integer_value(next), Some((1i128 << 62) + 3));
+        }
+    }
+    {
         use std::arch::asm;
         let mut w = Window::reserve(1).unwrap();
         let base = w.install(verify(&files["MIXED-BASE"]).unwrap()).unwrap();

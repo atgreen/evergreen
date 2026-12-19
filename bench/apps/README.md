@@ -1,6 +1,6 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [the UTF-8 loop](#one-utf-8-loop-iteration),
+New results appear first. Jump to [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
 [Babel compiler changes](#keeping-byte-ranges-through-branches),
 [warmed Babel](#babel-after-automatic-t2-promotion),
 [the symbol read trial](#symbol-reads-across-fresh-processes),
@@ -14,6 +14,42 @@ New results appear first. Jump to [the UTF-8 loop](#one-utf-8-loop-iteration),
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Guarded loop arithmetic
+
+The x86-64 compiler checks declared fixnum arguments at loop helper
+entry. When both operands are then known fixnums, an addition or
+subtraction can exit on overflow and pass a fixnum to the next
+iteration. This removed repeated tag checks on both decoder indexes.
+
+![Warm Babel and gzip request times](babel-guards.svg)
+
+Babel improved in **all six groups** compared with edb29d96.
+The median paired reduction was **6.62%** (95% percentile bootstrap
+interval 3.36–10.92%, resampling six groups 10,000 times). The ratio
+of EGCL to SBCL medians after the change was **3.29×** alternating
+and **3.67×** consecutive. SBCL took 58.48 ms in the consecutive run,
+up from 34.78 ms in the earlier report. The shared host varies enough
+that ratios across dates are unreliable. Gzip was 0.39% slower in one
+pair, too little evidence to establish a regression or a win.
+
+The [new ASCII loop](babel-guards.txt) took 102 instructions, down
+from 118. Frame references fell from 29 to 22 and branches from 33
+to 27. SBCL still took 20 instructions. In the EGCL decoder, 22 jumps
+converge at offset 3e35. The ASCII route reaches the same Unicode
+validation and character packing as the multibyte routes.
+
+[Elapsed samples](babel-guards.csv) cover two warmed Babel protocols.
+Both ran 12 checks, paused 250 ms, crossed a REPL boundary and verified
+the same eight T2 converter entries throughout each measured process.
+The alternating run rotated through all six launch orders, reversing
+request order each round for ten requests per process on CPU 4.
+The consecutive run used CPUs 2–3, four fresh pairs alternating launch
+order, five full requests per process and three isolated requests per
+phase. UTF-8 decoding took 66.16 ms versus 12.61 ms for SBCL. Gzip
+alternated 20 requests per process on CPU 4 after 100 warmups each
+and verified stable Chipz and Salza2 T2 entries. Bars show medians
+of process medians in milliseconds on shared x86-64 Linux.
 
 ## One UTF-8 loop iteration
 

@@ -1,0 +1,107 @@
+One interior ASCII iteration of the UTF-8 decoder, x86-64.
+Valid byte and output buffers, no pending interrupt, next byte available.
+Each column is in execution order. Offsets from installed entry in hex.
+
+EGCL T2, local 80                      SBCL UTF-8-DECODER
+03ed mov    $0x2,%edx                  0070 cmp    -0x7(%r10),%rsi
+03f2 add    %rdx,%r8                   0074 jae    0x1170
+03f5 jo     0x4c5f                     007a mov    %rsi,%rax
+03fb mov    %r8,%rdx                   007d sar    $1,%rax
+03fe cmp    %rsi,%rdx                  0080 movzbl 0x1(%r10,%rax,1),%edx
+0401 jge    0x65b0                     0086 lea    (%rdx,%rdx,1),%ecx
+0407 mov    %rsi,-0x70(%rbp)           0089 cmp    $0x100,%ecx
+040b jmp    0x441                      008f jge    0xd0
+0441 cmp    0x20(%r15),%rbx            0091 mov    -0x10(%rbp),%rax
+0445 je     0x6f4                      0095 cmp    -0x7(%rax),%r15
+06f4 mov    %r13,%rsi                  0099 jae    0x1174
+06f7 mov    %r8,%rbx                   009f mov    %r15,%rcx
+06fa mov    $0x1fe,%eax                00a2 mov    -0x10(%rbp),%rax
+06ff mov    %rax,-0xc0(%rbp)           00a6 mov    %edx,0x1(%rax,%rcx,2)
+0706 mov    $0x0,%edx                  00aa mov    %r15,%rax
+070b add    %rdx,%rbx                  00ad lea    0x2(%rax),%r15
+070e jo     0x4d17                     00b1 mov    %rsi,%rax
+0714 mov    %r13,-0x8(%rbp)            00b4 lea    0x2(%rax),%rsi
+0718 mov    %r8,-0x78(%rbp)            00b8 cmp    %r14,%rsi
+071c mov    %rsi,%rax                  00bb jl     0x70
+071f mov    %eax,%r11d
+0722 and    $0xf,%r11d
+0726 cmp    $0x7,%r11d
+072a jne    0x75b
+0730 cmpl   $0x8,-0x7(%rax)
+0734 jne    0x75b
+073a mov    %rbx,%r11
+073d cmp    0x1(%rax),%r11
+0741 jae    0x75b
+0747 shr    $1,%r11
+074a movzbl 0x9(%rax,%r11,1),%eax
+0750 shl    $1,%rax
+0753 mov    %rax,%rbx
+0756 jmp    0x7ab
+07ab jmp    0x7e1
+07e1 jmp    0x817
+0817 and    $0x1fe,%rbx
+081e mov    %rbx,-0x80(%rbp)
+0825 mov    %r12,-0xe8(%rbp)
+082c mov    %rdi,-0xf0(%rbp)
+0833 mov    $0x100,%eax
+0838 mov    %rax,-0x590(%rbp)
+083f mov    %r12,-0x20(%rbp)
+0843 mov    %rdi,-0x68(%rbp)
+0847 mov    -0x80(%rbp),%rsi
+084e mov    -0x590(%rbp),%rdx
+0855 mov    %esi,%eax
+0857 or     %edx,%eax
+0859 test   $0x1,%al
+085b je     0x880
+0880 cmp    %rdx,%rsi
+0883 jge    0x892
+0889 mov    -0x80(%rbp),%rsi
+088d jmp    0x3e35
+3e35 mov    %rsi,%rax
+3e38 test   $0x1,%al
+3e3a jne    0x4b53
+3e40 movabs $0x21fffe,%r11
+3e4a cmp    %rax,%r11
+3e4d jb     0x4b53
+3e53 mov    %eax,%r11d
+3e56 shr    $0xc,%r11d
+3e5a cmp    $0x1b,%r11d
+3e5e jne    0x3e6d
+3e6d shl    $0x3,%eax
+3e70 or     $0x9,%al
+3e72 mov    %rax,-0x5b0(%rbp)
+3e79 mov    -0xe8(%rbp),%rax
+3e80 mov    %eax,%r11d
+3e83 and    $0xf,%r11d
+3e87 cmp    $0x7,%r11d
+3e8b jne    0x4b97
+3e91 mov    -0xf0(%rbp),%r11
+3e98 cmpl   $0x5,-0x7(%rax)
+3e9c jne    0x4b97
+3ea2 testb  $0x80,0x0(%rax)
+3ea6 jne    0x4b97
+3eac test   $0x1,%r11b
+3eb0 jne    0x4b97
+3eb6 cmp    0x1(%rax),%r11
+3eba jae    0x4b97
+3ec0 mov    -0x5b0(%rbp),%rdx
+3ec7 mov    %edx,%ecx
+3ec9 and    $0xf,%ecx
+3ecc cmp    $0x9,%ecx
+3ecf jne    0x4b97
+3ed5 shr    $0x4,%edx
+3ed8 mov    %edx,0x9(%rax,%r11,2)
+3edd mov    -0x8(%rbp),%r13
+3ee1 mov    -0x20(%rbp),%r12
+3ee5 mov    -0x68(%rbp),%rdi
+3ee9 mov    -0x70(%rbp),%rsi
+3eed mov    -0x78(%rbp),%r8
+3ef1 mov    0x20(%r15),%rbx
+3ef5 mov    $0x2,%edx
+3efa add    %rdx,%rdi
+3efd jo     0x5ef7
+3f03 jmp    0x3d0
+03d0 cmpb   $0x0,0x157(%r15)
+03d8 jne    0x44f2
+03de cmp    0x20(%r15),%rbx
+03e2 je     0x3ed

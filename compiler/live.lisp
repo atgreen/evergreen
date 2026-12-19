@@ -260,7 +260,12 @@
         (:ash-right
          (and (typep imm '(integer 0 62)) (member (first args) facts)))))))
 
-(defun fixnum-success (op facts)
+(defun guardable-step-p (op facts)
+  (and (eq (machine-op-opcode op) :generic-arithmetic)
+       (member (instruction-op (machine-op-source op)) '(:add :sub))
+       (every (lambda (arg) (member arg facts)) (machine-op-inputs op))))
+
+(defun fixnum-success (op facts &optional guard-steps)
   ;; Facts are about SSA definitions, never reusable frame slot numbers.
   ;; Only the normal edge sees the result and the checked operands.
   (let ((code (machine-op-opcode op)) (args (machine-op-inputs op))
@@ -271,6 +276,7 @@
                        (and (member code '(:guard-aref :octet-read))
                             (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
                        (fixnum-primitive-p op)
+                       (and guard-steps (guardable-step-p op facts))
                        (bounded-integer-result-p op facts)
                        (and (eq code :copy) (member (first args) facts))))
       (pushnew dst facts)))
@@ -535,8 +541,22 @@
 (defun svref-bounds-proved-p (machine block op)
   (eql 0 (vector-loop-minimum machine block op)))
 
-(defun discharge-fixnum-guards (machine)
-  (let* ((blocks (machine-function-blocks machine))
+(defun guard-declared-arguments (machine)
+  ;; Declarations guide speculation. Only the entry check proves the tag.
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
+    (when (and (machine-function-regions machine)
+               (eq (machine-function-target machine) :x64)
+               (not (or (cfg-origins cfg) (machine-function-osr-headers machine)
+                        (machine-function-entry-checks machine)
+                        (core-function-minimum core) (core-function-rest-p core))))
+      (loop for (home . spec) in (core-function-types core)
+            when (and (< home (core-function-arity core)) (eq spec 'fixnum))
+              do (pushnew (list home) (machine-function-entry-checks machine) :test #'equal))
+      (machine-function-entry-checks machine))))
+
+(defun discharge-fixnum-guards (machine &optional helper)
+  (let* ((guard-steps (and helper (guard-declared-arguments machine)))
+         (blocks (machine-function-blocks machine))
          (order (cfg-blocks (machine-function-cfg machine)))
          (entries (make-array (length blocks) :initial-element :unseen))
          (exits (make-array (length blocks) :initial-element :unseen))
@@ -547,7 +567,7 @@
         (let* ((i (bb-index block)) (facts (incoming-fixnums machine block exits)))
           (unless (equal facts (aref entries i))
             (setf (aref entries i) facts changed t)
-            (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts)))
+            (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts guard-steps)))
             (setf (aref exits i) facts)))))
     (setf (machine-function-fixnum-entries machine) entries)
     (loop for block in order for ops = (aref blocks (bb-index block))
@@ -555,6 +575,13 @@
       (let ((facts entry))
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
+          ;; Commit exactly the transfers used by the fixed point. Overflow
+          ;; resumes in baseline before the operation can produce a bignum.
+          (when (and guard-steps (guardable-step-p op facts))
+            (let ((inst (machine-op-source op)))
+              (setf (machine-op-opcode op) (if (eq (instruction-op inst) :add) :guard-add :guard-sub)
+                    (machine-op-clobbers op) '(:flags)
+                    (gethash (instruction-id inst) (machine-function-sites machine)) op)))
           ;; An exiting arithmetic guard proves a fixnum only on its
           ;; normal continuation. Use the converged facts so a join
           ;; or an OSR entry cannot inherit a bypassed guard.
@@ -779,7 +806,7 @@
                                         (and (eq (machine-function-target machine) :x64)
                                              (eq (instruction-op (machine-op-source op)) :branch-real-ge))
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
-    (discharge-fixnum-guards machine))
+    (discharge-fixnum-guards machine helper))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)
