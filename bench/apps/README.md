@@ -1,5 +1,36 @@
 # Application comparison with SBCL
 
+## Where merged main spends time at 84751b79
+
+![CL-JSON main thread flamegraphs for EGCL and SBCL](flame-84751b79.svg)
+
+The [matched CPU profiles](flame-84751b79.csv) on CPUs 4 and 5 put
+the second checked request at 3.63 s for EGCL and 0.81 s for SBCL.
+That is 4.48× in main-thread user CPU, leaving 2.01 s to reach twice
+SBCL on this measure. The elapsed target uses separate unprofiled
+runs. Decoding accounted for 1.274 s of excess CPU, encoding 1.056 s
+and collection 0.451 s. Excluding collection, EGCL sampled 1.143 s
+directly in T1 and 0.956 s directly in T2. These tier totals span
+the phases above. The frame-pointer build and SBCL yielded 1,746
+and 428 samples, with 20 and 8 unresolved leaves respectively.
+
+[Separate instruction samples](instruction-84751b79.csv) on the same
+cores used cpu_core/instructions/upp with period 200003 on the main
+thread. Of the 130,421 additional EGCL samples, 67,364 were outside
+the mapped Lisp bodies. This includes native helpers, collection and
+unresolved addresses. The control and symbol cell helpers alone had
+9,486 and 6,394 samples. The x86-64 control dispatcher saves five
+callee-saved registers in addition to the frame pointer, reserves
+1,112 bytes and selects one of 18 operations through a jump table.
+
+Inside generated code, EGCL had 26,125 explicit stack moves versus
+3,232 for SBCL. Two thirds of EGCL's stack moves were in T1. The
+counts include MOV and VMOV using RBP or RSP, excluding implicit
+stack access. Jump counts include unconditional jumps. The 22 SBCL
+samples inside mapped code without a decoded instruction are separate.
+Instruction samples describe the work performed, without estimating
+how many seconds removing it would save.
+
 ## Optional arguments at 84751b79
 
 ![CPU cycles and elapsed time for each optional argument trial](optional-84751b79.svg)
