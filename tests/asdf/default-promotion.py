@@ -4,6 +4,7 @@
 """Check the plain Linux x86-64 bundle with selective saved library promotion."""
 from pathlib import Path
 import mmap
+import re
 import select
 import subprocess
 import tempfile
@@ -198,8 +199,13 @@ def check_saved_streams(call, dump, disabled):
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
                    for i in range(len(code) - 9)) == 1
         assert code.count(bytes.fromhex("c6 04 0e 01")) == 1
-        start = code.index(bytes.fromhex("81 78 fb"))
-        assert code.count(code[start:start+7]) == 2, code.count(code[start:start+7])
+        # CMP dword [base-5], layout. The predicate can use its assigned
+        # base while the linked writer uses RAX. R12 needs a SIB byte.
+        guards = re.findall(rb"\x81(?:[\x78-\x7b\x7d-\x7f]|\x7c\x24)\xfb(.{4})(..)",
+                            code, re.DOTALL)
+        assert len(guards) == 2, guards
+        layout = guards[0][0]
+        assert guards == [(layout, b"\x0f\x85")] * 2, guards  # JNE on both misses
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\x s) '
                 r'(write-string "" s) (egcl-ext:gc :full t) '
                 r'(list (fresh-line s) (fresh-line s) (length (get-output-stream-string s)) '
