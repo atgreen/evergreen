@@ -438,7 +438,7 @@ impl<'a> Chain<'a> {
             .iter_mut()
             .flat_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => std::slice::from_mut(tag),
-                Kind::Binding(undo) => undo.previous.as_mut_slice(),
+                Kind::Binding(Undo::Shadow { previous, .. }) => std::slice::from_mut(previous),
                 Kind::Fresh { pair, .. } => pair.as_mut_slice(),
                 _ => &mut [],
             })
@@ -1243,4 +1243,35 @@ fn global_read_slots_follow_the_active_bindings() {
     assert_eq!(chain.global_reads[0].key, collision + 1);
     chain.roots().for_each(|_| {});
     assert_eq!(chain.global_reads[0].key, 0);
+}
+
+#[test]
+fn pinned_bindings_trace_only_live_and_shadowed_values() {
+    let mut chain = Chain::default();
+    for (index, value) in [(1, 10), (32, 20), (64, 30), (65, 40), (1, 50)] {
+        let undo = chain.bind_pinned(index, value).unwrap();
+        chain.records.push(Record {
+            owner: 1,
+            depth: 0,
+            landing: 0,
+            kind: Kind::Binding(undo),
+        });
+    }
+    let mut roots = Vec::new();
+    for word in chain.local_roots() {
+        roots.push(*word);
+        *word += 100;
+    }
+    roots.sort_unstable();
+    assert_eq!(roots, [10, 20, 30, 40, 50]);
+    while let Some(record) = chain.records.pop() {
+        let Kind::Binding(undo) = record.kind else {
+            unreachable!()
+        };
+        chain.bindings.restore(undo);
+        if !chain.records.is_empty() {
+            assert_eq!(chain.bindings.lookup(1).copied(), Some(110));
+        }
+    }
+    assert!(chain.bindings.empty());
 }
