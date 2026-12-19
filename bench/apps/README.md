@@ -1,5 +1,33 @@
 # Application comparison with SBCL
 
+## Warm CL-JSON profiles at 5a79e126
+
+![Matched EGCL and SBCL flamegraphs with CPU gaps by call path](flame-warm-5a79e126.svg)
+
+The largest single difference within encoding was **469 ms** under
+`ENCODE-OBJECT-MEMBER` outside the nested key-string conversion.
+That includes encoding the value and writing the member. The nested
+`ENCODE-JSON-TO-STRING` path for keys added another 277 ms. Together
+they explain about two thirds of the 1.106 s encoding gap.
+
+Decoding added 1.142 s, spread across object keys (292 ms), number
+parsing (278 ms), string reading (239 ms), token reading (204 ms)
+and other work (129 ms). Collection added 394 ms across the request.
+The [phase totals](flame-warm-5a79e126.csv) separate collection from
+its callers. Rows below a parent partition its time. In the flamegraphs
+each frame includes its children, including collection.
+
+These are samples of one checked request per implementation on a shared
+Linux x86-64 host. Both skipped startup files and ran eleven checked
+requests before recording the twelfth on CPUs 4–5. EGCL used the
+08f59c65 runtime with native frame pointers and automatic promotion.
+SBCL was 2.6.11. We requested 997 Hz with perf on the main thread,
+weighted the 1,743 and 451 samples by their respective user CPU totals
+(3.57 and 0.87 s), and found seven unresolved leaves in each profile.
+Inlining and different call structures affect the attribution. Use the
+[paired timing results](#rechecking-the-original-cl-json-milestone)
+below for the comparison with the original baseline.
+
 ## Matching startup settings at 08f59c65
 
 ![Time and memory with both implementations skipping startup files](comparison.svg)
