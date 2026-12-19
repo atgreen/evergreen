@@ -1,5 +1,32 @@
 # Application comparison with SBCL
 
+## CL-JSON gap after 850901eb
+
+![Main-thread CPU gap by phase and individual cost](gap-850901eb.svg)
+
+The [matched samples](flame-restarts-58bd6989.csv) put 47% of the gap
+in decoding and 35% in encoding. The largest individual cost was
+collection. The chart partitions time by call path, so it counts
+collection only once. These are CPU estimates from the private tag
+trial that became 850901eb. See the fresh elapsed results below.
+
+One candidate shared across paths was dynamic variable access.
+In ACCUMULATOR-ADD-KEY, SBCL indexes the thread with an offset
+from the symbol. T2 probes a 32-entry table and calls a helper
+on a miss. The T2 body has 2,223 bytes and 84 explicit frame or
+stack references versus 390 bytes and nine in SBCL. These are
+static counts from objdump on the profiled code.
+
+[Diagnostic counters](control-counts-850901eb.csv) on CPUs 2–3
+separate operations sharing that helper. They cover the second checked
+request, excluding load and warm-up. Of 5.80 million runtime reads,
+2.30 million involved pinned symbols, 2.30 million found an empty
+slot and 1.20 million found a different symbol. The helper also
+handled 4.71 million CDR stores. The entire symbol helper and cons
+store together accounted for about 132 ms in the uninstrumented
+profile. Fixing collisions alone would address only part of that.
+
+
 ## CL-JSON restart transfers against 58bd6989
 
 ![Matched CL-JSON profiles before and after private restart tags, and SBCL](flame-restarts-58bd6989.svg)

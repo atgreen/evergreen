@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 665" width="1040" height="665" font-family="DejaVu Sans, sans-serif" fill="#162c43"><title>CL-JSON excess main-thread user CPU by path</title><rect width="1040" height="665" fill="#fafbfd"/>
+<text x="36" y="48" fill="#162c43" font-size="32" font-weight="700" text-anchor="start">Where EGCL spends 3.64 extra CPU seconds</text>
+<text x="36" y="82" fill="#162c43" font-size="18" font-weight="400" text-anchor="start">CL-JSON   /   EGCL 850901eb   4.50 s      •      SBCL 2.6.11   0.86 s      •      One warm request</text>
+<rect x="36" y="110" width="454.71" height="49" fill="#1264a3"/>
+<text x="50" y="141" fill="white" font-size="19" font-weight="700" text-anchor="start">Decode   1.71 s</text>
+<rect x="490.70988096425305" y="110" width="339.12" height="49" fill="#0b8076"/>
+<text x="504.70988096425305" y="141" fill="white" font-size="19" font-weight="700" text-anchor="start">Encode   1.28 s</text>
+<rect x="829.8253719300473" y="110" width="162.74" height="49" fill="#a96112"/>
+<text x="843.8253719300473" y="141" fill="white" font-size="19" font-weight="700" text-anchor="start">GC   0.61 s</text>
+<rect x="992.5629704843326" y="110" width="11.44" height="49" fill="#677589"/>
+<text x="36" y="190" fill="#162c43" font-size="16" font-weight="400" text-anchor="start">Decoding accounts for 47% of the gap. The gray segment includes other and unresolved samples.</text>
+<text x="36" y="241" fill="#162c43" font-size="23" font-weight="700" text-anchor="start">Largest individual costs</text>
+<text x="1002" y="241" fill="#162c43" font-size="16" font-weight="700" text-anchor="end">Extra CPU</text>
+<rect x="381" y="267" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="267" width="515.00" height="24" fill="#a96112"/>
+<text x="36" y="286" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Garbage collection</text>
+<text x="1002" y="286" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">612 ms</text>
+<rect x="381" y="311" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="311" width="453.63" height="24" fill="#1264a3"/>
+<text x="36" y="330" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Processing object keys</text>
+<text x="1002" y="330" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">539 ms</text>
+<rect x="381" y="355" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="355" width="411.21" height="24" fill="#0b8076"/>
+<text x="36" y="374" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Writing members except key strings</text>
+<text x="1002" y="374" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">489 ms</text>
+<rect x="381" y="399" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="399" width="347.36" height="24" fill="#1264a3"/>
+<text x="36" y="418" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Reading strings</text>
+<text x="1002" y="418" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">413 ms</text>
+<rect x="381" y="443" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="443" width="276.43" height="24" fill="#0b8076"/>
+<text x="36" y="462" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Writing key strings</text>
+<text x="1002" y="462" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">328 ms</text>
+<rect x="381" y="487" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="487" width="256.04" height="24" fill="#1264a3"/>
+<text x="36" y="506" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Reading tokens</text>
+<text x="1002" y="506" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">304 ms</text>
+<rect x="381" y="531" width="515.00" height="24" fill="#e9eef3"/>
+<rect x="381" y="531" width="213.54" height="24" fill="#1264a3"/>
+<text x="36" y="550" fill="#162c43" font-size="17" font-weight="400" text-anchor="start">Parsing numbers</text>
+<text x="1002" y="550" fill="#162c43" font-size="17" font-weight="700" text-anchor="end">254 ms</text>
+<text x="36" y="599" fill="#162c43" font-size="16" font-weight="400" text-anchor="start">These seven paths account for 81% of the gap. Collection is counted separately from its callers.</text>
+<text x="36" y="632" fill="#51647a" font-size="15" font-weight="400" text-anchor="start">Linux x86-64   /   CPUs 2–3   /   Sampled main-thread user CPU   /   EGCL frame pointers enabled</text>
+</svg>
