@@ -183,10 +183,33 @@ lets the overflow edge invert an in-place operation modulo word size."
                   collect (assigned-location plan name at))
             (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))))
 
-(defun split-interval (range live)
+(defvar *register-call-arguments* t
+  "Let x64 register arguments that die at their call stay in registers.")
+
+;;; An x64 CALL reads its register arguments in the fixed prefix,
+;;; before anything is clobbered. Map each such barrier to those inputs.
+(defun call-argument-barriers (machine)
+  (let ((table (make-hash-table)))
+    (when (and *register-call-arguments* (eq (machine-function-target machine) :x64))
+      (let ((positions (live-plan-positions (machine-function-liveness machine)))
+            (count (length (argument-registers :x64))))
+        (loop for block across (machine-function-blocks machine) do
+          (dolist (op block)
+            (when (and (eq :call (instruction-op (machine-op-source op)))
+                       (member :all (machine-op-clobbers op)))
+              (setf (gethash (1+ (gethash op positions)) table)
+                    (loop for name in (machine-op-inputs op) repeat count collect name)))))))
+    table))
+
+(defun register-argument-p (barriers name barrier end)
+  ;; Dying at the call: its value is not needed once the prefix has run.
+  (and (<= end barrier) (member name (gethash barrier barriers))))
+
+(defun split-interval (range live &optional (barriers (make-hash-table)))
   ;; Shared templates consume and commit homes. Reserve the complete
   ;; input/clobber/output window. Empty gaps and recovery-only portions
-  ;; can stay in their homes without a register round trip.
+  ;; can stay in their homes without a register round trip. A register
+  ;; argument that dies at its call needs no window.
   (let ((name (live-interval-name range)) parts)
     (dolist (segment (live-interval-segments range))
       (let* ((b (live-segment-block segment))
@@ -211,8 +234,10 @@ lets the overflow edge invert an in-place operation modulo word size."
                      (setf cursor stop)))))
           (unless (live-segment-stay-home segment)
             (loop for barrier in (live-block-barriers block) while (< cursor end) do
-              (emit-until (1- barrier) nil)
-              (emit-until (+ barrier 2) t)))
+              (if (register-argument-p barriers name barrier end)
+                  (emit-until end nil)
+                  (progn (emit-until (1- barrier) nil)
+                         (emit-until (+ barrier 2) t)))))
           (emit-until end (live-segment-stay-home segment)))))
     (nreverse parts)))
 
@@ -417,6 +442,17 @@ lets the overflow edge invert an in-place operation modulo word size."
                                       :splits (make-hash-table) :edges (make-hash-table)))
          (results (result-registers (machine-function-target machine)))
          (retain (machine-function-reused-blocks machine))
+         (barriers (call-argument-barriers machine))
+         ;; A name passed as register argument I of a call, where it
+         ;; dies, prefers argument register I: the prefix move vanishes.
+         (hints (let ((table (make-hash-table))
+                      (regs (argument-registers (machine-function-target machine))))
+                  (maphash (lambda (barrier names)
+                             (declare (ignore barrier))
+                             (loop for name in names for r in regs
+                                   do (setf (gethash name table) r)))
+                           barriers)
+                  table))
          groups spills returns)
     (assert (and (valid-register-bank-p machine bank)
                  (= (length bank) (length (remove-duplicates bank)))))
@@ -451,6 +487,10 @@ lets the overflow edge invert an in-place operation modulo word size."
                                 (let* ((r (nth (ssa-name-variable name) incoming))
                                        (loc (and r (find r registers :key #'second))))
                                   (when (and loc (available loc pieces)) (return loc)))))
+                   (loop for piece in pieces
+                         for r = (gethash (fragment-name piece) hints)
+                         for loc = (and r (find r registers :key #'second))
+                         when (and loc (available loc pieces)) return loc)
                    (find-if (lambda (loc) (available loc pieces)) registers)))
              (try-result (name &optional hint)
                ;; Restrict promotion to computed names whose entire
@@ -486,7 +526,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                    (push b retain)))
       (dolist (family (allocation-families machine))
         (let* ((parts (loop for range in family
-                            for pieces = (split-interval range live)
+                            for pieces = (split-interval range live barriers)
                             for literal = (recovery-literal machine range)
                             do (setf (gethash (live-interval-name range) table) pieces)
                                (index-fragments allocation (live-interval-name range) pieces)
@@ -632,6 +672,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   ;; Scan per physical location as an independent interference check.
   (let* ((live (machine-function-liveness machine))
          (occupied (make-hash-table :test #'equal))
+         (barriers (call-argument-barriers machine))
          (bank (assignment-bank allocation)))
     (assert (valid-register-bank-p machine bank))
     (dolist (range (live-plan-intervals live))
@@ -655,7 +696,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                                        (< index (assignment-spill-count allocation)))))))
               (when (or (live-segment-stay-home segment)
                         (loop for p in (live-block-barriers block)
-                              thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part)))))
+                              thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part))
+                                           (not (register-argument-p barriers name p
+                                                                     (live-segment-end segment))))))
                 (assert (equal location (canonical-location name))))
               (push part (gethash location occupied))
               (setf cursor (fragment-end part)))
@@ -683,8 +726,10 @@ lets the overflow edge invert an in-place operation modulo word size."
         (assert (= (count-register target) (fixed-transfer-count-register plan)))
         (assert (equal (fixed-transfer-tail plan)
                        (mapcar #'canonical-location (nthcdr (length regs) args))))
-        (dolist (name args)
-          (let ((src (if (and (eq kind :return) (<= (length args) (length regs)))
+        (loop for name in args for i from 0 do
+          (let ((src (if (or (and (eq kind :return) (<= (length args) (length regs)))
+                             ;; x64 register arguments may stay in registers.
+                             (and (eq kind :call) (eq target :x64) (< i (length regs))))
                          (assigned-location allocation name point)
                          (canonical-location name))))
             (setf (gethash src prefix) (gethash src state))))
