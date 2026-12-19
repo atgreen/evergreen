@@ -1,0 +1,7 @@
+path,previous_ms,equal_ms,sbcl_ms,equal_minus_previous_ms
+Compress,240.7023,186.8579,41.7257,-53.8444
+Decompress,292.8237,261.5605,25.0354,-31.2632
+Other,34.4740,31.5816,2.2389,-2.8924
+Checksums,129.4827,64.9852,18.9292,-64.4974
+Chain updates,37.3468,19.4348,5.4956,-17.9120
+Inflate state machine,203.5607,199.8144,15.6726,-3.7463
