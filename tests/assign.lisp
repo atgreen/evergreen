@@ -140,15 +140,19 @@
   (let ((clobber (append stores '(((:reg 6) (:slot 3))))))
     (assert (null (nth-value 1 (x64-call-prefix prefix clobber))))))
 
-;; A private argument can disappear only with a precise map and no
-;; possible self-call exit. Keep a value needed after the call.
+;; A register argument that dies at its call is produced in its argument
+;; register: no home store and no prefix move. Keep a value needed after
+;; the call in its home, where the prefix loads it.
 (dolist (live '(nil t))
   (let* ((ops `((1 :constant 1 9) (2 :call 2 0 0 1) (3 :return 2 ,@(when live '(1)))))
          (m (build-assigned-machine (test-core 1 3 ops) 1 1 :target :x64))
+         (plan (machine-function-assignment m))
          (schedule (schedule-assignment m))
          (roots (x64-return-roots m ops 3 nil)))
     (assert (eql live (logbitp 1 (gethash 2 roots))))
-    (assert (eq (unless live :omit) (gethash 1 (x64-call-prefixes m schedule ops roots nil))))
+    (assert (equal (fixed-transfer-prefix (gethash 2 (assignment-fixed plan)))
+                   (when live '(((:reg 6) (:slot 1))))))
+    (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots nil))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots '(2)))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops (make-hash-table) nil))))))
 
@@ -1582,8 +1586,10 @@
 
 ;; The fallthrough proves N < 0, so N + 100 fits. Exercise disp32 and
 ;; reject the same shortcut if the constant is live or overflow possible.
+;; These shortcuts start from an argument home, so keep arguments there.
 (flet ((offset-machine (amount live)
-         (let* ((ops `((1 :constant 1 0) (2 :branch-real-ge 0 1 done)
+         (let* ((*register-call-arguments* nil)
+                (ops `((1 :constant 1 0) (2 :branch-real-ge 0 1 done)
                        (3 :constant 1 ,amount) (4 :add 2 0 1) (5 :call 3 0 2)
                        (6 :return 3 ,@(when live '(1))) (7 :label done) (8 :return 0)))
                 (m (build-assigned-machine (test-core 1 4 ops) 1 1 :guard-fixnums t))

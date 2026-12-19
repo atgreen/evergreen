@@ -299,15 +299,12 @@ impl ConsSpace {
             }
             Ok(())
         };
-        for p in heap.mapped.iter_mut() {
-            relocate(&mut p.0)?;
-            relocate(&mut p.1)?;
-        }
-        heap.objects.old.index.reserve(no);
-        heap.objects.old.owners.reserve(no);
-        for mut object in objects {
+        // Each word relocates on its own, and touching every page is most
+        // of the cost, so split the work across cores.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let fix_object = |object: &mut Object| -> Result<(), String> {
             let bounds = object.bounds();
-            if let Object::Slots(b) = &mut object {
+            if let Object::Slots(b) = object {
                 for i in bounds {
                     let x = &mut b[i / 2].0[i % 2];
                     relocate(x)?;
@@ -319,6 +316,30 @@ impl ConsSpace {
                     b[2].0[0] = body;
                 }
             }
+            Ok(())
+        };
+        std::thread::scope(|scope| -> Result<(), String> {
+            let pairs = heap.mapped.len().div_ceil(threads).max(1);
+            let per = objects.len().div_ceil(threads).max(1);
+            let mut workers = Vec::new();
+            for chunk in heap.mapped.chunks_mut(pairs) {
+                let relocate = &relocate;
+                workers.push(scope.spawn(move || {
+                    chunk.iter_mut().try_for_each(|p| {
+                        relocate(&mut p.0)?;
+                        relocate(&mut p.1)
+                    })
+                }));
+            }
+            for chunk in objects.chunks_mut(per) {
+                let fix_object = &fix_object;
+                workers.push(scope.spawn(move || chunk.iter_mut().try_for_each(fix_object)));
+            }
+            workers.into_iter().try_for_each(|w| w.join().expect("relocation worker"))
+        })?;
+        heap.objects.old.index.reserve(no);
+        heap.objects.old.owners.reserve(no);
+        for object in objects {
             heap.objects
                 .slot_cards
                 .register(heap.objects.old.owners.len(), &object);

@@ -48,11 +48,23 @@ impl Window {
             if recorded.len() + promoted != helpers.code.bodies.len() {
                 return Err("incomplete helper recording".into());
             }
+            // Bodies restored from an image are still in its helper section.
+            let saved = match &helpers.saved_code {
+                Some(code) => inflate_chunks(&code.packed, &code.table)
+                    .map_err(|e| format!("saved helper section: {e}"))?,
+                None => Vec::new(),
+            };
             word(&mut payload, recorded.len());
             for record in recorded {
                 pins.push(helpers.code.callable(record.id).map_err(|_| "bad recorded helper")?);
-                word(&mut payload, record.bytes.len());
-                payload.extend(&record.bytes);
+                let bytes = match &record.bytes {
+                    super::helpers::RecordedCode::Owned(bytes) => bytes.as_slice(),
+                    super::helpers::RecordedCode::Saved(range) => {
+                        saved.get(range.clone()).ok_or("bad saved helper range")?
+                    }
+                };
+                word(&mut payload, bytes.len());
+                payload.extend(bytes);
                 word(&mut payload, record.slots.len());
                 for &slot in &record.slots {
                     word(&mut payload, slot as usize);
@@ -82,12 +94,19 @@ impl Window {
         }
         // Recorded code is most of a saved session and compresses about
         // 3:1. Restore copies and links it anyway, so only the decoding is
-        // extra. The heap stays uncompressed and mapped.
-        let packed = super::deflate::deflate(&payload);
-        let mut framed = Vec::with_capacity(packed.len() + unit.len() + 16);
-        word(&mut framed, packed.len());
-        word(&mut framed, payload.len());
-        framed.extend(&packed);
+        // extra, and independent chunks decode in parallel. The heap stays
+        // uncompressed and mapped.
+        let chunks: Vec<&[u8]> = payload.chunks(HELPER_CHUNK).collect();
+        let packed = parallel_map(&chunks, |chunk| super::deflate::deflate(chunk));
+        let mut framed = Vec::new();
+        word(&mut framed, chunks.len());
+        for (packed, plain) in packed.iter().zip(&chunks) {
+            word(&mut framed, packed.len());
+            word(&mut framed, plain.len());
+        }
+        for packed in &packed {
+            framed.extend(packed);
+        }
         let mut payload = framed;
         payload.extend(unit);
         let mut roots: Vec<_> = self
@@ -149,6 +168,7 @@ impl Window {
         let mut extent = 0u32;
         let mut cell_count = 0usize;
         let mut named_meta: Vec<(bool, u32)> = Vec::new();
+        let mut saved_code = None;
         let (image, roots, unit) = unsafe {
             self.conses.restore(
                 file,
@@ -163,18 +183,24 @@ impl Window {
                         *input = tail;
                         Ok(usize::from_le_bytes(head.try_into().unwrap()))
                     }
-                    // The helper section is deflated; the unit after it is not.
-                    let packed_len = next(framed)?;
-                    let plain_len = next(framed)?;
-                    let (packed, rest) =
-                        framed.split_at_checked(packed_len).ok_or("short helper section")?;
-                    *framed = rest;
-                    let (plain, used) = super::inflate::inflate_raw(packed, plain_len)
-                        .map_err(|e| format!("helper section: {e}"))?;
-                    if plain.len() != plain_len || used != packed_len {
-                        return Err("helper section length mismatch".into());
+                    // The helper section is deflated in chunks; the unit
+                    // after it is not.
+                    let chunks = next(framed)?;
+                    if chunks > framed.len() / 16 {
+                        return Err("bad helper chunk count".into());
                     }
+                    let table = (0..chunks)
+                        .map(|_| Ok((next(framed)?, next(framed)?)))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    let packed_len = table.iter().try_fold(0usize, |n, c| n.checked_add(c.0));
+                    let (packed, rest) = packed_len
+                        .and_then(|n| framed.split_at_checked(n))
+                        .ok_or("short helper section")?;
+                    *framed = rest;
+                    let plain = inflate_chunks(packed, &table)
+                        .map_err(|e| format!("helper section: {e}"))?;
                     let payload = &mut plain.as_slice();
+                    let base = plain.as_ptr() as usize;
                     let count = next(payload)?;
                     if count == 0 && arena.is_none() {
                         return Ok(());
@@ -199,9 +225,16 @@ impl Window {
                         let id = helpers.code.bodies.len() - 1;
                         pins.push(pin);
                         versions.insert(pin, helpers.code.bodies[id].callable.version as usize);
-                        records.push(super::helpers::Recorded { id, bytes: bytes.to_vec(), slots, used });
+                        let at = bytes.as_ptr() as usize - base;
+                        records.push(super::helpers::Recorded {
+                            id,
+                            bytes: super::helpers::RecordedCode::Saved(at..at + bytes.len()),
+                            slots,
+                            used,
+                        });
                     }
                     if arena.is_some() {
+                        saved_code = Some(super::helpers::SavedCode { packed: packed.to_vec(), table: table.clone() });
                         extent = next(payload)? as u32;
                         cell_count = next(payload)?;
                         for _ in 0..next(payload)? {
@@ -220,6 +253,7 @@ impl Window {
                 helpers.grow_pool().map_err(|_| "helper pool")?;
             }
             helpers.recording = Some(records);
+            helpers.saved_code = saved_code;
         }
         let saved_links = 3 * cell_count + named_meta.len();
         let fixed = self.globals.len()
@@ -332,4 +366,50 @@ impl Window {
         unsafe { &mut *self.literal_roots }.copy_from_slice(literals);
         Ok(unit)
     }
+}
+
+/// Saved helper code is deflated in chunks of this size.
+const HELPER_CHUNK: usize = 4 << 20;
+
+/// F over each item on up to one thread per core, in order.
+fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len()).max(1);
+    let per = items.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let f = &f;
+        let workers: Vec<_> = items
+            .chunks(per)
+            .map(|group| scope.spawn(move || group.iter().map(f).collect::<Vec<_>>()))
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().expect("helper chunk worker")).collect()
+    })
+}
+
+/// Inflate chunks of PACKED, each (packed length, plain length) in TABLE,
+/// into one buffer, in parallel.
+fn inflate_chunks(packed: &[u8], table: &[(usize, usize)]) -> Result<Vec<u8>, String> {
+    let total = table.iter().try_fold(0usize, |n, c| n.checked_add(c.1)).ok_or("helper size")?;
+    let mut plain = vec![0u8; total];
+    let mut jobs = Vec::with_capacity(table.len());
+    let (mut input, mut output) = (packed, plain.as_mut_slice());
+    for &(packed_len, plain_len) in table {
+        let (i, rest) = input.split_at_checked(packed_len).ok_or("short helper chunk")?;
+        let (o, out_rest) = output.split_at_mut(plain_len);
+        jobs.push(std::sync::Mutex::new((i, o)));
+        input = rest;
+        output = out_rest;
+    }
+    if !input.is_empty() {
+        return Err("trailing helper chunk data".into());
+    }
+    for result in parallel_map(&jobs, |job| {
+        let mut job = job.lock().unwrap();
+        let (input, output) = &mut *job;
+        let used = super::inflate::inflate_raw_into(input, output)?;
+        if used != input.len() { Err("helper chunk length mismatch".to_string()) } else { Ok(()) }
+    }) {
+        result?;
+    }
+    drop(jobs);
+    Ok(plain)
 }
