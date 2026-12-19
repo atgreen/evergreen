@@ -8,7 +8,11 @@
 ;;; connection a bidirectional (UNSIGNED-BYTE 8) Gray stream. Everything
 ;;; reaches the runtime through EGCL-PRIM:SOCKET-OPERATION, whose
 ;;; operation codes are documented in runtime/src/code/sockets.rs.
-;;; These are adapter interfaces, not a portable sockets API.
+;;; Those primitives are adapter interfaces, not a portable sockets API.
+;;;
+;;; EGCL-SOCKETS adds what usocket needs beyond them (docs/sockets.md):
+;;; character and bivalent streams, non-blocking accept, socket options,
+;;; UDP, name lookups and SOCKET-OS-ERROR-KIND.
 
 (defpackage :egcl-internal
   (:use :common-lisp)
@@ -16,7 +20,12 @@
 
 (defpackage :egcl-sockets
   (:use :common-lisp :egcl-gray-streams)
-  (:export #:io-timeout #:socket-os-error #:socket-os-error-errno #:socket-stream
+  (:export #:io-timeout #:socket-os-error #:socket-os-error-errno #:socket-os-error-kind
+           #:socket-stream #:character-socket-stream #:datagram-socket #:datagram-socket-handle
+           #:socket-connect #:socket-listen #:socket-accept #:socket-close #:socket-option
+           #:socket-local-name #:socket-peer-name
+           #:udp-open #:udp-bind #:udp-connect #:udp-send #:udp-receive
+           #:resolve-host #:reverse-lookup
            #:%socket-connect #:%socket-listen #:%socket-accept #:%socket-close
            #:%socket-listener-ready-p #:%socket-local-port #:%socket-listener-local-name
            #:%socket-local-name #:%socket-peer-name #:%socket-read-timeout
@@ -39,33 +48,58 @@
 (define-condition io-timeout (stream-error simple-condition) ())
 
 (define-condition socket-os-error (file-error simple-condition)
-  ((errno :initarg :errno :initform nil :reader socket-os-error-errno))
+  ((errno :initarg :errno :initform nil :reader socket-os-error-errno)
+   (kind :initarg :kind :initform :other :reader %socket-os-error-kind))
   (:report (lambda (condition stream)
              (apply #'format stream (simple-condition-format-control condition)
                     (simple-condition-format-arguments condition)))))
 
-;; Kept in step with UNRESOLVED and TIMED-OUT in sockets.rs.
+(defun socket-os-error-kind (condition)
+  "The portable keyword for the failure CONDITION describes, such as
+:CONNECTION-REFUSED, :ADDRESS-IN-USE, :TIMEOUT or :HOST-NOT-FOUND, or
+NIL for a condition that is not a socket failure."
+  (typecase condition
+    (io-timeout :timeout)
+    (socket-os-error (%socket-os-error-kind condition))
+    (t nil)))
+
+;; Indexed by runtime operation 12 (error_kind in sockets.rs). The
+;; order follows Miser's socket error kinds.
+(defvar *error-kinds*
+  #(:other :interrupted :bad-file-descriptor :operation-not-permitted :invalid-argument
+    :out-of-memory :no-buffers :protocol-not-supported :socket-type-not-supported
+    :operation-not-supported :address-in-use :address-not-available :network-down
+    :network-unreachable :network-reset :connection-aborted :connection-reset
+    :already-shutdown :timeout :would-block :connection-refused :host-down
+    :host-unreachable :not-connected :in-progress))
+
+;; Kept in step with UNRESOLVED, TIMED-OUT, NAME-TRY-AGAIN and
+;; NAME-NO-RECOVERY in sockets.rs.
 (defconstant +unresolved+ -65536)
 (defconstant +timed-out+ -65537)
+(defconstant +name-try-again+ -65539)
+(defconstant +name-no-recovery+ -65540)
 
 (defun socket-failure (code operation &optional stream)
   "Signal the condition for the negative runtime result CODE."
-  (cond ((and stream (= code +timed-out+))
-         (error 'io-timeout :stream stream
-                :format-control "Socket ~A timed out"
-                :format-arguments (list operation)))
-        ((= code +timed-out+)
-         (error 'socket-os-error :pathname nil :errno nil
-                :format-control "Socket ~A timed out" :format-arguments (list operation)))
-        ((= code +unresolved+)
-         (error 'socket-os-error :pathname nil :errno nil
-                :format-control "Socket ~A failed: host not found"
-                :format-arguments (list operation)))
-        (t
-         (error 'socket-os-error :pathname nil :errno (- code)
-                :format-control "Socket ~A failed: ~A"
-                :format-arguments (list operation
-                                        (egcl-prim:socket-operation 10 (- code)))))))
+  (flet ((fail (kind errno detail)
+           (error 'socket-os-error :pathname nil :errno errno :kind kind
+                  :format-control "Socket ~A failed: ~A"
+                  :format-arguments (list operation detail))))
+    (cond ((and stream (= code +timed-out+))
+           (error 'io-timeout :stream stream
+                  :format-control "Socket ~A timed out"
+                  :format-arguments (list operation)))
+          ((= code +timed-out+)
+           (error 'socket-os-error :pathname nil :errno nil :kind :timeout
+                  :format-control "Socket ~A timed out" :format-arguments (list operation)))
+          ((= code +unresolved+) (fail :host-not-found nil "host not found"))
+          ((= code +name-try-again+)
+           (fail :try-again nil "temporary failure in name resolution"))
+          ((= code +name-no-recovery+)
+           (fail :no-recovery nil "non-recoverable failure in name resolution"))
+          (t (fail (svref *error-kinds* (egcl-prim:socket-operation 12 (- code)))
+                   (- code) (egcl-prim:socket-operation 10 (- code)))))))
 
 (defun %socket-wait (handle timeout-ms)
   ;; Wait until HANDLE is readable. While other threads run, a wait that
@@ -196,7 +230,7 @@
       (egcl-prim:socket-operation 3 (socket-handle stream))))
   t)
 
-(defun open-socket-stream (handle)
+(defun open-socket-stream (handle &optional (class 'socket-stream))
   ;; Install once even when several threads open sockets together; a
   ;; thread that skips this must not use CLOSE before the method exists.
   (unless *close-installed*
@@ -205,7 +239,136 @@
         (eval '(defmethod close ((stream socket-stream) &key abort)
                 (close-socket stream abort)))
         (setf *close-installed* t))))
-  (make-instance 'socket-stream :handle handle))
+  (make-instance class :handle handle))
+
+;;; Character streams are bivalent: bytes and UTF-8 characters share the
+;;; buffers, so READ-BYTE and READ-CHAR may alternate. Decoding follows
+;;; EGCL-EXT:OCTETS-TO-STRING: a malformed sequence reads as U+FFFD and
+;;; its first offending byte starts the next character.
+(defclass character-socket-stream (socket-stream fundamental-character-input-stream
+                                   fundamental-character-output-stream)
+  ((unread :initform nil)
+   ;; Where the last character began in the input buffer, or NIL when
+   ;; it straddled a refill; UNREAD-CHAR steps back to it.
+   (char-start :initform nil)
+   (column :initform 0)))
+
+(defmethod egcl-gray-streams::gray-stream-element-type ((stream character-socket-stream))
+  'character)
+
+(defun read-utf-8 (stream)
+  (with-slots (input input-start input-end unread char-start) stream
+    (when unread
+      (setf char-start nil)
+      (return-from read-utf-8 (shiftf unread nil)))
+    (unless (fill-input stream)
+      (return-from read-utf-8 :eof))
+    (let* ((start input-start)
+           (lead (aref input start))
+           (count (cond ((< lead 128) 0) ((<= 194 lead 223) 1) ((<= 224 lead 239) 2)
+                        ((<= 240 lead 244) 3) (t -1)))
+           (code (case count (0 lead) (1 (logand lead 31))
+                       (2 (logand lead 15)) (3 (logand lead 7)) (t #xfffd))))
+      (incf input-start)
+      (dotimes (j count)
+        (let ((b (and (or (< input-start input-end)
+                          (progn (setf start nil) (fill-input stream)))
+                      (aref input input-start))))
+          (unless (and b (<= 128 b 191)
+                       (or (plusp j)
+                           (case lead (224 (>= b 160)) (237 (< b 160))
+                                 (240 (>= b 144)) (244 (< b 144)) (t t))))
+            (setq code #xfffd)
+            (return))
+          (setq code (+ (ash code 6) (- b 128)))
+          (incf input-start)))
+      (setf char-start start)
+      (code-char code))))
+
+(defmethod stream-read-char ((stream character-socket-stream))
+  (read-utf-8 stream))
+
+(defmethod stream-unread-char ((stream character-socket-stream) character)
+  (with-slots (input-start unread char-start) stream
+    (if char-start
+        (setf input-start char-start char-start nil)
+        (setf unread character)))
+  nil)
+
+(defmethod stream-listen ((stream character-socket-stream))
+  (or (and (slot-value stream 'unread) t) (call-next-method)))
+
+(defmethod stream-read-char-no-hang ((stream character-socket-stream))
+  (cond ((stream-listen stream) (read-utf-8 stream))
+        ((slot-value stream 'eof) :eof)
+        (t nil)))
+
+(defmethod stream-read-line ((stream character-socket-stream))
+  (let ((line (make-array 80 :element-type 'character :adjustable t :fill-pointer 0)))
+    (loop
+      (let ((c (read-utf-8 stream)))
+        (cond ((eq c :eof) (return (values (coerce line 'simple-string) t)))
+              ((eql c #\Newline) (return (values (coerce line 'simple-string) nil)))
+              (t (vector-push-extend c line)))))))
+
+(defmethod stream-read-sequence ((stream character-socket-stream) sequence start end)
+  (if (stringp sequence)
+      (let ((end (or end (length sequence))))
+        (do ((index start (1+ index)))
+            ((>= index end) index)
+          (let ((c (read-utf-8 stream)))
+            (when (eq c :eof) (return index))
+            (setf (char sequence index) c))))
+      (call-next-method)))
+
+(defmethod stream-clear-input ((stream character-socket-stream))
+  (setf (slot-value stream 'unread) nil (slot-value stream 'char-start) nil)
+  (call-next-method))
+
+(defun write-utf-8 (stream character)
+  (with-slots (output output-end) stream
+    (flet ((put (byte)
+             (when (= output-end +buffer-size+) (flush-output stream))
+             (setf (aref output output-end) byte)
+             (incf output-end)))
+      (let ((n (char-code character)))
+        (cond ((< n 128) (put n))
+              ((< n 2048) (put (+ 192 (ash n -6))))
+              ((< n 65536) (put (+ 224 (ash n -12))))
+              (t (put (+ 240 (ash n -18))) (put (+ 128 (ldb (byte 6 12) n)))))
+        (when (>= n 2048) (put (+ 128 (ldb (byte 6 6) n))))
+        (when (>= n 128) (put (+ 128 (logand n 63))))))))
+
+(defmethod stream-write-char ((stream character-socket-stream) character)
+  (write-utf-8 stream character)
+  (with-slots (column) stream
+    (setf column (if (char= character #\Newline) 0 (1+ column))))
+  character)
+
+(defmethod stream-write-string ((stream character-socket-stream) string &optional (start 0) end)
+  (let* ((end (or end (length string)))
+         (newline (position #\Newline string :start start :end end :from-end t)))
+    (loop for i from start below end do (write-utf-8 stream (char string i)))
+    (with-slots (column) stream
+      (setf column (if newline (- end newline 1) (+ column (- end start))))))
+  string)
+
+(defmethod stream-write-sequence ((stream character-socket-stream) sequence start end)
+  (if (stringp sequence)
+      (stream-write-string stream sequence start end)
+      (call-next-method))
+  sequence)
+
+(defmethod stream-line-column ((stream character-socket-stream))
+  (slot-value stream 'column))
+
+(defun stream-class (element-type)
+  "The socket stream class for ELEMENT-TYPE."
+  (let ((type (egcl-internal:%expand-type-spec element-type)))
+    (cond ((equal type '(unsigned-byte 8)) 'socket-stream)
+          ((or (eq element-type :default) (subtypep type 'character)) 'character-socket-stream)
+          (t (error 'type-error :datum element-type
+                                :expected-type '(or (member character :default) (unsigned-byte 8)))))))
 
 (defun endpoint (handle operation)
   (let* ((octets (make-octets 16))
@@ -295,6 +458,235 @@ NIL or a negative timeout waits indefinitely and zero polls."
   (when (typep stream 'socket-stream)
     (egcl-prim:socket-operation 11 (socket-handle stream))))
 
+;;; EGCL-SOCKETS: the interface beyond Evergreen's primitives. A
+;;; listener is still an integer handle, so the primitives and these
+;;; functions mix freely. Timeouts are in seconds here.
+
+;; A class rather than a structure, so TYPEP knows it at run time.
+(defclass datagram-socket ()
+  ((handle :initarg :handle :reader datagram-socket-handle)
+   (ipv6 :initarg :ipv6 :reader datagram-socket-ipv6))
+  (:documentation "A UDP socket from UDP-OPEN."))
+
+(defun make-datagram-socket (handle ipv6)
+  (make-instance 'datagram-socket :handle handle :ipv6 ipv6))
+
+(defun handle-of (socket)
+  (etypecase socket
+    (socket-stream (live-handle socket))
+    (datagram-socket (datagram-socket-handle socket))
+    (integer socket)))
+
+(defun milliseconds (seconds)
+  (when seconds
+    (check-type seconds (real (0) *))
+    (max 1 (ceiling (* seconds 1000)))))
+
+(defun host-string (host)
+  "HOST as a name or numeric address string. HOST is a string or an
+octet vector of 4 (IPv4) or 16 (IPv6) elements."
+  (cond ((stringp host) host)
+        ((and (vectorp host) (= (length host) 4))
+         (format nil "~{~D~^.~}" (coerce host 'list)))
+        ((and (vectorp host) (= (length host) 16))
+         (format nil "~{~(~X~)~^:~}"
+                 (loop for i from 0 below 16 by 2
+                       collect (+ (* 256 (aref host i)) (aref host (1+ i))))))
+        (t (error 'type-error :datum host :expected-type '(or string vector)))))
+
+(defun simple-octets (octets)
+  (if (typep octets '(simple-array (unsigned-byte 8) (*)))
+      octets
+      (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+
+(defun socket-connect (host port &key timeout (element-type '(unsigned-byte 8))
+                                      (nodelay nil nodelay-p))
+  "A stream connected to HOST and PORT. ELEMENT-TYPE (UNSIGNED-BYTE 8)
+gives an octet stream; CHARACTER or :DEFAULT a bivalent UTF-8 stream.
+TIMEOUT bounds the connect in seconds; NODELAY sets TCP_NODELAY."
+  (let ((class (stream-class element-type))
+        (handle (checked (egcl-prim:socket-operation 0 (host-string host) port
+                                                     (milliseconds timeout))
+                         "connect"))
+        (stream nil))
+    (unwind-protect
+         (progn
+           (when nodelay-p
+             (checked (egcl-prim:socket-operation 18 handle 0 (and nodelay t)) "option"))
+           (setf stream (open-socket-stream handle class)))
+      (unless stream (egcl-prim:socket-operation 3 handle)))))
+
+(defun socket-listen (host port &key (backlog 5) (reuse-address t) (ipv6-only nil ipv6-only-p))
+  "A listener handle bound to HOST and PORT; port 0 picks a free one.
+IPV6-ONLY sets IPV6_V6ONLY before an IPv6 listener binds."
+  (check-type port (integer 0 65535))
+  (check-type backlog (integer 0 2147483647))
+  (let ((host (host-string host)) (reuse (and reuse-address t)))
+    (checked (if ipv6-only-p
+                 (egcl-prim:socket-operation 1 host port backlog reuse (and ipv6-only t))
+                 (egcl-prim:socket-operation 1 host port backlog reuse))
+             "listen")))
+
+(defun socket-accept (listener &key (wait t) (element-type '(unsigned-byte 8)))
+  "The next connection on LISTENER as a stream of ELEMENT-TYPE. With WAIT
+NIL, answer NIL at once when no connection is pending."
+  (check-type listener integer)
+  (let ((class (stream-class element-type)))
+    (when wait (%socket-wait listener -2))
+    (let ((handle (checked (egcl-prim:socket-operation 2 listener (and wait t)) "accept")))
+      (and handle (open-socket-stream handle class)))))
+
+(defun socket-close (socket)
+  "Close a stream, a listener handle or a datagram socket."
+  (etypecase socket
+    (stream (close socket))
+    (datagram-socket (egcl-prim:socket-operation 3 (datagram-socket-handle socket)))
+    (integer (egcl-prim:socket-operation 3 socket)))
+  nil)
+
+(defun socket-local-name (socket)
+  "The local address of SOCKET as two values: an octet vector and a port."
+  (values-list (endpoint (handle-of socket) 8)))
+
+(defun socket-peer-name (socket)
+  "The peer address of a connected SOCKET as two values: an octet vector and a port."
+  (values-list (endpoint (handle-of socket) 9)))
+
+;;; Option codes of runtime operation 18. Timeouts are in seconds, NIL
+;;; for none; buffer sizes in bytes; the rest are flags.
+(defvar *socket-options*
+  #(:tcp-nodelay :keepalive :reuse-address :broadcast :receive-timeout :send-timeout
+    :receive-buffer :send-buffer :ipv6-only))
+
+(defun option-code (option)
+  (or (position (if (eq option :nodelay) :tcp-nodelay option) *socket-options*)
+      (error 'type-error :datum option
+                         :expected-type (cons 'member (coerce *socket-options* 'list)))))
+
+(defun socket-option (socket option)
+  "The value of OPTION on SOCKET, a stream, listener handle or datagram socket.
+OPTION is :TCP-NODELAY, :KEEPALIVE, :REUSE-ADDRESS, :BROADCAST,
+:RECEIVE-TIMEOUT, :SEND-TIMEOUT, :RECEIVE-BUFFER, :SEND-BUFFER or :IPV6-ONLY."
+  (let* ((code (option-code option))
+         (value (checked (egcl-prim:socket-operation 18 (handle-of socket) code) "option")))
+    (case code
+      ((4 5) (and value (/ value 1000000)))
+      ((6 7) value)
+      ;; The runtime answers a true flag as 1.
+      (t (eql value 1)))))
+
+(defun (setf socket-option) (value socket option)
+  (let ((code (option-code option)))
+    (checked (egcl-prim:socket-operation
+              18 (handle-of socket) code
+              (case code
+                ((4 5) (when value
+                         (check-type value (real 0 *))
+                         (and (plusp value) (max 1 (ceiling (* value 1000000))))))
+                ((6 7) (check-type value (integer 1 2147483647)) value)
+                (t (and value t))))
+             "option")
+    value))
+
+;;; UDP
+
+(defun udp-open (&key host port local-host local-port family (ipv6-only nil ipv6-only-p))
+  "A UDP socket. FAMILY is :IPV4 or :IPV6, by default that of HOST or
+LOCAL-HOST, else :IPV4. LOCAL-HOST or LOCAL-PORT binds it; HOST and PORT
+connect it. IPV6-ONLY sets IPV6_V6ONLY first."
+  (check-type family (member nil :ipv4 :ipv6))
+  (let* ((family (or family
+                     (let ((addresses (and (or host local-host)
+                                           (resolve-host (or host local-host)))))
+                       (if (and addresses (notany (lambda (a) (= (length a) 4)) addresses))
+                           :ipv6
+                           :ipv4))))
+         (ipv6 (eq family :ipv6))
+         (socket (make-datagram-socket
+                  (checked (egcl-prim:socket-operation 13 ipv6) "open") ipv6))
+         (done nil))
+    (unwind-protect
+         (progn
+           (when ipv6-only-p (setf (socket-option socket :ipv6-only) ipv6-only))
+           (when (or local-host local-port)
+             (udp-bind socket (or local-host (if ipv6 "::" "0.0.0.0")) (or local-port 0)))
+           (when host (udp-connect socket host port))
+           (setf done socket))
+      (unless done (socket-close socket)))))
+
+(defun udp-bind (socket host port)
+  "Bind SOCKET to the local HOST and PORT, then return it."
+  (check-type socket datagram-socket)
+  (check-type port (integer 0 65535))
+  (checked (egcl-prim:socket-operation 14 (datagram-socket-handle socket) (host-string host) port)
+           "bind")
+  socket)
+
+(defun udp-connect (socket host port)
+  "Connect SOCKET to HOST and PORT, then return it. A connected socket
+sends there by default and receives only from there."
+  (check-type socket datagram-socket)
+  (check-type port (integer 0 65535))
+  (checked (egcl-prim:socket-operation 15 (datagram-socket-handle socket) (host-string host) port)
+           "connect")
+  socket)
+
+(defun udp-send (socket octets &key (start 0) end host port)
+  "Send OCTETS from START to END as one datagram to HOST and PORT, or to
+the connected peer when HOST is NIL. Return the count sent."
+  (check-type socket datagram-socket)
+  (let* ((end (or end (length octets)))
+         (simple (simple-octets octets)))
+    (check-type start (integer 0))
+    (assert (<= start end (length octets)) (start end))
+    (when host (check-type port (integer 1 65535)))
+    (checked (egcl-prim:socket-operation 16 (datagram-socket-handle socket) simple start end
+                                         (and host (host-string host)) port)
+             "send")))
+
+(defun udp-receive (socket octets &key (start 0) end)
+  "Receive one datagram into OCTETS from START to END; the rest of a
+longer one is lost. Return the count, the sender's address octets and
+the sender's port. A receive timeout signals a SOCKET-OS-ERROR whose
+kind is :TIMEOUT."
+  (check-type socket datagram-socket)
+  (let* ((end (or end (length octets)))
+         (handle (datagram-socket-handle socket))
+         (simple (typep octets '(simple-array (unsigned-byte 8) (*))))
+         (buffer (if simple octets (make-octets (- end start))))
+         (from (make-octets 19)))
+    (check-type start (integer 0))
+    (assert (<= start end (length octets)) (start end))
+    (checked (%socket-wait handle -2) "receive")
+    (let ((count (- (checked (egcl-prim:socket-operation 17 handle buffer
+                                                         (if simple start 0)
+                                                         (if simple end (- end start))
+                                                         from)
+                             "receive")
+                    (if simple start 0))))
+      (unless simple (replace octets buffer :start1 start :end2 count))
+      (values count (subseq from 0 (aref from 18)) (+ (* 256 (aref from 16)) (aref from 17))))))
+
+;;; Names
+
+(defun resolve-host (host)
+  "The addresses of HOST, a name or numeric address string, as a list of
+octet vectors (4 elements for IPv4, 16 for IPv6), in resolver order."
+  (if (vectorp host)
+      (if (stringp host)
+          (let* ((records (make-octets (* 17 32)))
+                 (count (checked (egcl-prim:socket-operation 20 host records) "lookup")))
+            (loop for i from 0 below count
+                  for at = (* 17 i)
+                  collect (subseq records (1+ at) (+ at 1 (aref records at)))))
+          (list (simple-octets host)))
+      (error 'type-error :datum host :expected-type '(or string vector))))
+
+(defun reverse-lookup (address)
+  "The host name for ADDRESS, an octet vector or address string."
+  (let ((octets (if (stringp address) (first (resolve-host address)) (simple-octets address))))
+    (checked (egcl-prim:socket-operation 19 octets) "reverse lookup")))
+
 
 ;;; The compiler gives functions named in EGCL and EGCL-EXT fixed library
 ;;; entries, so these names live here and are imported where Evergreen
@@ -304,7 +696,7 @@ NIL or a negative timeout waits indefinitely and zero polls."
           %socket-local-name %socket-peer-name %socket-read-timeout
           %socket-wait-for-input %socket-fd)
         :egcl)
-(import '(io-timeout socket-os-error socket-os-error-errno) :egcl-ext)
-(export '(io-timeout socket-os-error socket-os-error-errno) :egcl-ext)
+(import '(io-timeout socket-os-error socket-os-error-errno socket-os-error-kind) :egcl-ext)
+(export '(io-timeout socket-os-error socket-os-error-errno socket-os-error-kind) :egcl-ext)
 
 (in-package :cl-user)

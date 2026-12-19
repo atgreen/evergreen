@@ -28,18 +28,46 @@
 //! | 9  | connection octets                  | peer address                   |
 //! | 10 | errno                              | the OS description, a string   |
 //! | 11 | handle                             | descriptor                     |
+//! | 12 | errno                              | error kind index (see below)   |
+//! | 13 | ipv6-p                             | unbound datagram socket        |
+//! | 14 | datagram host port                 | T, after binding               |
+//! | 15 | datagram host port                 | T, after connecting            |
+//! | 16 | datagram octets start end host port| count sent                     |
+//! | 17 | datagram octets start end from     | START + count received         |
+//! | 18 | handle option [value]              | the option's value             |
+//! | 19 | octets                             | host name, a string            |
+//! | 20 | host octets                        | number of addresses            |
+//!
+//! Operation 1 takes an optional fifth argument, IPV6_V6ONLY for the
+//! listener. Operation 2 takes an optional second argument: NIL accepts
+//! without waiting and answers NIL when no connection is pending.
 //!
 //! A timeout of NIL means none. Operation 6 with 0 clears the timeout;
 //! operation 7 waits indefinitely for a negative timeout and polls for 0.
 //! An address fills the first 4 (IPv4) or 16 (IPv6) octets and returns
 //! PORT * 32 + LENGTH. Failures return a negative fixnum: -errno, or
-//! [`UNRESOLVED`] for a host that did not resolve, or [`TIMED_OUT`] when a
-//! receive or connect timeout expired. A handle that is closed, unknown or
-//! of the wrong kind fails with EBADF.
+//! [`UNRESOLVED`] for a host that did not resolve, [`NAME_TRY_AGAIN`] or
+//! [`NAME_NO_RECOVERY`] for a lookup that failed for now or for good, or
+//! [`TIMED_OUT`] when a receive, send or connect timeout expired. A handle
+//! that is closed, unknown or of the wrong kind fails with EBADF.
+//!
+//! Operation 12 classifies an errno as the index of its keyword in
+//! `+ERROR-KINDS+` in lisp/sockets.lisp, using the target's own errno
+//! values. Operation 16 sends to HOST and PORT, or to the connected peer
+//! when HOST is NIL. Operation 17 also writes the sender into FROM, an
+//! octet vector of at least 19 elements: the address in octets 0-15, the
+//! port in 16-17 (big-endian) and the address length in 18. Operation 20
+//! fills OCTETS with 17-octet records, an address length (4 or 16) and
+//! the address, as many as fit.
+//!
+//! Operation 18 options, by code: 0 TCP_NODELAY, 1 SO_KEEPALIVE,
+//! 2 SO_REUSEADDR, 3 SO_BROADCAST, 4 SO_RCVTIMEO, 5 SO_SNDTIMEO,
+//! 6 SO_RCVBUF, 7 SO_SNDBUF, 8 IPV6_V6ONLY. Flags take and return NIL or
+//! T, timeouts microseconds or NIL (none), and buffer sizes bytes.
 use super::{ConsSpace, Execution, PackedString, allocation_result};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -50,6 +78,10 @@ const UNRESOLVED: isize = -65536;
 const TIMED_OUT: isize = -65537;
 /// A wait deferred to the thread's next park. Yield, then ask again.
 const DEFERRED: isize = -65538;
+/// A name lookup that failed for now (EAI_AGAIN).
+const NAME_TRY_AGAIN: isize = -65539;
+/// A name lookup that failed for good (EAI_FAIL).
+const NAME_NO_RECOVERY: isize = -65540;
 /// The longest a blocking wait goes without checking for interrupts.
 const INTERRUPT_SLICE_MS: i32 = 20;
 /// A handle that is closed, unknown or of the wrong kind.
@@ -75,6 +107,7 @@ unsafe extern "C" {
 const AF_INET: u16 = 2;
 const AF_INET6: u16 = 10;
 const SOCK_STREAM: i32 = 1;
+const SOCK_NONBLOCK: i32 = 0o4000;
 const SOCK_CLOEXEC: i32 = 0o2000000;
 const SOL_SOCKET: i32 = 1;
 const SO_REUSEADDR: i32 = 2;
@@ -84,6 +117,8 @@ const POLLIN: i16 = 1;
 enum Socket {
     Listener(TcpListener),
     Connection(TcpStream),
+    /// A UDP socket, and whether it is IPv6.
+    Datagram(UdpSocket, bool),
 }
 
 impl Socket {
@@ -91,6 +126,7 @@ impl Socket {
         match self {
             Self::Listener(l) => l.as_raw_fd(),
             Self::Connection(c) => c.as_raw_fd(),
+            Self::Datagram(d, _) => d.as_raw_fd(),
         }
     }
 }
@@ -146,9 +182,8 @@ fn milliseconds(exec: &Execution, v: usize) -> Option<Option<Duration>> {
     }
 }
 
-/// A bound, listening socket. std binds with SO_REUSEADDR and a fixed
-/// backlog, so the listener is created here to honour both requests.
-fn listener(address: SocketAddr, backlog: i32, reuse: bool) -> Result<TcpListener, usize> {
+/// ADDRESS as a sockaddr_in or sockaddr_in6, and its length.
+fn sockaddr(address: SocketAddr) -> ([u8; 28], u32) {
     let mut raw = [0u8; 28];
     let len = match address {
         SocketAddr::V4(a) => {
@@ -166,21 +201,286 @@ fn listener(address: SocketAddr, backlog: i32, reuse: bool) -> Result<TcpListene
             28
         }
     };
-    let domain = if address.is_ipv4() { AF_INET } else { AF_INET6 };
-    let fd = unsafe { socket(i32::from(domain), SOCK_STREAM | SOCK_CLOEXEC, 0) };
+    (raw, len)
+}
+
+/// The socket address in a sockaddr from getaddrinfo, or None for
+/// another family.
+unsafe fn socket_address(raw: *const libc::sockaddr) -> Option<SocketAddr> {
+    match i32::from(unsafe { (*raw).sa_family }) {
+        libc::AF_INET => {
+            let a = unsafe { &*raw.cast::<libc::sockaddr_in>() };
+            let ip = Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
+            Some(SocketAddr::new(IpAddr::V4(ip), u16::from_be(a.sin_port)))
+        }
+        libc::AF_INET6 => {
+            let a = unsafe { &*raw.cast::<libc::sockaddr_in6>() };
+            Some(SocketAddr::V6(std::net::SocketAddrV6::new(
+                Ipv6Addr::from(a.sin6_addr.s6_addr),
+                u16::from_be(a.sin6_port),
+                a.sin6_flowinfo,
+                a.sin6_scope_id,
+            )))
+        }
+        _ => None,
+    }
+}
+
+/// The failure code for a getaddrinfo or getnameinfo result.
+fn lookup_failure(code: i32) -> usize {
+    let code = match code {
+        libc::EAI_AGAIN => NAME_TRY_AGAIN,
+        libc::EAI_FAIL => NAME_NO_RECOVERY,
+        libc::EAI_SYSTEM => return os_failure(),
+        libc::EAI_MEMORY => -(libc::ENOMEM as isize),
+        _ => UNRESOLVED,
+    };
+    (code as usize) << 1
+}
+
+/// The addresses of HOST for sockets of KIND, in resolver order. Unlike
+/// std's lookup this keeps the reason a lookup failed.
+fn resolve(host: &str, port: u16, kind: i32) -> Result<Vec<SocketAddr>, usize> {
+    let Ok(name) = std::ffi::CString::new(host) else {
+        return Err((UNRESOLVED as usize) << 1);
+    };
+    let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
+    hints.ai_socktype = kind;
+    let mut list: *mut libc::addrinfo = std::ptr::null_mut();
+    let code = unsafe { libc::getaddrinfo(name.as_ptr(), std::ptr::null(), &hints, &mut list) };
+    if code != 0 {
+        return Err(lookup_failure(code));
+    }
+    let mut addresses = Vec::new();
+    let mut entry = list;
+    while !entry.is_null() {
+        let info = unsafe { &*entry };
+        if let Some(mut address) = unsafe { socket_address(info.ai_addr) } {
+            address.set_port(port);
+            if !addresses.contains(&address) {
+                addresses.push(address);
+            }
+        }
+        entry = info.ai_next;
+    }
+    unsafe { libc::freeaddrinfo(list) };
+    if addresses.is_empty() {
+        Err((UNRESOLVED as usize) << 1)
+    } else {
+        Ok(addresses)
+    }
+}
+
+/// The first address of HOST that a datagram socket of the given family
+/// can use. An IPv6 socket reaches an IPv4 host through its mapped
+/// address, which the OS refuses when the socket is IPv6-only.
+fn datagram_address(host: &str, port: u16, ipv6: bool) -> Result<SocketAddr, usize> {
+    let addresses = resolve(host, port, libc::SOCK_DGRAM)?;
+    match addresses.iter().find(|a| a.is_ipv6() == ipv6) {
+        Some(&address) => Ok(address),
+        None => match addresses[0] {
+            SocketAddr::V4(a) if ipv6 => {
+                Ok(SocketAddr::new(IpAddr::V6(a.ip().to_ipv6_mapped()), port))
+            }
+            _ => Err((-(libc::EAFNOSUPPORT as isize) as usize) << 1),
+        },
+    }
+}
+
+/// A bound, listening socket. std binds with SO_REUSEADDR and a fixed
+/// backlog, so the listener is created here to honour both requests,
+/// and IPV6_V6ONLY when given. The listener does not block, so an accept
+/// can decline to wait; see [`accept`].
+fn listener(
+    address: SocketAddr,
+    backlog: i32,
+    reuse: bool,
+    ipv6_only: Option<bool>,
+) -> Result<TcpListener, usize> {
+    let (raw, len) = sockaddr(address);
+    let domain = i32::from(if address.is_ipv4() { AF_INET } else { AF_INET6 });
+    let fd = unsafe { socket(domain, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) };
     if fd < 0 {
         return Err(os_failure());
     }
     // The listener owns the descriptor from here, so every exit closes it.
     let owned = unsafe { TcpListener::from_raw_fd(fd) };
     let flag = i32::from(reuse).to_ne_bytes();
-    if unsafe { setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, flag.as_ptr(), 4) } != 0
-        || unsafe { bind(fd, raw.as_ptr(), len) } != 0
-        || unsafe { listen(fd, backlog) } != 0
-    {
+    if unsafe { setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, flag.as_ptr(), 4) } != 0 {
+        return Err(os_failure());
+    }
+    if let (Some(only), true) = (ipv6_only, address.is_ipv6()) {
+        set_int(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, i32::from(only))?;
+    }
+    if unsafe { bind(fd, raw.as_ptr(), len) } != 0 || unsafe { listen(fd, backlog) } != 0 {
         return Err(os_failure());
     }
     Ok(owned)
+}
+
+/// Accept a connection on L. Without WAIT, answer None when none is
+/// pending. The listener does not block, so a waiting accept polls; a
+/// close shuts the listener down, which ends the poll.
+fn accept(l: &TcpListener, wait: bool) -> std::io::Result<Option<TcpStream>> {
+    loop {
+        match l.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false)?;
+                return Ok(Some(stream));
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock && !wait => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                let mut fd = PollFd {
+                    fd: l.as_raw_fd(),
+                    events: POLLIN,
+                    revents: 0,
+                };
+                if unsafe { poll(&mut fd, 1, -1) } < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// An unbound UDP socket.
+fn datagram(ipv6: bool) -> Result<UdpSocket, usize> {
+    let domain = if ipv6 { AF_INET6 } else { AF_INET };
+    let fd = unsafe { socket(i32::from(domain), libc::SOCK_DGRAM | SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(os_failure());
+    }
+    Ok(unsafe { UdpSocket::from_raw_fd(fd) })
+}
+
+fn set_int(fd: RawFd, level: i32, name: i32, value: i32) -> Result<(), usize> {
+    let size = std::mem::size_of::<i32>() as libc::socklen_t;
+    let ptr = std::ptr::from_ref(&value).cast();
+    if unsafe { libc::setsockopt(fd, level, name, ptr, size) } == 0 {
+        Ok(())
+    } else {
+        Err(os_failure())
+    }
+}
+
+fn get_int(fd: RawFd, level: i32, name: i32) -> Result<i32, usize> {
+    let mut value: i32 = 0;
+    let mut size = std::mem::size_of::<i32>() as libc::socklen_t;
+    let ptr = std::ptr::from_mut(&mut value).cast();
+    if unsafe { libc::getsockopt(fd, level, name, ptr, &mut size) } == 0 {
+        Ok(value)
+    } else {
+        Err(os_failure())
+    }
+}
+
+/// The level and name of each operation 18 option code.
+const OPTIONS: [(i32, i32); 9] = [
+    (libc::IPPROTO_TCP, libc::TCP_NODELAY),
+    (libc::SOL_SOCKET, libc::SO_KEEPALIVE),
+    (libc::SOL_SOCKET, libc::SO_REUSEADDR),
+    (libc::SOL_SOCKET, libc::SO_BROADCAST),
+    (libc::SOL_SOCKET, libc::SO_RCVTIMEO),
+    (libc::SOL_SOCKET, libc::SO_SNDTIMEO),
+    (libc::SOL_SOCKET, libc::SO_RCVBUF),
+    (libc::SOL_SOCKET, libc::SO_SNDBUF),
+    (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
+];
+
+/// The value of a socket option, in the form operation 18 describes.
+#[derive(Debug, PartialEq)]
+enum OptionValue {
+    Flag(bool),
+    Micros(Option<u64>),
+    Bytes(i32),
+}
+
+/// Set the option with operation 18 CODE to NEW when given, then read it.
+fn socket_option(fd: RawFd, code: usize, new: Option<OptionValue>) -> Result<OptionValue, usize> {
+    let (level, name) = OPTIONS[code];
+    let timeval_size = std::mem::size_of::<libc::timeval>() as libc::socklen_t;
+    match new {
+        Some(OptionValue::Flag(on)) => set_int(fd, level, name, i32::from(on))?,
+        Some(OptionValue::Bytes(n)) => set_int(fd, level, name, n)?,
+        Some(OptionValue::Micros(us)) => {
+            let us = us.unwrap_or(0);
+            let tv = libc::timeval {
+                tv_sec: libc::time_t::try_from(us / 1_000_000)
+                    .map_err(|_| (-(libc::EDOM as isize) as usize) << 1)?,
+                tv_usec: (us % 1_000_000) as libc::suseconds_t,
+            };
+            let ptr = std::ptr::from_ref(&tv).cast();
+            if unsafe { libc::setsockopt(fd, level, name, ptr, timeval_size) } != 0 {
+                return Err(os_failure());
+            }
+        }
+        None => {}
+    }
+    Ok(match code {
+        4 | 5 => {
+            let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
+            let mut size = timeval_size;
+            let ptr = std::ptr::from_mut(&mut tv).cast();
+            if unsafe { libc::getsockopt(fd, level, name, ptr, &mut size) } != 0 {
+                return Err(os_failure());
+            }
+            let us = (tv.tv_sec as u64) * 1_000_000 + tv.tv_usec as u64;
+            OptionValue::Micros((us > 0).then_some(us))
+        }
+        6 | 7 => OptionValue::Bytes(get_int(fd, level, name)?),
+        _ => OptionValue::Flag(get_int(fd, level, name)? != 0),
+    })
+}
+
+/// The index of ERRNO's keyword in +ERROR-KINDS+ (lisp/sockets.lisp).
+/// The order follows Miser's socket error kinds.
+fn error_kind(errno: i32) -> usize {
+    match errno {
+        libc::EINTR => 1,
+        libc::EBADF | libc::ENOTSOCK => 2,
+        libc::EPERM | libc::EACCES => 3,
+        libc::EINVAL => 4,
+        libc::ENOMEM => 5,
+        libc::ENOBUFS => 6,
+        libc::EPROTONOSUPPORT | libc::EPROTOTYPE | libc::ENOPROTOOPT => 7,
+        libc::EAFNOSUPPORT | libc::ESOCKTNOSUPPORT => 8,
+        libc::EOPNOTSUPP => 9,
+        libc::EADDRINUSE => 10,
+        libc::EADDRNOTAVAIL => 11,
+        libc::ENETDOWN => 12,
+        libc::ENETUNREACH => 13,
+        libc::ENETRESET => 14,
+        libc::ECONNABORTED | libc::EPIPE => 15,
+        libc::ECONNRESET => 16,
+        libc::ESHUTDOWN => 17,
+        libc::ETIMEDOUT => 18,
+        libc::EAGAIN => 19,
+        libc::ECONNREFUSED => 20,
+        libc::EHOSTDOWN => 21,
+        libc::EHOSTUNREACH => 22,
+        libc::ENOTCONN => 23,
+        libc::EINPROGRESS | libc::EALREADY => 24,
+        // Whatever std classifies that the table above does not.
+        _ => match std::io::Error::from_raw_os_error(errno).kind() {
+            ErrorKind::TimedOut => 18,
+            ErrorKind::ConnectionRefused => 20,
+            ErrorKind::ConnectionReset => 16,
+            ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => 15,
+            ErrorKind::AddrInUse => 10,
+            ErrorKind::AddrNotAvailable => 11,
+            ErrorKind::HostUnreachable => 22,
+            ErrorKind::NetworkUnreachable => 13,
+            ErrorKind::NetworkDown => 12,
+            ErrorKind::PermissionDenied => 3,
+            ErrorKind::OutOfMemory => 5,
+            _ => 0,
+        },
+    }
 }
 
 fn address(exec: &mut Execution, heap: &mut ConsSpace, name: SocketAddr, octets: usize) -> usize {
@@ -219,7 +519,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     };
     let op = fixnum(op);
     // Opening a socket is the network permission; using one is not.
-    if matches!(op, Some(0..=2)) && !exec.network {
+    // Name lookups count as opening, since they reach the network.
+    if matches!(op, Some(0..=2 | 13 | 19 | 20)) && !exec.network {
         exec.pending = exec.type_error;
         return 0;
     }
@@ -233,9 +534,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let addresses = match (host.as_str(), port).to_socket_addrs() {
+            let addresses = match resolve(&host, port, SOCK_STREAM) {
                 Ok(a) => a,
-                Err(_) => return (UNRESOLVED as usize) << 1,
+                Err(code) => return code,
             };
             let mut last = (UNRESOLVED as usize) << 1;
             for address in addresses {
@@ -250,7 +551,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             last
         }
-        (Some(1), &[host, port, backlog, reuse]) => {
+        (Some(1), &[host, port, backlog, reuse, ref only @ ..]) if only.len() <= 1 => {
             let (Some(host), Some(port), Some(backlog)) = (
                 text(host),
                 fixnum(port).and_then(|p| u16::try_from(p).ok()),
@@ -259,29 +560,31 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let addresses = match (host.as_str(), port).to_socket_addrs() {
+            let only = only.first().map(|&v| v != exec.nil);
+            let addresses = match resolve(&host, port, SOCK_STREAM) {
                 Ok(a) => a,
-                Err(_) => return (UNRESOLVED as usize) << 1,
+                Err(code) => return code,
             };
             let mut last = (UNRESOLVED as usize) << 1;
             for address in addresses {
-                match listener(address, backlog, reuse != exec.nil) {
+                match listener(address, backlog, reuse != exec.nil, only) {
                     Ok(l) => return register(Socket::Listener(l)),
                     Err(code) => last = code,
                 }
             }
             last
         }
-        (Some(2), &[handle]) => match lookup(handle).as_deref() {
-            Some(Socket::Listener(l)) => loop {
-                match l.accept() {
-                    Ok((stream, _)) => break register(Socket::Connection(stream)),
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(e) => break failure(&e),
-                }
-            },
-            _ => CLOSED,
-        },
+        (Some(2), &[handle, ref wait @ ..]) if wait.len() <= 1 => {
+            let wait = wait.first().is_none_or(|&w| w != exec.nil);
+            match lookup(handle).as_deref() {
+                Some(Socket::Listener(l)) => match accept(l, wait) {
+                    Ok(Some(stream)) => register(Socket::Connection(stream)),
+                    Ok(None) => exec.nil,
+                    Err(e) => failure(&e),
+                },
+                _ => CLOSED,
+            }
+        }
         (Some(3), &[handle]) => {
             let Some(socket) = (handle & 1 == 0)
                 .then(|| table().open.remove(&(handle >> 1)))
@@ -370,14 +673,15 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return truth(exec, true);
             }
             let timeout = if pre {
-                match &*socket {
-                    Socket::Connection(c) => c
-                        .read_timeout()
-                        .ok()
-                        .flatten()
-                        .map_or(-1, |d| isize::try_from(d.as_millis()).unwrap_or(isize::MAX)),
-                    _ => -1,
-                }
+                let timeout = match &*socket {
+                    Socket::Connection(c) => c.read_timeout(),
+                    Socket::Datagram(d, _) => d.read_timeout(),
+                    Socket::Listener(_) => Ok(None),
+                };
+                timeout
+                    .ok()
+                    .flatten()
+                    .map_or(-1, |d| isize::try_from(d.as_millis()).unwrap_or(isize::MAX))
             } else {
                 timeout
             };
@@ -444,6 +748,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 (Socket::Listener(l), 8) => l.local_addr(),
                 (Socket::Connection(c), 8) => c.local_addr(),
                 (Socket::Connection(c), _) => c.peer_addr(),
+                (Socket::Datagram(d, _), 8) => d.local_addr(),
+                (Socket::Datagram(d, _), _) => d.peer_addr(),
                 _ => return CLOSED,
             };
             match name {
@@ -463,6 +769,228 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             Some(socket) => (socket.fd() as usize) << 1,
             None => CLOSED,
         },
+        (Some(12), &[errno]) => match fixnum(errno).and_then(|e| i32::try_from(e).ok()) {
+            Some(errno) => error_kind(errno) << 1,
+            None => {
+                exec.pending = exec.type_error;
+                0
+            }
+        },
+        (Some(13), &[ipv6]) => {
+            let ipv6 = ipv6 != exec.nil;
+            match datagram(ipv6) {
+                Ok(d) => register(Socket::Datagram(d, ipv6)),
+                Err(code) => code,
+            }
+        }
+        (Some(op @ (14 | 15)), &[handle, host, port]) => {
+            let (Some(host), Some(port)) =
+                (text(host), fixnum(port).and_then(|p| u16::try_from(p).ok()))
+            else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let Socket::Datagram(d, ipv6) = &*socket else {
+                return CLOSED;
+            };
+            let address = match datagram_address(&host, port, *ipv6) {
+                Ok(a) => a,
+                Err(code) => return code,
+            };
+            if op == 15 {
+                return match d.connect(address) {
+                    Ok(()) => truth(exec, true),
+                    Err(e) => failure(&e),
+                };
+            }
+            let (raw, len) = sockaddr(address);
+            if unsafe { bind(d.as_raw_fd(), raw.as_ptr(), len) } == 0 {
+                truth(exec, true)
+            } else {
+                os_failure()
+            }
+        }
+        (Some(16), &[handle, octets, start, end, host, port]) => {
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let Socket::Datagram(d, ipv6) = &*socket else {
+                return CLOSED;
+            };
+            let target = if host == exec.nil {
+                None
+            } else {
+                let (Some(host), Some(port)) =
+                    (text(host), fixnum(port).and_then(|p| u16::try_from(p).ok()))
+                else {
+                    exec.pending = exec.type_error;
+                    return 0;
+                };
+                match datagram_address(&host, port, *ipv6) {
+                    Ok(a) => Some(a),
+                    Err(code) => return code,
+                }
+            };
+            let (Some(start), Some(end)) = (fixnum(start), fixnum(end)) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(bytes) = heap
+                .objects
+                .octet_slice_mut(octets)
+                .and_then(|v| v.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
+            else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            loop {
+                let result = match target {
+                    Some(address) => d.send_to(bytes, address),
+                    None => d.send(bytes),
+                };
+                match result {
+                    Ok(n) => break n << 1,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => break failure(&e),
+                }
+            }
+        }
+        (Some(17), &[handle, octets, start, end, from]) => {
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let Socket::Datagram(d, _) = &*socket else {
+                return CLOSED;
+            };
+            let (Some(start), Some(end)) = (fixnum(start), fixnum(end)) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(bytes) = heap
+                .objects
+                .octet_slice_mut(octets)
+                .and_then(|v| v.get_mut(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
+            else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let (count, sender) = loop {
+                match d.recv_from(bytes) {
+                    Ok(received) => break received,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => return failure(&e),
+                }
+            };
+            let Some(out) = heap.objects.octet_slice_mut(from).filter(|o| o.len() >= 19) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let ip: Vec<u8> = match sender.ip() {
+                IpAddr::V4(ip) => ip.octets().to_vec(),
+                IpAddr::V6(ip) => ip.octets().to_vec(),
+            };
+            out[..ip.len()].copy_from_slice(&ip);
+            out[16..18].copy_from_slice(&sender.port().to_be_bytes());
+            out[18] = ip.len() as u8;
+            (start as usize + count) << 1
+        }
+        (Some(18), &[handle, code, ref value @ ..]) if value.len() <= 1 => {
+            let Some(code) = fixnum(code)
+                .and_then(|c| usize::try_from(c).ok())
+                .filter(|&c| c < OPTIONS.len())
+            else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let new = match (value.first(), code) {
+                (None, _) => None,
+                (Some(&v), 4 | 5) if v == exec.nil || v == 0 => Some(OptionValue::Micros(None)),
+                (Some(&v), 4 | 5) => match fixnum(v).and_then(|n| u64::try_from(n).ok()) {
+                    Some(us) => Some(OptionValue::Micros(Some(us))),
+                    None => {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    }
+                },
+                (Some(&v), 6 | 7) => match fixnum(v).and_then(|n| i32::try_from(n).ok()) {
+                    Some(n) if n > 0 => Some(OptionValue::Bytes(n)),
+                    _ => {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    }
+                },
+                (Some(&v), _) => Some(OptionValue::Flag(v != exec.nil)),
+            };
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            match socket_option(socket.fd(), code, new) {
+                Ok(OptionValue::Flag(on)) => truth(exec, on),
+                Ok(OptionValue::Micros(None)) => exec.nil,
+                Ok(OptionValue::Micros(Some(us))) => (us as usize) << 1,
+                Ok(OptionValue::Bytes(n)) => (n as usize) << 1,
+                Err(code) => code,
+            }
+        }
+        (Some(19), &[octets]) => {
+            let ip = match heap.objects.octet_slice_mut(octets).map(|o| &*o) {
+                Some(&[a, b, c, d]) => IpAddr::V4(Ipv4Addr::new(a, b, c, d)),
+                Some(o) if o.len() == 16 => {
+                    IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(o).unwrap_or_default()))
+                }
+                _ => {
+                    exec.pending = exec.type_error;
+                    return 0;
+                }
+            };
+            let (raw, len) = sockaddr(SocketAddr::new(ip, 0));
+            let mut name = [0u8; 1025];
+            let code = unsafe {
+                libc::getnameinfo(
+                    raw.as_ptr().cast(),
+                    len,
+                    name.as_mut_ptr().cast(),
+                    name.len() as libc::socklen_t,
+                    std::ptr::null_mut(),
+                    0,
+                    libc::NI_NAMEREQD,
+                )
+            };
+            if code != 0 {
+                return lookup_failure(code);
+            }
+            let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+            let name = String::from_utf8_lossy(&name[..end]).into_owned();
+            allocation_result(exec, heap.string(&name), heap.objects.due())
+        }
+        (Some(20), &[host, octets]) => {
+            let Some(host) = text(host) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let addresses = match resolve(&host, 0, SOCK_STREAM) {
+                Ok(a) => a,
+                Err(code) => return code,
+            };
+            let Some(out) = heap.objects.octet_slice_mut(octets) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let mut count = 0;
+            for (address, record) in addresses.iter().zip(out.chunks_exact_mut(17)) {
+                let ip: Vec<u8> = match address.ip() {
+                    IpAddr::V4(ip) => ip.octets().to_vec(),
+                    IpAddr::V6(ip) => ip.octets().to_vec(),
+                };
+                record[0] = ip.len() as u8;
+                record[1..=ip.len()].copy_from_slice(&ip);
+                count += 1;
+            }
+            count << 1
+        }
         _ => {
             exec.pending = exec.type_error;
             0
@@ -476,22 +1004,23 @@ mod tests {
 
     #[test]
     fn handles_are_not_reused_and_close_wakes_accept() {
-        let l = listener("127.0.0.1:0".parse().unwrap(), 5, true).unwrap();
+        let l = listener("127.0.0.1:0".parse().unwrap(), 5, true, None).unwrap();
         let port = l.local_addr().unwrap().port();
         let first = register(Socket::Listener(l));
         let waiter = lookup(first).unwrap();
         let blocked = std::thread::spawn(move || match &*waiter {
-            Socket::Listener(l) => l.accept().is_err(),
-            Socket::Connection(_) => false,
+            Socket::Listener(l) => accept(l, true).is_err(),
+            _ => false,
         });
         std::thread::sleep(Duration::from_millis(50));
+        assert!(!blocked.is_finished());
         let socket = table().open.remove(&(first >> 1)).unwrap();
         unsafe { shutdown(socket.fd(), SHUT_RDWR) };
         drop(socket);
         assert!(blocked.join().unwrap());
         assert!(lookup(first).is_none());
         let second = register(Socket::Listener(
-            listener(format!("127.0.0.1:{port}").parse().unwrap(), 5, true).unwrap(),
+            listener(format!("127.0.0.1:{port}").parse().unwrap(), 5, true, None).unwrap(),
         ));
         assert_ne!(first, second);
         table().open.remove(&(second >> 1));
@@ -499,9 +1028,50 @@ mod tests {
 
     #[test]
     fn listener_errors_carry_errno() {
-        let l = listener("127.0.0.1:0".parse().unwrap(), 5, false).unwrap();
+        let l = listener("127.0.0.1:0".parse().unwrap(), 5, false, None).unwrap();
         let taken = l.local_addr().unwrap();
-        let code = listener(taken, 5, false).unwrap_err();
+        let code = listener(taken, 5, false, None).unwrap_err();
         assert_eq!((code as isize) >> 1, -98); // EADDRINUSE
+        assert_eq!(error_kind(98), 10);
+    }
+
+    #[test]
+    fn accept_without_waiting_and_accepted_streams_block() {
+        let l = listener("127.0.0.1:0".parse().unwrap(), 5, true, None).unwrap();
+        assert!(accept(&l, false).unwrap().is_none());
+        let _client = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let server = accept(&l, true).unwrap().unwrap();
+        let timeout = Some(Duration::from_millis(20));
+        server.set_read_timeout(timeout).unwrap();
+        // A non-blocking stream would answer at once; this one times out.
+        let start = std::time::Instant::now();
+        assert!((&server).read(&mut [0u8]).is_err());
+        assert!(start.elapsed() >= Duration::from_millis(15));
+    }
+
+    #[test]
+    fn options_read_back() {
+        let d = datagram(false).unwrap();
+        let fd = d.as_raw_fd();
+        let on = Some(OptionValue::Flag(true));
+        assert_eq!(socket_option(fd, 3, on), Ok(OptionValue::Flag(true)));
+        let us = OptionValue::Micros(Some(1_500_000));
+        let expected = OptionValue::Micros(Some(1_500_000));
+        assert_eq!(socket_option(fd, 4, Some(us)), Ok(expected));
+        let none = Some(OptionValue::Micros(None));
+        assert_eq!(socket_option(fd, 4, none), Ok(OptionValue::Micros(None)));
+        // TCP_NODELAY does not apply to UDP.
+        let code = socket_option(fd, 0, None).unwrap_err() as isize >> 1;
+        assert!(matches!(error_kind(-code as i32), 7 | 9));
+    }
+
+    #[test]
+    fn lookups_keep_their_reason() {
+        let local = resolve("127.0.0.1", 7, SOCK_STREAM).unwrap();
+        assert_eq!(local, vec!["127.0.0.1:7".parse().unwrap()]);
+        let missing = resolve("host.invalid", 7, SOCK_STREAM).unwrap_err();
+        assert_eq!(missing, (UNRESOLVED as usize) << 1);
+        let mapped = datagram_address("127.0.0.1", 9, true).unwrap();
+        assert_eq!(mapped, "[::ffff:127.0.0.1]:9".parse().unwrap());
     }
 }
