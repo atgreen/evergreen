@@ -1,5 +1,66 @@
 # Application comparison with SBCL
 
+## Fresh builds at 08f59c65
+
+![Fresh warm runs for compression, Babel and JSON](fresh-equal-08f59c65.svg)
+
+With the bootstrap executable rebuilt from each revision, **gzip round
+trips took 10.66% less time** (95% interval 9.71–11.93%). Babel took
+2.90% less time (1.70–4.43%). CL-JSON took 3.678 s before, 3.869 s
+after and 1.442 s on SBCL. Its paired change was inconclusive (+2.60%,
+interval −6.58% to +11.42%). EGCL takes 2.68× SBCL's time and needs to
+save another 0.99 s to reach 2×.
+
+[All 198 timings](fresh-equal-wall-08f59c65.csv) include request zero
+and all six orders of the three processes on CPUs 0 and 4. Compression
+repeated the orders three times per CPU. The intervals resample warm
+pairs 10,000 times with seed 302. Other verification ran on separate
+cores of the shared Linux x86-64 host.
+
+The earlier equality and structure measurements below used private
+builds that reused a bootstrap executable. It embedded older compiler
+sources. This caused a byte mismatch when rebuilding the compiler from
+its own source. Rebuilding the bootstrap executable restored identical
+images. Use the fresh timings here for the 36adfeb6 to 08f59c65 comparison.
+The earlier raw results remain available for reproducibility.
+
+[Counter measurements](fresh-equal-perf-08f59c65.csv) on CPU 0 show
+11.77% fewer cycles and 10.50% fewer instructions for compression,
+with 1.01% higher resident memory. Babel used 1.37% fewer cycles and
+6.14% fewer instructions, with 0.58% higher resident memory. The
+counter session ended during CL-JSON. We kept the [partial data](fresh-equal-partial-08f59c65.csv)
+separate and repeated all 12 requests. Counter comparisons use only
+requests 7–12 of each complete run.
+CL-JSON used 0.76% fewer instructions, 0.15% more cycles and 0.92%
+more resident memory.
+
+### Where the warm CL-JSON gap remains
+
+![Matched flamegraphs for request 12](flame-warm-08f59c65.svg)
+
+The [phase totals](flame-warm-08f59c65.csv) put 1.12 s of extra user
+CPU time in encoding, 1.04 s in decoding and 0.46 s in collection.
+Association lists account for 0.93 s of the encoding gap, including
+0.34 s under key encoding. Decoding keys cost an extra 0.30 s and
+parsing numbers another 0.25 s. Each profile covers request 12 on
+CPUs 4–5 with a requested sample rate of 997 Hz. EGCL used native
+frame pointers. Three of 1,891 EGCL samples and 19 of 589 SBCL samples
+had unresolved leaves. The chart weights samples by main thread user
+CPU time and shows collection under its callers. The table separates it.
+
+| Installed code | EGCL T2 bytes | SBCL bytes | EGCL call sites | SBCL call sites |
+|---|---:|---:|---:|---:|
+| ENCODE-JSON-LIST-GUESSING-ENCODER | 4,513 | 1,344 | 71 | 9 |
+| ENCODE-JSON-ALIST | 2,223 | 910 | 38 | 11 |
+| ENCODE-OBJECT-MEMBER | 1,203 | 394 | 12 | 6 |
+| DECODE-JSON-STRING | 5,619 | 2,076 | 50 | 21 |
+
+Call sites include cold paths. In a private experiment, EGCL restored
+temporary bindings directly on local exits across catches. The list
+encoder shrank by 64 bytes. Over [12 pairs](local-exits-wall-08f59c65.csv) CL-JSON took 1.28% less time
+(interval −2.84% to +1.01%) and CL-PPCRE cycles rose 1.34% in a separate
+[six-pair check](local-exits-perf-08f59c65.csv). We left that change out.
+
 ## Binary numeric equality
 
 ![Gzip round trip CPU cycles and instructions](compression-equal.svg)
