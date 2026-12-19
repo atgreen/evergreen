@@ -1,0 +1,6 @@
+path,before_ms,after_ms
+Whole batch,240.5,240.5
+Two-argument dispatch,71.679,54.211
+Primitive classification,37.794,32.182
+Receiver observation,28.672,0
+Class counters,1.905,2.436
