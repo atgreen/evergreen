@@ -35,3 +35,5 @@
 (let ((s (make-string-output-stream))) (write-char #\λ s) (format s "~A~%" "23") (let ((a (fresh-line s))) (format s "~A" "abcdefghijklmnop") (write-char #\水 s) (let ((b (fresh-line s))) (list a b (get-output-stream-string s) (fresh-line s)))))
 (let ((s (make-string-output-stream))) (close s) (close s) (list (typep s 'string-stream) (open-stream-p s) (handler-case (write-string "x" s) (stream-error () :closed))))
 (let ((out (make-array 8 :element-type 'character :fill-pointer 0))) (with-output-to-string (s out) (write-char #\a s) (close s) (list (typep s 'string-stream) (coerce out 'list))))
+(let* ((*standard-input* (make-string-input-stream "ab")) (s (make-synonym-stream '*standard-input*))) (let ((c (read-char s))) (list c (unread-char c s) (read-char s) (read-char s))))
+(let ((s (make-concatenated-stream (make-string-input-stream "a") (make-string-input-stream "b")))) (let ((c (read-char s))) (list c (unread-char c s) (read-char s) (read-char s))))
