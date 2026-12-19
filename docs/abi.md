@@ -1055,6 +1055,15 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 77 adds CTRL_TRY_REBIND (19) on x86-64. R8 holds the
+PROGV names and RCX holds the input to MAPCAR of SYMBOL-VALUE. When
+both refer to the same nonempty list, the runtime can snapshot up to
+32 current values before installing any bindings. Only bound heap
+symbols before keyword adoption qualify. Success returns the names.
+NIL leaves bindings unchanged and requests ordinary Lisp evaluation
+using the saved inputs. Pending transfers unwind as for CTRL_PROGV_LISTS.
+Rebuild images and FASLs.
+
 Primitive version 76 adds HASH-CHARACTERS through INSTALL-CODE mode 6.
 It takes a flat string and a prefix length of up to 4,096 characters.
 Starting at the prefix length, multiply by nine and add the character
@@ -1067,7 +1076,7 @@ Primitive version 75 adds CTRL_PROGV_LISTS (18) on x86-64.
 RCX holds the values and R8 holds the validated symbol list or a
 vector packet. The runtime publishes the inline cons cursor and
 copies at most 32 names and their supplied values to stack storage
-under the same heap lock as CTRL_PROGV. No poll or Lisp call occurs
+using fixed cons bounds without locking the heap. No poll or Lisp call occurs
 before installation. A missing value uses the unbound marker.
 Longer scopes and other targets retain the vector packet. Both
 paths share the scope marker, undo records and CTRL_END_PROGV.

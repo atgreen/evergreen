@@ -475,6 +475,21 @@ def check_saved_cells(work, call, dump, disabled, promoted):
         assert call(f"(let ((*sample-cell* nil)) (list ({reader}) "
                     f"(progn (setq *sample-cell* 9) (egcl-ext:gc :full t) ({reader}))))") == "(NIL 9)"
         assert call(f"({reader})") == "7"
+    # Rebind a movable symbol through the same list across a full
+    # collection. Both normal return and THROW must undo the store.
+    (work / "rebind.lisp").write_text(
+        "(defun saved-rebind (names source fn) "
+        "(progv names (mapcar #'symbol-value source) (funcall fn)))\n")
+    assert call('(load (compile-file "rebind.lisp" :verbose nil))') == "T"
+    assert call("(defvar *scope-names* (list '*sample-cell*))") == "*SCOPE-NAMES*"
+    assert call("(dotimes (i 12000) (saved-rebind *scope-names* *scope-names* #'read-sample))") == "NIL"
+    if not disabled:
+        promoted("saved-rebind")
+    assert call("(list (saved-rebind *scope-names* *scope-names* (lambda () "
+                "(setq *sample-cell* (list 8)) (egcl-ext:gc :full t) (read-sample))) "
+                "(read-sample) (catch 'exit (saved-rebind *scope-names* *scope-names* "
+                "(lambda () (setq *sample-cell* (list 9)) (egcl-ext:gc :full t) "
+                "(throw 'exit (read-sample))))) (read-sample))") == "((8) 7 (9) 7)"
     # Both an image symbol and a movable symbol can have local bindings.
     for name in ("*print-base*", "*sample-cell*"):
         assert call(f"(progv '({name}) '(11) (egcl-ext:gc :full t) "

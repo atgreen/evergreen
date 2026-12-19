@@ -2729,20 +2729,38 @@ slots. Assign each ID before following any edge, including backedges."
                     (let ((slot (and (eq egcl.abi::*target-architecture* :x86-64)
                                      (slot-for (list (intern "%PROGV-NAMES" packages))))))
                       (if slot
-                          (destructuring-bind (names vals) (inputs (list symbols values) vars)
-                            ;; INPUTS snapshots names before evaluating vals.
-                            ;; With no names, only the list check remains.
-                            (let ((empty (gensym)) (start (gensym)) (done (gensym)))
-                              (emit :branch-nil names empty)
-                              (emit :bind-lists vals (new :call (cdr slot) names vals))
-                              (emit :jump start)
-                              (emit :label empty)
-                              (new :vector-call :require (new :tag-test vals (constant t) :list))
-                              (emit :label start)
-                              (save-forms body vars)
-                              (emit :branch-nil names done)
-                              (emit :end-progv)
-                              (emit :label done)))
+                          (let* ((mapcar (standard-name s "MAPCAR"))
+                                 (reader (standard-name s "SYMBOL-VALUE"))
+                                 (current (and (consp values) (eq (car values) mapcar)
+                                               (= (length values) 3)
+                                               (named-designator (list 'function mapcar) env)
+                                               (eq (named-designator (second values) env) reader)
+                                               (not (member mapcar (environment-notinline env)))
+                                               (not (member reader (environment-notinline env)))))
+                                 (source (if current (third values) values)))
+                            (destructuring-bind (names vals) (inputs (list symbols source) vars)
+                              (let ((empty (gensym)) (start (gensym)) (done (gensym)))
+                                ;; Both list expressions have run. The probe either
+                                ;; installs the complete scope or leaves it untouched.
+                                ;; Give the fallback a home for the saved second input.
+                                (when current
+                                  (let ((slow (gensym)) (list-var (gensym)))
+                                    (emit :branch-nil names slow)
+                                    (emit :branch-nil (new :try-rebind vals names) slow)
+                                    (emit :jump start)
+                                    (emit :label slow)
+                                    (setf vals (expr (list mapcar (second values) list-var)
+                                                     (acons list-var (new :copy vals) vars)))))
+                                (emit :branch-nil names empty)
+                                (emit :bind-lists vals (new :call (cdr slot) names vals))
+                                (emit :jump start)
+                                (emit :label empty)
+                                (new :vector-call :require (new :tag-test vals (constant t) :list))
+                                (emit :label start)
+                                (save-forms body vars)
+                                (emit :branch-nil names done)
+                                (emit :end-progv)
+                                (emit :label done))))
                           (progn
                             (emit :bind-progv
                                   (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))
