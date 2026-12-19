@@ -92,13 +92,31 @@ impl Bits<'_> {
         self.count -= need;
         Ok(value)
     }
+
+    /// Load whole bytes until at least 57 bits are buffered or the input
+    /// ends. The caller checks COUNT before consuming.
+    #[inline]
+    fn refill(&mut self) {
+        while self.count <= 56 {
+            let Some(&byte) = self.input.get(self.pos) else { break };
+            self.pos += 1;
+            self.buffer |= (byte as u64) << self.count;
+            self.count += 8;
+        }
+    }
 }
+
+/// Codes up to this many bits decode with one table lookup.
+const FAST_BITS: u32 = 10;
 
 struct Huffman {
     /// Number of codes of each length 0..=15.
     count: [u16; 16],
     /// Symbols ordered by code.
     symbol: Vec<u16>,
+    /// Indexed by the next FAST_BITS input bits: the symbol and, above
+    /// bit 16, its code length, or 0 for a longer or invalid code.
+    fast: Vec<u32>,
 }
 
 impl Huffman {
@@ -125,10 +143,48 @@ impl Huffman {
                 offsets[len as usize] += 1;
             }
         }
-        Ok(Huffman { count, symbol })
+        // Canonical codes, first code of each length (RFC 1951 3.2.2). The
+        // stream sends a code's high bit first, so the table index, read
+        // low bit first, holds it reversed.
+        let mut next = [0u32; 16];
+        let mut code = 0u32;
+        for len in 1..16 {
+            code = (code + if len > 1 { count[len - 1] as u32 } else { 0 }) << 1;
+            next[len] = code;
+        }
+        let mut fast = vec![0u32; 1 << FAST_BITS];
+        for (sym, &len) in lengths.iter().enumerate() {
+            if len == 0 {
+                continue;
+            }
+            let len = len as u32;
+            let code = next[len as usize];
+            next[len as usize] += 1;
+            if len <= FAST_BITS {
+                let reversed = code.reverse_bits() >> (32 - len);
+                let entry = sym as u32 | len << 16;
+                let mut i = reversed as usize;
+                while i < fast.len() {
+                    fast[i] = entry;
+                    i += 1 << len;
+                }
+            }
+        }
+        Ok(Huffman { count, symbol, fast })
     }
 
+    #[inline]
     fn decode(&self, bits: &mut Bits) -> Result<u16, String> {
+        if bits.count < FAST_BITS {
+            bits.refill();
+        }
+        let entry = self.fast[(bits.buffer & ((1 << FAST_BITS) - 1)) as usize];
+        let len = entry >> 16;
+        if len != 0 && len <= bits.count {
+            bits.buffer >>= len;
+            bits.count -= len;
+            return Ok(entry as u16);
+        }
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..16 {
             code |= bits.take(1)? as i32;
@@ -163,12 +219,79 @@ const DISTANCE_EXTRA: [u8; 30] = [
 /// Decode the raw deflate stream at the start of `input`, producing at most
 /// `limit` bytes. Returns the output and the number of input bytes the stream
 /// occupied, so a caller can read a trailer that follows it.
-/// A raw deflate stream of at most LIMIT bytes, for saved images.
+/// A raw deflate stream of at most LIMIT bytes.
+#[cfg(test)]
 pub(super) fn inflate_raw(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
     inflate_prefix(input, limit)
 }
 
+/// Inflate the raw deflate stream at the start of INPUT into exactly OUT,
+/// which it must fill. Returns the input bytes used.
+pub(super) fn inflate_raw_into(input: &[u8], out: &mut [u8]) -> Result<usize, String> {
+    let size = out.len();
+    let mut sink = Fixed { buf: out, len: 0 };
+    let used = inflate_stream(input, size, &mut sink)?;
+    if sink.len != size {
+        return Err("inflated output is short".into());
+    }
+    Ok(used)
+}
+
+/// Where inflated bytes go: a growing vector, or a slice of known size.
+trait Sink {
+    fn len(&self) -> usize;
+    fn push(&mut self, byte: u8);
+    fn extend_from_slice(&mut self, bytes: &[u8]);
+    fn extend_from_within(&mut self, range: std::ops::Range<usize>);
+}
+
+impl Sink for Vec<u8> {
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+    fn push(&mut self, byte: u8) {
+        Vec::push(self, byte)
+    }
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        Vec::extend_from_slice(self, bytes)
+    }
+    fn extend_from_within(&mut self, range: std::ops::Range<usize>) {
+        Vec::extend_from_within(self, range)
+    }
+}
+
+/// The callers check every write against the slice's length first.
+struct Fixed<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl Sink for Fixed<'_> {
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn push(&mut self, byte: u8) {
+        self.buf[self.len] = byte;
+        self.len += 1;
+    }
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+    }
+    fn extend_from_within(&mut self, range: std::ops::Range<usize>) {
+        let n = range.len();
+        self.buf.copy_within(range, self.len);
+        self.len += n;
+    }
+}
+
 fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
+    let mut out = Vec::with_capacity(limit.min(input.len().saturating_mul(4)));
+    let used = inflate_stream(input, limit, &mut out)?;
+    Ok((out, used))
+}
+
+fn inflate_stream<S: Sink>(input: &[u8], limit: usize, out: &mut S) -> Result<usize, String> {
     let size = limit;
     let mut bits = Bits {
         input,
@@ -176,7 +299,6 @@ fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String
         buffer: 0,
         count: 0,
     };
-    let mut out = Vec::with_capacity(size.min(input.len().saturating_mul(4)));
     loop {
         let last = bits.take(1)?;
         match bits.take(2)? {
@@ -209,7 +331,7 @@ fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String
                 lengths[280..].fill(8);
                 let literal = Huffman::new(&lengths)?;
                 let distance = Huffman::new(&[5; 30])?;
-                codes(&mut bits, &literal, &distance, &mut out, size)?;
+                codes(&mut bits, &literal, &distance, out, size)?;
             }
             2 => {
                 let literals = bits.take(5)? as usize + 257;
@@ -252,7 +374,7 @@ fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String
                 }
                 let literal = Huffman::new(&lengths[..literals])?;
                 let distance = Huffman::new(&lengths[literals..])?;
-                codes(&mut bits, &literal, &distance, &mut out, size)?;
+                codes(&mut bits, &literal, &distance, out, size)?;
             }
             _ => return Err("invalid deflate block type".into()),
         }
@@ -261,7 +383,7 @@ fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String
         }
     }
     // Whole bytes read ahead into the bit buffer belong to what follows.
-    Ok((out, bits.pos - (bits.count / 8) as usize))
+    Ok(bits.pos - (bits.count / 8) as usize)
 }
 
 // ── Gzip and zlib members (RFC 1952, RFC 1950) ──────────────────────
@@ -373,11 +495,11 @@ fn adler32(bytes: &[u8]) -> u32 {
     b << 16 | a
 }
 
-fn codes(
+fn codes<S: Sink>(
     bits: &mut Bits,
     literal: &Huffman,
     distance: &Huffman,
-    out: &mut Vec<u8>,
+    out: &mut S,
     size: usize,
 ) -> Result<(), String> {
     loop {
@@ -409,8 +531,14 @@ fn codes(
         if out.len() + len > size {
             return Err("inflated output exceeds limit".into());
         }
-        for _ in 0..len {
-            out.push(out[out.len() - back]);
+        // The copy repeats with period BACK, so whole periods already
+        // written can be copied at once.
+        let start = out.len() - back;
+        let mut left = len;
+        while left > 0 {
+            let chunk = left.min(out.len() - start);
+            out.extend_from_within(start..start + chunk);
+            left -= chunk;
         }
     }
 }
