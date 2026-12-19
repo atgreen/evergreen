@@ -242,7 +242,7 @@
     (or (and (not name) (eq egcl.abi::*machine-target* :x64)
              (or filep *sample-helper-operands*)
              (find :jump ops :key #'second)
-             (loop for op in ops when (eq (second op) :aref) collect (first op)))
+             (loop for op in ops when (member (second op) '(:aref :store)) collect (first op)))
         (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
                  ;; A short caller may use its own literals even when it
@@ -257,7 +257,7 @@
                                      (named-inline-core core nil t))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
-                   when (or (eql choice (first read)) (eql consumer (first read)) (eq (second read) :aref)
+                   when (or (eql choice (first read)) (eql consumer (first read)) (member (second read) '(:aref :store))
                             (and (or (and named (named-inline-call-p read)
                                           (not (eq (second next) :numeric-failure)))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))

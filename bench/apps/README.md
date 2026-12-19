@@ -1,6 +1,6 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
+New results appear first. Jump to [shifts and byte writes](#shifts-and-byte-writes), [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
 [direct character writes](#direct-character-writes),
 [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
 [Babel compiler changes](#keeping-byte-ranges-through-branches),
@@ -16,6 +16,47 @@ New results appear first. Jump to [direct LOGIOR](#direct-logior), [CL-JSON veri
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Shifts and byte writes
+
+![Babel launch groups and gzip timings](babel-byte-writes.svg)
+
+The combined change reduced **Babel time by 6.92%** at the median
+of paired comparisons against 5e76c9610. Five of six groups improved.
+The 95% bootstrap interval was 1.80–15.31%. The median of the six
+within-group EGCL/SBCL time ratios was **2.61×**. The machine changed
+speed during testing, so compare the three bars in each row.
+The shift alone improved four of six groups by a median 1.64%
+with an interval of −21.11% to 8.84%, too wide to isolate a gain.
+
+[Matched profiles and differential flamegraph](babel-byte-writes-flames.svg)
+show both encoding and decoding still taking substantial time.
+In one warmed request the baseline retired 3.027 billion instructions,
+the shift alone 2.909 billion, and the combined change 2.760 billion.
+SBCL retired 712 million. The UTF-16LE encoder still spends instructions
+checking the owner, index and byte value before each store.
+
+| Step | EGCL before | EGCL after | SBCL |
+| --- | --- | --- | --- |
+| Shift a byte left eight bits | Save registers, untag, multiply, check overflow and reload | Shift the tagged register when the full range fits | Shift the register |
+| Write an octet | Dispatch across array layouts | Guard a direct byte write and resume T1 on a miss | Check bounds and write the byte |
+
+**Gzip was inconsistent.** The first pair slowed from 194.91 to
+347.49 ms. The reversed pair took 191.35 and 191.91 ms. It retired
+4.84% fewer instructions and used 4.07% fewer cycles over sixteen
+requests. A third pair went from 396.21 to 376.67 ms. The initial
+slowdown remains unexplained. All three comparisons had 108 warmups
+per build and 115 stable T2 entries in Chipz and Salza2. The first
+pair ran 20 alternating requests per build, the reversed pair 16
+with counters, and the third pair 18. Two additional runs had
+promotions during timing and are marked excluded in the data.
+
+[Raw timings](babel-byte-writes.csv) include every request on CPU 4 of
+a shared x86-64 Linux host. Each Babel trial used all six launch
+orders of two EGCL builds and SBCL 2.6.11, with 16 warmups per process
+and ten alternating rounds. All eight converters stayed in T2 during
+timing. Intervals resample six paired changes 10,000 times after
+taking each process median. Each trial has its own baseline.
 
 ## Direct LOGIOR
 

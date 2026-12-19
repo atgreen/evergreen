@@ -282,6 +282,27 @@
            (branch (cc target)
              (egcl.abi::octets c #x0f cc)
              (egcl.abi::reference c 0 target)))
+      (when (eq (machine-op-opcode op) :guard-octet-store)
+        ;; Keep all three inputs intact until the last check. T1 retries
+        ;; the complete store on a miss, including displaced arrays.
+        (destructuring-bind (owner index value) (machine-op-inputs op)
+          (let ((src (assigned-location plan value at)))
+            (move '(:reg 0) src)
+            (egcl.abi::emit-fixnum-guard c 0 255 fail)
+            (move '(:reg 0) (assigned-location plan owner at))
+            (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+            (egcl.abi::octets c #x83 #x78 (- 256 egcl.abi::+heap-tag+)
+                              egcl.abi::+octet-vector-layout+)
+            (branch #x85 fail)
+            (egcl.abi::check-array-index
+             c (lambda () (move '(:reg 11) (assigned-location plan index at))) fail)
+            ;; Untag the index and address the byte. There is no poll
+            ;; between forming the interior address and consuming it.
+            (egcl.abi::octets c #x49 #xd1 #xeb #x4a #x8d #x44 #x18 (- 16 egcl.abi::+heap-tag+))
+            (move '(:reg 11) src)
+            (egcl.abi::octets c #x49 #xd1 #xeb #x44 #x88 #x18)
+            (move dst src)
+            (return-from encode-guarded-operation (list fail nil (third key) recipe)))))
       (when (eq (machine-op-opcode op) :guard-word)
         (destructuring-bind (slot expr bounds constants) (machine-op-immediate op)
           (let* ((locations (map 'vector (lambda (name) (assigned-location plan name at))
@@ -1030,9 +1051,13 @@
                (return-from encode-x64-leaf (finish r))))
            ;; A proven immediate shift has no failure edge and only
            ;; one input. Write its assigned register directly.
-           (when (and (eq op :ash-right) (eq (first (second inputs)) :immediate))
+           (when (and (member op '(:ash-right :rational-product))
+                      (eq (first (second inputs)) :immediate))
              (input r src)
-             (x64-shift-right-immediate c (second (second inputs)) r)
+             (let ((amount (second (second inputs))))
+               (if (eq op :ash-right)
+                   (x64-shift-right-immediate c amount r)
+                   (emit (if (> r 7) #x49 #x48) #xc1 (+ #xe0 (mod r 8)) amount)))
              (return-from encode-x64-leaf (finish r)))
            (when src (input 0 src))
            (ecase op

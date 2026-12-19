@@ -73,6 +73,17 @@
        (eql (instruction-immediate inst) 0)
        (= (length (instruction-args inst)) 3)))
 
+(defun product-left-shift (value factor)
+  ;; ASH by a positive constant uses the checked product. Prove that
+  ;; both endpoints fit before shifting either one, including MIN.
+  (when (and (integer-fact-p value) (integer-fact-p factor)
+             (= (car factor) (cdr factor)) (> (car factor) 1)
+             (zerop (logand (car factor) (1- (car factor)))))
+    (let ((bits (1- (integer-length (car factor)))))
+      (when (<= (ash +fix-low+ (- bits)) (car value) (cdr value)
+                (ash +fix-high+ (- bits)))
+        bits))))
+
 (defun instruction-range (inst inputs analysis &optional checked)
   (let ((op (instruction-op inst)) (imm (instruction-immediate inst)))
     (when analysis (setf (gethash inst (range-analysis-inputs analysis)) inputs))
@@ -98,6 +109,9 @@
       ;; unsigned 32-bit hash plus one, including the upper endpoint.
       (:key-call (when (key-hash-instruction-p inst) (cons 1 #x100000000)))
       (:vector-call (when (eq imm :length) (cons 0 +fix-high+)))
+      (:rational-product
+       (let* ((value (first inputs)) (bits (product-left-shift value (second inputs))))
+         (when bits (cons (ash (car value) bits) (ash (cdr value) bits)))))
       (:ash-right
        ;; Right shift is monotone in the dividend. A larger count
        ;; increases negative results and decreases positive ones.
