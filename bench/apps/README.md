@@ -1,5 +1,25 @@
 # Application comparison with SBCL
 
+## Why the short stream buffer trial was dropped
+
+The 384aeb52 profiles put 404 ms under ENCODE-JSON-TO-STRING
+inside ENCODE-OBJECT-MEMBER versus 59 ms for SBCL. This includes
+encoding the text. Only part of that time goes to the stream.
+
+A private build of 84751b79 detached partially filled private buffers
+of up to 16 characters. It shortened the logical string without
+changing the physical size. This skipped the final allocation and
+copy but kept the full buffer alive with the result.
+
+[Four pairs per workload](detach-84751b79.csv) alternated order on
+CPUs 4 and 5 after one warmup per process. Each CL-JSON request
+allocated 55,920,000 fewer bytes (4.7%). Median collection time
+rose from 635 to 771 ms. CPU cycles increased in every pair, by
+3.31% on average. Median elapsed time barely moved (3.791 to
+3.774 s). CL-PPCRE and Babel allocated the same bytes in each pair.
+Their mean paired cycles fell 0.73% and 0.82%, while median elapsed
+time rose from 857 to 917 ms and 222 to 264 ms on the shared host.
+
 ## Full suite at 384aeb52
 
 ![Application times and memory](comparison-384aeb52.svg)
