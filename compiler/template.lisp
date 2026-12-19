@@ -759,19 +759,74 @@
                    (eq (second bind) :bind-values) (null (cddr bind)))
           (cons (first take) (first bind)))))))
 
+(defvar *inline-heap-rest* t "Cons a register-argument rest list inline at entry.")
+
 (defun rest-entry-plan (ops minimum count drain site shuffle c load store)
   ;; T2 must prove the join uses canonical homes. In T1 the frontend's
   ;; private drain temporaries are dead after the initial BIND-VALUES.
   (let* ((stores (when shuffle
                    (funcall shuffle :exact-rest nil c load store (list ops count drain))))
          (root (third (first ops))))
-    (cond ((and site (= minimum count) (< count 6)
+    (cond ((and site (not *profile-t1*) (= minimum count) (< count 6)
                 (eq (second (first ops)) :nil)
                 (eql (first (third ops)) (car drain))
                 (eql (first (fifth ops)) site)
                 (or (not shuffle) (equal stores (list (list root :nil nil)))))
            (list (fresh-label) :stack root))
-          (stores (cons (fresh-label) stores)))))
+          ;; An escaping rest list of register arguments is consed on the
+          ;; heap at entry when the current cons block has room. Profiled
+          ;; T1 must still reach its entry counter, so it resumes after the
+          ;; packet call and tests the rest home before the drain instead.
+          ((and (not site) *inline-heap-rest* (= minimum count) (< count 6)
+                (eq (second (first ops)) :nil)
+                (eql (first (third ops)) (car drain))
+                (if *profile-t1*
+                    (and (not shuffle) (> root count))
+                    (or (not shuffle) (equal stores (list (list root :nil nil))))))
+           (list (fresh-label) :heap root (and *profile-t1* (fresh-label))))
+          ((not *profile-t1*) (and stores (cons (fresh-label) stores))))))
+
+(defun emit-heap-rest (c plan count registers store)
+  ;; All required arguments have been saved and RCX holds the raw count.
+  ;; With every argument in a register and room in the current cons
+  ;; block, build the rest list there directly, first element lowest.
+  ;; No helper or poll runs before the cursor covers every new cell,
+  ;; so no collection can see a partial list. Otherwise fall through to
+  ;; the packet path. Uses only RAX and R11; RCX is preserved.
+  (let ((normal (fresh-label)) (resume (fourth plan)))
+    (when resume
+      ;; The drain test reads this home: zero means use the packet.
+      (octets c #x31 #xc0)                              ; xor eax,eax
+      (funcall store (third plan) 0))
+    (octets c #x48 #x83 #xf9 6 #x0f #x87) ; cmp rcx,6 / ja normal
+    (reference c 0 normal)
+    (octets c #x49 #x8b #x47 +exec-cons-next+          ; mov rax,[r15+next]
+            #x49 #x89 #xcb                              ; mov r11,rcx
+            #x49 #x83 #xeb count                        ; sub r11,count
+            #x49 #xc1 #xe3 4                            ; shl r11,4
+            #x49 #x01 #xc3                              ; add r11,rax
+            #x4d #x3b #x5f +exec-cons-end+              ; cmp r11,[r15+end]
+            #x0f #x87)                                  ; ja normal
+    (reference c 0 normal)
+    (octets c #x41 #x53                                 ; push r11 (new cursor)
+            #x4d #x8b #x5f +exec-nil+)                  ; mov r11,[r15+nil]
+    (loop for i downfrom 5 to count
+          for reg = (aref registers i)
+          for offset = (* (- i count) +alignment+) do
+      (let ((skip (fresh-label)))
+        (octets c #x48 #x83 #xf9 i #x0f #x86)           ; cmp rcx,i / jbe skip
+        (reference c 0 skip)
+        (octets c (if (< reg 8) #x48 #x4c) #x89 (+ #x40 (* 8 (mod reg 8))) (+ offset +car-offset+)
+                #x4c #x89 #x58 (+ offset +cdr-offset+)  ; mov [rax+cdr],r11
+                #x4c #x8d #x58 (+ offset +list-tag+))   ; lea r11,[rax+cell+tag]
+        (mark-label c skip)))
+    (octets c #x58                                      ; pop rax
+            #x49 #x89 #x47 +exec-cons-next+             ; mov [r15+next],rax
+            #x4c #x89 #xd8)                             ; mov rax,r11
+    (funcall store (third plan) 0)
+    (octets c #xe9)
+    (reference c 0 (or resume (car plan)))
+    (mark-label c normal)))
 
 (defun emit-register-rest (c plan count homes registers store)
   ;; All required arguments have been saved. Build the same aligned list
@@ -827,7 +882,7 @@
                 (if (< reg 8) #x48 #x49) #x0f #x47 (+ #xc0 (mod reg 8))) ; cmova rax, reg
         (funcall store minimum 0))
       (return-from emit-ranged-entry nil))
-    (when (and exact-rest (not (eq (second exact-rest) :stack)))
+    (when (and exact-rest (not (member (second exact-rest) '(:stack :heap))))
       ;; The equality guard proves every argument register is supplied.
       ;; A miss still has the original registers and zero in RAX.
       (let ((normal (fresh-label)) loaded)
@@ -866,6 +921,8 @@
     (when rest-p
       (when (eq (second exact-rest) :stack)
         (emit-register-rest c exact-rest maximum homes registers store))
+      (when (eq (second exact-rest) :heap)
+        (emit-heap-rest c exact-rest maximum registers store))
       (when empty-rest (compare-count maximum #x86 empty-rest))
       ;; Spill the register prefix below the frame, in source order.
       ;; The helper reads only supplied positions and cannot poll.
@@ -875,7 +932,9 @@
       (emit-helper c +exec-save-rest+)
       (octets c #x48 #x83 #xc4 48 #x85 #xc0 #x0f #x85)
       (reference c 0 transfer)
-      (when empty-rest (mark-label c empty-rest)))))
+      (when empty-rest (mark-label c empty-rest))
+      (when (and (eq (second exact-rest) :heap) (fourth exact-rest))
+        (mark-label c (fourth exact-rest))))))
 
 (defun emit-incoming (c arity store)
   ;; Count is checked before the first load. Copy before any mapped PC.
@@ -2555,7 +2614,8 @@
               (assert (= end (pc c))))))
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
-        (when (and drain (not keys) (not *profile-t1*) (not environment) (<= arity 7))
+        (when (and drain (not keys) (or (not *profile-t1*) *inline-heap-rest*)
+                   (not environment) (<= arity 7))
           (setf exact-rest (rest-entry-plan operations minimum (1- arity) drain
                                             stack-rest-site shuffle c #'load-home #'store-home)))
         (if minimum
@@ -2616,6 +2676,13 @@
           ;; Recovery restores only homes. Re-enter at the preceding
           ;; literal load to reconstruct RAX as well. Both operations
           ;; share a Before PC and the literal has no inputs or effects.
+          ;; A deferred inline rest list is already in its home. Test
+          ;; before the resume PC: a recovery entering here drains a packet.
+          (when (and exact-rest (eq (second exact-rest) :heap) (fourth exact-rest)
+                     (eql id (first (first operations))))
+            (load-home 0 (third exact-rest))
+            (emit #x48 #x85 #xc0 #x0f #x85)             ; test rax,rax / jnz
+            (reference c 0 (car exact-rest)))
           (if rax-home
               (push (list id 0 (third (first (body-code-resumes c)))) (body-code-resumes c))
               (resume id 0))
