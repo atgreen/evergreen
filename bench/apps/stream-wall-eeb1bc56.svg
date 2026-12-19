@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1130" height="477" viewBox="0 0 1130 477" font-family="DejaVu Sans,sans-serif" fill="#152c41"><title>Private stream field reads and elapsed time</title><rect width="1130" height="477" fill="#fafbfc"/>
+<text x="32" y="44" font-size="26" font-weight="700">Character streams   /   Warm elapsed time</text>
+<text x="32" y="78" font-size="17" font-weight="400">Median change across 12 paired requests per row. Horizontal lines show 95% bootstrap intervals.</text>
+<text x="32" y="126" font-size="16" font-weight="700">Application</text>
+<text x="207" y="126" font-size="16" font-weight="700">Build</text>
+<text x="313" y="126" font-size="16" font-weight="700">Before</text>
+<text x="410" y="126" font-size="16" font-weight="700">After</text>
+<text x="505" y="126" font-size="16" font-weight="700">SBCL</text>
+<text x="1005" y="126" font-size="16" font-weight="700">Change</text>
+<path d="M636 138v226" stroke="#d6dfe6"/>
+<text x="622" y="125" font-size="14" font-weight="400">-20%</text>
+<path d="M746 138v226" stroke="#d6dfe6"/>
+<text x="732" y="125" font-size="14" font-weight="400">-10%</text>
+<path d="M856 138v226" stroke="#758392"/>
+<text x="842" y="125" font-size="14" font-weight="400">0%</text>
+<path d="M966 138v226" stroke="#d6dfe6"/>
+<text x="952" y="125" font-size="14" font-weight="400">10%</text>
+<text x="32" y="176" font-size="17" font-weight="700">CL-JSON</text>
+<text x="207" y="176" font-size="16" font-weight="400">Trial</text>
+<text x="313" y="176" font-size="16" font-weight="400">4.294 s</text>
+<text x="410" y="176" font-size="16" font-weight="400">4.023 s</text>
+<text x="505" y="176" font-size="16" font-weight="400">1.412 s</text>
+<path d="M707.89 170H884.03" stroke="#58697e" stroke-width="4"/><circle cx="815.60" cy="170" r="7" fill="#58697e"/>
+<text x="1005" y="176" font-size="17" font-weight="700">-3.67%</text>
+<text x="32" y="232" font-size="17" font-weight="700">CL-JSON</text>
+<text x="207" y="232" font-size="16" font-weight="400">Final</text>
+<text x="313" y="232" font-size="16" font-weight="400">4.328 s</text>
+<text x="410" y="232" font-size="16" font-weight="400">4.475 s</text>
+<text x="505" y="232" font-size="16" font-weight="400">1.402 s</text>
+<path d="M812.95 226H946.50" stroke="#58697e" stroke-width="4"/><circle cx="893.99" cy="226" r="7" fill="#58697e"/>
+<text x="1005" y="232" font-size="17" font-weight="700">+3.45%</text>
+<text x="32" y="288" font-size="17" font-weight="700">Log redaction</text>
+<text x="207" y="288" font-size="16" font-weight="400">Trial</text>
+<text x="313" y="288" font-size="16" font-weight="400">0.183 s</text>
+<text x="410" y="288" font-size="16" font-weight="400">0.149 s</text>
+<text x="505" y="288" font-size="16" font-weight="400">0.060 s</text>
+<path d="M647.40 282H659.10" stroke="#087569" stroke-width="4"/><circle cx="651.82" cy="282" r="7" fill="#087569"/>
+<text x="1005" y="288" font-size="17" font-weight="700">-18.56%</text>
+<text x="32" y="344" font-size="17" font-weight="700">Log redaction</text>
+<text x="207" y="344" font-size="16" font-weight="400">Final</text>
+<text x="313" y="344" font-size="16" font-weight="400">0.184 s</text>
+<text x="410" y="344" font-size="16" font-weight="400">0.150 s</text>
+<text x="505" y="344" font-size="16" font-weight="400">0.061 s</text>
+<path d="M651.61 338H659.18" stroke="#087569" stroke-width="4"/><circle cx="656.54" cy="338" r="7" fill="#087569"/>
+<text x="1005" y="344" font-size="17" font-weight="700">-18.13%</text>
+<text x="32" y="412" font-size="16" font-weight="400">Trial uses 002cccc6. Final compares eeb1bc56 against d7cbaefb. Each run starts with one excluded warmup.</text>
+<text x="32" y="445" font-size="16" font-weight="400">Negative changes are faster. Medians in seconds are calculated separately for each executable.</text>
+</svg>

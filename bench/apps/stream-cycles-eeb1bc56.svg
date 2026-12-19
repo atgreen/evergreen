@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="672" font-family="DejaVu Sans,sans-serif" fill="#142f44"><title>Stream field access trials</title><rect width="1110" height="672" fill="#fafbfc"/>
+<text x="32" y="46" font-size="25" font-weight="700">Private stream fields  /  CL-JSON and independent workloads</text>
+<text x="32" y="82" font-size="17" font-weight="400">User cycles, paired median change for requests 2–6. Negative means fewer cycles.</text>
+<text x="32" y="136" font-size="17" font-weight="700">Build</text>
+<text x="173" y="136" font-size="17" font-weight="700">CPU</text>
+<text x="274" y="136" font-size="17" font-weight="700">CL-JSON</text>
+<text x="550" y="136" font-size="17" font-weight="700">CL-PPCRE</text>
+<text x="820" y="136" font-size="17" font-weight="700">Babel</text>
+<text x="32" y="182" font-size="16" font-weight="700">Direct</text>
+<text x="183" y="182" font-size="16" font-weight="400">2</text>
+<path d="M355 176h-42.29" stroke="#0a796a" stroke-width="20"/><path d="M355 157v37" stroke="#233e55"/>
+<text x="445" y="182" font-size="16" font-weight="400">-2.82%</text>
+<path d="M625 176h14.18" stroke="#be512c" stroke-width="20"/><path d="M625 157v37" stroke="#233e55"/>
+<text x="715" y="182" font-size="16" font-weight="400">+0.95%</text>
+<path d="M895 176h-3.33" stroke="#0a796a" stroke-width="20"/><path d="M895 157v37" stroke="#233e55"/>
+<text x="985" y="182" font-size="16" font-weight="400">-0.22%</text>
+<text x="32" y="235" font-size="16" font-weight="700">Direct</text>
+<text x="183" y="235" font-size="16" font-weight="400">4</text>
+<path d="M355 229h-27.58" stroke="#0a796a" stroke-width="20"/><path d="M355 210v37" stroke="#233e55"/>
+<text x="445" y="235" font-size="16" font-weight="400">-1.84%</text>
+<path d="M625 229h14.71" stroke="#be512c" stroke-width="20"/><path d="M625 210v37" stroke="#233e55"/>
+<text x="715" y="235" font-size="16" font-weight="400">+0.98%</text>
+<path d="M895 229h-4.21" stroke="#0a796a" stroke-width="20"/><path d="M895 210v37" stroke="#233e55"/>
+<text x="985" y="235" font-size="16" font-weight="400">-0.28%</text>
+<text x="32" y="288" font-size="16" font-weight="700">Shared</text>
+<text x="183" y="288" font-size="16" font-weight="400">2</text>
+<path d="M355 282h-25.81" stroke="#0a796a" stroke-width="20"/><path d="M355 263v37" stroke="#233e55"/>
+<text x="445" y="288" font-size="16" font-weight="400">-1.72%</text>
+<path d="M625 282h-13.53" stroke="#0a796a" stroke-width="20"/><path d="M625 263v37" stroke="#233e55"/>
+<text x="715" y="288" font-size="16" font-weight="400">-0.90%</text>
+<path d="M895 282h-7.79" stroke="#0a796a" stroke-width="20"/><path d="M895 263v37" stroke="#233e55"/>
+<text x="985" y="288" font-size="16" font-weight="400">-0.52%</text>
+<text x="32" y="341" font-size="16" font-weight="700">Shared</text>
+<text x="183" y="341" font-size="16" font-weight="400">4</text>
+<path d="M355 335h-30.08" stroke="#0a796a" stroke-width="20"/><path d="M355 316v37" stroke="#233e55"/>
+<text x="445" y="341" font-size="16" font-weight="400">-2.01%</text>
+<path d="M625 335h28.39" stroke="#be512c" stroke-width="20"/><path d="M625 316v37" stroke="#233e55"/>
+<text x="715" y="341" font-size="16" font-weight="400">+1.89%</text>
+<path d="M895 335h-21.85" stroke="#0a796a" stroke-width="20"/><path d="M895 316v37" stroke="#233e55"/>
+<text x="985" y="341" font-size="16" font-weight="400">-1.46%</text>
+<text x="32" y="394" font-size="16" font-weight="700">Final</text>
+<text x="183" y="394" font-size="16" font-weight="400">2</text>
+<path d="M355 388h4.12" stroke="#be512c" stroke-width="20"/><path d="M355 369v37" stroke="#233e55"/>
+<text x="445" y="394" font-size="16" font-weight="400">+0.27%</text>
+<path d="M625 388h0.12" stroke="#be512c" stroke-width="20"/><path d="M625 369v37" stroke="#233e55"/>
+<text x="715" y="394" font-size="16" font-weight="400">+0.01%</text>
+<path d="M895 388h12.71" stroke="#be512c" stroke-width="20"/><path d="M895 369v37" stroke="#233e55"/>
+<text x="985" y="394" font-size="16" font-weight="400">+0.85%</text>
+<text x="32" y="447" font-size="16" font-weight="700">Final</text>
+<text x="183" y="447" font-size="16" font-weight="400">4</text>
+<path d="M355 441h-30.89" stroke="#0a796a" stroke-width="20"/><path d="M355 422v37" stroke="#233e55"/>
+<text x="445" y="447" font-size="16" font-weight="400">-2.06%</text>
+<path d="M625 441h64.54" stroke="#be512c" stroke-width="20"/><path d="M625 422v37" stroke="#233e55"/>
+<text x="715" y="447" font-size="16" font-weight="400">+4.30%</text>
+<path d="M895 441h1.20" stroke="#be512c" stroke-width="20"/><path d="M895 422v37" stroke="#233e55"/>
+<text x="985" y="447" font-size="16" font-weight="400">+0.08%</text>
+<text x="32" y="500" font-size="16" font-weight="700">Repeat</text>
+<text x="183" y="500" font-size="16" font-weight="400">2</text>
+<text x="345" y="500" font-size="16" font-weight="400">—</text>
+<path d="M625 494h-5.65" stroke="#0a796a" stroke-width="20"/><path d="M625 475v37" stroke="#233e55"/>
+<text x="715" y="500" font-size="16" font-weight="400">-0.38%</text>
+<text x="885" y="500" font-size="16" font-weight="400">—</text>
+<text x="32" y="553" font-size="16" font-weight="700">Repeat</text>
+<text x="183" y="553" font-size="16" font-weight="400">4</text>
+<text x="345" y="553" font-size="16" font-weight="400">—</text>
+<path d="M625 547h-13.85" stroke="#0a796a" stroke-width="20"/><path d="M625 528v37" stroke="#233e55"/>
+<text x="715" y="553" font-size="16" font-weight="400">-0.92%</text>
+<text x="885" y="553" font-size="16" font-weight="400">—</text>
+<text x="32" y="608" font-size="16" font-weight="400">Direct and Shared compare with 002cccc6. Final and the CL-PPCRE repeat compare with d7cbaefb.</text>
+<text x="32" y="641" font-size="16" font-weight="400">Each row covers five warm requests per application. The CPU number identifies the application thread.</text>
+</svg>

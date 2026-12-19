@@ -1,5 +1,81 @@
 # Application comparison with SBCL
 
+## Private stream readers at eeb1bc56
+
+![Warm elapsed time for CL-JSON and log redaction](stream-wall-eeb1bc56.svg)
+
+**Removing repeated checks made log redaction 18% faster.** We could
+not establish a CL-JSON elapsed improvement. In the final comparison
+with d7cbaefb the warm CL-JSON medians were 4.328 s before, 4.475 s
+after and 1.402 s in SBCL. That leaves a **3.19× gap**, 1.67 s above
+the 2× target. The earlier trial against 002cccc6 had a 2.85× gap.
+Both paired timing intervals include zero.
+
+[All 168 unprofiled observations](stream-wall-eeb1bc56.csv) include
+request zero on each CPU pair. The following six requests rotate
+through every order of the two EGCL builds and SBCL, pinning the
+application thread to CPU 2 or 4. The chart resamples the 12 paired
+changes 10,000 times with seed 430. These intervals describe the
+sampled processes on a shared host. The two initial CL-JSON requests
+per version had final medians of 4.567, 4.771 and 1.479 s respectively.
+
+| Warm workload | Before | After | SBCL | Paired change (95% interval) | Gap closed |
+|---|---:|---:|---:|---:|---:|
+| CL-JSON trial | 4.294 s | 4.023 s | 1.413 s | −3.67% (−13.46 to +2.55%) | 9.4% |
+| CL-JSON final | 4.328 s | 4.475 s | 1.402 s | +3.45% (−3.91 to +8.23%) | −5.0% |
+| Redaction trial | 183 ms | 149 ms | 60 ms | −18.56% (−18.96 to −17.90%) | 27.5% |
+| Redaction final | 184 ms | 151 ms | 62 ms | −18.13% (−18.58 to −17.89%) | 27.5% |
+
+[Log redaction](redact.lisp) uses the CL-PPCRE workload’s generated
+access logs. Each request removes the client address from 100,000
+lines using character streams. It checks the entire remaining text
+against a separately constructed string. The final median was 2.45×
+SBCL. This measures a stream caller separately from regex matching.
+
+The image compiler now expands direct calls to private input and
+output structure readers and predicates in the defining package.
+Writers remain linked. On x86-64 T2, a successful field read can
+prove the layout for a later read of the same SSA value. A branch
+that skips the first read retains the check. Each access reloads the
+field so a mutation stays visible.
+
+| T2 body | Bytes before → after | Static calls before → after |
+|---|---:|---:|
+| %WRITE-CHAR | 1,279 → 1,035 | 12 → 8 |
+| %READ-CHAR | 4,136 → 3,524 | 41 → 32 |
+| %PEEK-CHAR | 3,908 → 3,496 | 35 → 28 |
+
+T1 grew from 1,011 to 1,281 bytes for %WRITE-CHAR, 3,804 to 4,281 for
+%READ-CHAR and 3,921 to 4,384 for %PEEK-CHAR. The final [matched
+stacks](flame-warm-eeb1bc56.svg), [difference chart](gap-eeb1bc56.svg)
+and [phase totals](flame-warm-eeb1bc56.csv) use request 12 on CPUs 0–1.
+EGCL recorded 2,191 samples over 4.44 user seconds and SBCL 596 over
+1.13. Median depths were 56 and 32 and unknown leaves 25 and nine.
+Character stream stacks fell from 384 to 306 ms in EGCL and from
+87 to 68 ms in SBCL. These profiles use different CPU pairs and
+include the intervening image compression change. Decoding still
+accounts for 1.51 s of extra CPU time, encoding 1.24 s and GC 0.50 s.
+
+![Cycles in the two trials, final build and repeat](stream-cycles-eeb1bc56.svg)
+
+[All 360 counter observations](stream-cycles-eeb1bc56.csv) use six
+orders per batch and exclude the first request from chart medians.
+Direct expands private readers and predicates. Shared adds the T2
+layout proof. Both compare with 002cccc6. Final restricts expansion
+to the defining package and uses the d7cbaefb base. A separate
+[control build](stream-control-002cccc6.csv) left all six binding
+checks in place because the cold compiler inherited a helper
+installer. Its 108 rows are excluded from the chart.
+
+Final CL-JSON instructions fell 3.39% and 1.47%, branches fell 5.06%
+and 3.02%, and cycles changed by +0.27% and −2.06%. Babel cycles
+rose 0.85% and 0.08% with essentially unchanged instruction counts.
+CL-PPCRE cycles rose 0.01% and 4.30% in the first comparison. The
+larger change came with 0.26% more instructions and 2.20% more branch
+misses. In separate processes repeating only CL-PPCRE, cycles fell
+0.38% and 0.92%. The initial slowdown did not repeat. Its cause is
+unresolved.
+
 ## Character streams across decoding and encoding at 002cccc6
 
 ![Extra user CPU time by path](gap-002cccc6.svg)
