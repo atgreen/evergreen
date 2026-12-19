@@ -50,6 +50,8 @@ const UNRESOLVED: isize = -65536;
 const TIMED_OUT: isize = -65537;
 /// A wait deferred to the thread's next park. Yield, then ask again.
 const DEFERRED: isize = -65538;
+/// The longest a blocking wait goes without checking for interrupts.
+const INTERRUPT_SLICE_MS: i32 = 20;
 /// A handle that is closed, unknown or of the wrong kind.
 const CLOSED: usize = (-9isize as usize) << 1; // EBADF
 
@@ -382,16 +384,35 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let timeout = i32::try_from(timeout.max(-1)).unwrap_or(i32::MAX);
             let fd = socket.fd();
             drop(socket);
-            // Poll returns the ready count or a failure code.
+            // Poll returns the ready count or a failure code. Wait in
+            // short slices so INTERRUPT-THREAD can wake the thread: a
+            // queued interrupt answers DEFERRED, the caller yields, runs
+            // the interrupt at its poll and asks again.
+            let interrupted = std::ptr::from_ref(&exec.interrupted).addr();
             let wait = move || {
+                // SAFETY: the execution outlives its own deferred job.
+                let interrupted =
+                    unsafe { &*(interrupted as *const std::sync::atomic::AtomicBool) };
                 let mut fd = PollFd {
                     fd,
                     events: POLLIN,
                     revents: 0,
                 };
+                let start = std::time::Instant::now();
                 loop {
-                    match unsafe { poll(&mut fd, 1, timeout) } {
-                        n if n >= 0 => break Ok(n > 0),
+                    let remaining = if timeout < 0 {
+                        INTERRUPT_SLICE_MS
+                    } else {
+                        let spent = i32::try_from(start.elapsed().as_millis()).unwrap_or(i32::MAX);
+                        (timeout - spent.min(timeout)).min(INTERRUPT_SLICE_MS)
+                    };
+                    match unsafe { poll(&mut fd, 1, remaining) } {
+                        n if n > 0 => break Ok(true),
+                        0 if timeout >= 0 && remaining < INTERRUPT_SLICE_MS => break Ok(false),
+                        0 if interrupted.load(std::sync::atomic::Ordering::Acquire) => {
+                            break Err((DEFERRED as usize) << 1);
+                        }
+                        0 => continue,
                         _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {
                             continue;
                         }

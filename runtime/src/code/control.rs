@@ -462,6 +462,13 @@ impl<'a> Chain<'a> {
         self.records.is_empty() && self.bindings.empty()
     }
 
+    /// Whether the frame OWNER has dynamic records that a transfer
+    /// leaving it would have to undo.
+    #[cfg_attr(not(all(target_os = "linux", target_arch = "x86_64")), allow(dead_code))]
+    pub(super) fn owns_records(&self, owner: usize) -> bool {
+        self.records.last().is_some_and(|r| r.owner == owner)
+    }
+
     fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
         while self.records.last().is_some_and(|r| r.owner == owner) {
             let mut r = self.records.pop().unwrap();
@@ -929,6 +936,18 @@ pub(super) unsafe extern "C" fn control(
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    // Below the trip page the stack is exhausted: refuse new dynamic
+    // records as if storage for them had run out, so the frame transfers
+    // out instead of recursing further into the emergency area.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if matches!(
+        op,
+        CTRL_PROGV | CTRL_PROGV_LISTS | CTRL_BIND | CTRL_BIND_SYMBOL | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
+    ) && super::stack_guard::exhausted()
+    {
+        exec.pending = exec.storage_error;
+        return usize::from(matches!(op, CTRL_CATCH | CTRL_PROTECT));
+    }
     match op {
         CTRL_PROGV_LISTS if key & TAG_MASK as usize == LIST_TAG as usize => {
             // Snapshot short lists before changing any binding. As for

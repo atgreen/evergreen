@@ -76,6 +76,22 @@ CHECKS = r"""
 (check (read-byte *client*) 99)
 (check (egcl::%socket-read-timeout *client* nil) nil)
 
+;; INTERRUPT-THREAD wakes a thread blocked in a read or an accept, and
+;; the stream stays usable afterwards.
+(defun interrupted-wait (fn)
+  (let ((th (egcl-thread:make-thread (lambda () (catch 'stop (funcall fn) :finished)))))
+    (sleep 0.2)
+    (egcl-thread:interrupt-thread th (lambda () (throw 'stop :interrupted)))
+    (egcl-thread:join-thread th)))
+(check (interrupted-wait (lambda () (read-byte *server*))) :interrupted)
+(check (interrupted-wait (lambda () (egcl::%socket-accept *listener*))) :interrupted)
+(check (let ((th (egcl-thread:make-thread (lambda () (read-byte *server*)))))
+         (sleep 0.1)
+         (write-byte 77 *client*)
+         (force-output *client*)
+         (egcl-thread:join-thread th))
+       77)
+
 ;; End of file after the peer closes.
 (close *server*)
 (check (open-stream-p *server*) nil)

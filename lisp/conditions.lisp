@@ -347,8 +347,43 @@
     (when hook
       (let ((*debugger-hook* nil))
         (funcall hook condition hook))))
+  (unless (%match condition 'error)
+    (%no-debugger condition))
   (throw '%unhandled
     (values '%unhandled (car (%condition-classes condition)) (%report condition))))
+
+;;; There is no full debugger. At a terminal, offer the active restarts.
+;;; Otherwise, or when none is chosen, signal an error, so that BREAK or
+;;; INVOKE-DEBUGGER at the REPL returns to the prompt as an error does.
+;;; Streams are found at run time, so units without them still link.
+(defun %no-debugger (condition)
+  (let* ((report (%report condition))
+         (text (format nil "Debugger invoked on ~A~@[: ~A~]" (car (%condition-classes condition))
+                       (and report (plusp (length report)) report)))
+         (in (find-symbol "*STANDARD-INPUT*" "COMMON-LISP"))
+         (out (find-symbol "*ERROR-OUTPUT*" "COMMON-LISP"))
+         (tty (find-symbol "INTERACTIVE-STREAM-P" "COMMON-LISP"))
+         (restarts (compute-restarts condition)))
+    (when (and restarts in out tty (boundp in) (boundp out) (fboundp tty)
+               (funcall tty (symbol-value in)))
+      (let ((out (symbol-value out)))
+        (format out "~&~A~%Restarts:~%" text)
+        (loop for r in restarts for i from 0
+              do (let ((report (%restart-report r)))
+                   (format out "  ~D: [~A] ~A~%" i (%restart-name r)
+                           (cond ((stringp report) report)
+                                 ((functionp report)
+                                  (let ((text (make-string-output-stream)))
+                                    (funcall report text)
+                                    (get-output-stream-string text)))
+                                 (t "")))))
+        (format out "Choose a restart, or press Enter to return to the top level: ")
+        (finish-output out)
+        (let* ((line (read-line (symbol-value in) nil ""))
+               (n (parse-integer line :junk-allowed t)))
+          (when (and n (< -1 n (length restarts)))
+            (invoke-restart-interactively (nth n restarts))))))
+    (error 'simple-error :format-control "~A" :format-arguments (list text))))
 
 (defun %error (datum &rest args)
   (let ((condition (%coerce-condition datum args 'simple-error)))

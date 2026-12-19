@@ -545,7 +545,7 @@ pub(super) unsafe extern "C" fn access(
         }
         return allocation_result(exec, heap.string(&name), heap.objects.due());
     }
-    if let (16, &[argv]) = (mode, args) {
+    if let (16, &[argv, ..]) = (mode, args) {
         if !exec.subprocesses {
             return exec.nil;
         }
@@ -562,6 +562,26 @@ pub(super) unsafe extern "C" fn access(
             };
             command.arg(arg);
             index += 1;
+        }
+        // An optional vector of three flags lets standard input, output
+        // and error output be inherited instead of captured. Standard
+        // input is otherwise the null device.
+        let inherit = |i| {
+            args.get(1)
+                .and_then(|options| heap.element(*options, i))
+                .is_some_and(|flag| flag != exec.nil)
+        };
+        let (input, output, error) = (inherit(0), inherit(1), inherit(2));
+        command.stdin(if input {
+            std::process::Stdio::inherit()
+        } else {
+            std::process::Stdio::null()
+        });
+        if output {
+            command.stdout(std::process::Stdio::inherit());
+        }
+        if error {
+            command.stderr(std::process::Stdio::inherit());
         }
         // As in Evergreen's process library, drain stdout and stderr
         // concurrently. No Lisp allocation or callback while waiting.
@@ -591,6 +611,19 @@ pub(super) unsafe extern "C" fn access(
             send(std::io::stderr().lock(), string)
         };
         return if result.is_ok() { value } else { exec.nil };
+    }
+    if let (12, &[_]) = (mode, args) {
+        return stdin_without_waiting(exec, heap);
+    }
+    if let (22, &[id, 4]) = (mode, args) {
+        // A run of decoded characters for a buffered character stream.
+        let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };
+        return match inputs.chunk(id) {
+            Ok(Some(text)) => allocation_result(exec, heap.string(&text), heap.objects.due()),
+            Ok(None) => (-1isize as usize) << 1,
+            Err(true) => (-2isize as usize) << 1,
+            Err(false) => exec.nil,
+        };
     }
     if matches!(mode, 7..=10 | 20..=22) {
         // The adapter lends the window's file table to this call.
@@ -697,4 +730,66 @@ pub(super) unsafe extern "C" fn access(
     }
     exec.pending = exec.storage_error;
     0
+}
+
+/// Standard input for LISTEN and READ-CHAR-NO-HANG: the rest of the line
+/// Rust has buffered, or whatever whole characters the descriptor has
+/// ready. Tagged -1 is end of file and -3 means no input is ready yet.
+fn stdin_without_waiting(exec: &mut Execution, heap: &mut ConsSpace) -> usize {
+    use std::io::BufRead;
+    let mut stdin = std::io::stdin().lock();
+    let mut fd = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd and a zero timeout.
+    let ready = unsafe { libc::poll(&mut fd, 1, 0) } > 0;
+    // Rust's buffer may hold input the descriptor no longer reports.
+    // Without readiness, refill only through a nonblocking descriptor.
+    // SAFETY: plain descriptor flag queries and updates.
+    let flags = if ready {
+        None
+    } else {
+        let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
+        if flags < 0 || unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            return exec.nil;
+        }
+        Some(flags)
+    };
+    let outcome = match stdin.fill_buf() {
+        Ok([]) => Ok(None),
+        Ok(bytes) => {
+            let end = bytes
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |i| i + 1);
+            match std::str::from_utf8(&bytes[..end]) {
+                Ok(text) => Ok(Some((text.to_owned(), end))),
+                Err(e) if e.valid_up_to() > 0 => {
+                    let valid = e.valid_up_to();
+                    Ok(Some((String::from_utf8_lossy(&bytes[..valid]).into_owned(), valid)))
+                }
+                // An invalid byte reads as a replacement character.
+                Err(e) if e.error_len().is_some() => Ok(Some(("\u{fffd}".to_owned(), 1))),
+                // A character split across reads is not ready yet.
+                Err(_) => Err(true),
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Err(true),
+        Err(_) => Err(false),
+    };
+    if let Some(flags) = flags {
+        // SAFETY: restore the descriptor's original flags.
+        unsafe { libc::fcntl(0, libc::F_SETFL, flags) };
+    }
+    match outcome {
+        Ok(None) => (-1isize as usize) << 1,
+        Ok(Some((text, used))) => {
+            stdin.consume(used);
+            allocation_result(exec, heap.string(&text), heap.objects.due())
+        }
+        Err(true) => (-3isize as usize) << 1,
+        Err(false) => exec.nil,
+    }
 }
