@@ -403,12 +403,21 @@
         (when item (return-from %active item))))
   (error 'control-error))
 
+(defun %run-restart (action args)
+  ;; RESTART-BIND installs a function. RESTART-CASE installs a private
+  ;; catch tag for one clause or (tag . index) for multiple clauses.
+  (if (consp action)
+      (if (car action)
+          (throw (car action) (values (cdr action) args))
+          (throw action args))
+      (apply action args)))
+
 (defun %invoke-restart (designator &rest args)
-  (apply (%restart-action (%active designator)) args))
+  (%run-restart (%restart-action (%active designator)) args))
 
 (defun %invoke-restart-interactively (designator)
   (let* ((item (%active designator)) (input (%restart-interactive item)))
-    (apply (%restart-action item) (if input (funcall input)))))
+    (%run-restart (%restart-action item) (if input (funcall input)))))
 
 (defun %store-value (value &optional condition)
   (let ((item (%find-restart 'store-value condition)))

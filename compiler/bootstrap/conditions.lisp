@@ -77,21 +77,23 @@
   (let* ((group (gensym "CLUSTER")) (done (gensym)) (escape (gensym))
          (choice (gensym)) (args (gensym)) (items nil) (cases nil)
          (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
-         (set (standard-name s "SETF"))
+         (single (and (cddr form) (null (cdddr form))))
          (expression (expand-for-core (second form) env :compiler-macros nil))
          (op (and (consp expression) (car expression))))
     (loop for (name parameters . body) in (cddr form) for i from 0
-          for actuals = (gensym)
           for options = (loop while (member (car body) '(:report :test :interactive))
                               collect (pop body) collect (pop body))
           do (push (restart-object s name
-                     `(lambda (&rest ,actuals)
-                        (,set ,args ,actuals) (,set ,choice ,i) (,exit ,escape nil))
+                     (if single escape `(cons ,escape ,i))
                      options t) items)
-             (push `(if (eq ,choice ,i)
-                        (,exit ,done
-                          (,(standard-name s "APPLY") (lambda ,parameters ,@body) ,args)))
-                   cases))
+             (let ((apply (standard-name s "APPLY")))
+               (push (if parameters
+                         `(,apply (lambda ,parameters ,@body) ,args)
+                         ;; Check excess arguments after the transfer, just
+                         ;; as APPLY would, without capturing the clause body.
+                         `(if ,args (,apply (lambda () nil) ,args)
+                              (let () ,@(definition-body body))))
+                     cases)))
     (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
       ;; The cold dispatcher knows only conditions in the image. Resident
       ;; MAKE-CONDITION also resolves classes installed by loaded files.
@@ -111,13 +113,20 @@
                                     ,coerce-form)
                                coerce-form)))
                  (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
-    `(let ((,choice nil) (,args nil))
-       (,block ,done
-         (,block ,escape
-           (let ((,group (list ,@(nreverse items))))
-             ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
-                             `((,exit ,done ,expression)))))
-         ,@(nreverse cases)))))
+    ;; %RUN-RESTART throws the argument list to a fresh private tag.
+    ;; Multiple clauses also need an index to select the body after unwind.
+    (let ((protected
+            `(,(standard-name s "CATCH") ,escape
+               (let ((,group (list ,@(nreverse items))))
+                 ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
+                                 `((,exit ,done ,expression)))))))
+      `(let ((,escape (cons nil nil)))
+         (,block ,done
+           ,(if single
+                `(let ((,args ,protected)) ,(car cases))
+                `(,(standard-name s "MULTIPLE-VALUE-BIND") (,choice ,args) ,protected
+                   ,@(loop for clause in (nreverse cases) for i from 0
+                           collect `(if (eq ,choice ,i) (,exit ,done ,clause))))))))))
 
 (defun expand-check-type (s form &key host)
   (destructuring-bind (op place type &optional description) form
