@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [direct character writes](#direct-character-writes),
+New results appear first. Jump to [CL-JSON verification](#cl-json-after-direct-character-writes),
+[direct character writes](#direct-character-writes),
 [guarded loop arithmetic](#guarded-loop-arithmetic), [the UTF-8 loop](#one-utf-8-loop-iteration),
 [Babel compiler changes](#keeping-byte-ranges-through-branches),
 [warmed Babel](#babel-after-automatic-t2-promotion),
@@ -15,6 +16,32 @@ New results appear first. Jump to [direct character writes](#direct-character-wr
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## CL-JSON after direct character writes
+
+The first build changed ordinary character writes as well as writes
+fed by CODE-CHAR. CL-JSON was slower by **3.14%** in one process group
+and **0.19%** in a fresh group with the launch order reversed.
+Only the size of `%WRITE-CHAR` differed among 71 installed T2 functions.
+
+![CL-JSON comparisons with 20 warmups](json-stores-1826831b.svg)
+
+Restricting the change to CODE-CHAR producers restored all 71 names
+and sizes. The narrowed build took **3.967 s** versus **3.971 s**
+for fa919ef8. The difference is too small to claim a win.
+The [timings](json-stores-1826831b.csv) exclude 20 warmups per process.
+Both EGCL builds retained 44 JSON T2 entries through each comparison.
+Measurements ran on CPU 4. The first two groups used all six orders
+of three processes. The last alternated the two EGCL builds for six
+rounds. Requests within a group shared processes. The last group did
+not include SBCL, so it provides no new SBCL ratio.
+
+The narrowed build retained the same installed UTF-8 decoder instructions
+as 997e006f after accounting for relocated references. The [Babel
+flamegraphs](babel-flames-997e006f.svg) compare separate user CPU profiles
+of ten requests after 12 warmups. Widths show relative sample shares
+within each profile. UTF-8 decoding accounted for 179 of 1,051 samples
+before direct writes and 153 of 935 afterward.
 
 ## Direct character writes
 

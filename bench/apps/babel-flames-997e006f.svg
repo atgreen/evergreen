@@ -1,0 +1,255 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="800" font-family="DejaVu Sans,sans-serif"><rect width="100%" height="100%" fill="white"/>
+<text x="20" y="33" font-size="23" fill="#18344b">Babel  /  Warm user CPU samples across ten requests</text>
+<text x="20" y="58" font-size="14" fill="#18344b">Width shows sample share. On the second graph green means a lower share than before, red a higher share. Read upward.</text>
+<text x="20" y="100" font-size="17" fill="#18344b">EGCL 09624865    ·    1051 samples</text>
+<g><title>RUN 96.67%</title><rect x="20.00" y="255" width="1169.11" height="19" fill="#accfea"/>
+<text x="23" y="269" font-size="12" fill="#18344b">RUN</text>
+</g>
+<g><title>OCTETS-TO-STRING 56.14%</title><rect x="20.00" y="235" width="678.66" height="19" fill="#accfea"/>
+<text x="23" y="249" font-size="12" fill="#18344b">OCTETS-TO-STRING</text>
+</g>
+<g><title>CALL-WITH-ARRAY-DATA/FAST 56.14%</title><rect x="20.00" y="215" width="678.66" height="19" fill="#accfea"/>
+<text x="23" y="229" font-size="12" fill="#18344b">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>OCTETS-TO-STRING/LOCAL-0 56.14%</title><rect x="20.00" y="195" width="678.66" height="19" fill="#accfea"/>
+<text x="23" y="209" font-size="12" fill="#18344b">OCTETS-TO-STRING/LOCAL-0</text>
+</g>
+<g><title>UTF-8-DECODER 17.03%</title><rect x="20.00" y="175" width="205.48" height="19" fill="#accfea"/>
+<text x="23" y="189" font-size="12" fill="#18344b">UTF-8-DECODER</text>
+</g>
+<g><title>%BINARY-LOGIOR 0.48%</title><rect x="20.00" y="155" width="5.16" height="19" fill="#accfea"/>
+</g>
+<g><title>UTF-16LE-DECODER 13.13%</title><rect x="226.08" y="175" width="158.28" height="19" fill="#accfea"/>
+<text x="229.0799238820171" y="189" font-size="12" fill="#18344b">UTF-16LE-DECODER</text>
+</g>
+<g><title>%BINARY-LOGIOR 0.86%</title><rect x="226.08" y="155" width="9.76" height="19" fill="#accfea"/>
+</g>
+<g><title>UTF-16LE-CODE-POINT-COUNTER 12.65%</title><rect x="384.96" y="175" width="152.52" height="19" fill="#accfea"/>
+<text x="387.9571836346337" y="189" font-size="12" fill="#18344b">UTF-16LE-CODE-PO…</text>
+</g>
+<g><title>%BINARY-LOGIOR 1.24%</title><rect x="384.96" y="155" width="14.37" height="19" fill="#accfea"/>
+</g>
+<g><title>UTF-8-CODE-POINT-COUNTER 9.23%</title><rect x="538.08" y="175" width="111.07" height="19" fill="#accfea"/>
+<text x="541.0780209324453" y="189" font-size="12" fill="#18344b">UTF-8-CODE-…</text>
+</g>
+<g><title>%BINARY-LOGIOR 2.19%</title><rect x="649.75" y="175" width="25.88" height="19" fill="#accfea"/>
+</g>
+<g><title>prepare 0.86%</title><rect x="676.23" y="175" width="9.76" height="19" fill="#accfea"/>
+</g>
+<g><title>prepare 0.38%</title><rect x="676.23" y="155" width="4.01" height="19" fill="#accfea"/>
+</g>
+<g><title>push_empty 0.29%</title><rect x="676.23" y="135" width="2.85" height="19" fill="#accfea"/>
+</g>
+<g><title>capture 0.48%</title><rect x="686.59" y="175" width="5.16" height="19" fill="#accfea"/>
+</g>
+<g><title>reserve_packet 0.38%</title><rect x="692.35" y="175" width="4.01" height="19" fill="#accfea"/>
+</g>
+<g><title>restore 0.19%</title><rect x="696.96" y="175" width="1.70" height="19" fill="#accfea"/>
+</g>
+<g><title>STRING-TO-OCTETS 39.39%</title><rect x="699.26" y="235" width="476.03" height="19" fill="#accfea"/>
+<text x="702.2578496669838" y="249" font-size="12" fill="#18344b">STRING-TO-OCTETS</text>
+</g>
+<g><title>CALL-WITH-ARRAY-DATA/FAST 39.39%</title><rect x="699.26" y="215" width="476.03" height="19" fill="#accfea"/>
+<text x="702.2578496669838" y="229" font-size="12" fill="#18344b">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>STRING-TO-OCTETS/LOCAL-0 39.39%</title><rect x="699.26" y="195" width="476.03" height="19" fill="#accfea"/>
+<text x="702.2578496669838" y="209" font-size="12" fill="#18344b">STRING-TO-OCTETS/LOCAL-0</text>
+</g>
+<g><title>UTF-16LE-ENCODER 13.23%</title><rect x="699.26" y="175" width="159.43" height="19" fill="#accfea"/>
+<text x="702.2578496669838" y="189" font-size="12" fill="#18344b">UTF-16LE-ENCODER</text>
+</g>
+<g><title>UTF-8-ENCODER 11.32%</title><rect x="859.29" y="175" width="136.40" height="19" fill="#accfea"/>
+<text x="862.2863939105614" y="189" font-size="12" fill="#18344b">UTF-8-ENCODER</text>
+</g>
+<g><title>UTF-8-OCTET-COUNTER 8.56%</title><rect x="996.29" y="175" width="103.02" height="19" fill="#accfea"/>
+<text x="999.2892483349192" y="189" font-size="12" fill="#18344b">UTF-8-OCTE…</text>
+</g>
+<g><title>UTF-16LE-OCTET-COUNTER 6.18%</title><rect x="1099.90" y="175" width="74.23" height="19" fill="#accfea"/>
+<text x="1102.9048525214082" y="189" font-size="12" fill="#18344b">UTF-16…</text>
+</g>
+<g><title>TEXT 0.67%</title><rect x="1175.89" y="235" width="7.46" height="19" fill="#accfea"/>
+</g>
+<g><title>%WRITE-STRING 0.67%</title><rect x="1175.89" y="215" width="7.46" height="19" fill="#accfea"/>
+</g>
+<g><title>install 0.19%</title><rect x="1175.89" y="195" width="1.70" height="19" fill="#accfea"/>
+</g>
+<g><title>copy_characters 0.10%</title><rect x="1175.89" y="175" width="0.55" height="19" fill="#accfea"/>
+</g>
+<g><title>character_span 0.10%</title><rect x="1175.89" y="155" width="0.55" height="19" fill="#accfea"/>
+</g>
+<g><title>%GROW-BUFFER 0.10%</title><rect x="1178.19" y="195" width="0.55" height="19" fill="#accfea"/>
+</g>
+<g><title>%MAX 0.10%</title><rect x="1178.19" y="175" width="0.55" height="19" fill="#accfea"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms 0.10%</title><rect x="1179.34" y="195" width="0.55" height="19" fill="#accfea"/>
+</g>
+<g><title>__memcmp_avx2_movbe 0.48%</title><rect x="1183.95" y="235" width="5.16" height="19" fill="#accfea"/>
+</g>
+<g><title>Unmatched 3.33%</title><rect x="1189.71" y="255" width="39.69" height="19" fill="#accfea"/>
+</g>
+<text x="20" y="345" font-size="17" fill="#18344b">EGCL 997e006f    ·    935 samples</text>
+<g><title>RUN 97.75%</title><rect x="20.00" y="500" width="1182.22" height="19" fill="#efae96"/>
+<text x="23" y="514" font-size="12" fill="#18344b">RUN</text>
+</g>
+<g><title>OCTETS-TO-STRING 54.55%</title><rect x="20.00" y="480" width="659.40" height="19" fill="#9bd5b7"/>
+<text x="23" y="494" font-size="12" fill="#18344b">OCTETS-TO-STRING</text>
+</g>
+<g><title>CALL-WITH-ARRAY-DATA/FAST 54.55%</title><rect x="20.00" y="460" width="659.40" height="19" fill="#9bd5b7"/>
+<text x="23" y="474" font-size="12" fill="#18344b">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>OCTETS-TO-STRING/LOCAL-0 54.55%</title><rect x="20.00" y="440" width="659.40" height="19" fill="#9bd5b7"/>
+<text x="23" y="454" font-size="12" fill="#18344b">OCTETS-TO-STRING/LOCAL-0</text>
+</g>
+<g><title>UTF-8-DECODER 16.36%</title><rect x="20.00" y="420" width="197.40" height="19" fill="#9bd5b7"/>
+<text x="23" y="434" font-size="12" fill="#18344b">UTF-8-DECODER</text>
+</g>
+<g><title>%BINARY-LOGIOR 0.43%</title><rect x="20.00" y="400" width="4.58" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>UTF-16LE-CODE-POINT-COUNTER 11.34%</title><rect x="218.00" y="420" width="136.58" height="19" fill="#9bd5b7"/>
+<text x="221.0" y="434" font-size="12" fill="#18344b">UTF-16LE-CODE-…</text>
+</g>
+<g><title>%BINARY-LOGIOR 0.53%</title><rect x="218.00" y="400" width="5.87" height="19" fill="#9bd5b7"/>
+</g>
+<g><title>UTF-16LE-DECODER 11.02%</title><rect x="355.18" y="420" width="132.69" height="19" fill="#9bd5b7"/>
+<text x="358.1764705882353" y="434" font-size="12" fill="#18344b">UTF-16LE-DECO…</text>
+</g>
+<g><title>%BINARY-LOGIOR 0.75%</title><rect x="355.18" y="400" width="8.46" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>UTF-8-CODE-POINT-COUNTER 9.95%</title><rect x="488.47" y="420" width="119.75" height="19" fill="#efae96"/>
+<text x="491.47058823529414" y="434" font-size="12" fill="#18344b">UTF-8-CODE-P…</text>
+</g>
+<g><title>%BINARY-LOGIOR 3.32%</title><rect x="608.82" y="420" width="39.52" height="19" fill="#efae96"/>
+</g>
+<g><title>capture 0.86%</title><rect x="648.94" y="420" width="9.75" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>prepare 0.86%</title><rect x="659.29" y="420" width="9.75" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>prepare 0.64%</title><rect x="659.29" y="400" width="7.16" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>push_empty 0.53%</title><rect x="659.29" y="380" width="5.87" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>reserve_packet 0.32%</title><rect x="669.65" y="420" width="3.28" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>restore 0.32%</title><rect x="673.53" y="420" width="3.28" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>peek_primary 0.21%</title><rect x="677.41" y="420" width="1.99" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>STRING-TO-OCTETS 42.14%</title><rect x="680.00" y="480" width="509.28" height="19" fill="#efae96"/>
+<text x="683.0" y="494" font-size="12" fill="#18344b">STRING-TO-OCTETS</text>
+</g>
+<g><title>CALL-WITH-ARRAY-DATA/FAST 42.14%</title><rect x="680.00" y="460" width="509.28" height="19" fill="#efae96"/>
+<text x="683.0" y="474" font-size="12" fill="#18344b">CALL-WITH-ARRAY-DATA/FAST</text>
+</g>
+<g><title>STRING-TO-OCTETS/LOCAL-0 42.14%</title><rect x="680.00" y="440" width="509.28" height="19" fill="#efae96"/>
+<text x="683.0" y="454" font-size="12" fill="#18344b">STRING-TO-OCTETS/LOCAL-0</text>
+</g>
+<g><title>UTF-16LE-ENCODER 13.05%</title><rect x="680.00" y="420" width="157.28" height="19" fill="#ccd8e2"/>
+<text x="683.0" y="434" font-size="12" fill="#18344b">UTF-16LE-ENCODER</text>
+</g>
+<g><title>UTF-8-ENCODER 12.30%</title><rect x="837.88" y="420" width="148.22" height="19" fill="#efae96"/>
+<text x="840.8823529411765" y="434" font-size="12" fill="#18344b">UTF-8-ENCODER</text>
+</g>
+<g><title>UTF-8-OCTET-COUNTER 9.09%</title><rect x="986.71" y="420" width="109.40" height="19" fill="#efae96"/>
+<text x="989.7058823529412" y="434" font-size="12" fill="#18344b">UTF-8-OCTET…</text>
+</g>
+<g><title>UTF-16LE-OCTET-COUNTER 7.70%</title><rect x="1096.71" y="420" width="92.58" height="19" fill="#efae96"/>
+<text x="1099.7058823529412" y="434" font-size="12" fill="#18344b">UTF-16LE-…</text>
+</g>
+<g><title>__memcmp_avx2_movbe 0.53%</title><rect x="1189.88" y="480" width="5.87" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>TEXT 0.43%</title><rect x="1196.35" y="480" width="4.58" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>%WRITE-STRING 0.43%</title><rect x="1196.35" y="460" width="4.58" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>__memmove_avx_unaligned_erms 0.11%</title><rect x="1196.35" y="440" width="0.69" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>%WRITE-CHAR 0.11%</title><rect x="1201.53" y="480" width="0.69" height="19" fill="#ccd8e2"/>
+</g>
+<g><title>Unmatched 2.25%</title><rect x="1202.82" y="500" width="26.58" height="19" fill="#9bd5b7"/>
+</g>
+<text x="20" y="590" font-size="17" fill="#18344b">SBCL 2.6.11    ·    311 samples</text>
+<g><title>RUN 99.36%</title><rect x="20.00" y="745" width="1201.62" height="19" fill="#accfea"/>
+<text x="23" y="759" font-size="12" fill="#18344b">RUN</text>
+</g>
+<g><title>BABEL:OCTETS-TO-STRING 66.24%</title><rect x="20.00" y="725" width="800.88" height="19" fill="#accfea"/>
+<text x="23" y="739" font-size="12" fill="#18344b">BABEL:OCTETS-TO-STRING</text>
+</g>
+<g><title>UTF-16LE-CODE-POINT-COUNTER 31.83%</title><rect x="20.00" y="705" width="384.58" height="19" fill="#accfea"/>
+<text x="23" y="719" font-size="12" fill="#18344b">UTF-16LE-CODE-POINT-COUNTER</text>
+</g>
+<g><title>UTF-16LE-DECODER 14.15%</title><rect x="405.18" y="705" width="170.59" height="19" fill="#accfea"/>
+<text x="408.1768488745981" y="719" font-size="12" fill="#18344b">UTF-16LE-DECODER</text>
+</g>
+<g><title>UTF-8-DECODER 12.22%</title><rect x="576.37" y="705" width="147.25" height="19" fill="#accfea"/>
+<text x="579.3665594855306" y="719" font-size="12" fill="#18344b">UTF-8-DECODER</text>
+</g>
+<g><title>[unknown] 5.79%</title><rect x="724.21" y="705" width="69.43" height="19" fill="#accfea"/>
+<text x="727.2122186495178" y="719" font-size="12" fill="#18344b">[unkno…</text>
+</g>
+<g><title>gc_alloc_large 5.79%</title><rect x="724.21" y="685" width="69.43" height="19" fill="#accfea"/>
+<text x="727.2122186495178" y="699" font-size="12" fill="#18344b">gc_all…</text>
+</g>
+<g><title>__memset_avx2_unaligned_erms 5.79%</title><rect x="724.21" y="665" width="69.43" height="19" fill="#accfea"/>
+<text x="727.2122186495178" y="679" font-size="12" fill="#18344b">__mems…</text>
+</g>
+<g><title>UTF-8-CODE-POINT-COUNTER 2.25%</title><rect x="794.24" y="705" width="26.63" height="19" fill="#accfea"/>
+</g>
+<g><title>BABEL:STRING-TO-OCTETS 28.94%</title><rect x="821.48" y="725" width="349.56" height="19" fill="#accfea"/>
+<text x="824.4790996784566" y="739" font-size="12" fill="#18344b">BABEL:STRING-TO-OCTETS</text>
+</g>
+<g><title>UTF-8-ENCODER 9.32%</title><rect x="821.48" y="705" width="112.23" height="19" fill="#accfea"/>
+<text x="824.4790996784566" y="719" font-size="12" fill="#18344b">UTF-8-ENCOD…</text>
+</g>
+<g><title>UTF-16LE-ENCODER 8.36%</title><rect x="934.31" y="705" width="100.56" height="19" fill="#accfea"/>
+<text x="937.3086816720257" y="719" font-size="12" fill="#18344b">UTF-16LE-…</text>
+</g>
+<g><title>UTF-8-OCTET-COUNTER 5.79%</title><rect x="1035.47" y="705" width="69.43" height="19" fill="#accfea"/>
+<text x="1038.4662379421222" y="719" font-size="12" fill="#18344b">UTF-8-…</text>
+</g>
+<g><title>UTF-16-OCTET-COUNTER 3.22%</title><rect x="1105.50" y="705" width="38.31" height="19" fill="#accfea"/>
+</g>
+<g><title>[unknown] 2.25%</title><rect x="1144.41" y="705" width="26.63" height="19" fill="#accfea"/>
+</g>
+<g><title>gc_alloc_large 2.25%</title><rect x="1144.41" y="685" width="26.63" height="19" fill="#accfea"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms 2.25%</title><rect x="1144.41" y="665" width="26.63" height="19" fill="#accfea"/>
+</g>
+<g><title>__restore_rt 2.57%</title><rect x="1171.64" y="725" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>low_level_handle_now_handler 2.57%</title><rect x="1171.64" y="705" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>interrupt_handle_pending 2.57%</title><rect x="1171.64" y="685" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>maybe_gc 2.57%</title><rect x="1171.64" y="665" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>call_into_lisp_ 2.57%</title><rect x="1171.64" y="645" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC 2.57%</title><rect x="1171.64" y="625" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>SB-KERNEL:SUB-GC 2.57%</title><rect x="1171.64" y="605" width="30.53" height="19" fill="#accfea"/>
+</g>
+<g><title>TEXT 0.96%</title><rect x="1202.77" y="725" width="11.07" height="19" fill="#accfea"/>
+</g>
+<g><title>STRING-SOUT 0.96%</title><rect x="1202.77" y="705" width="11.07" height="19" fill="#accfea"/>
+</g>
+<g><title>%INIT-STRING-OUTPUT-STREAM) 0.32%</title><rect x="1202.77" y="685" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY 0.32%</title><rect x="1202.77" y="665" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>SB-KERNEL:UB32-BASH-COPY 0.32%</title><rect x="1206.66" y="685" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>STRING-OUTPUT-STREAM-NEW-BUFFER 0.32%</title><rect x="1210.55" y="685" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>[unknown] 0.32%</title><rect x="1210.55" y="665" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>gc_alloc_large 0.32%</title><rect x="1210.55" y="645" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>__memset_avx2_unaligned_erms 0.32%</title><rect x="1210.55" y="625" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>%INIT-STRING-OUTPUT-STREAM) 0.32%</title><rect x="1214.44" y="725" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>__memcmp_avx2_movbe 0.32%</title><rect x="1218.33" y="725" width="3.29" height="19" fill="#accfea"/>
+</g>
+<g><title>Unmatched 0.64%</title><rect x="1222.22" y="745" width="7.18" height="19" fill="#accfea"/>
+</g>
+</svg>
