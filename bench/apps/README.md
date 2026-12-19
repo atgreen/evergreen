@@ -1,5 +1,46 @@
 # Application comparison with SBCL
 
+## Built-in inputs and UNREAD-CHAR at 699a63c3
+
+![Warm duration parsing and CL-JSON times](unread-wall-699a63c3.svg)
+
+**Parsing durations took about 70% less time** in two batches. The
+[independent parser](units.lisp) reads 400,000 integer fields followed
+by a unit. It returns the first non-digit to the stream for the unit
+parser and checks the total and end of input. In fresh processes the
+median fell from 176.5 to 53.6 ms versus SBCL's 17.4 ms. Paired warm
+improvements were 69.7% (95% interval 69.3–69.9%) and 69.6% (69.2–70.4%).
+The initial requests improved 69.8% and 67.7%.
+
+**CL-JSON warm time was inconclusive.** Medians were 4.076 s before,
+4.074 s after and 1.425 s on SBCL 2.6.11. The paired change was −0.9%
+(−6.5% to +7.0%). The gap is 2.86× or 1.22 s above twice SBCL.
+First requests took 4.706, 4.448 and 1.455 seconds respectively.
+[Unprofiled timings](unread-wall-699a63c3.csv) include six execution
+orders per CPU pair after an initial request. The first batch used
+CPUs 0–1 and 2–3, the repeat 4–5 and 2–3. Intervals use 10,000 bootstrap
+resamples of 12 warm paired changes per row with seed 430.
+
+[Counter runs](unread-counters-699a63c3.csv) on CPUs 2 and 4 showed
+CL-JSON cycles down 0.9% and 1.9%, with resident memory down 1.3% and
+5.7%. Babel cycles moved +0.1% and −0.5%. CL-PPCRE cycles rose 2.2%
+and 8.3%. [Four fresh CPU 4 runs](unread-ppcre-699a63c3.csv) gave
++1.1%, −0.5%, −1.1% and −1.2%. The first three repeats installed
+the same set of T2 names for each build. We could not reproduce the
+large regression or determine its cause.
+
+[Matched flamegraphs](flame-warm-699a63c3.svg) · [CPU difference](gap-699a63c3.svg) · [Path totals](flame-warm-699a63c3.csv)
+
+On the baseline 6f1a05f5, reading tokens took 361 ms versus 22 ms
+on SBCL. UNREAD-CHAR spent about 73 of its 90 ms probing the Gray
+stream protocol. EGCL's T1 helper had 29 static calls in 3,112 bytes
+versus five in 490 bytes on SBCL. The new helper still has 29 sites.
+Checking for a built-in input first skips the protocol call on that
+path. Request 12 now shows about 2 ms in UNREAD-CHAR and no samples
+in Gray dispatch. Token reading took 216 ms versus 28 ms on SBCL.
+These are separate CPU profiles, with 1,755 and 602 samples and 19
+and 9 unknown leaves in the new pair.
+
 ## Smaller dynamic binding records at 6f1a05f5
 
 ![Warm elapsed changes across paired requests](binding-wall-6f1a05f5.svg)

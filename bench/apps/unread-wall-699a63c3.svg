@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1130" height="421" viewBox="0 0 1130 421" font-family="DejaVu Sans,sans-serif" fill="#152c41"><title>Reading past a token and elapsed time</title><rect width="1130" height="421" fill="#fafbfc"/>
+<text x="32" y="44" font-size="26" font-weight="700">Reading past a token   /   Warm elapsed time</text>
+<text x="32" y="78" font-size="17" font-weight="400">Median change across 12 paired requests per row. Horizontal lines show 95% bootstrap intervals.</text>
+<text x="32" y="126" font-size="16" font-weight="700">Application</text>
+<text x="207" y="126" font-size="16" font-weight="700">Batch</text>
+<text x="313" y="126" font-size="16" font-weight="700">Before</text>
+<text x="410" y="126" font-size="16" font-weight="700">After</text>
+<text x="505" y="126" font-size="16" font-weight="700">SBCL</text>
+<text x="1005" y="126" font-size="16" font-weight="700">Change</text>
+<path d="M608 138v170" stroke="#d6dfe6"/>
+<text x="594" y="125" font-size="14" font-weight="400">-80%</text>
+<path d="M688 138v170" stroke="#d6dfe6"/>
+<text x="674" y="125" font-size="14" font-weight="400">-60%</text>
+<path d="M768 138v170" stroke="#d6dfe6"/>
+<text x="754" y="125" font-size="14" font-weight="400">-40%</text>
+<path d="M848 138v170" stroke="#d6dfe6"/>
+<text x="834" y="125" font-size="14" font-weight="400">-20%</text>
+<path d="M928 138v170" stroke="#758392"/>
+<text x="914" y="125" font-size="14" font-weight="400">0%</text>
+<text x="32" y="176" font-size="17" font-weight="700">CL-JSON</text>
+<text x="207" y="176" font-size="16" font-weight="400">Initial</text>
+<text x="313" y="176" font-size="16" font-weight="400">4.076 s</text>
+<text x="410" y="176" font-size="16" font-weight="400">4.074 s</text>
+<text x="505" y="176" font-size="16" font-weight="400">1.425 s</text>
+<path d="M902.01 170H955.83" stroke="#58697e" stroke-width="4"/><circle cx="924.37" cy="170" r="7" fill="#58697e"/>
+<text x="1005" y="176" font-size="17" font-weight="700">-0.91%</text>
+<text x="32" y="232" font-size="17" font-weight="700">Duration parser</text>
+<text x="207" y="232" font-size="16" font-weight="400">Initial</text>
+<text x="313" y="232" font-size="16" font-weight="400">0.176 s</text>
+<text x="410" y="232" font-size="16" font-weight="400">0.054 s</text>
+<text x="505" y="232" font-size="16" font-weight="400">0.017 s</text>
+<path d="M648.27 226H650.69" stroke="#087569" stroke-width="4"/><circle cx="649.14" cy="226" r="7" fill="#087569"/>
+<text x="1005" y="232" font-size="17" font-weight="700">-69.72%</text>
+<text x="32" y="288" font-size="17" font-weight="700">Duration parser</text>
+<text x="207" y="288" font-size="16" font-weight="400">Repeat</text>
+<text x="313" y="288" font-size="16" font-weight="400">0.176 s</text>
+<text x="410" y="288" font-size="16" font-weight="400">0.054 s</text>
+<text x="505" y="288" font-size="16" font-weight="400">0.017 s</text>
+<path d="M646.44 282H651.34" stroke="#087569" stroke-width="4"/><circle cx="649.78" cy="282" r="7" fill="#087569"/>
+<text x="1005" y="288" font-size="17" font-weight="700">-69.56%</text>
+<text x="32" y="356" font-size="16" font-weight="400">699a63c3 against 6f1a05f5. The repeat uses fresh processes. Each run excludes the initial request.</text>
+<text x="32" y="389" font-size="16" font-weight="400">Negative changes are faster. Medians in seconds are calculated separately for each executable.</text>
+</svg>
