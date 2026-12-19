@@ -374,6 +374,10 @@
                               (fn (egcl-prim:install-code bytes input 0 (length bytes))))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
+                         ;; Source forms for DISASSEMBLE, held weakly by FN.
+                         (when (core-function-sources core)
+                           (egcl-prim::library-helper "%RECORD-FUNCTION-SOURCES" fn
+                                                      (core-function-sources core)))
                          (cond ((not fields))
                                (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
@@ -741,6 +745,7 @@
       (helper "FILE-AUTHOR" #'file-author)
       (helper "UPGRADED-COMPLEX-PART-TYPE" #'upgraded-complex-part-type)
       (helper "REQUIRE" #'require)
+      (helper "DISASSEMBLE" #'disassemble)
       (helper "MAKE-ECHO-STREAM" #'make-echo-stream)
       (helper "ECHO-STREAM-INPUT-STREAM" #'echo-stream-input-stream)
       (helper "ECHO-STREAM-OUTPUT-STREAM" #'echo-stream-output-stream)

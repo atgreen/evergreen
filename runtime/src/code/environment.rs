@@ -379,11 +379,22 @@ pub(super) unsafe extern "C" fn access(
         };
         // Only diagnostic reads follow the environment wrapper. A string
         // query names the exact descriptor supplied during installation.
-        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10) {
+        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10 | 14 | 16) {
             heap.objects.closure_body(function).unwrap_or(function)
         } else {
             function
         };
+        // The code a closure runs, which identifies its compilation.
+        if query == 16 {
+            return function;
+        }
+        // CL:DISASSEMBLE: the listing of the version calls now enter.
+        if query == 14 {
+            return match listing(ctx, function) {
+                Some(text) => allocation_result(exec, heap.string(&text), heap.objects.due()),
+                None => exec.nil,
+            };
+        }
         let matches = |body: &super::Body| {
             std::ptr::from_ref(&*body.callable).addr() | crate::abi::CALLABLE_TAG as usize
                 == function
@@ -796,6 +807,73 @@ static STDIN_EOF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// Rust has buffered, or whatever whole characters the descriptor has
 /// ready. Tagged -1 is end of file and -3 means no input is ready yet.
 /// While another thread waits for a line, no input is ready here.
+/// The listing of the code that calls to `function` enter now, chosen
+/// as queries 0 and 4 choose it, or None if no installed body owns it
+/// or this target has no decoder. The bodies stay installed while the
+/// poll context borrows them.
+fn listing(ctx: &super::PollContext, function: usize) -> Option<String> {
+    use std::sync::atomic::Ordering::Acquire;
+    let matches = |body: &super::Body| {
+        std::ptr::from_ref(&*body.callable).addr() | crate::abi::CALLABLE_TAG as usize == function
+    };
+    let arena = ctx
+        .helpers
+        .as_deref()
+        .filter(|a| a.code.bodies.iter().any(matches));
+    let bodies = arena.map_or(ctx.bodies, |a| &a.code.bodies[..]);
+    let owner = bodies.iter().rev().find(|b| matches(b))?;
+    let active = owner.callable.entry.load(Acquire);
+    let current = bodies
+        .iter()
+        .chain(
+            ctx.live
+                .iter()
+                .flat_map(|live| live.installed.iter().map(|(b, _)| b)),
+        )
+        .rev()
+        .find(|b| b.specialized && b.callable.entry.load(Acquire) == active)
+        .unwrap_or(owner);
+    // Where the chosen body's text starts, from the window that owns it.
+    let mut live = ctx
+        .live
+        .iter()
+        .flat_map(|live| live.ranges().zip(&live.installed));
+    let start = if let Some((range, _)) = live.find(|(_, (b, _))| std::ptr::eq(b, current)) {
+        range.start
+    } else if let Some(arena) = arena {
+        arena.code.base.as_ptr().addr() + current.start
+    } else {
+        ctx.registry
+            .iter()
+            .find(|r| std::ptr::eq(r.metadata, &current.metadata))?
+            .start
+    };
+    let tier = if current.specialized || current.precompiled_t2 {
+        "T2"
+    } else {
+        "T1"
+    };
+    let name = owner.name.as_deref().unwrap_or("anonymous function");
+    // The text is RX and retained with its window.
+    let bytes = unsafe { std::slice::from_raw_parts(start as *const u8, current.len) };
+    listing_text(bytes, &current.metadata, name, tier)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn listing_text(
+    bytes: &[u8],
+    meta: &crate::object::Metadata,
+    name: &str,
+    tier: &str,
+) -> Option<String> {
+    Some(super::listing::x86_64(bytes, meta, name, tier))
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn listing_text(_: &[u8], _: &crate::object::Metadata, _: &str, _: &str) -> Option<String> {
+    None
+}
+
 fn stdin_without_waiting(exec: &mut Execution, heap: &mut ConsSpace) -> usize {
     use std::io::BufRead;
     use std::sync::atomic::Ordering;
