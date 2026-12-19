@@ -349,28 +349,33 @@ slots. Assign each ID before following any edge, including backedges."
   ;; Only run on freshly lowered code, before home reuse. Each target has
   ;; a private home. LIFT-LAMBDA closes over it by consing the token into
   ;; an environment. Imported tokens have no target in this function.
-  (let ((stack nil) (depth 0) (labels (make-hash-table)))
+  (let ((stack nil) (pops nil) (depth 0) (labels (make-hash-table)))
     (labels ((owner (home)
                (loop for frame in stack
-                     when (and frame (eql home (third (local-target-push frame))))
+                     when (and (local-target-p frame) (eql home (third (local-target-push frame))))
                        return frame))
              (edge (label d)
                (when d (setf (gethash label labels) d)))
              (close-target (frame end)
-               ;; Inner scopes close first. A skipped scope must have
-               ;; disappeared completely, including its normal pop.
+               ;; A CATCH can be disarmed without running user code. Leave
+               ;; other dynamic scopes and captured targets to the unwinder.
                (let ((start (local-target-push frame)))
                  (unless (or (local-target-keep frame)
                              (loop for (nil crossed) in (local-target-exits frame)
                                    thereis (some (lambda (inner)
-                                                   (or (null inner)
-                                                       (second (local-target-push inner))))
+                                                   (and (not (eq inner :catch))
+                                                        (or (null inner)
+                                                            (second (local-target-push inner)))))
                                                  crossed)))
                    (dolist (exit (local-target-exits frame))
                      (let* ((op (first exit))
                             (label (if (eq (second op) :go)
                                        (nth (fourth op) (cdddr start))
                                        (fourth start))))
+                       (let ((count (count :catch (second exit))))
+                         (when (plusp count)
+                           (unless pops (setf pops (make-hash-table)))
+                           (setf (gethash (first op) pops) count)))
                        (setf (cdr op) (list :jump label))))
                    (setf (second start) nil (second end) nil)))))
       (dolist (op ops)
@@ -385,7 +390,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (edge (fourth op) (and depth (1+ depth)))))
             (:pop-target (close-target (pop stack) op))
             ((:push-cleanup :push-catch)
-             (push nil stack)
+             (push (and (eq kind :push-catch) :catch) stack)
              (edge (if (eq kind :push-cleanup) arg (fourth op)) (and depth (1+ depth))))
             ((:bind-special :bind-symbol :bind-lists :bind-progv) (push nil stack))
             ((:pop-catch :end-cleanup :unbind-special :end-progv) (pop stack))
@@ -412,6 +417,15 @@ slots. Assign each ID before following any edge, including backedges."
             ((:combine-values :invoke-packet)
              (when depth (setf depth (1+ (- depth arg))))))))
       (assert (null stack))
+      ;; Insert these pops only on the direct exit edge. Other paths
+      ;; still execute the original end of each catch or its landing.
+      (when pops
+        (let ((result nil))
+          (dolist (op ops)
+            (loop repeat (or (gethash (first op) pops) 0)
+                  do (push (list (funcall fresh-id) :pop-catch) result))
+            (push op result))
+          (setf ops (nreverse result))))
       (forward-local-results (delete-if-not #'second ops) fresh-id))))
 
 ;; The private library packages and standard CL operator identities

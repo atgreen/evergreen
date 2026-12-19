@@ -129,15 +129,22 @@
     (when (and type (typep condition type))
       (let ((*break-on-signals* nil))
         (break "~A~%(*BREAK-ON-SIGNALS* is ~S)" condition type))))
+  ;; HANDLER-BIND clusters contain (test . function) pairs. HANDLER-CASE
+  ;; clusters start with :CASE followed by the tests in source order.
+  ;; Each fresh cluster identifies its own dynamic invocation.
   (let ((clusters *handlers*))
     (loop while clusters do
-      (let ((handlers (car clusters)) (*handlers* (cdr clusters)))
+      (let* ((cluster (car clusters)) (*handlers* (cdr clusters))
+             (casep (eq (car cluster) :case))
+             (handlers (if casep (cdr cluster) cluster)) (index 0))
         (loop while handlers do
           ;; A SATISFIES predicate can itself signal. Keep the whole
           ;; cluster hidden during both matching and handler invocation.
-          (let* ((pair (car handlers)) (test (car pair)))
+          (let* ((pair (car handlers)) (test (if casep pair (car pair))))
             (when (if (functionp test) (funcall test condition) (%match condition test))
-              (funcall (cdr pair) condition))
+              (if casep (throw cluster (values condition index))
+                  (funcall (cdr pair) condition)))
+            (incf index)
             (setf handlers (cdr handlers))))
         (setf clusters (cdr clusters))))
     nil))

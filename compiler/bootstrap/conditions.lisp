@@ -6,34 +6,6 @@
 (defun condition-symbol (s name)
   (intern name (world-condition-package (session-world s))))
 
-(defun expand-handler-case (s form)
-  ;; The selected clause runs outside the handlers, after all cleanups.
-  (let* ((done (gensym)) (escape (gensym)) (object (gensym)) (choice (gensym))
-         (clauses (remove :no-error (cddr form) :key #'car))
-         (success (assoc :no-error (cddr form)))
-         (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
-         (set (standard-name s "SETF"))
-         (protected
-           (list (standard-name s "HANDLER-BIND")
-                 (loop for (type) in clauses for i from 0 for arg = (gensym)
-                       collect `(,type (lambda (,arg)
-                                         (,set ,object ,arg) (,set ,choice ,i)
-                                         (,exit ,escape nil))))
-                 (second form))))
-    `(let ((,object nil) (,choice nil))
-       (,block ,done
-         (,block ,escape
-           (,exit ,done
-             ,(if success
-                  (list (standard-name s "MULTIPLE-VALUE-CALL")
-                        `(function (lambda ,@(cdr success))) protected)
-                  protected)))
-         ,@(loop for (nil vars . body) in clauses for i from 0
-                 do (unless (member (length vars) '(0 1)) (error "Invalid handler variables"))
-                 collect `(if (eq ,choice ,i)
-                              (,exit ,done (let ,(when vars `((,(car vars) ,object)))
-                                             ,@body))))))))
-
 (defun restart-scope (s variable accessor frame body)
   (let ((stack (condition-symbol s variable)))
     `(let ((,stack (cons ,frame (,(condition-symbol s accessor)))))
@@ -180,6 +152,32 @@
       `',type
       (let ((object (gensym)))
         `(lambda (,object) (,(standard-name s "TYPEP") ,object ',type)))))
+
+(defun expand-handler-case (s form)
+  ;; %DISPATCH throws the condition and clause number to the fresh
+  ;; cluster. Run the selected clause only after leaving its handlers.
+  (let* ((done (gensym)) (cluster (gensym)) (object (gensym)) (choice (gensym))
+         (clauses (remove :no-error (cddr form) :key #'car))
+         (success (assoc :no-error (cddr form)))
+         (exit (standard-name s "RETURN-FROM"))
+         (protected (if clauses
+                        (restart-scope s "*HANDLERS*" "%HANDLERS" cluster (list (second form)))
+                        (second form)))
+         (normal (if success
+                     (list (standard-name s "MULTIPLE-VALUE-CALL")
+                           `(function (lambda ,@(cdr success))) protected)
+                     protected)))
+    (if (null clauses) normal
+        `(let ((,cluster (list :case ,@(loop for (type) in clauses
+                                             collect (handler-test s type)))))
+           (,(standard-name s "BLOCK") ,done
+             (,(standard-name s "MULTIPLE-VALUE-BIND") (,object ,choice)
+                 (,(standard-name s "CATCH") ,cluster (,exit ,done ,normal))
+               ,@(loop for (nil vars . body) in clauses for i from 0
+                       do (unless (member (length vars) '(0 1)) (error "Invalid handler variables"))
+                       collect `(if (eq ,choice ,i)
+                                    (,exit ,done (let ,(when vars `((,(car vars) ,object)))
+                                                   ,@body))))))))))
 
 (defun install-condition-macros (s)
   (flet ((install (name fn)
