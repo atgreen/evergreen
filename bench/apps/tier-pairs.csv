@@ -1,0 +1,463 @@
+app,launch,variant,rank,caller,callee,entries,total_entries,estimated_calls
+json,A,T1 only,1,T1:EGCL-STREAMS::%WRITE-CHAR,T1:EGCL-STREAMS::(SETF_%OUTPUT-CURSOR),1998,69024,9971620
+json,A,T1 only,2,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,1718,69024,8574195
+json,A,T1 only,3,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1294,69024,6458096
+json,A,T1 only,4,T1:EGCL-INPUT::%READ-CHAR,T1:EGCL-INPUT::(SETF_%INPUT-CURSOR),1280,69024,6388225
+json,A,T1 only,5,T1:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER,egcl_runtime::code::control::control,997,69024,4975828
+json,A,T1 only,6,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,993,69024,4955865
+json,A,T1 only,7,T1:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,961,69024,4796159
+json,A,T1 only,8,T1:EGCL-PACKAGES::%RESIDENT-VALUE,T1:EGCL-PACKAGES::%REGISTRY-ADOPTED-KEYWORD-P,940,69024,4691353
+json,A,T1 only,9,egcl_runtime::heap::ConsSpace::collect,egcl_runtime::heap::Evacuation::forward_slot,887,69024,4426840
+json,A,T1 only,10,egcl_runtime::code::helpers::install,[libc.so.6],876,69024,4371941
+json,A,T1 only,11,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,793,69024,3957705
+json,A,T1 only,12,T1:#:LAMBDA2827,T1:EGCL-SEQUENCE::%RASSOC,742,69024,3703174
+json,A,T1 only,13,T1:EGCL-SEQUENCE::%RASSOC,T1:EGCL-SEQUENCE::%RASSOC-EQ,741,69024,3698183
+json,A,T1 only,14,T1:JSON::READ-JSON-STRING-CHAR,T1:EGCL-INPUT::%READ-CHAR,699,69024,3488570
+json,A,T1 only,15,T1:JSON::DECODE-JSON-STRING,T1:JSON::READ-JSON-STRING-CHAR,683,69024,3408717
+json,A,T1 only,16,T1:JSON::PARSE-NUMBER,T1:EGCL-SEQUENCE::%CHAR-UPCASE,670,69024,3343836
+json,A,T1 only,17,T1:JSON::WRITE-JSON-CHARS,egcl_closure_entry,629,69024,3139214
+json,A,T1 only,18,T1:JSON::WRITE-JSON-CHARS,T1:EGCL-STREAMS::%WRITE-CHAR,621,69024,3099287
+json,A,T1 only,19,T1:EGCL-NUMBERS::%PARSE-INTEGER,T1:EGCL-NUMBERS::%LESS,583,69024,2909637
+json,A,T1 only,20,egcl_runtime::code::control::symbol_cell,egcl_runtime::heap::ConsSpace::store,546,69024,2724977
+json,A,Default,1,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,1397,51904,8370449
+json,A,Default,2,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1036,51904,6207434
+json,A,Default,3,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,831,51904,4979129
+json,A,Default,4,T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER,egcl_runtime::code::control::control,809,51904,4847311
+json,A,Default,5,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,803,51904,4811360
+json,A,Default,6,egcl_runtime::heap::ConsSpace::collect,egcl_runtime::heap::Evacuation::forward_slot,801,51904,4799377
+json,A,Default,7,egcl_runtime::code::helpers::install,[libc.so.6],750,51904,4493799
+json,A,Default,8,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,602,51904,3607022
+json,A,Default,9,T1:EGCL-SEQUENCE::%RASSOC,T2:EGCL-SEQUENCE::%RASSOC-EQ,547,51904,3277477
+json,A,Default,10,T1:#:LAMBDA2827,T1:EGCL-SEQUENCE::%RASSOC,539,51904,3229543
+json,A,Default,11,T2:JSON::READ-JSON-STRING-CHAR,T2:EGCL-INPUT::%READ-CHAR,516,51904,3091733
+json,A,Default,12,T2:JSON::DECODE-JSON-STRING,T2:JSON::READ-JSON-STRING-CHAR,507,51904,3037808
+json,A,Default,13,T2:JSON::PARSE-NUMBER,T1:EGCL-SEQUENCE::%CHAR-UPCASE,494,51904,2959915
+json,A,Default,14,[libc.so.6],[libc.so.6],481,51904,2882023
+json,A,Default,15,egcl_runtime::code::control::symbol_cell,egcl_runtime::heap::ConsSpace::store,469,51904,2810122
+json,A,Default,16,egcl_runtime::heap::objects::Copies::forward_slot,egcl_runtime::heap::objects::Objects::source,457,51904,2738221
+json,A,Default,17,T2:JSON::WRITE-JSON-CHARS,T2:EGCL-STREAMS::%WRITE-CHAR,447,51904,2678304
+json,A,Default,18,T2:JSON::READ-JSON-TOKEN,T2:EGCL-INPUT::%PEEK-CHAR,436,51904,2612395
+json,A,Default,19,T2:JSON::WRITE-JSON-CHARS,egcl_closure_entry,435,51904,2606403
+json,A,Default,20,T2:EGCL-INPUT::%PEEK-CHAR,T1:EGCL-INPUT::%NONSPACE-P,435,51904,2606403
+json,A,Broader T2,1,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,1223,56544,6670788
+json,A,Broader T2,2,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1208,56544,6588972
+json,A,Broader T2,3,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,943,56544,5143543
+json,A,Broader T2,4,egcl_runtime::heap::ConsSpace::collect,egcl_runtime::heap::Evacuation::forward_slot,860,56544,4690824
+json,A,Broader T2,5,egcl_runtime::code::helpers::install,[libc.so.6],835,56544,4554463
+json,A,Broader T2,6,T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER,egcl_runtime::code::control::control,792,56544,4319922
+json,A,Broader T2,7,T2:JSON::PARSE-NUMBER,T2:EGCL-SEQUENCE::%CHAR-UPCASE,782,56544,4265377
+json,A,Broader T2,8,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,640,56544,3490846
+json,A,Broader T2,9,T1:#:LAMBDA2827,T2:EGCL-SEQUENCE::%RASSOC,629,56544,3430847
+json,A,Broader T2,10,T2:EGCL-SEQUENCE::%RASSOC,T2:EGCL-SEQUENCE::%RASSOC-EQ,617,56544,3365394
+json,A,Broader T2,11,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,598,56544,3261759
+json,A,Broader T2,12,T2:JSON::READ-JSON-STRING-CHAR,T2:EGCL-INPUT::%READ-CHAR,561,56544,3059945
+json,A,Broader T2,13,T2:JSON::DECODE-JSON-STRING,T2:JSON::READ-JSON-STRING-CHAR,550,56544,2999946
+json,A,Broader T2,14,egcl_runtime::heap::objects::Copies::forward_slot,egcl_runtime::heap::objects::Objects::source,522,56544,2847221
+json,A,Broader T2,15,T2:JSON::WRITE-JSON-CHARS,T2:EGCL-STREAMS::%WRITE-CHAR,521,56544,2841767
+json,A,Broader T2,16,T2:EGCL-SEQUENCE::%CHAR-UPCASE,T1:CHAR,520,56544,2836312
+json,A,Broader T2,17,T2:JSON::WRITE-JSON-CHARS,egcl_closure_entry,512,56544,2792677
+json,A,Broader T2,18,egcl_runtime::code::control::symbol_cell,egcl_runtime::heap::ConsSpace::store,478,56544,2607225
+json,A,Broader T2,19,T2:EGCL-NUMBERS::%PARSE-INTEGER,T2:EGCL-NUMBERS::%LESS,469,56544,2558135
+json,A,Broader T2,20,egcl_runtime::code::aggregate_instance,egcl_runtime::heap::objects::Objects::instance_with_raw,459,56544,2503591
+json,A,SBCL,1,[sbcl],[sbcl],3752,23479,23245215
+json,A,SBCL,2,SB-DI::FILL-IN-CODE-LOCATION,SB-DI::SUB-COMPILED-CODE-LOCATION=,547,23479,3388895
+json,A,SBCL,3,JSON::WRITE-JSON-CHARS,SB-KERNEL:%RASSOC-EQ,543,23479,3364113
+json,A,SBCL,4,JSON::WRITE-JSON-CHARS,SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS,540,23479,3345527
+json,A,SBCL,5,JSON::WRITE-JSON-CHARS,WRITE-CHAR,532,23479,3295963
+json,A,SBCL,6,SB-IMPL::FLONUM-TO-DIGITS,[unmapped],397,23479,2459582
+json,A,SBCL,7,JSON::READ-JSON-STRING-CHAR,(FLET SB-IMPL::CHARACTER-IN :IN SB-IMPL::%INIT-STRING-INPUT-STREAM),397,23479,2459582
+json,A,SBCL,8,JSON::DECODE-JSON-STRING,JSON::READ-JSON-STRING-CHAR,387,23479,2397628
+json,A,SBCL,9,JSON::WRITE-JSON-STRING,WRITE-CHAR,382,23479,2366650
+json,A,SBCL,10,GET-OUTPUT-STREAM-STRING,GET-OUTPUT-STREAM-STRING,356,23479,2205569
+json,A,SBCL,11,GET-OUTPUT-STREAM-STRING,[unmapped],336,23479,2081661
+json,A,SBCL,12,SB-IMPL::GET-INFO-VALUE,SB-IMPL::PACKED-INFO-VALUE-INDEX,321,23479,1988730
+json,A,SBCL,13,JSON::STRING-STREAM-ACCUMULATOR-ADD,WRITE-CHAR,306,23479,1895798
+json,A,SBCL,14,JSON::READ-JSON-TOKEN,PEEK-CHAR,305,23479,1889603
+json,A,SBCL,15,JSON:LISP-TO-CAMEL-CASE,CHAR-DOWNCASE,300,23479,1858626
+json,A,SBCL,16,JSON::DECODE-JSON-STRING,JSON::STRING-STREAM-ACCUMULATOR-ADD,300,23479,1858626
+json,A,SBCL,17,JSON:LISP-TO-CAMEL-CASE,SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS,298,23479,1846235
+json,A,SBCL,18,SB-IMPL::STRING-SOUT,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),276,23479,1709936
+json,A,SBCL,19,JSON::READ-JSON-TOKEN,(FLET SB-IMPL::CHARACTER-IN :IN SB-IMPL::%INIT-STRING-INPUT-STREAM),275,23479,1703740
+json,A,SBCL,20,SB-IMPL::ASSERT-DYNBINDABLE-SAFE,SB-IMPL::GET-INFO-VALUE,269,23479,1666568
+json,B,T1 only,1,T1:EGCL-STREAMS::%WRITE-CHAR,T1:EGCL-STREAMS::(SETF_%OUTPUT-CURSOR),2034,69504,10061631
+json,B,T1 only,2,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,1767,69504,8740856
+json,B,T1 only,3,T1:EGCL-INPUT::%READ-CHAR,T1:EGCL-INPUT::(SETF_%INPUT-CURSOR),1333,69504,6593979
+json,B,T1 only,4,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1332,69504,6589032
+json,B,T1 only,5,T1:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,1034,69504,5114910
+json,B,T1 only,6,T1:EGCL-PACKAGES::%RESIDENT-VALUE,T1:EGCL-PACKAGES::%REGISTRY-ADOPTED-KEYWORD-P,1011,69504,5001135
+json,B,T1 only,7,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,979,69504,4842840
+json,B,T1 only,8,T1:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER,egcl_runtime::code::control::control,941,69504,4654864
+json,B,T1 only,9,egcl_runtime::heap::ConsSpace::collect,egcl_runtime::heap::Evacuation::forward_slot,919,69504,4546037
+json,B,T1 only,10,egcl_runtime::code::helpers::install,[libc.so.6],913,69504,4516356
+json,B,T1 only,11,T1:#:LAMBDA2827,T1:EGCL-SEQUENCE::%RASSOC,808,69504,3996951
+json,B,T1 only,12,T1:EGCL-SEQUENCE::%RASSOC,T1:EGCL-SEQUENCE::%RASSOC-EQ,787,69504,3893069
+json,B,T1 only,13,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,758,69504,3749615
+json,B,T1 only,14,T1:JSON::READ-JSON-STRING-CHAR,T1:EGCL-INPUT::%READ-CHAR,701,69504,3467651
+json,B,T1 only,15,T1:JSON::WRITE-JSON-CHARS,egcl_closure_entry,687,69504,3398397
+json,B,T1 only,16,T1:JSON::WRITE-JSON-CHARS,T1:EGCL-STREAMS::%WRITE-CHAR,686,69504,3393451
+json,B,T1 only,17,T1:JSON::DECODE-JSON-STRING,T1:JSON::READ-JSON-STRING-CHAR,673,69504,3329143
+json,B,T1 only,18,T1:JSON::PARSE-NUMBER,T1:EGCL-SEQUENCE::%CHAR-UPCASE,636,69504,3146115
+json,B,T1 only,19,egcl_runtime::code::control::symbol_cell,egcl_runtime::heap::ConsSpace::store,572,69504,2829524
+json,B,T1 only,20,egcl_runtime::heap::objects::Objects::instance_with_raw,egcl_runtime::heap::objects::place_instance,571,69504,2824578
+json,B,Default,1,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1123,52736,6532494
+json,B,Default,2,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,1072,52736,6235827
+json,B,Default,3,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,867,52736,5043341
+json,B,Default,4,egcl_runtime::heap::ConsSpace::collect,egcl_runtime::heap::Evacuation::forward_slot,826,52736,4804844
+json,B,Default,5,egcl_runtime::code::helpers::install,[libc.so.6],816,52736,4746674
+json,B,Default,6,T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER,egcl_runtime::code::control::control,782,52736,4548896
+json,B,Default,7,T1:#:LAMBDA2827,T1:EGCL-SEQUENCE::%RASSOC,651,52736,3786869
+json,B,Default,8,T1:EGCL-SEQUENCE::%RASSOC,T2:EGCL-SEQUENCE::%RASSOC-EQ,640,52736,3722882
+json,B,Default,9,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,604,52736,3513470
+json,B,Default,10,T2:JSON::READ-JSON-STRING-CHAR,T2:EGCL-INPUT::%READ-CHAR,567,52736,3298241
+json,B,Default,11,egcl_runtime::heap::objects::Copies::forward_slot,egcl_runtime::heap::objects::Objects::source,565,52736,3286607
+json,B,Default,12,T2:JSON::WRITE-JSON-CHARS,T2:EGCL-STREAMS::%WRITE-CHAR,555,52736,3228437
+json,B,Default,13,T2:JSON::DECODE-JSON-STRING,T2:JSON::READ-JSON-STRING-CHAR,551,52736,3205169
+json,B,Default,14,T2:JSON::WRITE-JSON-CHARS,egcl_closure_entry,549,52736,3193535
+json,B,Default,15,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,508,52736,2955037
+json,B,Default,16,T1:EGCL-NUMBERS::%PARSE-INTEGER,T1:EGCL-NUMBERS::%LESS,506,52736,2943403
+json,B,Default,17,[libc.so.6],[libc.so.6],466,52736,2710723
+json,B,Default,18,T2:JSON::PARSE-NUMBER,T1:EGCL-SEQUENCE::%CHAR-UPCASE,464,52736,2699089
+json,B,Default,19,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,462,52736,2687455
+json,B,Default,20,egcl_runtime::heap::objects::Objects::instance_with_raw,egcl_runtime::heap::objects::place_instance,452,52736,2629285
+json,B,Broader T2,1,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1278,58784,6679068
+json,B,Broader T2,2,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,1159,58784,6057152
+json,B,Broader T2,3,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,946,58784,4943974
+json,B,Broader T2,4,egcl_runtime::heap::ConsSpace::collect,egcl_runtime::heap::Evacuation::forward_slot,932,58784,4870807
+json,B,Broader T2,5,egcl_runtime::code::helpers::install,[libc.so.6],909,58784,4750605
+json,B,Broader T2,6,T2:JSON::PARSE-NUMBER,T2:EGCL-SEQUENCE::%CHAR-UPCASE,816,58784,4264569
+json,B,Broader T2,7,T2:JSON::ENCODE-JSON-LIST-GUESSING-ENCODER,egcl_runtime::code::control::control,803,58784,4196629
+json,B,Broader T2,8,T2:EGCL-SEQUENCE::%RASSOC,T2:EGCL-SEQUENCE::%RASSOC-EQ,801,58784,4186177
+json,B,Broader T2,9,T1:#:LAMBDA2827,T2:EGCL-SEQUENCE::%RASSOC,801,58784,4186177
+json,B,Broader T2,10,T2:JSON::READ-JSON-STRING-CHAR,T2:EGCL-INPUT::%READ-CHAR,731,58784,3820343
+json,B,Broader T2,11,T2:JSON::DECODE-JSON-STRING,T2:JSON::READ-JSON-STRING-CHAR,713,58784,3726272
+json,B,Broader T2,12,T2:JSON::WRITE-JSON-CHARS,egcl_closure_entry,700,58784,3658332
+json,B,Broader T2,13,T2:JSON::WRITE-JSON-CHARS,T2:EGCL-STREAMS::%WRITE-CHAR,692,58784,3616522
+json,B,Broader T2,14,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,642,58784,3355213
+json,B,Broader T2,15,egcl_runtime::heap::objects::Copies::forward_slot,egcl_runtime::heap::objects::Objects::source,572,58784,2989380
+json,B,Broader T2,16,T2:JSON::STRING-STREAM-ACCUMULATOR-ADD,T2:EGCL-STREAMS::%WRITE-CHAR,567,58784,2963249
+json,B,Broader T2,17,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,554,58784,2895308
+json,B,Broader T2,18,T2:JSON::DECODE-JSON-STRING,T2:JSON::STRING-STREAM-ACCUMULATOR-ADD,554,58784,2895308
+json,B,Broader T2,19,[libc.so.6],[libc.so.6],519,58784,2712392
+json,B,Broader T2,20,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,517,58784,2701939
+json,B,SBCL,1,[sbcl],[sbcl],4108,34342,17400694
+json,B,SBCL,2,SB-DI::FILL-IN-CODE-LOCATION,SB-DI::SUB-COMPILED-CODE-LOCATION=,950,34342,4024016
+json,B,SBCL,3,JSON::WRITE-JSON-CHARS,SB-KERNEL:%RASSOC-EQ,926,34342,3922357
+json,B,SBCL,4,JSON::WRITE-JSON-CHARS,SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS,914,34342,3871527
+json,B,SBCL,5,JSON::WRITE-JSON-CHARS,WRITE-CHAR,904,34342,3829169
+json,B,SBCL,6,JSON::WRITE-JSON-STRING,WRITE-CHAR,672,34342,2846462
+json,B,SBCL,7,JSON::READ-JSON-STRING-CHAR,(FLET SB-IMPL::CHARACTER-IN :IN SB-IMPL::%INIT-STRING-INPUT-STREAM),620,34342,2626200
+json,B,SBCL,8,SB-IMPL::FLONUM-TO-DIGITS,[unmapped],610,34342,2583842
+json,B,SBCL,9,JSON::DECODE-JSON-STRING,JSON::READ-JSON-STRING-CHAR,602,34342,2549956
+json,B,SBCL,10,GET-OUTPUT-STREAM-STRING,GET-OUTPUT-STREAM-STRING,508,34342,2151790
+json,B,SBCL,11,GET-OUTPUT-STREAM-STRING,[unmapped],485,34342,2054366
+json,B,SBCL,12,JSON::STRING-STREAM-ACCUMULATOR-ADD,WRITE-CHAR,483,34342,2045895
+json,B,SBCL,13,JSON::DECODE-JSON-STRING,JSON::STRING-STREAM-ACCUMULATOR-ADD,470,34342,1990829
+json,B,SBCL,14,JSON:LISP-TO-CAMEL-CASE,SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS,450,34342,1906113
+json,B,SBCL,15,JSON:LISP-TO-CAMEL-CASE,CHAR-DOWNCASE,445,34342,1884934
+json,B,SBCL,16,SB-IMPL::GET-INFO-VALUE,SB-IMPL::PACKED-INFO-VALUE-INDEX,443,34342,1876462
+json,B,SBCL,17,SB-IMPL::STRING-SOUT,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),426,34342,1804454
+json,B,SBCL,18,JSON::READ-JSON-TOKEN,PEEK-CHAR,414,34342,1753624
+json,B,SBCL,19,GET-OUTPUT-STREAM-STRING,SB-IMPL::LIST-NREVERSE,385,34342,1630786
+json,B,SBCL,20,SB-IMPL::ASSERT-DYNBINDABLE-SAFE,SB-IMPL::GET-INFO-VALUE,364,34342,1541834
+babel,A,T1 only,1,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,346,1504,443626
+babel,A,T1 only,2,T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-33,egcl_runtime::code::packets::capture,344,1504,441061
+babel,A,T1 only,3,T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-33,egcl_runtime::code::packets::prepare,344,1504,441061
+babel,A,T1 only,4,T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-33,egcl_runtime::code::packets::restore,344,1504,441061
+babel,A,T1 only,5,T1:EGCL-STREAMS::%WRITE-CHAR,T1:EGCL-STREAMS::(SETF_%OUTPUT-CURSOR),28,1504,35900
+babel,A,T1 only,6,T1:BENCH-APP::TEXT,T1:EGCL-STREAMS::%WRITE-CHAR,28,1504,35900
+babel,A,T1 only,7,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,14,1504,17950
+babel,A,T1 only,8,T1:EGCL-STREAMS::%WRITE-STRING,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,14,1504,17950
+babel,A,T1 only,9,T1:BENCH-APP::TEXT,T1:EGCL-STREAMS::%WRITE-STRING,14,1504,17950
+babel,A,T1 only,10,egcl_runtime::code::helpers::install,[libc.so.6],13,1504,16668
+babel,A,T1 only,11,T1:EGCL-STREAMS::%GROW-BUFFER,T1:EGCL-STREAMS::(SETF_%OUTPUT-CAPACITY),1,1504,1282
+babel,A,T1 only,12,T1:EGCL-STREAMS::%GROW-BUFFER,T1:EGCL-STREAMS::(SETF_%OUTPUT-CURSOR),1,1504,1282
+babel,A,T1 only,13,T1:EGCL-STREAMS::%GROW-BUFFER,T1:EGCL-STREAMS::(SETF_%OUTPUT-BUFFER),1,1504,1282
+babel,A,T1 only,14,T1:EGCL-STREAMS::%GROW-BUFFER,T1:EGCL-STREAMS::%SAVE-CHUNK,1,1504,1282
+babel,A,T1 only,15,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1,1504,1282
+babel,A,T1 only,16,T1:EGCL-STREAMS::%GROW-BUFFER,egcl_runtime::code::allocate_vector,1,1504,1282
+babel,A,T1 only,17,T1:EGCL-NUMBERS::%MAX,egcl_runtime::code::packets::restore,1,1504,1282
+babel,A,T1 only,18,T1:EGCL-NUMBERS::%MAX,egcl_runtime::code::packets::capture,1,1504,1282
+babel,A,T1 only,19,T1:EGCL-NUMBERS::%MAX,egcl_runtime::code::packets::prepare,1,1504,1282
+babel,A,T1 only,20,T1:EGCL-STREAMS::%GROW-BUFFER,T1:EGCL-NUMBERS::%MAX,1,1504,1282
+babel,A,Default,1,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::capture,224,960,440570
+babel,A,Default,2,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,224,960,440570
+babel,A,Default,3,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::prepare,224,960,440570
+babel,A,Default,4,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::restore,224,960,440570
+babel,A,Default,5,T2:BENCH-APP::TEXT,T2:EGCL-STREAMS::%WRITE-CHAR,21,960,41303
+babel,A,Default,6,T2:BENCH-APP::TEXT,T1:EGCL-STREAMS::%WRITE-STRING,11,960,21635
+babel,A,Default,7,egcl_runtime::code::helpers::install,[libc.so.6],11,960,21635
+babel,A,Default,8,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,11,960,21635
+babel,A,Default,9,T1:EGCL-STREAMS::%WRITE-STRING,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,10,960,19668
+babel,A,Broader T2,1,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::capture,224,992,458830
+babel,A,Broader T2,2,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,224,992,458830
+babel,A,Broader T2,3,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::prepare,224,992,458830
+babel,A,Broader T2,4,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::restore,224,992,458830
+babel,A,Broader T2,5,T2:BENCH-APP::TEXT,T2:EGCL-STREAMS::%WRITE-CHAR,30,992,61450
+babel,A,Broader T2,6,egcl_runtime::code::helpers::install,[libc.so.6],17,992,34822
+babel,A,Broader T2,7,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,16,992,32774
+babel,A,Broader T2,8,T2:EGCL-STREAMS::%WRITE-STRING,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,15,992,30725
+babel,A,Broader T2,9,T2:BENCH-APP::TEXT,T2:EGCL-STREAMS::%WRITE-STRING,14,992,28677
+babel,A,Broader T2,10,T1:EGCL-STREAMS::%SAVE-CHUNK,T1:EGCL-STREAMS::(SETF_%OUTPUT-SIZE),1,992,2048
+babel,A,Broader T2,11,T1:EGCL-STREAMS::%SAVE-CHUNK,T1:EGCL-STREAMS::(SETF_%OUTPUT-CHUNKS),1,992,2048
+babel,A,Broader T2,12,T2:EGCL-STREAMS::%GROW-BUFFER,T1:EGCL-STREAMS::%SAVE-CHUNK,1,992,2048
+babel,A,Broader T2,13,egcl_runtime::code::allocate_vector,egcl_runtime::heap::objects::Objects::filled_string,1,992,2048
+babel,A,SBCL,1,[sbcl],[sbcl],341,624,136528
+babel,A,SBCL,2,BENCH-APP::TEXT,(LABELS SB-IMPL::CHARACTER-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),34,624,13613
+babel,A,SBCL,3,BABEL::CHECK-VECTOR-BOUNDS,[unmapped],27,624,10810
+babel,A,SBCL,4,[unmapped],[unmapped],24,624,9609
+babel,A,SBCL,5,BABEL:STRING-TO-OCTETS,[unmapped],23,624,9209
+babel,A,SBCL,6,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),SB-KERNEL:UB32-BASH-COPY,19,624,7607
+babel,A,SBCL,7,SB-IMPL::STRING-SOUT,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),17,624,6806
+babel,A,SBCL,8,BENCH-APP::TEXT,SB-IMPL::STRING-SOUT,16,624,6406
+babel,A,SBCL,9,BABEL:OCTETS-TO-STRING,[unmapped],12,624,4804
+babel,A,SBCL,10,BENCH-APP::RUN,LENGTH,10,624,4004
+babel,A,SBCL,11,BABEL:STRING-TO-OCTETS,REPLACE,10,624,4004
+babel,A,SBCL,12,SB-KERNEL:UB32-BASH-COPY,[unmapped],9,624,3603
+babel,A,SBCL,13,BABEL::CHECK-VECTOR-BOUNDS,LENGTH,9,624,3603
+babel,A,SBCL,14,BENCH-APP::RUN,BABEL:OCTETS-TO-STRING,9,624,3603
+babel,A,SBCL,15,BENCH-APP::RUN,[unmapped],9,624,3603
+babel,A,SBCL,16,BABEL:STRING-TO-OCTETS,(LABELS BABEL-ENCODINGS::UTF-8-ENCODER),7,624,2803
+babel,A,SBCL,17,BABEL:OCTETS-TO-STRING,BABEL::CHECK-VECTOR-BOUNDS,7,624,2803
+babel,A,SBCL,18,BABEL:OCTETS-TO-STRING,SB-IMPL::GETHASH/EQ-HASH/COMMON,5,624,2002
+babel,A,SBCL,19,BABEL-ENCODINGS:GET-CHARACTER-ENCODING,SB-IMPL::GETHASH/EQ-HASH/COMMON,3,624,1201
+babel,A,SBCL,20,BABEL-ENCODINGS:GET-CHARACTER-ENCODING,SB-KERNEL:CLASSOID-CELL-TYPEP,3,624,1201
+babel,B,T1 only,1,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,361,1600,435086
+babel,B,T1 only,2,T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-33,egcl_runtime::code::packets::prepare,360,1600,433881
+babel,B,T1 only,3,T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-33,egcl_runtime::code::packets::restore,360,1600,433881
+babel,B,T1 only,4,T1:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-33,egcl_runtime::code::packets::capture,360,1600,433881
+babel,B,T1 only,5,T1:EGCL-STREAMS::%WRITE-CHAR,T1:EGCL-STREAMS::(SETF_%OUTPUT-CURSOR),32,1600,38567
+babel,B,T1 only,6,T1:BENCH-APP::TEXT,T1:EGCL-STREAMS::%WRITE-CHAR,32,1600,38567
+babel,B,T1 only,7,egcl_runtime::code::helpers::install,[libc.so.6],16,1600,19284
+babel,B,T1 only,8,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,16,1600,19284
+babel,B,T1 only,9,T1:EGCL-STREAMS::%WRITE-STRING,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,16,1600,19284
+babel,B,T1 only,10,T1:BENCH-APP::TEXT,T1:EGCL-STREAMS::%WRITE-STRING,16,1600,19284
+babel,B,T1 only,11,T1:EGCL-NUMBERS::%<=,egcl_runtime::code::packets::pop_value,3,1600,3616
+babel,B,T1 only,12,T1:BABEL::OCTETS-TO-STRING,egcl_runtime::code::packets::pop_value,3,1600,3616
+babel,B,T1 only,13,egcl_runtime::code::packets::save_rest,egcl_runtime::code::packets::Packets::reserve_packet,2,1600,2410
+babel,B,T1 only,14,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::special,1,1600,1205
+babel,B,T1 only,15,T1:#:LAMBDA2232,egcl_runtime::code::control::control,1,1600,1205
+babel,B,T1 only,16,T1:BABEL::OCTETS-TO-STRING,egcl_closure_entry,1,1600,1205
+babel,B,T1 only,17,T1:EGCL-ARRAY::%ADJUSTABLE-ARRAY-P,T1:EGCL-ARRAY::%VECTOR-P,1,1600,1205
+babel,B,T1 only,18,T1:EGCL-ARRAY::%ADJUSTABLE-ARRAY-P,T1:EGCL-ARRAY::%ARRAY-P,1,1600,1205
+babel,B,T1 only,19,T1:EGCL-ARRAY::%VECTORP,T1:EGCL-ARRAY::%VECTOR-P,1,1600,1205
+babel,B,T1 only,20,T1:EGCL-ARRAY::%CHECK-ARRAY,T1:EGCL-ARRAY::%VECTORP,1,1600,1205
+babel,B,Default,1,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,217,960,426803
+babel,B,Default,2,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::restore,216,960,424836
+babel,B,Default,3,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::capture,216,960,424836
+babel,B,Default,4,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::prepare,216,960,424836
+babel,B,Default,5,T2:BENCH-APP::TEXT,T2:EGCL-STREAMS::%WRITE-CHAR,22,960,43270
+babel,B,Default,6,T2:BENCH-APP::TEXT,T1:EGCL-STREAMS::%WRITE-STRING,11,960,21635
+babel,B,Default,7,egcl_runtime::code::helpers::install,[libc.so.6],11,960,21635
+babel,B,Default,8,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,10,960,19668
+babel,B,Default,9,T1:EGCL-STREAMS::%WRITE-STRING,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,10,960,19668
+babel,B,Default,10,egcl_runtime::code::control::Chain::read_value,egcl_runtime::code::control::Chain::special,2,960,3934
+babel,B,Default,11,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,2,960,3934
+babel,B,Default,12,T1:EGCL-CLOS::%STRUCTURE-ROW,egcl_runtime::code::control::symbol_cell,2,960,3934
+babel,B,Default,13,T1:EGCL-CLOS::%STRUCTURE-LINEAGE,T1:EGCL-CLOS::%STRUCTURE-ROW,2,960,3934
+babel,B,Default,14,T1:EGCL-CLOS::%CLASS-INSTANCE-P,T1:EGCL-CLOS::%STRUCTURE-LINEAGE,1,960,1967
+babel,B,Default,15,T1:EGCL-CLOS::%CLASS-INSTANCE-P,T2:EGCL-CLOS::%META-P,1,960,1967
+babel,B,Default,16,T1:EGCL-CLOS::%CLASS-INSTANCE-P,T1:EGCL-CONDITIONS::%CONDITION-P,1,960,1967
+babel,B,Default,17,T1:EGCL-CLOS::%CLASS-INSTANCE-P,T2:EGCL-CLOS::%INSTANCE-P,1,960,1967
+babel,B,Default,18,T1:BABEL-ENCODINGS::GET-CHARACTER-ENCODING,T1:EGCL-CLOS::%CLASS-INSTANCE-P,1,960,1967
+babel,B,Default,19,T1:BABEL::BOM-VECTOR,T1:BABEL-ENCODINGS::GET-CHARACTER-ENCODING,1,960,1967
+babel,B,Default,20,T1:BABEL::BOM-VECTOR,T1:BABEL::BOM-VECTOR,1,960,1967
+babel,B,Broader T2,1,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,234,1024,464418
+babel,B,Broader T2,2,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::prepare,232,1024,460448
+babel,B,Broader T2,3,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::restore,232,1024,460448
+babel,B,Broader T2,4,T2:BABEL::*STRING-VECTOR-MAPPINGS*/LOCAL-19,egcl_runtime::code::packets::capture,232,1024,460448
+babel,B,Broader T2,5,T2:BENCH-APP::TEXT,T2:EGCL-STREAMS::%WRITE-CHAR,21,1024,41679
+babel,B,Broader T2,6,egcl_runtime::code::helpers::install,[libc.so.6],12,1024,23816
+babel,B,Broader T2,7,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,11,1024,21832
+babel,B,Broader T2,8,T2:EGCL-STREAMS::%WRITE-STRING,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,10,1024,19847
+babel,B,Broader T2,9,T2:BENCH-APP::TEXT,T2:EGCL-STREAMS::%WRITE-STRING,10,1024,19847
+babel,B,Broader T2,10,T1:EGCL-CLOS::%STRUCTURE-ROW,egcl_runtime::code::packets::capture,2,1024,3969
+babel,B,Broader T2,11,T1:EGCL-CLOS::%STRUCTURE-ROW,egcl_runtime::code::packets::prepare,2,1024,3969
+babel,B,Broader T2,12,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-22-MAILBOX,2,1024,3969
+babel,B,Broader T2,13,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-20-SEMAPHORE-NOTIFICATION,1,1024,1985
+babel,B,Broader T2,14,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-18-FRAME,1,1024,1985
+babel,B,Broader T2,15,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-16-STAT,1,1024,1985
+babel,B,Broader T2,16,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-14-FOREIGN-LIBRARY,1,1024,1985
+babel,B,Broader T2,17,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-25-BODY-CODE,1,1024,1985
+babel,B,Broader T2,18,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-24-CORE-CONTRACT,1,1024,1985
+babel,B,Broader T2,19,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-13-FOREIGN-POINTER,1,1024,1985
+babel,B,Broader T2,20,T1:EGCL-CLOS::%STRUCTURE-ROW,T1:EGCL-CLOS::%STRUCTURE-TEST-15-FOREIGN-CALLBACK,1,1024,1985
+babel,B,SBCL,1,[sbcl],[sbcl],292,562,129851
+babel,B,SBCL,2,BENCH-APP::TEXT,(LABELS SB-IMPL::CHARACTER-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),32,562,14230
+babel,B,SBCL,3,BABEL:STRING-TO-OCTETS,[unmapped],25,562,11117
+babel,B,SBCL,4,[unmapped],[unmapped],24,562,10673
+babel,B,SBCL,5,BABEL::CHECK-VECTOR-BOUNDS,[unmapped],21,562,9339
+babel,B,SBCL,6,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),SB-KERNEL:UB32-BASH-COPY,19,562,8449
+babel,B,SBCL,7,SB-IMPL::STRING-SOUT,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),18,562,8004
+babel,B,SBCL,8,BENCH-APP::TEXT,SB-IMPL::STRING-SOUT,17,562,7560
+babel,B,SBCL,9,BABEL:OCTETS-TO-STRING,[unmapped],10,562,4447
+babel,B,SBCL,10,BENCH-APP::RUN,LENGTH,10,562,4447
+babel,B,SBCL,11,BABEL:STRING-TO-OCTETS,REPLACE,10,562,4447
+babel,B,SBCL,12,SB-KERNEL:UB32-BASH-COPY,[unmapped],9,562,4002
+babel,B,SBCL,13,BABEL:STRING-TO-OCTETS,(LABELS BABEL-ENCODINGS::UTF-8-ENCODER),8,562,3558
+babel,B,SBCL,14,BABEL::CHECK-VECTOR-BOUNDS,LENGTH,7,562,3113
+babel,B,SBCL,15,BENCH-APP::RUN,[unmapped],7,562,3113
+babel,B,SBCL,16,BABEL:OCTETS-TO-STRING,BABEL::CHECK-VECTOR-BOUNDS,6,562,2668
+babel,B,SBCL,17,BENCH-APP::RUN,BABEL:OCTETS-TO-STRING,6,562,2668
+babel,B,SBCL,18,BABEL:OCTETS-TO-STRING,SB-IMPL::GETHASH/EQ-HASH/COMMON,5,562,2223
+babel,B,SBCL,19,BABEL-ENCODINGS:GET-CHARACTER-ENCODING,SB-IMPL::GETHASH/EQ-HASH/COMMON,4,562,1779
+babel,B,SBCL,20,BABEL-ENCODINGS:GET-CHARACTER-ENCODING,SB-KERNEL:CLASSOID-CELL-TYPEP,4,562,1779
+ppcre,A,T1 only,1,[0],egcl_closure_entry,1883,21120,7823405
+ppcre,A,T1 only,2,egcl_runtime::code::store_slot,egcl_runtime::heap::ConsSpace::store,1318,21120,5475968
+ppcre,A,T1 only,3,T1:#:LAMBDA5233,egcl_runtime::code::store_slot,1080,21120,4487136
+ppcre,A,T1 only,4,T1:CL-PPCRE::COMPLEMENT*/LOCAL-0,egcl_closure_entry,854,21120,3548161
+ppcre,A,T1 only,5,egcl_runtime::code::helpers::install,[libc.so.6],591,21120,2455461
+ppcre,A,T1 only,6,[0],T1:CL-PPCRE::*STRING*=,562,21120,2334973
+ppcre,A,T1 only,7,T1:EGCL-STREAMS::%RENDER-PLAN,egcl_closure_entry,539,21120,2239413
+ppcre,A,T1 only,8,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,431,21120,1790700
+ppcre,A,T1 only,9,T1:EGCL-STREAMS::%SEND-PLAN-PIECES,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,419,21120,1740843
+ppcre,A,T1 only,10,T1:CL-PPCRE::CREATE-SCANNER-AUX/LOCAL-15,egcl_runtime::code::control::control,411,21120,1707605
+ppcre,A,T1 only,11,egcl_runtime::code::key_operation,egcl_runtime::code::integer_operation,353,21120,1466629
+ppcre,A,T1 only,12,T1:EGCL-NUMBERS::%MOD,T1:EGCL-NUMBERS::%LESS,301,21120,1250581
+ppcre,A,T1 only,13,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,276,21120,1146713
+ppcre,A,T1 only,14,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,256,21120,1063617
+ppcre,A,T1 only,15,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::bind_symbol,230,21120,955594
+ppcre,A,T1 only,16,egcl_runtime::code::packets::extend_values,egcl_runtime::heap::ConsSpace::fields,217,21120,901582
+ppcre,A,T1 only,17,egcl_runtime::heap::objects::Eden::take,egcl_runtime::heap::objects::Object::tagged,191,21120,793558
+ppcre,A,T1 only,18,egcl_runtime::data::PackedString::new,__rustc::__rust_alloc,187,21120,776939
+ppcre,A,T1 only,19,T1:EGCL-STREAMS::%INTEGER-TEXT,egcl_runtime::code::key_operation,187,21120,776939
+ppcre,A,T1 only,20,egcl_runtime::data::PackedString::new,__rustc::__rust_no_alloc_shim_is_unstable_v2,184,21120,764475
+ppcre,A,Default,1,[0],egcl_closure_entry,1499,14304,8654879
+ppcre,A,Default,2,egcl_runtime::code::store_slot,egcl_runtime::heap::ConsSpace::store,912,14304,5265677
+ppcre,A,Default,3,T2:CL-PPCRE::COMPLEMENT*/LOCAL-0,egcl_closure_entry,878,14304,5069369
+ppcre,A,Default,4,T1:#:LAMBDA5233,egcl_runtime::code::store_slot,742,14304,4284136
+ppcre,A,Default,5,[0],T2:CL-PPCRE::*STRING*=,404,14304,2332602
+ppcre,A,Default,6,egcl_runtime::code::helpers::install,[libc.so.6],374,14304,2159389
+ppcre,A,Default,7,T1:EGCL-STREAMS::%RENDER-PLAN,egcl_closure_entry,369,14304,2130521
+ppcre,A,Default,8,T2:CL-PPCRE::CREATE-SCANNER-AUX/LOCAL-15,egcl_runtime::code::control::control,327,14304,1888022
+ppcre,A,Default,9,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,275,14304,1587786
+ppcre,A,Default,10,T2:EGCL-STREAMS::%SEND-PLAN-PIECES,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,273,14304,1576239
+ppcre,A,Default,11,egcl_runtime::code::key_operation,egcl_runtime::code::integer_operation,229,14304,1322193
+ppcre,A,Default,12,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,198,14304,1143206
+ppcre,A,Default,13,T1:EGCL-NUMBERS::%MOD,T1:EGCL-NUMBERS::%LESS,179,14304,1033505
+ppcre,A,Default,14,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::bind_symbol,173,14304,998862
+ppcre,A,Default,15,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,171,14304,987314
+ppcre,A,Default,16,egcl_runtime::code::packets::extend_values,egcl_runtime::heap::ConsSpace::fields,136,14304,785233
+ppcre,A,Default,17,egcl_runtime::data::PackedString::new,__rustc::__rust_alloc,135,14304,779459
+ppcre,A,Default,18,egcl_runtime::heap::objects::Eden::take,egcl_runtime::heap::objects::Object::tagged,133,14304,767911
+ppcre,A,Default,19,egcl_runtime::data::PackedString::new,core::str::count::char_count_general_case,133,14304,767911
+ppcre,A,Default,20,<egcl_runtime::heap::objects::Objects as egcl_runtime::heap::objects::Results>::string,egcl_runtime::data::PackedString::new,132,14304,762137
+ppcre,A,Broader T2,1,[0],egcl_closure_entry,1336,14176,7716212
+ppcre,A,Broader T2,2,egcl_runtime::code::store_slot,egcl_runtime::heap::ConsSpace::store,873,14176,5042106
+ppcre,A,Broader T2,3,T2:CL-PPCRE::COMPLEMENT*/LOCAL-0,egcl_closure_entry,737,14176,4256623
+ppcre,A,Broader T2,4,T1:#:LAMBDA5233,egcl_runtime::code::store_slot,722,14176,4169989
+ppcre,A,Broader T2,5,[0],T2:CL-PPCRE::*STRING*=,412,14176,2379551
+ppcre,A,Broader T2,6,egcl_runtime::code::helpers::install,[libc.so.6],374,14176,2160077
+ppcre,A,Broader T2,7,T2:CL-PPCRE::CREATE-SCANNER-AUX/LOCAL-15,egcl_runtime::code::control::control,374,14176,2160077
+ppcre,A,Broader T2,8,T2:EGCL-STREAMS::%RENDER-PLAN,egcl_closure_entry,352,14176,2033014
+ppcre,A,Broader T2,9,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,273,14176,1576741
+ppcre,A,Broader T2,10,T2:EGCL-STREAMS::%SEND-PLAN-PIECES,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,262,14176,1513209
+ppcre,A,Broader T2,11,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::bind_symbol,253,14176,1461229
+ppcre,A,Broader T2,12,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,211,14176,1218653
+ppcre,A,Broader T2,13,egcl_runtime::code::key_operation,egcl_runtime::code::integer_operation,206,14176,1189775
+ppcre,A,Broader T2,14,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,206,14176,1189775
+ppcre,A,Broader T2,15,egcl_runtime::code::packets::extend_values,egcl_runtime::heap::ConsSpace::fields,187,14176,1080039
+ppcre,A,Broader T2,16,T2:EGCL-NUMBERS::%MOD,T2:EGCL-NUMBERS::%LESS,165,14176,952975
+ppcre,A,Broader T2,17,egcl_runtime::code::key_operation,egcl_runtime::code::control::eql,148,14176,854790
+ppcre,A,Broader T2,18,T2:EGCL-HASH::%EQL,egcl_runtime::code::key_operation,143,14176,825912
+ppcre,A,Broader T2,19,T2:EGCL-SEQUENCE::%MEMBER,T2:EGCL-HASH::%EQL,140,14176,808585
+ppcre,A,Broader T2,20,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,134,14176,773931
+ppcre,A,SBCL,1,(LAMBDA (CHAR) :IN CL-PPCRE::COMPLEMENT*),(LAMBDA (CHAR) :IN CL-PPCRE::CONVERT-CHAR-CLASS-TO-TEST-FUNCTION),753,3936,5656676
+ppcre,A,SBCL,2,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CHAR) :IN CL-PPCRE::COMPLEMENT*),668,3936,5018140
+ppcre,A,SBCL,3,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-NON-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-MATCHER-AUX),283,3936,2125948
+ppcre,A,SBCL,4,[sbcl],[sbcl],172,3936,1292096
+ppcre,A,SBCL,5,SB-IMPL::STRING-SOUT,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),143,3936,1074243
+ppcre,A,SBCL,6,SB-FORMAT::FORMAT-WRITE-FIELD,[unmapped],116,3936,871414
+ppcre,A,SBCL,7,BENCH-APP::LOG-LINE,FLOOR,111,3936,833853
+ppcre,A,SBCL,8,SB-IMPL::%WRITE-STRING,SB-IMPL::STRING-SOUT,82,3936,615999
+ppcre,A,SBCL,9,SB-IMPL::%OUTPUT-INTEGER-IN-BASE,[unmapped],80,3936,600975
+ppcre,A,SBCL,10,SB-IMPL::%OUTPUT-INTEGER-IN-BASE,SB-IMPL::%WRITE-STRING,79,3936,593463
+ppcre,A,SBCL,11,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-MATCHER-AUX),(LAMBDA (CHAR) :IN CL-PPCRE::COMPLEMENT*),66,3936,495804
+ppcre,A,SBCL,12,SB-IMPL::FINITE-BASE-STRING-SOUT,[unmapped],60,3936,450731
+ppcre,A,SBCL,13,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-MATCHER-AUX),55,3936,413170
+ppcre,A,SBCL,14,SB-IMPL::PERHAPS-TRUNCATED-EQUAL-HASH,SB-IMPL::%SXHASH-STRING/TRUNCATING,51,3936,383121
+ppcre,A,SBCL,15,SB-IMPL::PERHAPS-TRUNCATED-EQUAL-HASH,SB-IMPL::PERHAPS-TRUNCATED-EQUAL-HASH,50,3936,375609
+ppcre,A,SBCL,16,PRINC,SB-KERNEL:OUTPUT-OBJECT,48,3936,360585
+ppcre,A,SBCL,17,(LAMBDA (CONDITION) :IN SB-KERNEL:OUTPUT-OBJECT),PPRINT-DISPATCH,47,3936,353073
+ppcre,A,SBCL,18,BENCH-APP::LOG-LINE,PRINC,46,3936,345561
+ppcre,A,SBCL,19,BENCH-APP::LOG-LINE,SB-IMPL::STRING-SOUT,46,3936,345561
+ppcre,A,SBCL,20,SB-KERNEL:OUTPUT-OBJECT,(LAMBDA (CONDITION) :IN SB-KERNEL:OUTPUT-OBJECT),45,3936,338048
+ppcre,B,T1 only,1,[0],egcl_closure_entry,2614,29728,7715771
+ppcre,B,T1 only,2,egcl_runtime::code::store_slot,egcl_runtime::heap::ConsSpace::store,1908,29728,5631863
+ppcre,B,T1 only,3,T1:#:LAMBDA5233,egcl_runtime::code::store_slot,1560,29728,4604668
+ppcre,B,T1 only,4,T1:CL-PPCRE::COMPLEMENT*/LOCAL-0,egcl_closure_entry,1218,29728,3595183
+ppcre,B,T1 only,5,egcl_runtime::code::helpers::install,[libc.so.6],888,29728,2621119
+ppcre,B,T1 only,6,T1:EGCL-STREAMS::%RENDER-PLAN,egcl_closure_entry,796,29728,2349561
+ppcre,B,T1 only,7,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,681,29728,2010115
+ppcre,B,T1 only,8,[0],T1:CL-PPCRE::*STRING*=,669,29728,1974694
+ppcre,B,T1 only,9,T1:EGCL-STREAMS::%SEND-PLAN-PIECES,T1:EGCL-STREAMS::%COPY-INTO-BUFFER,658,29728,1942225
+ppcre,B,T1 only,10,T1:CL-PPCRE::CREATE-SCANNER-AUX/LOCAL-15,egcl_runtime::code::control::control,650,29728,1918612
+ppcre,B,T1 only,11,egcl_runtime::code::key_operation,egcl_runtime::code::integer_operation,505,29728,1490614
+ppcre,B,T1 only,12,T1:EGCL-NUMBERS::%MOD,T1:EGCL-NUMBERS::%LESS,415,29728,1224960
+ppcre,B,T1 only,13,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,371,29728,1095085
+ppcre,B,T1 only,14,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,371,29728,1095085
+ppcre,B,T1 only,15,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::bind_symbol,368,29728,1086229
+ppcre,B,T1 only,16,egcl_runtime::code::packets::extend_values,egcl_runtime::heap::ConsSpace::fields,310,29728,915030
+ppcre,B,T1 only,17,egcl_runtime::heap::objects::Eden::take,egcl_runtime::heap::objects::Object::tagged,281,29728,829431
+ppcre,B,T1 only,18,egcl_runtime::heap::objects::Eden::take,[libc.so.6],276,29728,814672
+ppcre,B,T1 only,19,T1:CL-PPCRE::SCAN,egcl_runtime::code::packets::pop_value,274,29728,808769
+ppcre,B,T1 only,20,T1:EGCL-STREAMS::%INTEGER-TEXT,egcl_runtime::code::key_operation,272,29728,802865
+ppcre,B,Default,1,[0],egcl_closure_entry,1440,14688,8096960
+ppcre,B,Default,2,egcl_runtime::code::store_slot,egcl_runtime::heap::ConsSpace::store,945,14688,5313630
+ppcre,B,Default,3,T2:CL-PPCRE::COMPLEMENT*/LOCAL-0,egcl_closure_entry,847,14688,4762587
+ppcre,B,Default,4,T1:#:LAMBDA5233,egcl_runtime::code::store_slot,776,14688,4363362
+ppcre,B,Default,5,egcl_runtime::code::helpers::install,[libc.so.6],407,14688,2288516
+ppcre,B,Default,6,T1:EGCL-STREAMS::%RENDER-PLAN,egcl_closure_entry,386,14688,2170435
+ppcre,B,Default,7,[0],T2:CL-PPCRE::*STRING*=,381,14688,2142321
+ppcre,B,Default,8,T2:CL-PPCRE::CREATE-SCANNER-AUX/LOCAL-15,egcl_runtime::code::control::control,339,14688,1906159
+ppcre,B,Default,9,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,312,14688,1754341
+ppcre,B,Default,10,T2:EGCL-STREAMS::%SEND-PLAN-PIECES,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,307,14688,1726227
+ppcre,B,Default,11,egcl_runtime::code::key_operation,egcl_runtime::code::integer_operation,233,14688,1310133
+ppcre,B,Default,12,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,226,14688,1270773
+ppcre,B,Default,13,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::bind_symbol,216,14688,1214544
+ppcre,B,Default,14,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,201,14688,1130201
+ppcre,B,Default,15,T1:EGCL-NUMBERS::%MOD,T1:EGCL-NUMBERS::%LESS,190,14688,1068349
+ppcre,B,Default,16,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,159,14688,894039
+ppcre,B,Default,17,egcl_runtime::code::packets::extend_values,egcl_runtime::heap::ConsSpace::fields,149,14688,837810
+ppcre,B,Default,18,T1:EGCL-HASH::%EQL,egcl_runtime::code::key_operation,137,14688,770336
+ppcre,B,Default,19,egcl_runtime::code::key_operation,egcl_runtime::code::control::eql,135,14688,759090
+ppcre,B,Default,20,T1:EGCL-SEQUENCE::%MEMBER,T1:EGCL-HASH::%EQL,134,14688,753467
+ppcre,B,Broader T2,1,[0],egcl_closure_entry,1240,13856,7380773
+ppcre,B,Broader T2,2,egcl_runtime::code::store_slot,egcl_runtime::heap::ConsSpace::store,968,13856,5761765
+ppcre,B,Broader T2,3,T2:CL-PPCRE::COMPLEMENT*/LOCAL-0,egcl_closure_entry,811,13856,4827264
+ppcre,B,Broader T2,4,T1:#:LAMBDA5233,egcl_runtime::code::store_slot,807,13856,4803455
+ppcre,B,Broader T2,5,T2:EGCL-STREAMS::%RENDER-PLAN,egcl_closure_entry,406,13856,2416608
+ppcre,B,Broader T2,6,egcl_runtime::code::helpers::install,[libc.so.6],392,13856,2333277
+ppcre,B,Broader T2,7,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,egcl_runtime::code::helpers::install,313,13856,1863050
+ppcre,B,Broader T2,8,T2:CL-PPCRE::CREATE-SCANNER-AUX/LOCAL-15,egcl_runtime::code::control::control,313,13856,1863050
+ppcre,B,Broader T2,9,T2:EGCL-STREAMS::%SEND-PLAN-PIECES,T2:EGCL-STREAMS::%COPY-INTO-BUFFER,305,13856,1815432
+ppcre,B,Broader T2,10,[0],T2:CL-PPCRE::*STRING*=,256,13856,1523773
+ppcre,B,Broader T2,11,egcl_runtime::code::key_operation,egcl_runtime::code::integer_operation,232,13856,1380919
+ppcre,B,Broader T2,12,egcl_runtime::code::control::control,egcl_runtime::code::control::Chain::bind_symbol,206,13856,1226161
+ppcre,B,Broader T2,13,egcl_runtime::code::packets::extend_values,egcl_runtime::heap::ConsSpace::fields,196,13856,1166638
+ppcre,B,Broader T2,14,egcl_runtime::code::packets::prepare,egcl_runtime::code::packets::Packets::reserve_packet,193,13856,1148782
+ppcre,B,Broader T2,15,egcl_runtime::code::control::symbol_cell,egcl_runtime::code::control::Chain::read_value,190,13856,1130925
+ppcre,B,Broader T2,16,T2:EGCL-NUMBERS::%MOD,T2:EGCL-NUMBERS::%LESS,185,13856,1101164
+ppcre,B,Broader T2,17,T2:EGCL-PACKAGES::%RESIDENT-VALUE,egcl_runtime::code::control::symbol_cell,149,13856,886883
+ppcre,B,Broader T2,18,egcl_runtime::heap::objects::Eden::take,[libc.so.6],143,13856,851170
+ppcre,B,Broader T2,19,egcl_runtime::heap::objects::Objects::insert,core::ptr::drop_in_place<egcl_runtime::heap::objects::Object>,143,13856,851170
+ppcre,B,Broader T2,20,egcl_runtime::heap::objects::Eden::take,egcl_runtime::heap::objects::Object::tagged,141,13856,839265
+ppcre,B,SBCL,1,(LAMBDA (CHAR) :IN CL-PPCRE::COMPLEMENT*),(LAMBDA (CHAR) :IN CL-PPCRE::CONVERT-CHAR-CLASS-TO-TEST-FUNCTION),1211,7328,4886237
+ppcre,B,SBCL,2,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CHAR) :IN CL-PPCRE::COMPLEMENT*),1057,7328,4264866
+ppcre,B,SBCL,3,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-NON-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-MATCHER-AUX),548,7328,2211113
+ppcre,B,SBCL,4,SB-FORMAT::FORMAT-WRITE-FIELD,[unmapped],253,7328,1020824
+ppcre,B,SBCL,5,SB-IMPL::STRING-SOUT,(LABELS SB-IMPL::CHAR-STRING-OUT :IN SB-IMPL::%INIT-STRING-OUTPUT-STREAM),246,7328,992580
+ppcre,B,SBCL,6,[sbcl],[sbcl],181,7328,730313
+ppcre,B,SBCL,7,SB-IMPL::%WRITE-STRING,SB-IMPL::STRING-SOUT,145,7328,585057
+ppcre,B,SBCL,8,SB-IMPL::%OUTPUT-INTEGER-IN-BASE,SB-IMPL::%WRITE-STRING,142,7328,572953
+ppcre,B,SBCL,9,SB-IMPL::%OUTPUT-INTEGER-IN-BASE,[unmapped],138,7328,556813
+ppcre,B,SBCL,10,SB-IMPL::FINITE-BASE-STRING-SOUT,[unmapped],134,7328,540674
+ppcre,B,SBCL,11,BENCH-APP::LOG-LINE,FLOOR,123,7328,496290
+ppcre,B,SBCL,12,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-MATCHER-AUX),(LAMBDA (CHAR) :IN CL-PPCRE::COMPLEMENT*),120,7328,484185
+ppcre,B,SBCL,13,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-MATCHER-AUX),107,7328,431732
+ppcre,B,SBCL,14,SB-IMPL::%MAP-FOR-EFFECT,SB-KERNEL:VECTOR-HAIRY-DATA-VECTOR-REF/CHECK-BOUNDS,105,7328,423662
+ppcre,B,SBCL,15,SB-IMPL::PERHAPS-TRUNCATED-EQUAL-HASH,SB-IMPL::%SXHASH-STRING/TRUNCATING,90,7328,363139
+ppcre,B,SBCL,16,CL-PPCRE:SCAN-TO-STRINGS,LENGTH,89,7328,359104
+ppcre,B,SBCL,17,SB-IMPL::PERHAPS-TRUNCATED-EQUAL-HASH,SB-IMPL::PERHAPS-TRUNCATED-EQUAL-HASH,88,7328,355069
+ppcre,B,SBCL,18,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-GREEDY-CONSTANT-LENGTH-MATCHER),(LAMBDA (CHAR) :IN CL-PPCRE::CONVERT-CHAR-CLASS-TO-TEST-FUNCTION),83,7328,334895
+ppcre,B,SBCL,19,(LAMBDA (CL-PPCRE::START-POS) :IN CL-PPCRE::CREATE-CONSTANT-REPETITION-CONSTANT-LENGTH-MATCHER),(LAMBDA (CHAR) :IN CL-PPCRE::CONVERT-CHAR-CLASS-TO-TEST-FUNCTION),81,7328,326825
+ppcre,B,SBCL,20,SB-KERNEL:VECTOR-SUBSEQ,SB-KERNEL:UB8-BASH-COPY,78,7328,314720

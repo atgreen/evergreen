@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="776" viewBox="0 0 1120 776" role="img" aria-labelledby="title desc">
+<title id="title">Warmed execution by promotion policy</title><desc id="desc">Two independent launches on shared x86-64 Linux. Shorter bars are faster. Each application has a separate time scale.</desc>
+<rect width="1120" height="776" fill="white"/>
+<text x="32" y="42" font-family="system-ui,sans-serif" font-size="28" text-anchor="start" fill="#203344" font-weight="700">How much does broader T2 coverage buy?</text>
+<text x="32" y="74" font-family="system-ui,sans-serif" font-size="17" text-anchor="start" fill="#516273" font-weight="400">Median elapsed time per validated request   ·   Shared x86-64 Linux   ·   Shorter is faster</text>
+<text x="210" y="116" font-family="system-ui,sans-serif" font-size="18" text-anchor="start" fill="#203344" font-weight="650">Launch A</text>
+<text x="670" y="116" font-family="system-ui,sans-serif" font-size="18" text-anchor="start" fill="#203344" font-weight="650">Launch B   ·   reversed startup order</text>
+<path d="M32 134H1088" stroke="#dce2e7"/>
+<text x="32" y="159" font-family="system-ui,sans-serif" font-size="20" text-anchor="start" fill="#203344" font-weight="700">CL-JSON</text>
+<text x="32" y="197" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">T1 only</text>
+<rect x="210" y="182" width="257.97" height="18" rx="3" fill="#91a1ad"/>
+<text x="478" y="197" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">3.308 s</text>
+<rect x="670" y="182" width="318.00" height="18" rx="3" fill="#91a1ad"/>
+<text x="998" y="197" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">4.077 s</text>
+<text x="32" y="229" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">Default</text>
+<rect x="210" y="214" width="194.28" height="18" rx="3" fill="#148259"/>
+<text x="414" y="229" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">2.491 s</text>
+<rect x="670" y="214" width="244.08" height="18" rx="3" fill="#148259"/>
+<text x="924" y="229" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">3.130 s</text>
+<text x="32" y="261" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">Broader T2</text>
+<rect x="210" y="246" width="188.07" height="18" rx="3" fill="#a05016"/>
+<text x="408" y="261" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">2.411 s</text>
+<rect x="670" y="246" width="278.75" height="18" rx="3" fill="#a05016"/>
+<text x="959" y="261" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">3.574 s</text>
+<text x="32" y="293" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">SBCL</text>
+<rect x="210" y="278" width="87.98" height="18" rx="3" fill="#386fb1"/>
+<text x="308" y="293" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">1.128 s</text>
+<rect x="670" y="278" width="110.37" height="18" rx="3" fill="#386fb1"/>
+<text x="790" y="293" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">1.415 s</text>
+<path d="M32 322H1088" stroke="#dce2e7"/>
+<text x="32" y="347" font-family="system-ui,sans-serif" font-size="20" text-anchor="start" fill="#203344" font-weight="700">UTF-8/16 · Babel</text>
+<text x="32" y="385" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">T1 only</text>
+<rect x="210" y="370" width="318.00" height="18" rx="3" fill="#91a1ad"/>
+<text x="538" y="385" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">195.8 ms</text>
+<rect x="670" y="370" width="281.49" height="18" rx="3" fill="#91a1ad"/>
+<text x="961" y="385" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">173.3 ms</text>
+<text x="32" y="417" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">Default</text>
+<rect x="210" y="402" width="131.65" height="18" rx="3" fill="#148259"/>
+<text x="352" y="417" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">81.1 ms</text>
+<rect x="670" y="402" width="129.88" height="18" rx="3" fill="#148259"/>
+<text x="810" y="417" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">80.0 ms</text>
+<text x="32" y="449" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">Broader T2</text>
+<rect x="210" y="434" width="132.20" height="18" rx="3" fill="#a05016"/>
+<text x="352" y="449" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">81.4 ms</text>
+<rect x="670" y="434" width="129.59" height="18" rx="3" fill="#a05016"/>
+<text x="810" y="449" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">79.8 ms</text>
+<text x="32" y="481" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">SBCL</text>
+<rect x="210" y="466" width="56.28" height="18" rx="3" fill="#386fb1"/>
+<text x="276" y="481" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">34.7 ms</text>
+<rect x="670" y="466" width="52.88" height="18" rx="3" fill="#386fb1"/>
+<text x="733" y="481" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">32.6 ms</text>
+<path d="M32 510H1088" stroke="#dce2e7"/>
+<text x="32" y="535" font-family="system-ui,sans-serif" font-size="20" text-anchor="start" fill="#203344" font-weight="700">CL-PPCRE</text>
+<text x="32" y="573" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">T1 only</text>
+<rect x="210" y="558" width="232.16" height="18" rx="3" fill="#91a1ad"/>
+<text x="452" y="573" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">784.6 ms</text>
+<rect x="670" y="558" width="318.00" height="18" rx="3" fill="#91a1ad"/>
+<text x="998" y="573" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">1074.7 ms</text>
+<text x="32" y="605" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">Default</text>
+<rect x="210" y="590" width="221.24" height="18" rx="3" fill="#148259"/>
+<text x="441" y="605" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">747.7 ms</text>
+<rect x="670" y="590" width="262.47" height="18" rx="3" fill="#148259"/>
+<text x="942" y="605" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">887.1 ms</text>
+<text x="32" y="637" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">Broader T2</text>
+<rect x="210" y="622" width="190.97" height="18" rx="3" fill="#a05016"/>
+<text x="411" y="637" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">645.4 ms</text>
+<rect x="670" y="622" width="248.33" height="18" rx="3" fill="#a05016"/>
+<text x="928" y="637" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">839.2 ms</text>
+<text x="32" y="669" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="550">SBCL</text>
+<rect x="210" y="654" width="40.21" height="18" rx="3" fill="#386fb1"/>
+<text x="260" y="669" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">135.9 ms</text>
+<rect x="670" y="654" width="62.52" height="18" rx="3" fill="#386fb1"/>
+<text x="743" y="669" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#203344" font-weight="400">211.3 ms</text>
+<text x="32" y="728" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#516273" font-weight="400">A and B use the same scale within each application. Broader T2 is diagnostic. T1 only disables promotion.</text>
+<text x="32" y="754" font-family="system-ui,sans-serif" font-size="16" text-anchor="start" fill="#516273" font-weight="400">EGCL ba5cde6ae   ·   SBCL 2.6.11   ·   CPU 4   ·   8 CL-JSON, 16 Babel and 12 CL-PPCRE rounds per launch</text>
+</svg>

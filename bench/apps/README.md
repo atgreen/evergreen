@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [dynamic bindings](#direct-slots-for-dynamic-bindings),
+New results appear first. Jump to [tier coverage](#t2-coverage-and-executed-calls),
+[dynamic bindings](#direct-slots-for-dynamic-bindings),
 [structure tests](#branching-directly-on-structure-tests),
 [optional arguments](#passing-optional-arguments-in-registers),
 [reusing registers across branches](#reusing-registers-across-branches),
@@ -21,6 +22,182 @@ New results appear first. Jump to [dynamic bindings](#direct-slots-for-dynamic-b
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## T2 coverage and executed calls
+
+![Warmed CL-JSON, Babel and CL-PPCRE request times by tier](tier-speed.svg)
+
+**Keep the current promotion policy for now.** In two fresh launches
+the default CL-JSON request took 2.21× as long as SBCL. The experimental
+policy moved most remaining library work into T2 but used 12% more
+cycles. The broader build also diverted compilation from application
+code. The comparison tests a policy under a fixed warmup budget.
+It leaves open how fast the same set of application functions could
+run with more library coverage.
+
+| Workload | Launch | T1 only | Default | Broader T2 | SBCL | Default / SBCL |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | A | 3.308 s | 2.491 s | 2.411 s | 1.128 s | 2.21× |
+| CL-JSON | B | 4.077 s | 3.130 s | 3.574 s | 1.415 s | 2.21× |
+| Babel | A | 195.8 ms | 81.1 ms | 81.4 ms | 34.7 ms | 2.34× |
+| Babel | B | 173.3 ms | 80.0 ms | 79.8 ms | 32.6 ms | 2.46× |
+| CL-PPCRE | A | 784.6 ms | 747.7 ms | 645.4 ms | 135.9 ms | 5.50× |
+| CL-PPCRE | B | 1074.7 ms | 887.1 ms | 839.2 ms | 211.3 ms | 4.20× |
+
+[All timed rounds](tier-requests.csv) and [paired changes and
+intervals](tier-summary.csv) report elapsed time without profiling.
+Medians by implementation need not give the same direction as median
+paired changes. The latter measure the reduction from default within
+each round. Their 95% intervals use 10,000 bootstrap resamples of the
+paired rounds with seed 5066. Gap closed uses the medians by build
+and SBCL as in the [earlier comparison](#branching-directly-on-structure-tests).
+The shared host varied substantially. Treat the launches separately.
+
+### What more T2 changed
+
+| Workload | Launch | T2 app bodies | T2 library bodies | Instructions | Cycles | Machine calls |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: |
+| CL-JSON | A | 44 → 39 | 24 → 141 | −5.13% | +11.84% | −0.83% |
+| CL-JSON | B | 44 → 39 | 24 → 139 | −4.34% | +12.45% | +0.15% |
+| Babel | A | 8 → 8 | 26 → 25 | −0.06% | +0.20% | +7.62% |
+| Babel | B | 8 → 8 | 27 → 25 | −0.06% | −0.22% | +7.64% |
+| CL-PPCRE | A | 42 → 16 | 13 → 157 | −4.18% | −1.42% | −0.86% |
+| CL-PPCRE | B | 42 → 17 | 13 → 159 | −3.69% | −5.53% | −0.14% |
+
+Counts show default → broader coverage. Application counts use
+the JSON and CL-PPCRE package names or the eight Babel converters.
+Library counts use the EGCL- package prefix. Other installed code,
+including the benchmark driver, appears in the total. Percentages compare one
+separately counted request per launch and policy. Negative values
+mean less work. [Counters](tier-counters.csv) include retired branches,
+misses, instructions per cycle and near returns. [Self samples](tier-samples.csv)
+separate CPU time and retired instructions. The [hottest labels](tier-hot.csv)
+show how much of the sampled CPU time the top 20 explain. For default
+CL-JSON they cover 40.0% and 37.8% across the two launches. A shared object or
+unresolved region can cover multiple functions.
+
+* **CL-JSON** went from roughly 30% of self CPU in T1 to 6–9%.
+  The five JSON bodies left behind in launch A were local functions
+  of the list encoder, number parser and array member encoder.
+  Instructions per cycle fell from 3.40–3.41 to 2.89. Branch misses
+  rose from 6.3 million to 11.8–12.0 million. Compiler worker CPU
+  during warmup rose from 0.71–0.90 s to 2.19–2.61 s.
+* **Babel** already spent 96.8% of sampled instructions in its eight
+  T2 converters. The broader policy saved 0.06% of instructions.
+  The two launch medians changed by less than 0.5 ms each.
+* **CL-PPCRE** showed a possible gain. The paired reductions were
+  3.2% and 5.4%, with the first interval spanning zero. The default
+  policy installed 42 named application bodies against 16 and 17
+  in the diagnostic. The original maps left about 16% of default
+  instruction samples unresolved. A separate check after adding
+  [method-local labels](../../docs/runtime-tools.md) attributed 5,944
+  of 38,285 samples to these nested functions. The three most sampled
+  were T2 closures for greedy repetition, non-greedy repetition and
+  string matching. The original samples remain marked unknown.
+
+### Which calls executed
+
+[Hardware counts](tier-counters.csv) include user-mode near calls
+from generated code and native libraries. A tail jump does not retire
+a call. [Call directions](tier-calls.csv) and [frequent pairs](tier-pairs.csv)
+estimate the split from separately sampled last branch records.
+These estimates scale the fraction of recorded edges by the measured
+total. Branch histories overlap and sampling can throttle in bursts.
+Use the Babel edge rankings qualitatively, especially for SBCL.
+
+Default CL-JSON executed 307–311 million calls per request against
+145 million in SBCL. Of the EGCL calls, approximately 98–101 million
+went from native code to native code, 70–72 million from generated
+code into native helpers and 37 million between T1 and T2. In launch A
+the two crossing directions account for 26.6 million calls from T2 to
+T1 and 10.0 million from T1 to T2. Reducing crossings alone leaves
+most calls in place.
+
+The wide [alist encoding path](binding-flames.csv) includes writing
+JSON strings. In the sampled code, SBCL calls `%RASSOC-EQ` directly
+from `WRITE-JSON-CHARS`. EGCL goes through a function-designator wrapper,
+then `%RASSOC`, then the equality scan. The wrapper and the general
+keyword handler each run about three million times per request.
+The check for a key or a non-default test matters in the general case.
+The caller here supplies only the two required arguments.
+
+### Is crossing a tier costly?
+
+[Controlled scan counts](tier-crossing.csv) use the same diagnostic
+image and force only the indicated saved bodies to T2. The driver stays
+at T1. Each request checks 1.2 million searches for a character in an
+empty list or at the end of an eight-entry list. Four balanced rounds
+in each of two fresh launches on CPU 2 gave these rounded instructions
+per search, including the loop and wrapper.
+
+| List size | T1 → T1 | T1 → T2 | T2 → T1 | T2 → T2 |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 275 | 257 | 291 | 273 |
+| 8 | 736 | 478 | 752 | 494 |
+
+Every combination executed three machine calls per search. A T2
+scan saved 258 instructions on eight entries with either caller.
+A T2 caller added 16 instructions with either scan. The interaction
+rounds to zero. This experiment found no additional instruction cost
+for crossing the tier boundary on this path.
+
+The installed T1 caller branches at offset `0x105` directly to the end
+of keyword parsing at `0x28d` for two arguments. T2 materializes two
+NIL results at `0x11f`, reloads parser state and tests the count again
+at `0x257`. Both reserve a 176-byte frame. At three million calls,
+removing the 16-instruction regression alone would save about 0.2%
+of default CL-JSON instructions. Avoiding the wrapper and generic
+argument handling together offers more scope.
+
+### Does a higher inlining budget help?
+
+We raised the named-call growth budget and size limit to 256 Core
+operations in a separate diagnostic build. The usual allowance is
+a quarter of the caller, at least 16 and capped at 64. The identity
+guards, fixed arity, supported operations and recovery limits stayed
+in force. A control called a leaf containing fourteen additions four
+million times. The larger budget cut measured calls from 4.14 million
+to 0.14 million including driver overhead. The promoted caller grew
+from 319 to 3,531 bytes. Redefining the leaf changed the answer and
+the new side effect ran once per iteration.
+
+In the [application screen](tier-inline.csv), **none of the 135
+matched T2 bodies changed** after normalizing relocation operands in
+the [disassembly comparison](tier-bodies.csv). This covers 66 CL-JSON,
+34 Babel and 35 CL-PPCRE labels including libraries. For speed of
+diagnosis we allowed extra top-level inputs between warmups to drain
+compilation, then used the persistent loop and two counter requests
+on CPU 2. Both processes installed the same named bodies in each
+comparison. The shorter CL-PPCRE screen reached 15 named application
+bodies. These counters test whether the change affected generated work.
+They do not establish an elapsed-time improvement.
+
+The eligibility rules matter here. The live helper selector follows
+one dominant path to another helper in the same arena. It cannot
+import an arbitrary saved library function. The named inliner also
+excludes keyword argument lists and leaves with further calls.
+Increasing the budget cannot remove the wrapper and keyword handling
+in the association-list example.
+
+### Measurement conditions
+
+EGCL `ba5cde6ae`, before the dynamic binding change, and SBCL 2.6.11
+on shared x86-64 Linux. The T1 control disabled automatic promotion.
+The experimental sparse image retained Core for named functions
+across nine library packages and lowered the saved-function threshold
+to 16,384. It kept the automatic helper worker active even when the
+image entry had a profile. The normal build was unchanged.
+
+After 12 JSON, 18 Babel or 96 CL-PPCRE warmups, all four processes
+entered identical persistent request loops with three settling calls.
+This kept REPL turns from continuing to schedule compilation between
+requests. Each call ran the original workload and validation. The
+main threads ran sequentially on CPU 4 in balanced orders. Launch B
+reversed startup order. Installed labels stayed stable and no worker
+CPU was observed in the retained timing rounds. Warmup worker times
+sum sampled worker CPU deltas during calls, excluding setup and
+between-request work. Timings, hardware counters, CPU samples,
+instruction samples and branch traces came from separate requests.
 
 ## Direct slots for dynamic bindings
 
