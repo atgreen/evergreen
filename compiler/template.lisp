@@ -2884,7 +2884,7 @@
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
              (assert (and (not *profile-t1*)
-                          (member op '(:add :sub :rational-product :logand :aref :svref :copy :constant
+                          (member op '(:add :sub :rational-product :logand :aref :store :svref :copy :constant
                                        :masked-inline))))
              (funcall encoder replacement c #'load-home #'store-home))
             (:label
@@ -3089,6 +3089,9 @@
                (branch #x80 slow)
                (store-home dst 0)))
             ((:store :svstore :char-store :schar-store)
+             (when (and (eq op :store) (consp *profile-t1*) (member id *profile-t1*))
+               (load-home 0 (second operands))
+               (emit-profile c +profile-layout+ id))
              (unless (and shuffle (eq op :svstore)
                           (funcall shuffle :svstore id c #'load-home #'store-home operands))
                (emit-indexed-store c op operands homes bad-list transfer #'store-home

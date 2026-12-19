@@ -51,12 +51,13 @@
                       (setf (gethash site sites) :mixed-add))))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
-          (when (and helper-read-p (eq (instruction-op inst) :aref))
-            ;; This selects an exiting guard, never an unchecked load.
+          (when (and helper-read-p (member (instruction-op inst) '(:aref :store)))
+            ;; Observations select a guard. A miss resumes before the access.
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
               (:secondary
-               (when (funcall helper-read-p block (instruction-inputs inst))
+               (when (and (eq (instruction-op inst) :aref)
+                          (funcall helper-read-p block (instruction-inputs inst)))
                  (setf (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+)))))
           (when (member (instruction-op inst) '(:add :sub))
             (case (gethash (instruction-id inst) sites)
@@ -88,7 +89,7 @@
         (ash value 1)))))
 
 (defun guarded-operation-p (op)
-  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-word)))
+  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-octet-store :guard-word)))
 
 (defun array-layouts ()
   (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+ egcl.abi::+bit-vector-layout+
@@ -201,6 +202,10 @@
                           ;; Both are two-operand machines with a condition register.
                           :tie (when (member target '(:x64 :s390x :aarch64)) 0)
                           :clobbers (when (member target '(:x64 :s390x :aarch64)) '(:flags)))))
+      ((and (eq op :store) (eq target :x64) (instruction-before inst)
+            (eql (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+       (make-machine-op :source inst :opcode :guard-octet-store :inputs inputs
+                        :outputs outputs :clobbers '(:flags)))
       ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs

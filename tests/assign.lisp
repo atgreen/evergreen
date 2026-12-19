@@ -2201,6 +2201,20 @@
           (save-assigned "SHIFT-LEFT-BOUNDED" machine))
         (assert (eq :template (machine-op-opcode op))))))
 
+;; A byte-store sample guards the write itself. Other layouts and
+;; insufficient samples keep the ordinary checked array writer.
+(let* ((ops '((1 :store 3 0 1 2) (2 :return 3)))
+       (core (test-core 3 4 ops)))
+  (flet ((select-store (samples)
+           (multiple-value-bind (cfg loops) (build-loop-ssa core 1856 1)
+             (assign-helper-cfg cfg loops samples))))
+    (let ((hot (select-store #(1 380 400 0 0))))
+      (assert (eq :guard-octet-store (machine-op-opcode (live-site hot 1))))
+      (egcl.abi::save-test "BYTE-WRITE" 1856 1 3 4 ops)
+      (save-assigned "BYTE-WRITE-T2" hot))
+    (dolist (profile '(nil #(1 379 400 0 0) #(1 0 400 400 0) #(1 24 24 0 0)))
+      (assert (eq :template (machine-op-opcode (live-site (select-store profile) 1)))))))
+
 ;; The cold helper must preserve the dividend and a live neighbour.
 (loop for count in '(0 1 10 62 63 64 -1) for id from 1100
       for core = (test-core 2 4 `((1 :constant 2 ,count) (2 :ash-right 3 0 2)

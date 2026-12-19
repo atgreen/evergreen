@@ -5036,7 +5036,21 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
     let hot = w
         .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])
         .unwrap();
-    for target in [base, hot] {
+    let byte_base = w.install(verify(&files["BYTE-WRITE"]).unwrap()).unwrap();
+    let guarded = w
+        .install_specialized(verify(&files["BYTE-WRITE-T2"]).unwrap(), byte_base, &[])
+        .unwrap();
+    // A layout miss must retry the original write in T1. Check the
+    // assignment result and read the array back independently.
+    for (constructor, value, exits) in [(make, 0, 0), (make, 510, 0), (words, 512, 1)] {
+        let data = unsafe { w.invoke(constructor, &[4, 14]) }.unwrap()[1];
+        let result = unsafe { w.invoke(guarded, &[data, 2, value]) }.unwrap();
+        assert_eq!(w.last_deopts, exits);
+        assert_eq!(result[1], value);
+        assert_eq!(unsafe { w.invoke(read, &[data, 2]) }.unwrap()[1], value);
+        assert_eq!(unsafe { w.invoke(read, &[data, 0]) }.unwrap()[1], 14);
+    }
+    for target in [base, hot, byte_base, guarded] {
         let bytes = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
         for (index, bad) in [
             (2, 512),
@@ -5046,7 +5060,7 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
             (1, 10),
         ] {
             assert_eq!(unsafe { w.invoke(target, &[bytes, index, bad]) }, Err(2));
-            assert_eq!(w.last_deopts, usize::from(target == hot));
+            assert_eq!(w.last_deopts, usize::from(target == hot || target == guarded));
             for i in [0, 2] {
                 assert_eq!(unsafe { w.invoke(read, &[bytes, i]) }.unwrap()[1], 14);
             }
