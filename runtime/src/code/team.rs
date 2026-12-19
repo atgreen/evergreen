@@ -63,6 +63,9 @@ struct Record {
     // Functions other threads asked this one to run at its next poll
     // (INTERRUPT-THREAD), oldest first. Collection roots.
     interrupts: std::collections::VecDeque<usize>,
+    // The native thread running this one's Lisp, for the profiler's
+    // sampling signal. Meaningful only while EXEC is nonzero.
+    pthread: usize,
 }
 
 /// Work that touches no managed memory, such as a foreign call whose
@@ -435,6 +438,7 @@ pub(super) unsafe fn enter(
                 ..Record::default()
             });
             main.exec = std::ptr::from_mut(exec).addr();
+            main.pthread = native_thread();
             main.state = ThreadState::InLisp;
         }
         let status = unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
@@ -566,7 +570,8 @@ unsafe extern "C" fn schedule_busy(
         let pending = state
             .threads
             .get(&exec.thread_id)
-            .is_some_and(|r| !r.interrupts.is_empty());
+            .is_some_and(|r| !r.interrupts.is_empty())
+            || exec.sample.load(Ordering::Acquire) != 0;
         exec.poll = Some(super::poll);
         exec.poll_requested = fiber || pending;
     }
@@ -649,6 +654,7 @@ impl Worker {
             let record = state.threads.get_mut(&id).unwrap();
             record.state = ThreadState::InLisp;
             record.exec = std::ptr::from_mut(exec).addr();
+            record.pthread = native_thread();
             if !record.interrupts.is_empty() {
                 exec.interrupted.store(true, Ordering::Release);
                 exec.poll = Some(super::poll);
@@ -894,6 +900,64 @@ unsafe fn record_suspended_frames(exec: &mut Execution) -> usize {
         record.frames = frames;
     }
     count << 1
+}
+
+fn native_thread() -> usize {
+    #[cfg(unix)]
+    // SAFETY: pthread_self has no preconditions.
+    return unsafe { libc::pthread_self() } as usize;
+    #[cfg(not(unix))]
+    0
+}
+
+/// Ask every running native thread but this one (or only those in
+/// SELECTED, when it is not empty) for a profiler sample at its next poll,
+/// as INTERRUPT-THREAD arms an interrupt. TICK marks the request.
+/// SIGNAL, when given, is sent to each thread newly asked, so that it can
+/// note the PC it was running. Threads parked, running a deferred native
+/// job, or carried as fibers are not sampled. Returns how many threads
+/// were asked, including those still to answer an earlier request.
+pub(super) unsafe fn request_samples(
+    exec: &Execution,
+    tick: usize,
+    selected: &[usize],
+    signal: Option<i32>,
+) -> usize {
+    let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        return 0;
+    };
+    let state = team.state.lock().unwrap();
+    let mut asked = 0;
+    for (&id, record) in &state.threads {
+        if id == exec.thread_id
+            || record.exec == 0
+            || record.carrier.is_some()
+            || record.state != ThreadState::InLisp
+            || !(selected.is_empty() || selected.contains(&id))
+        {
+            continue;
+        }
+        let target = record.exec as *mut Execution;
+        // A thread that has not answered keeps its earlier request; arm
+        // its poll again in case a scheduler cleared it meanwhile.
+        let fresh = unsafe { &(*target).sample }
+            .compare_exchange(0, tick, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok();
+        #[cfg(unix)]
+        if let (true, Some(signal), true) = (fresh, signal, record.pthread != 0) {
+            // SAFETY: the record's thread runs Lisp and cannot exit
+            // while this holds the state mutex.
+            unsafe { libc::pthread_kill(record.pthread as libc::pthread_t, signal) };
+        }
+        #[cfg(not(unix))]
+        let _ = (fresh, signal);
+        unsafe {
+            std::ptr::write_volatile(&raw mut (*target).poll, Some(super::poll));
+            std::ptr::write_volatile(&raw mut (*target).poll_requested, true);
+        }
+        asked += 1;
+    }
+    asked
 }
 
 /// The next function another thread queued for this one, if any.
@@ -1145,6 +1209,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 // A new stack has no suspended segments.
                 boundary: std::ptr::null(),
                 interrupted: AtomicBool::new(false),
+                sample: std::sync::atomic::AtomicUsize::new(0),
                 ..*exec
             });
             if fiber {

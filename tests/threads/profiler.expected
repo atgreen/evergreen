@@ -1,0 +1,12 @@
+hot (T T T T)
+tiers T
+callers ("PROFILER-TESTS::DRIVER" "PROFILER-TESTS::HOT-LOOP")
+tree (T T)
+reports T
+bias (T T)
+speedscope ("https://www.speedscope.app/file-format-schema.json" "sampled" T T T)
+round-trip (T T T T :INVALID)
+compare (T T T)
+threads (1 T T T)
+errors (:NOT-RECORDING :ALREADY NIL)
+retired (T "PROFILER-TESTS::HOT-LOOP")

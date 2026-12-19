@@ -9,6 +9,8 @@ mod embedded;
 mod ffi;
 #[cfg(unix)]
 mod posix;
+#[cfg(unix)]
+mod terminal;
 mod unicode;
 mod lockstat;
 mod sockets;
@@ -36,6 +38,7 @@ pub use publication::Compilation;
 pub mod profile;
 pub mod recovery;
 mod specials;
+mod sampler;
 use crate::{
     abi::*,
     bignum::{Int, Rat},
@@ -323,6 +326,9 @@ struct Execution {
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
     interrupted: AtomicBool,
+    // The statistical profiler asked for a sample at this thread's next
+    // poll: the tick of the request, or zero (see sampler.rs).
+    sample: AtomicUsize,
 }
 
 
@@ -1217,6 +1223,9 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let exec = unsafe { &mut *exec };
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     stack_guard::rearm();
+    if exec.sample.load(Ordering::Acquire) != 0 {
+        unsafe { sampler::take(exec, fp, pc) };
+    }
     if exec.boundary.is_null() {
         if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             .and_then(|c| c.handshake.take())
@@ -2872,6 +2881,7 @@ impl Window {
             local_objects: std::ptr::null_mut(),
             boundary: std::ptr::null(),
             interrupted: AtomicBool::new(false),
+            sample: AtomicUsize::new(0),
             runtime_error,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,

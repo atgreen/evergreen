@@ -159,6 +159,10 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 10 | base address | T when freed, or NIL when not owned |
 /// | 11 | embedded library name, symbol name | address, or NIL |
 /// | 12 | function, buffered descriptor octets | T, after writing the result |
+/// | 20 | EGCL-POSIX call (posix.rs) | |
+/// | 21 | Unicode names (unicode.rs) | |
+/// | 22 | EGCL-TERMINAL (terminal.rs) | |
+/// | 23 | EGCL-PROFILE sampler (sampler.rs) | |
 ///
 /// # Safety
 /// The words are live tagged values from a native frame. Operations 4, 5
@@ -176,6 +180,11 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         (Some(20), args) => unsafe { super::posix::operation(exec, args) },
         // CHAR-NAME and NAME-CHAR beyond the control characters.
         (Some(21), args) => unsafe { super::unicode::operation(exec, args) },
+        // EGCL-TERMINAL: raw mode, window size, resizes and raw reads.
+        #[cfg(unix)]
+        (Some(22), args) => unsafe { super::terminal::operation(exec, args) },
+        // EGCL-PROFILE: the statistical profiler.
+        (Some(23), args) => unsafe { super::sampler::operation(exec, args) },
         (Some(0), &[bytes]) => {
             let Some(bytes) = fixnum(bytes).and_then(|n| usize::try_from(n).ok()) else {
                 exec.pending = exec.type_error;

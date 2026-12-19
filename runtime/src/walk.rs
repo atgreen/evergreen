@@ -59,6 +59,30 @@ pub(crate) fn sorted_lookup<'a>(ranges: &[CodeRange<'a>], pc: usize) -> Option<C
 }
 
 pub(crate) unsafe fn suspend<'a>(
+    fp: usize,
+    pc: usize,
+    host_fp: usize,
+    outer: *const Boundary,
+    registry: impl Iterator<Item = CodeRange<'a>> + Clone,
+    lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
+    frame: impl FnMut(usize),
+) -> Result<Homes, ()> {
+    let mut locations = Vec::new();
+    let callers = unsafe {
+        frames(fp, pc, host_fp, outer, registry, lookup, frame, |l| locations.push(l))?
+    };
+    Ok(Homes { locations, callers })
+}
+
+/// Visit each frame's PC and root locations as [`suspend`] does, but
+/// collect nothing. Returns the innermost segment's caller count. The
+/// statistical profiler walks this way, with no root sink, so taking a
+/// sample does not allocate.
+///
+/// # Safety
+/// As for [`suspend`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn frames<'a>(
     mut fp: usize,
     mut pc: usize,
     mut host_fp: usize,
@@ -66,11 +90,11 @@ pub(crate) unsafe fn suspend<'a>(
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
     mut frame: impl FnMut(usize),
-) -> Result<Homes, ()> {
+    mut location: impl FnMut(*mut usize),
+) -> Result<usize, ()> {
     let mut callers = 0;
     // Recovery counts frames of the innermost segment only.
     let mut innermost = true;
-    let mut locations = Vec::new();
     let mut parent_size = None;
     let mut at_call = false;
     loop {
@@ -111,12 +135,12 @@ pub(crate) unsafe fn suspend<'a>(
         if let Some(mut bits) = mask {
             // The loader checked every selected slot against tagged_end.
             while bits != 0 {
-                locations.push(base.wrapping_sub(bits.trailing_zeros() as usize + 1));
+                location(base.wrapping_sub(bits.trailing_zeros() as usize + 1));
                 bits &= bits - 1;
             }
         } else {
             for i in 1..=meta.frame.tagged_end / 8 {
-                locations.push(base.wrapping_sub(i as usize));
+                location(base.wrapping_sub(i as usize));
             }
         }
         // FP+0 and FP+8 are the saved frame pointer and return address.
@@ -169,5 +193,5 @@ pub(crate) unsafe fn suspend<'a>(
         pc = unsafe { base.add(1).read() };
         fp = next;
     }
-    Ok(Homes { locations, callers })
+    Ok(callers)
 }
