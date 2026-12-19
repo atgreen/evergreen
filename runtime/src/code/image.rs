@@ -202,6 +202,13 @@ impl Window {
                     let payload = &mut plain.as_slice();
                     let base = plain.as_ptr() as usize;
                     let count = next(payload)?;
+                    if let Some(helpers) = arena.as_mut() {
+                        // Bodies' text is at most the section, plus the
+                        // padding that packs each to 16 bytes.
+                        helpers.code
+                            .begin_protection_batch(plain.len() + count.saturating_mul(16))
+                            .map_err(|_| "helper code space")?;
+                    }
                     if count == 0 && arena.is_none() {
                         return Ok(());
                     }
@@ -232,6 +239,9 @@ impl Window {
                             slots,
                             used,
                         });
+                    }
+                    if let Some(helpers) = arena.as_mut() {
+                        helpers.code.end_protection_batch().map_err(|_| "helper code protection")?;
                     }
                     if arena.is_some() {
                         saved_code = Some(super::helpers::SavedCode { packed: packed.to_vec(), table: table.clone() });
