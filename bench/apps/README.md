@@ -1,5 +1,28 @@
 # Application comparison with SBCL
 
+## CL-JSON at d433e9a0
+
+![Matched CL-JSON flamegraphs for EGCL and SBCL](flame-registry-d433e9a0.svg)
+
+The latest [fresh requests](registry-d433e9a0.csv) took a median
+**2.687 s vs 0.808 s** on CPUs 2–3. EGCL needs to save another
+**1.071 s** to reach twice SBCL's time. Six groups covered all
+execution orders. In the data, mark is 4b4e243a and sync is d433e9a0.
+The prior build slowed from 2.63–2.82 s in the first three groups
+to 3.67–4.32 s in the last three. Some runs overlapped profiling
+or compilation on other cores. The apparent 15% paired improvement
+is unreliable. CL-PPCRE and Babel showed small paired increases
+(+1.2% and +0.4%) with wide intervals spanning zero.
+
+The [phase breakdown](flame-registry-d433e9a0.csv) measures main-thread
+user CPU for one checked warm request per implementation on CPUs 0–1.
+With native frame pointers, 1,212 of 1,215 EGCL samples and 391 of
+393 SBCL samples included the request root. Each stack contributes
+once to the top-level totals. Decoding explains 0.821 s of the
+1.860 s difference, including 0.233 s in object keys and 0.207 s
+reading strings. Encoding adds 0.618 s, including 0.466 s under
+association lists. Collection across all callers adds 0.391 s.
+
 ## Full collections after a checked request
 
 ![Full collection times before and after checking marks first](mark-8c551e6d.svg)
