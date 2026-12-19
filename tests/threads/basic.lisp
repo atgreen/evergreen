@@ -150,17 +150,17 @@
                         (mapc #'egcl-thread:join-thread ts)
                         (list (hash-table-count h) (gethash (list 2 1) h) (gethash (list 2 3) h))))
 
-;; Packages created from several threads are each created once.
+;; Packages created from several threads force registry growth during lookup.
 (check "packages" (let ((ts (loop for k below 4 collect
                               (let ((k k))
                                 (egcl-thread:make-thread
-                                 (lambda () (dotimes (i 20)
+                                 (lambda () (dotimes (i 200)
                                               (let ((name (format nil "TT-PKG-~D-~D" k i)))
                                                 (make-package name :use nil)
                                                 (export (intern "X" name) name)))
                                    :ok))))))
                     (list (mapcar #'egcl-thread:join-thread ts)
-                          (loop for k below 4 sum (loop for i below 20 count (find-package (format nil "TT-PKG-~D-~D" k i)))))))
+                          (loop for k below 4 sum (loop for i below 200 count (find-package (format nil "TT-PKG-~D-~D" k i)))))))
 
 ;; A thread sleeping in C does not hold up collections needed by others.
 (check "native-call" (let* ((usleep (egcl-ffi:foreign-symbol-pointer "usleep"))
