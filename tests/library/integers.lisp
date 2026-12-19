@@ -106,3 +106,8 @@
 (let ((i 0)) (list (if (plusp (incf i)) i :fail) (if (minusp (decf i 2)) i :fail) i))
 (handler-case (sign-check 'bad) (type-error () :type))
 (handler-case (if (minusp (complex 1 2)) :negative :other) (type-error () :type))
+(defun binary-distinct (x y) (list (/= x y) (funcall #'/= x y)))
+(mapcar #'binary-distinct (list 1 -2 1/2 0 #c(1 2) most-negative-fixnum (ash 1 90)) (list 2 -2 0.5 -0.0 #c(1 2) most-positive-fixnum (ash 1 90)))
+(let ((n 0)) (list (/= (incf n) (incf n)) n))
+(let ((n 0)) (handler-case (binary-distinct nil (incf n)) (type-error () n)))
+(list (/= 1) (/= 1 2 1) (/= 1 2 3))

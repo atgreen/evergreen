@@ -22,6 +22,36 @@ eeef5066. The runs used a shared x86-64 Linux host. Parts of the SBCL
 suite overlapped the baseline comparison on other CPU pairs. Compare
 implementations within the same experiment.
 
+## Two-argument numeric inequality
+
+![Compression cycles and instructions before and after specializing binary inequality](compression-distinct.svg)
+
+In ten profiled requests after eleven warmups, compression and decompression
+took 808 ms of user CPU per request in EGCL and 43 ms in SBCL. Of the 509 ms
+under Salza2, 369 ms reached COMPRESS, 272 ms reached LONGEST-MATCH and
+240 ms reached MATCH-LENGTH. Its two-byte comparison spent 173 ms in the
+general `/=` function, including rest argument handling. SBCL used direct
+byte loads and a comparison. The standalone MATCH-LENGTH bodies were
+198 bytes with no calls in SBCL and 1,291 bytes with 15 call sites in T2.
+
+After one warmup, [24 paired requests](compression-distinct-long.csv)
+on CPU 6 took a median 24.4% less time (paired bootstrap 95% interval
+19.7–30.3%). Separate medians were 1.346 s before, 0.969 s after and
+0.127 s for SBCL, leaving a 7.62× gap. The [shorter run](compression-distinct-wall.csv)
+on CPUs 0 and 4 was inconclusive (−10.8%, interval −25.7% to +14.4%).
+Both runs cycled through all six implementation orders on a shared host.
+
+[Hardware counters](compression-distinct-perf.csv) cover the main thread
+on CPU 2 after setup. Medians for requests 7–12 show 27.1% fewer cycles,
+23.4% fewer instructions and 67.1% fewer allocated bytes for compression.
+Babel cycles fell 0.2% while RSS rose 0.3%.
+CL-JSON cycles rose 1.6% and instructions rose 2.0%. A
+[second run](compression-distinct-reverse.csv) on CPU 4 with reversed
+startup order showed 1.4% fewer cycles and 1.0% fewer instructions.
+There was no consistent CL-JSON gain. Its warmed medians were still
+3.09× and 2.93× SBCL respectively. The separate full suite above
+predates this compiler change.
+
 ## Character case tests at e0cb96ed
 
 ![Case-preserving replacement and CL-JSON elapsed time](case-wall-e0cb96ed.svg)

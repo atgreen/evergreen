@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 412" width="800" height="412" role="img" aria-labelledby="title"><title id="title">Compression costs before and after specializing binary numeric inequality</title><rect width="800" height="412" rx="12" fill="#f6f8fa"/><g font-family="DejaVu Sans, sans-serif" fill="#182d42">
+<text x="26" y="38" font-size="24" font-weight="700">Compression  /  27% fewer cycles per round trip</text>
+<text x="26" y="65" font-size="15" font-weight="400">Salza2 + Chipz   ·   Median of requests 7–12   ·   Linux x86-64   ·   Lower is better</text>
+<text x="26" y="107" font-size="17" font-weight="700">Cycles (billions)</text>
+<text x="26" y="134" font-size="15" font-weight="400">EGCL before</text>
+<rect x="150" y="119" width="497.10" height="19" fill="#778ca0" rx="3"/>
+<text x="662" y="134" font-size="15" font-weight="700">2.088</text>
+<text x="26" y="164" font-size="15" font-weight="400">EGCL after</text>
+<rect x="150" y="149" width="362.17" height="19" fill="#007766" rx="3"/>
+<text x="662" y="164" font-size="15" font-weight="700">1.521</text>
+<text x="26" y="194" font-size="15" font-weight="400">SBCL</text>
+<rect x="150" y="179" width="45.47" height="19" fill="#945518" rx="3"/>
+<text x="662" y="194" font-size="15" font-weight="700">0.191</text>
+<text x="26" y="240" font-size="17" font-weight="700">Instructions (billions)</text>
+<text x="26" y="267" font-size="15" font-weight="400">EGCL before</text>
+<rect x="150" y="252" width="494.33" height="19" fill="#778ca0" rx="3"/>
+<text x="662" y="267" font-size="15" font-weight="700">12.853</text>
+<text x="26" y="297" font-size="15" font-weight="400">EGCL after</text>
+<rect x="150" y="282" width="378.71" height="19" fill="#007766" rx="3"/>
+<text x="662" y="297" font-size="15" font-weight="700">9.846</text>
+<text x="26" y="327" font-size="15" font-weight="400">SBCL</text>
+<rect x="150" y="312" width="31.00" height="19" fill="#945518" rx="3"/>
+<text x="662" y="327" font-size="15" font-weight="700">0.806</text>
+<text x="26" y="383" font-size="15" font-weight="700">EGCL allocation per request fell from 166.9 MB to 54.9 MB. Cycles remain 7.96× SBCL.</text>
+</g></svg>
