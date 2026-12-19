@@ -74,3 +74,13 @@
 (macrolet ((literal () '(+ 20 22))) (literal))
 (loop for i from 1 to 4 collect (loop for j from 1 to 4 when (> j i) do (loop-finish) collect j))
 (loop for i from 1 to 5 when (= i 3) do (loop-finish) finally (return i))
+
+;;; LIST* evaluates operands left to right, returns one value and shares
+;;; even a circular final argument without traversing it.
+(defun direct-list-star (x tail) (list* x (incf x) x tail))
+(defun singleton-list-star (x) (list* (values x 11)))
+(let* ((tail (list 5 6)) (result (direct-list-star 1 tail))) (list result (eq (cdddr result) tail)))
+(multiple-value-list (singleton-list-star 17))
+(let ((x (list 1))) (setf (cdr x) x) (eq (cddr (list* 2 3 x)) x))
+(list* (values) (values 2 3) (values 4 5))
+(locally (declare (notinline list*)) (list* 1 2 3))
