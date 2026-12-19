@@ -1,4 +1,40 @@
 # Application comparison with SBCL
+
+## Full collections after a checked request
+
+![Full collection times before and after checking marks first](mark-8c551e6d.svg)
+
+Checking the mark set before resolving a shared object's owner saved
+**24% and 25% after Babel** in two batches. This measures forced full
+collections. The [fresh application runs](mark-8c551e6d-fresh.csv)
+showed no clear change in elapsed time. CL-JSON still took **3.38×**
+as long as SBCL, about 1.10 seconds above the 2× target.
+
+| Fresh request, median ms | 8c551e6d | Mark first | SBCL | Paired change (95% interval) |
+|---|---:|---:|---:|---:|
+| CL-JSON | 2706 | 2701 | 800 | −0.9% (−13.0 to +31.4%) |
+| CL-PPCRE | 539 | 539 | 114 | +0.1% (−0.6 to +1.1%) |
+| Babel | 200 | 201 | 34 | +0.2% (−0.9 to +14.6%) |
+
+Each group used one of the six orders of the three builds. Intervals
+resample six paired percentage changes 10,000 times and take the
+2.5th and 97.5th percentiles of the median. With so few groups,
+the estimates are imprecise. [Warm runs](mark-8c551e6d-warm.csv)
+also showed no consistent win across two batches of four pairs.
+
+For the [collection timings](mark-8c551e6d-full.csv), discard warmup
+group zero. The first batch timed a single collection on CPUs 6–7.
+The repeat on CPUs 2–3 averaged five and reversed the order.
+CL-JSON and CL-PPCRE both had higher paired medians in the repeat
+(+5.7% and +7.7%), with intervals spanning zero.
+
+The [sharing check](mark-8c551e6d-graphs.csv) used a million slots
+pointing cyclically into a pool of one-element vectors holding their
+indices. Each process warmed up twice, then timed a full collection
+and checked alias identity and the last payload in all six groups.
+At 32 owners the paired median fell 33%. At 100,000 and 200,000
+owners the intervals included zero.
+
 ## Full suite at 8c551e6d
 
 ![Elapsed time, peak and retained memory across fourteen workloads](comparison.svg)

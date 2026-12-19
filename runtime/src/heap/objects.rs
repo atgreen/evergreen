@@ -1479,7 +1479,7 @@ impl Objects {
             .sum::<usize>()
     }
 
-    fn object_tag(value: usize) -> bool {
+    pub(super) fn object_tag(value: usize) -> bool {
         matches!(
             (value & TAG_MASK as usize) as u32,
             HEAP_TAG | INSTANCE_TAG | CALLABLE_TAG
