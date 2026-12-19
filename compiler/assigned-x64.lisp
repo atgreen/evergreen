@@ -729,10 +729,25 @@
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
   ;; Keep only facts from blocks that dominate the current access.
-  (let ((blocks (machine-function-blocks machine)) proofs known lists)
+  (let ((blocks (machine-function-blocks machine)) proofs known lists records)
     (dolist (block (cfg-blocks (machine-function-cfg machine)))
       (let (oldest previous prior)
         (dolist (op (aref blocks (bb-index block)))
+          ;; A successful leaf read proves the exact immutable layout
+          ;; for this SSA value. Reload the field, which may have changed.
+          (when (and (eq (machine-op-opcode op) :leaf)
+                     (eq (instruction-op (machine-op-source op)) :structure)
+                     (eq (car (instruction-immediate (machine-op-source op))) :read))
+            (unless records (setf records (make-hash-table :test #'eq)))
+            (let* ((inst (machine-op-source op))
+                   (layout (caar (third (instruction-immediate inst))))
+                   (owner (copy-source (first (machine-op-inputs op))))
+                   (check (gethash owner records)))
+              (if (and check (eql layout (car check)) (dominates-block-p (cdr check) block))
+                  (progn
+                    (unless proofs (setf proofs (make-hash-table)))
+                    (setf (gethash (instruction-id inst) proofs) :record))
+                  (setf (gethash owner records) (cons layout block)))))
           ;; CAR and CDR accept NIL. Reuse only the tag check, never
           ;; the field value or REQUIRE-CONS's separate NIL exclusion.
           (when (and (eq (machine-op-opcode op) :leaf)
@@ -922,6 +937,9 @@
                        (input 0 (second inputs))
                        (egcl.abi::mark-label c done)))
                     (:read
+                     (when (eq access-proof :record)
+                       (load-field 0 (- (* 8 (1+ index)) egcl.abi::+instance-tag+))
+                       (return-from encode-x64-leaf (finish r)))
                      ;; Both failures need the original object in RAX.
                      (let* ((id (caar variants))
                             (slot (or reader-error
