@@ -157,7 +157,7 @@
   ;; retaining element checks for lists and other vector layouts.
   (when (if (<= size 4096)
             (egcl-prim:copy-characters out pos seq start size)
-            (%replace-long-string out pos seq start size))
+            (%replace-long-vector out pos seq start size))
     (return-from %join-string-slice (+ pos size)))
   (let ((cells (listp seq)))
     (when cells (setf seq (%nthcdr start seq)))
@@ -755,7 +755,7 @@
     (%size (- n stop))
     (%size (- stop (%size start)))))
 
-(defun %replace-long-string (dest to source from n)
+(defun %replace-long-vector (dest to source from n)
   ;; Each primitive call handles overlap within its own block. Walk
   ;; backwards when a write could overwrite the next block's input.
   (let ((backwards (and (eq dest source) (> to from)))
@@ -763,10 +763,11 @@
     (loop while (plusp left) do
       (let* ((count (min 4096 left))
              (offset (if backwards (- left count) (- n left))))
-        (unless (egcl-prim:copy-characters dest (+ to offset) source (+ from offset) count)
-          ;; Flat strings cannot change size. A failed first probe leaves
+        (unless (or (egcl-prim:copy-characters dest (+ to offset) source (+ from offset) count)
+                    (egcl-prim:copy-octets dest (+ to offset) source (+ from offset) count))
+          ;; Flat vectors cannot change size. A failed first probe leaves
           ;; both sequences untouched for the general path.
-          (return-from %replace-long-string nil))
+          (return-from %replace-long-vector nil))
         (decf left count)))
     dest))
 
@@ -774,8 +775,9 @@
   (let ((n (%limit (%span dest start1 end1) (%span source start2 end2))))
     (when (and (>= n 8)
                (if (<= n 4096)
-                   (egcl-prim:copy-characters dest start1 source start2 n)
-                   (%replace-long-string dest start1 source start2 n)))
+                   (or (egcl-prim:copy-characters dest start1 source start2 n)
+                       (egcl-prim:copy-octets dest start1 source start2 n))
+                   (%replace-long-vector dest start1 source start2 n)))
       (return-from %replace dest))
     (let* ((src (if (listp source) (%nthcdr start2 source)))
            (dst (if (listp dest) (%nthcdr start1 dest)))
@@ -803,10 +805,9 @@
           (setf src (cdr src)))
         (return-from %subseq (%nreconc result nil))))
     (let* ((kind (%vector-kind seq)) (out (%allocate kind nil n)))
-      (unless (and (eq kind :string)
-                   (if (<= n 4096)
-                       (egcl-prim:copy-characters out 0 seq start n)
-                       (%replace-long-string out 0 seq start n)))
+      (unless (cond ((> n 4096) (%replace-long-vector out 0 seq start n))
+                    ((eq kind :string) (egcl-prim:copy-characters out 0 seq start n))
+                    ((eq kind :octets) (egcl-prim:copy-octets out 0 seq start n)))
         (dotimes (i n)
           (setf (aref out i) (aref seq (+ start i)))))
       out)))

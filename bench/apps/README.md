@@ -1,8 +1,63 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [suite](#latest-full-suite-at-fe28f929),
-[CL-JSON profiles](#cl-json-at-fe28f929), [gzip timings](#earlier-t2-compilation-at-fe28f929)
+New results appear first. Jump to the [gzip profile](#faster-gzip-round-trips-with-direct-array-reads-and-bulk-copies),
+[full suite](#latest-full-suite-at-fe28f929),
+[CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Faster gzip round trips with direct array reads and bulk copies
+
+After warmup, gzip round trips fell from **488 to 415 ms**. The paired
+reduction was **15.0%** (95% interval 14.6–15.4%). SBCL took 85 ms,
+leaving a 4.88× gap. The two CPU batches measured 14.6% and 15.7%
+savings independently.
+
+![Gzip profiles before and after the vector changes, with SBCL](vector-profile.svg)
+
+The [profiles](vector-profile.csv) cover ten checked requests after
+eleven warmups on CPUs 4–5. EGCL used frame pointers. Main-thread
+user CPU fell from 480 to 434 ms per request. Two changes account for
+most of the difference.
+
+* **REPLACE and SUBSEQ** fell from 42.7 to 2.0 ms. SBCL copies whole
+  words in its byte-vector routine. EGCL used to loop over individual
+  bytes. Flat octet vectors now use the existing bounded copy primitive
+  in blocks of up to 4,096 bytes, walking backwards for rightward
+  overlap. Other layouts retain the general fallback.
+* **Calls to AREF** fell from 18.8 ms to zero sampled time. Returning
+  a single array element could invoke the variable-argument entry
+  point. The compiler now emits the same checked read as in other
+  expressions. Chipz's N-LENGTH-EXTRA-BITS grew from 158 to 608 bytes
+  in T2 because it handles several layouts inline. SBCL uses 63 bytes
+  with a bounds check and a single 16-bit load.
+
+These two sampled paths shrank by about 60 ms. Other work offset about
+14 ms of that saving. Zero samples cannot rule out short calls or work
+inlined into callers. The inflate state machine still took 182 ms vs
+22 ms on SBCL. It includes the array reads.
+
+| Change | Warm gzip elapsed change | 95% interval | Instructions |
+|---|---:|---:|---:|
+| Direct reads | −4.1% | −5.2 to −1.0% | −3.4% |
+| Bulk copies | −7.8% | −12.8 to −4.9% | −12.6% |
+| Both | −12.2% | −14.5 to −8.4% | −16.1% |
+
+The table uses requests 1–18 after request zero on CPU 0 and, except
+for the copy-only run, CPU 4. The headline uses requests 31–60 in
+two longer runs on CPUs 2 and 4. The [elapsed samples](vector-elapsed.csv)
+rotate all six orders of fe28f929, the experimental build and SBCL
+on shared Linux x86-64 with startup files disabled. These measurements
+preceded the separate ocicl fixes in #1511. Intervals resample paired
+ratios 10,000 times with seed 302. Adjacent requests share a process.
+[Instruction counts](vector-counters.csv) come from separate main-thread
+runs on CPU 2, requests 7–12.
+
+Independent timings were inconclusive. With both changes, six warm
+pairs each gave CL-JSON +3.2% (−4.6 to +7.4%), CL-PPCRE +0.6%
+(−2.3 to +6.8%) and Babel −0.7% (−14.7 to +10.4%). CL-JSON took
+3.624 s vs 1.358 s on SBCL, still 2.67×. Four [fresh-process pairs](vector-controls.csv)
+on CPUs 0–1 gave startup +1.1%, compiling Alexandria −0.6% and
+CL-JSON +1.7%. All three changed direction between pairs.
 
 ## Latest full suite at fe28f929
 
