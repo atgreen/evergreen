@@ -1,5 +1,36 @@
 # Application comparison with SBCL
 
+## How long do young strings and other pointer-free objects survive?
+
+The [matched profiles](flame-warm-2afa2b82.svg) on the tree merged at
+42f6d13c put 654 ms of extra main-thread user CPU in collection. About
+45 ms went to hash insertion below the old object registry while
+scanning old pairs. Earlier disassembly at 9a925807
+showed SBCL copying unboxed objects with a region cursor. EGCL adds
+a registry entry per promoted object.
+
+A diagnostic build copied pointer-free eden objects for eight collections
+and promoted on the ninth. It tracked age by address, used 16 MiB
+buffers to prevent overflow and kept forwarded aliases on dirty cards.
+The [210 collections](leaf-age-42f6d13c.csv) cover two checked CL-JSON
+requests. We traced main-thread writes to exclude worker collections.
+Each row reports counts and bytes by collection age, starting at one.
+No eligible object overflowed the buffer. This measures retention under
+the modified policy. It cannot measure release speed or prove that every
+retained object is reachable from live roots.
+
+| Request | At second collection | Still copied at ninth | Retained | Bytes copied at ages 3–9 |
+|---|---:|---:|---:|---:|
+| 1 | 626,949 | 626,663 | 99.95% | 346,123,152 |
+| 2 | 633,335 | 632,200 | 99.82% | 336,259,808 |
+
+Each request had 105 collections. We followed objects first copied
+in collections 1–97 through eight further collections within that
+request. Counts never increased within a cohort. Delaying promotion
+seven collections would avoid only 286 and 1,135 entries in these
+groups, with more than 330 MB of further copying each time. The
+default promotion age stays unchanged.
+
 ## Unwinding at 42f6d13c
 
 ![Cycles when skipping redundant packet swaps](unwind-42f6d13c.svg)
