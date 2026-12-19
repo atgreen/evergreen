@@ -1399,12 +1399,12 @@
 
 (defun %close-wrapper (stream)
   ;; Composite streams do not own their constituents.
-  (cond ((%two-way-stream-p stream) (setf (%two-way-stream-closed stream) t))
+  (cond ((%output-p stream) (%close-output stream))
+        ((%two-way-stream-p stream) (setf (%two-way-stream-closed stream) t))
         ((%echo-stream-p stream) (setf (%echo-stream-closed stream) t))
         ((%synonym-stream-p stream) (setf (%synonym-stream-closed stream) t))
         ((%broadcast-stream-p stream) (setf (%broadcast-stream-closed stream) t))
         ((%concatenated-stream-p stream) (setf (%concatenated-stream-closed stream) t))
-        ((%output-p stream) (%close-output stream))
         ((%gray-stream-p stream) (return-from %close-wrapper (%gray :close stream)))
         (t (error 'type-error :datum stream :expected-type 'stream)))
   t)
