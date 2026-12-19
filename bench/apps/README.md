@@ -1,5 +1,46 @@
 # Application comparison with SBCL
 
+## Closing native output streams at 26d7bdf1
+
+![Warm access log and CL-JSON timings](close-wall-26d7bdf1.svg)
+
+[Elapsed samples](close-wall-26d7bdf1.csv) · [Hardware counters](close-controls-26d7bdf1.csv) · [CL-PPCRE repeat](close-recheck-26d7bdf1.csv)
+
+The [stream redactor](redact-output.lisp) opens a fresh output stream
+for each of 100,000 lines, replaces the client address, checks every
+result and closes the stream even on error. Checking native output
+before five composite stream types saved 3.2% in warm paired runs
+(95% bootstrap interval 1.9–4.3% faster). The medians were 69.3 ms
+before, 67.4 ms after and 34.8 ms on SBCL.
+
+CL-JSON showed no clear elapsed gain. The median paired change was
+−2.3% (−14.4% to +4.1%). Both first requests slowed, by 3.0% and
+4.3%. Warm medians were 3.953 s before and 3.995 s after versus 1.425 s
+on SBCL. At 2.80× SBCL, EGCL needs another 1.15 s to reach 2×.
+Both workloads used all six orders on CPUs 0–1 and 4–5 after warmup.
+
+In separate runs of five warm pairs on CPUs 2–3 and 4–5, CL-JSON
+cycles changed +0.13% and −0.71%, instructions −0.38% and −2.06%.
+Babel cycles changed +0.26% and −1.14%. CL-PPCRE cycles rose 1.19%
+and 0.01%, then fell 1.89% and 1.20% in fresh processes.
+
+![CL-JSON CPU gap before changing CLOSE](gap-603baabe.svg)
+
+[Matched flamegraphs](flame-warm-603baabe.svg) · [CPU by path](flame-warm-603baabe.csv)
+
+At 603baabe, decoding accounted for 1.211 s of extra user CPU time
+on request 12. Reading strings added 325 ms and handling keys added
+307 ms. Retrieving the accumulated text and closing its stream took
+84 ms in EGCL. CLOSE alone accounted for 45 ms, including 33 ms in
+%CLOSE-WRAPPER. The x86-64 T1 wrapper had 18 static call sites in
+2,346 bytes. SBCL’s native stream CLOSE method had one in 263 bytes.
+The counts cover different dispatch paths.
+
+Linux perf sampled the main thread at 997 Hz on CPUs 0–1 with EGCL
+frame pointers. EGCL had 4 unresolved leaves in 1,677 samples and
+SBCL 16 in 447. The chart scales samples by each thread’s user time.
+The small sample counts limit precision for individual callees.
+
 ## Avoiding a temporary substring at 603baabe
 
 ![Log redaction and CL-JSON elapsed times](slice-wall-603baabe.svg)

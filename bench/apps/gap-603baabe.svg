@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="460" viewBox="0 0 1300 460" font-family="DejaVu Sans,sans-serif" fill="#152c41"><title>Where the CPU gap comes from</title><rect width="1300" height="460" fill="#fafbfc"/>
+<text x="30.0" y="44" font-size="28" font-weight="700">CL-JSON  /  Extra CPU time by application path</text>
+<text x="30.0" y="79" font-size="16" font-weight="400">EGCL 603baabe minus SBCL 2.6.11 on request 12. Read from the bottom up. Hover for both measurements.</text>
+<g><title>All paths   EGCL 3.440 s   SBCL 0.850 s   Gap +2.590 s</title><rect x="30.00" y="326" width="1239.00" height="58" fill="#e8b371"/>
+<text x="36.0" y="348" font-size="15" font-weight="700">All paths</text>
+<text x="36.0" y="372" font-size="14" font-weight="400">+2.590 s</text>
+</g>
+<g><title>Decode   EGCL 1.481 s   SBCL 0.270 s   Gap +1.211 s</title><rect x="30.00" y="265" width="578.79" height="58" fill="#f3c58e"/>
+<text x="36.0" y="287" font-size="15" font-weight="700">Decode</text>
+<text x="36.0" y="311" font-size="14" font-weight="400">+1.211 s</text>
+</g>
+<g><title>Decode/Read string   EGCL 0.437 s   SBCL 0.112 s   Gap +0.325 s</title><rect x="30.00" y="204" width="154.47" height="58" fill="#f7d7b0"/>
+<text x="36.0" y="226" font-size="15" font-weight="700">Strings</text>
+<text x="36.0" y="250" font-size="14" font-weight="400">+0.325 s</text>
+</g>
+<g><title>Decode/Key   EGCL 0.377 s   SBCL 0.070 s   Gap +0.307 s</title><rect x="185.47" y="204" width="146.02" height="58" fill="#f7d7b0"/>
+<text x="191.5" y="226" font-size="15" font-weight="700">Object keys</text>
+<text x="191.5" y="250" font-size="14" font-weight="400">+0.307 s</text>
+</g>
+<g><title>Decode/Key/Convert   EGCL 0.271 s   SBCL 0.046 s   Gap +0.225 s</title><rect x="185.47" y="143" width="106.79" height="58" fill="#fae7d2"/>
+<text x="191.5" y="165" font-size="15" font-weight="700">Convert</text>
+<text x="191.5" y="189" font-size="14" font-weight="400">+0.225 s</text>
+</g>
+<g><title>Decode/Key/Intern   EGCL 0.072 s   SBCL 0.017 s   Gap +0.055 s</title><rect x="293.25" y="143" width="25.18" height="58" fill="#fae7d2"/>
+</g>
+<g><title>Decode/Key/Other   EGCL 0.035 s   SBCL 0.008 s   Gap +0.027 s</title><rect x="319.43" y="143" width="12.05" height="58" fill="#fae7d2"/>
+</g>
+<g><title>Decode/Parse number   EGCL 0.261 s   SBCL 0.023 s   Gap +0.238 s</title><rect x="332.49" y="204" width="112.80" height="58" fill="#f7d7b0"/>
+<text x="338.5" y="226" font-size="15" font-weight="700">Number</text>
+<text x="338.5" y="250" font-size="14" font-weight="400">+0.238 s</text>
+</g>
+<g><title>Decode/Other   EGCL 0.217 s   SBCL 0.042 s   Gap +0.176 s</title><rect x="446.29" y="204" width="83.07" height="58" fill="#f7d7b0"/>
+<text x="452.3" y="226" font-size="15" font-weight="700">Other</text>
+<text x="452.3" y="250" font-size="14" font-weight="400">+0.176 s</text>
+</g>
+<g><title>Decode/Token   EGCL 0.189 s   SBCL 0.023 s   Gap +0.166 s</title><rect x="530.36" y="204" width="78.43" height="58" fill="#f7d7b0"/>
+<text x="536.4" y="226" font-size="15" font-weight="700">Token</text>
+<text x="536.4" y="250" font-size="14" font-weight="400">+0.166 s</text>
+</g>
+<g><title>Encode   EGCL 1.352 s   SBCL 0.424 s   Gap +0.928 s</title><rect x="609.79" y="265" width="443.17" height="58" fill="#f3c58e"/>
+<text x="615.8" y="287" font-size="15" font-weight="700">Encode</text>
+<text x="615.8" y="311" font-size="14" font-weight="400">+0.928 s</text>
+</g>
+<g><title>Encode/Alist   EGCL 0.968 s   SBCL 0.217 s   Gap +0.751 s</title><rect x="609.79" y="204" width="358.76" height="58" fill="#f7d7b0"/>
+<text x="615.8" y="226" font-size="15" font-weight="700">Association lists</text>
+<text x="615.8" y="250" font-size="14" font-weight="400">+0.751 s</text>
+</g>
+<g><title>Encode/Alist/Member rest   EGCL 0.480 s   SBCL 0.120 s   Gap +0.360 s</title><rect x="609.79" y="143" width="171.45" height="58" fill="#fae7d2"/>
+<text x="615.8" y="165" font-size="15" font-weight="700">Member body</text>
+<text x="615.8" y="189" font-size="14" font-weight="400">+0.360 s</text>
+</g>
+<g><title>Encode/Alist/Key string   EGCL 0.324 s   SBCL 0.063 s   Gap +0.261 s</title><rect x="782.24" y="143" width="124.13" height="58" fill="#fae7d2"/>
+<text x="788.2" y="165" font-size="15" font-weight="700">Key string</text>
+<text x="788.2" y="189" font-size="14" font-weight="400">+0.261 s</text>
+</g>
+<g><title>Encode/Alist/Error   EGCL 0.098 s   SBCL 0.017 s   Gap +0.081 s</title><rect x="907.36" y="143" width="37.95" height="58" fill="#fae7d2"/>
+</g>
+<g><title>Encode/Alist/Other   EGCL 0.066 s   SBCL 0.017 s   Gap +0.049 s</title><rect x="946.31" y="143" width="22.23" height="58" fill="#fae7d2"/>
+</g>
+<g><title>Encode/Other   EGCL 0.219 s   SBCL 0.068 s   Gap +0.151 s</title><rect x="969.54" y="204" width="71.31" height="58" fill="#f7d7b0"/>
+<text x="975.5" y="226" font-size="15" font-weight="700">Other</text>
+</g>
+<g><title>Encode/Error   EGCL 0.164 s   SBCL 0.139 s   Gap +0.025 s</title><rect x="1041.85" y="204" width="11.11" height="58" fill="#f7d7b0"/>
+</g>
+<g><title>GC   EGCL 0.535 s   SBCL 0.137 s   Gap +0.398 s</title><rect x="1053.96" y="265" width="189.77" height="58" fill="#cfdaef"/>
+<text x="1060.0" y="287" font-size="15" font-weight="700">GC</text>
+<text x="1060.0" y="311" font-size="14" font-weight="400">+0.398 s</text>
+</g>
+<g><title>Other   EGCL 0.066 s   SBCL 0.015 s   Gap +0.050 s</title><rect x="1244.73" y="265" width="23.14" height="58" fill="#f3c58e"/>
+</g>
+<g><title>Missing RUN   EGCL 0.006 s   SBCL 0.004 s   Gap +0.002 s</title><rect x="1268.87" y="265" width="0.13" height="58" fill="#f3c58e"/>
+</g>
+<text x="30.0" y="420" font-size="15" font-weight="400">Width represents absolute differences at the leaves. Green favors EGCL. Blue shows collection, separated from its callers.</text>
+<text x="30.0" y="445" font-size="15" font-weight="400">Signed totals include unmatched samples. Each profile uses its own measured main-thread user CPU time.</text>
+</svg>
