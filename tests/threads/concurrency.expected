@@ -1,0 +1,13 @@
+semaphore (T "s" 1 0 NIL NIL 3 0 0)
+semaphore-thread-symbols (T T)
+notification (NIL 0 T :ALREADY-SET NIL)
+bad-count :TYPE-ERROR
+semaphore-wake (0 0)
+semaphore-contention ((:OK :OK :OK :OK) (:OK :OK :OK :OK) 40000 0 0)
+queue (T "q" 4 (1 2 NIL 3) (1 T) (2 T) (NIL T) (3 T) (NIL NIL) T)
+queue-threads (20000 T 199990000)
+mailbox (T "m" 4 (A B NIL C) (A T) (B T) (NIL) (C) (NIL NIL) (NIL NIL) T)
+mailbox-wait (:HELLO T)
+mailbox-pipeline (3000 8995500500)
+gate (T "g" NIL NIL T NIL T T NIL)
+gate-wake (T T T)

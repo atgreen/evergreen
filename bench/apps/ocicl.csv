@@ -7,3 +7,6 @@ global-vars, ghcr.io/ocicl/global-vars@sha256:d197e871c9c9abc4bf31b1186f5fd28f0c
 trivial-garbage, ghcr.io/ocicl/trivial-garbage@sha256:a85dcf4110ad60ae9f6c70970acceb2bf12402ce5326891643d35506059afb1d, trivial-garbage-20240503-3474f64/trivial-garbage.asd
 bordeaux-threads, git+https://github.com/atgreen/bordeaux-threads@2f736ed7ef61d1856f2c6a5aefde9a5ee7b3b66f#ref=2f736ed7ef61d1856f2c6a5aefde9a5ee7b3b66f, bordeaux-threads-2f736ed/bordeaux-threads.asd
 ironclad, git+https://github.com/sharplispers/ironclad@f6519450b47a7648f837126e9f269857033e352a#ref=f6519450b47a7648f837126e9f269857033e352a, ironclad-f651945/ironclad.asd
+chipz, ghcr.io/ocicl/chipz@sha256:0fcb137c11e22325a7c0917913dede9f1cab93de879024225eb7081390cb26b6, chipz-20260821-4ce0bc5/chipz.asd
+salza2, ghcr.io/ocicl/salza2@sha256:0f9d930524b469e1442372a6e12b26742d9e6a1144e6a455006943190d1ea71e, salza2-2.1/salza2.asd
+trivial-gray-streams, git+https://github.com/atgreen/trivial-gray-streams@0554d306864d252985c23923ef872a1b177894a6, trivial-gray-streams-0554d30/trivial-gray-streams.asd

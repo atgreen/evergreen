@@ -297,12 +297,40 @@ it, so a reader never pairs one class with another's slot offset.
 ### Atomics
 
 EGCL-EXT:CAS runs a sequentially consistent hardware compare-and-swap
-on CAR, CDR, FIRST, REST and SVREF places and returns the value it saw.
-A successful swap applies the store barriers. ATOMIC-INCF and
-ATOMIC-DECF retry it and return the previous value, as in SBCL. Other
-places still serialize through one lock and are not atomic against
-plain stores. Compiled code calls the runtime; an inline LOCK CMPXCHG
+on CAR, CDR, FIRST, REST and SVREF places, on writable DEFSTRUCT slot
+accessors whose slot is not a raw DOUBLE-FLOAT, and on SLOT-VALUE of an
+ordinary STANDARD-CLASS instance (instance or class allocation), and
+returns the value it saw. A structure place checks the object's type
+and the slot's declared type, as the slot's writer would. A successful
+swap applies the store barriers. ATOMIC-INCF and ATOMIC-DECF retry it
+and return the previous value, as in SBCL. Other places, including
+SLOT-VALUE of conditions, classes, funcallable instances and structures,
+still serialize through one lock and are not atomic against plain
+stores. ATOMIC-INCF and ATOMIC-DECF accept those places too. A class
+redefinition that moves an instance's slots while a swap runs can lose
+that swap. Compiled code calls the runtime; an inline LOCK CMPXCHG
 is planned.
+
+### EGCL-CONCURRENCY
+
+`lisp/concurrency.lisp` builds SB-THREAD's semaphores and
+SB-CONCURRENCY's queues, mailboxes and gates on EGCL-THREAD. Load it
+with `(require :egcl-concurrency)` or `:depends-on ("egcl-concurrency")`;
+it is already in the image. EGCL-THREAD exports the semaphore operations
+too, as SB-THREAD does.
+
+| Object | Operations |
+|---|---|
+| Semaphore | `MAKE-SEMAPHORE`, `SIGNAL-SEMAPHORE`, `WAIT-ON-SEMAPHORE` (`:n`, `:timeout`, `:notification`), `TRY-SEMAPHORE`, `SEMAPHORE-COUNT`, `SEMAPHORE-WAITCOUNT`, semaphore notifications |
+| Queue | `MAKE-QUEUE`, `ENQUEUE`, `DEQUEUE` (value and found-p), `QUEUE-COUNT`, `QUEUE-EMPTY-P`, `LIST-QUEUE-CONTENTS` |
+| Mailbox | `MAKE-MAILBOX`, `SEND-MESSAGE`, `RECEIVE-MESSAGE` (`:timeout`), `RECEIVE-MESSAGE-NO-HANG`, `RECEIVE-PENDING-MESSAGES`, `MAILBOX-COUNT`, `LIST-MAILBOX-MESSAGES` |
+| Gate | `MAKE-GATE`, `OPEN-GATE`, `CLOSE-GATE`, `WAIT-ON-GATE` (`:timeout`), `GATE-OPEN-P` |
+
+Each object guards its state with one mutex and waits on one condition
+variable. Results match SBCL's, but the queue is not lock-free as
+SB-CONCURRENCY's is. A wait returns `NIL` (and `NIL` for found-p) when
+its timeout passes. tests/threads/concurrency.lisp checks the results
+and exact hand-off counts under contention.
 
 ### Memory model
 

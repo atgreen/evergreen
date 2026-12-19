@@ -204,6 +204,6 @@ with tempfile.TemporaryDirectory() as tmp:
         start += length
         stamp = ns
     assert start == len(dump) and len(sizes) == 2
-    assert lines[3] == f"(:TIER 1 :INVOCATIONS 2 :CODE-BYTES {sizes[0]} :REASON :RESIDENT-BASELINE)"
+    assert lines[3] == f"(:TIER 1 :INVOCATIONS 2 :CODE-BYTES {sizes[0]} :REASON :RESIDENT-BASELINE :ARITY (1 . 1))"
     assert frozen == linked, (frozen, linked)
     print(f"Matched {i} perf code records, redefinition, FASL counters and CLOS profiles")

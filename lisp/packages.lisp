@@ -609,7 +609,12 @@
                         ((eq tier 2) :optimized)
                         ((eq (%native-body body 3) 1) :resident-baseline)
                         ((not calls) :entry-counter-disabled)
-                        (t :baseline-installed)))))
+                        (t :baseline-installed))
+          ;; (REQUIRED . MAXIMUM), with NIL for &REST or &KEY.
+          :arity (let ((arity (%native-body body 5)))
+                   (and (integerp arity)
+                        (let ((max (ash arity -20)))
+                          (cons (logand arity 1048575) (if (eql max 1048575) nil max))))))))
 
 ;;; Threads may define the same function at once, for example by loading
 ;;; one file together. Installing and confirming a body is atomic, so a
