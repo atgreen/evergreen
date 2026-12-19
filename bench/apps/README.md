@@ -1,9 +1,115 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to the [gzip profile](#faster-gzip-round-trips-with-direct-array-reads-and-bulk-copies),
+New results appear first. Jump to the [instruction audit](#cl-json-instruction-audit-at-976beac7),
+[gzip profile](#faster-gzip-round-trips-with-direct-array-reads-and-bulk-copies),
 [full suite](#latest-full-suite-at-fe28f929),
-[CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
+[previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## CL-JSON instruction audit at 976beac7
+
+**EGCL retired 29.69 billion instructions per round trip. SBCL retired
+8.84 billion.** Both averaged about 3.3 instructions per cycle. The
+largest identified differences were explicit stack moves and runtime
+support for dynamic bindings and control flow. Neither difference
+directly measures the time a compiler change would save.
+
+![CL-JSON retired instructions across all callers](audit-976beac7.svg)
+
+| Build | Elapsed | User cycles | Instructions | T2 map entries |
+|---|---:|---:|---:|---:|
+| T1 only | 4.828 s | 10.95 B | 34.73 B | 0 |
+| Default EGCL | 3.650 s | 8.75 B | 29.69 B | 71 |
+| Broader promotion | 3.945 s | 9.23 B | 29.80 B | 103 |
+| SBCL 2.6.11 | 1.434 s | 2.64 B | 8.84 B | — |
+
+These [main-thread counters](audit-counters-976beac7.csv) and elapsed
+medians cover checked requests 12–14 in a single process per build,
+in order of default, SBCL, broader promotion and T1. Default EGCL took
+2.55× SBCL's time, about 0.78 s above the 2× target. All builds skipped
+startup files. The host was shared. We used CPUs 4–5 for setup and
+pinned the application thread to CPU 4 for the counters.
+
+The broader build retained sequence and stream functions of up to
+256 Core operations. It cut estimated stack moves from 4.04 to 3.71
+billion but did not cut total instructions. Across six [unprofiled
+pairs](audit-wall-976beac7.csv) rotating all three orders and their
+reverses after request zero, the paired change was −3.75% for JSON
+(95% interval −9.55 to +1.84%) and −1.51% for CL-PPCRE (−6.25 to
++5.94%). Intervals resample paired changes 10,000 times with seed
+302. These earlier requests and the later counter runs measure
+different stages of promotion. We kept the default policy.
+
+![Warm call stacks and phase gaps](flame-warm-976beac7.svg)
+
+The [phase comparison](flame-warm-976beac7.csv) shows 1.080 s excess
+in decoding, 1.014 s in encoding and 0.490 s in collection. The
+[20 hottest functions](audit-hot-976beac7.csv) by self time cover 704
+of 1,845 EGCL samples (38.2%). They account for 37.2% of the separate
+retired instruction samples. The rest of the request matters.
+
+| Installed caller | EGCL T2 bytes / calls | SBCL bytes / calls |
+|---|---:|---:|
+| ENCODE-OBJECT-MEMBER | 1,203 / 12 | 394 / 6 |
+| ENCODE-JSON-ALIST | 2,223 / 38 | 910 / 11 |
+| ENCODE-JSON-LIST-GUESSING-ENCODER | 4,513 / 71 | 1,344 / 9 |
+| DECODE-JSON-STRING | 5,619 / 50 | 2,076 / 21 |
+
+Static calls include cold exits. In EGCL the object member entry
+reserves 96 bytes and writes argument counts to two stack slots.
+The list encoder invokes the runtime for bindings and recovery.
+SBCL updates the thread's binding stack in generated code. In the
+EGCL profile, the control helper alone took 248 ms, including 75 ms
+directly under the guessing encoder and 43 ms under the alist encoder.
+
+### Interpreting the instruction gap
+
+The [breakdown](audit-causes-976beac7.csv) assigns each sample once.
+A separate request 15 sampled every 500,009 retired user instructions
+with perf on the application thread. We scaled the 59,368 EGCL and
+17,588 SBCL samples by measured counter medians. Native functions
+are grouped by symbol. For generated code, objdump decoded installed
+bytes starting at function entries. Sixteen SBCL samples fell between
+decoded boundaries. CPU estimates use the independent request 12
+profiles above (1,845 and 582 samples at a requested 997 Hz). The
+asterisk marks the frame-pointer EGCL build with the vector changes
+before #1511. Counters use the integrated build. CPU samples can
+land after a stall, so individual instruction timings are approximate.
+
+* **Stack traffic.** Explicit MOV and VMOV instructions referencing
+  RBP or RSP account for 3.37 billion excess instructions. T1 supplied
+  4,724 of EGCL's 8,069 stack samples. The rest came from T2. This
+  includes argument homes, live GC roots and spills. Eliminating a
+  quarter of the 689 ms sampled excess would be worth roughly 172 ms
+  if time scaled proportionally. The broader trial shows why that
+  assumption needs testing.
+* **Control and bindings.** EGCL spent 433 ms in the named helpers.
+  Saving 7–23% there would mean 30–100 ms. Check the frequent paths
+  for work shared with uncommon operations. SBCL's inline costs are
+  distributed among other rows. A zero in this row means no matching
+  helper samples.
+* **Checks, calls and arguments.** Comparisons include type tests and
+  loop conditions. Calls and frames include pushes, pops and returns.
+  Packet helpers include rest arguments, keywords and multiple values.
+  Arithmetic helpers exclude inline arithmetic. The samples cannot
+  reliably divide these costs further or establish recoverable time.
+* **Allocation and GC.** A separate [creation-site probe](audit-sites-976beac7.csv)
+  sampled every 2,039th variable-sized object placement in request 12.
+  It excludes conses and paths bypassing the two placement routines.
+  Opening buffered streams accounted for 1,673 of 5,340 JSON samples.
+  The decoder's stream accumulator contributed 780 of those, and
+  encoding keys and other values to strings contributed 410. CL-PPCRE
+  showed a different pattern, with sequence allocation leading at
+  193 of 656 samples. A stream passed to user code may escape. Only
+  eliminate temporary objects where identity and lifetime permit it.
+  The native GC row excludes shared helpers and library copies that
+  the full stack profile includes under collection.
+
+The 4.09 billion excess instructions in other native code are still
+unattributed by cause. Neither the counts nor the sensitivity estimates
+establish a 10% end-to-end win. Test changes separately and compare
+unprofiled elapsed time against the predictions.
+
 
 ## Faster gzip round trips with direct array reads and bulk copies
 
