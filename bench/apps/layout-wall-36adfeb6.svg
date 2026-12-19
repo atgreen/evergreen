@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="500" viewBox="0 0 920 500"><title>Paired warm requests after T2 layout checks</title><rect width="920" height="500" fill="#f7fafc"/><g font-family="DejaVu Sans,sans-serif" fill="#163149">
+<text x="30" y="44" font-size="26" font-weight="700">T2 structure checks   /   36adfeb6</text>
+<text x="30" y="77" font-size="17" font-weight="400">Warm requests on Linux x86-64   ·   Median elapsed seconds   ·   Lower is better</text>
+<text x="30" y="126" font-size="19" font-weight="700">Redact 100,000 log lines</text>
+<text x="422" y="126" font-size="16" font-weight="700">48 pairs    -2.80%    (95% CI -3.16% to -2.31%)</text>
+<text x="30" y="160" font-size="15" font-weight="400">EGCL before</text>
+<rect x="165" y="144" width="565.00" height="21" rx="3" fill="#708399"/>
+<text x="750" y="160" font-size="16" font-weight="700">0.1498 s</text>
+<text x="30" y="194" font-size="15" font-weight="400">EGCL after</text>
+<rect x="165" y="178" width="549.25" height="21" rx="3" fill="#00776a"/>
+<text x="750" y="194" font-size="16" font-weight="700">0.1456 s</text>
+<text x="30" y="228" font-size="15" font-weight="400">SBCL</text>
+<rect x="165" y="212" width="223.61" height="21" rx="3" fill="#a75b20"/>
+<text x="750" y="228" font-size="16" font-weight="700">0.0593 s</text>
+<text x="30" y="298" font-size="19" font-weight="700">CL-JSON round trip</text>
+<text x="422" y="298" font-size="16" font-weight="700">12 pairs    +0.82%    (95% CI -4.17% to +5.18%)</text>
+<text x="30" y="332" font-size="15" font-weight="400">EGCL before</text>
+<rect x="165" y="316" width="535.63" height="21" rx="3" fill="#708399"/>
+<text x="750" y="332" font-size="16" font-weight="700">3.7140 s</text>
+<text x="30" y="366" font-size="15" font-weight="400">EGCL after</text>
+<rect x="165" y="350" width="565.00" height="21" rx="3" fill="#00776a"/>
+<text x="750" y="366" font-size="16" font-weight="700">3.9177 s</text>
+<text x="30" y="400" font-size="15" font-weight="400">SBCL</text>
+<rect x="165" y="384" width="207.21" height="21" rx="3" fill="#a75b20"/>
+<text x="750" y="400" font-size="16" font-weight="700">1.4368 s</text>
+<text x="30" y="457" font-size="15" font-weight="400">Each workload has its own scale. Bars show separate medians. The intervals use paired ratios.</text>
+<text x="30" y="482" font-size="15" font-weight="400">The redaction improvement was consistent. CL-JSON elapsed time remained inconclusive.</text>
+</g></svg>

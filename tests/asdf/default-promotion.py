@@ -192,14 +192,14 @@ def check_saved_streams(call, dump, disabled):
         if not disabled:
             check_frame(dump, marker)
     if not disabled:
-        # Direct reads share a layout proof. The mutable cursor still
-        # uses one linked writer with an old-to-young barrier.
+        # The predicate and linked writer each check the layout once.
+        # The reads reuse the predicate. Keep the writer barrier.
         code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
                    for i in range(len(code) - 9)) == 1
         assert code.count(bytes.fromhex("c6 04 0e 01")) == 1
         start = code.index(bytes.fromhex("81 78 fb"))
-        assert code.count(code[start:start+7]) == 3
+        assert code.count(code[start:start+7]) == 2, code.count(code[start:start+7])
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\x s) '
                 r'(write-string "" s) (egcl-ext:gc :full t) '
                 r'(list (fresh-line s) (fresh-line s) (length (get-output-stream-string s)) '

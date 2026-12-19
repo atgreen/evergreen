@@ -725,6 +725,35 @@
            (and test (eq :branch-nil (instruction-op test))
                 (eq owner (copy-source (first (instruction-inputs test)))))))))
 
+(defun x64-tested-layout-p (block owner layout)
+  ;; Resolve a join only if every incoming value passed the exact
+  ;; predicate. Never infer a layout from an untaken test or a subtype
+  ;; union. Bound the search and stop at transfers and backedges.
+  (let ((budget 16))
+    (labels ((hit (from name)
+               (let ((branch (car (last (bb-instructions from)))))
+                 (when (and branch (eq :branch-nil (instruction-op branch)))
+                   (let ((test (ssa-name-origin (copy-source (first (instruction-inputs branch))))))
+                     (and (instruction-p test) (eq :structure (instruction-op test))
+                          (eq :test (first (instruction-immediate test)))
+                          (let ((variants (third (instruction-immediate test))))
+                            (and (eql layout (caar variants)) (null (cdr variants))))
+                          (eq name (copy-source (first (instruction-inputs test)))))))))
+             (incoming (b name)
+               (let ((position (and (eq (ssa-name-block name) b)
+                                    (position name (bb-parameters b)))))
+                 (and (bb-incoming b)
+                      (or position (not (eq (ssa-name-block name) b)))
+                      (loop for edge in (bb-incoming b)
+                            for from = (arc-from edge)
+                            for source = (if position (copy-source (nth position (arc-arguments edge))) name)
+                            always (and (plusp (decf budget))
+                                        (< (bb-index from) (bb-index b))
+                                        (member (arc-kind edge) '(:jump :next))
+                                        (or (and (eq :next (arc-kind edge)) (hit from source))
+                                            (incoming from source))))))))
+      (incoming block owner))))
+
 (defun x64-access-proofs (machine schedule)
   ;; A successful SVREF proves a fixed simple-vector layout and a
   ;; minimum length for this SSA value. A failed check never rejoins.
@@ -743,11 +772,11 @@
                    (layout (caar (third (instruction-immediate inst))))
                    (owner (copy-source (first (machine-op-inputs op))))
                    (check (gethash owner records)))
-              (if (and check (eql layout (car check)) (dominates-block-p (cdr check) block))
-                  (progn
-                    (unless proofs (setf proofs (make-hash-table)))
-                    (setf (gethash (instruction-id inst) proofs) :record))
-                  (setf (gethash owner records) (cons layout block)))))
+              (let ((known (and check (eql layout (car check)) (dominates-block-p (cdr check) block))))
+                (when (or known (x64-tested-layout-p block owner layout))
+                  (unless proofs (setf proofs (make-hash-table)))
+                  (setf (gethash (instruction-id inst) proofs) :record))
+                (unless known (setf (gethash owner records) (cons layout block))))))
           ;; CAR and CDR accept NIL. Reuse only the tag check, never
           ;; the field value or REQUIRE-CONS's separate NIL exclusion.
           (when (and (eq (machine-op-opcode op) :leaf)
