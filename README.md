@@ -226,6 +226,12 @@ The Ironclad port can use EGCL-EXT block operations for AES, GHASH, SHA-2
 and Keccak. The AES implementation uses secret-dependent table lookups.
 Avoid these primitives where timing or cache side channels are a concern.
 
+`(egcl-ext:os-random-bytes n)` returns a fresh `(unsigned-byte 8)` vector of
+`n` bytes from the operating system's cryptographic generator.
+`(egcl-ext:fill-random-bytes vector :start s :end e)` fills part of an
+existing one. `(make-random-state t)` seeds from the same source. The
+`*random-state*` a process starts with is the same in every run.
+
 ## Garbage collection
 
 **Timber** is the default generational collector. It pauses Lisp during

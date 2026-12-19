@@ -285,7 +285,7 @@
                                         "%ARRAY-DIMENSIONS" "%ARRAY-DISPLACEMENT" "%DISPLACED" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
                                         "%VECTOR-PUSH" "%VECTOR-PUSH-EXTEND" "%VECTOR-POP" "%BIT" "%SBIT" "%SET-BIT" "%SET-SBIT"
                                         "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"
-                                        "%MAKE-MD-ARRAY" "%MD-AREF" "%MD-SET-AREF"
+                                        "%MAKE-MD-ARRAY" "%MD-AREF" "%MD-SET-AREF" "%MD-AREF2" "%MD-SET-AREF2"
                                         "%MD-TOTAL-SIZE" "%MD-ROW-MAJOR-AREF" "%MD-SET-ROW-MAJOR-AREF"))
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR" "%DECLARED-TYPE-ERROR"

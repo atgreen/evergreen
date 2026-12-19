@@ -241,6 +241,7 @@
     (:write-sequence (stream-write-sequence stream (first args) (second args) (third args)))
     (:write-byte (stream-write-byte stream (first args)))
     (:start-line-p (stream-start-line-p stream))
+    (:line-column (stream-line-column stream))
     (:fresh-line (stream-fresh-line stream))
     (:finish-output (stream-finish-output stream))
     (:force-output (stream-force-output stream))

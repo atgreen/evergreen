@@ -256,8 +256,9 @@ def check_initializer(work, call, dump, disabled):
 def check_saved_numbers(call, dump, disabled):
     marker = b"T2:EGCL-NUMBERS::%ASH\0"
 
+    # Fixnum shifts are open-coded; a bignum operand still calls %ASH.
     def shifts(n):
-        assert call(f"(let ((k -1)) (loop repeat {n} sum (ash 42 k)))") == str(n * 21)
+        assert call(f"(let ((k -1) (v (expt 2 70))) (loop repeat {n} sum (ash v k)))") == str(n * 2**69)
 
     shifts(256)
     assert not installed(dump, marker)

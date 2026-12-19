@@ -136,6 +136,24 @@
   (let ((index (%md-index array subscripts)))
     (setf (aref (%md-storage array) index) value)))
 
+;;; Two subscripts, the common case, without a subscript list. Anything
+;;; unusual, including every error, takes the general path.
+(defun %md-index2 (array i j)
+  (and (%array-p array)
+       (let* ((dimensions (%md-dimensions array)) (rest (cdr dimensions)))
+         (and rest (null (cdr rest))
+              (typep i '(integer 0 4294967293)) (%below i (car dimensions))
+              (typep j '(integer 0 4294967293)) (%below j (car rest))
+              (+ (* i (car rest)) j)))))
+
+(defun %md-aref2 (array i j)
+  (let ((index (%md-index2 array i j)))
+    (if index (aref (%md-storage array) index) (%md-aref array i j))))
+
+(defun %md-set-aref2 (array value i j)
+  (let ((index (%md-index2 array i j)))
+    (if index (setf (aref (%md-storage array) index) value) (%md-set-aref array value i j))))
+
 (defun %md-total-size (array)
   (if (%array-p array) (length (%md-storage array)) (array-total-size array)))
 

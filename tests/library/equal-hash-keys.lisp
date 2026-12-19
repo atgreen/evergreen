@@ -1,0 +1,7 @@
+(let ((h (make-hash-table :test 'equal))) (dotimes (i 100) (setf (gethash i h) (* i i))) (list (gethash 7 h) (gethash 99 h) (gethash 100 h) (hash-table-count h)))
+(let ((h (make-hash-table :test 'equal))) (setf (gethash 'a h) 1 (gethash :b h) 2 (gethash #\c h) 3 (gethash nil h) 4) (list (gethash 'a h) (gethash :b h) (gethash #\c h) (gethash nil h) (gethash #\C h)))
+(let ((h (make-hash-table :test 'equal))) (setf (gethash 1.5d0 h) 1 (gethash (expt 2 80) h) 2 (gethash 1/3 h) 3) (list (gethash 1.5d0 h) (gethash (expt 2 80) h) (gethash 1/3 h) (gethash 1.5 h)))
+(let ((h (make-hash-table :test 'equal))) (setf (gethash #p"/tmp/a.lisp" h) 1 (gethash "x" h) 2 (gethash '(1 a) h) 3) (list (gethash (pathname "/tmp/a.lisp") h) (gethash (copy-seq "x") h) (gethash (list 1 'a) h)))
+(let ((h (make-hash-table :test 'equalp))) (setf (gethash #\a h) 1 (gethash 'sym h) 2 (gethash 1 h) 3 (gethash "AbC" h) 4) (list (gethash #\A h) (gethash 'sym h) (gethash 1.0 h) (gethash "abc" h)))
+(list (equal 1 1) (equal 1 1.0) (equal 'a 'a) (equal #\a #\A) (equal 1.5d0 1.5d0) (equal (expt 2 70) (expt 2 70)) (equal #p"/a" #p"/a") (equal #p"/a" "/a") (equal 'a #p"/a"))
+(equalp #p"/a" #p"/a")

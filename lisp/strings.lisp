@@ -48,7 +48,26 @@
     (16 . "Dle") (17 . "Dc1") (18 . "Dc2") (19 . "Dc3") (20 . "Dc4")
     (21 . "Nak") (22 . "Syn") (23 . "Etb") (24 . "Can") (25 . "Em")
     (26 . "Sub") (27 . "Esc") (28 . "Fs") (29 . "Gs") (30 . "Rs") (31 . "Us")
-    (32 . "Space") (127 . "Rubout")))
+    (32 . "Space") (127 . "Rubout")
+    ;; The C1 controls, unnamed ones in hexadecimal, and no-break space.
+    (128 . "U80") (129 . "U81") (130 . "Break-Permitted") (131 . "No-Break-Permitted")
+    (132 . "U84") (133 . "Next-Line") (134 . "Start-Selected-Area")
+    (135 . "End-Selected-Area") (136 . "Character-Tabulation-Set")
+    (137 . "Character-Tabulation-With-Justification") (138 . "Line-Tabulation-Set")
+    (139 . "Partial-Line-Forward") (140 . "Partial-Line-Backward")
+    (141 . "Reverse-Linefeed") (142 . "Single-Shift-Two") (143 . "Single-Shift-Three")
+    (144 . "Device-Control-String") (145 . "Private-Use-One") (146 . "Private-Use-Two")
+    (147 . "Set-Transmit-State") (148 . "Cancel-Character") (149 . "Message-Waiting")
+    (150 . "Start-Guarded-Area") (151 . "End-Guarded-Area") (152 . "Start-String")
+    (153 . "U99") (154 . "Single-Character-Introducer")
+    (155 . "Control-Sequence-Introducer") (156 . "String-Terminator")
+    (157 . "Operating-System-Command") (158 . "Privacy-Message")
+    (159 . "Application-Program-Command") (160 . "NO-BREAK_SPACE")))
+
+;;; Other names the reader and NAME-CHAR accept.
+(defun %char-aliases ()
+  '((0 . "Null") (7 . "Bell") (8 . "Bs") (10 . "Linefeed") (10 . "Lf") (12 . "Ff")
+    (13 . "Cr") (27 . "Escape") (32 . "Sp") (127 . "Delete") (127 . "Del")))
 
 ;;; SBCL's names for the C1 controls, #x80 to #x9F. NIL keeps UXX.
 (defvar *c1-names*
@@ -75,12 +94,9 @@
 (defun %name-char (name)
   (let* ((text (string name))
          (entry (%assoc-scan (lambda (s) (%string-equal s text)) (%char-names) nil t nil)))
+    (unless entry
+      (setf entry (%assoc-scan (lambda (s) (%string-equal s text)) (%char-aliases) nil t nil)))
     (cond (entry (code-char (car entry)))
-          ((%string-equal text "Linefeed") (code-char 10))
-          ((%string-equal text "Null") (code-char 0))
-          ((%string-equal text "Escape") (code-char 27))
-          ((%string-equal text "Delete") (code-char 127))
-          ((%string-equal text "Bell") (code-char 7))
           ;; U+XXXX and UXXXX spell a code point in hexadecimal.
           ((and (> (length text) 1) (%char-equal (char text 0) #\U))
            (let* ((start (if (eq (char text 1) #\+) 2 1))

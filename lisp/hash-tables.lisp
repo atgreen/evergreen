@@ -183,7 +183,13 @@
                      (if result (eq result 1) (%equal-string-blocks a b n)))))))
             ;; Distinct symbols and packages compare by identity.
             ((or (symbolp a) (packagep a)) nil)
+            ;; Only structured objects can be pathnames.
+            ((%atomic-key-p a) (%eql a b))
             (t (or (%eql a b) (%equal-pathnames a b)))))))
+
+;;; Keys that EQUAL compares as EQL and that are never pathnames.
+(defun %atomic-key-p (x)
+  (or (typep x 'fixnum) (symbolp x) (characterp x) (numberp x)))
 
 ;;; Pathnames are EQUAL when their components are (CLHS EQUAL). The
 ;;; pathname library is reached through its symbols, so units without it
@@ -219,7 +225,7 @@
                 (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
           ;; Package documentation keys contain both a package and a symbol.
           ;; Hash them without consulting the registry that owns the table.
-          (if (or (symbolp key) (packagep key))
+          (if (or (symbolp key) (packagep key) (%atomic-key-p key))
               (%key-hash key)
               ;; EQUAL pathnames hash alike, by their namestrings.
               (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
@@ -249,11 +255,12 @@
 (defun %equalp-hash (key depth)
   (cond ((zerop depth) 17)
         ((numberp key) (%number-equalp-hash key))
+        ((characterp key) (char-code (char-upcase key)))
+        ((symbolp key) (%key-hash key))
         ;; EQUALP pathnames hash alike, by their namestrings.
         ((let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
            (and pathnamep (fboundp pathnamep) (funcall pathnamep key)))
          (%equalp-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth))
-        ((characterp key) (char-code (char-upcase key)))
         ;; Table equality ignores insertion order and storage identity.
         ((%table-p key) (%table-count key))
         ((consp key) (%mix (%equalp-hash (car key) (1- depth))
