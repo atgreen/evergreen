@@ -38,7 +38,7 @@ check another target.
 | `array-dimension-limit`, `array-total-size-limit` | 4294967294 |
 | `call-arguments-limit`, `lambda-parameters-limit`, `multiple-values-limit` | 1073741824 |
 | `internal-time-units-per-second` | 1000000 |
-| Specialized arrays | `bit`, `character`, `(unsigned-byte 8)` and `double-float`. Every other element type, including `fixnum`, `single-float` and `(unsigned-byte 32)`, upgrades to `T` |
+| Specialized arrays | `bit`, `character`, `(unsigned-byte 8)` and `double-float`. Every other element type, including `fixnum`, `single-float` and `(unsigned-byte 32)`, upgrades to `T`. Arrays of such a type start filled with `0` (or `0.0` for `single-float`) and check their initial elements. Arrays of rank other than one also check stores; vectors do not yet |
 | `upgraded-complex-part-type` | `rational`, `single-float` or `double-float` |
 | Float traps | Overflow, invalid and division by zero are enabled in each thread. `(/ 1.0 0.0)` signals `DIVISION-BY-ZERO`. See EGCL-EXT:FLOAT-TRAPS |
 | Pathnames | Unix namestrings. Host is `:UNSPECIFIC`, device is `NIL` |
@@ -74,8 +74,8 @@ of them since.
 | `MAPLIST`, `MAPL` and `MAPCON` accept atoms and dotted lists silently | eg2-zt7e.22 |
 | `LOAD-TIME-VALUE` is evaluated lazily, at the first call, in the caller's lexical environment | eg2-zt7e.15 |
 | Loading a file leaks its `(declaim (optimize …))` into the session | eg2-zt7e.18 |
-| No package locks: `(setf (symbol-value 'lambda) 1)` is allowed and redefining a CL function is silently ignored | eg2-zt7e.24 |
-| Self tail calls are not eliminated, so deep self-recursion exhausts the stack | eg2-zt7e.25 |
+| Package locks cover definitions, assignments and `FLET`/`LABELS` bindings of COMMON-LISP names; `TRACE` may wrap COMMON-LISP functions and `PROGV` may bind COMMON-LISP symbols, as in SBCL. `MACROLET` of a COMMON-LISP name is not yet rejected | eg2-zt7e.62 |
+| Self tail calls loop in a `DEFUN` with required and `&OPTIONAL` parameters, through `IF`, `COND`, `CASE`, `WHEN`, `UNLESS`, `PROGN`, `BLOCK` and lexical `LET`/`LET*`. Functions with `&KEY` or `&REST`, and mutual recursion between global functions, still grow the stack | eg2-zt7e.61 |
 | Stack exhaustion aborts the process instead of signaling `STORAGE-CONDITION` | eg2-zt7e.38 |
 | Type errors from library preconditions, for example `(byte 8 -1)`, have `NIL` datum and expected type | eg2-zt7e.21 |
 

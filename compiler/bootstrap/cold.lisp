@@ -69,14 +69,15 @@
   ;; The assigned frame also needs spill space above the Core homes.
   (when (> (core-function-homes core) (ash egcl.abi::+home-limit+ -1))
     (pack-local-homes core))
-  (let* ((core (or (lower-double-reduction core) core))
-         (machine (build-assigned-machine core id 1))
+  (let* ((lowered (or (lower-double-reduction core) core))
+         (machine (build-assigned-machine lowered id 1))
          (spills (assignment-spill-count (machine-function-assignment machine))))
-    (when (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
-      (error "Release definition ~D needs ~D homes and ~D spills"
-             id (core-function-homes core) spills))
-    (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core)
-                       :reader-guard (image-accessor-guard core))))
+    ;; A body whose homes and spills overflow the frame stays T1.
+    (if (> (+ (core-function-homes lowered) spills) egcl.abi::+home-limit+)
+        (progn (fit-home-limit core)
+               (emit-core-t1 core id 1 (not egcl.abi::*profile-t1*)))
+        (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site lowered)
+                           :reader-guard (image-accessor-guard lowered)))))
 
 (defun profile-library-helper-p (world name core)
   ;; Keep Core only for bounded library helpers. Heat

@@ -927,6 +927,7 @@ slots. Assign each ID before following any edge, including backedges."
            (request-gc (find-symbol "REQUEST-GC" primitives))
            (weak-reference (find-symbol "WEAK-REFERENCE" primitives))
            (closure-capture (find-symbol "CLOSURE-CAPTURE" primitives))
+           (copy-instance (find-symbol "COPY-INSTANCE" primitives))
            (crypto-block (find-symbol "CRYPTO-BLOCK" primitives))
            (inflate (find-symbol "INFLATE" primitives))
            (clock (find-symbol "CLOCK" primitives))
@@ -1151,7 +1152,10 @@ slots. Assign each ID before following any edge, including backedges."
                                         (constant (if (assoc :initial-element homes) t nil)))))
                               (t (setf vectors t) (emit :poll) (new :vector-call mode length initial)))))
                      (when contents
-                       (setf storage (library-call "%INITIALIZE" (list storage contents))))
+                       (setf storage (if (eq mode :dynamic)
+                                         (library-call "%TYPED-INITIALIZE"
+                                                       (list storage contents (cdr (assoc :element-type homes))))
+                                         (library-call "%INITIALIZE" (list storage contents)))))
                      (if (or fill adjustable)
                          (library-call "%WRAP" (list storage (or fill (constant nil))
                                                      (or adjustable (constant nil))))
@@ -2042,6 +2046,8 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :process-env 42 (inputs (cdr x) vars)))
                ((and closure-capture (eq (car x) closure-capture))
                 (apply #'new :process-env 40 (inputs (cdr x) vars)))
+               ((and copy-instance (eq (car x) copy-instance))
+                (apply #'new :process-env 44 (inputs (cdr x) vars)))
                ((and crypto-block (eq (car x) crypto-block))
                 (apply #'new :process-env 39 (inputs (cdr x) vars)))
                ((and inflate (eq (car x) inflate))
@@ -2063,10 +2069,27 @@ slots. Assign each ID before following any edge, including backedges."
                 (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
                   (when (member (second x) '(6 17 25)) (emit :poll))
                   result))
+               ((and (eq (car x) run-worker) (null (cddr x)) (world-condition-package (session-world s)))
+                ;; The worker has its own dynamic environment, so an
+                ;; unhandled error there cannot reach the caller's handlers
+                ;; or toplevel. %WORKER-CALL catches it in the box at the
+                ;; worker's base; the caller then signals it again itself.
+                (let ((thunk (gensym "THUNK")) (box (gensym "BOX")) (value (gensym "VALUE")))
+                  (expr `(,(standard-name s "LET*") ((,thunk ,(second x))
+                                                     (,box (,(standard-name s "LIST") nil))
+                                                     (,value (,run-worker
+                                                              (,(standard-name s "LAMBDA") ()
+                                                               (,(condition-symbol s "%WORKER-CALL") ,box ,thunk))
+                                                              :raw)))
+                           (if (,(standard-name s "EQ") ,value ,box)
+                               (,(standard-name s "ERROR") (,(standard-name s "CAR") ,box))
+                               ,value))
+                        vars)))
                ((eq (car x) run-worker)
                 ;; The buffer helper only stages a request. Transfer the
                 ;; heap at the mapped poll and consume the rooted result.
-                (destructuring-bind (thunk) (cdr x)
+                (destructuring-bind (thunk &optional raw) (cdr x)
+                  (declare (ignore raw))
                   (new :process-env 31 (expr thunk vars))
                   (emit :poll)
                   (new :process-env 32)))
@@ -2406,7 +2429,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
                (when (and name (not (member name thread-ops)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer))
-                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture crypto-block inflate clock copy-octets copy-characters equal-characters hash-characters adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture copy-instance crypto-block inflate clock copy-octets copy-characters equal-characters hash-characters adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
@@ -3033,14 +3056,19 @@ slots. Assign each ID before following any edge, including backedges."
                      :datum ,(cadar checks) :expected-type nil
                      :format-control "Requirement ~S failed"
                      :format-arguments (list ',test))))
-    ;; Re-testing several conjuncts inline keeps hot library functions
-    ;; such as %ASH out of T2, so only a lone type test names its type.
-    (if (and checks (null (cdr conjuncts)))
-        (destructuring-bind (form var . type) (first checks)
-          (declare (ignore form))
-          `(,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
-            :datum ,var :expected-type ',type))
-        fallback)))
+    ;; Several conjuncts are re-tested out of line by %REQUIREMENT-FAILURE.
+    ;; Inline re-tests made bodies such as %ASH exceed the operation
+    ;; budget for retaining library Core (PROFILE-LIBRARY-HELPER-P), which
+    ;; kept them out of T2.
+    (cond ((and checks (null (cdr conjuncts)))
+           (destructuring-bind (form var . type) (first checks)
+             (declare (ignore form))
+             `(,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+               :datum ,var :expected-type ',type)))
+          (checks
+           `(,(condition-symbol s "%REQUIREMENT-FAILURE") ',test ',(mapcar #'cddr checks)
+             ,@(mapcar #'cadr checks)))
+          (t fallback))))
 
 (defun primitive-adapter (s name &optional slots)
   ;; Only address-taken primitives need callable bodies. Keep the same

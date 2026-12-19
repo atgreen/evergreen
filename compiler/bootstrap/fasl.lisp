@@ -895,16 +895,18 @@
     (multiple-value-setq (warnings-p failure-p)
       (call-noting-warnings
        (lambda ()
-         (call-with-source-reader
-          s (lambda ()
-              (with-open-file (file input :element-type '(unsigned-byte 8))
-                (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-                (with-input-from-string (in (source-text file))
-                  (process-source s in print))
-                ;; Record the file's definitions once all are loaded.
-                (when (car *definition-notes*)
-                  (let ((notes (nreverse (car *definition-notes*))) (*definition-notes* nil))
-                    (process-top-level s (list (definition-recorder) (list 'quote notes)))))))))))
+         (call-in-compilation-unit
+          (lambda ()
+            (call-with-source-reader
+             s (lambda ()
+                 (with-open-file (file input :element-type '(unsigned-byte 8))
+                   (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
+                   (with-input-from-string (in (source-text file))
+                     (process-source s in print))
+                   ;; Record the file's definitions once all are loaded.
+                   (when (car *definition-notes*)
+                     (let ((notes (nreverse (car *definition-notes*))) (*definition-notes* nil))
+                       (process-top-level s (list (definition-recorder) (list 'quote notes)))))))))))))
     (write-native-file path data)
     (let ((output (truename path)))
       (when verbose

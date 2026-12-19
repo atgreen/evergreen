@@ -1,0 +1,10 @@
+current-thread T
+nested-current-thread T
+worker-threads (T T 1)
+handled-inside "inside"
+simple-error (:ERROR SIMPLE-ERROR "boom 1")
+runtime-error (:ERROR TYPE-ERROR "The value #<WORKER-FAILURE> is not of type LIST")
+same-condition (T 7)
+nested-error (:ERROR SIMPLE-ERROR "deep")
+storage-condition STORAGE-CONDITION
+after 42

@@ -122,6 +122,14 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert call("(let ((loop-worker::*calls* 40)) "
                         "(loop-worker::accumulate-step 0 7 9) loop-worker::*calls*)") == "41"
             assert call("loop-worker::*calls*") == "3"
+            # COPY-STRUCTURE of a structure compiled into the image, whose
+            # layout the resident session never saw.
+            assert call("(let* ((r (loop-worker::make-reader-record :pad 1 :item (list 2))) "
+                        "(c (copy-structure r))) (setf (loop-worker::reader-record-pad c) 3) "
+                        "(list (eq r c) (loop-worker::reader-record-pad r) "
+                        "(loop-worker::reader-record-pad c) "
+                        "(eq (loop-worker::reader-record-item r) "
+                        "(loop-worker::reader-record-item c))))") == "(NIL 1 3 T)"
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
             # The caller and its separately compiled UIOP callee must
             # both become eligible without a forced compilation request.
@@ -808,7 +816,9 @@ def check_order(call):
             ("1.5d0 3/2", "(NIL T NIL T 0 1 0 1)")]:
         assert call(f"(order-tests {args})") == expected
     assert call("(let ((x 4)) (list (> x (setq x (1- x))) x))") == "(T 3)"
-    assert call("(flet ((> (x y) (list x y))) (> 1 2))") == "(1 2)"
+    # A local function named > violates the COMMON-LISP package lock.
+    assert call("(handler-case (flet ((> (x y) (list x y))) (> 1 2)) "
+                "(package-error () :locked))") == ":LOCKED"
     assert call("(list (< 1 2 3) (> 3 2 2) (>= 1))") == "(T NIL T)"
     deadline = time.monotonic() + 20
     while call("(egcl-ext:function-tier 'order-greater)") != "2":

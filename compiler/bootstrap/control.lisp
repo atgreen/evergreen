@@ -516,12 +516,20 @@
           (push (list key (second options)) bindings)
           (unless override (setf override key)))
         (setf options (cddr options)))
-      `(let ,(nreverse bindings)
-         (,(standard-name s "PROGV") '(,unit)
-          (list (if (and (not ,override) (,(standard-name s "BOUNDP") ',unit))
-                    (,(standard-name s "SYMBOL-VALUE") ',unit)
-                    (list nil)))
-          (let () ,@body))))))
+      ;; The outermost unit signals the warnings deferred to it on exit.
+      (let ((fresh (gensym "UNIT"))
+            (finish (let ((pkg (world-package-library (session-world s))))
+                      (and pkg (intern "%FINISH-COMPILATION-UNIT" pkg)))))
+        `(let ,(nreverse bindings)
+           (let ((,fresh (if (and (not ,override) (,(standard-name s "BOUNDP") ',unit))
+                             nil
+                             (list nil))))
+             (,(standard-name s "PROGV") '(,unit)
+              (list (or ,fresh (,(standard-name s "SYMBOL-VALUE") ',unit)))
+              ,(if finish
+                   `(,(standard-name s "MULTIPLE-VALUE-PROG1") (let () ,@body)
+                     (when ,fresh (,finish ,fresh)))
+                   `(let () ,@body)))))))))
 
 ;; Adapt Evergreen's WITH-SLOTS and WITH-ACCESSORS. Each name expands
 ;; to a place, so stores use the same expansion as explicit slot access.

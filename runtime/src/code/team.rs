@@ -196,6 +196,18 @@ pub(super) struct Team {
 const PROMOTION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Team {
+    /// The Lisp handle of thread `id`, if one is installed.
+    pub(super) fn thread_handle(&self, id: usize) -> Option<usize> {
+        self.state.lock().unwrap().threads.get(&id).and_then(|r| r.handle)
+    }
+
+    /// Install `handle` for thread `id` unless it already has one.
+    pub(super) fn adopt_thread_handle(&self, id: usize, handle: usize) {
+        if let Some(record) = self.state.lock().unwrap().threads.get_mut(&id) {
+            record.handle.get_or_insert(handle);
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.workers.load(Ordering::Relaxed) != 0
     }
@@ -988,6 +1000,26 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // A lone execution's mutex owner token.
         if args == [54] {
             return mutex_token(exec);
+        }
+        // A synchronous worker runs for its parked caller, as that thread:
+        // CURRENT-THREAD answers the caller's ID and handle, it alone is
+        // alive, and it has no other threads to list.
+        let ctx = unsafe { exec.context.cast::<PollContext>().as_mut() };
+        if let Some(slot) = ctx.and_then(|ctx| Some(&mut ctx.external[ctx.thread_handle?])) {
+            match *args {
+                [0] => return exec.thread_id,
+                [4, id] if id == exec.thread_id => return 0,
+                [8, _] => return exec.nil,
+                [46, id] | [46, id, _] if id == exec.thread_id => {
+                    if *slot == exec.nil
+                        && let Some(&handle) = args.get(2)
+                    {
+                        *slot = handle;
+                    }
+                    return *slot;
+                }
+                _ => {}
+            }
         }
         exec.pending = 3;
         return exec.nil;

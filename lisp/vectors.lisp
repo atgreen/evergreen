@@ -158,6 +158,41 @@
         ((eql (%storage-width type) 8) '(unsigned-byte 8))
         (t t)))
 
+;;; The storage of every element type below upgrades to T, but SBCL
+;;; keeps a specialized store for it and so signals TYPE-ERROR on a
+;;; wrong element. Arrays of rank other than one check stores against
+;;; the declared type, widened to such a store so that no element SBCL
+;;; accepts is rejected. Vectors check only their initial elements and
+;;; start from zero, as SBCL's do (eg2-zt7e.72). Other element types are
+;;; not checked.
+(defun %md-checked-type (type)
+  (flet ((width (bits)
+           (cond ((not (typep bits '(integer 1 64))) nil)
+                 ((typep bits '(integer 1 8)) 8) ((typep bits '(integer 9 16)) 16)
+                 ((typep bits '(integer 17 32)) 32) (t 64))))
+    (cond ((or (eq type 'fixnum) (eq type 'single-float)) type)
+          ((and (consp type) (consp (cdr type)) (null (cddr type))
+                (member (car type) '(signed-byte unsigned-byte)))
+           (let ((bits (width (second type))))
+             (and bits (not (and (eq (car type) 'unsigned-byte) (eql bits 8)))
+                  (list (car type) bits))))
+          (t nil))))
+
+(defun %md-check-element (type value)
+  ;; Constant types: TYPEP of a computed type parses it on every store.
+  ;; SBCL's fixnums are wider than EGCL's.
+  (unless (cond ((eq type 'fixnum) (or (typep value 'fixnum) (typep value '(signed-byte 64))))
+                ((eq type 'single-float) (typep value 'single-float))
+                ((eq (car type) 'signed-byte)
+                 (case (second type)
+                   (8 (typep value '(signed-byte 8))) (16 (typep value '(signed-byte 16)))
+                   (32 (typep value '(signed-byte 32))) (t (typep value '(signed-byte 64)))))
+                (t (case (second type)
+                     (16 (typep value '(unsigned-byte 16))) (32 (typep value '(unsigned-byte 32)))
+                     (t (typep value '(unsigned-byte 64))))))
+    (error 'type-error :datum value :expected-type type))
+  value)
+
 (defun %typed-storage (size type initial supplied)
   ;; Select the same specialized backing stores and default fills as the
   ;; constant-type lowering. Every other element type upgrades to T, as
@@ -171,7 +206,23 @@
            (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
           ((%character-type-p type)
            (make-string size :initial-element (if supplied initial (code-char 0))))
-          (t (make-array size :initial-element initial)))))
+          (t (let ((checked (%md-checked-type type)))
+               (cond ((not checked) (make-array size :initial-element initial))
+                     (supplied (make-array size :initial-element (%md-check-element checked initial)))
+                     (t (make-array size :initial-element (if (eq type 'single-float) 0f0 0)))))))))
+
+(defun %typed-initialize (storage contents type)
+  ;; Check every element before the first store, as SBCL leaves no
+  ;; partly initialized array behind either.
+  (let ((checked (and (simple-vector-p storage) (%md-checked-type type))))
+    (when checked
+      (if (listp contents)
+          (let ((tail contents))
+            (loop while (consp tail) do
+              (%md-check-element checked (car tail))
+              (setf tail (cdr tail))))
+          (dotimes (i (length contents)) (%md-check-element checked (aref contents i)))))
+    (%initialize storage contents)))
 
 (defun %check-string-type (type)
   (%require (%character-type-p type)))
@@ -251,7 +302,7 @@
     ;; The displacement target may be a runtime expression returning NIL.
     (%require (eq offset 0))
     (let ((storage (%typed-storage size type initial initial-p)))
-      (when contents-p (%initialize storage contents))
+      (when contents-p (%typed-initialize storage contents type))
       (return-from %displaced (%wrap storage fill adjustable))))
   (%require (not (or initial-p contents-p)))
   ;; Displacing to an array of another rank shares its row-major storage.
