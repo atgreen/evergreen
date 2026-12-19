@@ -1,5 +1,55 @@
 # Application comparison with SBCL
 
+## Direct LIST* construction
+
+![Paired cycle changes for direct LIST* construction](list-star-186a4493.svg)
+
+The [merged profile](flame-warm-186a4493.svg) attributed 41 ms of
+key conversion to LIST*. The T2 camel-case transformer used 3,604
+bytes and 217 frame references versus 2,711 and 83 for SBCL. EGCL
+built a rest list, walked it to construct a reversed prefix, then
+reversed that onto the last argument. Direct calls now evaluate the
+arguments once in order and emit a cons per prefix element. A
+two-argument T1 wrapper shrank from 380 to 335 bytes. In a nested
+LIST example the body grew from 277 to 493 bytes.
+
+[All 144 measurements](list-star-186a4493.csv) include unchanged
+186a4493, the trial and SBCL. The six requests per batch cover all
+execution orders. After request one, the main threads ran on CPU 2
+then CPU 4 in the repeat. Each compiler comparison used six fresh
+processes per implementation with empty caches on CPU 2 and reversed
+the order on alternating runs. Other cores were active.
+
+CL-JSON cycles fell 1.64% and 1.53%. Compiling Alexandria and CL-PPCRE
+used 1.72% and 0.53% fewer cycles. Babel cycles changed by −0.40%
+and +0.99%. Its elapsed time rose 1.06% and 2.95%. Paired elapsed
+intervals from 10,000 bootstrap resamples included zero throughout.
+Across ten warm requests the CL-JSON median was 2.769 s against
+0.840 s for SBCL, **3.30×** and 1.09 s above twice SBCL's time.
+
+## CL-JSON after integrating the profiler at 186a4493
+
+![Twelfth checked CL-JSON request on merged EGCL and SBCL](flame-warm-186a4493.svg)
+
+[Paired release runs](profiler-merge-186a4493.csv) compare c673a214
+with the merged build, including the new terminal and profiler code.
+EGCL's sampler was off. For requests 2–6, median paired CL-JSON cycles
+changed by +0.85% and −1.22%, instructions by +0.43% and −1.38%.
+Resident memory rose 2.71% and 2.45%. CL-PPCRE cycles rose 0.34% and
+2.55%, Babel cycles changed by −0.01% and +0.28%. Each batch alternated
+two persistent processes and pinned their main threads after request
+one. The repeat reversed the starting order and moved from CPUs 2–3
+to 4–5. Other cores were busy during part of the comparison.
+CL-JSON elapsed changes of +13.78% and −2.40% were inconclusive.
+
+[The profile breakdown](flame-warm-186a4493.csv) uses one separate
+request per implementation with native frame pointers in EGCL.
+Decoding accounted for 1.207 s of the sampled CPU gap, including
+0.378 s in keys and 0.325 s reading strings. Encoding added 0.935 s
+and collection 0.539 s. One stack in each recording lacked the request
+root. These individual profiles locate work under variable load.
+Use repeated release runs to compare application speeds.
+
 ## Reusing binary method history at c673a214
 
 ![Log field extraction before and after receiver history reuse and on SBCL](flame-receiver-c673a214.svg)

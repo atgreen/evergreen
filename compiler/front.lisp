@@ -2362,6 +2362,12 @@ slots. Assign each ID before following any edge, including backedges."
                   (let ((home (apply #'new :cons (inputs (list a d) vars))))
                     (push home pairs)
                     home)))
+               ((and (cdr x) (eq (car x) (standard-name s "LIST*"))
+                     (not (member (car x) (environment-notinline env))))
+                ;; Evaluate and snapshot left to right. The last input is
+                ;; the shared tail, including for the one-argument case.
+                (reduce (lambda (a d) (new :cons a d)) (inputs (cdr x) vars)
+                        :from-end t))
                ((eq (car x) 'list)
                 (let ((inputs (inputs (cdr x) vars)))
                   (reduce (lambda (a d) (new :cons a d)) inputs
@@ -2380,6 +2386,7 @@ slots. Assign each ID before following any edge, including backedges."
                           (or (binary-order-p form)
                               (and (inline-eq-p (car form)) (= (length form) 3))
                               (member (car form) '(+ - car cdr))
+                              (and (cdr form) (eq (car form) (standard-name s "LIST*")))
                               (member (car form) array-operators)
                               (and (eq (car form) (standard-name s "LOGAND"))
                                    (= (length form) 3)))
