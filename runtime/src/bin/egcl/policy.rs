@@ -37,8 +37,9 @@ impl Counts {
     }
 
     fn work(self) -> u64 {
-        // One fixed entry threshold and one backedge threshold weigh equally.
-        16 * u64::from(self.calls) + u64::from(self.edges)
+        // The thresholds decide eligibility. Rank competing functions by
+        // recent calls and loop iterations without discounting hot loops.
+        u64::from(self.calls) + u64::from(self.edges)
     }
 }
 
@@ -195,6 +196,28 @@ mod tests {
             count,
             "same",
         )
+    }
+
+    #[test]
+    fn rank_hot_loops_and_calls_by_recent_executions() {
+        let t = Instant::now();
+        let mut p = Policy::new(t);
+        let rows = [row(Saved, 0, 10_000), row(Helper, 1, 100_000)];
+        let first = p.choose(t, false, rows.into_iter(), |_| true).unwrap();
+        assert_eq!((first.origin, first.trigger), (Helper, "backedge"));
+
+        // The next interval favors calls even though the loop still
+        // has a larger cumulative count.
+        let next = [row(Saved, 0, 20_000), row(Helper, 1, 101_000)];
+        let second = p
+            .choose(
+                t + Duration::from_millis(10),
+                false,
+                next.into_iter(),
+                |_| true,
+            )
+            .unwrap();
+        assert_eq!((second.origin, second.trigger), (Saved, "entry"));
     }
 
     #[test]
