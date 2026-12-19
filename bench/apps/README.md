@@ -1,5 +1,21 @@
 # Application comparison with SBCL
 
+## Full suite at 08f59c65
+
+![Elapsed time and memory on 16 workloads](comparison.svg)
+
+EGCL led on five workloads, including Ironclad compilation (20.86 vs
+63.96 s). It used more peak and idle memory across all 16. CL-JSON
+retained 362 MiB vs 35 MiB. A fresh process took **4.034 vs 1.237 s**
+for CL-JSON (3.26×), leaving 1.56 s to save to reach 2×. The largest
+time ratios were startup (34.4×) and gzip round trips (12.8×).
+
+The [medians](comparison.tsv) cover [96 measurements](suite-samples-08f59c65.csv),
+three fresh processes per implementation and workload. EGCL ran first,
+then SBCL on CPUs 2–3. The suite resumed after 63 completed samples.
+Other checks ran on separate cores. Use the paired runs below to
+compare compiler changes on this shared Linux x86-64 host.
+
 ## Fresh builds at 08f59c65
 
 ![Fresh warm runs for compression, Babel and JSON](fresh-equal-08f59c65.svg)
@@ -98,7 +114,7 @@ EGCL counter pairs and the separate elapsed measurements are complete.
 
 ## Full suite at 36adfeb6
 
-![Elapsed time, peak and idle memory for 16 workloads](comparison.svg)
+![Elapsed time, peak and idle memory for 16 workloads](comparison-36adfeb6.svg)
 
 EGCL finished ahead on five workloads including Ironclad compilation
 (21.65 vs 62.78 seconds). It used more peak and idle memory on all 16.
@@ -106,7 +122,7 @@ CL-JSON retained 361 MiB vs 35 MiB and took **4.281 vs 1.156 seconds**
 (3.70×). Reaching twice SBCL's time here requires saving another 1.97 s.
 The largest ratios were startup (33×) and gzip round trips (13.6×).
 
-The [medians](comparison.tsv) come from [96 fresh processes](suite-samples-36adfeb6.csv),
+The [medians](comparison-36adfeb6.tsv) come from [96 fresh processes](suite-samples-36adfeb6.csv),
 three per implementation and workload on CPUs 2–3 of a shared Linux
 x86-64 host. EGCL ran first, then SBCL. Other verification overlapped
 on separate cores. Use the paired warm runs below to assess this change.
