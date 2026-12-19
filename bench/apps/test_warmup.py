@@ -16,8 +16,18 @@ class Throughput(unittest.TestCase):
             with self.assertRaises(run.Failed):
                 run.babel_converters(path)
 
+    def test_compression_needs_both_libraries(self):
+        path = Mock()
+        path.read_text.return_value = "1 f T2:SALZA2::COMPRESS"
+        with self.assertRaises(run.Failed):
+            run.hot_code("compression", path)
+        path.read_text.return_value += "\n2 f T2:CHIPZ::%INFLATE-STATE-MACHINE"
+        original = run.hot_code("compression", path)
+        path.read_text.return_value += "\n3 f T2:CHIPZ::%INFLATE-STATE-MACHINE/LOCAL-1"
+        self.assertNotEqual(original, run.hot_code("compression", path))
+
     def test_only_final_request_counts(self):
-        for name, count in (("babel", run.WARMUPS), ("json", run.WARMUPS), ("compile-ppcre", 0)):
+        for name, count in (("babel", run.WARMUPS), ("json", run.WARMUPS), ("compression", 100), ("compile-ppcre", 0)):
             child = Mock()
             child.communicate.return_value = (b"", None)
             with self.subTest(name=name), patch.object(run.subprocess, "Popen", return_value=child), \

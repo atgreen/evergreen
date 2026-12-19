@@ -237,7 +237,13 @@
                       (arithmetic-chain-site ops)
                       (double-run-site ops))))
         (when site (return-from helper-profile-mode (list site)))))
-    (or (and name (eq egcl.abi::*machine-target* :x64)
+    ;; Lifted loop bodies can reach T2 independently of their parent.
+    ;; Collect array layouts there without enabling named call inlining.
+    (or (and (not name) (eq egcl.abi::*machine-target* :x64)
+             (or filep *sample-helper-operands*)
+             (find :jump ops :key #'second)
+             (loop for op in ops when (eq (second op) :aref) collect (first op)))
+        (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
                  ;; A short caller may use its own literals even when it
                  ;; would be ineligible as the second edge of an inline path.

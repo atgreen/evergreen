@@ -564,6 +564,16 @@
                      (null (machine-op-interval-proof op))
                      (member (first (machine-op-inputs op)) facts))
             (setf (machine-op-fixnum-mask op) 1))
+          ;; A real comparison needs the returning numeric helper unless
+          ;; both original operands are proven fixnums on every path.
+          (when (and (eq (machine-function-target machine) :x64)
+                     (eq (machine-op-opcode op) :template)
+                     (eq (instruction-op (machine-op-source op)) :branch-real-ge)
+                     (zerop (machine-op-fixnum-mask op))
+                     (= 2 (length (machine-op-inputs op)))
+                     (every (lambda (arg) (member arg facts)) (machine-op-inputs op)))
+            (setf (machine-op-clobbers op) '(:flags)
+                  (machine-op-fixnum-mask op) 3))
           ;; A tag fact alone cannot remove the unsigned bounds check.
           (when (checked-index-p op)
             (let ((bounded (and (svref-leaf-p op) (svref-bounds-proved-p machine block op))))
@@ -766,6 +776,8 @@
                             thereis (or (plusp (machine-op-fixnum-mask op))
                                         (checked-index-p op)
                                         (signed-loop-comparison-p op)
+                                        (and (eq (machine-function-target machine) :x64)
+                                             (eq (instruction-op (machine-op-source op)) :branch-real-ge))
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))
   (setf (machine-function-liveness machine)

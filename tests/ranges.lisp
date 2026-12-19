@@ -375,3 +375,16 @@
                 (let ((value (ecase op (:add (+ x y)) (:sub (- x y)) (:logand (logand x y)))))
                   (assert (and safe (<= (car range) value (cdr range)))))))))))))
 (format t "SSA fixnum ranges, edge refinement and checked folding passed.~%")
+
+;; A successful test returns its supplied truth value. NIL still
+;; takes the fallback, which can replace the byte with any object.
+(dolist (truth '((:symbol 2 0) (:nil 2) (:copy 2 0)))
+  (let* ((core (test-core 1 6
+                 `((1 :constant 1 255) (2 ,@truth)
+                   (3 :fixnum-test 3 1 2 0 255) (4 :branch-nil 3 miss)
+                   (5 :jump join) (6 :label miss) (7 :copy 1 0)
+                   (8 :label join) (9 :constant 4 1) (10 :add 5 1 4) (11 :return 5))))
+         (cfg (build-loop-ssa core 11 1))
+         (analysis (analyze-ranges cfg))
+         (add (range-site cfg 10)))
+    (assert (eq (eq (first truth) :symbol) (gethash add (range-analysis-safe analysis))))))

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="410" viewBox="0 0 1020 410" font-family="DejaVu Sans, sans-serif"><rect width="100%" height="100%" fill="white"/>
+<text x="20" y="35" fill="#243548" font-size="25" font-weight="700">Warmed EGCL throughput</text>
+<text x="20" y="64" fill="#243548" font-size="16" font-weight="400">Median request time in milliseconds   ·   Shorter is faster   ·   Shared x86-64 Linux host</text>
+<text x="20" y="116" fill="#243548" font-size="17" font-weight="700">Babel  /  alternating requests</text>
+<text x="20" y="143" fill="#243548" font-size="15" font-weight="400">6 of 6 pairs faster</text>
+<text x="306" y="115" fill="#566f89" font-size="15" font-weight="400">6e5ed70f</text>
+<rect x="395" y="95" width="290.15" height="25" fill="#566f89" rx="3"/>
+<text x="696.1522400000001" y="114" fill="#243548" font-size="16" font-weight="400">259.1 ms</text>
+<text x="306" y="147" fill="#237852" font-size="15" font-weight="400">e9c46eee</text>
+<rect x="395" y="127" width="256.86" height="25" fill="#237852" rx="3"/>
+<text x="662.858" y="146" fill="#243548" font-size="16" font-weight="400">229.3 ms</text>
+<text x="20" y="220" fill="#243548" font-size="17" font-weight="700">Babel  /  separate launches</text>
+<text x="20" y="247" fill="#243548" font-size="15" font-weight="400">4 of 6 pairs faster</text>
+<text x="306" y="219" fill="#566f89" font-size="15" font-weight="400">6e5ed70f</text>
+<rect x="395" y="199" width="279.53" height="25" fill="#566f89" rx="3"/>
+<text x="685.53296" y="218" fill="#243548" font-size="16" font-weight="400">249.6 ms</text>
+<text x="306" y="251" fill="#237852" font-size="15" font-weight="400">e9c46eee</text>
+<rect x="395" y="231" width="253.40" height="25" fill="#237852" rx="3"/>
+<text x="659.40112" y="250" fill="#243548" font-size="16" font-weight="400">226.3 ms</text>
+<text x="20" y="324" fill="#243548" font-size="17" font-weight="700">Gzip  /  alternating requests</text>
+<text x="20" y="351" fill="#243548" font-size="15" font-weight="400">1 of 1 pairs faster</text>
+<text x="306" y="323" fill="#566f89" font-size="15" font-weight="400">6e5ed70f</text>
+<rect x="395" y="303" width="425.11" height="25" fill="#566f89" rx="3"/>
+<text x="831.1077600000001" y="322" fill="#243548" font-size="16" font-weight="400">379.6 ms</text>
+<text x="306" y="355" fill="#237852" font-size="15" font-weight="400">e9c46eee</text>
+<rect x="395" y="335" width="386.57" height="25" fill="#237852" rx="3"/>
+<text x="792.5691200000001" y="354" fill="#243548" font-size="16" font-weight="400">345.2 ms</text>
+</svg>
