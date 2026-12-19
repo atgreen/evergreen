@@ -1,7 +1,9 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; All handler state belongs to the current dynamic environment.
+;;; All handler state belongs to the current dynamic environment. Read it
+;;; through %HANDLERS, %RESTARTS and %ASSOCIATIONS: a thread does not
+;;; inherit the main thread's bindings, and there they are unbound.
 (declaim (special *handlers* *restarts* *associations* *unhandling*))
 
 (defstruct (%condition (:constructor %new (classes fields report)) (:copier nil))
@@ -118,7 +120,7 @@
                       (if (packagep package) (package-name package) package))
               (format nil "Package ~A does not exist" package)))))
 
-(defun %handlers () *handlers*)
+(defun %handlers () (if (boundp '*handlers*) *handlers* nil))
 
 (declaim (special *break-on-signals*))
 
@@ -132,7 +134,7 @@
   ;; HANDLER-BIND clusters contain (test . function) pairs. HANDLER-CASE
   ;; clusters start with :CASE followed by the tests in source order.
   ;; Each fresh cluster identifies its own dynamic invocation.
-  (let ((clusters *handlers*))
+  (let ((clusters (%handlers)))
     (loop while clusters do
       (let* ((cluster (car clusters)) (*handlers* (cdr clusters))
              (casep (eq (car cluster) :case))
@@ -336,10 +338,22 @@
 ;; use a fixed native entry to reestablish dynamic handler state.
 (declaim (special *saved-toplevel*))
 
+;;; A restored image starts in the process's directory, not the one it
+;;; was saved in, as SBCL reinitializes the variable at startup. Found at
+;;; run time, so programs without the pathname library still link.
+(defun %restore-default-pathname ()
+  (let ((getcwd (find-symbol "GETCWD" "EGCL-EXT"))
+        (pathname (find-symbol "PATHNAME" "COMMON-LISP"))
+        (variable (find-symbol "*DEFAULT-PATHNAME-DEFAULTS*" "COMMON-LISP")))
+    (when (and getcwd pathname variable (fboundp getcwd) (fboundp pathname))
+      (let ((directory (funcall getcwd)))
+        (when directory (set variable (funcall pathname directory)))))))
+
 (defun %resume-image (&optional step)
   (let ((*handlers* nil) (*restarts* nil) (*associations* nil))
     (catch '%unhandled
       (unless (eql step 2)
+        (%restore-default-pathname)
         (dolist (hook egcl-ext:*init-hooks*) (funcall hook)))
       ;; Only the bundled REPL receives a step argument. Ordinary saved
       ;; applications retain their zero-argument toplevel and discard results.
@@ -438,12 +452,12 @@
                      (:copier nil))
   name action test report interactive)
 
-(defun %restarts () *restarts*)
-(defun %associations () *associations*)
+(defun %restarts () (if (boundp '*restarts*) *restarts* nil))
+(defun %associations () (if (boundp '*associations*) *associations* nil))
 
 (defun %associated (restart condition)
   (let ((unrestricted t))
-    (loop for link in *associations* do
+    (loop for link in (%associations) do
       (loop for item in (cdr link) do
         (when (eq item restart)
           (when (eq condition (car link)) (return-from %associated t))
@@ -452,7 +466,7 @@
 
 (defun %search-restarts (name condition all)
   (let ((matches nil))
-    (loop for cluster in *restarts* do
+    (loop for cluster in (%restarts) do
       (loop for item in cluster do
         (when (and (or all (eq item name) (and name (eq name (%restart-name item))))
                    (or (not condition) (%associated item condition))
@@ -473,7 +487,7 @@
   ;; A handler can select an object using a condition-specific test.
   ;; Do not repeat that test with NIL when invoking the selected object.
   (if (%restart-p designator)
-      (loop for cluster in *restarts* do
+      (loop for cluster in (%restarts) do
         (loop for item in cluster do
           (when (eq item designator) (return-from %active item))))
       (let ((item (%find-restart designator)))

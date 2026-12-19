@@ -253,7 +253,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" "MAKE-INSTANCES-OBSOLETE" "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
+                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" "MAKE-INSTANCES-OBSOLETE" "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "SHARED-INITIALIZE" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
@@ -3378,6 +3378,9 @@ slots. Assign each ID before following any edge, including backedges."
                     (when (= count 1) (x64-linked-reader c slot desc)))))))))))
 
 (defun emit-core-t1 (core id revision &optional local-rest packed-loop-encoder)
+  ;; Every T1 emission fits the native frame, whichever path built CORE
+  ;; (a FASL relinking its structures calls here directly).
+  (fit-home-limit core)
   (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (profiled-loop-headers core)
@@ -3469,80 +3472,129 @@ slots. Assign each ID before following any edge, including backedges."
 
 ;;; A body whose frame still exceeds the native home limit after
 ;;; PACK-LOCAL-HOMES (a macro that copies a body per case can leave
-;;; thousands of values live across labels) shares homes by lifetime in
-;;; instruction order. A home lives from its first to its last mention.
-;;; A backward edge, a loop or a landing before its push, stretches every
-;;; lifetime it overlaps over the whole edge, until none changes. Homes
-;;; whose stretched lifetimes are disjoint cannot hold values at the same
-;;; time on any path, so they share a slot. Arguments, the environment,
-;;; typed homes and any home read before its first write stay distinct.
-(defun pack-homes-by-lifetime (core)
+;;; thousands of values live across labels) shares homes by liveness.
+;;; Blocks split at labels and after control operations. A block's
+;;; successors are its fall-through, every label its operations name, and
+;;; every landing pad, since any call can unwind to one. Two homes may
+;;; share a slot unless one is written while the other is live after the
+;;; write, or both are operands of one instruction. Arguments, the
+;;; environment, typed homes and any home live on entry keep their own.
+(defun pack-homes-by-liveness (core)
   (let* ((n (core-function-homes core))
          (ops (coerce (core-function-operations core) 'simple-vector))
-         (start (make-array n :initial-element nil))
-         (end (make-array n :initial-element nil))
-         (fixed (make-array n :initial-element nil))
+         (count (length ops))
          (labels (make-hash-table :test 'eql))
-         (edges nil))
+         (landings nil)
+         (reads (make-array count)) (writes (make-array count))
+         (read-list (make-array count)) (write-list (make-array count))
+         (targets (make-array count :initial-element nil))
+         (control (make-array count :initial-element nil))
+         (fixed (make-array n :initial-element nil))
+         (mentioned (make-array n :initial-element nil)))
     (dotimes (i (min n (1+ (core-function-arity core)))) (setf (aref fixed i) t))
     (dolist (type (core-function-types core)) (setf (aref fixed (car type)) t))
-    (loop for instruction across ops for position from 0
+    (loop for instruction across ops for i from 0
           when (eq (second instruction) :label)
-            do (setf (gethash (third instruction) labels) position))
-    (loop for instruction across ops for position from 0
-          for (nil op . args) = instruction
-          for contract = (egcl.abi::core-contract op) do
-      (unless (eq op :label)
-        (dolist (arg args)
-          (let ((target (and (or (symbolp arg) (integerp arg)) (gethash arg labels))))
-            (when (and target (< target position))
-              (push (cons target position) edges)))))
-      (multiple-value-bind (reads dst outputs) (egcl.abi::decode-operands contract args n)
-        (flet ((mention (i write)
-                 (unless (or (aref start i) write) (setf (aref fixed i) t))
-                 (setf (aref start i) (or (aref start i) position)
-                       (aref end i) position)))
-          (dolist (i reads) (mention i nil))
-          (when dst (mention dst t))
-          (dolist (i outputs) (mention i t)))))
-    ;; Stretch lifetimes over backward edges until stable.
-    (loop for changed = nil do
-      (dolist (edge edges)
-        (destructuring-bind (target . source) edge
-          (dotimes (i n)
-            (when (and (aref start i) (not (aref fixed i))
-                       (<= (aref start i) source) (>= (aref end i) target)
-                       (or (> (aref start i) target) (< (aref end i) source)))
-              (setf (aref start i) (min (aref start i) target)
-                    (aref end i) (max (aref end i) source)
-                    changed t)))))
-          while changed)
-    (let ((index (make-array n :initial-element nil)) (width 0)
-          (free nil) (active nil))
-      (dotimes (i n)
-        (when (or (aref fixed i) (null (aref start i)))
-          (setf (aref index i) width width (1+ width))))
-      ;; Linear scan: reuse a slot only after its last holder's final
-      ;; instruction, never within one.
-      (dolist (i (sort (loop for i below n unless (aref index i) collect i)
-                       #'< :key (lambda (i) (aref start i))))
-        (loop while (and active (< (aref end (car active)) (aref start i)))
-              do (push (aref index (pop active)) free))
-        (setf (aref index i) (if free (pop free) (prog1 width (incf width))))
-        (setf active (merge 'list (list i) active #'< :key (lambda (h) (aref end h)))))
-      (loop for instruction across ops
-            do (map-core-homes instruction (lambda (i) (aref index i))))
-      (setf (core-function-types core)
-            (loop for (i . spec) in (core-function-types core)
-                  collect (cons (aref index i) spec))
-            (core-function-homes core) width))))
+            do (setf (gethash (third instruction) labels) i))
+    (labels ((named-labels (x)
+               (cond ((and (or (symbolp x) (integerp x)) (gethash x labels)) (list x))
+                     ((consp x) (append (named-labels (car x)) (named-labels (cdr x))))))
+             (bits (homes) (let ((m 0)) (dolist (h homes m) (setf m (logior m (ash 1 h)))))))
+      (loop for instruction across ops for i from 0
+            for (nil op . args) = instruction
+            for contract = (egcl.abi::core-contract op) do
+        (multiple-value-bind (r dst outputs) (egcl.abi::decode-operands contract args n)
+          (let ((w (if dst (cons dst outputs) outputs)))
+            (dolist (h (append r w)) (setf (aref mentioned h) t))
+            (setf (aref reads i) (bits r) (aref writes i) (bits w)
+                  (aref read-list i) r (aref write-list i) w)))
+        (unless (eq op :label)
+          (setf (aref targets i) (named-labels args))
+          (when (member op '(:push-block :push-catch :push-cleanup :push-tags))
+            (setf landings (union landings (aref targets i)))))
+        (setf (aref control i) (egcl.abi::core-contract-control contract)))
+      ;; Blocks: [start, end] index pairs.
+      (let* ((starts (loop for i below count
+                           when (or (zerop i) (eq (second (aref ops i)) :label)
+                                    (member (aref control (1- i)) '(:jump :return :transfer :eq :nil :exit :miss)))
+                             collect i))
+             (nb (length starts))
+             (block-start (coerce starts 'simple-vector))
+             (block-of-label (make-hash-table :test 'eql))
+             (succ (make-array nb :initial-element nil))
+             (use (make-array nb :initial-element 0)) (def (make-array nb :initial-element 0))
+             (live-in (make-array nb :initial-element 0)) (live-out (make-array nb :initial-element 0)))
+        (flet ((block-end (b) (if (< (1+ b) nb) (1- (aref block-start (1+ b))) (1- count))))
+          (dotimes (b nb)
+            (let ((first (aref block-start b)))
+              (when (eq (second (aref ops first)) :label)
+                (setf (gethash (third (aref ops first)) block-of-label) b))))
+          (dotimes (b nb)
+            (let* ((end (block-end b)) (u 0) (d 0) (names nil))
+              (loop for i from (aref block-start b) to end do
+                (setf u (logior u (logandc2 (aref reads i) d))
+                      d (logior d (aref writes i))
+                      names (append (aref targets i) names)))
+              (setf (aref use b) u (aref def b) d)
+              (setf (aref succ b)
+                    (remove-duplicates
+                     (append (unless (or (= b (1- nb))
+                                         (member (aref control end) '(:jump :return :transfer)))
+                               (list (1+ b)))
+                             (loop for name in (append names landings)
+                                   for target = (gethash name block-of-label)
+                                   when target collect target))))))
+          (loop for changed = nil do
+            (loop for b from (1- nb) downto 0 do
+              (let* ((out (let ((m 0)) (dolist (s (aref succ b) m) (setf m (logior m (aref live-in s))))))
+                     (in (logior (aref use b) (logandc2 out (aref def b)))))
+                (unless (and (= out (aref live-out b)) (= in (aref live-in b)))
+                  (setf (aref live-out b) out (aref live-in b) in changed t))))
+                while changed)
+          ;; Homes live on entry read their initial frame contents.
+          (when (plusp nb)
+            (dotimes (h n) (when (logbitp h (aref live-in 0)) (setf (aref fixed h) t))))
+          (let ((interference (make-array n :initial-element 0)))
+            (dotimes (b nb)
+              (let ((live (aref live-out b)))
+                (loop for i from (block-end b) downto (aref block-start b) do
+                  (let* ((w (aref writes i)) (r (aref reads i)) (both (logior w r)))
+                    (dolist (h (aref write-list i))
+                      (setf (aref interference h) (logior (aref interference h) live both)))
+                    (dolist (h (aref read-list i))
+                      (setf (aref interference h) (logior (aref interference h) both)))
+                    (setf live (logior (logandc2 live w) r))))))
+            ;; Make the relation symmetric.
+            (dotimes (h n)
+              (dotimes (j n)
+                (when (logbitp j (aref interference h))
+                  (setf (aref interference j) (logior (aref interference j) (ash 1 h))))))
+            (let ((index (make-array n :initial-element nil)) (width 0))
+              (dotimes (h n)
+                (when (or (aref fixed h) (not (aref mentioned h)))
+                  (setf (aref index h) width width (1+ width))))
+              (let ((base width))
+                (dotimes (h n)
+                  (unless (aref index h)
+                    (let ((taken nil))
+                      (dotimes (j n)
+                        (when (and (logbitp j (aref interference h)) (aref index j) (>= (aref index j) base))
+                          (push (aref index j) taken)))
+                      (let ((slot (loop for c from base unless (member c taken) return c)))
+                        (setf (aref index h) slot width (max width (1+ slot))))))))
+              (loop for instruction across ops
+                    do (map-core-homes instruction (lambda (i) (aref index i))))
+              (setf (core-function-types core)
+                    (loop for (i . spec) in (core-function-types core)
+                          collect (cons (aref index i) spec))
+                    (core-function-homes core) width))))))))
 
 (defun fit-home-limit (core)
-  ;; Region packing first; lifetimes only when the frame still overflows.
+  ;; Region packing first; liveness only when the frame still overflows.
   (when (> (core-function-homes core) egcl.abi::+home-limit+)
     (pack-local-homes core))
   (when (> (core-function-homes core) egcl.abi::+home-limit+)
-    (pack-homes-by-lifetime core)))
+    (pack-homes-by-liveness core)))
 
 (defun emit-seed (core id revision)
   (forward-result-calls core)

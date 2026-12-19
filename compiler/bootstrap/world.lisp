@@ -152,7 +152,9 @@
       (when packages (use-package packages pkg))
       (when imports (import imports pkg))
       (dolist (s interns) (intern s pkg))
-      (dolist (s exports) (export (intern s pkg) pkg))
+      ;; A list: (EXPORT NIL) would export no symbols, not CL:NIL, which
+      ;; closer-mop's C2CL re-exports.
+      (dolist (s exports) (export (list (intern s pkg)) pkg))
       (setf (gethash pkg (world-names world)) name)
       (dolist (alias (cons name nicknames))
         (setf (gethash alias (world-packages world)) pkg))

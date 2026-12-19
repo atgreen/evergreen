@@ -19,7 +19,10 @@ impl Window {
     }
 
     pub fn record_helpers(&mut self) {
-        self.helpers.as_mut().expect("compiler enabled").recording = Some(Vec::new());
+        let helpers = self.helpers.as_mut().expect("compiler enabled");
+        if helpers.recording.is_none() {
+            helpers.recording = Some(Vec::new());
+        }
     }
 
     pub fn stop_recording_helpers(&mut self) {
@@ -32,22 +35,50 @@ impl Window {
         }
         let mut pins = self.core_pins();
         let mut payload = Vec::new();
+        let word = |payload: &mut Vec<u8>, n: usize| payload.extend(n.to_le_bytes());
+        // Function cells and named slots of names first defined at run
+        // time, keyed by symbol, which the relocated roots carry.
+        let mut cells = Vec::new();
+        let mut named = Vec::new();
         if let Some(helpers) = self.helpers.as_ref() {
-            if !helpers.functions.is_empty() {
-                return Err("cannot dump dynamic function linkage".into());
-            }
-            let recorded = helpers.recording.as_deref().unwrap_or_default();
-            if recorded.len() != helpers.code.bodies.len() {
+            let recorded = helpers.recording.as_deref().ok_or("helper recording disabled")?;
+            // T2 bodies are left out: promotion only redirected the entry
+            // of their T1 owner, which the restored owner starts with.
+            let promoted = helpers.code.bodies.iter().filter(|b| b.version.baseline.is_some()).count();
+            if recorded.len() + promoted != helpers.code.bodies.len() {
                 return Err("incomplete helper recording".into());
             }
-            payload.extend(recorded.len().to_le_bytes());
-            for (i, bytes) in recorded.iter().enumerate() {
-                pins.push(helpers.code.callable(i).unwrap());
-                payload.extend(bytes.len().to_le_bytes());
-                payload.extend(bytes);
+            word(&mut payload, recorded.len());
+            for record in recorded {
+                pins.push(helpers.code.callable(record.id).map_err(|_| "bad recorded helper")?);
+                word(&mut payload, record.bytes.len());
+                payload.extend(&record.bytes);
+                word(&mut payload, record.slots.len());
+                for &slot in &record.slots {
+                    word(&mut payload, slot as usize);
+                }
+                word(&mut payload, record.used as usize);
+            }
+            word(&mut payload, helpers.used as usize);
+            for pair in helpers.functions.values() {
+                cells.extend(pair.iter().map(|v| v.load(Ordering::Relaxed)));
+            }
+            for (&(key, writer), &slot) in &helpers.named_slots {
+                let symbol = helpers
+                    .functions
+                    .get(&key)
+                    .map(|pair| pair[2].load(Ordering::Relaxed))
+                    .ok_or("named slot without a function cell")?;
+                named.push((writer, slot, symbol));
+            }
+            word(&mut payload, cells.len() / 3);
+            word(&mut payload, named.len());
+            for &(writer, slot, _) in &named {
+                word(&mut payload, usize::from(writer));
+                word(&mut payload, slot as usize);
             }
         } else {
-            payload.extend(0usize.to_le_bytes())
+            word(&mut payload, 0)
         }
         payload.extend(unit);
         let mut roots: Vec<_> = self
@@ -60,6 +91,12 @@ impl Window {
         let build = Self::build_fingerprint(self.compiler_id).ok_or("missing build id")?;
         if let Some(helpers) = self.helpers.as_ref() {
             roots.extend(helpers.roots().map(|v| v.load(Ordering::Relaxed)));
+            // Each cell as symbol, function, SETF function; then the symbol
+            // of each named slot.
+            for cell in cells.chunks_exact(3) {
+                roots.extend([cell[2], cell[0], cell[1]]);
+            }
+            roots.extend(named.iter().map(|&(_, _, symbol)| symbol));
         }
         // The linker publishes the first definition at epoch one. Append
         // only later publications as tagged slot, current body, displaced
@@ -99,6 +136,10 @@ impl Window {
         if arena.as_ref().is_some_and(|h| !h.code.bodies.is_empty()) {
             return Err("compiler already active".into());
         }
+        let mut records = Vec::new();
+        let mut extent = 0u32;
+        let mut cell_count = 0usize;
+        let mut named_meta: Vec<(bool, u32)> = Vec::new();
         let (image, roots, unit) = unsafe {
             self.conses.restore(
                 file,
@@ -113,27 +154,58 @@ impl Window {
                         *input = tail;
                         Ok(usize::from_le_bytes(head.try_into().unwrap()))
                     }
-                    for i in 0..next(payload)? {
+                    let count = next(payload)?;
+                    if count == 0 && arena.is_none() {
+                        return Ok(());
+                    }
+                    for _ in 0..count {
                         let helpers = arena.as_mut().ok_or("unexpected helper")?;
                         let size = next(payload)?;
                         let (bytes, rest) =
                             payload.split_at_checked(size).ok_or("short helper body")?;
                         *payload = rest;
+                        let slots = (0..next(payload)?)
+                            .map(|_| next(payload).map(|s| s as u32))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let used = next(payload)? as u32;
+                        // Link with the slots the body had, so that the pool,
+                        // named slots included, comes back as it was.
+                        helpers.replay = Some(slots.clone());
                         let pin = helpers
                             .link(bytes, None)
                             .map_err(|_| "invalid helper code")?;
+                        helpers.used = used;
+                        let id = helpers.code.bodies.len() - 1;
                         pins.push(pin);
-                        versions.insert(pin, helpers.code.bodies[i].callable.version as usize);
+                        versions.insert(pin, helpers.code.bodies[id].callable.version as usize);
+                        records.push(super::helpers::Recorded { id, bytes: bytes.to_vec(), slots, used });
+                    }
+                    if arena.is_some() {
+                        extent = next(payload)? as u32;
+                        cell_count = next(payload)?;
+                        for _ in 0..next(payload)? {
+                            let writer = next(payload)? != 0;
+                            named_meta.push((writer, next(payload)? as u32));
+                        }
                     }
                     Ok(())
                 },
             )?
         };
         let heap = image.heap();
+        if let Some(helpers) = arena.as_mut() {
+            helpers.used = helpers.used.max(extent);
+            while helpers.used as usize + 1 >= helpers.code.slots {
+                helpers.grow_pool().map_err(|_| "helper pool")?;
+            }
+            helpers.recording = Some(records);
+        }
+        let saved_links = 3 * cell_count + named_meta.len();
         let fixed = self.globals.len()
             + self.plists.len()
             + self.literal_roots.len()
-            + arena.as_ref().map_or(0, |h| h.roots().count());
+            + arena.as_ref().map_or(0, |h| h.roots().count())
+            + saved_links;
         let (roots, changes) = roots
             .split_at_checked(fixed)
             .ok_or("core root count mismatch")?;
@@ -162,7 +234,9 @@ impl Window {
         let (globals, rest) = roots.split_at(self.globals.len());
         let (plists, literals) = rest.split_at(self.plists.len());
         let (literals, pool) = literals.split_at(self.literal_roots.len());
-        if let Some(helpers) = arena {
+        let (pool, links) = pool.split_at(pool.len() - saved_links);
+        let (cell_roots, named_symbols) = links.split_at(3 * cell_count);
+        if let Some(helpers) = arena.as_mut() {
             for (slot, &v) in helpers.roots().zip(pool) {
                 slot.store(v, Ordering::Relaxed)
             }
@@ -192,6 +266,44 @@ impl Window {
         }
         self.team = team::Team::default();
         image.install(&mut self.conses);
+        // Rebuild the function cells of names defined at run time. A pinned
+        // symbol links through its table entry, a heap symbol through the
+        // word in its header, which the image still holds as an old address.
+        if let Some(helpers) = self.helpers.as_mut() {
+            let mut keys = HashMap::new();
+            for cell in cell_roots.chunks_exact(3) {
+                let (symbol, function, writer) = (cell[0], cell[1], cell[2]);
+                let pair = Box::new([
+                    AtomicUsize::new(function),
+                    AtomicUsize::new(writer),
+                    AtomicUsize::new(symbol),
+                ]);
+                let first = pair.as_ptr().expose_provenance();
+                let key = if let Some(index) = super::control::pinned_index(&self.symbols, symbol) {
+                    let _ = self.symbols[index].linkage.compare_exchange(
+                        0,
+                        first,
+                        Ordering::Release,
+                        Ordering::Relaxed,
+                    );
+                    symbol
+                } else {
+                    let link = self
+                        .conses
+                        .objects
+                        .symbol_link(symbol)
+                        .ok_or("saved function cell without a symbol")?;
+                    *link = first;
+                    first
+                };
+                keys.insert(symbol, key);
+                helpers.functions.insert(key, pair);
+            }
+            for (&(writer, slot), &symbol) in named_meta.iter().zip(named_symbols) {
+                let key = *keys.get(&symbol).ok_or("named slot without a function cell")?;
+                helpers.named_slots.insert((key, writer), slot);
+            }
+        }
         for (slot, &v) in self.globals.iter_mut().zip(globals) {
             *slot.get_mut() = v;
         }

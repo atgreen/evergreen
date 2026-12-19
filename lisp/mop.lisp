@@ -468,8 +468,50 @@
   (unless (functionp fn) (error 'type-error :datum fn :expected-type 'function))
   (setf (cdr (%require-callable object)) fn))
 
+;;; SHARED-INITIALIZE's standard method: each slot takes its leftmost
+;;; initarg, else, when SLOT-NAMES names it (T: every slot) and it is
+;;; unbound, its initform.
+(defun %standard-shared-initialize (next object slot-names &rest args)
+  (declare (ignore next))
+  (dolist (slot (%meta-slots (%instance-class (%instance-storage object))))
+    (let* ((name (first slot))
+           (supplied (loop for tail on args by #'cddr
+                           when (member (car tail) (second slot)) return (cdr tail))))
+      (cond (supplied (%write-slot object name (car supplied)))
+            ((and (third slot) (not (fourth slot))
+                  (or (eq slot-names t) (member name slot-names))
+                  (not (%slot-boundp object name)))
+             (%write-slot object name (funcall (third slot)))))))
+  object)
+
+(defun %shared-initialize-state ()
+  (and (fboundp 'shared-initialize) (%generic-state (fdefinition 'shared-initialize))))
+
+;;; The SHARED-INITIALIZE methods applicable to this call, and whether any
+;;; is not the standard one. Their keywords are valid initargs (CLHS 7.1.2).
+(defun %shared-initialize-methods (object slot-names args)
+  (let ((state (%shared-initialize-state)))
+    (and state (%applicable-methods (car state) (list* object slot-names args) (cdr state)))))
+
+;;; For initarg validity: the standard method accepts any keyword so that
+;;; every initarg reaches it, but does not make every initarg valid.
+(defun %user-shared-initialize-rows (object slot-names args)
+  (remove-if (lambda (row)
+               (or (eq (second row) '%standard-shared-initialize)
+                   (eq (second row) #'%standard-shared-initialize)))
+             (%shared-initialize-methods object slot-names args)))
+
+(defun %user-shared-initialize-p (rows)
+  (dolist (row rows nil)
+    (unless (or (eq (second row) '%standard-shared-initialize)
+                (eq (second row) #'%standard-shared-initialize))
+      (return t))))
+
 (defun %standard-initialize (next object &rest args)
   (declare (ignore next))
+  (when (%user-shared-initialize-p (%shared-initialize-methods object t args))
+    (return-from %standard-initialize
+      (progn (apply (fdefinition 'shared-initialize) object t args) object)))
   (dolist (slot (%meta-slots (%instance-class (%instance-storage object))))
     (let* ((name (first slot))
            (supplied (loop for tail on args by #'cddr
@@ -485,15 +527,27 @@
 
 (defun %standard-reinitialize (next object &rest args)
   (declare (ignore next))
-  (%reinitialize-fields (%instance-storage object) args)
+  (if (%user-shared-initialize-p (%shared-initialize-methods object nil args))
+      (apply (fdefinition 'shared-initialize) object nil args)
+      (%reinitialize-fields (%instance-storage object) args))
   object)
 
 (defun %reinitialize-instance (object &rest args)
-  (unless (%instance-p (%instance-storage object)) (error "Expected a standard instance"))
+  ;; A method can specialize on a structure class, as ironclad's digests
+  ;; do; only the standard method needs a standard instance.
+  (unless (%instance-p (%instance-storage object))
+    (let* ((state (%reinitialization-state))
+           (sorted (%applicable-methods (car state) (cons object args) (cdr state))))
+      (when (or (null sorted) (every #'%standard-reinitialize-row-p sorted))
+        (error "Expected a standard instance"))
+      (return-from %reinitialize-instance
+        (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
+                       (%select sorted :around) t (cons object args)))))
   (let* ((state (%reinitialization-state))
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
-    (%check-initargs (%meta-slots (%instance-class (%instance-storage object))) args sorted)
+    (%check-initargs (%meta-slots (%instance-class (%instance-storage object))) args
+                     (append sorted (%user-shared-initialize-rows object nil args)))
     (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)))
 
@@ -523,7 +577,8 @@
 ;;; defaults or reaches slots through the MOP protocol.
 (defun %instance-plan (meta state)
   (let ((plan (%meta-plan meta)))
-    (if (and plan (eql (svref plan 0) (%class-generation)) (eq (svref plan 1) (car state)))
+    (if (and plan (eql (svref plan 0) (%class-generation)) (eq (svref plan 1) (car state))
+             (eq (svref plan 8) (car (%shared-initialize-state))))
         plan
         (setf (%meta-plan meta) (%compute-instance-plan meta state)))))
 
@@ -539,9 +594,14 @@
       (dolist (slot (%meta-slots meta))
         (dolist (key (second slot)) (push key keys)))
       (vector (%class-generation) (car state) sorted
-              (and sorted (null (cdr sorted)) (%standard-initialize-row-p (car sorted)))
+              (and sorted (null (cdr sorted)) (%standard-initialize-row-p (car sorted))
+                   (not (%user-shared-initialize-p (%shared-initialize-methods probe t nil))))
               (nreverse defaults) keys (%funcallable-metaclass-p (%meta-metaclass meta))
-              (%standard-plan nil sorted)))))
+              (%standard-plan nil sorted) (car (%shared-initialize-state))))))
+
+(defun %standard-reinitialize-row-p (row)
+  (and (eq (first row) :primary)
+       (or (eq (second row) '%standard-reinitialize) (eq (second row) #'%standard-reinitialize))))
 
 (defun %standard-initialize-row-p (row)
   (and (eq (first row) :primary)
@@ -600,7 +660,8 @@
                      (object (if (svref plan 6) (%callable-wrapper (cons storage nil)) storage))
                      (sorted (svref plan 2))
                      (combination (svref plan 7)))
-                (%check-initargs (%meta-slots meta) args sorted)
+                (%check-initargs (%meta-slots meta) args
+                                 (append sorted (%user-shared-initialize-rows object t args)))
                 (%invoke-chain 'initialize-instance (car state) (cdr state) sorted
                                (svref combination 0) t (cons object args) combination)
                 object))))))
@@ -614,7 +675,8 @@
          (state (%initialization-state))
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
-    (%check-initargs (%meta-slots meta) args sorted)
+    (%check-initargs (%meta-slots meta) args
+                     (append sorted (%user-shared-initialize-rows object t args)))
     (%invoke-chain 'initialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)
     object))

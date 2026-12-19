@@ -1366,8 +1366,10 @@ pub(super) fn save(
         }
         out.sync_all()?;
         drop(out);
-        // Never truncate a mapped image, even on a failed save.
-        fs::hard_link(&temp, destination)
+        // Never truncate a mapped image, even on a failed save. A rename
+        // replaces an existing file, as SBCL's save does, while processes
+        // that mapped the old one keep its inode.
+        fs::rename(&temp, destination)
     })();
     let _ = fs::remove_file(temp);
     result.map_err(|e| format!("{name}: {e}"))

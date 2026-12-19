@@ -81,6 +81,17 @@ impl Preflight {
 
 type NamedSlots = std::collections::BTreeMap<(usize, bool), u32>;
 
+/// A helper body installed from Lisp, kept so that a saved image can link
+/// it again: its object bytes, the pool slot each patch received, and the
+/// pool's extent after it. Replaying the plans in order rebuilds the pool,
+/// named slots included, exactly.
+pub(super) struct Recorded {
+    pub(super) id: usize,
+    pub(super) bytes: Vec<u8>,
+    pub(super) slots: Vec<u32>,
+    pub(super) used: u32,
+}
+
 const MAX_LIVE_CALLEE_BYTES: usize = 4096;
 
 struct LiveDispatch {
@@ -140,14 +151,19 @@ pub(super) struct Arena {
     // vector. Index their identities lazily on the first such promotion.
     originals: std::cell::OnceCell<std::collections::HashMap<usize, u32>>,
     pub(super) code: Window,
-    pub(super) recording: Option<Vec<Vec<u8>>>,
+    pub(super) recording: Option<Vec<Recorded>>,
+    // The slots the last link assigned, and a plan to follow instead.
+    last_plan: Vec<u32>,
+    pub(super) replay: Option<Vec<u32>>,
     // Keys are pinned symbol identities or stable addresses of the pair
     // for movable symbols. Only immutable native bodies may occupy them.
-    pub(super) functions: std::collections::BTreeMap<usize, Box<[AtomicUsize; 2]>>,
+    // Each cell holds the function, the SETF function and the symbol,
+    // which a saved image needs to rebuild the cell; all three are traced.
+    pub(super) functions: std::collections::BTreeMap<usize, Box<[AtomicUsize; 3]>>,
     // The first slot holds the current target, the next the resolver
     // used on FMAKUNBOUND. Both participate in ordinary pool tracing.
     pub(super) named_slots: NamedSlots,
-    used: u32,
+    pub(super) used: u32,
     collections: std::cell::Cell<usize>,
     moves: std::cell::Cell<usize>,
 }
@@ -578,7 +594,11 @@ impl Window {
                 functions: Default::default(),
                 named_slots: Default::default(),
                 used: 0,
-                recording: None,
+                // Record every helper from the start, so that any session
+                // can be saved (SAVE-LISP-AND-DIE, ASDF program-op).
+                recording: Some(Vec::new()),
+                last_plan: Vec::new(),
+                replay: None,
                 collections: Default::default(),
                 moves: Default::default(),
             }));
@@ -920,7 +940,7 @@ impl Arena {
         self.code.retire_helper_heat(definition);
     }
 
-    fn grow_pool(&mut self) -> Result<(), LoadError> {
+    pub(super) fn grow_pool(&mut self) -> Result<(), LoadError> {
         let code = &mut self.code;
         let limit = POOL_BYTES / size_of::<AtomicUsize>();
         if code.slots >= limit {
@@ -1032,7 +1052,12 @@ impl Arena {
             self.link(&bytes, Some((heap, pools)))?
         };
         if let Some(objects) = &mut self.recording {
-            objects.push(bytes.into_owned())
+            objects.push(Recorded {
+                id: self.code.bodies.len() - 1,
+                bytes: bytes.into_owned(),
+                slots: self.last_plan.clone(),
+                used: self.used,
+            })
         }
         Ok(result)
     }
@@ -1070,9 +1095,6 @@ impl Arena {
         let writer = heap.element(import, 1).ok_or(LoadError::Format)? != heap.nil();
         let key = heap.objects.symbol_link_key(symbol).unwrap_or(symbol);
         let name = (key, writer);
-        if self.recording.is_some() {
-            return Ok(None);
-        }
         if let Some(&slot) = self.named_slots.get(&name).or_else(|| pending.get(&name)) {
             return Ok(Some(slot));
         }
@@ -1116,6 +1138,9 @@ impl Arena {
         let mut pending = std::collections::BTreeMap::new();
         let mut next = self.used;
         let mut indices = std::collections::BTreeMap::new();
+        let replay = self.replay.take();
+        let mut replayed = 0;
+        self.last_plan.clear();
         for (_, patch) in &mut obj.patches {
             let key = match *patch {
                 Destination::Local(_) | Destination::Profile { .. } => continue,
@@ -1135,6 +1160,19 @@ impl Arena {
                 Destination::Literal(i) => (3, i),
                 _ => return Err(LoadError::Fixup),
             };
+            // A saved image links each body again with the slots it had.
+            // The pool's values come back from the saved roots.
+            if let Some(plan) = &replay {
+                let slot = *plan.get(replayed).ok_or(LoadError::Format)?;
+                replayed += 1;
+                while slot as usize + 1 >= self.code.slots {
+                    self.grow_pool()?;
+                }
+                next = next.max(slot + 1);
+                self.last_plan.push(slot);
+                *patch = Destination::Slot(slot);
+                continue;
+            }
             let slot = if let Some(&slot) = indices.get(&key) {
                 slot
             } else {
@@ -1156,6 +1194,7 @@ impl Arena {
                             self.named_slot(heap, value, resolver, &mut pending, &mut next)?
                         {
                             indices.insert(key, slot);
+                            self.last_plan.push(slot);
                             *patch = Destination::Slot(slot);
                             continue;
                         }
@@ -1172,7 +1211,11 @@ impl Arena {
                 next += 1;
                 next - 1
             };
+            self.last_plan.push(slot);
             *patch = Destination::Slot(slot);
+        }
+        if replay.as_ref().is_some_and(|plan| plan.len() != replayed) {
+            return Err(LoadError::Format);
         }
         // Literal zero is valid. The linker must not interpret it as an
         // unresolved named call. Publish only after verification and W^X.
@@ -1180,7 +1223,6 @@ impl Arena {
             .code
             .install_body(obj, baseline, children, super::LinkMode::Helper, 0)?;
         if baseline.is_none()
-            && self.recording.is_none()
             && let Some((heap, pools)) = source
             && let Some(data) = heap.element(pools, 5)
             && let Some(bytes) = heap.objects.octet_slice(data)
@@ -1188,7 +1230,6 @@ impl Arena {
         {
             self.live_leaves.insert(id, bytes.to_vec());
         } else if baseline.is_none()
-            && self.recording.is_none()
             && let Some(counter) = self.code.bodies[id].counter
             && let Some((heap, pools)) = source
             && let Some(data) = heap.element(pools, 4)
