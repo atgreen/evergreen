@@ -20,6 +20,18 @@ across six new process pairs. Mean paired CPU cycles rose 0.11% and
 instructions fell 2.49%. CL-JSON cycles fell 1.35% and instructions
 fell 1.04%. Timing varies substantially on this shared host.
 
+### Where the remaining time goes
+
+[Matched flamegraphs](flame-handlers-f63d1ea1.svg) · [Phase data](flame-handlers-f63d1ea1.csv)
+
+One warm request took 4.29 seconds of main-thread user CPU in EGCL
+and 1.10 in SBCL. Decoding accounts for **1.49 seconds of the gap**,
+including 0.48 seconds in object keys and 0.37 in string reading.
+Encoding adds 1.13 seconds, mostly in association lists. Collection
+adds another 0.51 seconds. These estimates scale 2,055 EGCL and 648
+SBCL samples to measured CPU time. The chart reuses the earlier
+850901eb profile for context. Use the paired runs above to judge changes.
+
 ### What the profiles showed
 
 On the [previous profile](flame-restarts-58bd6989.svg), control and
