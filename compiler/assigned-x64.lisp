@@ -1593,17 +1593,22 @@
   (egcl.abi::reference c 0 transfer)
   t)
 
-(defun x64-register-entry (schedule arity)
+(defun x64-register-entry (schedule arity &optional ranged)
   ;; Fuse the incoming stores and the verified entry shuffle only for
   ;; independent loads from argument homes. Retain every other store.
-  (let ((moves (move-schedule-entry schedule)))
-    (when (and moves (<= arity 6)
+  (let ((moves (move-schedule-entry schedule))
+        (registers (argument-registers :x64)))
+    ;; Optional entries normalize omitted registers and tag RCX before
+    ;; the shuffle. Its last input is the tagged argument count.
+    (when (and moves (<= arity (if ranged 7 6))
                (every (lambda (move)
                         (and (eq (caar move) :reg) (eq (caadr move) :slot)
                              (< (cadadr move) arity))) moves)
                (= (length moves) (length (remove-duplicates moves :key #'second :test #'equal))))
       (let ((pairs
-              (loop for reg in (argument-registers :x64) for i below arity
+              (loop for i below arity
+                    for reg = (if (and ranged (= i (1- arity)))
+                                  egcl.abi::+x64-count+ (nth i registers))
                     for slot = (list :slot i)
                     for load = (find slot moves :key #'second :test #'equal)
                     collect (list (if load (first load) slot) (list :reg reg)))))
@@ -1763,7 +1768,9 @@
                               (and (eq kind :key-call) (eql (fourth form) 0)
                                    (= (length form) 5))
                               (member kind
-                                      '(:vector-call :function :structure :symbol-cell
+                                      ;; Reading a special can transfer but never
+                                      ;; collects or establishes a landing pad.
+                                      '(:read-special :vector-call :function :structure :symbol-cell
                                         :store :svstore :char-store :schar-store
                                         :branch-real-ge :call :save-call :invoke
                                         :return-saved :poll :cons :save-values
@@ -3074,6 +3081,10 @@
                            (recipe (gethash key (assignment-recipes plan))))
                       (assert recipe)
                       (emit-return-barrier c core recipe id :before load store))))
+                 (:ranged-register-entry
+                  ;; Guard exits before the shuffle still need saved homes.
+                  (unless (or checks reader-layouts)
+                    (x64-register-entry schedule (core-function-arity core) t)))
                  (:register-entry
                   (setf fused-entry (x64-register-entry schedule (core-function-arity core))))
                  (:entry (unless (or checks reader-layouts) (moves (move-schedule-entry schedule))))

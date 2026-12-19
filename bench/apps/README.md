@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [reusing registers across branches](#reusing-registers-across-branches),
+New results appear first. Jump to [optional arguments](#passing-optional-arguments-in-registers),
+[reusing registers across branches](#reusing-registers-across-branches),
 [direct character codes and byte-vector entry checks](#direct-character-codes-and-byte-vector-entry-checks),
 [shifts and byte writes](#shifts-and-byte-writes), [direct LOGIOR](#direct-logior), [CL-JSON verification](#cl-json-after-direct-character-writes),
 [direct character writes](#direct-character-writes),
@@ -18,6 +19,79 @@ New results appear first. Jump to [reusing registers across branches](#reusing-r
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Passing optional arguments in registers
+
+![Warmed application times with optional arguments in registers](optional-requests.svg)
+
+**CL-JSON showed no clear change in elapsed time.** In the longer run
+EGCL took 3.043 s before and 2.939 s after, versus 1.442 s for SBCL.
+Those medians put EGCL at **2.04× SBCL time** and close 6.5% of the
+gap. But the new build won only eight of 18 rounds. Its median paired
+change was a 0.90% slowdown, with a 95% interval from a 6.90% slowdown
+to an 11.77% speedup. A difference between two medians can have the
+opposite sign from the median of the paired differences.
+
+The initial six rounds went from 2.862 s to 3.195 s against 1.351 s
+for SBCL, widening the gap by 22.1%. For the repeat we started fresh
+processes in reverse order. Both groups held at 44 CL-JSON T2 entries.
+In the repeat, the median time each EGCL main thread spent waiting for
+a CPU was under 2 ms. In a separate counter run, the baseline ranged
+from 2.16 to 3.06 seconds while user cycles varied by less than 8%.
+The rate at which the machine ran the code varied substantially.
+
+**CL-PPCRE** took 891.4 ms before and 881.4 ms after, against 214.6 ms
+for SBCL. The trial won 16 of 18 paired rounds and closed 1.5% of the
+gap. This was one set of processes on a busy host. An earlier six-round
+[counter run](ranged-entry-bddef688.svg) gave a 12.2% slower median
+despite a drop in cycles. It held at 35 T2 entries through those six
+rounds. With a longer warmup, the application reached 42 entries.
+We [excluded rounds](optional-excluded.csv) where the T2 set changed.
+
+**Babel** barely changed at 163.6 ms before and 163.4 ms after, versus
+65.5 ms for SBCL. The median of the paired changes was a 0.22% slowdown
+with an interval spanning zero. The difference between the two medians
+closed only 0.14% of the gap. All eight converters stayed in T2.
+
+### What changed in the generated code
+
+In the [installed x86-64 code](optional-entry.txt), EGCL used to save
+the incoming registers, clear the rest of the frame and reload values
+in `READ-CHAR`. With precise root maps, T2 can now fill omitted inputs
+with tagged zero and move each input directly to its assigned location.
+A read of a special variable cannot trigger collection, so that operation
+alone no longer forces a full frame clear. The argument count has already
+passed its bounds check. T2 carries that fact through the initial SSA
+value and eliminates two redundant fixnum tests.
+
+`READ-CHAR` shrank from 3,379 to 3,237 bytes and from 141 to 125 frame
+references. SBCL used 646 bytes and dispatches on the argument count.
+`PEEK-CHAR` lost 23 frame references and `WRITE-CHAR` lost six.
+The 31 static call sites in EGCL's `READ-CHAR` look expensive, but
+neither profile captured a sample in a child of that function.
+
+[Matched and differential flamegraphs](optional-flames.svg) and
+[CPU time by path](optional-flames.csv) cover two requests after 20
+warmups with frame pointers enabled. The three stream functions together
+fell from 6.42% to 5.41% of main-thread CPU samples in their own code.
+Encoding association lists still accounted for 35% of the trial profile.
+Sampling noise and changes in other paths affect these shares.
+
+Across [four launches per build](read-variation-bddef688.csv), median
+retired instructions fell from 26.09 to 25.72 billion per CL-JSON request.
+On the following request, instruction samples in the three stream functions
+fell from a median of 4,928 to 4,599. Each trial count was below every
+baseline count. Work in special-variable and symbol lookups varied enough
+across launches to affect the total. The two builds ran in separate
+groups, so the code change cannot take credit for the whole difference.
+
+[Raw elapsed times](optional-requests.csv) come from validated warmed
+requests with no profiler. Each round ran both EGCL builds and SBCL
+2.6.11 on CPU 4, cycling through all six orders on x86-64 Linux.
+Each chart interval resamples paired rounds 10,000 times within that
+group of processes. It excludes between-launch variation. The separate
+[hardware counters](ranged-entry-bddef688.csv) cover main-thread user
+code. Their short timed runs include the cost of collecting counters.
 
 ## Reusing registers across branches
 

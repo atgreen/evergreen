@@ -851,7 +851,7 @@
     (mark-label c normal)))
 
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
-                          &optional environment empty-rest exact-rest sparse)
+                          &optional environment empty-rest exact-rest sparse register-entry)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -866,6 +866,15 @@
     (compare-count (if rest-p (1- +count-limit+) maximum) #x87 failure)
     (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
     (spill-environment c environment store)
+    (when register-entry
+      ;; Keep the incoming register for each supplied argument. Replace
+      ;; missing ones with tagged zero before any shuffle or safepoint.
+      (octets c #x31 #xc0)
+      (loop for i from minimum below maximum for reg = (aref registers i) do
+        (octets c #x48 #x83 #xf9 i
+                (if (< reg 8) #x48 #x4c) #x0f #x46 (+ #xc0 (* 8 (mod reg 8)))))
+      (octets c #x48 #x01 #xc9) ; add rcx, rcx
+      (return-from emit-ranged-entry nil))
     (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
     (funcall store maximum 0)
     (octets c #x31 #xc0)
@@ -2830,7 +2839,9 @@
                                             stack-rest-site shuffle c #'load-home #'store-home)))
         (if minimum
             (emit-ranged-entry c minimum (1- arity) homes args #'store-home (entry-arity-label c) rest-p transfer environment
-                               (when drain (fresh-label)) exact-rest return-roots)
+                               (when drain (fresh-label)) exact-rest return-roots
+                               (and return-roots (not *profile-t1*) (not rest-p)
+                                    (<= arity 7) (funcall shuffle :ranged-register-entry nil c nil nil)))
             (progn
               (emit-arity-check c arity)
               (branch #x85 (entry-arity-label c))

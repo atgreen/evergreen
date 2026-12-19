@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1170" height="780" viewBox="0 0 1170 780" font-family="DejaVu Sans, sans-serif" fill="#193248">
+  <rect x="0" y="0" width="1170.00" height="780" rx="3" fill="#f8fafc" />
+  <title>Time and instruction counts of warmed Lisp applications with optional argument changes</title>
+  <text x="32" y="43" font-size="26" font-weight="700" fill="#193248">Warmed applications  /  Optional arguments on x86-64</text>
+  <text x="32" y="76" font-size="16" font-weight="400" fill="#193248">Median of six requests per build, one process per row and build. All six orders on CPU 4 after warmup.</text>
+  <text x="32" y="103" font-size="16" font-weight="400" fill="#193248">Bar lengths use a separate scale per row. Lower is faster. Changes on the right compare the trial with its baseline.</text>
+  <rect x="32" y="130" width="19.00" height="15" rx="3" fill="#54718b" />
+  <text x="59" y="144" font-size="16" font-weight="400" fill="#193248">EGCL bddef688</text>
+  <rect x="228" y="130" width="19.00" height="15" rx="3" fill="#167653" />
+  <text x="255" y="144" font-size="16" font-weight="400" fill="#193248">EGCL trial</text>
+  <rect x="424" y="130" width="19.00" height="15" rx="3" fill="#ad621c" />
+  <text x="451" y="144" font-size="16" font-weight="400" fill="#193248">SBCL 2.6.11</text>
+  <text x="800" y="145" font-size="16" font-weight="700" fill="#193248">Time</text>
+  <text x="910" y="145" font-size="16" font-weight="700" fill="#193248">Cycles</text>
+  <text x="1014" y="145" font-size="16" font-weight="700" fill="#193248">Instructions</text>
+  <text x="32" y="207" font-size="19" font-weight="700" fill="#193248">CL-JSON</text>
+  <text x="32" y="233" font-size="15" font-weight="400" fill="#193248">Without count proof</text>
+  <text x="32" y="259" font-size="15" font-weight="700" fill="#193248">2.48× SBCL time</text>
+  <rect x="250" y="191" width="414.00" height="19" rx="3" fill="#54718b" />
+  <text x="675" y="207" font-size="15" font-weight="400" fill="#193248">2.960 s</text>
+  <rect x="250" y="215" width="410.10" height="19" rx="3" fill="#167653" />
+  <text x="675" y="231" font-size="15" font-weight="400" fill="#193248">2.932 s</text>
+  <rect x="250" y="239" width="165.52" height="19" rx="3" fill="#ad621c" />
+  <text x="675" y="255" font-size="15" font-weight="400" fill="#193248">1.184 s</text>
+  <text x="800" y="230" font-size="16" font-weight="700" fill="#167653">-0.94%</text>
+  <text x="910" y="230" font-size="16" font-weight="700" fill="#ac483d">+1.79%</text>
+  <text x="1014" y="230" font-size="16" font-weight="700" fill="#167653">-0.97%</text>
+  <rect x="32" y="286" width="1094.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="333" font-size="19" font-weight="700" fill="#193248">CL-JSON</text>
+  <text x="32" y="359" font-size="15" font-weight="400" fill="#193248">With count proof</text>
+  <text x="32" y="385" font-size="15" font-weight="700" fill="#193248">2.66× SBCL time</text>
+  <rect x="250" y="317" width="414.00" height="19" rx="3" fill="#54718b" />
+  <text x="675" y="333" font-size="15" font-weight="400" fill="#193248">2.932 s</text>
+  <rect x="250" y="341" width="413.79" height="19" rx="3" fill="#167653" />
+  <text x="675" y="357" font-size="15" font-weight="400" fill="#193248">2.931 s</text>
+  <rect x="250" y="365" width="155.50" height="19" rx="3" fill="#ad621c" />
+  <text x="675" y="381" font-size="15" font-weight="400" fill="#193248">1.101 s</text>
+  <text x="800" y="356" font-size="16" font-weight="700" fill="#167653">-0.05%</text>
+  <text x="910" y="356" font-size="16" font-weight="700" fill="#167653">-1.92%</text>
+  <text x="1014" y="356" font-size="16" font-weight="700" fill="#167653">-2.36%</text>
+  <rect x="32" y="412" width="1094.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="459" font-size="19" font-weight="700" fill="#193248">UTF-8/16, Babel</text>
+  <text x="32" y="485" font-size="15" font-weight="400" fill="#193248">With count proof</text>
+  <text x="32" y="511" font-size="15" font-weight="700" fill="#193248">1.91× SBCL time</text>
+  <rect x="250" y="443" width="409.82" height="19" rx="3" fill="#54718b" />
+  <text x="675" y="459" font-size="15" font-weight="400" fill="#193248">95.4 ms</text>
+  <rect x="250" y="467" width="414.00" height="19" rx="3" fill="#167653" />
+  <text x="675" y="483" font-size="15" font-weight="400" fill="#193248">96.3 ms</text>
+  <rect x="250" y="491" width="217.12" height="19" rx="3" fill="#ad621c" />
+  <text x="675" y="507" font-size="15" font-weight="400" fill="#193248">50.5 ms</text>
+  <text x="800" y="482" font-size="16" font-weight="700" fill="#ac483d">+1.02%</text>
+  <text x="910" y="482" font-size="16" font-weight="700" fill="#ac483d">+0.57%</text>
+  <text x="1014" y="482" font-size="16" font-weight="700" fill="#167653">0.00%</text>
+  <rect x="32" y="538" width="1094.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="585" font-size="19" font-weight="700" fill="#193248">CL-PPCRE</text>
+  <text x="32" y="611" font-size="15" font-weight="400" fill="#193248">With count proof</text>
+  <text x="32" y="637" font-size="15" font-weight="700" fill="#193248">4.27× SBCL time</text>
+  <rect x="250" y="569" width="368.88" height="19" rx="3" fill="#54718b" />
+  <text x="675" y="585" font-size="15" font-weight="400" fill="#193248">464.1 ms</text>
+  <rect x="250" y="593" width="414.00" height="19" rx="3" fill="#167653" />
+  <text x="675" y="609" font-size="15" font-weight="400" fill="#193248">520.9 ms</text>
+  <rect x="250" y="617" width="97.06" height="19" rx="3" fill="#ad621c" />
+  <text x="675" y="633" font-size="15" font-weight="400" fill="#193248">122.1 ms</text>
+  <text x="800" y="608" font-size="16" font-weight="700" fill="#ac483d">+12.23%</text>
+  <text x="910" y="608" font-size="16" font-weight="700" fill="#167653">-3.04%</text>
+  <text x="1014" y="608" font-size="16" font-weight="700" fill="#167653">-0.06%</text>
+  <rect x="32" y="664" width="1094.00" height="1" rx="3" fill="#dae4ee" />
+  <text x="32" y="699" font-size="16" font-weight="400" fill="#193248">The two CL-JSON rows have separate baselines. Host load and symbol lookup costs varied between processes.</text>
+  <text x="32" y="728" font-size="15" font-weight="400" fill="#193248">12 warmups for JSON and Babel, 54 for CL-PPCRE. Counters cover main-thread user code. T2 application maps stayed stable.</text>
+  <text x="32" y="753" font-size="15" font-weight="400" fill="#193248">These short runs screen for changes. They cannot establish a small speedup on this shared machine.</text>
+</svg>

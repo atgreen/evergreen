@@ -617,7 +617,20 @@ the number of positional parameters for an `&rest` entry. The loader
 checks the prologue and requires matching bounds and rest position
 on tier transitions. Seven and 257
 arguments both occupy one overflow word, so width alone is insufficient.
-For ranged entries the last input home holds the tagged argument count.
+For ranged entries the last logical input is the tagged argument count.
+On x64 the arity check and tagging prove that this SSA value is a fixnum.
+The verifier checks the entry and input position. Reassigning the home
+does not confer that proof on its new value.
+
+For bounded optional entries with up to six arguments, precise root
+maps and a simple entry shuffle, T2 can keep the arguments in registers.
+After saving the raw count for the stack walker, it selects tagged zero
+for omitted arguments and tags RCX. The parallel move then places each
+input in its assigned register or home. Guards that need the original
+homes before the shuffle keep the ordinary entry. Reading a special
+variable can transfer control but cannot collect or install a landing
+pad, so that read alone does not require dense maps.
+
 The compiler treats omitted inputs as tagged zero until their defaults
 run and binds each supplied-p flag before compiling the next initializer.
 Fixup triples identify
