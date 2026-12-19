@@ -936,7 +936,7 @@
     (let* ((ops `((1 ,kind 3 0 1 2) (2 :return ,@returns)))
            (m (build-assigned-machine (test-core 3 4 ops) 928 1 :target :x64))
            (op (live-site m 1)))
-      (assert (eq (if (eq kind :schar-store) :leaf :template) (machine-op-opcode op)))
+      (assert (eq :template (machine-op-opcode op)))
       (assert (= 3 (length (machine-op-inputs op))))
       (assert (= (if (member 3 returns) 1 0) (length (machine-op-outputs op))))
       (emit-assigned-x64 m))))

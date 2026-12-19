@@ -110,7 +110,7 @@
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
-                        :array-size :svref :char :schar :schar-store)))))
+                        :array-size :svref :char :schar)))))
 
 (defun singleton-integer (fact)
   (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))
@@ -235,6 +235,11 @@
                         :clobbers '(:rax :rcx :r11 :flags :fixed 2 6 7)))
       ((and *select-leaves* (or analysis guard-fixnums)
             (or (leaf-operation-p op target)
+                ;; Only the scalar producer can bypass character packing.
+                ;; Keep plain stores on their existing template path.
+                (and analysis (eq target :x64) (eq op :schar-store)
+                     (let ((producer (ssa-name-origin (third inputs))))
+                       (and (instruction-p producer) (eq (instruction-op producer) :code-char))))
                 (and (eq target :x64) (eq op :vector-call)
                      (eq (instruction-immediate inst) :try-octet))
                 (and (eq target :x64) (eq op :structure)
