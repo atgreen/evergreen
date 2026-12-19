@@ -1191,6 +1191,7 @@
             (world-condition-package w) (private "EGCL-CONDITIONS"))
       (import (intern "%READ-CELL" (world-package-library w)) (world-condition-package w))
       (import (list (intern "%READ-CELL" (world-package-library w))
+                    (intern "%READ-FUNCTION" (world-package-library w))
                     (condition-symbol s "%BASIC-TYPEP")
                     (condition-symbol s "%CONDITION-FIELDS")
                     (condition-symbol s "%UNBOUND")

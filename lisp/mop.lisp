@@ -876,7 +876,8 @@
 
 ;;; Units without the package library see every stream as a STREAM.
 (defun %stream-kind (stream)
-  (or (and (fboundp '%stream-type) (funcall '%stream-type stream)) 'stream))
+  (let ((classifier (%read-function '%stream-type nil)))
+    (or (and classifier (funcall classifier stream)) 'stream)))
 
 (defun %primitive-index (object)
   ;; The order also defines the slots in a unary dispatch table.
@@ -892,8 +893,7 @@
         ((complexp object) 9)
         ((simple-vector-p object) 10)
         ((and (not (functionp object)) (not (%instance-p object))
-              (fboundp '%stream-type)
-              (eq 'string-stream (funcall '%stream-type object))) 11)))
+              (eq 'string-stream (%stream-kind object))) 11)))
 
 (defun %primitive-classes (object)
   (let ((index (%primitive-index object)))

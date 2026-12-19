@@ -136,9 +136,13 @@
           (dotimes (i n) (setf (schar buffer (+ used i)) (char text i)))
           (setf (%output-cursor destination) end)
           (return-from %send nil)))))
-  (when (plusp (length text))
-    (setf (%output-mid-line destination) (%column-after (%output-mid-line destination) text)))
   (let ((target (%output-target destination)))
+    ;; Private streams recover the exact column from their chunks on
+    ;; demand. FRESH-LINE only needs to know how the last chunk ended.
+    (when (plusp (length text))
+      (setf (%output-mid-line destination)
+            (if target (%column-after (%output-mid-line destination) text)
+                (not (eql (char text (1- (length text))) #\Newline)))))
     ;; A pretty stream records text for the logical block layout.
     (when (%pp-p target)
       (%pp-text target text)
@@ -288,8 +292,12 @@
     ;; first and leave pretty dispatch and arbitrary objects to FORMAT.
     (if (and (integerp object) (not *print-pretty*))
         (progn
-          (%mid-line destination)
-          (%send destination (%object-text object escape *print-base* control *print-radix*)))
+          (unless (and (%output-p destination) (null (%output-target destination)))
+            (%mid-line destination))
+          (%send destination
+                 (if *print-radix*
+                     (%object-text object escape *print-base* control t)
+                     (%integer-text object *print-base*))))
         (%format destination control object)))
   object)
 

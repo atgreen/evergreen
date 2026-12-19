@@ -1,5 +1,49 @@
 # Generic function dispatch
 
+## Stream classification and integer printing at a5a47d5b
+
+![Warm YASON, output, storage and field-count comparisons](dispatch-a5a47d5b.svg)
+
+**YASON took 27.9% less time** than at 6972d007 by median paired
+change. It still took 7.51× as long as SBCL. The two changes removed
+work along different parts of the same encoding path.
+
+* Stream classification now looks up each optional function once.
+  The [classifier-only trial](classify-a5a47d5b.csv) improved YASON
+  by 11.3%.
+* The integer printer now uses digits directly for ordinary non-radix
+  output. Private streams check the last character of a completed
+  chunk for FRESH-LINE and compute the exact column on demand. The
+  [printer trial](printer-a5a47d5b.csv) improved YASON by another 16.7%.
+
+[Matched flamegraphs](flame-a5a47d5b.svg) and [inclusive path samples](paths-a5a47d5b.csv)
+show 240.5 to 186.5 ms of main-thread user CPU per batch. Primitive
+classification fell from 58.3 to 35.1 ms, and single-object printing
+from 56.1 to 27.9 ms. Profiles use Linux perf at 997 Hz on CPUs 2–3
+for 20 checked batches after 11 warmups. EGCL used frame pointers.
+Both EGCL runs share the SBCL reference from the previous comparison.
+
+[Unprofiled timings](dispatch-a5a47d5b.csv) cover two fresh process
+groups with the same six-order rotation as below. The 95% bootstrap
+interval for the reduction across 24 warm pairs was 26.2–29.1% for YASON,
+29.5–39.2% for [hexadecimal offsets](output.lisp) and 4.5–9.0% for
+[storage dispatch](storage.lisp). Field counting was 3.3% slower,
+with an interval from 1.0% faster to 5.6% slower.
+
+[Warm CL-JSON](json-a5a47d5b.csv) took 3.899 s versus 4.240 s before
+and 1.436 s on SBCL (2.71×). The median paired change was −4.85%
+across 12 warm pairs on CPUs 0 and 4. Its interval of −10.98% to
++3.46% leaves the wall-time change inconclusive. [Counter runs](controls-a5a47d5b.csv)
+found 2.01% and 2.51% fewer cycles with essentially unchanged RSS.
+Babel cycles changed −0.20% and +0.80%. CL-PPCRE cycles ranged from
+−1.82% to +2.63% across six groups including four repeats on CPU 0.
+The median cycle change was −0.01%, but median elapsed change was +2.08%.
+
+The two initial CL-JSON requests showed a 5.7% slowdown. In six
+[fresh-process rechecks](first-a5a47d5b.csv) on CPU pairs 0–1, 2–3
+and 4–5, changes varied in both directions. The median paired change
+was −0.78% for CL-JSON and −0.59% for CL-PPCRE.
+
 ## Reusing the receiver type at 6972d007
 
 ![Warm elapsed times for YASON and field counting](dispatch-6972d007.svg)

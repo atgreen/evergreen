@@ -1261,14 +1261,19 @@
 ;;; The most specific standard stream class of X, or NIL when X is not
 ;;; a native stream. Standard input and output are plain STREAMs.
 (defun %stream-type (x)
-  (cond ((%concatenated-stream-p x) 'concatenated-stream)
+  ;; Partial units can omit either library. Resolve each optional
+  ;; classifier once so the call uses the binding we just checked.
+  (cond ((%output-p x)
+         (let ((fn (%read-function '%output-stream-type nil)))
+           (if fn (funcall fn x) 'stream)))
+        ((%input-p x)
+         (let ((fn (%read-function '%input-stream-type nil)))
+           (if fn (funcall fn x) 'stream)))
+        ((%concatenated-stream-p x) 'concatenated-stream)
         ((%broadcast-stream-p x) 'broadcast-stream)
         ((%two-way-stream-p x) 'two-way-stream)
         ((%echo-stream-p x) 'echo-stream)
-        ((%synonym-stream-p x) 'synonym-stream)
-        ;; Through their symbols: units may lack the stream libraries.
-        ((%input-p x) (if (fboundp '%input-stream-type) (funcall '%input-stream-type x) 'stream))
-        ((%output-p x) (if (fboundp '%output-stream-type) (funcall '%output-stream-type x) 'stream))))
+        ((%synonym-stream-p x) 'synonym-stream)))
 
 ;;; Register the wrong-argument-count signaller with the runtime for this
 ;;; invocation. Program entries and the REPL call this first.
