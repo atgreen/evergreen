@@ -561,6 +561,22 @@
       (loop for (home . spec) in (core-function-types core)
             when (and (< home (core-function-arity core)) (eq spec 'fixnum))
               do (pushnew (list home) (machine-function-entry-checks machine) :test #'equal))
+      ;; Extend a guarded loop entry with one sampled array layout.
+      ;; No length or index is implied by this check.
+      (when (machine-function-entry-checks machine)
+        (loop for ops across (machine-function-blocks machine) do
+          (dolist (op ops)
+            (when (or (eq (machine-op-opcode op) :guard-octet-store)
+                      (and (eq (machine-op-opcode op) :guard-aref)
+                           (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)))
+              (let* ((owner (copy-source (first (machine-op-inputs op))))
+                     (home (ssa-name-variable owner)))
+                (when (and (eq (ssa-name-origin owner) :entry)
+                           (< home (core-function-arity core))
+                           (not (assoc home (machine-function-entry-checks machine))))
+                  (push (list home :octets 0 (instruction-id (machine-op-source op)))
+                        (machine-function-entry-checks machine))
+                  (return-from guard-declared-arguments (machine-function-entry-checks machine))))))))
       (machine-function-entry-checks machine))))
 
 (defun discharge-fixnum-guards (machine &optional helper)

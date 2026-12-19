@@ -2521,6 +2521,39 @@
     (egcl.abi::save-test "DECLARED-BASE" 1 1 3 5 ops)
     (save-assigned "DECLARED-HOT" m)))
 
+(let ((egcl.abi::*machine-target* :x64))
+  ;; A copy of the original argument inherits the entry layout, but a
+  ;; loop-carried replacement in the same slot must be checked locally.
+  (dolist (replace '(nil t))
+    (let* ((ops `((1 :constant 3 0) (2 :constant 4 1) (3 :label head) (4 :poll)
+                  (5 :branch-real-ge 3 1 done) (6 :copy 5 0) (7 :store 6 5 3 2)
+                  ,@(when replace '((8 :copy 0 2)))
+                  (9 :add 3 3 4) (10 :jump head) (11 :label done) (12 :return 3)))
+           (core (test-core 3 7 ops)))
+      (setf (core-function-types core) '((1 . fixnum)))
+      (let* ((m (build-helper-machine core #(7 400 400 0 0)))
+             (store (live-site m 7)))
+        (assert (eq :guard-octet-store (machine-op-opcode store)))
+        (assert (eq (not replace) (entry-octet-layout-p m store)))
+        (unless replace
+          (assert (equal '((0 :octets 0 7) (1)) (machine-function-entry-checks m)))
+          (egcl.abi::save-test "BYTE-LOOP" 1 1 3 7 ops)
+          (save-assigned "BYTE-LOOP-T2" m))))))
+
+;; A returned character must retain its tag, even when CHAR-CODE also
+;; consumes it. Exercise both general and simple reads.
+(dolist (op '(:char :schar))
+  (dolist (keep '(nil t))
+    (let* ((core (test-core 2 4 `((1 ,op 2 0 1) (2 :char-code 3 2)
+                                 (3 :return 3 ,@(when keep '(2))))))
+           (m (build-assigned-machine core 1857 1 :target :x64))
+           (pairs (x64-character-codes (machine-function-cfg m) (schedule-assignment m))))
+      (if keep
+          (assert (null pairs))
+          (assert (and (gethash 1 pairs) (gethash 2 pairs))))
+      (when (eq op :schar)
+        (save-assigned (if keep "SCALAR-BOTH" "SCALAR-READ") m)))))
+
 ;; CODE-CHAR and the adjacent write each have their own error edge.
 ;; Only an unobserved character and store result permit a direct write.
 (dolist (result '(5 3 4))

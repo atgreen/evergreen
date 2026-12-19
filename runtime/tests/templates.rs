@@ -2684,11 +2684,19 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     {
         let mut w = Window::reserve(1).unwrap();
         let write = w.install(verify(&files["SCALAR-STORE"]).unwrap()).unwrap();
+        let read = w.install(verify(&files["SCALAR-READ"]).unwrap()).unwrap();
+        let both = w.install(verify(&files["SCALAR-BOTH"]).unwrap()).unwrap();
         let text = w.conses.string("ab").unwrap();
         let tag = egcl_runtime::abi::CHARACTER_TAG as usize;
         for scalar in [0, 65, 0x7ff, 0xd7ff, 0xe000, 0x1f600, 0x10ffff] {
             let value = unsafe { w.invoke(write, &[text, 2, scalar * 2]) }.unwrap()[1];
             assert_eq!(value, (scalar << 4) | tag);
+            assert_eq!(unsafe { w.invoke(read, &[text, 2]) }.unwrap()[1], scalar * 2);
+            let got = unsafe { w.invoke_values(both, &[text, 2], Some(&mut [])) }.unwrap();
+            assert_eq!(got, [scalar * 2, value]);
+        }
+        for args in [[0, 0], [text, tag], [text, 4], [text, usize::MAX - 1]] {
+            assert!(unsafe { w.invoke(read, &args) }.is_err());
         }
         let join = w.install(verify(&files["SCALAR-JOIN"]).unwrap()).unwrap();
         let nil = w.conses.nil();
@@ -5036,6 +5044,23 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
     let hot = w
         .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])
         .unwrap();
+    let baseline = w.install(verify(&files["BYTE-LOOP"]).unwrap()).unwrap();
+    let fill = w
+        .install_specialized(verify(&files["BYTE-LOOP-T2"]).unwrap(), baseline, &[])
+        .unwrap();
+    for (constructor, value, exits) in [(make, 510, 0), (words, 512, 1)] {
+        let data = unsafe { w.invoke(constructor, &[4, 14]) }.unwrap()[1];
+        assert_eq!(unsafe { w.invoke(fill, &[data, 4, value]) }.unwrap()[1], 4);
+        assert_eq!(w.last_deopts, exits);
+        for index in [0, 2] {
+            assert_eq!(unsafe { w.invoke(read, &[data, index]) }.unwrap()[1], value);
+        }
+    }
+    let bytes = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
+    assert!(unsafe { w.invoke(fill, &[bytes, 2, 512]) }.is_err());
+    assert_eq!(unsafe { w.invoke(read, &[bytes, 0]) }.unwrap()[1], 14);
+    assert!(unsafe { w.invoke(fill, &[bytes, 6, 42]) }.is_err());
+    assert_eq!(unsafe { w.invoke(read, &[bytes, 2]) }.unwrap()[1], 42);
     let byte_base = w.install(verify(&files["BYTE-WRITE"]).unwrap()).unwrap();
     let guarded = w
         .install_specialized(verify(&files["BYTE-WRITE-T2"]).unwrap(), byte_base, &[])
