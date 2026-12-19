@@ -211,6 +211,19 @@
         (:return (return candidate))
         (otherwise (return nil))))))
 
+(defun double-run-site (ops)
+  ;; A short pure arithmetic prefix returning its result, such as
+  ;; (+ (* x x) y). Sample its first ADD or SUB for two heap operands.
+  ;; LOWER-DOUBLE-RUN checks the value flow and the actual layouts.
+  (let (site)
+    (dolist (op ops)
+      (case (second op)
+        (:copy)
+        ((:add :sub) (unless site (setf site (first op))))
+        ((:rational-product :rational-divide))
+        (:return (return site))
+        (otherwise (return nil))))))
+
 #+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
@@ -221,7 +234,8 @@
                (or filep *sample-helper-operands*) (<= (length ops) 16)
                (null (core-function-notinline core)))
       (let ((site (or (first (helper-pair-site core))
-                      (arithmetic-chain-site ops))))
+                      (arithmetic-chain-site ops)
+                      (double-run-site ops))))
         (when site (return-from helper-profile-mode (list site)))))
     (or (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)

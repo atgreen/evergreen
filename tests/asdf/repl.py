@@ -647,6 +647,23 @@ with tempfile.TemporaryDirectory() as directory:
   (list (aref v 1) (array-element-type u) (dot v v)))
 """) == ["DOT", "(T DOUBLE-FLOAT DOUBLE-FLOAT 1158.25d0)", "(4.0d0 DOUBLE-FLOAT 26.0d0)"]
 
+    # A DOTIMES without a result form returns the accumulator afterwards,
+    # and AXPY scales one vector by a double argument. Both stay packed.
+    # The boxed scalar loop allocates 16 bytes per element.
+    assert run("""
+(defun dot-after (a b)
+  (declare (optimize speed) (type (simple-array double-float (*)) a b))
+  (let ((s 0d0)) (declare (double-float s))
+    (dotimes (i (length a)) (incf s (* (aref a i) (aref b i)))) s))
+(defun axpy (alpha x y)
+  (declare (optimize speed) (type (simple-array double-float (*)) x y) (double-float alpha))
+  (dotimes (i (length x)) (setf (aref y i) (+ (* alpha (aref x i)) (aref y i)))) y)
+(let ((x (make-array 4097 :element-type 'double-float :initial-element 1.5d0))
+      (y (make-array 4097 :element-type 'double-float :initial-element 0.25d0))
+      (start (egcl-prim:clock 5)))
+  (list (dot-after x y) (aref (axpy 2d0 x y) 4096) (< (- (egcl-prim:clock 5) start) 4096)))
+""") == ["DOT-AFTER", "AXPY", "(1536.375d0 3.25d0 T)"]
+
     assert run("""
 (defstruct point (x 0d0 :type double-float) label (y 1d0 :type double-float))
 (defstruct (color-point (:include point)) color (opacity 0.5d0 :type double-float))
