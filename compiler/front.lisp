@@ -1725,7 +1725,7 @@ slots. Assign each ID before following any edge, including backedges."
                (let ((head (gensym)) (end (gensym)))
                  (emit :label head)
                  (emit :poll)
-                 (emit :branch-nil (expr (third x) vars) end)
+                 (branch-if-false (third x) vars end)
                  (expr (fifth x) vars)
                  (emit :jump head)
                  (emit :label end)

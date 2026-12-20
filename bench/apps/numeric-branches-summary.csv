@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Parse fields A,9,Stream calls,Direct branches,0.071044,0.046598,0.009041,5.154076,34.643328,33.891673,55.01983,39.427124,33.859275,28.65867,45.059316
+Parse fields B,9,Stream calls,Direct branches,0.034305,0.022405,0.004581,4.890854,34.71101,32.782393,50.544571,40.034989,35.04644,28.658669,45.059316
+CL-JSON A,6,Stream calls,Direct branches,2.966587,2.801813,1.422356,1.96984,3.018451,-36.513328,11.307156,10.670262,-0.278782,0.423703,0.960967
+CL-JSON B,6,Stream calls,Direct branches,3.022994,3.012063,1.366315,2.204516,-1.391117,-8.908908,17.874542,0.659784,0.902941,1.016044,1.183612
+CL-PPCRE,9,Stream calls,Direct branches,0.814188,0.816507,0.211674,3.85738,-0.303247,-12.226278,0.159788,-0.384887,0.377594,1.420007,2.547614
+Babel UTF-8/16,9,Stream calls,Direct branches,0.159513,0.159733,0.044019,3.628729,-0.292432,-0.400106,0.572044,-0.190486,0.174017,-0.000714,-0.002341

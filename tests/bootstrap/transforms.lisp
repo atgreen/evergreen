@@ -28,6 +28,11 @@
              (mapcar #'second
                      (core-function-operations
                       (lower-seed s (read-target (session-world s) in) slots))))))
+    ;; A primitive WHILE consumes only the truth of its test. Keep the
+    ;; loop poll, and let the comparison branch straight to the exit.
+    (let ((scan (ops "(defun scan (i end) (loop while (< i end) do (setq i (+ i 1))))")))
+      (assert (= 1 (count :poll scan) (count :branch-real-ge scan)))
+      (assert (not (member :branch-nil scan))))
     ;; First optional is missing exactly at the minimum. A later
     ;; optional can also be missing when earlier inputs were omitted.
     (let ((simple (ops "(defun f (x &optional y) y)"))

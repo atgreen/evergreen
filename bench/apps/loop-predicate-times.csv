@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,T2 eligibility,0.106757,0.11,3.2956
+Babel UTF-8/16,0,1,Direct loop test,0.078783,0.08,4.8
+Babel UTF-8/16,0,2,SBCL,0.040707,0.03,4.7611
+Babel UTF-8/16,1,0,T2 eligibility,0.078701,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.035181,0.03,4.7885
+Babel UTF-8/16,1,2,Direct loop test,0.120375,0.12,3.55
+Babel UTF-8/16,2,0,SBCL,0.066832,0.06,2.3
+Babel UTF-8/16,2,1,T2 eligibility,0.161957,0.16,2.2692
+Babel UTF-8/16,2,2,Direct loop test,0.161426,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.063237,0.07,2.1827
+Babel UTF-8/16,3,1,Direct loop test,0.159563,0.16,2.3
+Babel UTF-8/16,3,2,T2 eligibility,0.159749,0.16,2.2839
+Babel UTF-8/16,4,0,Direct loop test,0.16066,0.16,2.3
+Babel UTF-8/16,4,1,SBCL,0.064801,0.06,2.3
+Babel UTF-8/16,4,2,T2 eligibility,0.159689,0.16,2.2586
+Babel UTF-8/16,5,0,Direct loop test,0.159782,0.16,2.292
+Babel UTF-8/16,5,1,T2 eligibility,0.159795,0.15,2.2803
+Babel UTF-8/16,5,2,SBCL,0.065318,0.07,2.2269
+Babel UTF-8/16,6,0,T2 eligibility,0.161681,0.17,2.3
+Babel UTF-8/16,6,1,Direct loop test,0.16177,0.16,2.2811
+Babel UTF-8/16,6,2,SBCL,0.065866,0.06,2.1044
+Babel UTF-8/16,7,0,T2 eligibility,0.159563,0.15,2.3
+Babel UTF-8/16,7,1,SBCL,0.062748,0.06,2.3
+Babel UTF-8/16,7,2,Direct loop test,0.16054,0.16,2.2756
+Babel UTF-8/16,8,0,SBCL,0.079681,0.06,2.2704
+Babel UTF-8/16,8,1,T2 eligibility,0.08041,0.08,4.6228
+Babel UTF-8/16,8,2,Direct loop test,0.079237,0.08,4.8
+CL-JSON A,0,0,T2 eligibility,1.576861,1.58,4.6434
+CL-JSON A,0,1,Direct loop test,1.518206,1.51,4.7783
+CL-JSON A,0,2,SBCL,1.239594,0.97,2.6734
+CL-JSON A,1,0,T2 eligibility,2.735378,2.72,2.6103
+CL-JSON A,1,1,SBCL,1.321736,1.04,2.4785
+CL-JSON A,1,2,Direct loop test,2.989908,2.98,2.2995
+CL-JSON A,2,0,SBCL,1.416846,1.1,2.292
+CL-JSON A,2,1,T2 eligibility,2.736094,2.72,2.5691
+CL-JSON A,2,2,Direct loop test,2.966739,2.95,2.2998
+CL-JSON A,3,0,SBCL,1.420745,1.11,2.2974
+CL-JSON A,3,1,Direct loop test,2.829948,2.81,2.5169
+CL-JSON A,3,2,T2 eligibility,2.913332,2.9,2.4655
+CL-JSON A,4,0,Direct loop test,2.628263,2.62,2.5382
+CL-JSON A,4,1,SBCL,1.419962,1.08,2.2976
+CL-JSON A,4,2,T2 eligibility,2.690716,2.68,2.5755
+CL-JSON A,5,0,Direct loop test,2.500528,2.49,2.8322
+CL-JSON A,5,1,T2 eligibility,2.781578,2.77,2.565
+CL-JSON A,5,2,SBCL,1.407774,1.08,2.2905
+CL-JSON B,0,0,SBCL,1.00683,0.77,3.6023
+CL-JSON B,0,1,Direct loop test,3.050402,3.03,2.3
+CL-JSON B,0,2,T2 eligibility,3.093954,3.07,2.2994
+CL-JSON B,1,0,SBCL,1.143897,0.89,3.0579
+CL-JSON B,1,1,T2 eligibility,3.050116,3.04,2.2981
+CL-JSON B,1,2,Direct loop test,2.563463,2.56,2.7224
+CL-JSON B,2,0,T2 eligibility,2.674004,2.66,2.6263
+CL-JSON B,2,1,SBCL,1.416724,1.12,2.2971
+CL-JSON B,2,2,Direct loop test,2.633366,2.62,2.6736
+CL-JSON B,3,0,T2 eligibility,3.081609,3.07,2.2954
+CL-JSON B,3,1,Direct loop test,2.719931,2.71,2.6176
+CL-JSON B,3,2,SBCL,1.420037,1.13,2.2958
+CL-JSON B,4,0,Direct loop test,2.946017,2.93,2.2975
+CL-JSON B,4,1,T2 eligibility,2.986233,2.97,2.3
+CL-JSON B,4,2,SBCL,1.416648,1.1,2.2915
+CL-JSON B,5,0,Direct loop test,3.032793,3.03,2.2975
+CL-JSON B,5,1,SBCL,1.162286,0.91,2.9304
+CL-JSON B,5,2,T2 eligibility,2.825729,2.82,2.5528
+CL-PPCRE,0,0,T2 eligibility,0.826959,0.82,2.2691
+CL-PPCRE,0,1,Direct loop test,0.829755,0.82,2.2976
+CL-PPCRE,0,2,SBCL,0.209806,0.21,2.3
+CL-PPCRE,1,0,T2 eligibility,0.809701,0.81,2.2975
+CL-PPCRE,1,1,SBCL,0.211363,0.21,2.3
+CL-PPCRE,1,2,Direct loop test,0.825373,0.82,2.2997
+CL-PPCRE,2,0,SBCL,0.211283,0.21,2.3
+CL-PPCRE,2,1,T2 eligibility,0.809089,0.8,2.2979
+CL-PPCRE,2,2,Direct loop test,0.737797,0.74,2.6333
+CL-PPCRE,3,0,SBCL,0.106256,0.11,4.8
+CL-PPCRE,3,1,Direct loop test,0.587898,0.58,3.1317
+CL-PPCRE,3,2,T2 eligibility,0.811018,0.81,2.2906
+CL-PPCRE,4,0,Direct loop test,0.82627,0.82,2.2996
+CL-PPCRE,4,1,SBCL,0.210715,0.2,2.3
+CL-PPCRE,4,2,T2 eligibility,0.810675,0.81,2.2953
+CL-PPCRE,5,0,Direct loop test,0.828425,0.83,2.2996
+CL-PPCRE,5,1,T2 eligibility,0.809036,0.8,2.2989
+CL-PPCRE,5,2,SBCL,0.211962,0.21,2.3
+CL-PPCRE,6,0,T2 eligibility,0.664715,0.67,2.6846
+CL-PPCRE,6,1,Direct loop test,0.566978,0.56,3.3414
+CL-PPCRE,6,2,SBCL,0.211749,0.21,2.3
+CL-PPCRE,7,0,T2 eligibility,0.608064,0.6,3.1333
+CL-PPCRE,7,1,SBCL,0.137582,0.14,3.1333
+CL-PPCRE,7,2,Direct loop test,0.828216,0.83,2.2989
+CL-PPCRE,8,0,SBCL,0.212034,0.21,2.3
+CL-PPCRE,8,1,T2 eligibility,0.810403,0.81,2.2981
+CL-PPCRE,8,2,Direct loop test,0.827171,0.82,2.3
+Parse fields A,0,0,T2 eligibility,0.037734,0.04,1.8
+Parse fields A,0,1,Direct loop test,0.021413,0.02,
+Parse fields A,0,2,SBCL,0.004626,0.01,4.8
+Parse fields A,1,0,T2 eligibility,0.022441,0.02,
+Parse fields A,1,1,SBCL,0.004629,0.0,
+Parse fields A,1,2,Direct loop test,0.021411,0.02,4.8
+Parse fields A,2,0,SBCL,0.004574,0.01,
+Parse fields A,2,1,T2 eligibility,0.022522,0.02,
+Parse fields A,2,2,Direct loop test,0.021083,0.02,
+Parse fields A,3,0,SBCL,0.00458,0.0,4.3506
+Parse fields A,3,1,Direct loop test,0.021665,0.02,
+Parse fields A,3,2,T2 eligibility,0.022335,0.02,
+Parse fields A,4,0,Direct loop test,0.021486,0.02,4.4643
+Parse fields A,4,1,SBCL,0.004596,0.0,
+Parse fields A,4,2,T2 eligibility,0.022358,0.03,
+Parse fields A,5,0,Direct loop test,0.021477,0.03,4.8
+Parse fields A,5,1,T2 eligibility,0.022299,0.02,
+Parse fields A,5,2,SBCL,0.004621,0.01,
+Parse fields A,6,0,T2 eligibility,0.022533,0.02,4.8
+Parse fields A,6,1,Direct loop test,0.021367,0.02,
+Parse fields A,6,2,SBCL,0.004592,0.0,
+Parse fields A,7,0,T2 eligibility,0.022473,0.02,4.8
+Parse fields A,7,1,SBCL,0.004602,0.01,
+Parse fields A,7,2,Direct loop test,0.021106,0.02,
+Parse fields A,8,0,SBCL,0.004652,0.0,
+Parse fields A,8,1,T2 eligibility,0.02239,0.03,4.5798
+Parse fields A,8,2,Direct loop test,0.02137,0.02,
+Parse fields B,0,0,SBCL,0.012409,0.01,
+Parse fields B,0,1,Direct loop test,0.028128,0.03,2.0395
+Parse fields B,0,2,T2 eligibility,0.022435,0.02,
+Parse fields B,1,0,SBCL,0.004604,0.01,
+Parse fields B,1,1,T2 eligibility,0.02259,0.02,4.5453
+Parse fields B,1,2,Direct loop test,0.021194,0.02,
+Parse fields B,2,0,T2 eligibility,0.022372,0.03,4.8
+Parse fields B,2,1,SBCL,0.004482,0.0,
+Parse fields B,2,2,Direct loop test,0.021007,0.02,
+Parse fields B,3,0,T2 eligibility,0.022265,0.02,4.8
+Parse fields B,3,1,Direct loop test,0.021245,0.02,
+Parse fields B,3,2,SBCL,0.004642,0.01,
+Parse fields B,4,0,Direct loop test,0.021198,0.02,4.8
+Parse fields B,4,1,T2 eligibility,0.022532,0.02,
+Parse fields B,4,2,SBCL,0.004608,0.0,
+Parse fields B,5,0,Direct loop test,0.021061,0.02,4.8
+Parse fields B,5,1,SBCL,0.004437,0.0,
+Parse fields B,5,2,T2 eligibility,0.022472,0.02,
+Parse fields B,6,0,SBCL,0.004664,0.01,
+Parse fields B,6,1,Direct loop test,0.021271,0.03,4.8
+Parse fields B,6,2,T2 eligibility,0.022029,0.02,
+Parse fields B,7,0,SBCL,0.004676,0.0,
+Parse fields B,7,1,T2 eligibility,0.022546,0.03,4.8
+Parse fields B,7,2,Direct loop test,0.021428,0.02,
+Parse fields B,8,0,T2 eligibility,0.022607,0.02,4.8
+Parse fields B,8,1,SBCL,0.004647,0.01,
+Parse fields B,8,2,Direct loop test,0.021066,0.02,

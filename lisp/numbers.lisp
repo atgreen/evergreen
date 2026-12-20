@@ -40,7 +40,7 @@
     ;; Draw 64 bits beyond the limit's width, so the residual bias of
     ;; reducing modulo LIMIT is below 2^-64.
     (let ((value 0) (bits 0) (width (+ (%integer-length limit) 64)))
-      (loop while (%less bits width) do
+      (loop while (< bits width) do
         (setf value (+ (%ash value 62) (%draw state)) bits (+ bits 62)))
       (return-from %bounded-random (%mod value limit))))
   (%require (and (typep limit 'fixnum) (%plusp limit)))
@@ -79,11 +79,6 @@
 (defun %zerop (x)
   #-egcl (zerop x)
   #+egcl (if (typep x 'fixnum) (eq x 0) (%number-equal x 0)))
-
-;;; The primitive compares tagged fixnums directly, even at opposite limits.
-(defun %less (x y)
-  #-egcl (< x y)
-  #+egcl (eq (%real-compare x y) -1))
 
 (defun %ordered (relation first more)
   (loop for next in more do
@@ -138,14 +133,14 @@
 ;;; interval tests enter here, including bare INTEGER.
 (defun %integer-range (value low low-open high high-open)
   (and (or (typep value 'fixnum) (typep value 'bignum))
-       (or (null low) (if low-open (%less low value) (not (%less value low))))
-       (or (null high) (if high-open (%less value high) (not (%less high value))))))
+       (or (null low) (if low-open (< low value) (not (< value low))))
+       (or (null high) (if high-open (< value high) (not (< high value))))))
 
 (defun %byte-width-p (value width signed)
   (and (or (typep value 'fixnum) (typep value 'bignum))
        (if signed
-           (%less (%integer-length value) width)
-           (and (not (%less value 0)) (not (%less width (%integer-length value)))))))
+           (< (%integer-length value) width)
+           (and (not (< value 0)) (not (< width (%integer-length value)))))))
 
 (defun %1+ (n) (+ n 1))
 (defun %1- (n) (- n 1))
@@ -179,9 +174,9 @@
 
 (defun %extract-bits (size position number)
   ;; Above the sign bit an arithmetic shift yields only sign extension.
-  (when (%less 62 position) (setf position 62))
-  (when (%less 62 size)
-    (%require (not (%less number 0)))
+  (when (< 62 position) (setf position 62))
+  (when (< 62 size)
+    (%require (not (< number 0)))
     (setf size 62))
   ;; Shift a word of 62 ones to avoid constructing positive 2^62.
   (logand (%ash-right number position)
@@ -190,7 +185,7 @@
 (defun %ldb (spec number)
   #+egcl
   (unless (and (typep number 'fixnum)
-               (or (not (%less 62 (car spec))) (not (%less number 0))))
+               (or (not (< 62 (car spec))) (not (< number 0))))
     (%require (%integerp number))
     ;; Bignums, and wide fields of negative fixnums, use exact shifts.
     (return-from %ldb
@@ -265,9 +260,9 @@
 (defun %ash (x count)
   (%require (and (typep x 'fixnum) (typep count 'fixnum)))
   (cond ((eq x 0) 0)
-        ((%less count -61) (if (%less x 0) -1 0))
+        ((< count -61) (if (< x 0) -1 0))
         ;; Saturate before negating the count, including MIN-FIXNUM.
-        ((%less count 0) (%ash-right x (- 0 count)))
+        ((< count 0) (%ash-right x (- 0 count)))
         (t (dotimes (i count) (setf x (+ x x))) x)))
 
 ;;; Keep the public arguments until after validation. Reducing a ratio
@@ -292,7 +287,7 @@
     (%check-division 'ceiling x y)
     (return-from %ceiling (%ceiling-rational x y)))
   (multiple-value-bind (q r) (%division x y)
-    (if (and (not (eq r 0)) (eq (%less r 0) (%less y 0)))
+    (if (and (not (eq r 0)) (eq (< r 0) (< y 0)))
         (values (+ q 1) (- r y))
         (values q r))))
 
@@ -303,7 +298,7 @@
     (return-from %mod (nth-value 1 (%floor x y))))
   (multiple-value-bind (q r) (%division x y)
     (declare (ignore q))
-    (if (or (eq r 0) (eq (%less r 0) (%less y 0))) r (+ r y))))
+    (if (or (eq r 0) (eq (< r 0) (< y 0))) r (+ r y))))
 
 (defun %digit-char-p (character &optional (radix 10))
   (%require (typep radix '(integer 2 36)))
@@ -311,7 +306,7 @@
          (digit (cond ((typep code '(integer 48 57)) (- code 48))
                       ((typep code '(integer 65 90)) (- code 55))
                       ((typep code '(integer 97 122)) (- code 87)))))
-    (and digit (%less digit radix) digit)))
+    (and digit (< digit radix) digit)))
 
 (defun %integer-space (c)
   (or (eq c #\Space) (eq c #\Tab) (eq c #\Newline) (eq c #\Return) (eq c #\Page)))
@@ -323,14 +318,14 @@
   (let ((limit (or end (length string))) (i start) (negative nil) (any nil) (value 0))
     (%require (and (typep start '(integer 0 4294967293))
                    (typep limit '(integer 0 4294967293))
-                   (not (%less limit start)) (not (%less (length string) limit))))
-    (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
-    (when (%less i limit)
+                   (not (< limit start)) (not (< (length string) limit))))
+    (loop while (and (< i limit) (%integer-space (char string i))) do (incf i))
+    (when (< i limit)
       (let ((sign (char string i)))
         (cond ((eq sign #\+) (incf i))
               ((eq sign #\-) (setf negative t) (incf i)))))
     (block digits
-      (loop while (%less i limit) do
+      (loop while (< i limit) do
         (let ((digit (%digit-char-p (char string i) radix)))
           (unless digit (return-from digits nil))
           ;; Accumulate with the requested sign so MIN-FIXNUM fits.
@@ -338,7 +333,7 @@
                 any t)
           (incf i))))
     (unless junk-allowed
-      (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
+      (loop while (and (< i limit) (%integer-space (char string i))) do (incf i))
       (unless (and any (eq i limit)) (error 'parse-error)))
     (values (and any value) i)))
 
@@ -434,14 +429,14 @@
       (return-from %expt (%float-integer-power base power)))
     (when (floatp base)
       (let ((result (if (typep base 'double-float) 1d0 1.0))
-            (n (if (%less power 0) (- 0 power) power)) (square base))
+            (n (if (< power 0) (- 0 power) power)) (square base))
         (loop while (not (eq n 0)) do
           (when (eq (logand n 1) 1) (setf result (* result square)))
           (setf n (%ash n -1))
           (unless (eq n 0) (setf square (* square square))))
-        (return-from %expt (if (%less power 0) (/ 1 result) result))))
+        (return-from %expt (if (< power 0) (/ 1 result) result))))
     (%require (and (typep power 'fixnum) (typep base '(or fixnum bignum ratio))))
-    (let* ((negative (%less power 0))
+    (let* ((negative (< power 0))
            (n (if negative power (- 0 power)))
            (top (%integer-power (%rational-numerator base) n))
            (bottom (%integer-power (%rational-denominator base) n)))

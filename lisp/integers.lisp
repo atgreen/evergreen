@@ -52,7 +52,7 @@
     (if (zerop r)
         (values q r)
         (let* ((half (%abs r)) (rest (- (%abs y) half))
-               (away (if (eql half rest) (eq (logand q 1) 1) (%less rest half))))
+               (away (if (eql half rest) (eq (logand q 1) 1) (< rest half))))
           (cond ((not away) (values q r))
                 ((eq (%minusp x) (%minusp y)) (values (+ q 1) (- r y)))
                 (t (values (- q 1) (+ r y))))))))
@@ -74,14 +74,14 @@
   (when (typep n 'bignum)
     (%require (%plusp n))
     (return-from %isqrt (%integer-operation 12 n 0)))
-  (%require (and (typep n 'fixnum) (not (%less n 0))))
-  (if (%less n 2)
+  (%require (and (typep n 'fixnum) (not (< n 0))))
+  (if (< n 2)
       n
       ;; Newton's method from an overestimate decreases monotonically.
       (let ((x (%ash 1 (%ash-right (+ (%integer-length n) 1) 1))))
         (loop while t do
           (let ((next (%ash-right (+ x (%truncate-integers n x)) 1)))
-            (unless (%less next x) (return-from %isqrt x))
+            (unless (< next x) (return-from %isqrt x))
             (setf x next))))))
 
 (defun %lcm (&rest integers)
@@ -97,7 +97,7 @@
   (unless (typep n 'fixnum)
     (%require (typep n 'bignum))
     (return-from %logcount (%integer-operation 9 n 0)))
-  (let ((x (if (%less n 0) (%lognot n) n)) (count 0))
+  (let ((x (if (< n 0) (%lognot n) n)) (count 0))
     (loop while (not (eq x 0)) do
       (setf count (+ count (logand x 1)))
       (setf x (%ash-right x 1)))

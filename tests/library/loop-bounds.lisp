@@ -9,3 +9,18 @@
 (loop for i from 0 below 5 sum i)
 (loop for i from (expt 2 64) to (+ (expt 2 64) 2) collect i)
 (loop for i from -3 upto -1 collect i)
+
+;;; WHILE must test the primary value and keep all effects in order.
+(let ((i 0) (tests 0))
+  (loop while (< (progn (incf tests) i) 5) do (incf i))
+  (list i tests))
+(let ((i 0))
+  (loop while (values (< i 9/2) nil) do (incf i))
+  i)
+(let ((i 0))
+  (declare (notinline <))
+  (loop while (< i 8) do (incf i))
+  i)
+(let ((i 0))
+  (handler-case (loop while (< i (if (zerop i) 9 'bad)) do (incf i))
+    (type-error () (list :invalid i))))
