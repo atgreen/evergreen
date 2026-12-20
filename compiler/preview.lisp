@@ -506,7 +506,7 @@
               for preview = (and (equal tier "T2") (gethash core user-cores))
               do (when preview (check-t2-support core))
                  (let ((machine (funcall *graph-check* core id 1
-                                         :guard-fixnums (equal tier "T2-assigned"))))
+                                         :guard-fixnums (and (equal tier "T2-assigned") :assigned))))
                    (unless preview (setf (aref machines (1- id)) machine))))
         (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
     (labels ((word (n)

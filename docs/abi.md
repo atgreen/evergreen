@@ -1121,8 +1121,8 @@ retry. The operation and the T1 resume point can differ when a pure
 arithmetic sequence takes one sample for the whole sequence.
 The runtime handles this mode before constructing an argument slice. It treats the
 address as an integer lookup key and never dereferences it. The call
-cannot collect, signal, enter Lisp or retire executable memory. The
-entry guard still has canonical argument homes. An arithmetic exit
-first undoes destructive arithmetic and restores tagged homes, including
+cannot collect, signal, enter Lisp or retire executable memory. An
+entry guard materializes any deferred argument homes before this call.
+An arithmetic exit first undoes destructive arithmetic and restores tagged homes, including
 any holes required by the T1 walker. The normal deopt sequence then
 counts the exit and resumes the original T1 operation.

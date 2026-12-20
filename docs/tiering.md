@@ -2107,10 +2107,11 @@ and NIL loads, SVREF, branches, polls, calls, packet binds and returns.
 Single-key hashing also qualifies. The heap-key helper may update
 identity metadata but cannot collect or call Lisp. Other key helper
 modes keep dense frames.
-Keep dense frames for other operations, inline frames, OSR, entry guards,
-forced exits, return barriers and profiling instrumentation. A guard
-miss first repairs any destructive
-arithmetic and restores live recipe sources. Only then may it zero all
+Keep dense frames for other operations, inline frames, OSR, forced exits,
+return barriers and profiling instrumentation. Entry guards that require
+canonical homes also keep dense frames. Eligible reader and fixnum guards
+can restore those homes on a cold exit. A guard miss first repairs
+any destructive arithmetic and restores live recipe sources. Only then may it zero all
 remaining T1 homes before switching to a dense scan. Spills outside the
 resumed frame disappear when the frame is resized. At this point the
 recipe no longer needs XMM0. Zero it once and use MOVUPS for adjacent
@@ -2659,6 +2660,20 @@ successful guarded addition or subtraction establishes both input
 types and the result type. A generic operation can return a ratio, so
 its success provides no such evidence. Copies preserve known facts.
 Reusing a frame slot for a new definition gives it a new identity.
+
+An x86-64 promoted helper or forced assigned function can check an
+unchanged counted-loop limit at ordinary fixed-arity entry. Follow
+copies of the limit to an original argument. A phi, OSR entry or
+synthetic kernel cannot supply this proof. Any miss resumes T1 before
+the first operation, so a negative bignum takes zero trips and a float
+reaches the original condition handler. An unprofiled limit alone
+does not enable speculation on unrelated arithmetic.
+
+For up to six register arguments, a live helper with only fixnum entry
+checks tests the incoming registers before shuffling them. Its cold
+branch fills any deferred argument and local homes before recording
+the miss. This preserves the usual call-result registers, sparse root
+maps and loop rotation on the successful path.
 
 Map outgoing arguments to the successor's parameters before taking
 the intersection at a join. Iterate until backedges stop changing

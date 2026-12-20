@@ -11,7 +11,9 @@
 (defun probe (n)
   (let ((cell (list 0)))
     (let ((result (handler-case
-                      (unwind-protect (counted (if (= n 0) 1.5 n))
+                      (unwind-protect (counted (cond ((= n 0) 1.5)
+                                                     ((= n -1) (ash -1 63))
+                                                     (t n)))
                         (incf (car cell)))
                     (arithmetic-error () -1))))
       (list result (car cell)))))

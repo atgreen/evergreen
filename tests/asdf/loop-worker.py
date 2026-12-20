@@ -321,6 +321,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_backoff(call)
             check_phase_sites(call)
             check_arithmetic_phases(call)
+            check_counted_limit(call, work)
             check_loop_literals(call, work)
             check_literal_chunks(call, work)
             check_double_reductions(call)
@@ -3470,6 +3471,39 @@ def check_double_reductions(call):
                 "(arithmetic-error-operation c)))))") == "((+ T) *)"
     assert call(f"(handler-case (chunk-dot *reduce-data* {array(512)}) "
                 "(error () :short))") == ":SHORT"
+
+
+def check_counted_limit(call, work):
+    # No declaration or branch profile. A copied argument is still invariant.
+    assert call("(defun scale-index (x) (* x 5))") == "SCALE-INDEX"
+    assert call("(defun last-scaled (n) (let ((s 0)) "
+                "(dotimes (i n s) (setf s (scale-index i)))))") == "LAST-SCALED"
+    tier = "(egcl-ext:function-tier 'last-scaled)"
+    deadline = time.monotonic() + 30
+    while call(tier) != "2":
+        assert time.monotonic() < deadline
+        assert call("(last-scaled 200000)") == "999995"
+        time.sleep(.02)
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    assert call("(last-scaled 0)") == "0"
+    assert call("(last-scaled -4611686018427387905)") == "0"
+    assert call("(handler-case (last-scaled 1.5) (arithmetic-error () :caught))") == ":CAUGHT"
+    assert call("(last-scaled 9)") == "40"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1, 1], events
+    assert call(tier) == "2"
+    dump = (work / "profile.dump").read_bytes()
+    [body] = installed(dump, "COMMON-LISP-USER::LAST-SCALED")
+    rows = decode(body, work)
+    poll = next(pc for pc, op in rows if op.startswith("cmpb") and "0x157(%r15)" in op)
+    # Rotation can put the poll at either end of the loop.
+    [(header, end)] = [(int(m[1], 16), pc) for pc, op in rows
+                       if (m := re.fullmatch(r"(?:jmp|jl)\s+0x([0-9a-f]+)", op))
+                       and int(m[1], 16) <= poll < pc]
+    [tag] = [pc for pc, op in rows if pc <= end and "test" in op and "$0x1," in op]
+    assert tag < header, rows
 
 
 def check_arithmetic_phases(call):
