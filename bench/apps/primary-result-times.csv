@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu_mean_ghz
+Babel UTF-8/16,0,0,Direct branches,0.161639,0.16,2.2686
+Babel UTF-8/16,0,1,Primary result,0.158408,0.16,2.292
+Babel UTF-8/16,0,2,SBCL,0.075956,0.07,2.2645
+Babel UTF-8/16,1,0,Direct branches,0.099669,0.1,3.5306
+Babel UTF-8/16,1,1,SBCL,0.034311,0.03,4.8
+Babel UTF-8/16,1,2,Primary result,0.085376,0.09,4.6552
+Babel UTF-8/16,2,0,SBCL,0.064399,0.06,2.3
+Babel UTF-8/16,2,1,Direct branches,0.161476,0.16,2.3
+Babel UTF-8/16,2,2,Primary result,0.160376,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.060724,0.06,2.2195
+Babel UTF-8/16,3,1,Primary result,0.158293,0.15,2.3
+Babel UTF-8/16,3,2,Direct branches,0.161547,0.16,2.2596
+Babel UTF-8/16,4,0,Primary result,0.158407,0.16,2.3
+Babel UTF-8/16,4,1,SBCL,0.062005,0.06,2.3
+Babel UTF-8/16,4,2,Direct branches,0.16103,0.16,2.2595
+Babel UTF-8/16,5,0,Primary result,0.158163,0.16,2.288
+Babel UTF-8/16,5,1,Direct branches,0.15995,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.062687,0.06,2.2605
+Babel UTF-8/16,6,0,Direct branches,0.161267,0.16,2.2838
+Babel UTF-8/16,6,1,Primary result,0.16016,0.16,2.2819
+Babel UTF-8/16,6,2,SBCL,0.064221,0.06,2.3
+Babel UTF-8/16,7,0,Direct branches,0.159388,0.16,2.3
+Babel UTF-8/16,7,1,SBCL,0.060642,0.06,2.2437
+Babel UTF-8/16,7,2,Primary result,0.158056,0.16,2.279
+Babel UTF-8/16,8,0,SBCL,0.077373,0.06,2.2441
+Babel UTF-8/16,8,1,Direct branches,0.160685,0.16,2.3
+Babel UTF-8/16,8,2,Primary result,0.158269,0.15,2.2988
+CL-JSON A,0,0,Direct branches,2.200418,2.17,3.0204
+CL-JSON A,0,1,Primary result,1.496908,1.48,4.3226
+CL-JSON A,0,2,SBCL,1.026067,0.79,3.6196
+CL-JSON A,1,0,Direct branches,1.562594,1.56,4.1804
+CL-JSON A,1,1,SBCL,1.190807,0.91,2.9028
+CL-JSON A,1,2,Primary result,1.615074,1.61,3.8933
+CL-JSON A,2,0,SBCL,0.792646,0.62,4.7175
+CL-JSON A,2,1,Direct branches,1.615644,1.6,3.9751
+CL-JSON A,2,2,Primary result,1.506258,1.49,4.09
+CL-JSON A,3,0,SBCL,0.803512,0.61,4.6768
+CL-JSON A,3,1,Primary result,1.705272,1.7,3.7052
+CL-JSON A,3,2,Direct branches,1.809714,1.81,3.6449
+CL-JSON A,4,0,Primary result,1.538459,1.53,3.9553
+CL-JSON A,4,1,SBCL,0.790537,0.61,4.688
+CL-JSON A,4,2,Direct branches,1.784416,1.78,3.4909
+CL-JSON A,5,0,Primary result,1.747251,1.74,3.5456
+CL-JSON A,5,1,Direct branches,1.716403,1.71,3.7265
+CL-JSON A,5,2,SBCL,0.79357,0.62,4.6642
+CL-JSON B,0,0,SBCL,1.274179,0.99,2.6572
+CL-JSON B,0,1,Primary result,2.32546,2.29,2.8173
+CL-JSON B,0,2,Direct branches,2.76353,2.74,2.2965
+CL-JSON B,1,0,SBCL,1.417192,1.11,2.2851
+CL-JSON B,1,1,Direct branches,2.642547,2.63,2.2961
+CL-JSON B,1,2,Primary result,2.654298,2.65,2.2996
+CL-JSON B,2,0,Direct branches,2.326747,2.31,2.6191
+CL-JSON B,2,1,SBCL,1.414701,1.11,2.2991
+CL-JSON B,2,2,Primary result,2.476526,2.46,2.4415
+CL-JSON B,3,0,Direct branches,2.525444,2.51,2.4465
+CL-JSON B,3,1,Primary result,2.694413,2.69,2.2974
+CL-JSON B,3,2,SBCL,1.415944,1.12,2.2935
+CL-JSON B,4,0,Primary result,2.583505,2.57,2.3
+CL-JSON B,4,1,Direct branches,2.577315,2.57,2.3
+CL-JSON B,4,2,SBCL,1.410846,1.13,2.2934
+CL-JSON B,5,0,Primary result,2.278313,2.27,2.7797
+CL-JSON B,5,1,SBCL,1.327242,1.05,2.4729
+CL-JSON B,5,2,Direct branches,2.654661,2.64,2.2956
+CL-PPCRE,0,0,Direct branches,0.710928,0.71,2.2597
+CL-PPCRE,0,1,Primary result,0.694984,0.69,2.2899
+CL-PPCRE,0,2,SBCL,0.209601,0.21,2.3
+CL-PPCRE,1,0,Direct branches,0.69755,0.7,2.2927
+CL-PPCRE,1,1,SBCL,0.21205,0.21,2.3
+CL-PPCRE,1,2,Primary result,0.698395,0.7,2.2926
+CL-PPCRE,2,0,SBCL,0.211736,0.21,2.3
+CL-PPCRE,2,1,Direct branches,0.697766,0.7,2.2868
+CL-PPCRE,2,2,Primary result,0.693763,0.69,2.2911
+CL-PPCRE,3,0,SBCL,0.211445,0.21,2.3
+CL-PPCRE,3,1,Primary result,0.693194,0.69,2.2944
+CL-PPCRE,3,2,Direct branches,0.382218,0.38,4.4337
+CL-PPCRE,4,0,Primary result,0.493903,0.49,3.2904
+CL-PPCRE,4,1,SBCL,0.211671,0.21,2.3
+CL-PPCRE,4,2,Direct branches,0.411398,0.41,3.8574
+CL-PPCRE,5,0,Primary result,0.407155,0.41,3.8595
+CL-PPCRE,5,1,Direct branches,0.665943,0.66,2.4507
+CL-PPCRE,5,2,SBCL,0.2118,0.21,2.3
+CL-PPCRE,6,0,Direct branches,0.696647,0.69,2.2952
+CL-PPCRE,6,1,Primary result,0.695963,0.69,2.2934
+CL-PPCRE,6,2,SBCL,0.212245,0.21,2.3
+CL-PPCRE,7,0,Direct branches,0.694394,0.69,2.296
+CL-PPCRE,7,1,SBCL,0.213007,0.21,2.3
+CL-PPCRE,7,2,Primary result,0.62892,0.63,2.5014
+CL-PPCRE,8,0,SBCL,0.105705,0.11,4.8
+CL-PPCRE,8,1,Direct branches,0.334713,0.34,4.7843
+CL-PPCRE,8,2,Primary result,0.620137,0.62,2.5
+Read fields A,0,0,Direct branches,0.034965,0.03,1.8
+Read fields A,0,1,Primary result,0.01733,0.02,
+Read fields A,0,2,SBCL,0.004657,0.01,
+Read fields A,1,0,Direct branches,0.018828,0.02,4.8
+Read fields A,1,1,SBCL,0.004496,0.0,
+Read fields A,1,2,Primary result,0.018551,0.02,
+Read fields A,2,0,SBCL,0.004616,0.0,
+Read fields A,2,1,Direct branches,0.018926,0.02,4.8
+Read fields A,2,2,Primary result,0.017436,0.01,
+Read fields A,3,0,SBCL,0.004417,0.01,
+Read fields A,3,1,Primary result,0.017117,0.02,4.8
+Read fields A,3,2,Direct branches,0.018613,0.02,
+Read fields A,4,0,Primary result,0.01721,0.02,
+Read fields A,4,1,SBCL,0.004585,0.0,
+Read fields A,4,2,Direct branches,0.018668,0.02,4.8
+Read fields A,5,0,Primary result,0.017307,0.02,
+Read fields A,5,1,Direct branches,0.018776,0.02,
+Read fields A,5,2,SBCL,0.004581,0.01,4.8
+Read fields A,6,0,Direct branches,0.018817,0.02,
+Read fields A,6,1,Primary result,0.017409,0.01,
+Read fields A,6,2,SBCL,0.004554,0.0,
+Read fields A,7,0,Direct branches,0.01862,0.01,4.8
+Read fields A,7,1,SBCL,0.004645,0.01,
+Read fields A,7,2,Primary result,0.017597,0.02,
+Read fields A,8,0,SBCL,0.004625,0.0,
+Read fields A,8,1,Direct branches,0.018851,0.02,4.8
+Read fields A,8,2,Primary result,0.017207,0.02,
+Read fields B,0,0,SBCL,0.012652,0.01,1.8
+Read fields B,0,1,Primary result,0.022561,0.02,
+Read fields B,0,2,Direct branches,0.019063,0.02,
+Read fields B,1,0,SBCL,0.004621,0.01,
+Read fields B,1,1,Direct branches,0.018464,0.02,4.8
+Read fields B,1,2,Primary result,0.017245,0.02,
+Read fields B,2,0,Direct branches,0.018761,0.02,4.8
+Read fields B,2,1,SBCL,0.004408,0.0,
+Read fields B,2,2,Primary result,0.016794,0.02,
+Read fields B,3,0,Direct branches,0.0188,0.02,
+Read fields B,3,1,Primary result,0.016971,0.01,4.8
+Read fields B,3,2,SBCL,0.004616,0.0,
+Read fields B,4,0,Primary result,0.01691,0.02,
+Read fields B,4,1,Direct branches,0.018563,0.02,4.8
+Read fields B,4,2,SBCL,0.00452,0.01,
+Read fields B,5,0,Primary result,0.017204,0.02,
+Read fields B,5,1,SBCL,0.004559,0.0,
+Read fields B,5,2,Direct branches,0.018957,0.02,
+Read fields B,6,0,SBCL,0.004474,0.01,4.8
+Read fields B,6,1,Primary result,0.017201,0.02,
+Read fields B,6,2,Direct branches,0.018343,0.01,
+Read fields B,7,0,SBCL,0.004519,0.0,
+Read fields B,7,1,Direct branches,0.01863,0.02,4.8
+Read fields B,7,2,Primary result,0.01692,0.01,
+Read fields B,8,0,Direct branches,0.018429,0.02,
+Read fields B,8,1,SBCL,0.004618,0.01,4.8
+Read fields B,8,2,Primary result,0.017,0.02,

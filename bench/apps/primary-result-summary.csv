@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Read fields A,9,Direct branches,Primary result,0.018817,0.01733,0.004585,3.779716,7.823818,5.494092,8.721023,10.448286,7.207903,8.839103,28.728181
+Read fields B,9,Direct branches,Primary result,0.01863,0.017,0.004559,3.728888,8.904811,6.225808,9.728723,11.584109,9.041122,8.839102,28.728181
+CL-JSON A,6,Direct branches,Primary result,1.750409,1.576766,0.798541,1.974559,6.270808,-2.577882,22.877633,18.242331,3.395851,2.29399,5.0108
+CL-JSON B,6,Direct branches,Primary result,2.609931,2.530016,1.412774,1.790815,-0.342429,-6.563968,15.014352,6.675437,0.046156,1.376085,2.95395
+CL-PPCRE,9,Direct branches,Primary result,0.694394,0.693194,0.211736,3.27386,0.098185,-81.360899,9.428941,0.248623,0.348804,1.591535,4.172611
+Babel UTF-8/16,9,Direct branches,Primary result,0.16103,0.158293,0.062687,2.525133,1.503563,0.686439,2.014274,2.783116,1.088009,0.989697,88.558612
