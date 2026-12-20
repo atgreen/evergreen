@@ -1613,6 +1613,15 @@ cycles, then perform two narrowing sweeps. Check the resulting bounds
 against every propagated edge before using arithmetic proofs. An unknown
 generic sum may return a non-fixnum. Sampled tags provide no proof.
 
+After a successful indexed vector or string read or write, the
+subscript is between zero and one less than the tagged length. Even
+at the largest fixnum length, adding one to that subscript cannot
+overflow. T2 carries this range along the normal edge to unchanged
+copies. In `(setf (aref v i) x)` followed by `(1+ i)`, the increment
+needs no tag test, overflow branch or generic addition. A path that
+bypasses the access, including an OSR entry, needs its own proof.
+For displaced arrays the fact describes the original logical index.
+
 A successful `CHAR-CODE` produces an integer from 0 through #x10ffff.
 String hashing masks the initial length and each subsequent hash to
 32 bits. The compiler can therefore prove that nine times the hash plus
