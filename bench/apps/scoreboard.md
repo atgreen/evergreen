@@ -1,6 +1,6 @@
 # Application instruction scoreboard
 
-[Scalar loops in PR #1586, 20 December 2026](scoreboard-7c4d3ed8.md) · [Main at PR #1585](scoreboard-d376c8da.md) · [Earlier baseline](scoreboard-c4fcb0cb.md)
+[Checked byte sums in PR #1588, 20 December 2026](scoreboard-c46370a5.md) · [Scalar loops in PR #1586](scoreboard-7c4d3ed8.md) · [Main at PR #1585](scoreboard-d376c8da.md) · [Earlier baseline](scoreboard-c4fcb0cb.md)
 
 Use [scoreboard.py](scoreboard.py) on Linux x86-64 with an Intel
 `cpu_core` PMU supporting precise retired instructions, near calls and

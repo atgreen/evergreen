@@ -1,5 +1,134 @@
 # Application comparison with SBCL
 
+## All 19 programs with checked byte sums · 20 December 2026 · c46370a5
+
+![Warmed application speed, cold startup and compilation](scoreboard-c46370a5.svg)
+
+[Instruction breakdown and exits](scoreboard-c46370a5.md) · [All 228 trials](scoreboard-c46370a5-trials.csv) · [Speed data](scoreboard-c46370a5.tsv)
+
+EGCL led on 6 of 15 warmed programs. Pixel Sum took 10.1 ms against
+184 ms for SBCL. Both compilers saw the same source. The chart keeps
+the original program, which already used SIMD. [PR #1588](https://github.com/atgreen/evergreen/pull/1588)
+also keeps SIMD when the programmer declares the accumulator a fixnum.
+That separate case ran about ten times faster than the previous EGCL
+compiler. The [assembly comparison](#why-pixel-sum-is-faster-on-egcl)
+explains both effects.
+
+CL-JSON took 1.73 s against 0.807 s, a 2.14× gap. Its instruction
+count rose 1.2% from the previous scoreboard. Two further comparisons
+gave mixed instruction counts and slower elapsed medians. The result
+needs further investigation. Babel took 161 ms against 66.2 ms with
+all eight converters in T2. Package search took 78.5 ms against 8.20 ms.
+No measured warm diagnostic request recorded a deoptimization.
+
+## Why Pixel Sum is faster on EGCL
+
+The [image scan](workloads/brightness/run.lisp) adds 268,435,456 bytes.
+Each of 64 frames must total 534,773,760. Both compilers see the same
+byte-array declaration, speed 3 and safety 1. The running sum has no
+declaration. Each tile has 65,536 pixels, so its sum can reach at most
+16,711,680. SBCL 2.6.11 inferred only that the sum is nonnegative.
+Its compiler notes reported `UNSIGNED-BYTE` even when the array length
+was explicitly fixed at 65,536 in a separate diagnostic.
+
+The sampled code at [7c4d3ed8](scoreboard-7c4d3ed8.md) shows where
+the extra calls come from. SBCL saves three registers and calls
+`GENERIC-+` for each byte. The helper tests the tags, adds and checks
+for overflow. EGCL [checks a chunk](../../docs/tiering.md#summing-octets-with-sse2)
+of up to 256 bytes, then adds 16 bytes per SIMD iteration. Subtracting
+zero from each unsigned byte lets `PSADBW` sum two groups of eight.
+
+```asm
+EGCL T2, 16 pixels                 SBCL, one pixel
++215  movdqu xmm2,[rdi]            +30  mov [rbp-8],rdx
++219  psadbw xmm2,xmm1             +34  mov [rbp-16],r8
++21d  paddq  xmm0,xmm2             +38  mov [rbp-24],r9
++221  add    rdi,16                +3c  movzx edi,byte [r8+rdx+1]
++225  cmp    rdi,rcx               +42  shl edi,1
++228  jb     +215                  +44  mov rsi,rcx
+                                   +47  call GENERIC-+
+                                   +4f  mov rcx,rdi
+                                   +52  mov r9,[rbp-24]
+                                   +56  mov r8,[rbp-16]
+                                   +5a  mov rdx,[rbp-8]
+                                   +5e  inc rdx
+                                   +61  mov rbx,r9
+                                   +64  sar rbx,1
+                                   +67  cmp rdx,rbx
+                                   +6a  jb +30
+```
+
+### What happens with a declared sum
+
+For this separate experiment, insert `(declare (type fixnum sum))`
+inside the LET that binds SUM. This gives SBCL the bound it needs
+to use an inline addition and overflow branch. Calls fall from
+268.52 million to 82 thousand. SBCL still processes one byte at a time.
+
+The same declaration exposed a regression in EGCL’s loop recognition.
+An extra check after the addition prevented both tiers from seeing
+the reduction. At `c46370a5`, the compiler recognizes that its existing
+overflow guard covers the entire fixnum range. A narrower declaration
+keeps its checks. The original benchmark source is unchanged.
+
+| Warm Pixel Sum on CPU 1 | EGCL instructions | SBCL instructions | EGCL time | SBCL time |
+|---|---:|---:|---:|---:|
+| Original | 166 M | 6,179 M | 8.72 ms | 176 ms |
+| FIXNUM sum | 166 M | 2,689 M | 8.49 ms | 58.8 ms |
+
+These medians come from the four-way retest on one pinned core with
+30 warmups, three counter passes and seven unprofiled timings per
+variant. The same host ran SBCL’s original loop in 373 ms in the
+earlier series. Compare times within each series.
+
+On CPUs 3 and 0, two separate comparisons with `e67d255e` saved
+94.4% of instructions on the declared pixel sum and 96.3% on the
+[packet checksum](checksum.lisp) with the same declaration. Each
+application ran about ten times faster. Packet branch misses rose
+from 37,000 to 51,000–53,000. Both original programs stayed within
+0.06% on instructions. The original packet checksum took 3–6% longer
+in the two short runs. On CPU 2, the median of 31 paired changes was
++0.1%, while the ratio of separate medians was +8.4%. The short
+timings remain sensitive to host load.
+
+[All 398 observations](byte-sums-c46370a5-trials.csv) include the
+two EGCL launches in opposite orders with eight counter and seven
+timing pairs each, the longer packet control and both SBCL comparisons.
+All used 30 warmups with stable T2 maps in the measured interval.
+
+### Could T2 resume in T1 on overflow?
+
+In the merged compiler, both tiers have a scalar fallback. T2 jumps
+from +0x26e to +0x28a if the chunk guard fails. It skips directly
+to +0x4a0 after the last full chunk. A guard miss leaves the sum
+and the first unread index intact. The scalar loop handles a tail,
+a different array layout or a potential overflow without changing tier.
+
+A test started at `most-positive-fixnum − 65,280` and added 513
+bytes of value 255. The first chunk reached the fixnum limit exactly.
+The ordinary loop returned a bignum 65,535 above that limit. With a
+declared sum, byte 257 signaled a type error with the first offending
+value. Both paths recorded zero exits with no dropped events. A
+deliberately failed speculation in the same process recorded eight.
+
+Two private experiments reused T1’s scalar loop. Neither is in the
+charted executable. Sizes cover the installed x86-64 function body.
+
+| Pixel Sum | T2 bytes | One true overflow in a seeded loop | Repeated 513-byte scans |
+|---|---:|---|---|
+| Merged compiler | 1,767 | No exit | Stays in T2 |
+| Resume in T1 for every miss | 997 | One exit | Demoted after eight exits |
+| Keep a short byte loop for the last 1–15 bytes | 1,054 | One exit | Stays in T2 |
+
+The last version handled lengths 0–1,050 and resumed after 768 bytes
+without repeating a side effect before the loop. It cut packet
+instructions by 8.1–8.2% and pixel instructions by 0.5–1.3% across
+two launches. Elapsed changes varied in direction. On a mixture of
+byte arrays and ordinary vectors, eight exits sent the function back
+to T1 for the remaining five batches. The merged version stayed in
+T2. This limits the case for dropping the general loop to callers
+where failures really are rare.
+
 ## All 19 programs with scalar T2 loops · 20 December 2026 · 7c4d3ed8
 
 ![Warmed application speed, cold startup and compilation](scoreboard-7c4d3ed8.svg)
