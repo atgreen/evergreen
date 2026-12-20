@@ -7,3 +7,6 @@
 (let ((seen nil)) (with-package-iterator (next :snap-child :external :internal :inherited) (loop (multiple-value-bind (more s status pkg) (next) (unless more (return)) (pushnew (list (symbol-name s) status (eq pkg (find-package :snap-child)) (eq s (find-symbol (symbol-name s) pkg))) seen :test #'equal)))) (sort seen #'string< :key #'car))
 (let ((pkg (make-package "SNAP-REMOVE" :use nil)) (n 0)) (dotimes (i 90) (intern (write-to-string i) pkg)) (do-symbols (s pkg) (when (unintern s pkg) (incf n))) (list n (do-symbols (s pkg) (return t)) (delete-package pkg)))
 (let ((found nil)) (do-external-symbols (s :keyword) (when (eq s :snap-child) (setf found t))) found)
+;;; A present import hides its inherited copy. NIL is itself a symbol.
+(let ((p (make-package "SNAP-IMPORT" :use '(:snap-parent)))) (import 'snap-parent:shared p) (import (list nil) p) (let ((all nil) (own nil)) (do-symbols (s p) (pushnew (symbol-name s) all :test #'equal)) (loop for s being the present-symbols of p do (push (symbol-name s) own)) (list (sort all #'string<) (sort own #'string<) (delete-package p))))
+(let ((p (make-package "SNAP-CL" :use '(:cl)))) (let ((n 0) (exports 0)) (do-symbols (s p) (when (null s) (incf n))) (do-external-symbols (s :cl) (incf exports)) (list n exports (delete-package p))))
