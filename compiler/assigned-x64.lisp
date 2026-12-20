@@ -2881,7 +2881,11 @@
                            (when normal-calls
                              (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
-         (result-registers (when (and *register-call-results* normal-calls)
+         ;; A rest list only changes the root map. Handing the primary
+         ;; result to its register still needs every recovery home intact.
+         (result-registers (when (and *register-call-results*
+                                      (not (or checks force-exit return-barriers inline-encoder osr-entries
+                                               (cfg-origins cfg) egcl.abi::*profile-t1*)))
                              (x64-result-registers plan schedule)))
          (reader-transfers
            (and reader-guard reader-sites return-roots result-registers prefixes
