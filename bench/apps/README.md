@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [young cons writes](#updating-young-cons-cells),
+New results appear first. Jump to [two shorter instruction sequences](#two-shorter-instruction-sequences),
+[young cons writes](#updating-young-cons-cells),
 [the CL-JSON gap](#where-the-cl-json-time-goes),
 [local exits](#returning-one-value-at-local-exits),
 [tier coverage](#t2-coverage-and-executed-calls),
@@ -25,6 +26,102 @@ New results appear first. Jump to [young cons writes](#updating-young-cons-cells
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Two shorter instruction sequences
+
+**Both compiler trials removed work. Neither established a reliable
+CL-JSON speedup.** Both remain experimental. The latest
+[matched comparison](#where-the-cl-json-time-goes) still puts CL-JSON
+at **2.30× and 2.27× SBCL**. Reaching 2× in those runs would require
+saving another 0.38–0.42 seconds per request. The elapsed times below
+come from different processes and cannot update those ratios.
+
+### Passing defaults to the character reader
+
+![Paired time and instruction savings with NIL supplied at entry](optional-nil-speed.svg)
+
+In the [CL-JSON profiles](nursery-flames.svg), follow string decoding
+through `READ-JSON-STRING-CHAR`. The caller matters. EGCL passes just
+the stream to the public reader. SBCL checks the stream in the caller
+and passes the stream, error flag and EOF value to its inner reader.
+Here are excerpts from the executed x86-64 paths. Offsets are hexadecimal
+and relative to each function.
+
+```asm
+EGCL T2 caller                          SBCL caller
+080  movl $1,%ecx                       662  movq -0x58(%rbp),%rdi
+                                        666  leaq -0x78(%r12),%rsi
+                                        66b  movq %r12,%rdx
+                                        66e  movl $6,%ecx    # tagged count 3
+08f  callq *5(%rax)                     67a  callq *-3(%rax)
+
+EGCL T2 %READ-CHAR                      SBCL CHARACTER-IN
+019  xorl %eax,%eax                     014  movq 0x7d(%r10),%r9
+02b  cmpq $2,%rcx                       018  movq 0x8d(%r10),%r11
+02f  cmovbeq %rax,%rdx                  01f  movq 0x85(%r10),%r14
+042  movq %rdx,-0x18(%rbp)              026  cmpq %r14,%r9
+080  movl $4,%edx                       029  jge +0x41
+085  cmpq %r9,%rdx                      02b  leaq 2(%r9),%r14
+088  jge +0x93                          02f  movq %r14,0x7d(%r10)
+093  movq 0x20(%r15),%rax               033  movl 1(%r11,%r9,2),%edi
+097  movq %rax,-0x18(%rbp)
+```
+
+EGCL first supplied zero for a missing EOF value. It tested the tagged
+count again and overwrote that slot with NIL. The trial loaded NIL at
++19 and used the existing conditional moves to supply it directly.
+For calls with one argument this cut **38 instructions to 25** before
+the first stream test. A non-NIL default or a supplied-p flag still
+needed the count. Rest and keyword handling stayed unchanged.
+
+We repeated the [earlier experiment](#optional-arguments-at-84751b79)
+after [register argument passing](#passing-optional-arguments-in-registers).
+CL-JSON ran 1.1–1.7% fewer instructions. Paired elapsed time rose 5.82%
+in A and fell 1.68% in B. CL-PPCRE A used 2.37% more cycles and ran
+2.62% slower. Its sampled symbol lookup path grew from about 181 to
+327 million instructions, making it hard to isolate the entry change.
+CL-PPCRE B used 0.86% fewer cycles. Babel's instruction count changed
+by less than 0.01%. See the [times](optional-nil-times.csv) and
+[counters](optional-nil-counters.csv).
+
+### Keeping captured variables in the caller
+
+![Paired time and instruction savings for local function integration](local-capture-speed.svg)
+
+The [number reader comparison](#why-the-caller-matters) showed two
+runtime calls to update captured variables. SBCL passes the parent
+frame to a local function. The second trial integrated a nonescaping
+zero-argument local function into its caller. Both launch orders
+eliminated those two calls. These are the resulting updates.
+
+```asm
+EGCL T2 READ-JSON-NUMBER-TOKEN          SBCL local NEXT-CHAR
+841  movq %rdx,-0x20(%rbp)              5df  movq %r9,-0x20(%r11)
+86b  movq %rax,%rdi                     61c  movq %rdi,-0x28(%r11)
+```
+
+EGCL still called the runtime to link the new cons at +7d3. SBCL
+marked a card and wrote the link directly. The EGCL parent reserved
+400 bytes instead of 448 and the separate 240-byte frame disappeared.
+The application promoted 43 functions instead of 44 because the local
+function no longer ran separately.
+
+CL-JSON used 3.95% and 1.57% fewer cycles. Both elapsed intervals
+include a slowdown. CL-PPCRE used about 1% fewer cycles and Babel
+executed essentially the same number of instructions. The prototype
+needed to translate function references between the local function
+and its parent. Its narrow coverage and uncertain elapsed benefit did
+not justify adding that complexity. See the [times](local-capture-times.csv)
+and [counters](local-capture-counters.csv).
+
+Both trials used `aa5ca0377` as the baseline on shared x86-64 Linux.
+They ran independently. Each used two fresh process pairs, reversing
+startup order in B. We alternated validated requests on CPU 4 after
+automatic T2 warmup and checked that installed tiers stayed stable.
+The charts show median paired elapsed savings and 95% intervals from
+10,000 paired bootstrap draws per launch with seed 5066. Counter
+changes average two separate main-thread comparisons in opposite
+order. The effective clock changed even on the same CPU.
 
 ## Updating young cons cells
 
