@@ -1,0 +1,199 @@
+workload,round,order,build,seconds,main_user_seconds,cpu_mean_ghz
+Babel UTF-8/16,0,0,Sorted snapshot,0.169423,0.16,2.1333
+Babel UTF-8/16,0,1,Table walk,0.158837,0.16,2.3
+Babel UTF-8/16,0,2,SBCL,0.075518,0.04,2.3
+Babel UTF-8/16,1,0,Sorted snapshot,0.158718,0.16,2.3
+Babel UTF-8/16,1,1,SBCL,0.06761,0.06,2.245
+Babel UTF-8/16,1,2,Table walk,0.158733,0.15,2.3
+Babel UTF-8/16,2,0,SBCL,0.06709,0.07,2.3
+Babel UTF-8/16,2,1,Sorted snapshot,0.160972,0.16,2.3
+Babel UTF-8/16,2,2,Table walk,0.160647,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.06364,0.06,2.3
+Babel UTF-8/16,3,1,Table walk,0.158859,0.16,2.2422
+Babel UTF-8/16,3,2,Sorted snapshot,0.158568,0.16,2.2864
+Babel UTF-8/16,4,0,Table walk,0.158406,0.16,2.3
+Babel UTF-8/16,4,1,SBCL,0.064827,0.06,2.3
+Babel UTF-8/16,4,2,Sorted snapshot,0.1584,0.16,2.3
+Babel UTF-8/16,5,0,Table walk,0.159053,0.16,2.2626
+Babel UTF-8/16,5,1,Sorted snapshot,0.159041,0.16,2.2753
+Babel UTF-8/16,5,2,SBCL,0.064871,0.07,2.1854
+Babel UTF-8/16,6,0,Sorted snapshot,0.160719,0.16,2.2732
+Babel UTF-8/16,6,1,Table walk,0.160615,0.16,2.3
+Babel UTF-8/16,6,2,SBCL,0.066668,0.06,2.3
+Babel UTF-8/16,7,0,Sorted snapshot,0.158257,0.15,2.3
+Babel UTF-8/16,7,1,SBCL,0.062715,0.06,2.3
+Babel UTF-8/16,7,2,Table walk,0.159028,0.15,2.3
+Babel UTF-8/16,8,0,SBCL,0.081316,0.06,2.2207
+Babel UTF-8/16,8,1,Sorted snapshot,0.158486,0.16,2.3
+Babel UTF-8/16,8,2,Table walk,0.158767,0.16,2.3
+CL exports A,0,0,Sorted snapshot,0.112579,0.11,2.0016
+CL exports A,0,1,Table walk,0.015625,0.02,2.2969
+CL exports A,0,2,SBCL,0.000913,0.0,
+CL exports A,1,0,Sorted snapshot,0.096019,0.1,2.3
+CL exports A,1,1,SBCL,0.000896,0.0,
+CL exports A,1,2,Table walk,0.015826,0.01,
+CL exports A,2,0,SBCL,0.000898,0.0,
+CL exports A,2,1,Sorted snapshot,0.095838,0.09,2.3
+CL exports A,2,2,Table walk,0.016005,0.02,
+CL exports A,3,0,SBCL,0.000778,0.0,
+CL exports A,3,1,Table walk,0.015408,0.01,2.2917
+CL exports A,3,2,Sorted snapshot,0.095764,0.1,2.3
+CL exports A,4,0,Table walk,0.01576,0.02,2.3
+CL exports A,4,1,SBCL,0.000896,0.0,
+CL exports A,4,2,Sorted snapshot,0.095763,0.09,2.3
+CL exports A,5,0,Table walk,0.015636,0.01,
+CL exports A,5,1,Sorted snapshot,0.117031,0.1,2.2947
+CL exports A,5,2,SBCL,0.000759,0.0,
+CL exports A,6,0,Sorted snapshot,0.095077,0.1,2.3
+CL exports A,6,1,Table walk,0.015922,0.02,2.3
+CL exports A,6,2,SBCL,0.000902,0.0,
+CL exports A,7,0,Sorted snapshot,0.095878,0.09,2.3
+CL exports A,7,1,SBCL,0.000928,0.0,
+CL exports A,7,2,Table walk,0.015642,0.01,
+CL exports A,8,0,SBCL,0.000855,0.0,
+CL exports A,8,1,Sorted snapshot,0.095643,0.1,2.2891
+CL exports A,8,2,Table walk,0.015958,0.02,
+CL exports B,0,0,SBCL,0.000866,0.0,
+CL exports B,0,1,Table walk,0.020972,0.02,1.7892
+CL exports B,0,2,Sorted snapshot,0.10765,0.11,2.15
+CL exports B,1,0,SBCL,0.000895,0.0,
+CL exports B,1,1,Sorted snapshot,0.095556,0.09,2.3
+CL exports B,1,2,Table walk,0.015726,0.02,
+CL exports B,2,0,Sorted snapshot,0.095523,0.1,2.3
+CL exports B,2,1,SBCL,0.000897,0.0,
+CL exports B,2,2,Table walk,0.015594,0.01,
+CL exports B,3,0,Sorted snapshot,0.09607,0.09,2.3
+CL exports B,3,1,Table walk,0.015895,0.01,
+CL exports B,3,2,SBCL,0.000843,0.0,
+CL exports B,4,0,Table walk,0.015088,0.02,2.3
+CL exports B,4,1,Sorted snapshot,0.095546,0.1,2.3
+CL exports B,4,2,SBCL,0.000912,0.0,
+CL exports B,5,0,Table walk,0.015863,0.01,
+CL exports B,5,1,SBCL,0.000829,0.0,
+CL exports B,5,2,Sorted snapshot,0.117325,0.09,2.3
+CL exports B,6,0,SBCL,0.000871,0.0,
+CL exports B,6,1,Table walk,0.015615,0.01,2.3
+CL exports B,6,2,Sorted snapshot,0.095891,0.1,2.3
+CL exports B,7,0,SBCL,0.000909,0.0,
+CL exports B,7,1,Sorted snapshot,0.096036,0.09,2.2946
+CL exports B,7,2,Table walk,0.016361,0.02,
+CL exports B,8,0,Sorted snapshot,0.096067,0.1,2.3
+CL exports B,8,1,SBCL,0.000767,0.0,
+CL exports B,8,2,Table walk,0.015665,0.01,
+CL-JSON A,0,0,Sorted snapshot,2.737786,2.71,2.3354
+CL-JSON A,0,1,Table walk,2.639106,2.61,2.4223
+CL-JSON A,0,2,SBCL,1.436335,1.11,2.2926
+CL-JSON A,1,0,Sorted snapshot,2.691828,2.68,2.2977
+CL-JSON A,1,1,SBCL,1.428513,1.12,2.2957
+CL-JSON A,1,2,Table walk,2.293272,2.28,2.6839
+CL-JSON A,2,0,SBCL,1.414843,1.12,2.299
+CL-JSON A,2,1,Sorted snapshot,2.649135,2.64,2.3
+CL-JSON A,2,2,Table walk,2.617825,2.61,2.3
+CL-JSON A,3,0,SBCL,1.418782,1.13,2.2942
+CL-JSON A,3,1,Table walk,2.199396,2.19,2.908
+CL-JSON A,3,2,Sorted snapshot,2.669742,2.66,2.3481
+CL-JSON A,4,0,Table walk,2.578189,2.57,2.2988
+CL-JSON A,4,1,SBCL,1.236083,0.96,2.8024
+CL-JSON A,4,2,Sorted snapshot,2.220808,2.21,2.7396
+CL-JSON A,5,0,Table walk,1.72729,1.72,3.7222
+CL-JSON A,5,1,Sorted snapshot,1.389285,1.38,4.7508
+CL-JSON A,5,2,SBCL,1.285121,1.0,2.6661
+CL-JSON B,0,0,SBCL,0.801377,0.59,4.7
+CL-JSON B,0,1,Table walk,1.417381,1.4,4.7154
+CL-JSON B,0,2,Sorted snapshot,1.435382,1.41,4.724
+CL-JSON B,1,0,SBCL,0.768142,0.62,4.6733
+CL-JSON B,1,1,Sorted snapshot,1.341197,1.34,4.737
+CL-JSON B,1,2,Table walk,2.329144,2.32,2.6207
+CL-JSON B,2,0,Sorted snapshot,2.422859,2.41,2.5441
+CL-JSON B,2,1,SBCL,1.413631,1.1,2.2975
+CL-JSON B,2,2,Table walk,2.594748,2.57,2.2954
+CL-JSON B,3,0,Sorted snapshot,2.679168,2.67,2.3
+CL-JSON B,3,1,Table walk,1.997941,1.99,3.156
+CL-JSON B,3,2,SBCL,1.419422,1.11,2.2922
+CL-JSON B,4,0,Table walk,2.53393,2.52,2.2963
+CL-JSON B,4,1,Sorted snapshot,2.568277,2.56,2.2949
+CL-JSON B,4,2,SBCL,1.414721,1.12,2.2914
+CL-JSON B,5,0,Table walk,2.614502,2.6,2.2995
+CL-JSON B,5,1,SBCL,1.408106,1.1,2.2915
+CL-JSON B,5,2,Sorted snapshot,2.648229,2.63,2.2988
+CL-PPCRE,0,0,Sorted snapshot,0.726422,0.72,2.2614
+CL-PPCRE,0,1,Table walk,0.681595,0.68,2.296
+CL-PPCRE,0,2,SBCL,0.210278,0.21,2.3
+CL-PPCRE,1,0,Sorted snapshot,0.718687,0.72,2.298
+CL-PPCRE,1,1,SBCL,0.211148,0.21,2.2945
+CL-PPCRE,1,2,Table walk,0.68068,0.67,2.2949
+CL-PPCRE,2,0,SBCL,0.211489,0.21,2.3
+CL-PPCRE,2,1,Sorted snapshot,0.712113,0.71,2.3
+CL-PPCRE,2,2,Table walk,0.68055,0.68,2.2969
+CL-PPCRE,3,0,SBCL,0.213357,0.21,2.3
+CL-PPCRE,3,1,Table walk,0.680641,0.68,2.2971
+CL-PPCRE,3,2,Sorted snapshot,0.717297,0.71,2.2999
+CL-PPCRE,4,0,Table walk,0.681112,0.68,2.2944
+CL-PPCRE,4,1,SBCL,0.2098,0.21,2.2784
+CL-PPCRE,4,2,Sorted snapshot,0.712211,0.71,2.2981
+CL-PPCRE,5,0,Table walk,0.364824,0.36,4.4363
+CL-PPCRE,5,1,Sorted snapshot,0.343838,0.34,4.8
+CL-PPCRE,5,2,SBCL,0.106308,0.1,4.8
+CL-PPCRE,6,0,Sorted snapshot,0.534511,0.53,3.2091
+CL-PPCRE,6,1,Table walk,0.449559,0.44,3.4058
+CL-PPCRE,6,2,SBCL,0.21306,0.21,2.3
+CL-PPCRE,7,0,Sorted snapshot,0.531451,0.53,3.0493
+CL-PPCRE,7,1,SBCL,0.106237,0.11,4.8
+CL-PPCRE,7,2,Table walk,0.672102,0.67,2.4732
+CL-PPCRE,8,0,SBCL,0.16871,0.16,3.1333
+CL-PPCRE,8,1,Sorted snapshot,0.405996,0.4,4.175
+CL-PPCRE,8,2,Table walk,0.683064,0.68,2.2898
+Package search A,0,0,Sorted snapshot,0.139334,0.14,3.7912
+Package search A,0,1,Table walk,0.078291,0.08,4.7948
+Package search A,0,2,SBCL,0.006688,0.01,
+Package search A,1,0,Sorted snapshot,0.124616,0.13,4.7915
+Package search A,1,1,SBCL,0.006539,0.0,
+Package search A,1,2,Table walk,0.078507,0.08,4.75
+Package search A,2,0,SBCL,0.006712,0.01,
+Package search A,2,1,Sorted snapshot,0.241014,0.24,2.2919
+Package search A,2,2,Table walk,0.162738,0.16,2.3
+Package search A,3,0,SBCL,0.012148,0.01,
+Package search A,3,1,Table walk,0.159053,0.16,2.2963
+Package search A,3,2,Sorted snapshot,0.25549,0.25,2.3
+Package search A,4,0,Table walk,0.160907,0.16,2.2942
+Package search A,4,1,SBCL,0.012478,0.01,
+Package search A,4,2,Sorted snapshot,0.253193,0.25,2.2947
+Package search A,5,0,Table walk,0.161689,0.16,2.2865
+Package search A,5,1,Sorted snapshot,0.252848,0.25,2.2942
+Package search A,5,2,SBCL,0.012427,0.01,2.2217
+Package search A,6,0,Sorted snapshot,0.254445,0.26,2.2985
+Package search A,6,1,Table walk,0.16072,0.16,2.296
+Package search A,6,2,SBCL,0.01243,0.01,
+Package search A,7,0,Sorted snapshot,0.253401,0.25,2.3
+Package search A,7,1,SBCL,0.012476,0.01,
+Package search A,7,2,Table walk,0.161346,0.16,2.2974
+Package search A,8,0,SBCL,0.012616,0.01,
+Package search A,8,1,Sorted snapshot,0.256729,0.25,2.2967
+Package search A,8,2,Table walk,0.162248,0.16,2.2964
+Package search B,0,0,SBCL,0.015432,0.02,
+Package search B,0,1,Table walk,0.082586,0.08,3.2605
+Package search B,0,2,Sorted snapshot,0.120698,0.12,4.7998
+Package search B,1,0,SBCL,0.006524,0.0,4.8
+Package search B,1,1,Sorted snapshot,0.119936,0.12,4.7971
+Package search B,1,2,Table walk,0.076225,0.08,4.7884
+Package search B,2,0,Sorted snapshot,0.120553,0.12,4.7784
+Package search B,2,1,SBCL,0.00632,0.01,
+Package search B,2,2,Table walk,0.0774,0.08,4.7445
+Package search B,3,0,Sorted snapshot,0.222723,0.22,2.2921
+Package search B,3,1,Table walk,0.155939,0.15,2.2983
+Package search B,3,2,SBCL,0.012237,0.01,
+Package search B,4,0,Table walk,0.154208,0.15,2.2988
+Package search B,4,1,Sorted snapshot,0.24729,0.25,2.3
+Package search B,4,2,SBCL,0.012321,0.01,2.3
+Package search B,5,0,Table walk,0.157509,0.16,2.2873
+Package search B,5,1,SBCL,0.012193,0.01,
+Package search B,5,2,Sorted snapshot,0.247322,0.24,2.2853
+Package search B,6,0,SBCL,0.012533,0.01,
+Package search B,6,1,Table walk,0.155757,0.16,2.2942
+Package search B,6,2,Sorted snapshot,0.250411,0.25,2.2986
+Package search B,7,0,SBCL,0.012214,0.01,2.3
+Package search B,7,1,Sorted snapshot,0.246687,0.25,2.2861
+Package search B,7,2,Table walk,0.156335,0.15,2.2895
+Package search B,8,0,Sorted snapshot,0.249733,0.25,2.2937
+Package search B,8,1,SBCL,0.012308,0.01,
+Package search B,8,2,Table walk,0.15765,0.16,2.2922

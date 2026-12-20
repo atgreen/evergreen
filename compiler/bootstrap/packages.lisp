@@ -65,7 +65,7 @@
 
 (defun target-package-symbols (w designator external &optional present)
   (let ((pkg (required-target-package w designator)) (items nil))
-    ;; The resident package library already returns a sorted snapshot
+    ;; The resident package library already returns a snapshot
     ;; with duplicates and shadowed names removed. KEYWORD must still
     ;; enumerate only the names registered in this world.
     #+egcl

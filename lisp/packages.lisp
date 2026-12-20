@@ -1228,46 +1228,31 @@
     (loop for alias in aliases do (setf (gethash alias names) pkg))
     pkg))
 
-(defun %merge-symbols (a b)
-  ;; Only the temporary list cells are rewired. The package entries and
-  ;; the hash chains remain intact, even if the body later uninterns a name.
-  (let* ((head (cons nil nil)) (tail head))
-    (loop while (and a b) do
-      (progn
-        (if (%name-before (car (car a)) (car (car b)))
-            (progn (%write-cdr tail a) (setf a (cdr a)))
-            (progn (%write-cdr tail b) (setf b (cdr b))))
-        (setf tail (cdr tail))))
-    (%write-cdr tail (or a b))
-    (cdr head)))
-
 (defun %package-symbols (designator external &optional present)
-  (let* ((pkg (%resolve designator)) (seen (make-hash-table :test 'eq))
-         (runs nil))
-    ;; Record local names first. A local binding masks every inherited
-    ;; symbol of that name, including a distinct symbol with the same name.
-    (loop for source in (cons pkg (unless (or external present) (%package-uses pkg))) do
-      (let ((items (%table-values (%package-entries source))))
-        (dotimes (i (length items))
-          (let* ((entry (svref items i)) (symbol (cdr entry)))
-            (when (and (or (and (eq source pkg) (not external)) (eq (car entry) :external))
-                       (not (gethash symbol seen)))
-              (let ((name (symbol-name symbol)))
-                (when (or (eq source pkg) (eq symbol (find-symbol name pkg)))
-                  (setf (gethash symbol seen) t)
-                  (push (list (cons name symbol)) runs))))))))
-    ;; Merge pairs of sorted runs until one remains. Cache the names above
-    ;; so the sort never needs to format a symbol twice.
-    (loop while (cdr runs) do
-      (let ((next nil))
-        (loop while runs do
-          (progn
-            (push (%merge-symbols (car runs) (car (cdr runs))) next)
-            (setf runs (cdr (cdr runs)))))
-        (setf runs next)))
-    (let ((result (car runs)))
-      (loop for tail on result do (%write-car tail (cdr (car tail))))
-      result)))
+  ;; Iteration order is unspecified. Keep a private list so the loop body
+  ;; can unintern the current symbol without disturbing the traversal.
+  (let* ((pkg (%resolve designator)) (entries (%package-entries pkg))
+         (local (%table-values entries)) (result nil))
+    ;; Each present name occurs exactly once, including imported symbols.
+    (dotimes (i (length local))
+      (let ((entry (svref local i)))
+        (when (or (not external) (eq (car entry) :external))
+          (push (cdr entry) result))))
+    (let ((uses (unless (or external present) (%package-uses pkg))))
+      ;; A present name masks every inherited binding of that name.
+      ;; Multiple parents may re-export the same symbol.
+      (when uses
+        (let ((seen (when (cdr uses) (make-hash-table :test 'eq))))
+          (loop for parent in uses do
+            (let ((items (%table-values (%package-entries parent))))
+              (dotimes (i (length items))
+                (let* ((entry (svref items i)) (symbol (cdr entry)))
+                  (when (and (eq (car entry) :external)
+                             (not (and seen (gethash symbol seen)))
+                             (not (gethash (symbol-name symbol) entries)))
+                    (when seen (setf (gethash symbol seen) t))
+                    (push symbol result)))))))))
+    result))
 
 (defun %gensym-name (prefix number)
   ;; The general decimal printer handles suffixes wider than a fixnum.
