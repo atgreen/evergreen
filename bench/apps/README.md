@@ -1,13 +1,21 @@
 # Application comparison with SBCL
 
-## Scalar T2 loops · 20 December 2026 · 7c4d3ed8
+## All 19 programs with scalar T2 loops · 20 December 2026 · 7c4d3ed8
 
-![Nine warm programs including both scalar loops](numeric-7c4d3ed8.svg)
+![Warmed application speed, cold startup and compilation](scoreboard-7c4d3ed8.svg)
+
+[Instruction breakdown and exits](scoreboard-7c4d3ed8.md) · [All 228 trials](scoreboard-7c4d3ed8-trials.csv) · [Speed data](scoreboard-7c4d3ed8.tsv)
+
+EGCL ran six of 15 warmed programs faster than SBCL in these trials.
+CL-JSON took 2.26 s against 1.27 s. Babel took 137 ms against 55.8 ms
+with all eight converters in T2. The largest warm gap was package search
+at 135 ms against 10.3 ms. Startup and three library builds ran cold.
+The chart measures the compiler change in [PR #1586](https://github.com/atgreen/evergreen/pull/1586).
 
 **EGCL ran the float recurrence in 4.18 ms against SBCL’s 10.67 ms.
 The low-pass filter took 4.67 ms against 11.96 ms.** Both use ordinary
-Lisp with no numeric declarations. The chart shows nine warmed programs.
-The [19-program main comparison](#all-19-programs-on-main--20-december-2026)
+Lisp with no numeric declarations. The [earlier nine-program chart](numeric-7c4d3ed8.svg)
+uses the same runs. The [19-program main comparison](#all-19-programs-on-main--20-december-2026)
 below predates the numeric changes.
 
 | Warm program | Main instructions | New instructions | SBCL instructions | New / SBCL time |
@@ -44,7 +52,7 @@ rose 13.9% and 7.7%. Two processes running the same candidate differed
 by 6% in misses. The cause remains open. Package search retired 2.1%
 more instructions in the suite and still needs much more work.
 
-[Paired EGCL trials](numeric-7c4d3ed8-trials.csv) · [Chart data](numeric-7c4d3ed8.tsv) · [Method](scoreboard.md)
+[Paired EGCL trials](numeric-7c4d3ed8-trials.csv) · [Nine-program subset](numeric-7c4d3ed8.tsv) · [Method](scoreboard.md)
 
 ## All 19 programs on main · 20 December 2026
 
