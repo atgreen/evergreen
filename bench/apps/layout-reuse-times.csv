@@ -1,0 +1,55 @@
+workload,round,order,build,seconds,main_user_seconds,cpu2_mean_ghz
+Filter words A,0,0,Paired stores,0.036703,0.04,1.8
+Filter words A,0,1,Layout reuse,0.033952,0.03,2.3
+Filter words A,0,2,SBCL,0.015335,0.02,
+Filter words A,1,0,Paired stores,0.028496,0.03,
+Filter words A,1,1,SBCL,0.013448,0.01,2.3
+Filter words A,1,2,Layout reuse,0.02761,0.03,
+Filter words A,2,0,SBCL,0.013323,0.01,2.3
+Filter words A,2,1,Paired stores,0.028035,0.03,
+Filter words A,2,2,Layout reuse,0.027758,0.03,2.3
+Filter words A,3,0,SBCL,0.014521,0.02,
+Filter words A,3,1,Layout reuse,0.027846,0.03,
+Filter words A,3,2,Paired stores,0.027956,0.02,2.2139
+Filter words A,4,0,Layout reuse,0.027654,0.02,2.3
+Filter words A,4,1,SBCL,0.013232,0.01,
+Filter words A,4,2,Paired stores,0.028287,0.03,
+Filter words A,5,0,Layout reuse,0.038369,0.03,2.3
+Filter words A,5,1,Paired stores,0.039513,0.03,2.3
+Filter words A,5,2,SBCL,0.01507,0.02,
+Filter words A,6,0,Paired stores,0.028166,0.03,2.2903
+Filter words A,6,1,Layout reuse,0.027888,0.03,
+Filter words A,6,2,SBCL,0.013376,0.01,2.3
+Filter words A,7,0,Paired stores,0.028393,0.03,
+Filter words A,7,1,SBCL,0.013366,0.01,2.3
+Filter words A,7,2,Layout reuse,0.027841,0.03,
+Filter words A,8,0,SBCL,0.014709,0.02,
+Filter words A,8,1,Paired stores,0.028039,0.03,2.2735
+Filter words A,8,2,Layout reuse,0.027488,0.03,2.3
+Filter words B,0,0,SBCL,0.020081,0.02,1.8
+Filter words B,0,1,Layout reuse,0.035846,0.03,
+Filter words B,0,2,Paired stores,0.029101,0.03,2.2649
+Filter words B,1,0,SBCL,0.013632,0.01,
+Filter words B,1,1,Paired stores,0.02707,0.03,2.3
+Filter words B,1,2,Layout reuse,0.027941,0.03,
+Filter words B,2,0,Paired stores,0.027421,0.03,2.3
+Filter words B,2,1,SBCL,0.01336,0.01,
+Filter words B,2,2,Layout reuse,0.028006,0.03,2.3
+Filter words B,3,0,Paired stores,0.027184,0.02,
+Filter words B,3,1,Layout reuse,0.02749,0.03,2.3
+Filter words B,3,2,SBCL,0.015122,0.02,
+Filter words B,4,0,Layout reuse,0.027819,0.02,2.2852
+Filter words B,4,1,Paired stores,0.027226,0.03,
+Filter words B,4,2,SBCL,0.013426,0.01,
+Filter words B,5,0,Layout reuse,0.038381,0.03,2.3
+Filter words B,5,1,SBCL,0.01483,0.02,
+Filter words B,5,2,Paired stores,0.037959,0.03,2.3
+Filter words B,6,0,SBCL,0.01344,0.01,
+Filter words B,6,1,Layout reuse,0.027644,0.03,2.1478
+Filter words B,6,2,Paired stores,0.027026,0.03,2.2877
+Filter words B,7,0,SBCL,0.013369,0.01,
+Filter words B,7,1,Paired stores,0.027251,0.03,
+Filter words B,7,2,Layout reuse,0.027714,0.03,2.3
+Filter words B,8,0,Paired stores,0.027186,0.02,
+Filter words B,8,1,SBCL,0.014904,0.02,2.2877
+Filter words B,8,2,Layout reuse,0.027832,0.03,

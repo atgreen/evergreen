@@ -1,0 +1,3 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Filter words A,9,Paired stores,Layout reuse,0.028287,0.027841,0.013448,2.070271,1.96512,0.987006,3.109208,3.005593,1.648053,2.053541,0.0
+Filter words B,9,Paired stores,Layout reuse,0.027226,0.027832,0.013632,2.041667,-2.178065,-3.217584,-1.125662,-4.457849,-2.641284,2.053541,0.0

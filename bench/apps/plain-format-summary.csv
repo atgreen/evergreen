@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Sensor export A,9,Paired stores,Plain format,0.182987,0.16017,0.075803,2.112977,12.357999,12.089863,12.69917,21.287692,12.499162,6.460977,-0.393273
+Sensor export B,9,Paired stores,Plain format,0.184992,0.15978,0.076087,2.099965,13.430368,13.265475,13.775626,23.150452,13.366523,6.460745,-0.393295
+CL-JSON A,6,Paired stores,Plain format,2.582243,2.646788,1.431955,1.848374,-3.775011,-24.138037,5.691624,-5.611247,1.602124,3.401467,5.076509
+CL-JSON B,6,Paired stores,Plain format,2.397623,2.757406,1.413938,1.95016,-16.706509,-23.450271,0.604936,-36.574971,-3.37409,-4.476134,-7.579251
+CL-PPCRE,9,Paired stores,Plain format,0.760619,0.71054,0.211797,3.354816,6.771853,-11.969749,20.060121,9.124816,6.969557,2.613279,1.604379
+Babel UTF-8/16,9,Paired stores,Plain format,0.158943,0.15894,0.062024,2.562556,-0.072959,-1.314992,26.228211,0.003095,0.193271,-0.000294,7.9e-05

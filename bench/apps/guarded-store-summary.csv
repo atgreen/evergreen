@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Filter words A,9,Paired stores,Guarded store,0.012657,0.013665,0.007448,1.834721,-7.435209,-8.090385,-6.037139,-19.351123,-7.586579,1.310806,4.7e-05
+Filter words B,9,Paired stores,Guarded store,0.027477,0.02645,0.013565,1.949871,3.599374,0.690043,4.470174,7.382116,3.221078,1.310801,4.7e-05
+CL-JSON A,6,Paired stores,Guarded store,2.526161,2.727147,1.422207,1.917545,-8.091283,-14.244565,8.505856,-18.20602,0.537521,1.494328,1.779856
+CL-JSON B,6,Paired stores,Guarded store,2.582201,2.747263,1.410886,1.94719,-6.39119,-13.53372,4.671361,-14.092067,1.563898,2.531827,3.45458
+CL-PPCRE,9,Paired stores,Guarded store,0.759534,0.782188,0.211594,3.696645,-3.003421,-56.057747,-2.801843,-4.134394,-2.459669,-3.958822,-7.323064
+Babel UTF-8/16,9,Paired stores,Guarded store,0.159227,0.159322,0.061875,2.574901,0.107215,-0.251894,1.218224,-0.097584,0.091987,0.016517,-0.00113

@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Paired stores,0.10613,0.11,3.3
+Babel UTF-8/16,0,1,Plain format,0.078294,0.07,4.7767
+Babel UTF-8/16,0,2,SBCL,0.041589,0.03,4.6105
+Babel UTF-8/16,1,0,Paired stores,0.078583,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.034136,0.02,4.8
+Babel UTF-8/16,1,2,Plain format,0.078454,0.08,4.8
+Babel UTF-8/16,2,0,SBCL,0.063354,0.07,3.4172
+Babel UTF-8/16,2,1,Paired stores,0.161466,0.16,2.2922
+Babel UTF-8/16,2,2,Plain format,0.162006,0.16,2.2876
+Babel UTF-8/16,3,0,SBCL,0.062024,0.05,2.2093
+Babel UTF-8/16,3,1,Plain format,0.159404,0.16,2.3
+Babel UTF-8/16,3,2,Paired stores,0.158943,0.16,2.3
+Babel UTF-8/16,4,0,Plain format,0.159109,0.16,2.288
+Babel UTF-8/16,4,1,SBCL,0.062399,0.07,2.3
+Babel UTF-8/16,4,2,Paired stores,0.158993,0.15,2.2499
+Babel UTF-8/16,5,0,Plain format,0.15894,0.16,2.3
+Babel UTF-8/16,5,1,Paired stores,0.159946,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.063429,0.06,2.3
+Babel UTF-8/16,6,0,Paired stores,0.161674,0.16,2.2822
+Babel UTF-8/16,6,1,Plain format,0.1638,0.16,2.2434
+Babel UTF-8/16,6,2,SBCL,0.064941,0.06,2.2912
+Babel UTF-8/16,7,0,Paired stores,0.118594,0.12,3.4727
+Babel UTF-8/16,7,1,SBCL,0.031491,0.03,4.8
+Babel UTF-8/16,7,2,Plain format,0.078816,0.08,4.8
+Babel UTF-8/16,8,0,SBCL,0.044583,0.03,4.8
+Babel UTF-8/16,8,1,Paired stores,0.078984,0.08,4.6555
+Babel UTF-8/16,8,2,Plain format,0.119707,0.12,3.55
+CL-JSON A,0,0,Paired stores,2.07701,2.06,3.1898
+CL-JSON A,0,1,Plain format,2.837629,2.82,2.3
+CL-JSON A,0,2,SBCL,1.436614,1.12,2.2869
+CL-JSON A,1,0,Paired stores,2.476986,2.47,2.6029
+CL-JSON A,1,1,SBCL,1.449037,1.13,2.2995
+CL-JSON A,1,2,Plain format,2.740139,2.73,2.2984
+CL-JSON A,2,0,SBCL,1.433289,1.11,2.2878
+CL-JSON A,2,1,Paired stores,2.775148,2.77,2.2979
+CL-JSON A,2,2,Plain format,2.688688,2.68,2.3
+CL-JSON A,3,0,SBCL,1.430621,1.14,2.2933
+CL-JSON A,3,1,Plain format,2.604889,2.59,2.4402
+CL-JSON A,3,2,Paired stores,2.6875,2.68,2.4299
+CL-JSON A,4,0,Plain format,2.590201,2.59,2.349
+CL-JSON A,4,1,SBCL,1.248006,0.96,2.6843
+CL-JSON A,4,2,Paired stores,2.319821,2.3,2.7319
+CL-JSON A,5,0,Plain format,2.589743,2.58,2.4431
+CL-JSON A,5,1,Paired stores,2.823154,2.81,2.3
+CL-JSON A,5,2,SBCL,1.242777,0.99,2.7704
+CL-JSON B,0,0,SBCL,1.180098,0.91,2.8913
+CL-JSON B,0,1,Plain format,2.665293,2.63,2.5682
+CL-JSON B,0,2,Paired stores,2.179092,2.17,2.9864
+CL-JSON B,1,0,SBCL,1.419686,1.12,2.2999
+CL-JSON B,1,1,Paired stores,2.742441,2.73,2.2951
+CL-JSON B,1,2,Plain format,2.816957,2.81,2.3
+CL-JSON B,2,0,Paired stores,2.230047,2.22,2.8498
+CL-JSON B,2,1,SBCL,1.414157,1.11,2.2897
+CL-JSON B,2,2,Plain format,2.778381,2.77,2.2971
+CL-JSON B,3,0,Paired stores,2.526245,2.52,2.5363
+CL-JSON B,3,1,Plain format,2.849917,2.83,2.2999
+CL-JSON B,3,2,SBCL,1.427988,1.09,2.2983
+CL-JSON B,4,0,Plain format,2.736431,2.72,2.3
+CL-JSON B,4,1,Paired stores,2.269002,2.26,2.7426
+CL-JSON B,4,2,SBCL,1.41372,1.1,2.2929
+CL-JSON B,5,0,Plain format,2.646243,2.64,2.4826
+CL-JSON B,5,1,SBCL,1.408011,1.07,2.2988
+CL-JSON B,5,2,Paired stores,2.754409,2.74,2.2978
+CL-PPCRE,0,0,Paired stores,0.384282,0.38,4.4625
+CL-PPCRE,0,1,Plain format,0.646311,0.64,2.488
+CL-PPCRE,0,2,SBCL,0.209772,0.21,2.3
+CL-PPCRE,1,0,Paired stores,0.765555,0.76,2.2994
+CL-PPCRE,1,1,SBCL,0.212739,0.21,2.3
+CL-PPCRE,1,2,Plain format,0.715318,0.72,2.292
+CL-PPCRE,2,0,SBCL,0.211053,0.21,2.3
+CL-PPCRE,2,1,Paired stores,0.760619,0.76,2.2991
+CL-PPCRE,2,2,Plain format,0.709111,0.7,2.2899
+CL-PPCRE,3,0,SBCL,0.211797,0.21,2.2828
+CL-PPCRE,3,1,Plain format,0.710648,0.71,2.293
+CL-PPCRE,3,2,Paired stores,0.762378,0.76,2.3
+CL-PPCRE,4,0,Plain format,0.71215,0.71,2.2969
+CL-PPCRE,4,1,SBCL,0.20991,0.21,2.3
+CL-PPCRE,4,2,Paired stores,0.63602,0.63,2.7167
+CL-PPCRE,5,0,Plain format,0.608185,0.6,2.7083
+CL-PPCRE,5,1,Paired stores,0.760803,0.76,2.2989
+CL-PPCRE,5,2,SBCL,0.212156,0.21,2.3
+CL-PPCRE,6,0,Paired stores,0.759289,0.75,2.2988
+CL-PPCRE,6,1,Plain format,0.710853,0.71,2.2899
+CL-PPCRE,6,2,SBCL,0.16679,0.16,3.1333
+CL-PPCRE,7,0,Paired stores,0.645798,0.65,2.683
+CL-PPCRE,7,1,SBCL,0.212124,0.21,2.3
+CL-PPCRE,7,2,Plain format,0.515398,0.51,3.2942
+CL-PPCRE,8,0,SBCL,0.212407,0.21,2.3
+CL-PPCRE,8,1,Paired stores,0.763337,0.76,2.299
+CL-PPCRE,8,2,Plain format,0.71054,0.71,2.2905
+Sensor export A,0,0,Paired stores,0.192974,0.2,2.16
+Sensor export A,0,1,Plain format,0.159977,0.15,2.2956
+Sensor export A,0,2,SBCL,0.075871,0.08,2.3
+Sensor export A,1,0,Paired stores,0.182445,0.18,2.3
+Sensor export A,1,1,SBCL,0.075697,0.07,2.2738
+Sensor export A,1,2,Plain format,0.159276,0.16,2.3
+Sensor export A,2,0,SBCL,0.075587,0.07,2.3
+Sensor export A,2,1,Paired stores,0.18518,0.18,2.293
+Sensor export A,2,2,Plain format,0.162462,0.17,2.3
+Sensor export A,3,0,SBCL,0.075853,0.08,2.3
+Sensor export A,3,1,Plain format,0.159721,0.15,2.2953
+Sensor export A,3,2,Paired stores,0.182203,0.18,2.3
+Sensor export A,4,0,Plain format,0.162188,0.17,2.2902
+Sensor export A,4,1,SBCL,0.077285,0.08,2.2826
+Sensor export A,4,2,Paired stores,0.184287,0.19,2.2894
+Sensor export A,5,0,Plain format,0.16017,0.15,2.2979
+Sensor export A,5,1,Paired stores,0.182987,0.18,2.3
+Sensor export A,5,2,SBCL,0.075665,0.07,2.3
+Sensor export A,6,0,Paired stores,0.182879,0.18,2.2969
+Sensor export A,6,1,Plain format,0.159748,0.16,2.2972
+Sensor export A,6,2,SBCL,0.075803,0.08,2.2932
+Sensor export A,7,0,Paired stores,0.184682,0.19,2.2966
+Sensor export A,7,1,SBCL,0.075526,0.07,2.2881
+Sensor export A,7,2,Plain format,0.161859,0.16,2.3
+Sensor export A,8,0,SBCL,0.075997,0.07,2.3
+Sensor export A,8,1,Paired stores,0.1825,0.18,2.3
+Sensor export A,8,2,Plain format,0.160436,0.16,2.2969
+Sensor export B,0,0,SBCL,0.05576,0.06,1.8
+Sensor export B,0,1,Plain format,0.077447,0.08,4.8
+Sensor export B,0,2,Paired stores,0.090459,0.09,4.8
+Sensor export B,1,0,SBCL,0.041274,0.04,4.7712
+Sensor export B,1,1,Paired stores,0.089818,0.08,4.8
+Sensor export B,1,2,Plain format,0.085287,0.08,4.8
+Sensor export B,2,0,Paired stores,0.187022,0.19,2.3
+Sensor export B,2,1,SBCL,0.076265,0.07,2.3
+Sensor export B,2,2,Plain format,0.161915,0.16,2.3
+Sensor export B,3,0,Paired stores,0.184992,0.19,2.3
+Sensor export B,3,1,Plain format,0.160196,0.16,2.3
+Sensor export B,3,2,SBCL,0.075842,0.08,2.2755
+Sensor export B,4,0,Plain format,0.161602,0.16,2.3
+Sensor export B,4,1,Paired stores,0.186996,0.18,2.3001
+Sensor export B,4,2,SBCL,0.077282,0.07,2.2684
+Sensor export B,5,0,Plain format,0.159741,0.16,2.2971
+Sensor export B,5,1,SBCL,0.075965,0.08,2.3
+Sensor export B,5,2,Paired stores,0.185262,0.19,2.3
+Sensor export B,6,0,SBCL,0.076087,0.07,2.2984
+Sensor export B,6,1,Plain format,0.159695,0.16,2.2967
+Sensor export B,6,2,Paired stores,0.18447,0.18,2.2904
+Sensor export B,7,0,SBCL,0.076247,0.08,2.2806
+Sensor export B,7,1,Paired stores,0.187057,0.19,2.3
+Sensor export B,7,2,Plain format,0.162243,0.16,2.2957
+Sensor export B,8,0,Paired stores,0.184629,0.18,2.3
+Sensor export B,8,1,SBCL,0.076359,0.07,2.2934
+Sensor export B,8,2,Plain format,0.15978,0.16,2.3
