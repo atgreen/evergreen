@@ -3,6 +3,10 @@
 
 use egcl_runtime::{code::Window, data::rational_parts};
 
+// The x86-64 integer comparison distinguishes a noninteger limit
+// from overflow of the induction variable.
+const INVALID_LIMIT: usize = if cfg!(target_arch = "x86_64") { 2 } else { 4 };
+
 pub fn check(w: &mut Window, bodies: [usize; 3]) {
     let half = w.numbers.rational(1, 2).unwrap();
     for (tier, body) in bodies.into_iter().enumerate() {
@@ -28,7 +32,7 @@ pub fn check(w: &mut Window, bodies: [usize; 3]) {
         let max = isize::MAX as usize - 1;
         assert_eq!(unsafe { w.invoke(body, &[max - 2, max, 0, 2, 0]) }, Err(4));
         assert_eq!(w.last_deopts, usize::from(tier != 0));
-        assert_eq!(unsafe { w.invoke(body, &[0, half, 0, 2, 0]) }, Err(4));
+        assert_eq!(unsafe { w.invoke(body, &[0, half, 0, 2, 0]) }, Err(INVALID_LIMIT));
     }
 }
 
@@ -127,7 +131,7 @@ pub fn entry_guards(w: &mut Window, bodies: [usize; 3]) {
             assert_eq!(w.last_deopts, usize::from(tier != 0));
             assert!(w.conses.store_element(owner, i, 2));
         }
-        assert_eq!(unsafe { w.invoke(body, &[half, owner, 0, 0]) }, Err(4));
+        assert_eq!(unsafe { w.invoke(body, &[half, owner, 0, 0]) }, Err(INVALID_LIMIT));
         assert_eq!(w.last_deopts, usize::from(tier != 0));
         let max = isize::MAX as usize - 1;
         for position in 0..4 {
@@ -174,7 +178,7 @@ pub fn changing_bound(w: &mut Window, bodies: [usize; 2]) {
         assert_eq!(unsafe { w.invoke(body, &[0, 0, owner]) }.unwrap()[1], 0);
         assert_eq!(w.last_deopts, 0);
         // The first comparison succeeds. The next must reject the new bound.
-        assert_eq!(unsafe { w.invoke(body, &[0, 6, owner]) }, Err(4));
+        assert_eq!(unsafe { w.invoke(body, &[0, 6, owner]) }, Err(INVALID_LIMIT));
         assert_eq!(w.last_deopts, 0);
         assert_eq!(unsafe { w.invoke(body, &[half, 6, owner]) }, Err(4));
         assert_eq!(w.last_deopts, tier);
