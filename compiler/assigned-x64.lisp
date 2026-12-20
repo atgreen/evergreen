@@ -39,7 +39,7 @@
            (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 low))
            (egcl.abi::little-tagged-difference c value)))))
 
-(defun encode-assigned-move (c homes load store dst src &optional compact-limit)
+(defun encode-assigned-move (c homes load store dst src)
   ;; R11 may be holding the saved side of a parallel copy cycle.
   ;; Use the separately reserved RAX for a memory-to-memory copy.
   (when (eq (first dst) :check)
@@ -54,24 +54,14 @@
       (egcl.abi::octets c #x74 #x02 #x0f #x0b))
     (return-from encode-assigned-move nil))
   (unless (equal dst src)
-    (flet ((frame-move (opcode reg loc)
-             (let ((slot (x64-assigned-slot loc homes)))
-               (cond ((and compact-limit (<= 0 slot 15) (< slot compact-limit))
-                      ;; Slot zero is [RBP-8], slot 15 is [RBP-128].
-                      (egcl.abi::octets-4 c (if (< reg 8) #x48 #x4c) opcode
-                                         (+ #x45 (* 8 (mod reg 8)))
-                                         (- 256 (* 8 (1+ slot)))))
-                     ((eql opcode #x8b) (funcall load reg slot))
-                     (t (funcall store slot reg))))))
-      (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
-        (cond ((eq (first src) :immediate)
-               (let ((r (or d 0)))
-                 (x64-load-fixnum c r (second src))
-                 (unless d (frame-move #x89 r dst))))
-              ((and d s) (x64-rr c #x89 d s))
-              (d (frame-move #x8b d src))
-              (t (unless s (frame-move #x8b 0 src))
-                 (frame-move #x89 (or s 0) dst)))))))
+    (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
+      (cond ((eq (first src) :immediate)
+             (x64-load-fixnum c (or d 0) (second src))
+             (unless d (funcall store (x64-assigned-slot dst homes) 0)))
+            ((and d s) (x64-rr c #x89 d s))
+            (d (funcall load d (x64-assigned-slot src homes)))
+            (t (unless s (funcall load 0 (x64-assigned-slot src homes)))
+               (funcall store (x64-assigned-slot dst homes) (or s 0)))))))
 
 (defun encode-assigned-single (machine choice c homes load store bad-number)
   (multiple-value-bind (inputs dst) (single-locations machine choice)
@@ -243,10 +233,9 @@
                  (x64-rr c (ecase code (:add #x01) (:sub #x29) (:logand #x21))
                          r (second rhs)))
                 (t
-                 (egcl.abi::octets c (if (> r 7) #x4c #x48)
-                                   (ecase code (:add #x03) (:sub #x2b) (:logand #x23))
-                                   (+ #x85 (* 8 (mod r 8))))
-                 (egcl.abi::little c (* -8 (1+ (x64-assigned-slot rhs homes))) 4)))))
+                 (egcl.abi::emit-home-operand
+                  c (ecase code (:add #x03) (:sub #x2b) (:logand #x23))
+                  r (x64-assigned-slot rhs homes) (+ homes (assignment-spill-count plan)))))))
     (encode-assigned-move c homes load store dst result)))
 
 (defun resize-assigned-frame (c homes minimum &optional results)
@@ -1003,7 +992,7 @@
           (setf oldest previous previous prior prior op))))
     proofs))
 
-(defun encode-x64-leaf (leaf context c homes load store access-proof)
+(defun encode-x64-leaf (leaf context c homes load store wide-store access-proof)
   (destructuring-bind (op args bad-list bad-arity bad-number step) context
     (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
            (src (first inputs)) (r (or (x64-assigned-register dst) 0)))
@@ -1026,10 +1015,10 @@
                        egcl.abi::+exec-nil+)))
         (case op
           ((:symbol :string :literal)
-           ;; A root load into RAX must immediately publish a frame slot.
+           ;; The loader checks for a wide RAX store after the relocation.
            (emit (if (> r 7) #x4c #x48) #x8b (+ 5 (* 8 (mod r 8))))
            (egcl.abi::reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) (second args))
-           (finish r))
+           (encode-assigned-move c homes load wide-store dst (list :reg r)))
           (:nil
            (emit (if (> r 7) #x4d #x49) #x8b (+ #x47 (* 8 (mod r 8))) egcl.abi::+exec-nil+)
            (finish r))
@@ -2965,14 +2954,15 @@
                    (unless (eq base :omit)
                      (encode-assigned-operation machine op c load store base)))))
            (shuffle (phase id c load store &optional detail)
-             (flet ((moves (pairs)
-                      ;; The loader verifies full-width poll saves and
-                      ;; primary result stores at resume PCs. Delegate
-                      ;; out-of-frame locations to the checked callbacks.
-                      (let ((limit (unless (member phase '(:save-poll :result))
-                                     (+ homes (assignment-spill-count plan)))))
-                        (loop for (dst src) in pairs
-                              do (encode-assigned-move c homes load store dst src limit)))))
+             ;; The loader checks seven-byte moves in poll save/reload
+             ;; pairs, primary result stores and OSR imports.
+             (flet ((wide-load (reg slot)
+                      (egcl.abi::emit-home-operand c #x8b reg slot frame-words t))
+                    (wide-store (slot reg)
+                      (egcl.abi::emit-home-operand c #x89 reg slot frame-words t))
+                    (moves (pairs)
+                      (loop for (dst src) in pairs
+                            do (encode-assigned-move c homes load store dst src))))
                (when (and recipe (eql id (third force-exit))
                           (eq phase (if (eq (fourth force-exit) :before) :before :after)))
                  ;; Before snapshots follow input splits. After snapshots
@@ -3094,7 +3084,7 @@
                                 (and character-codes (gethash id character-codes))))
                              (when dst (encode-assigned-move c homes load store dst '(:reg 0)))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
-                                              detail c homes load store
+                                              detail c homes load store #'wide-store
                                               (and access-proofs (gethash id access-proofs)))))))
                  (:slow-arithmetic-p
                   ;; A scheduled helper may have no registers to preserve.
@@ -3174,7 +3164,8 @@
                              (let ((reg (and result-registers (gethash id result-registers))))
                                (if reg
                                    (x64-rr c #x89 reg 0)
-                                   (moves (list (fixed-transfer-result fixed))))))
+                                   (destructuring-bind (dst src) (fixed-transfer-result fixed)
+                                     (encode-assigned-move c homes load #'wide-store dst src)))))
                             ((and offsets (gethash id offsets))
                              (x64-offset-argument c (gethash id offsets)))
                             ((and forwards (gethash id forwards)) (x64-rr c #x89 7 0))
@@ -3262,7 +3253,8 @@
                  (:save-poll
                   ;; RAX already contains the helper address. Only direct
                   ;; register-to-slot stores are legal here.
-                  (moves (gethash id (move-schedule-poll-saves schedule))))
+                  (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
+                        do (encode-assigned-move c homes load #'wide-store slot reg)))
                  (:after-poll
                   (when return-barriers
                     ;; No Core definition commits inside a poll. In
@@ -3279,7 +3271,7 @@
                                                            (list :slot home) loc))))
                         (emit-return-barrier c core saved id :after-poll load store))))
                   (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
-                        do (encode-assigned-move c homes load store reg slot)))
+                        do (encode-assigned-move c homes #'wide-load store reg slot)))
                  (:after
                   (let ((done (and scalar-stores (gethash id scalar-stores))))
                     (when (and done (symbolp done)) (egcl.abi::mark-label c done)))
@@ -3382,7 +3374,7 @@
                     (egcl.abi::reference c 0 done))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))
                   (when osr-entries
-                    (funcall osr-entries c load store))
+                    (funcall osr-entries c #'wide-load #'wide-store))
                   (loop for (label pairs target) in (move-schedule-stubs schedule) do
                     (egcl.abi::mark-label c label)
                     (moves pairs)

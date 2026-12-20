@@ -1131,10 +1131,11 @@ def check(work, disabled, dump=None):
                         # second argument into RDI, RSI and RDX.
                         miss = version + 13 + int.from_bytes(
                             code[version + 9:version + 13], "little", signed=True)
-                        for i, reg in enumerate((0xbd, 0xb5, 0x95)):
-                            load = bytes((0x48, 0x8b, reg))
-                            assert load not in code[hit:miss], name
-                            assert code.startswith(load, miss + 7 * i), name
+                        for i, reg in enumerate((7, 6, 2)):
+                            short = bytes((0x48, 0x8b, 0x45 + 8 * reg))
+                            wide = bytes((0x48, 0x8b, 0x85 + 8 * reg))
+                            assert short not in code[hit:miss] and wide not in code[hit:miss], name
+                            assert code.startswith(short, miss + 4 * i), (name, code[miss:miss + 21].hex())
                 check_application_frames(work, call, dump, disabled, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)

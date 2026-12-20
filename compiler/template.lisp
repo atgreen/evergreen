@@ -665,6 +665,19 @@
 (defun entry-frame-size (homes minimum)
   (* +alignment+ (ceiling (* (+ homes (if minimum 1 0)) +word+) +alignment+)))
 
+(defun emit-home-operand (c opcode reg home homes &optional wide)
+  ;; Homes descend from RBP-8. Slot 15 is exactly the disp8 limit.
+  ;; The loader recognizes some instruction sequences by their full width.
+  (assert (<= 0 home (1- homes)))
+  (let ((rex (if (< reg 8) #x48 #x4c))
+        (field (ash (logand reg 7) 3))
+        (offset (- (* +word+ (1+ home)))))
+    (if (and (not wide) (< home 16))
+        (octets-4 c rex opcode (logior #x45 field) (+ 256 offset))
+        (progn
+          (octets-3 c rex opcode (logior #x85 field))
+          (little c offset 4)))))
+
 (defun environment-home (operations arity)
   ;; The loader checks the arity prefix. Save the environment immediately
   ;; after that prefix and before incoming stack copies can overwrite RAX.
@@ -903,7 +916,11 @@
               (:nil (octets c #x49 #x8b #x47 +exec-nil+))
               (:symbol (octets c #x48 #x8b #x05) (reference c 2 (second loaded)))
               (:constant (octets c #x48 #xb8) (little-tagged-difference c (second loaded)))))
-          (funcall store (car write) 0))
+          ;; A relocated symbol loaded into RAX must publish its home
+          ;; with the full-width store recognized by the loader.
+          (if (eq (first loaded) :symbol)
+              (emit-home-operand c #x89 0 (car write) homes t)
+              (funcall store (car write) 0)))
         (octets c #xe9)
         (reference c 0 (car exact-rest))
         (mark-label c normal)))
@@ -1590,10 +1607,10 @@
       (mark-label c miss)
       hit)))
 
-(defun emit-movable-read (c inputs slow done)
+(defun emit-movable-read (c inputs homes slow done)
   ;; Exact symbol identity proves a validated heap symbol in this
   ;; execution. A zero key is empty. Both homes are live across a miss.
-  (octets c #x48 #x8b #x95) (little c (* -8 (1+ (first inputs))) 4)
+  (emit-home-operand c #x8b 2 (first inputs) homes)
   (octets c #x48 #x85 #xd2 #x0f #x84) (reference c 0 slow)
   (octets c #x89 #xd1 #x81 #xe1)
   (little c (* +alignment+ (1- +movable-read-slots+)) 4)
@@ -1617,35 +1634,33 @@
   (octets c #xf6 #x40 (- 7 +heap-tag+) (ash +literal-string-size+ -24) #x0f #x85)
   (reference c 0 failure))
 
-(defun emit-short-character-copy (c inputs slow done)
+(defun emit-short-character-copy (c inputs homes slow done)
   ;; The caller has homed all live values for a noncollecting helper.
   ;; RCX, RDI and RSI hold tagged count, destination and source offsets.
   (destructuring-bind (dest to source from count) inputs
     (let ((one (fresh-label)) (few (fresh-label)))
-      (flet ((load-word (home modrm)
-               (octets c #x48 #x8b modrm) (little c (* -8 (1+ home)) 4))
-             (miss (condition)
+      (flet ((miss (condition)
                (octets c #x0f condition) (reference c 0 slow))
              (finish-copy ()
                (octets c #xe9) (reference c 0 done)))
-        (load-word count #x8d)
+        (emit-home-operand c #x8b 1 count homes)
         (octets c #x48 #x8d #x41 #xfe #x48 #x83 #xf8 14) ; 1..8
         (miss #x87)
-        (load-word to #xbd)
-        (load-word from #xb5)
+        (emit-home-operand c #x8b 7 to homes)
+        (emit-home-operand c #x8b 6 from homes)
         ;; Nonnegative fixnums. Adding at most 16 cannot wrap unsigned.
         (octets c #x48 #x89 #xf8 #x48 #x09 #xf0 #x48 #x09 #xc8)
         (miss #x8c)
         (octets c #xa8 +fixnum-mask+)
         (miss #x85)
-        (load-word source #x85)
+        (emit-home-operand c #x8b 0 source homes)
         (check-rax-tag c +heap-tag+ slow)
         (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +string-layout+)
         (miss #x85)
         (octets c #x48 #x8d #x14 #x0e #x48 #x3b #x50 (- 8 +heap-tag+))
         (miss #x87)
         (octets c #x48 #x89 #xc2)
-        (load-word dest #x85)
+        (emit-home-operand c #x8b 0 dest homes)
         (check-rax-tag c +heap-tag+ slow)
         (check-writable-string c slow)
         (octets c #x4c #x8d #x04 #x0f #x4c #x3b #x40 (- 8 +heap-tag+))
@@ -1677,8 +1692,8 @@
          (done (when (or readp copyp) (fresh-label))))
     (when done
       (let ((slow (fresh-label)))
-        (if readp (emit-movable-read c inputs slow done)
-            (emit-short-character-copy c inputs slow done))
+        (if readp (emit-movable-read c inputs homes slow done)
+            (emit-short-character-copy c inputs homes slow done))
         (mark-label c slow)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
     (loop for h in (reverse inputs) for i from 0 do
@@ -1686,7 +1701,7 @@
       (if (< i raw)
           (progn
             ;; All source boxes have been validated before the first push.
-            (octets c #x48 #x8b #x85) (little c (* -8 (1+ h)) 4)
+            (emit-home-operand c #x8b 0 h homes)
             (octets c #xff #x70 (- 8 +heap-tag+)))
           (progn (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))))
     (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
@@ -2093,9 +2108,7 @@
 (defun emit-vector-call (c mode inputs homes failure transfer &optional discard-result runtime)
   ;; RUNTIME: report a bad sequence or size through the runtime-error stubs.
   (flet ((load-input (reg h)
-           (assert (<= 0 h (1- homes)))
-           (octets c (if (< reg 8) #x48 #x4c) #x8b (logior #x85 (ash (logand reg 7) 3)))
-           (little c (* -8 (1+ h)) 4)))
+           (emit-home-operand c #x8b reg h homes)))
     (ecase mode
       (:try-octet
        (load-input 0 (first inputs))
@@ -2210,10 +2223,7 @@
       (assert (= 3 (length inputs)))
       (return-from emit-structure
         (emit-primary-line c (lambda (reg index)
-                               (let ((home (nth index inputs)))
-                                 (assert (<= 0 home (1- homes)))
-                                 (octets c #x48 #x8b (+ #x85 (* 8 reg)))
-                                 (little c (* -8 (1+ home)) 4))))))
+                               (emit-home-operand c #x8b reg (nth index inputs) homes)))))
     (let ((done (fresh-label)) (errors nil))
       (labels ((guard-error (home id index)
                  ;; A range check may have subtracted its lower bound.
@@ -2226,9 +2236,7 @@
                        label)
                      failure))
                (load-argument (home)
-                 (assert (<= 0 home (1- homes)))
-                 (octets c #x48 #x8b #x85)
-                 (little c (* -8 (1+ home)) 4))
+                 (emit-home-operand c #x8b 0 home homes))
                (check-field (home bounds id index)
                  (when bounds
                    (let ((bad (guard-error home id index)))
@@ -2249,8 +2257,7 @@
                    (octets c #x81 #x78 (ldb (byte 8 0) (- 4 +instance-tag+)))
                    (little c (+ 2 index) 4)
                    (octets c #x0f #x8c) (reference c 0 slow)
-                   (octets c #x48 #x8b #x95)
-                   (little c (* -8 (1+ (second inputs))) 4)
+                   (emit-home-operand c #x8b 2 (second inputs) homes)
                    ;; CHECK-FIELD has already proved a bounded integer is immediate.
                    (if fixnum
                        (progn (emit-satb-deletion c offset nil)
@@ -2586,7 +2593,7 @@
       (little c (logior layout (ash (+ words 2) +size-shift+)) 8)
       (octets c #x50 #x48 #x8d #x7c #x24 +heap-tag+))))
 
-(defun emit-borrowed-argument (c kind width args)
+(defun emit-borrowed-argument (c kind width args homes)
   ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
   (ecase (cond ((atom kind) kind) ((member (first kind) '(:instance :capture :rooted-cons)) (first kind)) (t :packed))
@@ -2600,8 +2607,7 @@
              #x48 #x89 #x74 #x24 24 #x48 #x8d #x54 #x24 (+ 16 +list-tag+))
      ;; Copy the pinned body's entry and version into a temporary
      ;; callable. Only the proved immediate invoker receives this address.
-     (octets c #x48 #x8b #x85)
-     (little c (* -8 (1+ (third kind))) 4)
+     (emit-home-operand c #x8b 0 (third kind) homes)
      (octets c #x6a 0 #x50 #xff #x70 (- +callable-version-offset+ +callable-tag+)
              #x52 #xff #x70 (- +entry-offset+ +callable-tag+) #x48 #xb8)
      (little c (logior +callable-layout+ (ash 5 +size-shift+)) 8)
@@ -2759,25 +2765,11 @@
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
-             (disp (home)
-               (check-type home (integer 0 *))
-               (assert (< home homes))
-               (little c (- (* +word+ (1+ home))) 4))
-             (memory (opcode reg home)
-               (octets-3 c (if (< reg 8) #x48 #x4c) opcode
-                         (logior #x85 (ash (logand reg 7) 3)))
-               (disp home))
+             (wide-home (opcode reg home)
+               ;; INVOKE guards, relocations and after-call resumes.
+               (emit-home-operand c opcode reg home homes t))
              (move-home (opcode reg home)
-               ;; Assigned moves, INVOKE guards, relocations and after-call
-               ;; resumes have fixed widths checked by the loader. Use
-               ;; MEMORY directly at those sites even for nearby T1 homes.
-               (if (and (not shuffle) (< home 16))
-                   (progn
-                     (assert (<= 0 home (1- homes)))
-                     (octets-4 c (if (< reg 8) #x48 #x4c) opcode
-                               (logior #x45 (ash (logand reg 7) 3))
-                               (- 256 (* +word+ (1+ home)))))
-                   (memory opcode reg home)))
+               (emit-home-operand c opcode reg home homes))
              (load-home (reg home)
                (if (and (eql home rax-home) (= (pc c) rax-end))
                    (unless (zerop reg)
@@ -2802,7 +2794,7 @@
              (invoke (target cleanup &optional tail site)
                ;; R11 is scratch even with all six argument registers live.
                ;; INVOKE-GUARD validates this load at a fixed offset.
-               (memory #x8b 0 target)
+               (wide-home #x8b 0 target)
                (let ((miss (fresh-label)) (entry (fresh-label)))
                  (check-rax-tag c +callable-tag+ miss +invoke-guard+)
                  (push (cons miss entry) symbol-calls)
@@ -3075,7 +3067,7 @@
              (destructuring-bind (dst index) operands
                (emit #x48 #x8b #x05)
                (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
-               (memory #x89 0 dst)))
+               (wide-home #x89 0 dst)))
             ((:checkpoint :osr-header)
              (emit-x64-checkpoint c op id operands transfer #'branch #'resume))
             (:poll (request-poll id))
@@ -3320,7 +3312,7 @@
              (destructuring-bind (dst slot) operands
                (emit #x48 #x8b #x05)
                (reference c +function-slot+ slot)
-               (memory #x89 0 dst)))
+               (wide-home #x89 0 dst)))
             ((:call :save-call :forward-call :invoke :save-invoke)
              (destructuring-bind (dst slot &rest inputs) operands
                (when (member op '(:save-call :save-invoke))
@@ -3393,7 +3385,7 @@
                    (little c (length inputs) 4))
                  (cond (borrow-aggregate
                         (assert (eq op :forward-call))
-                        (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
+                        (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args homes)
                         (invoke (car borrow-aggregate) frame))
                        ((member op '(:invoke :save-invoke))
                         (invoke slot cleanup tail-invoke (invoke-sample-site id)))
@@ -3425,7 +3417,7 @@
                   (emit-call-capture c register-bind #'capture))
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
-                    (memory #x89 +x64-results-0+ dst))))))
+                    (wide-home #x89 +x64-results-0+ dst))))))
             ((:bind-special :write-special :read-special)
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
