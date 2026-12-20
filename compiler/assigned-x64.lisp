@@ -42,6 +42,17 @@
 (defun encode-assigned-move (c homes load store dst src &optional compact-limit)
   ;; R11 may be holding the saved side of a parallel copy cycle.
   ;; Use the separately reserved RAX for a memory-to-memory copy.
+  (when (eq (first dst) :check)
+    ;; Debugging aid for elided edge stores: trap unless the slot
+    ;; already holds the source value.
+    (let ((s (x64-assigned-register src))
+          (slot (x64-assigned-slot (second dst) homes)))
+      (unless s (encode-assigned-move c homes load store '(:reg 0) src) (setf s 0))
+      (egcl.abi::octets c #x41 #xbb) (egcl.abi::little c (third dst) 4)
+      (egcl.abi::octets c (if (< s 8) #x48 #x4c) #x39 (+ #x85 (* 8 (mod s 8))))
+      (egcl.abi::little c (- (* 8 (1+ slot))) 4)
+      (egcl.abi::octets c #x74 #x02 #x0f #x0b))
+    (return-from encode-assigned-move nil))
   (unless (equal dst src)
     (flet ((frame-move (opcode reg loc)
              (let ((slot (x64-assigned-slot loc homes)))
