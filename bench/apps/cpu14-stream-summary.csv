@@ -1,0 +1,2 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved
+CL-JSON A,6,Main,Stream calls,5.789536,5.653306,4.254238,1.328864,1.674443,-3.596173,6.98578,8.873199,2.339833,3.195049
