@@ -1,0 +1,21 @@
+path,baseline_ms,forward_ms,sbcl_ms,baseline_minus_sbcl_ms,forward_minus_sbcl_ms
+Decode,1088.2,1185.43,328.44,759.76,856.99
+Decode/Key,303.64,310.45,83.49,220.15,226.96
+Decode/Key/Convert,195.63,216.19,53.21,142.42,162.97
+Decode/Key/Intern,67.25,73.77,25.69,41.56,48.08
+Decode/Key/Other,40.76,20.49,4.59,36.17,15.9
+Decode/Other,145.7,152.66,50.46,95.25,102.2
+Decode/Parse number,223.14,228.48,31.19,191.95,197.29
+Decode/Read string,275.11,315.57,139.45,135.66,176.12
+Decode/Token,140.61,178.28,23.85,116.76,154.42
+Encode,1251.22,1328.87,500.0,751.22,828.87
+Encode/Alist,886.45,940.56,268.81,617.65,671.75
+Encode/Alist/Error,97.82,77.87,29.36,68.46,48.51
+Encode/Alist/Key string,280.2,336.06,65.14,215.06,270.92
+Encode/Alist/Member rest,432.02,431.35,144.95,287.06,286.39
+Encode/Alist/Other,76.42,95.29,29.36,47.06,65.93
+Encode/Error,133.48,145.49,164.22,-30.74,-18.73
+Encode/Other,231.29,242.82,66.97,164.32,175.85
+GC,233.33,245.9,150.46,82.87,95.44
+Missing RUN,3.06,3.07,2.75,0.3,0.32
+Other,64.19,71.72,18.35,45.84,53.37

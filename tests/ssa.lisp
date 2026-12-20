@@ -7,6 +7,31 @@
 (defun test-core (arity homes ops)
   (make-core-function :name 'fixture :arity arity :homes homes :operations ops))
 
+;; A copied value is a snapshot until its final read. Neither a write
+;; to the source after that read nor a repeated input needs a new home.
+(flet ((forward (ops &optional types)
+         (let ((core (test-core 1 5 (copy-tree ops))))
+           (setf (core-function-types core) types)
+           (forward-block-copies core)
+           (core-function-operations core))))
+  (assert (equal '((2 :add 3 0 0) (3 :nil 0) (4 :return 3))
+                 (forward '((1 :copy 2 0) (2 :add 3 2 2) (3 :nil 0) (4 :return 3)))))
+  (assert (equal '((2 :save-values 0 0) (3 :bind-values 3 4) (4 :return 3 4))
+                 (forward '((1 :copy 2 0) (2 :save-values 2 0)
+                            (3 :bind-values 3 4) (4 :return 3 4)))))
+  (let ((ops '((1 :copy 2 0) (2 :return 2))))
+    (assert (equal ops (forward ops '((2 . fixnum))))))
+  (dolist (ops '(((1 :copy 2 0) (2 :nil 0) (3 :return 2 0))
+                 ((1 :copy 2 0) (2 :save-values 2) (3 :bind-values 0) (4 :return 2))
+                 ((1 :copy 2 0) (2 :add 0 2 2) (3 :return 0))
+                 ((1 :copy 2 0) (2 :label join) (3 :return 2))
+                 ((1 :copy 2 0) (2 :nil 2) (3 :return 2))
+                 ((1 :nil 2) (2 :copy 2 0) (3 :return 2))
+                 ((1 :copy 0 2) (2 :return 0))))
+    (assert (equal ops (forward ops))))
+  (assert (equal '((2 :copy 3 0) (3 :nil 0) (4 :return 3))
+                 (forward '((1 :copy 2 0) (2 :copy 3 2) (3 :nil 0) (4 :return 3))))))
+
 ;; A fresh result can flow through a chain of copies into its final home.
 ;; The last read, a label, and an aliased destination each constrain this.
 (flet ((packed (ops)
