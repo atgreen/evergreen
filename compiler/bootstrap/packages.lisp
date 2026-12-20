@@ -65,6 +65,13 @@
 
 (defun target-package-symbols (w designator external &optional present)
   (let ((pkg (required-target-package w designator)) (items nil))
+    ;; The resident package library already returns a sorted snapshot
+    ;; with duplicates and shadowed names removed. KEYWORD must still
+    ;; enumerate only the names registered in this world.
+    #+egcl
+    (when (and (world-resident w) (not (eq pkg (world-keyword-package w))))
+      (return-from target-package-symbols
+        (egcl-prim::library-helper "%PACKAGE-SYMBOLS" pkg external present)))
     (if (eq pkg (find-package :keyword))
         (maphash (lambda (name sym) (declare (ignore name)) (push sym items))
                  (world-keywords w))
@@ -321,7 +328,8 @@
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
                 ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
-                               "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P" "%RECORD-FUNCTION-SOURCES") :test #'equal)
+                               "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P"
+                               "%PACKAGE-SYMBOLS" "%RECORD-FUNCTION-SOURCES") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
