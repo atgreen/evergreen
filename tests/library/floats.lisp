@@ -67,3 +67,14 @@
 (handler-case (float (ash 1 128) 1.0) (error () :overflow))
 ;; The first integer beyond each precision boundary rounds down on conversion.
 (loop for (n f) in '((16777217 16777216.0) (-16777217 -16777216.0) (9007199254740993 9007199254740992d0) (-9007199254740993 -9007199254740992d0) (0 -0d0) (0 1d-310) (1/10 0.1d0)) collect (list (= n f) (< n f) (> n f) (= f n) (< f n) (> f n)))
+
+;; Ratio components can be converted before division only when exact.
+(defun mixed-ratio-bits (x prototype) (multiple-value-list (integer-decode-float (float x prototype))))
+(loop for x in '(1/3 -2/5 16777216/3 -16777217/3 3/16777216 3/16777217 16777217/16777216 33554435/33554432) collect (mixed-ratio-bits x 1.0))
+(loop for x in '(1/3 -2/5 9007199254740992/3 -9007199254740995/3 3/9007199254740992 3/9007199254740995 9007199254740993/9007199254740992 18014398509481987/18014398509481984) collect (mixed-ratio-bits x 1d0))
+(defun mixed-ratio-ops (x y) (mapcar #'rational (list (+ x y) (- x y) (- y x) (* x y) (* y x) (/ x y) (/ y x))))
+(mapcar (lambda (x) (mixed-ratio-ops x 1.5)) '(1/3 -3/7 16777217/16777216))
+(mapcar (lambda (x) (mixed-ratio-ops x 1.5d0)) '(1/3 -3/7 9007199254740993/9007199254740992))
+;; Exact ordering must distinguish fractions from the floats they round to.
+(loop for f in '(1.0 1d0) collect (list (< 1/10 (float 1/10 f)) (> (float 1/10 f) 1/10) (= 1/10 (float 1/10 f))))
+(handler-case (/ 1/3 0.0) (division-by-zero () :zero))

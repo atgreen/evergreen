@@ -148,27 +148,31 @@ pub unsafe fn exact(v: usize) -> Option<Rat> {
     Some(Rat { num, den })
 }
 
+/// Borrow fixnum components of a live exact value without allocating limbs.
+///
+/// # Safety
+/// The input must be a live tagged value.
+pub(crate) unsafe fn small_parts(v: usize) -> Option<(i128, i128)> {
+    let unpack = |word: usize| (word as i64 >> 1) as i128;
+    if v & 1 == 0 {
+        return Some((unpack(v), 1));
+    }
+    let p = unsafe { heap_words(v, RATIO_LAYOUT) }?;
+    if unsafe { p.read() } != header(RATIO_LAYOUT, 3).ok()? as usize {
+        return None;
+    }
+    let (n, d) = unsafe { (p.add(1).read(), p.add(2).read()) };
+    ((n | d) & 1 == 0 && unpack(d) > 0).then(|| (unpack(n), unpack(d)))
+}
+
 /// Exact operands with no heap limbs. The products of two signed
 /// 63-bit components and the sum of two such products fit in i128.
 ///
 /// # Safety
 /// Both operands must be live tagged values.
 pub(crate) unsafe fn small_ratio_op(l: usize, r: usize, op: usize) -> Option<(usize, usize)> {
-    unsafe fn parts(v: usize) -> Option<(i128, i128)> {
-        let unpack = |word: usize| (word as i64 >> 1) as i128;
-        if v & 1 == 0 {
-            return Some((unpack(v), 1));
-        }
-        let p = unsafe { heap_words(v, RATIO_LAYOUT) }?;
-        if unsafe { p.read() } != header(RATIO_LAYOUT, 3).ok()? as usize {
-            return None;
-        }
-        let (n, d) = unsafe { (p.add(1).read(), p.add(2).read()) };
-        ((n | d) & 1 == 0 && unpack(d) > 0).then(|| (unpack(n), unpack(d)))
-    }
-
-    let (a, b) = unsafe { parts(l) }?;
-    let (c, d) = unsafe { parts(r) }?;
+    let (a, b) = unsafe { small_parts(l) }?;
+    let (c, d) = unsafe { small_parts(r) }?;
     let (mut num, mut den) = match op {
         0 => (a * d + b * c, b * d),
         1 => (a * d - b * c, b * d),

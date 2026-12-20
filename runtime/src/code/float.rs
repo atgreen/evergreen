@@ -4,6 +4,10 @@
 //! A synchronous FP fault resumes at a local machine-code landing pad.
 //! No allocation, Lisp, unwinding or code registry lookup in the handler.
 use super::Execution;
+use crate::{
+    abi::SINGLE_TAG,
+    data::{Real, double_bits, small_parts},
+};
 use std::arch::asm;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
@@ -160,6 +164,40 @@ pub(super) fn calculate(mask: u32, op: usize, a: u64, b: u64, double: bool) -> R
     }
 }
 
+/// Round a small ratio once at its floating-point operand's precision.
+/// Both inputs to the division must be exact. A positive denominator
+/// and the size bounds exclude overflow, underflow and division by zero.
+/// EGCL_ENTER installs masked nearest-even rounding. Only inexact can
+/// be raised here, so this conversion needs no separate trap region.
+///
+/// # Safety
+/// Both inputs must be live tagged Lisp values inside managed execution.
+pub(super) unsafe fn ratio_pair(l: usize, r: usize) -> Option<(Real, Real)> {
+    let (f, ratio, swap) = if l as u32 == SINGLE_TAG {
+        (Real::Single((l >> 32) as u32), r, false)
+    } else if r as u32 == SINGLE_TAG {
+        (Real::Single((r >> 32) as u32), l, true)
+    } else if let Some(bits) = unsafe { double_bits(l) } {
+        (Real::Double(bits), r, false)
+    } else {
+        (Real::Double(unsafe { double_bits(r) }?), l, true)
+    };
+    let (n, d) = unsafe { small_parts(ratio) }?;
+    let n = n as i64;
+    let d = d as i64;
+    let largest = n.unsigned_abs().max(d as u64);
+    let value = match f {
+        Real::Single(_) if largest <= 1 << f32::MANTISSA_DIGITS => {
+            Real::Single(((n as f32) / (d as f32)).to_bits())
+        }
+        Real::Double(_) if largest <= 1 << f64::MANTISSA_DIGITS => {
+            Real::Double(((n as f64) / (d as f64)).to_bits())
+        }
+        _ => return None,
+    };
+    Some(if swap { (value, f) } else { (f, value) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +246,49 @@ mod tests {
         assert_eq!(run(13, 0, 1., 2.), Ok(3f64.to_bits()));
         unsafe { asm!("stmxcsr [{}]", in(reg) &mut after) };
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn ratio_rounds_once_or_keeps_exact_components() {
+        use crate::{
+            abi::{DOUBLE_LAYOUT, HEAP_TAG},
+            data::{Numbers, Words},
+            verify::header,
+        };
+        let storage = Words([
+            header(DOUBLE_LAYOUT, 2).unwrap() as usize,
+            2.5f64.to_bits() as usize,
+        ]);
+        let double = storage.0.as_ptr().expose_provenance() + HEAP_TAG as usize;
+        let single = ((2.5f32.to_bits() as usize) << 32) | SINGLE_TAG as usize;
+        let mut pins = Numbers::default();
+        for (peer, wide, limit) in [(single, false, 1i128 << 24), (double, true, 1i128 << 53)] {
+            for (n, d) in [
+                (1, 3),
+                (-2, 5),
+                (limit, 3),
+                (-limit, 3),
+                (3, limit),
+                (limit + 3, 3),
+                (-limit - 3, 3),
+                (3, limit + 3),
+            ] {
+                let ratio = pins.rational(n, d).unwrap();
+                for (l, r) in [(ratio, peer), (peer, ratio)] {
+                    // SAFETY: STORAGE and PINS remain live. The test runs
+                    // under the default masked nearest-even environment.
+                    let pair = unsafe { ratio_pair(l, r) };
+                    if n.abs() > limit || d > limit {
+                        assert!(pair.is_none());
+                        continue;
+                    }
+                    let (x, y) = pair.unwrap();
+                    for (value, raw) in [(x, l), (y, r)] {
+                        let expected = unsafe { Real::decode(raw) }.unwrap().widened(wide);
+                        assert_eq!(value.widened(wide), expected);
+                    }
+                }
+            }
+        }
     }
 }
