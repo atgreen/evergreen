@@ -1,6 +1,15 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
+;;; Two-argument calls return the original tail or pair, including with
+;;; FUNCALL. A boxed number can be EQL to a separately computed object.
+(let* ((xs (list nil :a :b :a)) (p (cons :a 3)) (ys (list nil p (cons :a 3)))) (list (eq (cdr xs) (member :a xs)) (eq p (funcall #'assoc :a ys)) (eq p (funcall #'rassoc 3 ys))))
+(let* ((x (ash 1 99)) (y (+ (ash 1 98) (ash 1 98))) (xs (list x)) (p (cons x x))) (list (eq xs (member y xs)) (eq p (assoc y (list p))) (eq p (rassoc y (list p)))))
+(let* ((x (copy-seq "a")) (y (copy-seq x)) (p (cons x x))) (list (member y (list x)) (assoc y (list p)) (rassoc y (list p)) (eq p (assoc y (list p) :test #'equal))))
+(let ((seen nil)) (list (member (progn (push 1 seen) 2) (progn (push 2 seen) '(1 2 3))) seen))
+(let ((seen nil)) (list (assoc (progn (push 1 seen) 2) (progn (push 2 seen) '((2 . 3)))) seen))
+(let ((seen nil)) (list (rassoc (progn (push 1 seen) 3) (progn (push 2 seen) '((2 . 3)))) seen))
+(locally (declare (notinline member assoc rassoc)) (list (member nil '(a nil b)) (assoc nil '(nil (nil . b))) (rassoc nil '(nil (a)))))
 (assoc-if #'evenp '((1 . a) (2 . b)))
 (assoc-if-not #'evenp '((2 . a) nil (3 . b)))
 (rassoc 'b '((1 . a) (2 . b)))
