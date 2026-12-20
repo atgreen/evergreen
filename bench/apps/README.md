@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [two shorter instruction sequences](#two-shorter-instruction-sequences),
+New results appear first. Jump to [thread slots for dynamic variables](#thread-slots-for-dynamic-variables),
+[two shorter instruction sequences](#two-shorter-instruction-sequences),
 [young cons writes](#updating-young-cons-cells),
 [the CL-JSON gap](#where-the-cl-json-time-goes),
 [local exits](#returning-one-value-at-local-exits),
@@ -26,6 +27,108 @@ New results appear first. Jump to [two shorter instruction sequences](#two-short
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Thread slots for dynamic variables
+
+![Elapsed time, instruction and cycle savings for three thread slot experiments](thread-slots-speed.svg)
+
+**The final trial avoided roughly 98% of calls to the variable
+reader in CL-JSON. The elapsed results were inconclusive.** The
+[latest matched comparison](#where-the-cl-json-time-goes) remains
+2.30× and 2.27× SBCL. The trial would need to save 0.38–0.42 s
+per request at those speeds to reach 2×.
+
+The affected reader, `%RESIDENT-VALUE`, is one part of dynamic
+variable access. The estimated number of entries fell from 7.02
+million to 0.16 million in A and from 5.87 million to 0.10 million
+in B. **Total** instructions fell 2.73–2.81% and calls fell
+4.51–4.66%. Cycles rose 0.68–1.64% in A and fell 1.67–4.12%
+in B. The paired time estimates ranged from 4.51% slower to
+0.43% faster. Both intervals include zero.
+
+**CL-PPCRE improved in both Restored launches.** Paired elapsed time
+fell 1.99% and 1.89%. Cycles fell 1.71–2.55% and calls fell about
+2.71%. The interval for B is wide because individual requests varied
+from about 0.45 to 0.88 s. The earlier Proven build had increased
+CL-PPCRE instructions by 1.23–2.20%. In Babel, Restored moved
+elapsed time by less than 0.4% and instruction counts by less than
+0.01% in both launches.
+
+All three builds remain experimental. Changing the symbol layout,
+saved images and treatment of live bindings during collection would
+require a broader compatibility review. The default still uses the
+existing cache.
+
+### Reading a dynamic variable
+
+Follow the [CL-JSON profile](nursery-flames.svg) through object
+decoding into `ACCUMULATOR-ADD-KEY`. The function reads two variables
+that control how to translate a key. The [matched profile](#where-the-cl-json-time-goes)
+showed misses in the default 32-entry cache on both reads. A
+different process hit the cache on both reads at the same sites.
+The default code computes an index from the address, checks the symbol
+identity, then loads the cached value. On a miss, `%RESIDENT-VALUE`
+can repeat the same probe before entering the runtime.
+
+The alternative assigns a slot to a symbol on its first dynamic
+binding. Each thread can use that slot without searching for the
+symbol. An unused slot selects the current global value. Here is the
+first read in the **Restored** trial and in SBCL. Offsets are hexadecimal.
+These excerpts come from instructions observed in branch histories.
+
+```asm
+EGCL T2 trial                            SBCL
+03b  movl   0x29(%rdi),%r11d             023  movl   -0xb(%rdx),%esi
+03f  movq   0x288(%rax,%r11),%rax        026  movq   (%rsi,%r13),%rsi
+047  cmpq   $0xf,%rax                    02a  cmpq   $-1,%rsi
+04b  cmoveq 0x19(%rdi),%rax              02e  cmoveq 1(%rdx),%rsi
+050  cmpq   $0xd,%rax                    033  cmpb   $9,%sil
+054  jne    0x72                         037  je     0x170
+```
+
+Both load a byte offset, load the thread value, conditionally select
+the global and check for an unbound variable. The branches point in
+opposite directions. EGCL jumps over its fallback on success. SBCL
+branches away on failure. EGCL also runs four instructions before this
+excerpt to load the current execution chain and check whether the
+image has adopted a keyword. SBCL already has its thread in R13.
+
+**Checked** adds seven instructions to validate the symbol on each
+access and discards the cached slot on scope exit. **Proven** uses
+the symbol pool at load time and follows the variable back to its
+symbol load in T2. Where that proves a movable symbol, it skips all
+seven checks. **Restored** also saves the displaced value on binding
+and restores it on exit. Its slots are roots during collection.
+An unassigned symbol can still read the global, and exhausting the
+table falls back to the existing runtime.
+
+### How to read these trials
+
+Each row compares a private build against the default at `469e81b3`
+in fresh processes on the same shared x86-64 machine. A starts the
+default first and B reverses the order. Checked was a CL-JSON screen.
+Proven had one control run per independent workload. Restored repeated
+all three in both orders. These are separate comparisons with their
+own baselines. For example, estimated default reader entries varied
+from 4.59 to 10.29 million between the two Proven runs.
+
+[Individual timings](thread-slots-times.csv) start after warmup,
+with alternating request order on CPU 4. Each request checks its
+result. T2 coverage stayed stable across timed and profiled requests.
+The same 44 CL-JSON functions, 53 CL-PPCRE functions and eight Babel
+converter bodies reached T2 in their respective comparisons. Babel
+matches by converter group and code size because local numbers vary.
+Library promotions can differ, including the reader itself. The
+intervals resample time pairs within each launch 10,000 times.
+
+[Hardware counters](thread-slots-counters.csv) cover the application
+thread in two additional requests per build, in opposite orders.
+Reader entry estimates use sampled branch histories from two more
+requests scaled by retired taken branches. The estimates measure
+how often the reader runs. Babel had no sampled direct reads on the
+converter path. The restored build passed seven runtime control tests,
+five differential library cases and stress tests for nested bindings,
+unwinds, forced collection and exhausting the 256-slot table.
 
 ## Two shorter instruction sequences
 
