@@ -1510,7 +1510,7 @@ slots. Assign each ID before following any edge, including backedges."
            (binding-body (form vars save &optional homes named)
              (destructuring-bind (op bindings &rest body) form
                (let* ((extended vars) (raw nil) (bound 0) (specials (binding-specials body bindings))
-                      (packet (and helper-slot (not (eq egcl.abi::*target-architecture* :x86-64))))
+                      (packet (and helper-slot (not (eq egcl.abi::*machine-target* :x64))))
                       (decls (type-declarations body))
                       ;; Bound declarations apply before the next LET* initializer.
                       ;; Only the check itself uses the body's optimization policy.
@@ -2814,7 +2814,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (emit :throw key))))
                  ((eq op (standard-name s "PROGV"))
                   (destructuring-bind (symbols values &rest body) (cdr x)
-                    (let ((slot (and (eq egcl.abi::*target-architecture* :x86-64)
+                    (let ((slot (and (eq egcl.abi::*machine-target* :x64)
                                      (slot-for (list (intern "%PROGV-NAMES" packages))))))
                       (if slot
                           (let* ((mapcar (standard-name s "MAPCAR"))
