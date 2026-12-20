@@ -955,8 +955,11 @@
                     (unless proofs (setf proofs (make-hash-table)))
                     (setf (gethash (instruction-id (machine-op-source op)) proofs) :list))
                   (setf (gethash owner lists) block))))
+          ;; An SVSTORE leaf does its own checks and reads its operands
+          ;; where they are. A store plan would omit the copies it reads.
           (when (or (svref-leaf-p op)
-                    (and known (eq :svstore (instruction-op (machine-op-source op)))))
+                    (and known (eq :svstore (instruction-op (machine-op-source op)))
+                         (not (eq :leaf (machine-op-opcode op)))))
             (unless known (setf known (make-hash-table :test #'eq)))
             (let* ((owner (copy-source (first (machine-op-inputs op))))
                    (index (literal-step (second (machine-op-inputs op))))
@@ -1076,6 +1079,24 @@
                (when dst (x64-vector-read c 0 (or index 11) r)))
              (unless dst (return-from encode-x64-leaf nil))
              (finish r)))
+          (:svstore
+           ;; The value goes to RDX first, so either failure can pass the
+           ;; owner, index and value to the error helper like T1 does.
+           ;; RCX and RSI are free for the write barrier.
+           (let* ((slot (fifth args))
+                  (labels (and slot (egcl.abi::svref-failure-labels c slot t)))
+                  (failure (or (second labels) bad-list)))
+             (input 2 (third inputs))
+             (input 0 src)
+             (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ failure)
+             (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                   egcl.abi::+simple-vector-layout+)
+             (branch #x85 failure)
+             (input 11 (second inputs))
+             (egcl.abi::check-array-index c (lambda ()) (or (third labels) bad-list)
+                                           (logbitp 1 (assigned-leaf-fixnum-mask leaf)))
+             (egcl.abi::emit-tagged-store c (- 16 egcl.abi::+heap-tag+) t)
+             (when dst (finish 2))))
           (otherwise
            ;; There is no error edge requiring the original receiver in
            ;; RAX once the exact layout has already been checked.

@@ -252,6 +252,12 @@
          (make-machine-op :source inst :opcode (if known :leaf :generic-arithmetic)
                           :inputs (list (first inputs)) :outputs outputs :immediate shift
                           :clobbers (if known '(:rax :flags) '(:slow-arithmetic :flags)))))
+      ((and *select-leaves* (or analysis guard-fixnums) (eq target :x64) (eq op :svstore)
+            (= 3 (length inputs)))
+       ;; The inline store reads the value into RDX first and uses RCX
+       ;; and RSI for the write barrier. Failures leave the frame.
+       (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
+                        :clobbers '(:rax :rcx :r11 :flags :fixed 2 6)))
       ((and *select-leaves* (or analysis guard-fixnums)
             (eq target :x64) (eq op :structure)
             (eq :primary-line (car (instruction-immediate inst))))
