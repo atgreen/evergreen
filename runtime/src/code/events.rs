@@ -23,6 +23,7 @@ struct Recorder {
     origin: Option<Instant>,
     events: VecDeque<Event>,
     dropped: usize,
+    deopts_at_return: u128,
 }
 thread_local! {static LOG: RefCell<Recorder> = RefCell::default();}
 
@@ -38,6 +39,9 @@ pub(super) fn finish(kind: &'static str, value: usize, start: Option<Instant>) {
     LOG.with_borrow_mut(|r| {
         if !r.active {
             return;
+        }
+        if kind == "deopts-at-return" {
+            r.deopts_at_return += value as u128;
         }
         let now = Instant::now();
         let ns = now.duration_since(*r.origin.get_or_insert(now)).as_nanos();
@@ -68,11 +72,17 @@ pub(super) fn control(command: &str) -> String {
             "reset" => {
                 r.events.clear();
                 r.dropped = 0;
+                r.deopts_at_return = 0;
                 r.origin = Some(Instant::now());
             }
             "count" => return r.events.len().to_string(),
             "json" => {
-                write!(out, "{{\"dropped\":{},\"events\":[", r.dropped).unwrap();
+                write!(
+                    out,
+                    "{{\"dropped\":{},\"deopts_at_return\":{},\"events\":[",
+                    r.dropped, r.deopts_at_return
+                )
+                .unwrap();
                 for (i, e) in r.events.iter().enumerate() {
                     if i > 0 {
                         out.push(',')
@@ -135,4 +145,22 @@ fn bounded_chronological_recording() {
     assert!(control("summary").contains("install 4096"));
     control("reset");
     assert_eq!(control("count"), "0");
+}
+
+#[test]
+fn exit_total_survives_eviction_until_reset() {
+    control("reset");
+    control("start");
+    record("deopts-at-return", 8);
+    for n in 0..LIMIT {
+        record("install", n);
+    }
+    record("deopts-at-return", 3);
+    control("stop");
+    record("deopts-at-return", 4);
+    let log = control("json");
+    assert!(log.contains("\"deopts_at_return\":11,"));
+    assert_eq!(log.matches("\"kind\":\"deopts-at-return\"").count(), 1);
+    control("reset");
+    assert!(control("json").contains("\"deopts_at_return\":0,"));
 }

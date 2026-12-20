@@ -33,8 +33,12 @@ code installation.
 
 The summary gives counts and summed durations. The report lists events in
 completion order. Both use `*trace-output*`. Pass NIL to
-`(egcl-ext:events-json nil)` for a string. JSON contains `dropped` and
-`events`. Each event has a completion time `ns` on a monotonic clock,
+`(egcl-ext:events-json nil)` for a string. JSON contains `dropped`, `deopts_at_return`
+and `events`. The deoptimization total sums the exit counts of invocations
+that returned on this thread while recording since the last reset. It
+includes events evicted from the ring. Start recording before the invocation
+and stop in a separate REPL form after it returns. Each event has a
+completion time `ns` on a monotonic clock,
 `duration_ns`, `kind` and `value`. Point events have zero duration.
 
 | Kind | Value | Time measured |
