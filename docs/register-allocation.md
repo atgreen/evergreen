@@ -144,6 +144,64 @@ building the 7,250-definition ASDF executable with T2 took 191.58
 seconds versus 17.30 for T1 after bootstrap. The loop-worker fixtures
 are absent from those two executables.
 
+## Home facts and edge stores (bliss-dxpnq.2)
+
+Every SSA name has a canonical home: the T1 slot of its variable.
+Values that live in a register between calls are stored back to that
+home on CFG edges, so a loop used to store each loop-carried value on
+every iteration even when the slot already held it.
+
+[Assignment](../compiler/assign.lisp) now tracks *home facts*: the one
+SSA name whose value each frame location holds. Facts cross an edge by
+renaming each argument to its parameter. Entries are the meet over
+predecessors, computed by optimistic forward iteration. OSR headers
+and blocks reached by non-local transfers start with their parameters
+alone. The function entry starts with no facts: a fused register entry
+(X64-REGISTER-ENTRY) moves arguments straight to their registers and
+delays the argument homes. An edge move into a slot that already holds
+its parameter's value is dropped.
+
+The replay follows VERIFY-ASSIGNMENT with three deliberate
+differences:
+
+- A full clobber keeps only the canonical homes of names that span it,
+  exactly the call's return mask.
+- A slow poll or arithmetic stub keeps a slot fact only when that slot
+  is a root of the op's recovery recipe and already holds the recipe's
+  value. The stub saves the register inputs to those homes, the
+  helper may relocate them, and the fast path writes nothing.
+- The outputs of full-clobber operations are not facts. The emitter
+  can hand a call's primary result straight to its register
+  (X64-RESULT-REGISTERS) without storing the home that the verifier
+  models. An earlier version trusted that store and miscompiled
+  %OBJECT-TEXT. Another seeded the entry with its argument homes and
+  miscompiled an automatically promoted %GETHASH-UNLOCKED.
+
+VERIFY-ASSIGNMENT starts each block from the same entry facts and
+still checks every use, recovery recipe and edge contract.
+
+Elision is enabled only for ahead-of-time release bodies
+(EMIT-RELEASE-BODY binds `*elide-held-moves*`). With it on for
+runtime promotion, an automatically promoted %GETHASH-UNLOCKED still
+intermittently read a stale home in tests/asdf/default-promotion.py
+(bliss-dxpnq.13). Guided and inlined bodies are excluded as well.
+
+To debug a suspected bad fact, set `*check-held-moves*` in
+assign.lisp. Each elided store becomes `cmp [slot],reg; jne ud2`
+with the check number in R11, and `*print-held-checks*` prints the
+function, edge, slot and source for each number. A release image built
+this way loaded ASDF and passed the library tests with about 45,000
+checks and no traps.
+
+On the host-built %SORT this removes 29 of 170 frame stores and
+212 code bytes. Two related limits remain:
+
+- KEY and PREDICATE funcalls are :INVOKE templates that commit their
+  result to its home, so the edge reloads it (bliss-dxpnq.12).
+- The prologue zeroes every home because %SORT has dense root maps.
+  Sparse masks are 64 bits wide and %SORT has 111 homes
+  (bliss-dxpnq.7).
+
 ## Further decisions to test
 
 **Direct assignment, eg2-vh7w.** For phases after placement, compare a
