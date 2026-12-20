@@ -245,6 +245,9 @@
          (make-string 1 :initial-element ch)))
 
 (defun %write-char (ch &optional stream)
+  (%write-char-to ch stream))
+
+(defun %write-char-to (ch stream)
   (if (and (%output-p stream) (null (%output-target stream))
            (characterp ch))
       (let ((pos (%output-cursor stream)))
