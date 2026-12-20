@@ -462,6 +462,31 @@ def check_saved_dispatch(call, dump, disabled):
     assert installed(dump, marker) != disabled
 
 
+def check_declared_sum(call, dump, promoted):
+    # The packed loop can discharge FIXNUM for a whole chunk. A smaller
+    # declared interval can fail in the middle, even on an octet array.
+    call("(defparameter *octets* (make-array 513 :element-type '(unsigned-byte 8) "
+         ":initial-element 255))")
+    for name, spec in (("sum-fix", "fixnum"), ("sum-small", "(integer 0 255)")):
+        call(f"(defun {name} (a n start) (let ((s start)) (declare (type {spec} s)) "
+             "(dotimes (i n s) (incf s (aref a i)))))")
+        for tier in ("T1", "T2"):
+            if tier == "T2":
+                call(f"(dotimes (i 3000) ({name} *octets* 1 0))")
+                promoted(name)
+            code = installed_body(dump, name.upper(), tier=tier)
+            assert (bytes.fromhex("660ff6d1660fd4c2") in code) == (spec == "fixnum"), (name, tier)
+            if spec == "fixnum":
+                assert call("(sum-fix *octets* 513 -77)") == "130738"
+                # The first chunk exactly fits. Its successor must report
+                # the first bad partial sum through the original scalar arm.
+                assert call("(handler-case (sum-fix *octets* 513 (- most-positive-fixnum 65280)) "
+                            "(type-error (e) (type-error-datum e)))") == str(2**62 - 1 + 255)
+            else:
+                assert call("(handler-case (sum-small *octets* 513 0) "
+                            "(type-error (e) (type-error-datum e)))") == "510"
+
+
 def check_inline_cell(dump, name, tier="T2"):
     # A warm cache hit chooses the local or global word inline.
     # The mapped call still handles misses and unbinding.
@@ -1081,6 +1106,7 @@ def check(work, disabled, dump=None):
                 check_saved_list_scan(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
+                    check_declared_sum(call, dump, promoted)
                     check_large_application(call)
                     check_literal_callers(call, dump)
                     check_live_chain(work, call, dump, promoted)

@@ -1197,27 +1197,32 @@
          (null (gethash (first literal) (move-schedule-after schedule)))
          (null (gethash (first test) (move-schedule-before schedule))))))
 
+(defun integer-assertion-tail (ops)
+  ;; Match one complete ASSERT-INTERVAL, including its private error
+  ;; arm. Callers must check the tested home and both scratch writes.
+  (when (nth 8 ops)
+    (destructuring-bind (truth test branch jump miss type call failure done &rest rest) ops
+      (when (and (eq (second truth) :symbol)
+                 (eq (second test) :fixnum-test) (eq (second branch) :branch-nil)
+                 (eq (second jump) :jump) (eq (second miss) :label)
+                 (member (second type) '(:symbol :literal)) (eq (second call) :call)
+                 (eq (second failure) :numeric-failure) (eq (second done) :label)
+                 (eql (third truth) (fifth test)) (eql (third test) (third branch))
+                 (eq (fourth branch) (third miss)) (eq (third jump) (third done))
+                 (not (eq (third miss) (third done)))
+                 (equal (cddddr call) (list (fourth test) (third type))))
+        rest))))
+
 (defun integer-entry-checks (core)
-  ;; Recognize the complete ASSERT-INTERVAL prefix. On a failed guard
-  ;; the original callee must run all checks in source order, including
-  ;; constructing the expected type from its private pool.
+  ;; On a failed guard the original callee must run all checks in
+  ;; source order, including constructing the expected type.
   (let ((ops (core-function-operations core)) (arity (core-function-arity core)) checks)
     (loop while (eq (second (car ops)) :symbol) do
-      (unless (nth 8 ops) (return-from integer-entry-checks nil))
-      (destructuring-bind (truth test branch jump miss type call failure done &rest rest) ops
-        (let ((arg (fourth test)))
-          (unless (and (eq (second test) :fixnum-test) (eq (second branch) :branch-nil)
-                       (eq (second jump) :jump) (eq (second miss) :label)
-                       (member (second type) '(:symbol :literal)) (eq (second call) :call)
-                       (eq (second failure) :numeric-failure) (eq (second done) :label)
-                       (< arg arity) (>= (third truth) arity) (>= (third test) arity)
-                       (eql (third truth) (fifth test)) (eql (third test) (third branch))
-                       (eq (fourth branch) (third miss)) (eq (third jump) (third done))
-                       (not (eq (third miss) (third done)))
-                       (equal (cddddr call) (list arg (third type))))
-            (return-from integer-entry-checks nil))
-          (push (list arg (sixth test) (seventh test)) checks)
-          (setf ops rest))))
+      (let* ((rest (integer-assertion-tail ops)) (test (second ops)) (arg (fourth test)))
+        (unless (and rest (< arg arity) (>= (third (car ops)) arity) (>= (third test) arity))
+          (return-from integer-entry-checks nil))
+        (push (list arg (sixth test) (seventh test)) checks)
+        (setf ops rest)))
     (values ops (nreverse checks))))
 
 (defun x64-inline-leaf-cost (core)
@@ -2319,7 +2324,18 @@
       (check suffix)
       (let* ((n (- (length ops) (length suffix)))
              (read (take :aref)) (flag (third read)) (add (take :add)) (copy (take :copy))
-             (write (if (eq (second (car tail)) :copy) (take :copy) copy))
+             ;; The packed guard proves that every partial sum fits a
+             ;; fixnum. Keep narrower assertions on the scalar path.
+             (assertion (and (eq (second (car tail)) :symbol) tail))
+             (write (cond (assertion
+                           (let ((test (second assertion)))
+                             (setf tail (integer-assertion-tail assertion))
+                             (check (and tail (eql (fourth test) (third copy))
+                                         (eql (sixth test) +fix-low+)
+                                         (eql (seventh test) +fix-high+))))
+                           (take :copy))
+                          ((eq (second (car tail)) :copy) (take :copy))
+                          (t copy)))
              (one (take :constant)) (advance (take :add)) (jump (take :jump))
              (end (take :label)) (ret (take :return))
              (a (fourth read)) (i (fifth read)) (sum (third write)))
@@ -2338,6 +2354,10 @@
                       (equal (cdr ret) (list :return sum))
                       (= (length (remove-duplicates live)) 4)
                       (or (eq copy write) (not (member (third copy) live)))
+                      (or (not assertion)
+                          (let ((protected (cons (third copy) live)))
+                            (and (not (member (third (first assertion)) protected))
+                                 (not (member (third (second assertion)) protected)))))
                       (loop for row in (list read add one)
                             never (member (third row) live))))
           (dolist (op ops) (setf id (max id (first op))))
