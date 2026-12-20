@@ -1,0 +1,91 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+CL-JSON A,0,0,Direct ranges,2.794961,2.78,2.4598
+CL-JSON A,0,1,Checked division,2.938322,2.93,2.3
+CL-JSON A,0,2,SBCL,1.24843,0.95,2.7801
+CL-JSON A,1,0,Direct ranges,2.828645,2.82,2.3866
+CL-JSON A,1,1,SBCL,1.432058,1.14,2.2937
+CL-JSON A,1,2,Checked division,2.909314,2.9,2.2985
+CL-JSON A,2,0,SBCL,1.42989,1.11,2.2977
+CL-JSON A,2,1,Direct ranges,2.948861,2.94,2.2969
+CL-JSON A,2,2,Checked division,2.883746,2.87,2.3
+CL-JSON A,3,0,SBCL,1.424194,1.13,2.3
+CL-JSON A,3,1,Checked division,2.949068,2.94,2.3
+CL-JSON A,3,2,Direct ranges,3.002372,2.99,2.2988
+CL-JSON A,4,0,Checked division,2.847345,2.84,2.3
+CL-JSON A,4,1,SBCL,1.423686,1.13,2.2935
+CL-JSON A,4,2,Direct ranges,2.700409,2.69,2.4817
+CL-JSON A,5,0,Checked division,2.762935,2.75,2.475
+CL-JSON A,5,1,Direct ranges,2.979791,2.97,2.2979
+CL-JSON A,5,2,SBCL,1.422542,1.11,2.2939
+CL-JSON B,0,0,SBCL,1.458154,1.12,2.2658
+CL-JSON B,0,1,Checked division,2.952601,2.93,2.2922
+CL-JSON B,0,2,Direct ranges,2.907869,2.9,2.4266
+CL-JSON B,1,0,SBCL,1.308458,1.03,2.5587
+CL-JSON B,1,1,Direct ranges,2.626878,2.62,2.6353
+CL-JSON B,1,2,Checked division,2.908969,2.89,2.2995
+CL-JSON B,2,0,Direct ranges,2.96895,2.95,2.2992
+CL-JSON B,2,1,SBCL,1.428988,1.12,2.2965
+CL-JSON B,2,2,Checked division,2.88279,2.87,2.2945
+CL-JSON B,3,0,Direct ranges,3.031455,3.02,2.296
+CL-JSON B,3,1,Checked division,2.655337,2.64,2.6175
+CL-JSON B,3,2,SBCL,1.386936,1.1,2.2955
+CL-JSON B,4,0,Checked division,2.833753,2.82,2.2971
+CL-JSON B,4,1,Direct ranges,2.924747,2.92,2.2968
+CL-JSON B,4,2,SBCL,1.420088,1.08,2.2986
+CL-JSON B,5,0,Checked division,2.917269,2.91,2.2967
+CL-JSON B,5,1,SBCL,1.179815,0.93,3.0125
+CL-JSON B,5,2,Direct ranges,2.499325,2.49,2.8042
+Ratio factors A,0,0,Direct ranges,0.043081,0.05,2.3401
+Ratio factors A,0,1,Checked division,0.021287,0.02,
+Ratio factors A,0,2,SBCL,0.00151,0.0,
+Ratio factors A,1,0,Direct ranges,0.029058,0.02,4.8
+Ratio factors A,1,1,SBCL,0.001498,0.01,
+Ratio factors A,1,2,Checked division,0.021443,0.02,
+Ratio factors A,2,0,SBCL,0.001557,0.0,4.2136
+Ratio factors A,2,1,Direct ranges,0.028922,0.03,
+Ratio factors A,2,2,Checked division,0.021117,0.02,4.8
+Ratio factors A,3,0,SBCL,0.001523,0.0,
+Ratio factors A,3,1,Checked division,0.02118,0.02,
+Ratio factors A,3,2,Direct ranges,0.028939,0.03,4.8
+Ratio factors A,4,0,Checked division,0.02136,0.02,
+Ratio factors A,4,1,SBCL,0.001526,0.0,
+Ratio factors A,4,2,Direct ranges,0.028892,0.03,4.8
+Ratio factors A,5,0,Checked division,0.021234,0.03,
+Ratio factors A,5,1,Direct ranges,0.02886,0.03,4.8
+Ratio factors A,5,2,SBCL,0.001559,0.0,
+Ratio factors A,6,0,Direct ranges,0.029169,0.02,
+Ratio factors A,6,1,Checked division,0.023082,0.02,4.8
+Ratio factors A,6,2,SBCL,0.001523,0.0,
+Ratio factors A,7,0,Direct ranges,0.029282,0.03,
+Ratio factors A,7,1,SBCL,0.001546,0.0,
+Ratio factors A,7,2,Checked division,0.021168,0.02,4.8
+Ratio factors A,8,0,SBCL,0.001573,0.0,
+Ratio factors A,8,1,Direct ranges,0.029063,0.03,
+Ratio factors A,8,2,Checked division,0.0212,0.02,4.8
+Ratio factors B,0,0,SBCL,0.003746,0.0,
+Ratio factors B,0,1,Checked division,0.032582,0.04,1.8
+Ratio factors B,0,2,Direct ranges,0.029119,0.03,4.8
+Ratio factors B,1,0,SBCL,0.001562,0.01,
+Ratio factors B,1,1,Direct ranges,0.028935,0.03,
+Ratio factors B,1,2,Checked division,0.021363,0.02,4.8
+Ratio factors B,2,0,Direct ranges,0.028971,0.02,
+Ratio factors B,2,1,SBCL,0.001372,0.0,
+Ratio factors B,2,2,Checked division,0.021527,0.02,4.8
+Ratio factors B,3,0,Direct ranges,0.028941,0.03,
+Ratio factors B,3,1,Checked division,0.021832,0.02,4.8
+Ratio factors B,3,2,SBCL,0.001506,0.0,
+Ratio factors B,4,0,Checked division,0.02117,0.02,
+Ratio factors B,4,1,Direct ranges,0.028913,0.03,4.8
+Ratio factors B,4,2,SBCL,0.001353,0.0,
+Ratio factors B,5,0,Checked division,0.021007,0.02,
+Ratio factors B,5,1,SBCL,0.001571,0.0,
+Ratio factors B,5,2,Direct ranges,0.029018,0.03,4.8
+Ratio factors B,6,0,SBCL,0.001517,0.0,
+Ratio factors B,6,1,Checked division,0.021697,0.02,
+Ratio factors B,6,2,Direct ranges,0.029149,0.03,4.8
+Ratio factors B,7,0,SBCL,0.001535,0.0,
+Ratio factors B,7,1,Direct ranges,0.028902,0.03,
+Ratio factors B,7,2,Checked division,0.021152,0.02,4.3723
+Ratio factors B,8,0,Direct ranges,0.044229,0.04,2.3
+Ratio factors B,8,1,SBCL,0.002761,0.01,
+Ratio factors B,8,2,Checked division,0.043856,0.04,2.3

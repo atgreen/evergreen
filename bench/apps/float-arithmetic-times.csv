@@ -1,0 +1,199 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Direct ranges,0.114478,0.12,3.3
+Babel UTF-8/16,0,1,Finite arithmetic,0.078512,0.08,4.8
+Babel UTF-8/16,0,2,SBCL,0.040282,0.03,4.7444
+Babel UTF-8/16,1,0,Direct ranges,0.078995,0.07,4.8
+Babel UTF-8/16,1,1,SBCL,0.03385,0.03,4.8
+Babel UTF-8/16,1,2,Finite arithmetic,0.078672,0.08,4.7159
+Babel UTF-8/16,2,0,SBCL,0.034056,0.03,
+Babel UTF-8/16,2,1,Direct ranges,0.101334,0.11,3.55
+Babel UTF-8/16,2,2,Finite arithmetic,0.161473,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.060333,0.06,2.2519
+Babel UTF-8/16,3,1,Finite arithmetic,0.159351,0.16,2.3
+Babel UTF-8/16,3,2,Direct ranges,0.159915,0.15,2.3
+Babel UTF-8/16,4,0,Finite arithmetic,0.159597,0.16,2.3
+Babel UTF-8/16,4,1,SBCL,0.062347,0.06,2.2756
+Babel UTF-8/16,4,2,Direct ranges,0.159956,0.16,2.3
+Babel UTF-8/16,5,0,Finite arithmetic,0.159602,0.16,2.2606
+Babel UTF-8/16,5,1,Direct ranges,0.159889,0.16,2.2617
+Babel UTF-8/16,5,2,SBCL,0.06232,0.06,2.3
+Babel UTF-8/16,6,0,Direct ranges,0.161275,0.16,2.3
+Babel UTF-8/16,6,1,Finite arithmetic,0.161362,0.16,2.262
+Babel UTF-8/16,6,2,SBCL,0.064111,0.07,2.2515
+Babel UTF-8/16,7,0,Direct ranges,0.159511,0.16,2.2637
+Babel UTF-8/16,7,1,SBCL,0.060049,0.06,2.268
+Babel UTF-8/16,7,2,Finite arithmetic,0.159438,0.16,2.3
+Babel UTF-8/16,8,0,SBCL,0.078895,0.06,2.2924
+Babel UTF-8/16,8,1,Direct ranges,0.159409,0.16,2.3
+Babel UTF-8/16,8,2,Finite arithmetic,0.159253,0.16,2.2892
+CL-JSON A,0,0,Direct ranges,2.621582,2.61,2.6218
+CL-JSON A,0,1,Finite arithmetic,2.673315,2.65,2.5732
+CL-JSON A,0,2,SBCL,1.429143,1.13,2.2816
+CL-JSON A,1,0,Direct ranges,2.929189,2.92,2.2949
+CL-JSON A,1,1,SBCL,1.288282,0.99,2.6684
+CL-JSON A,1,2,Finite arithmetic,2.472854,2.47,2.7478
+CL-JSON A,2,0,SBCL,0.807384,0.62,4.6723
+CL-JSON A,2,1,Direct ranges,1.484,1.47,4.7478
+CL-JSON A,2,2,Finite arithmetic,1.485515,1.48,4.7522
+CL-JSON A,3,0,SBCL,0.790496,0.62,4.7062
+CL-JSON A,3,1,Finite arithmetic,1.649676,1.64,4.3636
+CL-JSON A,3,2,Direct ranges,1.524785,1.52,4.7259
+CL-JSON A,4,0,Finite arithmetic,1.444376,1.44,4.7429
+CL-JSON A,4,1,SBCL,0.797743,0.63,4.6957
+CL-JSON A,4,2,Direct ranges,1.435169,1.43,4.7733
+CL-JSON A,5,0,Finite arithmetic,1.511232,1.5,4.7326
+CL-JSON A,5,1,Direct ranges,2.122248,2.11,3.2933
+CL-JSON A,5,2,SBCL,1.424582,1.11,2.299
+CL-JSON B,0,0,SBCL,1.185606,0.89,2.9516
+CL-JSON B,0,1,Finite arithmetic,3.064611,3.04,2.2976
+CL-JSON B,0,2,Direct ranges,2.961986,2.95,2.2992
+CL-JSON B,1,0,SBCL,1.428332,1.12,2.2821
+CL-JSON B,1,1,Direct ranges,2.933853,2.92,2.2974
+CL-JSON B,1,2,Finite arithmetic,3.024342,3.01,2.2966
+CL-JSON B,2,0,Direct ranges,2.464553,2.45,2.6992
+CL-JSON B,2,1,SBCL,1.229691,0.96,2.8036
+CL-JSON B,2,2,Finite arithmetic,2.998456,2.98,2.2977
+CL-JSON B,3,0,Direct ranges,2.675639,2.67,2.5697
+CL-JSON B,3,1,Finite arithmetic,3.058428,3.05,2.2945
+CL-JSON B,3,2,SBCL,1.423225,1.11,2.2999
+CL-JSON B,4,0,Finite arithmetic,2.951452,2.94,2.3
+CL-JSON B,4,1,Direct ranges,2.575391,2.56,2.5822
+CL-JSON B,4,2,SBCL,0.931647,0.73,3.9
+CL-JSON B,5,0,Finite arithmetic,3.068636,3.02,2.3
+CL-JSON B,5,1,SBCL,1.418299,1.11,2.2974
+CL-JSON B,5,2,Direct ranges,2.954007,2.94,2.2968
+CL-PPCRE,0,0,Direct ranges,0.496061,0.49,3.75
+CL-PPCRE,0,1,Finite arithmetic,0.724496,0.72,2.6516
+CL-PPCRE,0,2,SBCL,0.21027,0.21,2.3
+CL-PPCRE,1,0,Direct ranges,0.807278,0.81,2.2963
+CL-PPCRE,1,1,SBCL,0.211069,0.21,2.3
+CL-PPCRE,1,2,Finite arithmetic,0.808291,0.81,2.2945
+CL-PPCRE,2,0,SBCL,0.212122,0.21,2.3
+CL-PPCRE,2,1,Direct ranges,0.807802,0.8,2.2967
+CL-PPCRE,2,2,Finite arithmetic,0.81498,0.81,2.2955
+CL-PPCRE,3,0,SBCL,0.213127,0.21,2.3
+CL-PPCRE,3,1,Finite arithmetic,0.814147,0.81,2.294
+CL-PPCRE,3,2,Direct ranges,0.804365,0.8,2.297
+CL-PPCRE,4,0,Finite arithmetic,0.814739,0.81,2.2958
+CL-PPCRE,4,1,SBCL,0.210853,0.21,2.3
+CL-PPCRE,4,2,Direct ranges,0.808095,0.81,2.2971
+CL-PPCRE,5,0,Finite arithmetic,0.814033,0.81,2.2922
+CL-PPCRE,5,1,Direct ranges,0.6419,0.64,2.8755
+CL-PPCRE,5,2,SBCL,0.211641,0.21,2.3
+CL-PPCRE,6,0,Direct ranges,0.806561,0.8,2.3
+CL-PPCRE,6,1,Finite arithmetic,0.813745,0.81,2.2988
+CL-PPCRE,6,2,SBCL,0.212261,0.21,2.3
+CL-PPCRE,7,0,Direct ranges,0.807526,0.8,2.2974
+CL-PPCRE,7,1,SBCL,0.212235,0.21,2.3
+CL-PPCRE,7,2,Finite arithmetic,0.815798,0.81,2.2954
+CL-PPCRE,8,0,SBCL,0.212733,0.21,2.3
+CL-PPCRE,8,1,Direct ranges,0.808043,0.81,2.2963
+CL-PPCRE,8,2,Finite arithmetic,0.813617,0.81,2.2953
+Float factors A,0,0,Direct ranges,0.021687,0.02,1.8
+Float factors A,0,1,Finite arithmetic,0.007125,0.0,
+Float factors A,0,2,SBCL,0.001356,0.01,
+Float factors A,1,0,Direct ranges,0.008755,0.01,
+Float factors A,1,1,SBCL,0.001301,0.0,
+Float factors A,1,2,Finite arithmetic,0.004968,0.01,
+Float factors A,2,0,SBCL,0.001314,0.0,
+Float factors A,2,1,Direct ranges,0.008448,0.01,
+Float factors A,2,2,Finite arithmetic,0.005298,0.0,
+Float factors A,3,0,SBCL,0.00133,0.0,4.3495
+Float factors A,3,1,Finite arithmetic,0.004894,0.01,
+Float factors A,3,2,Direct ranges,0.008541,0.0,
+Float factors A,4,0,Finite arithmetic,0.005064,0.0,
+Float factors A,4,1,SBCL,0.001317,0.0,
+Float factors A,4,2,Direct ranges,0.008522,0.01,
+Float factors A,5,0,Finite arithmetic,0.005049,0.01,
+Float factors A,5,1,Direct ranges,0.008536,0.01,
+Float factors A,5,2,SBCL,0.001188,0.0,
+Float factors A,6,0,Direct ranges,0.008295,0.01,4.8
+Float factors A,6,1,Finite arithmetic,0.004968,0.0,
+Float factors A,6,2,SBCL,0.00137,0.0,
+Float factors A,7,0,Direct ranges,0.008412,0.01,
+Float factors A,7,1,SBCL,0.001286,0.0,
+Float factors A,7,2,Finite arithmetic,0.005417,0.01,
+Float factors A,8,0,SBCL,0.001343,0.0,
+Float factors A,8,1,Direct ranges,0.008477,0.0,
+Float factors A,8,2,Finite arithmetic,0.004749,0.0,
+Float factors B,0,0,SBCL,0.002973,0.0,
+Float factors B,0,1,Finite arithmetic,0.012238,0.02,1.8
+Float factors B,0,2,Direct ranges,0.014622,0.02,
+Float factors B,1,0,SBCL,0.001301,0.0,
+Float factors B,1,1,Direct ranges,0.008553,0.01,
+Float factors B,1,2,Finite arithmetic,0.005139,0.0,
+Float factors B,2,0,Direct ranges,0.008563,0.0,
+Float factors B,2,1,SBCL,0.001226,0.0,
+Float factors B,2,2,Finite arithmetic,0.005189,0.0,
+Float factors B,3,0,Direct ranges,0.00858,0.01,4.8
+Float factors B,3,1,Finite arithmetic,0.005472,0.01,
+Float factors B,3,2,SBCL,0.001356,0.0,
+Float factors B,4,0,Finite arithmetic,0.004921,0.0,
+Float factors B,4,1,Direct ranges,0.008547,0.01,
+Float factors B,4,2,SBCL,0.001169,0.0,
+Float factors B,5,0,Finite arithmetic,0.004771,0.01,
+Float factors B,5,1,SBCL,0.001356,0.0,
+Float factors B,5,2,Direct ranges,0.008502,0.01,
+Float factors B,6,0,SBCL,0.001289,0.0,
+Float factors B,6,1,Finite arithmetic,0.005488,0.0,4.8
+Float factors B,6,2,Direct ranges,0.008498,0.01,
+Float factors B,7,0,SBCL,0.001297,0.01,
+Float factors B,7,1,Direct ranges,0.008367,0.0,
+Float factors B,7,2,Finite arithmetic,0.004774,0.0,
+Float factors B,8,0,Direct ranges,0.008504,0.01,
+Float factors B,8,1,SBCL,0.001351,0.0,
+Float factors B,8,2,Finite arithmetic,0.004944,0.01,
+Ratio factors A,0,0,Direct ranges,0.043866,0.04,1.9673
+Ratio factors A,0,1,Finite arithmetic,0.004411,0.01,
+Ratio factors A,0,2,SBCL,0.001541,0.0,
+Ratio factors A,1,0,Direct ranges,0.029022,0.03,4.8
+Ratio factors A,1,1,SBCL,0.001565,0.0,
+Ratio factors A,1,2,Finite arithmetic,0.004281,0.0,
+Ratio factors A,2,0,SBCL,0.00151,0.0,
+Ratio factors A,2,1,Direct ranges,0.02905,0.03,
+Ratio factors A,2,2,Finite arithmetic,0.004193,0.0,4.8
+Ratio factors A,3,0,SBCL,0.001456,0.01,
+Ratio factors A,3,1,Finite arithmetic,0.004312,0.01,
+Ratio factors A,3,2,Direct ranges,0.029026,0.03,
+Ratio factors A,4,0,Finite arithmetic,0.00428,0.0,
+Ratio factors A,4,1,SBCL,0.001416,0.0,
+Ratio factors A,4,2,Direct ranges,0.028974,0.03,4.8
+Ratio factors A,5,0,Finite arithmetic,0.004275,0.0,
+Ratio factors A,5,1,Direct ranges,0.028967,0.02,4.8
+Ratio factors A,5,2,SBCL,0.001396,0.0,
+Ratio factors A,6,0,Direct ranges,0.028783,0.03,
+Ratio factors A,6,1,Finite arithmetic,0.004305,0.01,
+Ratio factors A,6,2,SBCL,0.001519,0.0,
+Ratio factors A,7,0,Direct ranges,0.029035,0.03,4.8
+Ratio factors A,7,1,SBCL,0.001509,0.0,
+Ratio factors A,7,2,Finite arithmetic,0.00425,0.0,
+Ratio factors A,8,0,SBCL,0.001356,0.0,
+Ratio factors A,8,1,Direct ranges,0.028942,0.03,4.8
+Ratio factors A,8,2,Finite arithmetic,0.004341,0.0,
+Ratio factors B,0,0,SBCL,0.004109,0.0,
+Ratio factors B,0,1,Finite arithmetic,0.010512,0.01,
+Ratio factors B,0,2,Direct ranges,0.035402,0.03,1.9188
+Ratio factors B,1,0,SBCL,0.001517,0.0,
+Ratio factors B,1,1,Direct ranges,0.029093,0.03,4.8
+Ratio factors B,1,2,Finite arithmetic,0.004562,0.01,
+Ratio factors B,2,0,Direct ranges,0.02895,0.03,
+Ratio factors B,2,1,SBCL,0.001373,0.0,
+Ratio factors B,2,2,Finite arithmetic,0.004142,0.0,4.8
+Ratio factors B,3,0,Direct ranges,0.029223,0.02,
+Ratio factors B,3,1,Finite arithmetic,0.00422,0.0,
+Ratio factors B,3,2,SBCL,0.001569,0.01,
+Ratio factors B,4,0,Finite arithmetic,0.004262,0.01,
+Ratio factors B,4,1,Direct ranges,0.029189,0.03,4.8
+Ratio factors B,4,2,SBCL,0.001389,0.0,
+Ratio factors B,5,0,Finite arithmetic,0.004264,0.0,
+Ratio factors B,5,1,SBCL,0.001533,0.0,
+Ratio factors B,5,2,Direct ranges,0.02923,0.03,4.8
+Ratio factors B,6,0,SBCL,0.001509,0.0,
+Ratio factors B,6,1,Finite arithmetic,0.004662,0.0,
+Ratio factors B,6,2,Direct ranges,0.028918,0.03,
+Ratio factors B,7,0,SBCL,0.001531,0.0,
+Ratio factors B,7,1,Direct ranges,0.028864,0.03,4.8
+Ratio factors B,7,2,Finite arithmetic,0.004504,0.01,
+Ratio factors B,8,0,Direct ranges,0.028929,0.03,4.8
+Ratio factors B,8,1,SBCL,0.001581,0.0,
+Ratio factors B,8,2,Finite arithmetic,0.00429,0.0,

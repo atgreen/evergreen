@@ -1,0 +1,3 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Ratio factors A,9,Direct ranges,Direct division,0.029043,0.008561,0.001539,5.562703,71.128423,70.203518,71.840826,74.469168,72.401282,80.709887,85.445376
+Ratio factors B,9,Direct ranges,Direct division,0.029029,0.00869,0.001511,5.751158,69.873462,69.132644,70.568004,73.911621,71.724423,80.709886,85.445376

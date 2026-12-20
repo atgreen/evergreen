@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 968" width="1180" height="968" font-family="DejaVu Sans, sans-serif" fill="#17334b"><title>Warmed Finite arithmetic and ratio conversion compared with main and SBCL</title><rect width="1180" height="968" fill="white"/>
+<text x="24" y="36" font-size="26" font-weight="700" fill="#17334b" text-anchor="start">Warmed applications   /   Finite arithmetic and ratio conversion</text>
+<text x="24" y="65" font-size="16" font-weight="400" fill="#17334b" text-anchor="start">Each row uses its own scale. Shorter is faster. Each launch compares both versions with SBCL.</text>
+<rect x="24" y="83" width="20.00" height="13" rx="3" fill="#899eb2"/>
+<text x="53" y="95" font-size="16" font-weight="600" fill="#17334b" text-anchor="start">Direct ranges</text>
+<rect x="290" y="83" width="20.00" height="13" rx="3" fill="#007e76"/>
+<text x="319" y="95" font-size="16" font-weight="600" fill="#17334b" text-anchor="start">Finite arithmetic</text>
+<rect x="673" y="83" width="20.00" height="13" rx="3" fill="#386ab0"/>
+<text x="702" y="95" font-size="16" font-weight="600" fill="#17334b" text-anchor="start">SBCL</text>
+<text x="24" y="130" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Workload</text>
+<text x="246" y="130" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Median time in milliseconds</text>
+<text x="935" y="130" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Time relative to SBCL</text>
+<rect x="22" y="143" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="180" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Ratio factors A</text>
+<text x="24" y="205" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="155" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="170" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">29.0</text>
+<text x="1020" y="170" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">19.23×</text>
+<rect x="246" y="180" width="81.13" height="18" rx="3" fill="#007e76"/>
+<text x="337.1298325408311" y="195" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">4.3</text>
+<text x="1020" y="195" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">2.84×</text>
+<rect x="246" y="205" width="28.60" height="18" rx="3" fill="#386ab0"/>
+<text x="284.59727103576597" y="220" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1.5</text>
+<text x="1020" y="220" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="239" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="276" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Ratio factors B</text>
+<text x="24" y="301" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="251" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="266" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">29.1</text>
+<text x="1020" y="266" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">19.00×</text>
+<rect x="246" y="276" width="81.10" height="18" rx="3" fill="#007e76"/>
+<text x="337.1019832949507" y="291" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">4.3</text>
+<text x="1020" y="291" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">2.80×</text>
+<rect x="246" y="301" width="28.94" height="18" rx="3" fill="#386ab0"/>
+<text x="284.9433884439556" y="316" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1.5</text>
+<text x="1020" y="316" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="335" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="372" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Float factors A</text>
+<text x="24" y="397" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="347" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="362" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">8.5</text>
+<text x="1020" y="362" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">6.47×</text>
+<rect x="246" y="372" width="325.86" height="18" rx="3" fill="#007e76"/>
+<text x="581.8566064304154" y="387" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">5.0</text>
+<text x="1020" y="387" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">3.83×</text>
+<rect x="246" y="397" width="85.00" height="18" rx="3" fill="#386ab0"/>
+<text x="340.9976531330674" y="412" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1.3</text>
+<text x="1020" y="412" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="431" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="468" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Float factors B</text>
+<text x="24" y="493" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="443" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="458" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">8.5</text>
+<text x="1020" y="458" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">6.57×</text>
+<rect x="246" y="468" width="330.69" height="18" rx="3" fill="#007e76"/>
+<text x="586.6949806949807" y="483" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">5.1</text>
+<text x="1020" y="483" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">3.95×</text>
+<rect x="246" y="493" width="83.72" height="18" rx="3" fill="#386ab0"/>
+<text x="339.7194337194337" y="508" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1.3</text>
+<text x="1020" y="508" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="527" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="564" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON A</text>
+<text x="24" y="589" font-size="14" font-weight="400" fill="#546879" text-anchor="start">6 rounds</text>
+<rect x="246" y="539" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="554" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,823.5</text>
+<text x="1020" y="554" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">1.74×</text>
+<rect x="246" y="564" width="476.69" height="18" rx="3" fill="#007e76"/>
+<text x="732.6886946183376" y="579" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">1,580.5</text>
+<text x="1020" y="579" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">1.51×</text>
+<rect x="246" y="589" width="316.04" height="18" rx="3" fill="#386ab0"/>
+<text x="572.0421910084169" y="604" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,047.8</text>
+<text x="1020" y="604" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="623" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="660" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON B</text>
+<text x="24" y="685" font-size="14" font-weight="400" fill="#546879" text-anchor="start">6 rounds</text>
+<rect x="246" y="635" width="507.21" height="18" rx="3" fill="#899eb2"/>
+<text x="763.2065193982346" y="650" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">2,804.7</text>
+<text x="1020" y="650" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">2.12×</text>
+<rect x="246" y="660" width="550.00" height="18" rx="3" fill="#007e76"/>
+<text x="806.0" y="675" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">3,041.4</text>
+<text x="1020" y="675" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">2.30×</text>
+<rect x="246" y="685" width="239.43" height="18" rx="3" fill="#386ab0"/>
+<text x="495.42948689495086" y="700" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,324.0</text>
+<text x="1020" y="700" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="719" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="756" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-PPCRE</text>
+<text x="24" y="781" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="731" width="545.44" height="18" rx="3" fill="#899eb2"/>
+<text x="801.4359958380065" y="746" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">807.3</text>
+<text x="1020" y="746" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">3.81×</text>
+<rect x="246" y="756" width="550.00" height="18" rx="3" fill="#007e76"/>
+<text x="806.0" y="771" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">814.0</text>
+<text x="1020" y="771" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">3.84×</text>
+<rect x="246" y="781" width="143.32" height="18" rx="3" fill="#386ab0"/>
+<text x="399.3198654108617" y="796" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">212.1</text>
+<text x="1020" y="796" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="815" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="852" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Babel UTF-8/16</text>
+<text x="24" y="877" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="827" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="842" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">159.5</text>
+<text x="1020" y="842" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">2.64×</text>
+<rect x="246" y="852" width="549.75" height="18" rx="3" fill="#007e76"/>
+<text x="805.7482932211573" y="867" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">159.4</text>
+<text x="1020" y="867" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">2.64×</text>
+<rect x="246" y="877" width="208.03" height="18" rx="3" fill="#386ab0"/>
+<text x="464.0304806565065" y="892" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">60.3</text>
+<text x="1020" y="892" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<text x="24" y="949" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">Shared x86-64 Linux host. Medians include clock variation. Each launch starts fresh processes.</text>
+</svg>
