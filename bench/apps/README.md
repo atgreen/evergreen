@@ -1,6 +1,8 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [latest warmed runs](#warmed-applications-after-the-saved-call-fix),
+New results appear first. Jump to [direct searches](#direct-list-searches),
+[combined experiments](#combining-compiler-and-runtime-changes),
+[saved-call fix](#warmed-applications-after-the-saved-call-fix),
 [CL-JSON lookup trials](#cl-json-lookup-and-character-trials),
 [package search](#reusing-the-package-symbol-snapshot),
 [byte stores in T2](#using-proven-byte-ranges-in-t2),
@@ -34,6 +36,121 @@ New results appear first. Jump to [latest warmed runs](#warmed-applications-afte
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct list searches
+
+![Warmed application and list lookup timings](direct-search-speed.svg)
+
+**The list workload took 13 ms instead of 66 ms, about 5× faster.**
+SBCL took 11 ms. Calls fell from 18.1 million to 1.05 million per
+request, and instructions fell 79.8%. The two launches closed 96.2%
+and 95.6% of the elapsed gap. This is a separate
+[lookup workload](list-lookups.lisp), with 4,096 passes over 32 keys.
+It checks the actual tail and matching pairs.
+
+**CL-JSON was still 2.03× and 2.11× SBCL.** Its medians fell from
+3.028 to 2.925 s in A and 3.093 to 2.764 s in B. Paired elapsed
+estimates were 1.1% slower and 0.7% faster. Both intervals include
+zero. Instructions fell 2.3% and 1.9% but cycles rose 0.1% and 0.2%.
+Reaching 2× in each launch would have required another 43 and 144 ms.
+
+A call to `RASSOC` in `WRITE-JSON-CHARS` has only the two required
+arguments. The [earlier branch samples](work-pairs.csv) showed SBCL
+calling its equality scan directly. EGCL went through a function
+designator adapter and the keyword handler about three million times
+each. The [compiler change](https://github.com/atgreen/evergreen/pull/1559)
+lets the two-argument forms of `MEMBER`, `ASSOC` and `RASSOC` call
+fixed-arity scans. Numbers with multiple representations still get
+`EQL` comparisons. Keyword calls keep the general handler.
+
+Standard CL-PPCRE fell from 847 to 818 ms, with 4.1% fewer cycles
+and 6.4% fewer calls. The paired timing interval includes zero.
+Babel changed by less than 0.3 ms and retired essentially the same
+number of instructions. A previous CL-PPCRE launch ended during
+counter collection. Its [27 timings](direct-search-interrupted.csv)
+are separate because we could not confirm stable installed code.
+
+The installed T2 body of `VERIFY-ZONES` was 1,373 bytes in both
+EGCL builds. Its callees changed. For example, the original general
+`ASSOC` body was 2,523 bytes in T1. The direct scan reached T2 and
+occupied 766 bytes. Code size includes cold paths. In this workload
+SBCL calls its general `%RASSOC` scan. For each nonempty pair, it
+checks the tag and reads the value. EGCL checks that the entry is a
+cons and repeats the tag test before reading its CDR.
+
+```asm
+EGCL T2 %RASSOC-EQ                      SBCL %RASSOC
+160  and  $0xf,%r11d                    AEC  lea  -7(%rbx),%ecx
+164  cmp  $1,%r11d                      AEF  test $0xf,%cl
+168  jne  skip                          AF2  jne  slow
+16e  mov  %r8,%rbx                      AF4  mov  1(%rbx),%rsi
+171  lea  -1(%rdi),%r11d                AF8  cmp  %rsi,%r8
+175  test $0xf,%r11b
+179  jne  slow
+17f  mov  7(%rdi),%rdx
+```
+
+The offsets are hexadecimal. The right column uses the low digits
+of the addresses printed by SBCL. This excerpt shows a redundant
+check. It does not measure the time recoverable by removing it.
+
+[Times](direct-search-times.csv), [hardware counts](direct-search-counters.csv)
+and [summary](direct-search-summary.csv) compare `d8a156e9`, `f0daee6b` (merged as `6c8b8dc4`)
+and SBCL 2.6.11 on shared x86-64 Linux. We warmed with
+12 JSON, 116 CL-PPCRE, 18 Babel or 18 list requests. Every launch used
+fresh processes. B reverses the launch order. Both EGCL builds had
+matching application code coverage in T2, with the new library scans
+also reaching T2. Code stayed installed through three settling requests,
+the timed rounds on CPU 4 and two separate counter passes. Intervals
+use 10,000 resamples of paired rounds within each launch. Timings
+include clock variation.
+
+To run the lookup check, define the `BENCH-APP` package with
+`(defpackage :bench-app (:use :cl))`, load `bench/apps/list-lookups.lisp`
+and call `(bench-app::run)` once per request. The setup is untimed.
+
+## Combining compiler and runtime changes
+
+![Times for combinations of compiler and runtime experiments](combined-search-speed.svg)
+
+**The full experimental build took 1.96× and 1.97× as long as SBCL
+in runs C and D.** These are private results.
+In C the main branch was already close to 2×, at 2.83 s against 1.40 s.
+In D it took 3.14 s against 1.42 s. The complete trial took 2.75 and
+2.80 s. That closed 5.7% and 19.9% of the respective gaps.
+
+* **Combined** brings together earlier experiments in
+  [control dispatch and string copying](#shorter-control-dispatch-and-string-copying)
+  and [character conversion and symbol names](#cl-json-lookup-and-character-trials).
+  It keeps the original symbol layout. Over four CL-JSON launches it
+  retired 5.9–7.8% fewer instructions. Cycles fell 2.6–7.4% on average
+  per launch. All four paired elapsed intervals include zero.
+* **Combined + searches** additionally sends two-argument list searches
+  straight to a fixed-arity scan. It saved 10.7% and 7.5% of instructions
+  against main, and 9.2% and 8.2% of cycles. Paired elapsed savings
+  were 6.5% (95% interval −5.0% to +22.5%) and 7.6% (+6.0% to +10.6%).
+  Comparing only the search addition, cycle savings varied from 4.4%
+  to 0.9%. The isolated implementation uses the existing reverse
+  lookup kernel in place of this experiment's separate scan.
+* **Independent checks** gave mixed results. Combined moved CL-PPCRE's
+  median from 715 to 773 ms. Individual clocks varied from about 2.3
+  to 4.8 GHz. The median paired saving was 0.65%, with a wide interval
+  covering either direction. Cycles rose 0.95%. Babel stayed near
+  160 ms with 0.72% more cycles. A [separate list lookup](list-lookups.lisp)
+  improved from 32 to 7 ms in both launches when searches were added.
+  SBCL took 5.4 ms. The workload checks the identity of the first
+  matching pair and list tail across 131,072 lookups of each kind.
+
+[Times](combined-search-times.csv), [hardware counts](combined-search-counters.csv)
+and [summary](combined-search-summary.csv) use the code in `79900d61` as
+main. Each launch used fresh processes on shared x86-64 Linux, SBCL
+2.6.11 and automatic T2. The JSON launches warmed for 12 requests,
+CL-PPCRE for 116, Babel and list searches for 18. Three settling
+requests preceded timed rounds in rotating order on CPU 4. The second
+launch of each pair reverses process order. Each EGCL process installed
+the same application functions or matching converter bodies. Library
+promotion differed. Installed sets stayed stable through two separate
+counter requests. Intervals use 10,000 resamples of paired rounds.
 
 ## Warmed applications after the saved-call fix
 

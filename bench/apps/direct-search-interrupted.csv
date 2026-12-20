@@ -1,0 +1,28 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+CL-PPCRE interrupted,0,0,Main,0.47951,0.47,3.9948
+CL-PPCRE interrupted,0,1,Direct searches,0.815956,0.82,2.2931
+CL-PPCRE interrupted,0,2,SBCL,0.209878,0.21,2.3
+CL-PPCRE interrupted,1,0,Main,0.713638,0.72,2.6558
+CL-PPCRE interrupted,1,1,SBCL,0.106179,0.1,4.6215
+CL-PPCRE interrupted,1,2,Direct searches,0.39211,0.39,4.7919
+CL-PPCRE interrupted,2,0,SBCL,0.105895,0.11,4.8
+CL-PPCRE interrupted,2,1,Main,0.402989,0.4,4.7931
+CL-PPCRE interrupted,2,2,Direct searches,0.754697,0.75,2.4583
+CL-PPCRE interrupted,3,0,SBCL,0.212141,0.21,2.3
+CL-PPCRE interrupted,3,1,Direct searches,0.814478,0.81,2.2939
+CL-PPCRE interrupted,3,2,Main,0.837744,0.83,2.2927
+CL-PPCRE interrupted,4,0,Direct searches,0.814036,0.81,2.298
+CL-PPCRE interrupted,4,1,SBCL,0.209492,0.21,2.3
+CL-PPCRE interrupted,4,2,Main,0.665238,0.66,2.8713
+CL-PPCRE interrupted,5,0,Direct searches,0.514957,0.51,3.5428
+CL-PPCRE interrupted,5,1,Main,0.838121,0.84,2.2945
+CL-PPCRE interrupted,5,2,SBCL,0.211513,0.21,2.3
+CL-PPCRE interrupted,6,0,Main,0.83737,0.83,2.2942
+CL-PPCRE interrupted,6,1,Direct searches,0.821484,0.82,2.2953
+CL-PPCRE interrupted,6,2,SBCL,0.211488,0.21,2.3
+CL-PPCRE interrupted,7,0,Main,0.837583,0.84,2.2953
+CL-PPCRE interrupted,7,1,SBCL,0.212129,0.21,2.3
+CL-PPCRE interrupted,7,2,Direct searches,0.81468,0.81,2.2974
+CL-PPCRE interrupted,8,0,SBCL,0.222013,0.21,2.3
+CL-PPCRE interrupted,8,1,Main,0.837158,0.83,2.2936
+CL-PPCRE interrupted,8,2,Direct searches,0.813443,0.81,2.2924
