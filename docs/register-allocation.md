@@ -180,11 +180,15 @@ differences:
 VERIFY-ASSIGNMENT starts each block from the same entry facts and
 still checks every use, recovery recipe and edge contract.
 
-Elision is enabled only for ahead-of-time release bodies
-(EMIT-RELEASE-BODY binds `*elide-held-moves*`). With it on for
-runtime promotion, an automatically promoted %GETHASH-UNLOCKED still
-intermittently read a stale home in tests/asdf/default-promotion.py
-(bliss-dxpnq.13). Guided and inlined bodies are excluded as well.
+Elision applies to unguided bodies, both release images and runtime
+promotion. Bodies with entry checks, OSR entries or inlined origins are
+excluded. Two more emitter shortcuts skip a home write the verifier
+models, so their values never become facts. An operation's output is
+trusted only when it lands in a register. A copy made just before a
+call is not a root after it, because X64-READER-TRANSFERS can skip its
+home store when a guarded reader hits. Before that rule, an
+automatically promoted %GETHASH-UNLOCKED read a stale home in
+tests/asdf/default-promotion.py (bliss-dxpnq.13).
 
 To debug a suspected bad fact, set `*check-held-moves*` in
 assign.lisp. Each elided store becomes `cmp [slot],reg; jne ud2`

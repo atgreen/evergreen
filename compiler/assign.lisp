@@ -677,7 +677,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 ;;; Bound to T for ahead-of-time release bodies (EMIT-RELEASE-BODY).
 ;;; Runtime promotion still lost a home write in default-promotion.py
 ;;; with elision on; see bliss-dxpnq.13.
-(defvar *elide-held-moves* nil)
+(defvar *elide-held-moves* t)
 (defvar *check-held-moves* nil)
 (defvar *held-check-count* 0)
 (defvar *print-held-checks* nil)
@@ -712,10 +712,13 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let* ((live (machine-function-liveness machine))
          (block (aref (live-plan-blocks live) (bb-index b)))
          (splits (assignment-splits allocation)))
+    (let ((previous nil))
     (flet ((put (name point)
              (setf (gethash (assigned-location allocation name point) state) name)))
       (dolist (op (aref (machine-function-blocks machine) (bb-index b)))
-        (let ((at (gethash op (live-plan-positions live))))
+        (let ((at (gethash op (live-plan-positions live)))
+              (prior previous))
+          (setf previous op)
           (when before-splits (funcall before-splits at state))
           (replay-facts state (gethash at splits))
           (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
@@ -730,10 +733,16 @@ lets the overflow edge invert an in-place operation modulo word size."
                     do (put name at)))
           (when (member :all (machine-op-clobbers op))
             ;; A moving collection leaves only current roots in their homes.
+            ;; X64-READER-TRANSFERS can skip the home store of a copy made
+            ;; just before a call when a guarded reader hits, so that copy
+            ;; is not a fact.
             (clrhash state)
-            (loop for (name . seg) in (live-block-segments block)
-                  when (< (live-segment-start seg) (1+ at) (live-segment-end seg))
-                    do (setf (gethash (canonical-location name) state) name)))
+            (let ((copied (and prior (eq :copy (instruction-op (machine-op-source prior)))
+                               (machine-op-outputs prior))))
+              (loop for (name . seg) in (live-block-segments block)
+                    when (and (< (live-segment-start seg) (1+ at) (live-segment-end seg))
+                              (not (member name copied)))
+                      do (setf (gethash (canonical-location name) state) name))))
           ;; Emitter shortcuts can skip the home write VERIFY-ASSIGNMENT
           ;; assumes for an output: a call result handed straight to its
           ;; register (X64-RESULT-REGISTERS), a copy forwarded past a reader
@@ -745,7 +754,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                   (setf (gethash loc state) name)
                   (remhash loc state))))))
       (replay-facts state (gethash (live-block-exit block) splits))
-      state)))
+      state))))
 
 (defun rename-facts (state edge)
   ;; Keep a location only when its name is the argument of exactly one
