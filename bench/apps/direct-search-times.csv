@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Main,0.15677,0.15,2.1333
+Babel UTF-8/16,0,1,Direct searches,0.079258,0.08,4.6197
+Babel UTF-8/16,0,2,SBCL,0.041509,0.03,4.5456
+Babel UTF-8/16,1,0,Main,0.104969,0.11,3.55
+Babel UTF-8/16,1,1,SBCL,0.066845,0.06,2.2756
+Babel UTF-8/16,1,2,Direct searches,0.1605,0.16,2.2579
+Babel UTF-8/16,2,0,SBCL,0.067215,0.07,2.2059
+Babel UTF-8/16,2,1,Main,0.161588,0.16,2.3
+Babel UTF-8/16,2,2,Direct searches,0.161713,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.062498,0.06,2.1945
+Babel UTF-8/16,3,1,Direct searches,0.15961,0.16,2.3
+Babel UTF-8/16,3,2,Main,0.159829,0.16,2.2977
+Babel UTF-8/16,4,0,Direct searches,0.159616,0.16,2.3
+Babel UTF-8/16,4,1,SBCL,0.064637,0.06,2.3
+Babel UTF-8/16,4,2,Main,0.160199,0.16,2.2944
+Babel UTF-8/16,5,0,Direct searches,0.159633,0.15,2.3
+Babel UTF-8/16,5,1,Main,0.159549,0.16,2.2709
+Babel UTF-8/16,5,2,SBCL,0.064901,0.07,2.2641
+Babel UTF-8/16,6,0,Main,0.161661,0.16,2.3
+Babel UTF-8/16,6,1,Direct searches,0.162039,0.17,2.3
+Babel UTF-8/16,6,2,SBCL,0.065948,0.06,2.3
+Babel UTF-8/16,7,0,Main,0.160369,0.16,2.3
+Babel UTF-8/16,7,1,SBCL,0.062696,0.06,2.1805
+Babel UTF-8/16,7,2,Direct searches,0.158453,0.15,2.3
+Babel UTF-8/16,8,0,SBCL,0.046546,0.03,4.7
+Babel UTF-8/16,8,1,Main,0.079419,0.08,4.7125
+Babel UTF-8/16,8,2,Direct searches,0.113925,0.12,3.55
+CL-JSON A,0,0,Main,2.836279,2.82,2.5553
+CL-JSON A,0,1,Direct searches,2.896393,2.88,2.5468
+CL-JSON A,0,2,SBCL,1.454913,1.14,2.2992
+CL-JSON A,1,0,Main,2.667583,2.66,2.7124
+CL-JSON A,1,1,SBCL,1.456441,1.12,2.2956
+CL-JSON A,1,2,Direct searches,2.909092,2.9,2.5067
+CL-JSON A,2,0,SBCL,1.121886,0.86,3.1629
+CL-JSON A,2,1,Main,2.972092,2.96,2.4195
+CL-JSON A,2,2,Direct searches,3.131412,3.12,2.2967
+CL-JSON A,3,0,SBCL,1.439853,1.09,2.2998
+CL-JSON A,3,1,Direct searches,2.941547,2.93,2.545
+CL-JSON A,3,2,Main,3.185073,3.18,2.2945
+CL-JSON A,4,0,Direct searches,3.086338,3.08,2.2976
+CL-JSON A,4,1,SBCL,1.442212,1.13,2.2904
+CL-JSON A,4,2,Main,3.08369,3.07,2.2932
+CL-JSON A,5,0,Direct searches,2.747502,2.73,2.7028
+CL-JSON A,5,1,Main,3.164007,3.15,2.2955
+CL-JSON A,5,2,SBCL,1.438037,1.13,2.2983
+CL-JSON B,0,0,SBCL,1.19914,0.92,2.8766
+CL-JSON B,0,1,Direct searches,2.406794,2.4,3.1624
+CL-JSON B,0,2,Main,2.163081,2.13,3.5491
+CL-JSON B,1,0,SBCL,1.428927,1.13,2.2995
+CL-JSON B,1,1,Main,3.149814,3.14,2.2956
+CL-JSON B,1,2,Direct searches,1.597162,1.59,4.7458
+CL-JSON B,2,0,Main,2.846599,2.83,2.5615
+CL-JSON B,2,1,SBCL,1.427583,1.11,2.2934
+CL-JSON B,2,2,Direct searches,3.165089,3.16,2.3
+CL-JSON B,3,0,Main,3.228653,3.22,2.2985
+CL-JSON B,3,1,Direct searches,3.178375,3.16,2.3766
+CL-JSON B,3,2,SBCL,1.164381,0.9,2.9083
+CL-JSON B,4,0,Direct searches,3.121837,3.11,2.3
+CL-JSON B,4,1,Main,3.117915,3.11,2.2948
+CL-JSON B,4,2,SBCL,1.421365,1.09,2.2859
+CL-JSON B,5,0,Direct searches,1.845804,1.84,4.2135
+CL-JSON B,5,1,SBCL,1.080804,0.84,3.2884
+CL-JSON B,5,2,Main,3.067261,3.06,2.4137
+CL-PPCRE,0,0,Main,0.747455,0.75,2.5889
+CL-PPCRE,0,1,Direct searches,0.817634,0.82,2.2952
+CL-PPCRE,0,2,SBCL,0.20855,0.21,2.3
+CL-PPCRE,1,0,Main,0.846875,0.84,2.2944
+CL-PPCRE,1,1,SBCL,0.211947,0.21,2.3
+CL-PPCRE,1,2,Direct searches,0.653509,0.65,2.8722
+CL-PPCRE,2,0,SBCL,0.210634,0.21,2.3
+CL-PPCRE,2,1,Main,0.847405,0.84,2.2888
+CL-PPCRE,2,2,Direct searches,0.814712,0.81,2.2926
+CL-PPCRE,3,0,SBCL,0.210647,0.2,2.3
+CL-PPCRE,3,1,Direct searches,0.81872,0.82,2.2934
+CL-PPCRE,3,2,Main,0.695065,0.7,2.8244
+CL-PPCRE,4,0,Direct searches,0.817947,0.81,2.2933
+CL-PPCRE,4,1,SBCL,0.168003,0.17,2.925
+CL-PPCRE,4,2,Main,0.657879,0.65,2.87
+CL-PPCRE,5,0,Direct searches,0.820772,0.82,2.2935
+CL-PPCRE,5,1,Main,0.850784,0.85,2.2889
+CL-PPCRE,5,2,SBCL,0.211599,0.21,2.3
+CL-PPCRE,6,0,Main,0.85066,0.85,2.2873
+CL-PPCRE,6,1,Direct searches,0.815444,0.81,2.2903
+CL-PPCRE,6,2,SBCL,0.21129,0.21,2.3
+CL-PPCRE,7,0,Main,0.848945,0.84,2.2929
+CL-PPCRE,7,1,SBCL,0.211328,0.21,2.3
+CL-PPCRE,7,2,Direct searches,0.81824,0.81,2.2954
+CL-PPCRE,8,0,SBCL,0.211601,0.21,2.3
+CL-PPCRE,8,1,Main,0.850055,0.85,2.2911
+CL-PPCRE,8,2,Direct searches,0.818932,0.82,2.2905
+List lookups A,0,0,Main,0.080557,0.08,2.05
+List lookups A,0,1,Direct searches,0.012934,0.01,
+List lookups A,0,2,SBCL,0.011039,0.02,
+List lookups A,1,0,Main,0.066247,0.07,2.3
+List lookups A,1,1,SBCL,0.01069,0.01,2.3
+List lookups A,1,2,Direct searches,0.013021,0.02,
+List lookups A,2,0,SBCL,0.01088,0.01,
+List lookups A,2,1,Main,0.066027,0.06,2.2863
+List lookups A,2,2,Direct searches,0.013531,0.01,
+List lookups A,3,0,SBCL,0.010917,0.01,
+List lookups A,3,1,Direct searches,0.013034,0.01,
+List lookups A,3,2,Main,0.06635,0.07,2.3
+List lookups A,4,0,Direct searches,0.013042,0.02,
+List lookups A,4,1,SBCL,0.010583,0.01,
+List lookups A,4,2,Main,0.066005,0.06,2.3
+List lookups A,5,0,Direct searches,0.012899,0.01,2.3
+List lookups A,5,1,Main,0.066525,0.07,2.3
+List lookups A,5,2,SBCL,0.010898,0.01,
+List lookups A,6,0,Main,0.065872,0.06,2.3
+List lookups A,6,1,Direct searches,0.01327,0.01,
+List lookups A,6,2,SBCL,0.011223,0.01,
+List lookups A,7,0,Main,0.066845,0.07,2.3
+List lookups A,7,1,SBCL,0.010913,0.01,2.3
+List lookups A,7,2,Direct searches,0.01315,0.01,
+List lookups A,8,0,SBCL,0.011046,0.01,
+List lookups A,8,1,Main,0.067167,0.07,2.2974
+List lookups A,8,2,Direct searches,0.013144,0.02,2.3
+List lookups B,0,0,SBCL,0.014237,0.02,
+List lookups B,0,1,Direct searches,0.016824,0.02,1.8
+List lookups B,0,2,Main,0.072716,0.08,2.3
+List lookups B,1,0,SBCL,0.010867,0.01,
+List lookups B,1,1,Main,0.067389,0.06,2.3
+List lookups B,1,2,Direct searches,0.012962,0.01,
+List lookups B,2,0,Main,0.065627,0.07,2.3
+List lookups B,2,1,SBCL,0.011011,0.01,2.3
+List lookups B,2,2,Direct searches,0.013179,0.01,
+List lookups B,3,0,Main,0.065867,0.06,2.3
+List lookups B,3,1,Direct searches,0.013224,0.01,
+List lookups B,3,2,SBCL,0.010595,0.01,2.3
+List lookups B,4,0,Direct searches,0.013224,0.02,
+List lookups B,4,1,Main,0.065726,0.07,2.3
+List lookups B,4,2,SBCL,0.010703,0.01,
+List lookups B,5,0,Direct searches,0.013108,0.01,2.3
+List lookups B,5,1,SBCL,0.010557,0.01,
+List lookups B,5,2,Main,0.06592,0.07,2.3
+List lookups B,6,0,SBCL,0.010704,0.01,
+List lookups B,6,1,Direct searches,0.013013,0.01,2.3
+List lookups B,6,2,Main,0.066362,0.06,2.3
+List lookups B,7,0,SBCL,0.01078,0.01,
+List lookups B,7,1,Main,0.065656,0.07,2.3
+List lookups B,7,2,Direct searches,0.013131,0.02,
+List lookups B,8,0,Main,0.065674,0.06,2.3
+List lookups B,8,1,SBCL,0.011002,0.01,
+List lookups B,8,2,Direct searches,0.013273,0.01,2.3
