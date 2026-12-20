@@ -486,26 +486,37 @@ impl ConsSpace {
 
 
     /// Both words of an aligned pair lie on the same logical 512-byte card.
+    #[inline]
     pub fn store(&mut self, v: usize, cdr: bool, new: usize) -> bool {
-        let old = self.tenured(v);
-        let young = old.is_some() && (self.objects.marking || self.young_reference(new));
-        let pair = if let Some(i) = old {
-            let Pair(a, d) = *self.old_pair(i);
-            self.objects.satb.record(if cdr { d } else { a });
-            self.old_pair_mut(i)
-        } else if let Some(i) = self.nursery(v) {
-            &mut self.young[i]
-        } else {
+        // The nursery has no old-to-young edges to record. Check its
+        // published prefix before searching the two old spaces.
+        if let Some(i) = self.nursery(v) {
+            let pair = &mut self.young[i];
+            if cdr {
+                pair.1 = new;
+            } else {
+                pair.0 = new;
+            }
+            return true;
+        }
+        self.store_old(v, cdr, new)
+    }
+
+    #[inline(never)]
+    fn store_old(&mut self, v: usize, cdr: bool, new: usize) -> bool {
+        let Some(i) = self.tenured(v) else {
             return false;
         };
+        let dirty = self.objects.marking || self.young_reference(new);
+        let Pair(a, d) = *self.old_pair(i);
+        self.objects.satb.record(if cdr { d } else { a });
+        let pair = self.old_pair_mut(i);
         if cdr {
             pair.1 = new;
         } else {
             pair.0 = new;
         }
-        if let Some(i) = old
-            && young
-        {
+        if dirty {
             self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }
         true

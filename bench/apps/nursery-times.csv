@@ -1,0 +1,97 @@
+app,launch,round,order,build,seconds,main_user_seconds
+json,A,0,0,Baseline,2.220336,2.21
+json,A,0,1,Nursery first,2.098283,2.09
+json,A,1,0,Nursery first,1.707548,1.7
+json,A,1,1,Baseline,1.622969,1.62
+json,A,2,0,Baseline,1.627491,1.61
+json,A,2,1,Nursery first,1.618988,1.61
+json,A,3,0,Nursery first,1.658273,1.65
+json,A,3,1,Baseline,1.690807,1.69
+json,A,4,0,Baseline,1.608948,1.6
+json,A,4,1,Nursery first,1.595087,1.58
+json,A,5,0,Nursery first,1.648949,1.64
+json,A,5,1,Baseline,1.674971,1.66
+json,B,0,0,Nursery first,1.687729,1.67
+json,B,0,1,Baseline,1.669798,1.66
+json,B,1,0,Baseline,1.660546,1.64
+json,B,1,1,Nursery first,1.678583,1.66
+json,B,2,0,Nursery first,1.641354,1.62
+json,B,2,1,Baseline,1.63798,1.62
+json,B,3,0,Baseline,1.679495,1.67
+json,B,3,1,Nursery first,1.687521,1.68
+json,B,4,0,Nursery first,1.616568,1.61
+json,B,4,1,Baseline,1.602905,1.6
+json,B,5,0,Baseline,1.661331,1.65
+json,B,5,1,Nursery first,1.672107,1.67
+ppcre,A,0,0,Baseline,0.496937,0.49
+ppcre,A,0,1,Nursery first,0.654451,0.66
+ppcre,A,1,0,Nursery first,0.562402,0.56
+ppcre,A,1,1,Baseline,0.886282,0.88
+ppcre,A,2,0,Baseline,0.888427,0.89
+ppcre,A,2,1,Nursery first,0.86056,0.85
+ppcre,A,3,0,Nursery first,0.861522,0.86
+ppcre,A,3,1,Baseline,0.539978,0.54
+ppcre,A,4,0,Baseline,0.429107,0.42
+ppcre,A,4,1,Nursery first,0.699121,0.7
+ppcre,A,5,0,Nursery first,0.738476,0.73
+ppcre,A,5,1,Baseline,0.888485,0.89
+ppcre,A,6,0,Baseline,0.888494,0.88
+ppcre,A,6,1,Nursery first,0.864436,0.86
+ppcre,A,7,0,Nursery first,0.861257,0.86
+ppcre,A,7,1,Baseline,0.88828,0.89
+ppcre,A,8,0,Baseline,0.884134,0.88
+ppcre,A,8,1,Nursery first,0.625494,0.62
+ppcre,B,0,0,Nursery first,0.420023,0.42
+ppcre,B,0,1,Baseline,0.428099,0.43
+ppcre,B,1,0,Baseline,0.428549,0.43
+ppcre,B,1,1,Nursery first,0.418627,0.41
+ppcre,B,2,0,Nursery first,0.416182,0.42
+ppcre,B,2,1,Baseline,0.426422,0.42
+ppcre,B,3,0,Baseline,0.426984,0.43
+ppcre,B,3,1,Nursery first,0.415895,0.41
+ppcre,B,4,0,Nursery first,0.415459,0.42
+ppcre,B,4,1,Baseline,0.428733,0.42
+ppcre,B,5,0,Baseline,0.42981,0.43
+ppcre,B,5,1,Nursery first,0.416114,0.41
+ppcre,B,6,0,Nursery first,0.417112,0.42
+ppcre,B,6,1,Baseline,0.427773,0.43
+ppcre,B,7,0,Baseline,0.428555,0.42
+ppcre,B,7,1,Nursery first,0.417423,0.41
+ppcre,B,8,0,Nursery first,0.418097,0.42
+ppcre,B,8,1,Baseline,0.428563,0.43
+babel,A,0,0,Baseline,0.161437,0.16
+babel,A,0,1,Nursery first,0.113892,0.11
+babel,A,1,0,Nursery first,0.079742,0.08
+babel,A,1,1,Baseline,0.079587,0.08
+babel,A,2,0,Baseline,0.08095,0.08
+babel,A,2,1,Nursery first,0.086365,0.08
+babel,A,3,0,Nursery first,0.161463,0.16
+babel,A,3,1,Baseline,0.161368,0.16
+babel,A,4,0,Baseline,0.161856,0.16
+babel,A,4,1,Nursery first,0.162175,0.17
+babel,A,5,0,Nursery first,0.104209,0.1
+babel,A,5,1,Baseline,0.079499,0.08
+babel,A,6,0,Baseline,0.080751,0.08
+babel,A,6,1,Nursery first,0.122553,0.12
+babel,A,7,0,Nursery first,0.16153,0.16
+babel,A,7,1,Baseline,0.161016,0.16
+babel,A,8,0,Baseline,0.161067,0.16
+babel,A,8,1,Nursery first,0.162131,0.16
+babel,B,0,0,Nursery first,0.080166,0.08
+babel,B,0,1,Baseline,0.079387,0.08
+babel,B,1,0,Baseline,0.095196,0.09
+babel,B,1,1,Nursery first,0.16132,0.16
+babel,B,2,0,Nursery first,0.163752,0.16
+babel,B,2,1,Baseline,0.109961,0.11
+babel,B,3,0,Baseline,0.079525,0.08
+babel,B,3,1,Nursery first,0.079513,0.08
+babel,B,4,0,Nursery first,0.079581,0.08
+babel,B,4,1,Baseline,0.079696,0.08
+babel,B,5,0,Baseline,0.079431,0.08
+babel,B,5,1,Nursery first,0.080292,0.08
+babel,B,6,0,Nursery first,0.09181,0.09
+babel,B,6,1,Baseline,0.16333,0.16
+babel,B,7,0,Baseline,0.161848,0.16
+babel,B,7,1,Nursery first,0.161516,0.16
+babel,B,8,0,Nursery first,0.114162,0.11
+babel,B,8,1,Baseline,0.079768,0.08
