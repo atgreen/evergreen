@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Parse fields A,9,Direct comparisons,T2 eligibility,0.023157,0.0225,0.004599,4.892368,3.373848,1.138912,6.261518,3.540252,2.538893,6.674994,0.0
+Parse fields B,9,Direct comparisons,T2 eligibility,0.023148,0.024732,0.004604,5.371851,-6.613962,-7.62874,-5.827245,-8.541846,-6.121067,6.674993,0.0
+CL-JSON A,6,Direct comparisons,T2 eligibility,3.037971,2.850802,1.372829,2.076589,5.560769,-9.00087,22.823854,11.240423,2.530281,1.870868,3.026556
+CL-JSON B,6,Direct comparisons,T2 eligibility,3.040926,2.946375,1.349521,2.183275,1.46121,-36.243389,19.070757,5.590085,-1.33169,-1.481592,-2.861571
+CL-PPCRE,9,Direct comparisons,T2 eligibility,0.816092,0.821425,0.211892,3.876621,-0.695611,-1.518279,-0.444318,-0.882655,-0.990717,0.289992,0.171511
+Babel UTF-8/16,9,Direct comparisons,T2 eligibility,0.106088,0.08993,0.041797,2.15159,0.181741,-0.283258,25.459053,25.1326,0.340957,-0.000817,-0.013663
