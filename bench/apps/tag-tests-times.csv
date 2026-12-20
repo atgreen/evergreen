@@ -1,0 +1,91 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Finite arithmetic,0.119391,0.12,2.9107
+Babel UTF-8/16,0,1,Shorter tag checks,0.078245,0.07,4.8
+Babel UTF-8/16,0,2,SBCL,0.040998,0.03,4.7323
+Babel UTF-8/16,1,0,Finite arithmetic,0.079009,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.034211,0.03,4.7109
+Babel UTF-8/16,1,2,Shorter tag checks,0.078387,0.08,4.6984
+Babel UTF-8/16,2,0,SBCL,0.033762,0.03,
+Babel UTF-8/16,2,1,Finite arithmetic,0.110079,0.11,3.1333
+Babel UTF-8/16,2,2,Shorter tag checks,0.163476,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.060024,0.06,2.2209
+Babel UTF-8/16,3,1,Shorter tag checks,0.159142,0.16,2.3
+Babel UTF-8/16,3,2,Finite arithmetic,0.16013,0.15,2.2912
+Babel UTF-8/16,4,0,Shorter tag checks,0.158939,0.16,2.2756
+Babel UTF-8/16,4,1,SBCL,0.061307,0.06,2.2399
+Babel UTF-8/16,4,2,Finite arithmetic,0.159889,0.16,2.3
+Babel UTF-8/16,5,0,Shorter tag checks,0.159137,0.16,2.3
+Babel UTF-8/16,5,1,Finite arithmetic,0.159626,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.06249,0.06,2.3
+Babel UTF-8/16,6,0,Finite arithmetic,0.162068,0.16,2.287
+Babel UTF-8/16,6,1,Shorter tag checks,0.161635,0.16,2.2999
+Babel UTF-8/16,6,2,SBCL,0.06347,0.06,2.3
+Babel UTF-8/16,7,0,Finite arithmetic,0.159899,0.16,2.3
+Babel UTF-8/16,7,1,SBCL,0.059409,0.05,2.1229
+Babel UTF-8/16,7,2,Shorter tag checks,0.159844,0.16,2.3
+Babel UTF-8/16,8,0,SBCL,0.07708,0.07,2.3
+Babel UTF-8/16,8,1,Finite arithmetic,0.159972,0.16,2.2647
+Babel UTF-8/16,8,2,Shorter tag checks,0.159731,0.16,2.3
+CL-JSON A,0,0,Finite arithmetic,2.283371,2.27,3.0808
+CL-JSON A,0,1,Shorter tag checks,2.931306,2.91,2.2982
+CL-JSON A,0,2,SBCL,1.435089,1.1,2.2896
+CL-JSON A,1,0,Finite arithmetic,2.518751,2.51,2.7293
+CL-JSON A,1,1,SBCL,1.328018,1.06,2.489
+CL-JSON A,1,2,Shorter tag checks,2.563912,2.55,2.6339
+CL-JSON A,2,0,SBCL,1.412037,1.15,2.2959
+CL-JSON A,2,1,Finite arithmetic,2.946481,2.94,2.298
+CL-JSON A,2,2,Shorter tag checks,2.540207,2.53,2.5915
+CL-JSON A,3,0,SBCL,1.420792,1.11,2.2912
+CL-JSON A,3,1,Shorter tag checks,2.927085,2.92,2.2996
+CL-JSON A,3,2,Finite arithmetic,3.002457,2.99,2.3
+CL-JSON A,4,0,Shorter tag checks,2.827056,2.81,2.2969
+CL-JSON A,4,1,SBCL,1.366117,1.06,2.3782
+CL-JSON A,4,2,Finite arithmetic,2.675957,2.66,2.5314
+CL-JSON A,5,0,Shorter tag checks,2.703333,2.69,2.5162
+CL-JSON A,5,1,Finite arithmetic,2.708697,2.7,2.5723
+CL-JSON A,5,2,SBCL,1.418237,1.14,2.2995
+CL-JSON B,0,0,SBCL,1.459045,1.15,2.275
+CL-JSON B,0,1,Shorter tag checks,3.00477,2.99,2.2986
+CL-JSON B,0,2,Finite arithmetic,2.632221,2.62,2.5814
+CL-JSON B,1,0,SBCL,1.433255,1.14,2.294
+CL-JSON B,1,1,Finite arithmetic,2.503282,2.49,2.698
+CL-JSON B,1,2,Shorter tag checks,2.04539,2.04,3.4089
+CL-JSON B,2,0,Finite arithmetic,2.892473,2.89,2.299
+CL-JSON B,2,1,SBCL,1.428671,1.12,2.2968
+CL-JSON B,2,2,Shorter tag checks,2.516669,2.51,2.786
+CL-JSON B,3,0,Finite arithmetic,2.778116,2.77,2.4331
+CL-JSON B,3,1,Shorter tag checks,3.013915,3.0,2.2965
+CL-JSON B,3,2,SBCL,1.431445,1.15,2.2891
+CL-JSON B,4,0,Shorter tag checks,2.364946,2.36,2.8783
+CL-JSON B,4,1,Finite arithmetic,2.168018,2.15,3.0071
+CL-JSON B,4,2,SBCL,1.245567,0.97,2.7771
+CL-JSON B,5,0,Shorter tag checks,2.72872,2.72,2.5244
+CL-JSON B,5,1,SBCL,1.427059,1.11,2.2989
+CL-JSON B,5,2,Finite arithmetic,2.68969,2.67,2.5724
+CL-PPCRE,0,0,Finite arithmetic,0.476749,0.47,3.76
+CL-PPCRE,0,1,Shorter tag checks,0.788929,0.78,2.2968
+CL-PPCRE,0,2,SBCL,0.209745,0.21,2.3
+CL-PPCRE,1,0,Finite arithmetic,0.803269,0.8,2.2924
+CL-PPCRE,1,1,SBCL,0.210496,0.2,2.3
+CL-PPCRE,1,2,Shorter tag checks,0.788421,0.78,2.2912
+CL-PPCRE,2,0,SBCL,0.211421,0.21,2.3
+CL-PPCRE,2,1,Finite arithmetic,0.625527,0.63,2.925
+CL-PPCRE,2,2,Shorter tag checks,0.381108,0.38,4.789
+CL-PPCRE,3,0,SBCL,0.106653,0.11,4.8
+CL-PPCRE,3,1,Shorter tag checks,0.681546,0.68,2.6778
+CL-PPCRE,3,2,Finite arithmetic,0.801637,0.8,2.2988
+CL-PPCRE,4,0,Shorter tag checks,0.786699,0.79,2.2916
+CL-PPCRE,4,1,SBCL,0.210312,0.21,2.3
+CL-PPCRE,4,2,Finite arithmetic,0.806349,0.8,2.2989
+CL-PPCRE,5,0,Shorter tag checks,0.786026,0.78,2.2911
+CL-PPCRE,5,1,Finite arithmetic,0.418384,0.42,4.2444
+CL-PPCRE,5,2,SBCL,0.197161,0.2,2.3
+CL-PPCRE,6,0,Finite arithmetic,0.804318,0.8,2.2984
+CL-PPCRE,6,1,Shorter tag checks,0.785204,0.78,2.2921
+CL-PPCRE,6,2,SBCL,0.212182,0.21,2.3
+CL-PPCRE,7,0,Finite arithmetic,0.806002,0.8,2.2983
+CL-PPCRE,7,1,SBCL,0.212347,0.21,2.3
+CL-PPCRE,7,2,Shorter tag checks,0.785811,0.79,2.2899
+CL-PPCRE,8,0,SBCL,0.212087,0.21,2.3
+CL-PPCRE,8,1,Finite arithmetic,0.803316,0.8,2.2991
+CL-PPCRE,8,2,Shorter tag checks,0.464823,0.46,3.675

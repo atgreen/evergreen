@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Field reader A,9,Finite arithmetic,Saved frame maps,0.021598,0.021615,0.004612,4.686687,0.606538,-0.408504,1.631863,-0.100082,-0.63436,2.206666,0.0
+Field reader B,9,Finite arithmetic,Saved frame maps,0.021867,0.021605,0.004607,4.689603,1.422234,-0.631743,1.598652,1.517961,0.807724,2.206669,0.0
+CL-JSON A,9,Finite arithmetic,Saved frame maps,2.604695,2.597139,1.412273,1.838978,2.787731,-10.889452,16.58902,0.633668,0.834538,1.584654,-2.71947
+CL-JSON B,9,Finite arithmetic,Saved frame maps,2.694714,2.724153,1.163958,2.340422,-0.088199,-7.555291,7.31198,-1.923167,1.585419,-1.01885,-5.884056
+CL-PPCRE,9,Finite arithmetic,Saved frame maps,0.816057,0.755451,0.211338,3.57461,7.32576,-36.406085,7.891289,10.022176,7.243101,4.104353,2.11855
+Babel UTF-8/16,9,Finite arithmetic,Saved frame maps,0.159945,0.159167,0.064401,2.471499,0.443779,0.133016,0.92398,0.814285,0.721342,0.827188,-0.002759

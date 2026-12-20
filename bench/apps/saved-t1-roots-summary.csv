@@ -1,0 +1,5 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+CL-JSON A,6,Finite arithmetic,Sparse T1 frames,2.644787,2.776627,1.407023,1.973405,-4.551496,-12.661363,16.288392,-10.651469,1.553114,2.357735,1.992146
+CL-JSON B,6,Finite arithmetic,Sparse T1 frames,2.973933,2.492021,1.172161,2.126006,5.860073,4.504197,29.694226,26.74651,2.398934,3.769924,4.089321
+CL-PPCRE,9,Finite arithmetic,Sparse T1 frames,0.800339,0.794792,0.211392,3.759802,0.655972,-26.776108,1.030178,0.94185,0.413483,0.609069,0.268936
+Babel UTF-8/16,9,Finite arithmetic,Sparse T1 frames,0.159703,0.151432,0.06523,2.321509,0.187921,-0.198112,8.421693,8.754882,0.021502,0.00031,-0.000714
