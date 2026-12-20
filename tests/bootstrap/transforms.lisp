@@ -162,6 +162,32 @@
                     "(ash n -63)" "(ash n -4611686018427387904)"))
       (let ((form (parse text))) (assert (eq form (expansion-step form env t)))))))
 
+;; Simple string stream calls can bypass keyword parsing. Preserve
+;; evaluation order by leaving reordered or repeated options alone.
+(let* ((s (new-session)) (w (session-world s)) (env (environment s))
+       (out (define-package w "EGCL-STREAMS" :use '("CL")))
+       (open (intern "%OPEN-BUFFERED" out))
+       (write (intern "%WRITE-STRING-TO" out)))
+  (setf (world-stream-package w) out)
+  (flet ((parse (source)
+           (with-input-from-string (in source) (read-target w in))))
+    (assert (equal (list open) (expand-for-core (parse "(make-string-output-stream)") env)))
+    (dolist (case '(("(write-string x y)" 0 nil)
+                    ("(funcall #'write-string x y :start 1)" 1 nil)
+                    ("(write-string x y :end 3)" 0 3)
+                    ("(write-string x y :start 1 :end 3)" 1 3)))
+      (let ((form (parse (first case))))
+        (assert (equal (expand-for-core form env)
+                       (list write (parse "x") (parse "y") (second case) (third case))))))
+    (dolist (source '("(write-string x)" "(write-string x y :end 3 :start 1)"
+                      "(write-string x y :start 1 :start 2)" "(write-string x y k 1)"
+                      "(write-string x y :start)" "(make-string-output-stream :element-type t)"))
+      (let ((form (parse source))) (assert (eq form (expand-for-core form env)))))
+    (dolist (source '("(write-string x y)" "(make-string-output-stream)"))
+      (let* ((form (parse source)) (names (list (car form))))
+        (assert (eq form (expand-for-core form (environment s :notinline names))))
+        (assert (eq form (expand-for-core form (environment s :shadowed names))))))))
+
 ;; Count expansion at the source site inside the native loop. Lowering
 ;; both SSA variants from this core must never invoke the expander again.
 (let* ((s (new-session))

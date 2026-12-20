@@ -210,6 +210,9 @@
     (%drain-output-chunks stream chunks buffer used)))
 
 (defun %write-string (string &optional stream &key (start 0) end)
+  (%write-string-to string stream start end))
+
+(defun %write-string-to (string stream start end)
   ;; The caller may modify the source as soon as WRITE-STRING returns.
   (%require (stringp string))
   (let* ((limit (if end end (length string))) (n (- limit start)))
@@ -227,14 +230,14 @@
         (let ((buffer (%output-buffer stream)))
           (%copy-into-buffer buffer pos string start n))
         (setf (%output-cursor stream) (+ pos n))
-        (return-from %write-string string)))
+        (return-from %write-string-to string)))
     (let ((copy (make-string n)))
       (%copy-into-buffer copy 0 string start n)
       (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
   string)
 
 (defun %write-line (string &optional stream &key (start 0) end)
-  (%write-string string stream :start start :end end)
+  (%write-string-to string stream start end)
   (%terpri stream)
   string)
 
@@ -280,7 +283,7 @@
         (write-byte (elt seq (+ start offset)) stream))
       (return-from %write-sequence seq))
     (if (stringp seq)
-        (%write-string seq stream :start start :end limit)
+        (%write-string-to seq stream start limit)
         (let ((text (make-string (- limit start)))
               (tail (when (listp seq) (nthcdr start seq))))
           (dotimes (i (length text))
