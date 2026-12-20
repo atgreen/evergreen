@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [direct stream calls](#direct-string-stream-calls),
+New results appear first. Jump to [ratio conversion and finite arithmetic](#ratio-conversion-and-finite-arithmetic),
+[direct stream calls](#direct-string-stream-calls),
 [T1 copy forwarding](#forwarding-temporary-copies-in-t1),
 [runtime handlers](#splitting-runtime-handlers),
 [loop branches](#direct-branches-for-numeric-loops),
@@ -45,6 +46,110 @@ New results appear first. Jump to [direct stream calls](#direct-string-stream-ca
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Ratio conversion and finite arithmetic
+
+![Warmed arithmetic and application timings](float-arithmetic-speed.svg)
+
+**Applying ratio factors took 4.3 ms instead of 29 ms. CL-JSON still
+varied between 1.51× and 2.30× SBCL.** One JSON launch showed a 9.1%
+slowdown. Two follow-up comparisons in a single process per launch
+could not reproduce it. We have no reliable JSON speedup here.
+
+### Following a JSON number into FLOAT
+
+In the [earlier profiles](stream-ranges-flames.svg), parsing numbers
+cost about 201 ms more than in SBCL. Converting a ratio to a float
+could build and shift arbitrary-precision integers. For small operands,
+SBCL converts each component and divides. The executed single-precision
+paths now line up as follows.
+
+```asm
+EGCL ratio_pair               SBCL SINGLE-FLOAT-RATIO
+6a2 cvtsi2ssq %rdx,%xmm0      b3a9 cvtsi2ssq %r10,%xmm0
+6a7 cvtsi2ssq %rsi,%xmm1      b3b4 cvtsi2ssq %r11,%xmm2
+6ac divss     %xmm1,%xmm0     b3b9 divss     %xmm2,%xmm0
+```
+
+Each integer must fit exactly within the selected bound (magnitude
+at most 2²⁴ for singles or 2⁵³ for doubles). Only the division rounds.
+Larger components keep the general conversion. Mixed comparisons
+retain their exact semantics.
+
+The [ratio calibration workload](calibrate-ratios.lisp) checks six
+sensor readings in both operand orders, 16,384 times per request.
+Both the loop and the checking function reached T2.
+
+* [Checked division](ratio-checked-speed.svg) saved 79% of instructions
+  but only 26–27% of time. Of 1,522 calibration samples, 730 landed
+  near restores of the floating-point control register. Each reading
+  went through checked arithmetic for division and multiplication.
+* [Direct division](ratio-direct-speed.svg) alone saved 70–71% of time.
+  On Linux x86-64, entry to managed code already sets the rounding mode
+  and masks hardware exceptions.
+* [The merged change](https://github.com/atgreen/evergreen/pull/1570)
+  also uses that mode for finite scalar results. Nonfinite results
+  go back through the checked operation with the original inputs.
+  This saved 85% of time in each launch and closed 90% of the gap.
+  SBCL still took only 1.5 ms. With [floating-point factors](calibrate-floats.lisp)
+  alone, elapsed time fell 40–41% and cycles fell 46% with unchanged
+  call counts.
+
+### Checking the JSON slowdown
+
+We compared 690c90ad2 with 504611460 on a shared Linux x86-64 machine.
+Each launch rotated three warmed processes on CPU 4 after three settling
+requests. Times exclude profiling. Two separate counter passes checked
+the work done. Paired changes use the median percentage saved within
+rounds, which can differ from a ratio of independent medians.
+
+* **CL-JSON A** took 1.580 s against 1.048 s in SBCL. Paired elapsed
+  time rose 0.4% and cycles rose 0.35%. Branch sampling estimated that
+  calls to `%RESIDENT-VALUE` rose from 2.6 to 8.2 million. The
+  [symbol lookup path](#symbol-reads-across-fresh-processes) varies
+  between launches.
+* **CL-JSON B** took 3.041 s against 1.324 s. Paired elapsed time rose
+  9.1% (95% bootstrap interval 3.3–18.1%). Instructions rose 5.0%,
+  calls rose 7.4% and cycles rose 0.86%. The baseline ran at a higher
+  clock in three of six rounds.
+* **CL-PPCRE** took 3.84× SBCL's time. Paired time rose 0.9% and cycles
+  rose 0.6%. **Babel UTF-8/16** took 2.64× SBCL's time with a 0.2%
+  decrease in paired time and a 0.2% increase in cycles.
+
+To hold the code addresses and warmed state fixed, a private diagnostic
+build selected the old or new arithmetic outside each timed request.
+Each launch on CPU 3 used 14 warmups, four settling requests, eight
+alternating pairs and four separate counter pairs. The second launch
+reversed the starting order. All 44 JSON T2 functions stayed installed.
+Other profiling ran on CPU 4. The paired savings were 2.3% (−9.3 to
+7.7%) and 7.4% (−9.3 to 15.3%). Both intervals include zero. This
+check leaves clock and collection variability in play. The switch
+is absent from the release build. See the [observations](arithmetic-switch-times.csv)
+and [paired intervals](arithmetic-switch-summary.csv).
+
+### Where the time went
+
+![Warmed CL-JSON paths after direct arithmetic](float-arithmetic-flames.svg)
+
+The [grouped paths](float-arithmetic-paths.csv) estimate user CPU
+time per request from separate two-request captures after warmup.
+The new captures had 2,849 EGCL samples and 1,223 SBCL samples.
+The earlier EGCL profile supplies the baseline. Collection is separate.
+Parsing numbers fell from 226 to 203 ms, including a drop from about
+47 to 25 ms in the float conversion path. SBCL took 34 ms for the
+whole parse. Other paths grew between captures. Treat these differences
+as estimates.
+
+Encoding association lists still cost **680 ms more** than in SBCL,
+including 214 ms in key strings. Decoding keys cost another **240 ms**
+more, including 163 ms in key conversion. These costs include the work
+of their callees.
+
+| Experiment | Times | Hardware counters | Paired results |
+| --- | --- | --- | --- |
+| Checked division | [Times](ratio-checked-times.csv) | [Counters](ratio-checked-counters.csv) | [Summary](ratio-checked-summary.csv) |
+| Direct division | [Times](ratio-direct-times.csv) | [Counters](ratio-direct-counters.csv) | [Summary](ratio-direct-summary.csv) |
+| Finite arithmetic | [Times](float-arithmetic-times.csv) | [Counters](float-arithmetic-counters.csv) | [Summary](float-arithmetic-summary.csv) |
 
 ## Direct string stream calls
 

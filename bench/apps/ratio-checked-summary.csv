@@ -1,0 +1,5 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Ratio factors A,9,Direct ranges,Checked division,0.029058,0.021234,0.001526,13.91481,26.811569,26.0695,27.709856,28.417841,27.323373,79.344006,85.445376
+Ratio factors B,9,Direct ranges,Checked division,0.028971,0.021527,0.001535,14.024104,25.69466,0.843338,26.814753,27.132235,27.251186,79.344008,85.445376
+CL-JSON A,6,Direct ranges,Checked division,2.888753,2.89653,1.42394,2.034166,-0.538232,-5.285258,4.742849,-0.530921,2.481273,1.032308,2.245045
+CL-JSON B,6,Direct ranges,Checked division,2.916308,2.895879,1.403512,2.063309,0.681864,-13.730458,7.759176,1.35038,3.630613,3.430272,5.56348

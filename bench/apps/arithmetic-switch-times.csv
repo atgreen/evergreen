@@ -1,0 +1,49 @@
+launch,phase,round,order,path,seconds,main_user_seconds,cpu3_mean_ghz,cycles,instructions,branches,calls
+A,timed,0,0,Baseline,3.015493,3.01,2.2917,,,,
+A,timed,0,1,Finite arithmetic,2.824853,2.81,2.2998,,,,
+A,timed,1,0,Finite arithmetic,2.909588,2.9,2.2967,,,,
+A,timed,1,1,Baseline,2.498423,2.49,2.6485,,,,
+A,timed,2,0,Baseline,3.022843,3.01,2.299,,,,
+A,timed,2,1,Finite arithmetic,2.78925,2.78,2.2994,,,,
+A,timed,3,0,Finite arithmetic,2.916035,2.91,2.3,,,,
+A,timed,3,1,Baseline,2.737316,2.73,2.4815,,,,
+A,timed,4,0,Baseline,2.842933,2.83,2.4325,,,,
+A,timed,4,1,Finite arithmetic,2.890375,2.88,2.298,,,,
+A,timed,5,0,Finite arithmetic,2.951913,2.94,2.2979,,,,
+A,timed,5,1,Baseline,2.700429,2.69,2.5761,,,,
+A,timed,6,0,Baseline,2.901369,2.89,2.2977,,,,
+A,timed,6,1,Finite arithmetic,2.709163,2.69,2.4819,,,,
+A,timed,7,0,Finite arithmetic,2.347971,2.34,2.7194,,,,
+A,timed,7,1,Baseline,3.02239,3.01,2.2995,,,,
+A,counters,0,0,Baseline,2.672208,2.66,2.4697,6580954467,23038366322,4888942714,283661754
+A,counters,0,1,Finite arithmetic,2.927688,2.92,2.2876,6657824425,23359726344,4934791608,286062114
+A,counters,1,0,Finite arithmetic,1.747595,1.74,3.84,6674310875,23052020627,4886342581,281839442
+A,counters,1,1,Baseline,3.013506,3.0,2.2861,6843035472,23588458297,4979445223,291228270
+A,counters,2,0,Baseline,2.629392,2.62,2.6192,6871520071,23465912519,4962365917,289804389
+A,counters,2,1,Finite arithmetic,2.886809,2.88,2.2912,6564833479,23172261995,4903086650,283255041
+A,counters,3,0,Finite arithmetic,2.787138,2.77,2.4185,6743165948,23433784696,4951945675,287210826
+A,counters,3,1,Baseline,2.418397,2.41,2.8086,6713212943,23212137541,4915835631,285828984
+B,timed,0,0,Finite arithmetic,2.521183,2.51,2.7213,,,,
+B,timed,0,1,Baseline,2.923982,2.91,2.3,,,,
+B,timed,1,0,Baseline,3.006429,3.0,2.2986,,,,
+B,timed,1,1,Finite arithmetic,2.743398,2.73,2.3435,,,,
+B,timed,2,0,Finite arithmetic,2.41146,2.4,2.9131,,,,
+B,timed,2,1,Baseline,2.889021,2.87,2.2984,,,,
+B,timed,3,0,Baseline,2.614413,2.6,2.7233,,,,
+B,timed,3,1,Finite arithmetic,2.856284,2.85,2.2958,,,,
+B,timed,4,0,Finite arithmetic,2.930911,2.92,2.2946,,,,
+B,timed,4,1,Baseline,2.573754,2.56,2.7311,,,,
+B,timed,5,0,Baseline,2.276117,2.26,3.1156,,,,
+B,timed,5,1,Finite arithmetic,2.215256,2.2,3.1801,,,,
+B,timed,6,0,Finite arithmetic,2.540512,2.53,2.5884,,,,
+B,timed,6,1,Baseline,2.997995,2.99,2.3,,,,
+B,timed,7,0,Baseline,2.882171,2.87,2.2988,,,,
+B,timed,7,1,Finite arithmetic,2.708119,2.7,2.5659,,,,
+B,counters,0,0,Finite arithmetic,2.459136,2.45,2.6928,6507581224,22696838418,4816412805,276501478
+B,counters,0,1,Baseline,2.728324,2.72,2.5664,6908579117,23440552464,4944621365,289021891
+B,counters,1,0,Baseline,2.345015,2.34,2.9601,6862603944,23132824802,4896197606,284798982
+B,counters,1,1,Finite arithmetic,2.57572,2.56,2.6333,6735259789,23244964764,4906554497,284068016
+B,counters,2,0,Finite arithmetic,2.30757,2.3,2.9762,6784660973,23128702944,4890668325,282644246
+B,counters,2,1,Baseline,2.659447,2.65,2.5673,6801145661,23261256598,4914485246,286214796
+B,counters,3,0,Baseline,2.502665,2.5,2.8239,7036079151,23515501600,4961961705,290170413
+B,counters,3,1,Finite arithmetic,2.686928,2.67,2.4857,6521502068,22875117904,4844140595,278668742

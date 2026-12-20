@@ -1,0 +1,55 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Ratio factors A,0,0,Direct ranges,0.044467,0.05,1.8
+Ratio factors A,0,1,Direct division,0.008921,0.01,
+Ratio factors A,0,2,SBCL,0.001539,0.0,
+Ratio factors A,1,0,Direct ranges,0.028985,0.02,4.8
+Ratio factors A,1,1,SBCL,0.001501,0.0,
+Ratio factors A,1,2,Direct division,0.008709,0.01,
+Ratio factors A,2,0,SBCL,0.001548,0.0,
+Ratio factors A,2,1,Direct ranges,0.029628,0.03,4.8
+Ratio factors A,2,2,Direct division,0.008343,0.0,
+Ratio factors A,3,0,SBCL,0.001453,0.0,
+Ratio factors A,3,1,Direct division,0.008326,0.01,
+Ratio factors A,3,2,Direct ranges,0.029043,0.03,4.8
+Ratio factors A,4,0,Direct division,0.008561,0.01,
+Ratio factors A,4,1,SBCL,0.001541,0.0,
+Ratio factors A,4,2,Direct ranges,0.029652,0.03,
+Ratio factors A,5,0,Direct division,0.008528,0.01,
+Ratio factors A,5,1,Direct ranges,0.02896,0.03,
+Ratio factors A,5,2,SBCL,0.001576,0.0,
+Ratio factors A,6,0,Direct ranges,0.02899,0.03,4.8
+Ratio factors A,6,1,Direct division,0.008638,0.01,
+Ratio factors A,6,2,SBCL,0.001545,0.0,
+Ratio factors A,7,0,Direct ranges,0.02976,0.02,4.8
+Ratio factors A,7,1,SBCL,0.001505,0.0,
+Ratio factors A,7,2,Direct division,0.008532,0.0,
+Ratio factors A,8,0,SBCL,0.001381,0.01,
+Ratio factors A,8,1,Direct ranges,0.029018,0.03,4.8
+Ratio factors A,8,2,Direct division,0.008587,0.01,
+Ratio factors B,0,0,SBCL,0.003493,0.0,
+Ratio factors B,0,1,Direct division,0.020593,0.02,1.8
+Ratio factors B,0,2,Direct ranges,0.030278,0.03,
+Ratio factors B,1,0,SBCL,0.001509,0.01,
+Ratio factors B,1,1,Direct ranges,0.029029,0.03,4.8
+Ratio factors B,1,2,Direct division,0.008914,0.01,
+Ratio factors B,2,0,Direct ranges,0.028927,0.03,4.8
+Ratio factors B,2,1,SBCL,0.001292,0.0,
+Ratio factors B,2,2,Direct division,0.008929,0.01,
+Ratio factors B,3,0,Direct ranges,0.028733,0.03,4.8
+Ratio factors B,3,1,Direct division,0.008687,0.01,
+Ratio factors B,3,2,SBCL,0.001583,0.0,
+Ratio factors B,4,0,Direct division,0.00869,0.0,
+Ratio factors B,4,1,Direct ranges,0.029367,0.03,4.8
+Ratio factors B,4,2,SBCL,0.001511,0.0,
+Ratio factors B,5,0,Direct division,0.00869,0.01,
+Ratio factors B,5,1,SBCL,0.001372,0.0,
+Ratio factors B,5,2,Direct ranges,0.028845,0.03,
+Ratio factors B,6,0,SBCL,0.001531,0.0,
+Ratio factors B,6,1,Direct division,0.008593,0.01,4.8
+Ratio factors B,6,2,Direct ranges,0.029391,0.03,
+Ratio factors B,7,0,SBCL,0.00149,0.0,
+Ratio factors B,7,1,Direct ranges,0.028988,0.02,4.8
+Ratio factors B,7,2,Direct division,0.00872,0.01,
+Ratio factors B,8,0,Direct ranges,0.029366,0.03,4.8
+Ratio factors B,8,1,SBCL,0.001522,0.0,
+Ratio factors B,8,2,Direct division,0.008643,0.01,
