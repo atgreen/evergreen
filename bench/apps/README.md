@@ -1,6 +1,8 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [package search](#reusing-the-package-symbol-snapshot),
+New results appear first. Jump to [latest warmed runs](#warmed-applications-after-the-saved-call-fix),
+[CL-JSON lookup trials](#cl-json-lookup-and-character-trials),
+[package search](#reusing-the-package-symbol-snapshot),
 [byte stores in T2](#using-proven-byte-ranges-in-t2),
 [direct branch comparison](#direct-type-branches-compared-with-sbcl),
 [direct type branches](#direct-type-branches-in-t1-helpers),
@@ -32,6 +34,89 @@ New results appear first. Jump to [package search](#reusing-the-package-symbol-s
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Warmed applications after the saved-call fix
+
+![EGCL before and after the saved-call fix compared with SBCL](spread-check-speed.svg)
+
+**CL-JSON took 3.060 s versus 1.431 s for SBCL.** Reaching twice
+SBCL's median would take another 198 ms off this run, or 6.5%.
+[The fix](https://github.com/atgreen/evergreen/pull/1557) lets the
+compiler handle a computed producer of multiple values without jumping
+to a missing label. All three timing intervals include zero.
+
+Clock speed matters here. Across the 12 CL-JSON rounds the unchanged
+baseline ranged from 1.57 to 3.24 s. Its fastest request averaged
+4.75 GHz and its slowest about 2.3 GHz. The two separate counter passes
+showed a persistent difference in work. EGCL retired about 24.7 billion
+instructions and made 298–299 million calls per request. SBCL retired
+8.8 billion instructions and made about 146 million calls.
+
+[Individual timings](spread-check-times.csv) include mean CPU 4 clock
+samples taken every 50 ms when available. Times are unadjusted.
+[Hardware counts](spread-check-counters.csv) and the
+[summary](spread-check-summary.csv) compare `626b76f2`, the fix in
+`1e953ebd` (merged as `79900d61`) and SBCL 2.6.11 on shared x86-64
+Linux. Each workload used fresh processes, with 12 warmups for JSON,
+116 for CL-PPCRE and 18 for Babel, followed by three settling requests.
+Both EGCL builds had the same 44 JSON functions, 53 regex functions
+or eight Babel converters in T2. Installed code stayed stable through
+timing and both counter passes. The 95% intervals use 10,000 resamples
+of paired rounds within each workload's single launch.
+
+## CL-JSON lookup and character trials
+
+![CL-JSON lookup and character experiments compared with matched SBCL](lookup-trials-speed.svg)
+
+**None of these trials established a repeatable speedup.** The
+[production comparison](#reusing-the-package-symbol-snapshot) was
+2.10× SBCL. In the seven comparisons here, unchanged EGCL ranged
+from 1.95× to 2.17× SBCL on the shared host. A single launch below
+2× is insufficient to establish that milestone.
+
+* **Case and names** inlined ASCII case conversion and loaded symbol
+  names from validated heap symbols. SBCL can read the name directly.
+  EGCL needs a fallback for pinned symbols, NIL and other inputs.
+  Cycles fell 1.0–2.8%, but the elapsed changes disagreed across
+  launches. Both estimates include considerable uncertainty.
+* **Folded address** used five additional address bits to choose
+  among the same 32 dynamic variable cache entries. A shift and XOR
+  replaced some collisions with others. In B, the symbol path added
+  an estimated 540 million instructions and total cycles rose 4–5%.
+* **More slots** increased capacity to 512 in an isolated build.
+  Branch samples suggested 2.7 million fewer calls into the symbol
+  helper. Overall instructions fell just 0.7% and cycles rose 0.5–1.2%.
+  The production layout remains unchanged.
+* **Function lookup** used the current function binding for ordinary
+  symbols while preserving compiler session overrides. Cycles rose
+  on three of four passes and the paired elapsed estimates were
+  11.0% and 4.3% slower. Both intervals include zero.
+
+### Why the fastest function lookup was rejected
+
+In `STREAM-ARRAY-MEMBER-ENCODER`, SBCL loads a reference, reads the
+current function at offset 9, then tests for an unbound function.
+EGCL asks the compiler to look up `#'encode-json`. The matched profile
+attributed about 81 ms across the round trip to `TARGET-FDEFINITION`,
+including 56 ms under this caller.
+
+A first attempt bypassed the compiler and reached 1.97× and 2.12×
+SBCL. It returned the runtime definition while expanding a macro
+inside a different compilation session. **Those results are excluded
+from the chart because the implementation was incorrect.** The fourth
+trial above passed that test and preserved captured functions across
+redefinition and collection.
+
+[Individual timings](lookup-trials-times.csv), [counters](lookup-trials-counters.csv)
+and [summary](lookup-trials-summary.csv) use the standard CL-JSON
+round trip. The first two trials compare with `4dc0d681`.
+The other trials compare with the package change in `5ca8b16b`.
+All used SBCL 2.6.11 and x86-64 Linux. Each comparison warmed for
+12 requests, settled for three and rotated through all three builds
+on CPU 4 for six rounds. Both EGCL processes had the same 44 JSON T2
+functions and stable installed code through two separate counter
+passes. Intervals resample paired rounds within a launch 10,000
+times. They do not account for variation between processes.
 
 ## Reusing the package symbol snapshot
 
