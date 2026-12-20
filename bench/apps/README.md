@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [byte stores in T2](#using-proven-byte-ranges-in-t2),
+New results appear first. Jump to [package search](#reusing-the-package-symbol-snapshot),
+[byte stores in T2](#using-proven-byte-ranges-in-t2),
 [direct branch comparison](#direct-type-branches-compared-with-sbcl),
 [direct type branches](#direct-type-branches-in-t1-helpers),
 [control dispatch and string copying](#shorter-control-dispatch-and-string-copying),
@@ -31,6 +32,49 @@ New results appear first. Jump to [byte stores in T2](#using-proven-byte-ranges-
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Reusing the package symbol snapshot
+
+![Warmed package search and three application controls](package-search-speed.svg)
+
+**Searching a package with CL-PPCRE ran 3.4× faster** after
+removing a second duplicate check and sort. Across two launches,
+medians fell from 883 and 888 ms to 259 and 257 ms. SBCL took 9.9
+and 12.4 ms. This closed 71–72% of the elapsed gap. The remaining
+20.8–26.2× gap includes one sort and a lookup for each symbol's
+status. SBCL's `PACKAGE-ITER-STEP` advances an index through the
+package table.
+
+The [search workload](package-search-run.lisp) uses CL-PPCRE's
+`REGEX-APROPOS-LIST` on a separate package containing 2,048 symbols.
+Each request checks 512 matches on each of 48 searches. Use the
+regular CL-PPCRE setup with this file in place of its run file.
+
+In a warmed EGCL profile, about 411 of 925 ms followed the calls
+from `TARGET-PACKAGE-SYMBOLS` through `DELETE-DUPLICATES` to
+`%MEMBER`. The resident library had already filtered, deduplicated
+and sorted the symbols. Rechecking every pair of distinct symbols
+could take **100.6 million comparisons** in one request. The new
+code reuses the library result. The keyword registry and host
+compiler keep their own enumeration paths. Four counter passes
+showed 76.3–76.4% fewer instructions and 70.5–71.3% fewer cycles.
+
+**The regular benchmarks showed no clear time savings.** CL-JSON
+took 2.987 s versus 1.422 s for SBCL, 142 ms above twice SBCL.
+Its median fell 21 ms but the median of the paired changes was
+6.0% slower. The interval spans both directions. Cycles rose 2.37%
+in one pass and fell 1.09% in the other. The ordinary CL-PPCRE and
+Babel workloads each changed by less than 0.4% in paired time.
+
+[Times](package-search-times.csv), [counters](package-search-counters.csv)
+and [summary](package-search-summary.csv) compare `4dc0d681`, the
+change in `5ca8b16b` and SBCL 2.6.11 on shared x86-64 Linux. The two
+search launches reversed process order. All three implementations
+rotated on CPU 4 after warmup and three settling requests. Each EGCL
+pair had matching application T2 functions and stable installed code
+through timing and counter collection. The 95% intervals resample
+paired rounds 10,000 times within each launch. They do not measure
+variation across fresh processes.
 
 ## Using proven byte ranges in T2
 
