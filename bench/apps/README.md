@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [small strings and structures](#small-strings-and-structures),
+New results appear first. Jump to [control dispatch and symbol reads](#control-dispatch-and-symbol-reads),
+[small strings and structures](#small-strings-and-structures),
 [local exits across special bindings](#local-exits-across-special-bindings),
 [live T1 stack maps and shorter tag checks](#live-t1-stack-maps-and-shorter-tag-checks),
 [ratio conversion and finite arithmetic](#ratio-conversion-and-finite-arithmetic),
@@ -49,6 +50,75 @@ New results appear first. Jump to [small strings and structures](#small-strings-
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Control dispatch and symbol reads
+
+**Neither experiment closed the CL-JSON gap.** Both used the
+[small allocation changes](#small-strings-and-structures) on main
+(`c451267de`, labeled *Paired stores*) as the starting point.
+The changes below stayed experimental. The latest accepted result
+remains **2.716 seconds versus 1.424 for SBCL** at comparable clocks.
+
+### Calling the selected handler directly
+
+![Paired speed changes from direct control handlers](direct-entries-speed.svg)
+
+The [matched stacks](paired-stores-flames.svg) led from writing
+an alist member to establishing and restoring restarts. In the
+[restart workload](restart-rows.lisp), EGCL's installed
+`BOUNDED-FIELD` calls through `[r15+0xa0]` at both +0x6c7 and +0x6e1.
+The shared dispatcher saves six registers and reserves roughly
+1,000 bytes of stack before selecting a handler. SBCL restores the
+restart list and binding stack pointer directly with stores to
+`[r13+488]` and `[r13+16]`.
+
+The trial selected handlers at compile time. Those calls now use
+`[r15+0x258]` and `[r15+0x218]`. The unwind at +0x106d still goes
+through the shared dispatcher. Restart validation saved **10.0%
+and 7.9%** across two fresh launches, with 6.6% fewer instructions.
+CL-JSON used 1.8% and 0.3% more cycles. Its timing intervals include
+both gains and losses. Neither Babel nor CL-PPCRE showed a clear win.
+
+To isolate the dispatch choice, we switched the entry pointers
+between requests in one process, keeping the installed Lisp code
+fixed. We reversed the starting order in the second launch. Restart
+validation saved 9.4% and 9.8%. CL-JSON saved an estimated 1.0% and
+3.8%, with intervals spanning zero and cycle savings of 1.2% and
+0.04%. The evidence for adding 19 runtime entries and changing the
+ABI is weak outside restart-heavy code.
+
+The [fresh-process timings](direct-entries-times.csv),
+[counters](direct-entries-counters.csv) and
+[summary](direct-entries-summary.csv) include SBCL. The
+[same-process timings](in-process-times.csv),
+[counters](in-process-counters.csv) and [summary](in-process-summary.csv)
+compare only the two EGCL paths on CPU 2.
+
+### Keeping a second symbol in each cache slot
+
+![Paired speed changes with a second cached symbol](second-slot-speed.svg)
+
+Alternating reads of two symbols can evict each other. The trial
+checked a second identity on a miss and invalidated cached values on
+writes, binding restoration and collection. In the first JSON launch,
+sampled calls to `%RESIDENT-VALUE` fell from an estimated 4.24 million
+to 2.34 million. Calls to `symbol_cell` fell from 13.52 million to
+11.32 million. Those counts come from sampled branches in launch A.
+
+**CL-PPCRE slowed 2.3%** in its one launch. CL-JSON used 2.1% and
+1.1% more cycles. Babel and restart validation barely changed.
+The extra lookup did too little for the applications to justify
+keeping it. See the [timings](second-slot-times.csv),
+[counters](second-slot-counters.csv) and [summary](second-slot-summary.csv).
+
+Both charts use warmed runs on CPU 4 of the same shared x86-64 Linux
+host. A and B are separate launches. We rotated and reversed the order
+of EGCL, the trial and SBCL. We checked stable T2 coverage after 12
+JSON, 18 restart or Babel, and 116 CL-PPCRE warmups. Each chart shows
+the median time saved within rounds and the median ratio to SBCL.
+The 95% intervals resample paired changes within each launch 10,000
+times. The summaries also give separate medians. Counter passes ran
+separately from timing.
 
 ## Small strings and structures
 

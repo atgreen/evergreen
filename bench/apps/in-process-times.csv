@@ -1,0 +1,97 @@
+workload,launch,round,order,entry,seconds,cpu2_mean_ghz
+CL-JSON,A,0,0,Shared,2.425274,2.5958
+CL-JSON,A,0,1,Direct,2.676196,2.3
+CL-JSON,A,1,0,Direct,2.72873,2.2902
+CL-JSON,A,1,1,Shared,2.662038,2.2991
+CL-JSON,A,2,0,Shared,2.736474,2.3
+CL-JSON,A,2,1,Direct,2.589175,2.3
+CL-JSON,A,3,0,Direct,2.184917,2.9249
+CL-JSON,A,3,1,Shared,2.160719,2.8186
+CL-JSON,A,4,0,Shared,2.743602,2.2978
+CL-JSON,A,4,1,Direct,2.343935,2.617
+CL-JSON,A,5,0,Direct,2.337607,2.7837
+CL-JSON,A,5,1,Shared,2.713376,2.2998
+CL-JSON,A,6,0,Shared,2.693914,2.2971
+CL-JSON,A,6,1,Direct,2.495317,2.5502
+CL-JSON,A,7,0,Direct,2.628615,2.2992
+CL-JSON,A,7,1,Shared,2.733308,2.2995
+CL-JSON,A,8,0,Shared,2.086926,2.8979
+CL-JSON,A,8,1,Direct,2.73556,2.299
+CL-JSON,A,9,0,Direct,2.583548,2.2999
+CL-JSON,A,9,1,Shared,2.488591,2.602
+CL-JSON,A,10,0,Shared,2.048844,3.0633
+CL-JSON,A,10,1,Direct,2.558379,2.4462
+CL-JSON,A,11,0,Direct,2.703595,2.298
+CL-JSON,A,11,1,Shared,2.789823,2.298
+Restart rows,A,0,0,Shared,0.013714,1.8
+Restart rows,A,0,1,Direct,0.009435,
+Restart rows,A,1,0,Direct,0.005566,
+Restart rows,A,1,1,Shared,0.005145,
+Restart rows,A,2,0,Shared,0.005993,
+Restart rows,A,2,1,Direct,0.00459,
+Restart rows,A,3,0,Direct,0.004724,
+Restart rows,A,3,1,Shared,0.005218,
+Restart rows,A,4,0,Shared,0.004992,4.8
+Restart rows,A,4,1,Direct,0.004708,
+Restart rows,A,5,0,Direct,0.004671,
+Restart rows,A,5,1,Shared,0.005086,
+Restart rows,A,6,0,Shared,0.005143,
+Restart rows,A,6,1,Direct,0.004504,
+Restart rows,A,7,0,Direct,0.004478,
+Restart rows,A,7,1,Shared,0.005724,
+Restart rows,A,8,0,Shared,0.00517,
+Restart rows,A,8,1,Direct,0.004678,
+Restart rows,A,9,0,Direct,0.00471,4.7809
+Restart rows,A,9,1,Shared,0.005198,
+Restart rows,A,10,0,Shared,0.00515,
+Restart rows,A,10,1,Direct,0.004693,
+Restart rows,A,11,0,Direct,0.004686,
+Restart rows,A,11,1,Shared,0.004902,
+CL-JSON,B,0,0,Direct,2.376351,2.6477
+CL-JSON,B,0,1,Shared,1.963863,3.3128
+CL-JSON,B,1,0,Shared,2.819306,2.2953
+CL-JSON,B,1,1,Direct,2.685079,2.2994
+CL-JSON,B,2,0,Direct,2.590458,2.4898
+CL-JSON,B,2,1,Shared,2.666955,2.2987
+CL-JSON,B,3,0,Shared,2.86967,2.2985
+CL-JSON,B,3,1,Direct,2.645995,2.2967
+CL-JSON,B,4,0,Direct,2.394411,2.7604
+CL-JSON,B,4,1,Shared,2.741385,2.2975
+CL-JSON,B,5,0,Shared,2.912414,2.2987
+CL-JSON,B,5,1,Direct,2.74978,2.2968
+CL-JSON,B,6,0,Direct,2.410798,2.6492
+CL-JSON,B,6,1,Shared,2.194309,2.9832
+CL-JSON,B,7,0,Shared,2.716996,2.3
+CL-JSON,B,7,1,Direct,2.31795,2.8338
+CL-JSON,B,8,0,Direct,2.647897,2.3
+CL-JSON,B,8,1,Shared,2.863527,2.2974
+CL-JSON,B,9,0,Shared,2.375671,2.6175
+CL-JSON,B,9,1,Direct,2.639488,2.4391
+CL-JSON,B,10,0,Direct,2.71293,2.2953
+CL-JSON,B,10,1,Shared,2.507958,2.642
+CL-JSON,B,11,0,Shared,2.614516,2.4427
+CL-JSON,B,11,1,Direct,2.818714,2.299
+Restart rows,B,0,0,Direct,0.011823,1.8
+Restart rows,B,0,1,Shared,0.012885,
+Restart rows,B,1,0,Shared,0.012995,
+Restart rows,B,1,1,Direct,0.011398,
+Restart rows,B,2,0,Direct,0.011205,2.3
+Restart rows,B,2,1,Shared,0.010217,
+Restart rows,B,3,0,Shared,0.01021,
+Restart rows,B,3,1,Direct,0.009157,
+Restart rows,B,4,0,Direct,0.008995,
+Restart rows,B,4,1,Shared,0.010225,2.3
+Restart rows,B,5,0,Shared,0.010203,
+Restart rows,B,5,1,Direct,0.009221,
+Restart rows,B,6,0,Direct,0.009168,
+Restart rows,B,6,1,Shared,0.009997,
+Restart rows,B,7,0,Shared,0.01018,2.3
+Restart rows,B,7,1,Direct,0.01015,
+Restart rows,B,8,0,Direct,0.009173,
+Restart rows,B,8,1,Shared,0.010279,
+Restart rows,B,9,0,Shared,0.010098,
+Restart rows,B,9,1,Direct,0.009178,2.3
+Restart rows,B,10,0,Direct,0.009174,
+Restart rows,B,10,1,Shared,0.010185,
+Restart rows,B,11,0,Shared,0.010292,
+Restart rows,B,11,1,Direct,0.009152,
