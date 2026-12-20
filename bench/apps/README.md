@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [ratio conversion and finite arithmetic](#ratio-conversion-and-finite-arithmetic),
+New results appear first. Jump to [live T1 stack maps and shorter tag checks](#live-t1-stack-maps-and-shorter-tag-checks),
+[ratio conversion and finite arithmetic](#ratio-conversion-and-finite-arithmetic),
 [direct stream calls](#direct-string-stream-calls),
 [T1 copy forwarding](#forwarding-temporary-copies-in-t1),
 [runtime handlers](#splitting-runtime-handlers),
@@ -46,6 +47,150 @@ New results appear first. Jump to [ratio conversion and finite arithmetic](#rati
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Live T1 stack maps and shorter tag checks
+
+**Warmed CL-JSON took 2.882 s against SBCL’s 1.418 s at similar CPU
+speeds.** That is **2.03×**. EGCL needs to save another 47 ms to reach
+2× on this sample and 1.46 s to reach parity. The combined prototype
+had reached 1.96×. The [merged compiler](https://github.com/atgreen/evergreen/pull/1572)
+did not repeat that result.
+
+![Warmed timings for the merged compiler, the prior compiler and SBCL](verified-frames-speed.svg)
+
+The chart includes all nine rounds per launch. The raw ratios were
+1.84× and 2.34×. This shared machine changed CPU speed between
+requests on the same core. To compare similar speeds we selected
+rounds where EGCL and SBCL each averaged within 3% of 2.3 GHz.
+Four of 18 rounds qualified, with only one matching all three builds.
+The headline uses the ratio of the two medians in those four rounds.
+The small sample leaves considerable uncertainty.
+
+* **CL-JSON** used 0.8% and 1.6% fewer cycles. Paired time fell 2.8%
+  in A and rose 0.1% in B. Instructions fell 1.6% in A and rose 1.0%
+  in B. Both elapsed time intervals include zero.
+* **CL-PPCRE** used 7.2% fewer cycles and 4.1% fewer instructions.
+  The paired time saving of 7.3% has a wide interval ranging from
+  36.4% slower to 7.9% faster.
+* **Babel UTF-8/16** saved 0.4% in paired time and 0.7% in cycles.
+  SBCL remains 2.47× as fast. The field reader retired 2.2% fewer
+  instructions in both launches with no clear timing change.
+
+### Where time remains
+
+![Matched CL-JSON call paths in the merged EGCL and SBCL](verified-frames-flames.svg)
+
+The [path breakdown](verified-frames-paths.csv) uses main-thread user
+CPU time per request. Each process warmed for 14 requests, ran one
+counter pass, then ran twice under sampling. EGCL had 44 application
+T2 bodies installed throughout sampling. We found RUN in 2,346 of
+2,349 EGCL samples and 1,037 of 1,040 SBCL samples. The chart shows
+inclusive stacks. The table separates collection and assigns each
+sample to one terminal group. The baseline column reuses the prior
+profile. Clock speed can vary between profiles. Use these times to
+rank costs and the separate release timings above to assess speed.
+
+Writing association lists took 824 ms against 242 ms. The largest
+part of that gap was writing member values and the surrounding work
+(438 vs 123 ms), followed by turning keys into strings (247 vs 73 ms).
+Within member values, writing numbers took 138 vs 28 ms. EGCL spent
+56 ms extracting decimal digits under the fixed-point formatter.
+The largest single EGCL function across the request was the runtime
+control dispatcher at 188 ms excluding its callees.
+
+In launch A, estimated T1 stack writes fell from 1,052 to 760 million.
+The longer tag checks fell from 318 to 29 million. Calls to
+`%RESIDENT-VALUE` rose from 4.6 to 9.0 million, including a rise from
+0.5 to 4.4 million in `DECODE-JSON-STRING`. SBCL loads a thread slot by
+offset there. EGCL masks the symbol address, compares the cached
+identity and calls a helper on a miss. In the separate profile, the
+helper took 42 ms across the request and had no samples under that
+string reader. This is another example of
+[process variation](#symbol-reads-across-fresh-processes).
+
+### The combined prototype
+
+![Warmed timings before finalizing the stack map implementation](combined-frames-speed.svg)
+
+The [prototype](combined-frames-summary.csv) also forwards temporary
+copies in small T1 helpers. It reduced CL-JSON cycles by 3.3% and 7.2%
+and instructions by 3.4% and 4.9%. Paired elapsed time fell 3.4% and
+7.4% with both intervals spanning zero. Five pairs near 2.3 GHz gave
+2.773 s against 1.413 s. The final version passes the stack map planner
+explicitly and uses shared control-flow analysis. We rebuilt it and
+repeated the measurements in fresh processes.
+
+### What the compiler removed
+
+The [prior JSON profiles](float-arithmetic-flames.svg) show that string
+decoding and the object writer both contribute to the gap. On the key
+writer path, `WRITE-JSON-CHARS` searches a list using `%RASSOC-EQ`.
+SBCL subtracts a tag with LEA and tests the low bits. EGCL uses that
+sequence for some T2 guards. The shared emitter still copied the
+value, masked it and compared it. Here is the character test at
+entry to the installed T2 function. The value in RAX is preserved.
+
+```asm
+Prior EGCL                   Shorter tag check
+movl %eax,%r11d              leal -9(%rax),%r11d
+andl $0xf,%r11d              testb $0xf,%r11b
+cmpl $9,%r11d
+jne  other                   jne   other
+```
+
+The [tag trial](tag-tests-speed.svg) kept the original sequence where
+the loader checks the bytes of an indirect call guard. Across launch
+A, branch samples put the old three-instruction sequence at 325 million
+executions before and 32 million after. That predicts about 293 million
+fewer instructions. Separate hardware counters recorded 297 and
+288 million fewer instructions. In B, calls rose by 9.2 million and
+the trial retired 216 million **more** instructions per request.
+Paired elapsed time rose 0.8% and 5.0%, with both intervals spanning
+zero. On CL-PPCRE it fell 2.4% with wide uncertainty. Babel saved 0.3%.
+
+The [stack map trial](saved-t1-roots-speed.svg) asked which frame
+slots must be visible to the garbage collector. EGCL clears 27 slots
+at entry to the T2 character reader. SBCL reserves a larger frame
+and skips the stores. EGCL's 351 operations include handlers
+for escapes and restarts. These require care on transfers of control.
+We left that function unchanged and tested the same cost across
+fixed-arity T1 library helpers with simpler control flow.
+
+For eligible helpers the compiler uses the live inputs at a poll and
+the values surviving a call. The call result does not yet exist when
+the callee can collect. The entry to `%CHAR-UPCASE` lost six vector
+stores and a scalar clear. `%NONSPACE-P` lost seven vector stores and
+a scalar clear. In JSON A, estimated T1 stack writes fell from
+1.14 billion to 848 million, including a drop from 332 to 155 million
+vector writes. Estimated calls to the variable reader
+`%RESIDENT-VALUE` also fell from 8.1 to 4.5 million. That count
+[varies independently between processes](#symbol-reads-across-fresh-processes).
+
+JSON cycles fell 1.6% and 2.4%. Paired elapsed time rose 4.6% in A
+and fell 5.9% in B. CL-PPCRE and Babel saved 0.7% and 0.2% in paired
+time with both intervals spanning zero. The eight T2 converter bodies
+in Babel matched in size. Their instruction counts were effectively
+unchanged at the application level.
+
+### About the measurements
+
+Each experiment starts three fresh processes on shared x86-64 Linux.
+The baseline is the arithmetic change at 504611460. The final
+compiler is ff0c7b981. The workloads use
+the same inputs and result checks. Timings rotate the builds on CPU 4
+after three settling requests. Hardware counters come from two more
+passes in opposite order. Branch estimates use two additional requests
+per EGCL build in JSON A. Paired changes use the median percentage
+saved per round and 10,000 paired bootstrap resamples with seed 5066.
+Elapsed ratios use independent medians and can move in the opposite
+direction. These intervals measure variation within a launch.
+
+| Experiment | Time and clock samples | Counters | Paired changes and intervals |
+| --- | --- | --- | --- |
+| Shorter tags | [Times](tag-tests-times.csv) | [Counters](tag-tests-counters.csv) | [Summary](tag-tests-summary.csv) |
+| Sparse T1 frames | [Times](saved-t1-roots-times.csv) | [Counters](saved-t1-roots-counters.csv) | [Summary](saved-t1-roots-summary.csv) |
+| Combined prototype | [Times](combined-frames-times.csv) | [Counters](combined-frames-counters.csv) | [Summary](combined-frames-summary.csv) |
+| Merged compiler | [Times](verified-frames-times.csv) | [Counters](verified-frames-counters.csv) | [Summary](verified-frames-summary.csv) |
 
 ## Ratio conversion and finite arithmetic
 

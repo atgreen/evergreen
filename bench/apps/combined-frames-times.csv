@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Finite arithmetic,0.168092,0.17,2.1333
+Babel UTF-8/16,0,1,Combined compiler,0.159494,0.16,2.2946
+Babel UTF-8/16,0,2,SBCL,0.075888,0.06,2.3
+Babel UTF-8/16,1,0,Finite arithmetic,0.159816,0.16,2.2881
+Babel UTF-8/16,1,1,SBCL,0.065029,0.06,2.3
+Babel UTF-8/16,1,2,Combined compiler,0.15922,0.16,2.2813
+Babel UTF-8/16,2,0,SBCL,0.065009,0.06,2.2701
+Babel UTF-8/16,2,1,Finite arithmetic,0.161827,0.16,2.2644
+Babel UTF-8/16,2,2,Combined compiler,0.161435,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.060927,0.06,2.2595
+Babel UTF-8/16,3,1,Combined compiler,0.159606,0.16,2.3
+Babel UTF-8/16,3,2,Finite arithmetic,0.159861,0.16,2.2932
+Babel UTF-8/16,4,0,Combined compiler,0.159224,0.16,2.2717
+Babel UTF-8/16,4,1,SBCL,0.062556,0.06,2.3
+Babel UTF-8/16,4,2,Finite arithmetic,0.159815,0.16,2.3
+Babel UTF-8/16,5,0,Combined compiler,0.159039,0.15,2.3
+Babel UTF-8/16,5,1,Finite arithmetic,0.159564,0.16,2.2826
+Babel UTF-8/16,5,2,SBCL,0.062766,0.06,2.3
+Babel UTF-8/16,6,0,Finite arithmetic,0.161804,0.16,2.3
+Babel UTF-8/16,6,1,Combined compiler,0.162155,0.17,2.29
+Babel UTF-8/16,6,2,SBCL,0.064212,0.06,2.3
+Babel UTF-8/16,7,0,Finite arithmetic,0.159829,0.16,2.2805
+Babel UTF-8/16,7,1,SBCL,0.060995,0.06,2.2262
+Babel UTF-8/16,7,2,Combined compiler,0.159943,0.15,2.2664
+Babel UTF-8/16,8,0,SBCL,0.079628,0.06,2.3
+Babel UTF-8/16,8,1,Finite arithmetic,0.159739,0.15,2.2917
+Babel UTF-8/16,8,2,Combined compiler,0.162231,0.17,2.2907
+CL-JSON A,0,0,Finite arithmetic,1.939799,1.93,3.5499
+CL-JSON A,0,1,Combined compiler,2.624699,2.61,2.4411
+CL-JSON A,0,2,SBCL,1.424212,1.12,2.2947
+CL-JSON A,1,0,Finite arithmetic,2.851175,2.84,2.2996
+CL-JSON A,1,1,SBCL,1.425134,1.13,2.2902
+CL-JSON A,1,2,Combined compiler,2.60405,2.6,2.4414
+CL-JSON A,2,0,SBCL,1.409588,1.1,2.2925
+CL-JSON A,2,1,Finite arithmetic,2.827484,2.82,2.2971
+CL-JSON A,2,2,Combined compiler,2.724632,2.71,2.2998
+CL-JSON A,3,0,SBCL,1.411087,1.14,2.3
+CL-JSON A,3,1,Combined compiler,2.78555,2.78,2.2943
+CL-JSON A,3,2,Finite arithmetic,2.877891,2.86,2.2967
+CL-JSON A,4,0,Combined compiler,2.456435,2.45,2.5036
+CL-JSON A,4,1,SBCL,1.413731,1.1,2.2931
+CL-JSON A,4,2,Finite arithmetic,2.789401,2.79,2.2972
+CL-JSON A,5,0,Combined compiler,2.773327,2.76,2.2974
+CL-JSON A,5,1,Finite arithmetic,2.860925,2.85,2.2973
+CL-JSON A,5,2,SBCL,1.412797,1.12,2.2912
+CL-JSON B,0,0,SBCL,1.447245,1.13,2.2694
+CL-JSON B,0,1,Combined compiler,2.60278,2.58,2.4871
+CL-JSON B,0,2,Finite arithmetic,2.563045,2.56,2.7769
+CL-JSON B,1,0,SBCL,1.331511,1.06,2.4728
+CL-JSON B,1,1,Finite arithmetic,2.653119,2.64,2.632
+CL-JSON B,1,2,Combined compiler,2.429094,2.42,2.6557
+CL-JSON B,2,0,Finite arithmetic,2.958179,2.95,2.2988
+CL-JSON B,2,1,SBCL,1.243302,0.98,2.6871
+CL-JSON B,2,2,Combined compiler,2.738069,2.73,2.2956
+CL-JSON B,3,0,Finite arithmetic,3.022899,3.01,2.2973
+CL-JSON B,3,1,Combined compiler,2.798614,2.79,2.2974
+CL-JSON B,3,2,SBCL,1.429406,1.12,2.2993
+CL-JSON B,4,0,Combined compiler,2.692817,2.68,2.2994
+CL-JSON B,4,1,Finite arithmetic,2.374992,2.37,2.8224
+CL-JSON B,4,2,SBCL,1.426739,1.11,2.297
+CL-JSON B,5,0,Combined compiler,2.782228,2.78,2.2991
+CL-JSON B,5,1,SBCL,1.039948,0.81,3.4731
+CL-JSON B,5,2,Finite arithmetic,3.005197,2.99,2.2982
+CL-PPCRE,0,0,Finite arithmetic,0.403147,0.4,4.8
+CL-PPCRE,0,1,Combined compiler,0.542606,0.53,3.1988
+CL-PPCRE,0,2,SBCL,0.210234,0.2,2.3
+CL-PPCRE,1,0,Finite arithmetic,0.429282,0.43,4.4741
+CL-PPCRE,1,1,SBCL,0.106048,0.11,4.8
+CL-PPCRE,1,2,Combined compiler,0.664774,0.67,2.6459
+CL-PPCRE,2,0,SBCL,0.210548,0.21,2.3
+CL-PPCRE,2,1,Finite arithmetic,0.804479,0.8,2.296
+CL-PPCRE,2,2,Combined compiler,0.776709,0.77,2.2948
+CL-PPCRE,3,0,SBCL,0.212102,0.21,2.3
+CL-PPCRE,3,1,Combined compiler,0.780465,0.77,2.2928
+CL-PPCRE,3,2,Finite arithmetic,0.575198,0.57,3.2091
+CL-PPCRE,4,0,Combined compiler,0.668358,0.67,2.6492
+CL-PPCRE,4,1,SBCL,0.209628,0.21,2.3
+CL-PPCRE,4,2,Finite arithmetic,0.798807,0.8,2.297
+CL-PPCRE,5,0,Combined compiler,0.373245,0.37,4.7904
+CL-PPCRE,5,1,Finite arithmetic,0.708943,0.71,2.6536
+CL-PPCRE,5,2,SBCL,0.211957,0.21,2.3
+CL-PPCRE,6,0,Finite arithmetic,0.800225,0.79,2.2983
+CL-PPCRE,6,1,Combined compiler,0.773089,0.77,2.2916
+CL-PPCRE,6,2,SBCL,0.211039,0.21,2.3
+CL-PPCRE,7,0,Finite arithmetic,0.802571,0.8,2.2967
+CL-PPCRE,7,1,SBCL,0.211309,0.21,2.3
+CL-PPCRE,7,2,Combined compiler,0.772376,0.77,2.288
+CL-PPCRE,8,0,SBCL,0.212077,0.21,2.3
+CL-PPCRE,8,1,Finite arithmetic,0.801554,0.8,2.296
+CL-PPCRE,8,2,Combined compiler,0.774519,0.77,2.2885
+Field reader A,0,0,Finite arithmetic,0.03663,0.03,1.8
+Field reader A,0,1,Combined compiler,0.0216,0.03,
+Field reader A,0,2,SBCL,0.004594,0.0,4.8
+Field reader A,1,0,Finite arithmetic,0.021615,0.02,
+Field reader A,1,1,SBCL,0.004569,0.01,
+Field reader A,1,2,Combined compiler,0.021648,0.02,4.8
+Field reader A,2,0,SBCL,0.004608,0.0,
+Field reader A,2,1,Finite arithmetic,0.021839,0.03,
+Field reader A,2,2,Combined compiler,0.021659,0.02,
+Field reader A,3,0,SBCL,0.004581,0.0,4.8
+Field reader A,3,1,Combined compiler,0.021706,0.02,
+Field reader A,3,2,Finite arithmetic,0.021821,0.02,
+Field reader A,4,0,Combined compiler,0.021755,0.02,4.7102
+Field reader A,4,1,SBCL,0.004631,0.01,
+Field reader A,4,2,Finite arithmetic,0.021604,0.02,
+Field reader A,5,0,Combined compiler,0.021608,0.02,4.8
+Field reader A,5,1,Finite arithmetic,0.021691,0.02,
+Field reader A,5,2,SBCL,0.004666,0.0,
+Field reader A,6,0,Finite arithmetic,0.021796,0.02,4.8
+Field reader A,6,1,Combined compiler,0.021581,0.02,
+Field reader A,6,2,SBCL,0.004624,0.01,
+Field reader A,7,0,Finite arithmetic,0.021508,0.02,4.8
+Field reader A,7,1,SBCL,0.004653,0.0,
+Field reader A,7,2,Combined compiler,0.021654,0.02,
+Field reader A,8,0,SBCL,0.004598,0.01,
+Field reader A,8,1,Finite arithmetic,0.021736,0.02,4.8
+Field reader A,8,2,Combined compiler,0.021631,0.03,
+Field reader B,0,0,SBCL,0.011886,0.01,
+Field reader B,0,1,Combined compiler,0.030054,0.03,
+Field reader B,0,2,Finite arithmetic,0.02152,0.02,4.8
+Field reader B,1,0,SBCL,0.004664,0.01,
+Field reader B,1,1,Finite arithmetic,0.021704,0.02,
+Field reader B,1,2,Combined compiler,0.021733,0.02,4.8
+Field reader B,2,0,Finite arithmetic,0.021696,0.02,
+Field reader B,2,1,SBCL,0.004422,0.0,
+Field reader B,2,2,Combined compiler,0.021646,0.02,
+Field reader B,3,0,Finite arithmetic,0.021496,0.02,4.4992
+Field reader B,3,1,Combined compiler,0.021969,0.02,
+Field reader B,3,2,SBCL,0.004628,0.01,
+Field reader B,4,0,Combined compiler,0.02159,0.03,4.8
+Field reader B,4,1,Finite arithmetic,0.021814,0.02,
+Field reader B,4,2,SBCL,0.004662,0.0,
+Field reader B,5,0,Combined compiler,0.021725,0.02,4.8
+Field reader B,5,1,SBCL,0.004689,0.0,
+Field reader B,5,2,Finite arithmetic,0.021523,0.02,
+Field reader B,6,0,SBCL,0.004626,0.01,
+Field reader B,6,1,Combined compiler,0.021792,0.02,
+Field reader B,6,2,Finite arithmetic,0.021852,0.03,
+Field reader B,7,0,SBCL,0.004636,0.0,
+Field reader B,7,1,Finite arithmetic,0.021614,0.02,4.0854
+Field reader B,7,2,Combined compiler,0.021395,0.02,
+Field reader B,8,0,Finite arithmetic,0.021573,0.02,4.8
+Field reader B,8,1,SBCL,0.004616,0.01,
+Field reader B,8,2,Combined compiler,0.021755,0.02,

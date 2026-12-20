@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Field reader A,9,Finite arithmetic,Combined compiler,0.021736,0.021648,0.004608,4.697917,0.48307,-0.678817,0.98642,0.513779,0.889306,2.206681,2.7e-05
+Field reader B,9,Finite arithmetic,Combined compiler,0.021614,0.021733,0.004636,4.687877,-0.133616,-2.200409,1.013232,-0.700907,0.649324,2.206683,2.7e-05
+CL-JSON A,6,Finite arithmetic,Combined compiler,2.839329,2.674666,1.413264,1.892545,3.423107,-16.122953,10.302154,11.546735,3.317075,3.359968,0.248398
+CL-JSON B,6,Finite arithmetic,Combined compiler,2.805649,2.715443,1.379125,1.968961,7.41949,-7.466227,7.942281,6.323483,7.248868,4.89818,2.818355
+CL-PPCRE,9,Finite arithmetic,Combined compiler,0.798807,0.772376,0.211039,3.659873,3.391046,-35.68632,16.330478,4.496842,3.218175,2.838034,0.270696
+Babel UTF-8/16,9,Finite arithmetic,Combined compiler,0.159829,0.159606,0.064212,2.48561,0.242234,-0.216929,0.372929,0.233222,0.700986,0.828217,0.000276
