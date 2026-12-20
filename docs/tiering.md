@@ -2949,11 +2949,18 @@ function can run the same compiled body on octets and other numbers.
       (incf s (aref a i)))))
 ```
 
-The worker requires a dominant octet profile at AREF. The loop must
-advance by one, with no stores or other effects, and only the sum can
-escape. Each chunk checks for a simple octet vector and fixnum operands,
-checks the bounds and reserves room for 256 additions of 255. All
-prefix sums then fit because octets are nonnegative.
+The resident T1 compiler and the T2 worker can both emit this loop.
+It must advance by one, with no stores or other effects, and only the
+sum can escape. Each chunk checks for a simple octet vector and fixnum
+operands, checks the bounds and reserves room for 256 additions of 255.
+All prefix sums then fit because octets are nonnegative.
+
+That proof also covers a full FIXNUM assertion on the running sum.
+The initial assignment and scalar loop retain their declaration checks.
+If a chunk might overflow, the scalar loop reports the first invalid
+sum at the original assignment. A narrower declaration such as
+`(integer 0 255)` still requires the scalar loop. Two bytes of value
+255 already exceed that range.
 
 SSE2 is part of the x86-64 baseline. MOVDQU loads 16 bytes, PSADBW
 against zero sums two groups of eight and PADDQ accumulates both
