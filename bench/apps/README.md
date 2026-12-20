@@ -1,7 +1,7 @@
 # Application comparison with SBCL
 
 For hardware counts, helper costs and T2 exits, see the
-[instruction scoreboard](scoreboard.md).
+[instruction scoreboard](scoreboard-c4fcb0cb.md).
 
 ## All 16 programs at c4fcb0cb5
 
