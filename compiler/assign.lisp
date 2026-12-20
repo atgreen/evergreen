@@ -662,10 +662,181 @@ lets the overflow edge invert an in-place operation modulo word size."
         collect (list home (or (gethash location physical)
                                (error "Missing recovery source ~S" location)))))
 
+;;; Home facts map a location to the one SSA name whose value it holds.
+;;; BLOCK-FACTS replays a block exactly as VERIFY-ASSIGNMENT does, minus
+;;; its checks. Facts flow across edges by renaming each argument to its
+;;; parameter, so a home written in one iteration still counts in the next.
+(defvar *elide-held-moves* t)
+(defvar *check-held-moves* nil)
+(defvar *held-check-count* 0)
+(defvar *print-held-checks* nil)
+
+(defun replay-facts (state moves)
+  ;; Like REPLAY-SHUFFLE, but an unknown source makes its destination unknown.
+  (remhash '(:scratch) state)
+  (loop for (dst src) in moves
+        for name = (gethash src state)
+        do (if name (setf (gethash dst state) name) (remhash dst state))))
+
+(defun slow-path-survivors (state allocation inst op at)
+  ;; A cold poll or arithmetic stub stores each register-resident
+  ;; recovery input to its home, calls a helper that can relocate
+  ;; roots, and reloads. The fast path writes nothing. A location keeps
+  ;; its fact only if it holds the same value on both paths and the
+  ;; recipe makes it a root: the input's home when saved from a
+  ;; register, or its own slot otherwise.
+  (let* ((names (recovery-names (instruction-before inst)))
+         (kept (make-hash-table :test #'equal)))
+    (loop for name in names
+          for input in (recovery-inputs names op)
+          for src = (assigned-location allocation input at)
+          for root = (if (eq :reg (first src)) (list :slot (ssa-name-variable name)) src)
+          when (and (member (first root) '(:slot :spill)) (eq input (gethash root state)))
+            do (setf (gethash root kept) input))
+    kept))
+
+(defun block-facts (machine allocation b state)
+  (let* ((live (machine-function-liveness machine))
+         (block (aref (live-plan-blocks live) (bb-index b)))
+         (splits (assignment-splits allocation)))
+    (flet ((put (name point)
+             (setf (gethash (assigned-location allocation name point) state) name)))
+      (dolist (op (aref (machine-function-blocks machine) (bb-index b)))
+        (let ((at (gethash op (live-plan-positions live))))
+          (replay-facts state (gethash at splits))
+          (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
+            (remhash (list :reg r) state))
+          (when (or (member :slow-poll (machine-op-clobbers op))
+                    (member :slow-arithmetic (machine-op-clobbers op)))
+            (let ((kept (slow-path-survivors state allocation (machine-op-source op) op at)))
+              (clrhash state)
+              (maphash (lambda (k v) (setf (gethash k state) v)) kept))
+            (loop for (name . seg) in (live-block-segments block)
+                  when (<= (live-segment-start seg) at (1- (live-segment-end seg)))
+                    do (put name at)))
+          (when (member :all (machine-op-clobbers op))
+            ;; A moving collection leaves only current roots in their homes.
+            (clrhash state)
+            (loop for (name . seg) in (live-block-segments block)
+                  when (< (live-segment-start seg) (1+ at) (live-segment-end seg))
+                    do (setf (gethash (canonical-location name) state) name)))
+          ;; The emitter may hand a call's primary result straight to its
+          ;; register and never store the home VERIFY-ASSIGNMENT assumes.
+          (unless (member :all (machine-op-clobbers op))
+            (dolist (name (machine-op-outputs op)) (put name (+ at 2))))))
+      (replay-facts state (gethash (live-block-exit block) splits))
+      state)))
+
+(defun rename-facts (state edge)
+  ;; Keep a location only when its name is the argument of exactly one
+  ;; tagged parameter. Every other name is dead in the successor.
+  (let ((next (make-hash-table :test #'equal))
+        (pairs (loop for arg in (arc-arguments edge)
+                     for param in (bb-parameters (arc-to edge))
+                     when (eq :tagged (ssa-name-kind param)) collect (cons arg param))))
+    (maphash (lambda (loc name)
+               (let ((params (loop for (arg . param) in pairs when (eq arg name) collect param)))
+                 (when (and params (null (rest params)))
+                   (setf (gethash loc next) (first params)))))
+             state)
+    next))
+
+(defun meet-facts (a b)
+  (let ((out (make-hash-table :test #'equal)))
+    (maphash (lambda (loc name) (when (eq name (gethash loc b)) (setf (gethash loc out) name))) a)
+    out))
+
+(defun facts-equal-p (a b)
+  (and (= (hash-table-count a) (hash-table-count b))
+       (loop for loc being the hash-keys of a using (hash-value name)
+             always (eq name (gethash loc b)))))
+
+(defun home-fact-entries (machine allocation)
+  ;; Optimistic forward dataflow: a block whose predecessors have not
+  ;; been reached yet stays at top. Entries only shrink, so it ends.
+  ;; T1 can enter an OSR header and non-local transfers bypass edges,
+  ;; so those blocks, like the entry, start with their parameters alone.
+  (let* ((cfg (machine-function-cfg machine))
+         (live (machine-function-liveness machine))
+         (blocks (live-plan-blocks live))
+         (edges (assignment-edges allocation))
+         (entries (make-hash-table)) (exits (make-hash-table)))
+    (flet ((base (b)
+             (let ((state (make-hash-table :test #'equal))
+                   (start (live-block-start (aref blocks (bb-index b)))))
+               (dolist (name (tagged-operands (bb-parameters b)) state)
+                 (setf (gethash (assigned-location allocation name start) state) name))))
+           (closed-p (b)
+             (or (eq b (cfg-entry cfg))
+                 (member b (machine-function-osr-headers machine))
+                 (null (bb-incoming b))
+                 (loop for e in (bb-incoming b)
+                       thereis (member (arc-kind e) '(:entry :transfer :attempt :unwind :landing))))))
+      (loop for pass from 0 for changed = nil do
+        (when (> pass 64)
+          ;; No progress bound was met. Keep each block independent and
+          ;; forget every exit, so no edge move is elided.
+          (clrhash entries) (clrhash exits)
+          (dolist (b (cfg-blocks cfg)) (setf (gethash b entries) (base b)))
+          (return))
+        (dolist (b (cfg-blocks cfg))
+          (let ((in (if (closed-p b)
+                        (base b)
+                        (let (acc)
+                          (dolist (e (bb-incoming b))
+                            (let ((exit (gethash (arc-from e) exits)))
+                              (when exit
+                                (let ((facts (rename-facts exit e)))
+                                  (replay-facts facts (gethash e edges))
+                                  (setf acc (if acc (meet-facts acc facts) facts))))))
+                          ;; Every edge contract places the parameters.
+                          (when acc
+                            (maphash (lambda (loc name) (setf (gethash loc acc) name)) (base b)))
+                          acc))))
+            (when in
+              (let ((old (gethash b entries)))
+                (unless (and old (facts-equal-p old in))
+                  (setf changed t (gethash b entries) in)
+                  (let ((copy (make-hash-table :test #'equal)))
+                    (maphash (lambda (k v) (setf (gethash k copy) v)) in)
+                    (setf (gethash b exits) (block-facts machine allocation b copy))))))))
+        (unless changed (return)))
+      (dolist (b (cfg-blocks cfg))
+        (unless (gethash b entries) (setf (gethash b entries) (base b))))
+      (values entries exits))))
+
+(defun elide-held-edge-moves (machine allocation raw)
+  ;; Drop an edge move into a frame slot that already holds the value
+  ;; of its parameter. The slot's content is unchanged, so the facts
+  ;; derived from the full moves remain valid without it.
+  (multiple-value-bind (entries exits) (home-fact-entries machine allocation)
+    (declare (ignore entries))
+    (maphash (lambda (edge pairs)
+               (let* ((exit (gethash (arc-from edge) exits))
+                      (held (and exit (rename-facts exit edge)))
+                      (kept (loop for (dst src param) in pairs
+                                  unless (and held (member (first dst) '(:slot :spill))
+                                              (eq param (gethash dst held)))
+                                    collect (list dst src))))
+                 (when (< (length kept) (length pairs))
+                   (setf (gethash edge (assignment-edges allocation))
+                         (append (when *check-held-moves*
+                                   (loop for (dst src) in pairs
+                                         unless (or (equal dst src)
+                                                    (find dst kept :key #'first :test #'equal))
+                                           collect (let ((id (incf *held-check-count*)))
+                                                     (when *print-held-checks* (format t "~&HELDCHECK ~D ~S edge ~D->~D ~S dst ~S src ~S~%"
+                                                             id (core-function-name (cfg-core (machine-function-cfg machine)))
+                                                             (bb-index (arc-from edge)) (bb-index (arc-to edge)) (arc-kind edge) dst src))
+                                                     (list (list :check dst id) src))))
+                                 (parallel-moves kept))))))
+             raw)))
+
 (defun assign-moves (machine allocation)
   (let* ((live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
-         (splits (assignment-splits allocation)))
+         (splits (assignment-splits allocation))
+         (raw (make-hash-table)))
     (dolist (range (live-plan-intervals live))
       (loop for (a b) on (gethash (live-interval-name range) (assignment-fragments allocation))
             when (and b (eq (fragment-segment a) (fragment-segment b))
@@ -682,8 +853,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                  (pairs (loop for arg in (arc-arguments edge) for param in (bb-parameters target)
                               when (eq :tagged (ssa-name-kind arg))
                                 collect (list (assigned-location allocation param start)
-                                              (assigned-location allocation arg exit)))))
-            (setf (gethash edge (assignment-edges allocation)) (parallel-moves pairs))))))
+                                              (assigned-location allocation arg exit)
+                                              param))))
+            (setf (gethash edge raw) pairs)
+            (setf (gethash edge (assignment-edges allocation))
+                  (parallel-moves (mapcar #'butlast pairs)))))))
+    (when *elide-held-moves* (elide-held-edge-moves machine allocation raw))
     (assign-fixed-transfers machine allocation)
     (assign-recipes machine allocation)))
 
@@ -896,10 +1071,16 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let* ((cfg (machine-function-cfg machine))
          (live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
-         (recipes (assignment-recipes allocation)) (checked 0))
+         (recipes (assignment-recipes allocation)) (checked 0)
+         ;; Each block starts from the facts its replayed predecessors
+         ;; agree on. Edge moves into slots that already hold a
+         ;; parameter's value may be absent.
+         (entries (home-fact-entries machine allocation)))
     (dolist (b (cfg-blocks cfg))
       (let* ((index (bb-index b)) (block (aref blocks index))
-             (state (make-hash-table :test #'equal)))
+             (state (let ((copy (make-hash-table :test #'equal)))
+                      (maphash (lambda (k v) (setf (gethash k copy) v)) (gethash b entries))
+                      copy)))
         (labels ((location (name point) (assigned-location allocation name point))
                  (put (name point) (setf (gethash (location name point) state) name))
                  (require-names (names point)
@@ -951,10 +1132,12 @@ lets the overflow edge invert an in-place operation modulo word size."
                                      (eq (machine-function-target machine) :x64)
                                      (= (length (machine-op-inputs op)) 1)
                                      (typep (machine-op-immediate op) '(integer 0 62))))))
-                (let ((names (recovery-names (instruction-before inst))))
+                (let ((names (recovery-names (instruction-before inst)))
+                      (kept (slow-path-survivors state allocation inst op at)))
                   (assert (= (length names)
                              (length (remove-duplicates names :key #'ssa-name-variable))))
                   (clrhash state)
+                  (maphash (lambda (k v) (setf (gethash k state) v)) kept)
                   (loop for (name . seg) in (live-block-segments block)
                         when (<= (live-segment-start seg) at (1- (live-segment-end seg)))
                           do (assert (member name names))
@@ -978,14 +1161,19 @@ lets the overflow edge invert an in-place operation modulo word size."
             (dolist (edge (bb-outgoing b))
               (let* ((to (arc-to edge))
                      (start (live-block-start (aref blocks (bb-index to))))
-                     (next (make-hash-table :test #'equal)))
+                     (next (rename-facts state edge)))
                 (dolist (name (tagged-operands (arc-arguments edge)))
-                  (require-names (list name) exit)
-                  (setf (gethash (location name exit) next) name))
+                  (require-names (list name) exit))
+                ;; An argument shared by several parameters is absent from
+                ;; the renamed facts. Its own name stands for each of them
+                ;; on this edge.
+                (loop for name in (tagged-operands (arc-arguments edge))
+                      unless (gethash (location name exit) next)
+                        do (setf (gethash (location name exit) next) name))
                 (replay-shuffle next (gethash edge (assignment-edges allocation)))
                 (loop for name in (arc-arguments edge) for dst in (bb-parameters to)
                       when (eq :tagged (ssa-name-kind dst))
-                        do (assert (eq name (gethash (location dst start) next))))))))))
+                        do (assert (member (gethash (location dst start) next) (list dst name))))))))))
     (assert (= checked (hash-table-count recipes))))
   allocation)
 
