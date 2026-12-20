@@ -522,6 +522,23 @@ unsafe extern "C" fn aggregate_instance(
     ptr: *const usize,
     len: usize,
 ) -> usize {
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    if layout >= FIRST_INSTANCE_LAYOUT && len < MIXED_SIZE as usize {
+        let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
+        if let Some((value, due)) = objects.ready_instance(layout, slots) {
+            return allocation_result(exec, Some(value), due);
+        }
+    }
+    unsafe { aggregate_instance_slow(exec, layout, ptr, len) }
+}
+
+#[inline(never)]
+unsafe extern "C" fn aggregate_instance_slow(
+    exec: &mut Execution,
+    layout: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
     // Mixed constructors and copiers encode the trailing raw count
     // alongside the payload length. Decode before borrowing the slice.
     let (len, raw) = if layout >= FIRST_INSTANCE_LAYOUT && len & MIXED_SIZE as usize != 0 {
@@ -833,6 +850,26 @@ unsafe extern "C" fn allocate_vector(
     len: usize,
 ) -> usize {
     let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (3, &[size, initial]) = (mode, args)
+        && size & 1 == 0
+        && initial == CHARACTER_TAG as usize
+    {
+        let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+        if let Some((value, due)) = objects.ready_zero_string(size >> 1) {
+            return allocation_result(exec, Some(value), due);
+        }
+    }
+    unsafe { allocate_vector_slow(exec, mode, ptr, len) }
+}
+
+#[inline(never)]
+unsafe extern "C" fn allocate_vector_slow(
+    exec: &mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
     let result = match (mode, args) {
