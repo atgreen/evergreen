@@ -320,6 +320,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_integer_assertions(call)
             check_backoff(call)
             check_phase_sites(call)
+            check_arithmetic_phases(call)
             check_loop_literals(call, work)
             check_literal_chunks(call, work)
             check_double_reductions(call)
@@ -716,6 +717,13 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [integer] = installed(dump, "COMMON-LISP-USER::INTEGER-CHOICE")
     assert not any("addsd" in op for _, op in decode(integer, work))
     assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
+    for suffix, index in (("FIXNUM", 1), ("DOUBLE", 0)):
+        bodies = list(installed(dump, "COMMON-LISP-USER::SWITCH-" + suffix))
+        assert len(bodies) == 3
+        ops = [op for _, op in decode(bodies[index], work)]
+        assert [op.split()[0] for op in ops if op.startswith(("subsd", "addsd"))] == [
+            "subsd", "addsd"]
+        assert not any(op.startswith("call") and "*0x5(%rax)" in op for op in ops)
     [first, retry] = installed(dump, "COMMON-LISP-USER::STABLE-INPUT")
     for candidate, checks in ((first, 1), (retry, 2)):
         ops = [op for _, op in decode(candidate, work)]
@@ -3462,6 +3470,42 @@ def check_double_reductions(call):
                 "(arithmetic-error-operation c)))))") == "((+ T) *)"
     assert call(f"(handler-case (chunk-dot *reduce-data* {array(512)}) "
                 "(error () :short))") == ":SHORT"
+
+
+def check_arithmetic_phases(call):
+    # Warm a pure leaf, switch operand types twice, then mix both kinds.
+    # A single miss exits this invocation. Only a sustained change should
+    # retire the old entry and allow the next specialization.
+    def events():
+        assert call("(egcl-ext:events-stop)") == "NIL"
+        return json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+
+    integer = ("11 3", "19")
+    double = ("11d0 3d0", "19.0d0")
+    for name, first, second in (("switch-fixnum", integer, double),
+                                ("switch-double", double, integer)):
+        assert call(f"(defun {name} (x y) (+ (- x y) x))") == name.upper()
+        tier = f"(egcl-ext:function-tier '{name})"
+        phases = ((first, second), (second, first), (first, second))
+        for index, ((args, answer), (other, expected)) in enumerate(phases):
+            deadline = time.monotonic() + 30
+            while call(tier) != "2":
+                assert time.monotonic() < deadline, name
+                assert call(f"(dotimes (i 24000) ({name} {args}))") == "NIL"
+                time.sleep(.02)
+            assert call(f"({name} {args})") == answer
+            call("(egcl-ext:events-reset)")
+            assert call("(egcl-ext:events-start)") == "T"
+            assert call(f"({name} {other})") == expected
+            assert call(tier) == "2"
+            assert call(f"(dotimes (i 32) ({name} {other}))") == "NIL"
+            trace = events()
+            exits = [e["value"] for e in trace if e["kind"] == "deopts-at-return"]
+            demotions = sum(e["kind"] == "demotion" for e in trace)
+            if index == 2:
+                assert not exits and not demotions and call(tier) == "2"
+            else:
+                assert exits == [1, 7] and demotions == 1 and call(tier) == "1", trace
 
 
 def check_phase_sites(call):

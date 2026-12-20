@@ -427,7 +427,7 @@
       (branch nil done)
       (egcl.abi::mark-label c slow))))
 
-(defun x64-helper-miss (c &optional site)
+(defun x64-helper-miss (c &optional site double)
   ;; Noncollecting compiler service. All tagged operands are back in
   ;; T1 homes. A PC in this code body identifies the exact version even
   ;; after redefinition. There is no Lisp argument buffer in mode 3.
@@ -435,9 +435,13 @@
                       #x48 #x8d #x15 0 0 0 0) ; LEA RDX,[RIP]
   ;; Zero denotes an unsampled miss. A Core ID must still match a
   ;; sampled operation in the exact T1 owner to qualify for retry.
-  (if site
-      (progn (egcl.abi::octets c #xb9) (egcl.abi::little c site 4))
-      (egcl.abi::octets c #x31 #xc9))
+  ;; RCX carries the assumption above the unchanged 32-bit Core ID.
+  (cond (double
+         (egcl.abi::octets c #x48 #xb9)
+         (egcl.abi::little c site 4)
+         (egcl.abi::little c 1 4))
+        (site (egcl.abi::octets c #xb9) (egcl.abi::little c site 4))
+        (t (egcl.abi::octets c #x31 #xc9)))
   (egcl.abi::octets c #x41 #xff #x97)
   (egcl.abi::little c egcl.abi::+exec-install-code+ 4))
 
@@ -1879,7 +1883,7 @@
 (defun x64-double-run (c operands load store)
   ;; XMM0..6 hold live intermediate results. XMM7 is the RHS
   ;; scratch register. No raw value is live across a call or a poll.
-  (destructuring-bind ((steps results &optional slot) (flag &rest words) &rest inputs) operands
+  (destructuring-bind ((steps results &optional slot recovery) (flag &rest words) &rest inputs) operands
     (let ((slow (gensym)) (done (gensym)) (changed (gensym)) (publish (gensym))
           (registers (x64-double-registers steps results)) checked)
       (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
@@ -1951,13 +1955,23 @@
         (emit #x31 #xc0 #xe9)
         (egcl.abi::reference c 0 done)
         (egcl.abi::mark-label c slow)
-        (when slot
-          (x64-leave-fp-region c)
-          (egcl.abi::mark-label c changed))
-        (emit #x31 #xc0)
-        (dolist (home (cdr (second operands))) (funcall store home 0))
-        (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
-        (when slot (emit #xe9) (egcl.abi::reference c 0 publish))
+        (if recovery
+            ;; This is the first operation. Inputs are still in canonical
+            ;; homes and no result has been boxed. Restore MXCSR before
+            ;; notifying the worker, including on a hardware FP trap.
+            (destructuring-bind (homes entry site) recovery
+              (assert (null slot))
+              (x64-leave-fp-region c)
+              (x64-helper-miss c site t)
+              (emit-frame-exit c homes nil entry :before))
+            (progn
+              (when slot
+                (x64-leave-fp-region c)
+                (egcl.abi::mark-label c changed))
+              (emit #x31 #xc0)
+              (dolist (home (cdr (second operands))) (funcall store home 0))
+              (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
+              (when slot (emit #xe9) (egcl.abi::reference c 0 publish))))
         (egcl.abi::mark-label c done)
         (x64-leave-fp-region c)
         (when slot (egcl.abi::mark-label c publish))
@@ -4005,7 +4019,7 @@
 
 ;; Values in a run are either (:input home) or the zero-based index
 ;; of an earlier SSE result. Only speculate before the first effect.
-(defun lower-double-run (core &optional choice original)
+(defun lower-double-run (core &optional choice original sampled-site)
   ;; Skip unrelated definitions before allocating the value table.
   (unless (or choice original
               (loop for op in (core-function-operations core)
@@ -4135,14 +4149,24 @@
                    (<= next egcl.abi::+home-limit+))
         (decline))
       (setf pairs (nreverse pairs))
-      (let ((outputs (cons homes (loop for pair in pairs append (cdr pair)))))
+      (let* ((outputs (cons homes (loop for pair in pairs append (cdr pair))))
+             ;; Only a sampled straight-line leaf can resume at its
+             ;; original first operation with the original frame extent.
+             (recovery (and sampled-site (not (or choice original slot
+                                                   (core-function-minimum core)
+                                                   (core-function-rest-p core)))
+                            (null (cdr tail)) (eq (second (car tail)) :return)
+                            (list homes (caar ops) sampled-site)))
+             (run (list* (if recovery (caar ops) (incf id)) :double-run
+                         (list* (nreverse steps) (mapcar #'first pairs)
+                                (cond (recovery (list nil recovery)) (slot (list slot))))
+                         outputs inputs)))
         (setf (core-function-homes body) next
               (core-function-operations body)
-              (append (list (list* (incf id) :double-run
-                                  (list* (nreverse steps) (mapcar #'first pairs) (when slot (list slot)))
-                                  outputs inputs)
-                            (list (incf id) :branch-nil homes slow))
-                      (nreverse fast) (list (list (incf id) :label slow)) ops)))
+              (if recovery
+                  (cons run (nreverse fast))
+                  (append (list run (list (incf id) :branch-nil homes slow))
+                          (nreverse fast) (list (list (incf id) :label slow)) ops))))
       body)))
 
 (defun aggregate-call-site (core definition)

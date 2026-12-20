@@ -1113,8 +1113,13 @@ FASLs. The execution descriptor and offset 320 stay unchanged.
 
 The cold path passes the execution in RDI, mode in ESI, an instruction
 address inside the running helper in RDX and the Core operation ID in
-ECX (zero for an entry miss or an unspecified site). The runtime
-handles this mode before constructing an argument slice. It treats the
+ECX (zero for an entry miss or an unspecified site). A double arithmetic
+exit sets bit 32 of RCX to distinguish a failed double assumption from
+a failed fixnum or array guard. All other upper bits are zero. An older
+runtime treats the wider value as an unspecified site and disables
+retry. The operation and the T1 resume point can differ when a pure
+arithmetic sequence takes one sample for the whole sequence.
+The runtime handles this mode before constructing an argument slice. It treats the
 address as an integer lookup key and never dereferences it. The call
 cannot collect, signal, enter Lisp or retire executable memory. The
 entry guard still has canonical argument homes. An arithmetic exit
