@@ -164,7 +164,7 @@ def check_frame(dump, marker):
 
 
 def check_saved_streams(call, dump, disabled):
-    markers = [b"T2:EGCL-STREAMS::%WRITE-CHAR\0",
+    markers = [b"T2:EGCL-STREAMS::%WRITE-CHAR-TO\0",
                b"T2:EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING\0"]
 
     def output(n):
@@ -195,7 +195,7 @@ def check_saved_streams(call, dump, disabled):
     if not disabled:
         # The predicate and linked writer each check the layout once.
         # The reads reuse the predicate. Keep the writer barrier.
-        code = installed_body(dump, "%WRITE-CHAR", "EGCL-STREAMS")
+        code = installed_body(dump, "%WRITE-CHAR-TO", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
                    for i in range(len(code) - 9)) == 1
         assert code.count(bytes.fromhex("c6 04 0e 01")) == 1
@@ -327,7 +327,7 @@ def check_saved_arithmetic(call, dump, disabled):
 
 
 def check_saved_input(call, dump, disabled):
-    markers = [b"T2:EGCL-INPUT::%READ-CHAR\0", b"T2:EGCL-INPUT::%PEEK-CHAR\0"]
+    markers = [b"T2:EGCL-INPUT::%READ-CHAR-FROM\0", b"T2:EGCL-INPUT::%PEEK-CHAR-FROM\0"]
 
     def scan(n):
         assert call(f"(let ((s (make-string-input-stream (make-string {n} "

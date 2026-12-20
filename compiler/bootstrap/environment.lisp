@@ -1509,6 +1509,26 @@
                              ((equal element '(unsigned-byte 8)) :octets))
                        (rest options))))))))
 
+(defun transform-character-io (form env)
+  ;; Supply omitted defaults at direct call sites. Keep the recursive
+  ;; argument on the public entry so its evaluation remains observable.
+  (let* ((s (environment-session env))
+         (w (session-world s))
+         (in (world-input-package w))
+         (out (world-stream-package w))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (n (length args))
+         (fn (call-name s form)))
+    (cond ((and out (= n 2) (eq fn (standard-name s "WRITE-CHAR")))
+           (cons (intern "%WRITE-CHAR-TO" out) args))
+          ((and in (<= 1 n 3) (eq fn (standard-name s "READ-CHAR")))
+           (list (intern "%READ-CHAR-FROM" in) (first args)
+                 (if (= n 1) t (second args)) (third args)))
+          ((and in (<= 2 n 4) (eq fn (standard-name s "PEEK-CHAR")))
+           (list (intern "%PEEK-CHAR-FROM" in) (first args) (second args)
+                 (if (= n 2) t (third args)) (fourth args)))
+          (t form))))
+
 (defun transform-default-search (form env)
   ;; The compiler expander has ruled out local bindings and NOTINLINE.
   ;; The two required arguments are both data, even when they are symbols.
@@ -1780,6 +1800,8 @@
     (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
+  (dolist (name '("READ-CHAR" "PEEK-CHAR" "WRITE-CHAR"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-character-io))
   (dolist (name '("MEMBER" "ASSOC" "RASSOC"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-default-search))
   (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
