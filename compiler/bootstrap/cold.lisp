@@ -66,6 +66,11 @@
 
 (defun emit-release-body (core id)
   (forward-result-calls core)
+  ;; Forward single-definition copies, as saved development images do,
+  ;; so templates read the original home instead of a fresh temporary.
+  ;; T2 and its T1 fallback are both emitted from this Core below.
+  (unless (core-function-stack-rest-site core)
+    (forward-block-copies core))
   ;; The assigned frame also needs spill space above the Core homes.
   ;; Sparse root maps cover 64 slots, and without them the prologue must
   ;; clear every home. Pack any body that would otherwise miss that limit,
