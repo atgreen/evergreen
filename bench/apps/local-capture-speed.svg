@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 405" role="img" aria-labelledby="title desc">
+<title id="title">Integrating a nonescaping local function on x86-64</title>
+<desc id="desc">Warmed paired elapsed savings with 95% bootstrap intervals and instruction savings in two independent process pairs. Negative values mean a regression.</desc>
+<rect width="1100" height="405" fill="#fff"/>
+<text x="20" y="32" font-family="Arial, sans-serif" font-size="24" font-weight="700" text-anchor="start" fill="#273950">Keeping captured variables in the caller</text>
+<text x="20" y="58" font-family="Arial, sans-serif" font-size="17" font-weight="400" text-anchor="start" fill="#273950">Warmed requests with automatic T2. Positive values mean less time or fewer instructions.</text>
+<text x="20" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#273950">Workload</text>
+<text x="193" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#273950">Run</text>
+<text x="260" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#273950">Paired time saved</text>
+<text x="591" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#273950">95% interval</text>
+<text x="824" y="96" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="start" fill="#273950">Instructions saved</text>
+<rect x="12" y="104" width="1076" height="76" fill="#eff4fa"/>
+<text x="20" y="145" font-family="Arial, sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#273950">CL-JSON</text>
+<text x="209" y="126" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">A</text>
+<text x="322" y="126" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+14.82%</text>
+<rect x="453.00" y="113" width="105.00" height="14" rx="2" fill="#117254"/><path d="M453 104v38" stroke="#536477"/>
+<text x="1065" y="126" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+1.20%</text>
+<rect x="899.00" y="113" width="67.00" height="14" rx="2" fill="#117254"/><path d="M899 104v38" stroke="#536477"/>
+<text x="591" y="126" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">−7.40% to +26.33%</text>
+<text x="209" y="164" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">B</text>
+<text x="322" y="164" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+5.15%</text>
+<rect x="453.00" y="151" width="36.47" height="14" rx="2" fill="#117254"/><path d="M453 142v38" stroke="#536477"/>
+<text x="1065" y="164" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+1.08%</text>
+<rect x="899.00" y="151" width="60.72" height="14" rx="2" fill="#117254"/><path d="M899 142v38" stroke="#536477"/>
+<text x="591" y="164" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">−7.04% to +16.25%</text>
+<rect x="12" y="180" width="1076" height="76" fill="#eff4fa"/>
+<text x="20" y="221" font-family="Arial, sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#273950">CL-PPCRE</text>
+<text x="209" y="202" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">A</text>
+<text x="322" y="202" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+1.47%</text>
+<rect x="453.00" y="189" width="10.43" height="14" rx="2" fill="#117254"/><path d="M453 180v38" stroke="#536477"/>
+<text x="1065" y="202" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+0.54%</text>
+<rect x="899.00" y="189" width="30.03" height="14" rx="2" fill="#117254"/><path d="M899 180v38" stroke="#536477"/>
+<text x="591" y="202" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">+1.10% to +3.72%</text>
+<text x="209" y="240" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">B</text>
+<text x="322" y="240" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+0.93%</text>
+<rect x="453.00" y="227" width="6.60" height="14" rx="2" fill="#117254"/><path d="M453 218v38" stroke="#536477"/>
+<text x="1065" y="240" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#117254">+0.39%</text>
+<rect x="899.00" y="227" width="21.86" height="14" rx="2" fill="#117254"/><path d="M899 218v38" stroke="#536477"/>
+<text x="591" y="240" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">−47.93% to +32.43%</text>
+<rect x="12" y="256" width="1076" height="76" fill="#eff4fa"/>
+<text x="20" y="297" font-family="Arial, sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#273950">Babel UTF-8/16</text>
+<text x="209" y="278" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">A</text>
+<text x="322" y="278" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#aa472e">−0.05%</text>
+<rect x="452.68" y="265" width="0.32" height="14" rx="2" fill="#aa472e"/><path d="M453 256v38" stroke="#536477"/>
+<text x="1065" y="278" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#aa472e">≈0.00%</text>
+<rect x="899.00" y="265" width="0.00" height="14" rx="2" fill="#aa472e"/><path d="M899 256v38" stroke="#536477"/>
+<text x="591" y="278" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">−0.27% to ≈0.00%</text>
+<text x="209" y="316" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">B</text>
+<text x="322" y="316" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#aa472e">−0.17%</text>
+<rect x="451.77" y="303" width="1.23" height="14" rx="2" fill="#aa472e"/><path d="M453 294v38" stroke="#536477"/>
+<text x="1065" y="316" font-family="Arial, sans-serif" font-size="16" font-weight="700" text-anchor="end" fill="#aa472e">≈0.00%</text>
+<rect x="899.00" y="303" width="0.00" height="14" rx="2" fill="#aa472e"/><path d="M899 294v38" stroke="#536477"/>
+<text x="591" y="316" font-family="Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start" fill="#273950">−0.76% to +9.24%</text>
+<text x="20" y="370" font-family="Arial, sans-serif" font-size="15" font-weight="400" text-anchor="start" fill="#273950">A and B reverse process startup order. Each row uses the median of six pairs for CL-JSON or nine pairs for the other apps.</text>
+<text x="20" y="392" font-family="Arial, sans-serif" font-size="15" font-weight="400" text-anchor="start" fill="#273950">Instruction savings average two separate counter passes in opposite orders. Each column uses its own scale.</text>
+</svg>

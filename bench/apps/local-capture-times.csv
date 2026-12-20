@@ -1,0 +1,97 @@
+app,launch,round,order,build,seconds,main_user_seconds
+json,A,0,0,Baseline,2.943732,2.91
+json,A,0,1,Local integration,2.562163,2.55
+json,A,1,0,Local integration,2.967414,2.96
+json,A,1,1,Baseline,2.535603,2.52
+json,A,2,0,Baseline,3.197027,3.18
+json,A,2,1,Local integration,2.313655,2.3
+json,A,3,0,Local integration,2.688503,2.67
+json,A,3,1,Baseline,3.226749,3.22
+json,A,4,0,Baseline,3.273963,3.26
+json,A,4,1,Local integration,3.200822,3.15
+json,A,5,0,Local integration,2.425638,2.42
+json,A,5,1,Baseline,3.235488,3.21
+json,B,0,0,Local integration,2.873638,2.86
+json,B,0,1,Baseline,3.333307,3.31
+json,B,1,0,Baseline,3.299635,3.29
+json,B,1,1,Local integration,3.252734,3.24
+json,B,2,0,Local integration,3.066586,3.05
+json,B,2,1,Baseline,3.303814,3.27
+json,B,3,0,Baseline,3.350277,3.34
+json,B,3,1,Local integration,2.723634,2.72
+json,B,4,0,Local integration,2.931089,2.9
+json,B,4,1,Baseline,3.025345,3.01
+json,B,5,0,Baseline,2.606569,2.59
+json,B,5,1,Local integration,3.010411,3.0
+ppcre,A,0,0,Baseline,0.875042,0.87
+ppcre,A,0,1,Local integration,0.863452,0.86
+ppcre,A,1,0,Local integration,0.704906,0.7
+ppcre,A,1,1,Baseline,0.732165,0.73
+ppcre,A,2,0,Baseline,0.873677,0.87
+ppcre,A,2,1,Local integration,0.86406,0.86
+ppcre,A,3,0,Local integration,0.862053,0.86
+ppcre,A,3,1,Baseline,0.875918,0.87
+ppcre,A,4,0,Baseline,0.87694,0.88
+ppcre,A,4,1,Local integration,0.860511,0.86
+ppcre,A,5,0,Local integration,0.86666,0.86
+ppcre,A,5,1,Baseline,0.874753,0.87
+ppcre,A,6,0,Baseline,0.875346,0.87
+ppcre,A,6,1,Local integration,0.862825,0.86
+ppcre,A,7,0,Local integration,0.862281,0.86
+ppcre,A,7,1,Baseline,0.875163,0.87
+ppcre,A,8,0,Baseline,0.875106,0.87
+ppcre,A,8,1,Local integration,0.749037,0.75
+ppcre,B,0,0,Local integration,0.871561,0.87
+ppcre,B,0,1,Baseline,0.873246,0.87
+ppcre,B,1,0,Baseline,0.868267,0.87
+ppcre,B,1,1,Local integration,0.856834,0.85
+ppcre,B,2,0,Local integration,0.858056,0.86
+ppcre,B,2,1,Baseline,0.871222,0.87
+ppcre,B,3,0,Baseline,0.868948,0.86
+ppcre,B,3,1,Local integration,0.860855,0.86
+ppcre,B,4,0,Local integration,0.858751,0.85
+ppcre,B,4,1,Baseline,0.580502,0.58
+ppcre,B,5,0,Baseline,0.71231,0.71
+ppcre,B,5,1,Local integration,0.481315,0.48
+ppcre,B,6,0,Local integration,0.74802,0.74
+ppcre,B,6,1,Baseline,0.422495,0.42
+ppcre,B,7,0,Baseline,0.621826,0.61
+ppcre,B,7,1,Local integration,0.41476,0.41
+ppcre,B,8,0,Local integration,0.548408,0.55
+ppcre,B,8,1,Baseline,0.504907,0.5
+babel,A,0,0,Baseline,0.160976,0.16
+babel,A,0,1,Local integration,0.161398,0.16
+babel,A,1,0,Local integration,0.160953,0.16
+babel,A,1,1,Baseline,0.16088,0.16
+babel,A,2,0,Baseline,0.162872,0.16
+babel,A,2,1,Local integration,0.16283,0.16
+babel,A,3,0,Local integration,0.161085,0.16
+babel,A,3,1,Baseline,0.160773,0.16
+babel,A,4,0,Baseline,0.160149,0.16
+babel,A,4,1,Local integration,0.161104,0.16
+babel,A,5,0,Local integration,0.161508,0.16
+babel,A,5,1,Baseline,0.16146,0.16
+babel,A,6,0,Baseline,0.162685,0.16
+babel,A,6,1,Local integration,0.163123,0.16
+babel,A,7,0,Local integration,0.161043,0.16
+babel,A,7,1,Baseline,0.161038,0.16
+babel,A,8,0,Baseline,0.160783,0.16
+babel,A,8,1,Local integration,0.160819,0.17
+babel,B,0,0,Local integration,0.161467,0.16
+babel,B,0,1,Baseline,0.161027,0.16
+babel,B,1,0,Baseline,0.161481,0.16
+babel,B,1,1,Local integration,0.161762,0.16
+babel,B,2,0,Local integration,0.163242,0.16
+babel,B,2,1,Baseline,0.164318,0.16
+babel,B,3,0,Baseline,0.087784,0.09
+babel,B,3,1,Local integration,0.079676,0.08
+babel,B,4,0,Local integration,0.079983,0.08
+babel,B,4,1,Baseline,0.079672,0.08
+babel,B,5,0,Baseline,0.07965,0.07
+babel,B,5,1,Local integration,0.080342,0.08
+babel,B,6,0,Local integration,0.080886,0.08
+babel,B,6,1,Baseline,0.081209,0.09
+babel,B,7,0,Baseline,0.079674,0.07
+babel,B,7,1,Local integration,0.080281,0.08
+babel,B,8,0,Local integration,0.13108,0.13
+babel,B,8,1,Baseline,0.155489,0.16
