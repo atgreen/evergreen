@@ -336,6 +336,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_pair_boundaries(call, work)
             check_pair_stores(call, work)
             check_pair_identity(call, work)
+            check_character_copy(call)
             check_unary_precedence(call)
             check_primary_chain(call)
             check_float_format(call)
@@ -2890,6 +2891,46 @@ def check_pair_boundaries(call, work):
                 "(- (egcl-prim:clock 5) n))") == "0"
     assert call("(let ((y (list 17))) (multiple-value-bind (a b same) (field-lend -42 y) "
                 "(and same (eq b y) (= (car b) 17) a)))") == "42"
+
+
+def check_character_copy(call):
+    call("(defun span-copy (dest to src from n) "
+         "(egcl-prim:copy-characters dest to src from n))")
+    # Snapshot every lane before copying. Both directions can overlap and
+    # the first and last machine words in a single copy can overlap too.
+    call("""(defun check-span ()
+      (let ((s (make-string 16)) (ref (make-string 16)))
+        (dotimes (from 10)
+          (dotimes (to 10)
+            (dotimes (n (1+ (min 10 (- 16 (max from to)))))
+              (dotimes (i 16)
+                (setf (char ref i) (code-char (+ 65536 i)))
+                (setf (char s i) (char ref i)))
+              (unless (eq s (span-copy s to s from n)) (error "copy result"))
+              (dotimes (j 16)
+                (unless (char= (char s j)
+                               (char ref (if (and (<= to j) (< j (+ to n)))
+                                             (+ from (- j to)) j)))
+                  (error "overlap"))))))
+        (and (not (span-copy s -1 s 0 1)) (not (span-copy s 0 s -1 1))
+             (not (span-copy s 0 s 0 -1)) (not (span-copy s 15 s 0 2))
+             (not (span-copy s 0 s 15 2)) (not (span-copy s 0 nil 0 1))
+             (not (span-copy 12 0 s 0 1)) (not (span-copy s 'x s 0 1))
+             (not (span-copy s 0 s 0 'x))
+             (not (span-copy s most-positive-fixnum s 0 8))
+             (not (span-copy s 0 s most-positive-fixnum 8))
+             (eq s (span-copy s 0 "abcdefgh" 0 8))
+             (string= (subseq s 0 8) "abcdefgh"))))""")
+    assert call("(egcl-ext:function-tier 'span-copy)") == "1"
+    assert call("(check-span)") == "T"
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'span-copy)") != "2":
+        assert time.monotonic() < deadline
+        call("(let ((s (make-string 16))) (dotimes (i 20000) "
+             "(funcall (symbol-function 'span-copy) s 1 s 0 8)))")
+        time.sleep(.02)
+    assert call("(check-span)") == "T"
+    assert call("(egcl-ext:function-tier 'span-copy)") == "2"
 
 
 def check_pair_identity(call, work):

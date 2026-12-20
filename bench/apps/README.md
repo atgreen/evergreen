@@ -3,6 +3,51 @@
 For hardware counts, helper costs and T2 exits, see the
 [instruction scoreboard](scoreboard-c4fcb0cb.md).
 
+## Short string copies on x86-64
+
+![Paired medians before and after short string copies](short-character-copy.svg)
+
+**The EQUAL hash-table program retired 4.1% and 4.5% fewer
+instructions in two launches.** It constructs 500,000 short keys.
+CL-PPCRE retired 1.9% fewer instructions on its access log. CL-JSON
+saved 0.7% and 0.3%. Timing varied on this shared machine, particularly
+in the second hash trial. These timings compare two EGCL builds.
+
+| Warm workload | Instructions | Calls | Branch misses | Median time |
+|---|---:|---:|---:|---:|
+| EQUAL hash A | −4.06% | −9.84% | +5.42% | −8.81% |
+| EQUAL hash B | −4.54% | −10.47% | −0.46% | +0.67% |
+| Access log, CL-PPCRE | −1.88% | −4.45% | +14.35% | −3.61% |
+| Log file, CL-PPCRE | −0.13% | −0.61% | +0.81% | −5.60% |
+| CL-JSON A | −0.71% | −2.22% | −6.46% | −8.13% |
+| CL-JSON B | −0.29% | −0.87% | −1.02% | −3.51% |
+
+The [baseline](scoreboard-c4fcb0cb.md) attributed about 2.85 million
+calls from %COPY-INTO-BUFFER to a shared runtime helper per CL-JSON
+request. The new T1 and T2 code handles one to eight full-width
+characters directly. In the installed T2 body at +14f and +153,
+two unaligned loads precede both stores, allowing overlaps. Shorter
+copies use narrower loads. The original helper is still at +1c1 for
+longer ranges, other representations and failed checks.
+
+CL-PPCRE had about 168,000 more branch misses in the counter run.
+A separate diagnostic with 86 matching T2 bodies recorded 3,926
+versus 3,888 samples of costly retired misses. The new one-character
+branch at +16b accounted for 79 candidate samples. We could not match
+1,408 and 1,456 samples to a branch. The increase did not reproduce
+in that profile and its cause remains open.
+
+[Individual trials](short-character-copy.csv) compare the runtime at
+`4ce0463f1` (egcl-count) with the inline path (copy-fast), alternating
+on CPU 2. A used six counter pairs and five timing pairs. B reversed
+the initial order with twelve and seven. The CL-PPCRE access log used
+five and four after matching all 87 T2 bodies. Runs with late
+promotions were discarded. The earlier Babel control had all eight
+converters in T2, but different background promotions, so it is
+excluded. In CL-JSON B, the median fell 3.51% while the mean rose
+1.39%. Instruction and call reductions repeated across
+both applications and launches.
+
 ## All 16 programs at c4fcb0cb5
 
 ![EGCL and SBCL elapsed times for all 16 programs](comparison.svg)
