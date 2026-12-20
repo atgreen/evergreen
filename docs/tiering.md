@@ -265,6 +265,25 @@ cross multiplication, preserving exact priority and stable tie order.
 
 ### Default REPL promotion
 
+In the default Linux x86-64 REPL, try these forms as separate inputs.
+
+```lisp
+(defun foo (x) (* x 5))
+(dotimes (i 400000) (foo i))
+(egcl-ext:function-tier 'foo)
+(disassemble 'foo)
+```
+
+A result of 1 means T1 is still installed. Repeat the DOTIMES and
+FUNCTION-TIER forms at separate prompts. The worker may still be
+compiling, or the scheduler may have skipped an idle candidate.
+Before submission the scheduler ignores functions whose counters have
+not changed in 250 ms. A tier query alone adds no calls to FOO.
+A result of 2 means DISASSEMBLE can show the installed T2 version.
+For a function that remains at 1, use
+`(egcl-ext:explain-optimization 'foo)`. The `--next` option controls
+separate calls in script mode.
+
 On Linux x86-64, plain `make` starts the saved image in T1. Named
 functions defined in the REPL or loaded from FASLs have
 entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner
@@ -2651,6 +2670,29 @@ Compared to c34fe535, the installed body shrank from 396 to 383
 bytes. The loop no longer emitted `mov %rsi,%rdx` followed by
 `mov %rdx,-0x40(%rbp)`. Its type and overflow checks remained.
 This is a code-size observation only.
+
+### Checked product calls on x86-64
+
+A dominant named call can inline a single multiplication that returns
+one value. The leaf may use arguments, constants, copies and supported
+integer declarations. T1 also samples a direct call inside an array
+loop even if the whole caller cannot be flattened. The worker replaces
+only that call with a private `:word-inline` operation and retains the
+other operand samples at their original sites. NOTINLINE still applies.
+
+The code tests the binding and any unproven argument types or ranges.
+Multiplication by a signed 32-bit constant uses IMUL on a tagged value.
+For two variable operands, untag one copy before IMUL. In both cases
+the signed overflow flag tests whether the tagged result fits. Check
+it before writing the destination. Any failed guard restores the caller
+at the original CALL. T1 performs the lookup and handles bignums, mixed
+numbers and conditions with the original arguments.
+
+The existing low-bit arithmetic path still permits wrapping intermediates
+under a final nonnegative mask. Only that path may truncate a multiplier
+to the bits observed by the mask. Both paths prove a fixnum result on
+success. The assignment verifier checks uses of this fact. See the
+[image comparison](../bench/apps/frame-error.md) for measurements.
 
 ### Reusing successful arithmetic guards in assigned T2
 

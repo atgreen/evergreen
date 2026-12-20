@@ -333,7 +333,7 @@
                  (args (map 'vector #'x64-assigned-register locations)))
             (assert (or (null bounds) (= (length args) (length bounds))))
             (x64-guard-binding c slot fail 0)
-            (x64-masked-expression c expr bounds args #'branch fail
+            (x64-integer-expression c expr bounds args #'branch fail
                                    (lambda (i) (move '(:reg 11) (aref locations i)))
                                    constants)
             (move dst result)
@@ -1257,14 +1257,17 @@
 ;; current value of each reused Core home and accept a single arithmetic
 ;; chain over arguments and literals. No raw intermediate ever reaches a
 ;; Lisp home, poll, call, exit or second result.
-(defun masked-integer-return (core &optional allow-choice)
-  (let* ((ops (core-function-operations core)) (arity (core-function-arity core)))
-    (unless (and (<= 1 arity 6) (find :logand ops :key #'second)
+;; At a guarded call we can also try a single unmasked product.
+;; Overflow or a non-fixnum restarts the original call in T1.
+(defun integer-return-expression (core &optional inline-p)
+  (let* ((ops (core-function-operations core)) (arity (core-function-arity core))
+         (masked (find :logand ops :key #'second)))
+    (unless (and (<= 1 arity 6) (or masked (and inline-p (find :rational-product ops :key #'second)))
                  (<= (length ops) 80))
-      (return-from masked-integer-return nil))
+      (return-from integer-return-expression nil))
     (let ((values (make-array (core-function-homes core) :initial-element nil))
           (bounds (make-array arity :initial-element nil)) result flag written)
-      (labels ((reject () (return-from masked-integer-return nil))
+      (labels ((reject () (return-from integer-return-expression nil))
                (read-value (h)
                  (when (eql h flag) (reject))
                  (or (aref values h) (reject)))
@@ -1300,8 +1303,14 @@
           (dolist (check checks)
             (when (aref bounds (car check)) (reject))
             (setf (aref bounds (car check)) (cdr check))))
-        (when (and allow-choice
-                   (find :branch-nil ops :key #'second))
+        ;; Only inspect instructions through the first return. A
+        ;; resident DEFUN can have an unreachable BLOCK landing.
+        (unless (or masked
+                    (and (= 1 (count :rational-product ops :key #'second))
+                         (loop for (nil op) in ops until (eq op :return)
+                               always (member op '(:copy :constant :rational-product)))))
+          (reject))
+        (when (and inline-p masked (find :branch-nil ops :key #'second))
           (loop while (eq :constant (second (first ops))) do
             (let ((op (pop ops)))
               (unless (>= (third op) arity) (reject))
@@ -1336,6 +1345,9 @@
         (let ((ret (take :return)))
           (unless (= (length ret) 3) (reject))
           (setf result (read-value (third ret))))
+        (unless masked
+          (unless (and (consp result) (eq (first result) :rational-product)) (reject))
+          (return-from integer-return-expression (values result bounds)))
         (unless (and (consp result) (eq (first result) :logand)
                      (typep (third result) '(unsigned-byte 62))
                      (consp (second result))
@@ -1343,7 +1355,7 @@
           (reject))
         (values result bounds)))))
 
-(defun x64-masked-expression (c expression bounds args branch miss &optional spill constants)
+(defun x64-integer-expression (c expression bounds args branch miss &optional spill constants)
   ;; Inputs stay intact for the original call. RAX accumulates the value
   ;; and R11 holds either a spilled input or the last literal.
   (let ((arity (length bounds)) cached)
@@ -1361,9 +1373,11 @@
                    (let ((r (argument (second term))))
                      (unless (= r dst) (x64-rr c #x89 dst r)))))
              (multiplier (term)
-               (masked-multiplier (cond ((integerp term) term)
-                                        ((eq (first term) :arg) (nth (second term) constants)))
-                                  (third expression)))
+               (let ((value (cond ((integerp term) term)
+                                  ((eq (first term) :arg) (nth (second term) constants)))))
+                 (if (eq (first expression) :logand)
+                     (masked-multiplier value (third expression))
+                     (and (typep value '(signed-byte 32)) value))))
              (compute (term)
                (when (and (consp term) (eq (first term) :choice))
                  ;; A Lisp predicate is true for every value except NIL.
@@ -1428,15 +1442,19 @@
                   (x64-rr c #x89 0 (argument i))
                   (egcl.abi::emit-fixnum-guard c (or (first pair) +fix-low+)
                                               (or (second pair) +fix-high+) miss))))))
-      (compute expression))))
+      (compute expression)
+      ;; Both IMUL forms leave a tagged product in RAX. Check OF
+      ;; before moving it over any argument in the recovery recipe.
+      (when (eq (first expression) :rational-product)
+        (funcall branch #x80 miss)))))
 
 (defun x64-masked-return (core)
-  (multiple-value-bind (expression bounds) (masked-integer-return core)
+  (multiple-value-bind (expression bounds) (integer-return-expression core)
     (when expression
       (cons nil
             (lambda (c args branch epilogue)
               (let ((miss (gensym)))
-                (x64-masked-expression c expression bounds args branch miss)
+                (x64-integer-expression c expression bounds args branch miss)
                 (unless (= (length bounds) 1) (egcl.abi::octets c #xb9 1 0 0 0))
                 (funcall epilogue #xf8)
                 (egcl.abi::mark-label c miss)

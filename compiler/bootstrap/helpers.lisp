@@ -225,6 +225,22 @@
         (otherwise (return nil))))))
 
 #+egcl
+(defun array-loop-call-site (ops)
+  ;; Limit extra T1 sampling to one direct call inside a backedge.
+  ;; In particular, leave calls in setup and cleanup alone.
+  (let (labels before call access)
+    (dolist (op ops)
+      (case (second op)
+        (:label (push (third op) labels))
+        ((:aref :svref :store) (setf access t))
+        (:call
+         (when call (return-from array-loop-call-site nil))
+         (setf call (first op) before labels))
+        (:jump
+         (when (and access (member (third op) before))
+           (return call)))))))
+
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
@@ -255,10 +271,14 @@
              (loop with choice = (double-choice-site ops)
                    with named = (and (some #'named-inline-call-p ops)
                                      (named-inline-core core nil t))
+                   ;; A checked integer leaf can be substituted in an
+                   ;; array loop even when the caller cannot be flattened.
+                   with word = (and (not named) (array-loop-call-site ops))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (member (second read) '(:aref :store))
-                            (and (or (and named (named-inline-call-p read)
+                            (and (or (and (or (and named (named-inline-call-p read))
+                                              (eql word (first read)))
                                           (not (eq (second next) :numeric-failure)))
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))

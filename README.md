@@ -94,7 +94,8 @@ sockets, processes, the FFI and saving executables.
 ## What you can explore
 
 - **Native compilation.** T1 translates Lisp to machine code using templates.
-  The default REPL runs user definitions in T1. T2 uses SSA and
+  The default Linux x86-64 REPL starts named functions in T1 and
+  promotes hot functions to T2 in the background. T2 uses SSA and
   runtime observations to specialize supported functions. A guard checks an
   assumption such as “both arguments are small integers.” If it fails,
   deoptimization lets T1 resume with the original Lisp values.

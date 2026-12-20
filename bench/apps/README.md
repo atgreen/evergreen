@@ -1,5 +1,28 @@
 # Application comparison with SBCL
 
+## All 19 programs after counted-loop guards · 20 December 2026 · 805fd48b
+
+![Warmed application speed, cold startup and compilation](scoreboard-805fd48b.svg)
+
+[Instruction breakdown and exits](scoreboard-805fd48b.md) · [All 228 trials](scoreboard-805fd48b-trials.csv) · [Speed data](scoreboard-805fd48b.tsv)
+
+EGCL led on 6 of 15 warmed programs. CL-JSON took 2.48 s against
+SBCL’s 1.40 s. The time gap narrowed to 1.77× as both implementations
+slowed on the shared machine. EGCL still retired 2.38× as many
+instructions. Babel took 160 ms against 67 ms, with all eight converters
+in T2. None of the 15 warmed diagnostic requests recorded a deoptimization.
+
+This chart uses the performance branch at [PR #1594](https://github.com/atgreen/evergreen/pull/1594).
+It predates the separate allocator change and the checked multiplication
+experiment below. Earlier charts follow in reverse chronological order.
+
+### Focused T2 measurements
+
+- [Squared error between two images](frame-error.md) compares checked
+  multiplication in the caller with the previous named call and SBCL.
+- [Polygon coverage](polygon.md) measures re-optimization after integer
+  coordinates change to doubles.
+
 ## All 19 programs with checked byte sums · 20 December 2026 · c46370a5
 
 ![Warmed application speed, cold startup and compilation](scoreboard-c46370a5.svg)
