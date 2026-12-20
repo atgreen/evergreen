@@ -463,22 +463,23 @@
           (let* ((core (aref bodies i)) (name (aref names i))
                  (egcl.abi::*profile-t1*
                    (cond (heat :arithmetic)
-                         ((and archive (profile-library-helper-p world name core)) :heat))))
+                         ((and archive (profile-library-helper-p world name core)) :heat)))
+                 (saved (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
+                 (plain (and saved (not egcl.abi::*profile-t1*)
+                             (not (core-function-stack-rest-site core)))))
+            ;; Forward single-definition copies even in small frames.
+            ;; Profiled helpers keep the original recovery layout.
+            (when plain (forward-block-copies core))
             ;; Compact before emitting T1 and retaining Core so both tiers
             ;; agree on recovery homes. Beyond 16 words frame references
             ;; also need a full displacement on x86-64.
-            (when (and (or (eq egcl.abi::*profile-t1* :heat)
-                           (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
+            (when (and (or (eq egcl.abi::*profile-t1* :heat) saved)
                        (> (core-function-homes core) 16))
-              ;; Keep the recovery layout of profiled helpers intact.
-              (when (and (null egcl.abi::*profile-t1*)
-                         (not (core-function-stack-rest-site core)))
-                (forward-block-copies core))
               (pack-local-homes core))
             (setf (aref objects i)
                   (coerce (if release
                               (emit-release-body core (1+ i))
-                              (emit-seed core (1+ i) 1))
+                              (emit-seed core (1+ i) 1 (and plain #'saved-t1-roots)))
                           'simple-vector))
             (when (and archive egcl.abi::*profile-t1*)
               (setf (aref (aref archive 1) i) (pack-linked-core core)))
