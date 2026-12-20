@@ -133,7 +133,7 @@
     (when buffer
       (let* ((used (%output-cursor destination)) (n (length text)) (end (+ used n)))
         (when (and (< n 16) (<= end (%output-capacity destination)))
-          (dotimes (i n) (setf (schar buffer (+ used i)) (char text i)))
+          (%copy-into-buffer buffer used text 0 n)
           (setf (%output-cursor destination) end)
           (return-from %send nil)))))
   (let ((target (%output-target destination)))

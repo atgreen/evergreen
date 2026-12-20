@@ -581,11 +581,16 @@
     (%get-output-stream-string out)))
 
 (defun %plan-text (op value control)
+  ;; Plain ~F has no width, rounding, scaling or explicit plus sign.
+  ;; Leave the parameterized cases to the directive interpreter.
   (when (eq op :f)
     (let ((x (%fmt-float-arg value)))
-      (return-from %plan-text
-        (if x (%fmt-fixed-text x nil nil nil nil)
-            (%object-text value nil 10 control)))))
+      (unless x (return-from %plan-text (%object-text value nil 10 control)))
+      (multiple-value-bind (digits point sign) (%fmt-float-digits x)
+        (return-from %plan-text
+          (%fmt-shortest-fixed digits point (if (minusp sign) "-" ""))))))
+  (when (and (or (eq op :d) (typep op 'fixnum)) (integerp value))
+    (return-from %plan-text (%integer-text value (if (eq op :d) 10 op))))
   ;; ~D and explicit radices never print a radix marker.
   (%object-text value (eq op :s)
                 (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
