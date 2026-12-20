@@ -90,6 +90,9 @@ The REPL loads /etc/egclrc and then ~/.egclrc unless told otherwise, as SBCL
 loads its sysinit and userinit files. --noinform suppresses the banner.
 --no-init skips both init files. Bundled --load FILE and --eval FORM (or -e)
 run in order in one ASDF session, skip init files and exit without prompting.
+The default Linux x86-64 REPL starts named functions in T1 and promotes
+hot functions to T2 in the background. Check (egcl-ext:function-tier 'foo)
+at a later prompt to see which version is installed.
 --profile collects a T1 sample batch on stderr.
 --tier auto starts scripts in T1. Separate calls with --next to promote
 hot definitions between calls. auto-generic disables arithmetic and self-call speculation.

@@ -265,6 +265,25 @@ cross multiplication, preserving exact priority and stable tie order.
 
 ### Default REPL promotion
 
+In the default Linux x86-64 REPL, try these forms as separate inputs.
+
+```lisp
+(defun foo (x) (* x 5))
+(dotimes (i 400000) (foo i))
+(egcl-ext:function-tier 'foo)
+(disassemble 'foo)
+```
+
+A result of 1 means T1 is still installed. Repeat the DOTIMES and
+FUNCTION-TIER forms at separate prompts. The worker may still be
+compiling, or the scheduler may have skipped an idle candidate.
+Before submission the scheduler ignores functions whose counters have
+not changed in 250 ms. A tier query alone adds no calls to FOO.
+A result of 2 means DISASSEMBLE can show the installed T2 version.
+For a function that remains at 1, use
+`(egcl-ext:explain-optimization 'foo)`. The `--next` option controls
+separate calls in script mode.
+
 On Linux x86-64, plain `make` starts the saved image in T1. Named
 functions defined in the REPL or loaded from FASLs have
 entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner
