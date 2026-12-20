@@ -470,6 +470,10 @@
             (when (and (or (eq egcl.abi::*profile-t1* :heat)
                            (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
                        (> (core-function-homes core) 16))
+              ;; Keep the recovery layout of profiled helpers intact.
+              (when (and (null egcl.abi::*profile-t1*)
+                         (not (core-function-stack-rest-site core)))
+                (forward-block-copies core))
               (pack-local-homes core))
             (setf (aref objects i)
                   (coerce (if release

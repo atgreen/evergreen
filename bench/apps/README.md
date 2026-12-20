@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [runtime handlers](#splitting-runtime-handlers),
+New results appear first. Jump to [T1 copy forwarding](#forwarding-temporary-copies-in-t1),
+[runtime handlers](#splitting-runtime-handlers),
 [loop branches](#direct-branches-for-numeric-loops),
 [numeric trials](#numeric-comparisons-and-t2-eligibility),
 [character I/O](#character-io-with-explicit-streams),
@@ -43,6 +44,120 @@ New results appear first. Jump to [runtime handlers](#splitting-runtime-handlers
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Forwarding temporary copies in T1
+
+![Warmed application times before and after forwarding](block-copies-speed.svg)
+
+**The [field reader](read-fields.lisp) ran 3–5% faster. CL-JSON
+still took 2.14× SBCL at comparable clock speeds.** The compiler
+can now use a value directly when a temporary exists only to hold a
+copy of it. This affected T1 library functions called from warmed T2
+code. Both EGCL builds promoted the same 44 JSON application functions,
+53 CL-PPCRE functions and eight Babel converters.
+
+### Checking the clock effect
+
+CL-JSON took **1.85× and 1.73×** SBCL in A and B. In both launches
+the trial got a faster core during its turns. The median of the mean
+clock speeds per request rose from 2.34 to 2.63 GHz in A and from
+2.61 to 3.22 GHz in B. The raw medians closed 21% and 42% of the
+gap, while cycles fell only 0.3% and 3.6%.
+
+For C we doubled the rounds and chose a frequency range before
+launching. All 12 rounds per build appear in the chart. The second
+row below includes requests with a mean clock within 3% of 2.3 GHz,
+requiring at least four per build. This is a diagnostic subset of C.
+The system clock policy stayed unchanged.
+
+| CL-JSON C | Direct branches | Forward copies | SBCL | Trial / SBCL | Gap closed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All requests | 2.911 s | 2.861 s | 1.418 s | 2.02× | 3.4% |
+| Similar clocks | 3.076 s (6) | 3.046 s (5) | 1.425 s (7) | 2.14× | 1.9% |
+
+The median paired saving in C was 1.0% with a 95% interval from
+1.2% slower to 5.6% faster. All three JSON intervals include zero.
+C used 0.4% fewer cycles while instructions rose 0.5% and calls
+rose 1.5%. At similar clock speeds the trial still needs to save
+**196 ms** to reach twice SBCL's time.
+
+* **Reading fields** saved 5.4% and 4.2% in paired rounds. Calls
+  stayed constant. Each request ran 28.4 million fewer instructions
+  (3.75%) and used 4.8% and 4.5% fewer cycles. Both paired intervals
+  exclude zero. The change closed 6.8% and 6.1% of the gap.
+  A further check on the final build saved 3.4% in paired time,
+  3.75% in instructions and 4.5% in cycles, closing 4.6% of the gap.
+* **[Validating rows](restart-rows.lisp)** used 1.0% fewer instructions
+  and 1.1–1.5% fewer cycles. Paired time fell 2.0% and 1.7%.
+* **CL-PPCRE** moved from 827 to 785 ms with 4.8% fewer cycles.
+  **Babel** moved from 160.2 to 160.7 ms with less than 0.1%
+  change in cycles. The paired intervals for these two workloads
+  and both row validation launches include zero.
+
+### Where the copies went
+
+A Lisp expression can save the current value of a variable before
+evaluating later arguments. For example, in `(list x (incf x))` the
+first argument must keep the old value. For a temporary assigned once,
+the compiler checks that every read stays in the same region between
+labels and that the source remains unchanged up to those reads.
+
+Here is an executed path in `%DIGIT-CHAR-P`. The old code stores the
+digit in a second slot and reloads it for the NIL test. On this path
+the new code uses the first load. SBCL's decimal parser does the
+ASCII digit check directly in registers. The right column shows the
+corresponding operation in that specialized loop. EGCL still checks
+a general radix in a separate helper.
+
+```asm
+EGCL T1 before               EGCL T1 after                SBCL PARSE-INTEGER10
+2c7 mov -0x30(%rbp),%rax     2b7 mov -0x30(%rbp),%rax     2774 lea -0x30(%r9),%rdi
+2cb mov %rax,-0x70(%rbp)                                  2778 cmp $9,%rdi
+2cf mov -0x70(%rbp),%rax                                  277c ja  non_digit
+2d3 cmp 0x20(%r15),%rax      2bb cmp 0x20(%r15),%rax
+2d7 je  no_digit             2bf je  no_digit
+```
+
+In JSON A, branch histories suggest about **176 to 148 million**
+immediate T1 reloads per request. We counted a register store to a
+frame slot followed immediately by a load from that slot in the same
+sampled path, scaling by retired taken branches. These are estimates.
+Calls from the dynamic variable reader into the symbol handler rose
+from an estimated 4.0 to 6.5 million in this launch. Across launches
+total calls moved in both directions.
+
+### Checking the application profiles
+
+[Before](block-baseline-flames.svg) and [after](block-copies-flames.svg)
+flamegraphs compare each EGCL build with the same SBCL run.
+[Grouped paths](block-copies-paths.csv) align equivalent operations
+and separate GC. Child rows are included in their parents.
+
+The main thread used 2.64 s before, 2.84 s after and 1.00 s in
+SBCL in these separate profile captures. The increase is a reason
+to check regressions. The unprofiled rounds do not establish a
+consistent change in either direction. Encoding association lists
+accounted for 618 ms of excess CPU time before and 672 ms after.
+Of that, converting keys to JSON strings accounted for 215 and
+271 ms. Decoding keys added another 220 and 227 ms over SBCL.
+These paths offer more room than the remaining digit checks.
+
+We recorded two requests per process after 14 warmups and one
+counter pass. We discarded an earlier capture in which the T2 count
+rose from 73 to 74. The retained EGCL runs held 74 installed T2
+bodies throughout. Before, after and SBCL had 2,591, 2,767 and
+1,090 samples with median depths 56, 56 and 32. There were 4, 6 and
+25 unknown leaves, three samples per build missing the application
+root and no reported lost events.
+
+[Individual times and clocks](block-copies-times.csv),
+[separate hardware counters](block-copies-counters.csv) and
+[summary with paired intervals](block-copies-summary.csv) use
+the direct-branch baseline at `f9f523b5f` and a trial build with the
+same forwarding rule as the change here. The helper moved next to
+frame packing for testing after these measurements. The harness
+rotated build order on CPU 4 on shared x86-64 Linux. Intervals use
+10,000 resamples of paired rounds within each launch.
 
 ## Splitting runtime handlers
 

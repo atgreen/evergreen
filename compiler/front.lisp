@@ -3505,6 +3505,53 @@ slots. Assign each ID before following any edge, including backedges."
                             (and local-rest (core-function-stack-rest-site core))
                             nil nil nil t nil (image-accessor-guard core) nil packed-loop-encoder)))
 
+(defun forward-block-copies (core)
+  ;; A lexical read can snapshot a value before evaluating later
+  ;; arguments. Forward a single-definition copy only when all reads
+  ;; stay in its single-entry region and see an unchanged source.
+  ;; DEFINED records the last write, or zero for a preexisting home.
+  (let* ((count (core-function-homes core))
+         (ops (core-function-operations core))
+         (origin (make-array count :initial-element nil))
+         (defined (make-array count :initial-element nil))
+         (region 0) (order 0))
+    (dotimes (i (min count (1+ (core-function-arity core))))
+      (setf (aref defined i) 0))
+    (dolist (fact (core-function-types core))
+      (setf (aref defined (car fact)) 0))
+    (loop for ins in ops for (nil kind . args) = ins do
+      (incf order)
+      (when (eq kind :label) (incf region))
+      (multiple-value-bind (reads dest outputs)
+          (egcl.abi::decode-operands (egcl.abi::core-contract kind) args count)
+        (dolist (h reads)
+          (let ((info (aref origin h)))
+            (unless (aref defined h) (setf (aref defined h) 0))
+            (when info
+              (destructuring-bind (source start block) info
+                (when (or (/= region block) (> (aref defined source) start)
+                          (eql source dest) (member source outputs))
+                  (setf (aref origin h) nil))))))
+        (when dest
+          ;; Leave chains one link deep. A second copy may need its
+          ;; snapshot after the original source has changed.
+          (setf (aref origin dest)
+                (and (eq kind :copy) (null (aref defined dest))
+                     (null (aref origin (second args)))
+                     (list (second args) order region))
+                (aref defined dest) order))
+        (dolist (h outputs)
+          (setf (aref origin h) nil (aref defined h) order))))
+    ;; The only definition of a forwarded home is the omitted copy,
+    ;; so every remaining occurrence is an input.
+    (setf (core-function-operations core)
+          (loop for ins in ops
+                unless (and (eq (second ins) :copy) (aref origin (third ins)))
+                  collect (progn
+                            (map-core-homes ins (lambda (h)
+                                                  (or (first (aref origin h)) h)))
+                            ins)))))
+
 (defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region
   ;; early, but cannot bypass a definition and resume within the region.
