@@ -1009,7 +1009,7 @@ unsafe extern "C" fn arithmetic(
         // Comparisons need the exact rational even if it rounds to its peer.
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         let pair = if operation != 6 && l & r & 1 != 0 {
-            unsafe { float::ratio_pair(l, r) }
+            unsafe { float::arithmetic_pair(l, r) }
         } else {
             None
         };

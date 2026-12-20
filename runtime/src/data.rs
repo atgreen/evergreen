@@ -170,6 +170,7 @@ pub(crate) unsafe fn small_parts(v: usize) -> Option<(i128, i128)> {
 ///
 /// # Safety
 /// Both operands must be live tagged values.
+#[inline]
 pub(crate) unsafe fn small_ratio_op(l: usize, r: usize, op: usize) -> Option<(usize, usize)> {
     let (a, b) = unsafe { small_parts(l) }?;
     let (c, d) = unsafe { small_parts(r) }?;

@@ -164,7 +164,7 @@ pub(super) fn calculate(mask: u32, op: usize, a: u64, b: u64, double: bool) -> R
     }
 }
 
-/// Round a small ratio once at its floating-point operand's precision.
+/// Decode two floats directly or round a small ratio once at its peer's precision.
 /// Both inputs to the division must be exact. A positive denominator
 /// and the size bounds exclude overflow, underflow and division by zero.
 /// EGCL_ENTER installs masked nearest-even rounding. Only inexact can
@@ -172,15 +172,21 @@ pub(super) fn calculate(mask: u32, op: usize, a: u64, b: u64, double: bool) -> R
 ///
 /// # Safety
 /// Both inputs must be live tagged Lisp values inside managed execution.
-pub(super) unsafe fn ratio_pair(l: usize, r: usize) -> Option<(Real, Real)> {
-    let (f, ratio, swap) = if l as u32 == SINGLE_TAG {
-        (Real::Single((l >> 32) as u32), r, false)
-    } else if r as u32 == SINGLE_TAG {
-        (Real::Single((r >> 32) as u32), l, true)
-    } else if let Some(bits) = unsafe { double_bits(l) } {
-        (Real::Double(bits), r, false)
-    } else {
-        (Real::Double(unsafe { double_bits(r) }?), l, true)
+#[inline(always)]
+pub(super) unsafe fn arithmetic_pair(l: usize, r: usize) -> Option<(Real, Real)> {
+    let float = |v: usize| {
+        if v as u32 == SINGLE_TAG {
+            Some(Real::Single((v >> 32) as u32))
+        } else {
+            // SAFETY: both inputs are live tagged values.
+            unsafe { double_bits(v) }.map(Real::Double)
+        }
+    };
+    let (f, ratio, swap) = match (float(l), float(r)) {
+        (Some(x), Some(y)) => return Some((x, y)),
+        (Some(x), None) => (x, r, false),
+        (None, Some(y)) => (y, l, true),
+        (None, None) => return None,
     };
     let (n, d) = unsafe { small_parts(ratio) }?;
     let n = n as i64;
@@ -249,6 +255,40 @@ mod tests {
     }
 
     #[test]
+    fn float_pairs_keep_precision_order_and_payloads() {
+        use crate::{
+            abi::{DOUBLE_LAYOUT, HEAP_TAG},
+            data::Words,
+            verify::header,
+        };
+        let single = |bits: u32| ((bits as usize) << 32) | SINGLE_TAG as usize;
+        let boxed = |bits: u64| Words([header(DOUBLE_LAYOUT, 2).unwrap() as usize, bits as usize]);
+        let zero = boxed((-0.0f64).to_bits());
+        let nan = boxed(0x7ff8_1234_5678_abcd);
+        let words = [
+            single((-0.0f32).to_bits()),
+            single(0x7fc0_1234),
+            zero.0.as_ptr().expose_provenance() + HEAP_TAG as usize,
+            nan.0.as_ptr().expose_provenance() + HEAP_TAG as usize,
+        ];
+        for l in words {
+            for r in words {
+                // SAFETY: ZERO and NAN own the live boxed inputs.
+                let (x, y) = unsafe { arithmetic_pair(l, r) }.unwrap();
+                for (v, raw) in [(x, l), (y, r)] {
+                    if raw as u32 == SINGLE_TAG {
+                        assert!(matches!(v, Real::Single(bits) if bits == (raw >> 32) as u32));
+                    } else {
+                        assert!(
+                            matches!(v, Real::Double(bits) if Some(bits) == unsafe { double_bits(raw) })
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ratio_rounds_once_or_keeps_exact_components() {
         use crate::{
             abi::{DOUBLE_LAYOUT, HEAP_TAG},
@@ -277,7 +317,7 @@ mod tests {
                 for (l, r) in [(ratio, peer), (peer, ratio)] {
                     // SAFETY: STORAGE and PINS remain live. The test runs
                     // under the default masked nearest-even environment.
-                    let pair = unsafe { ratio_pair(l, r) };
+                    let pair = unsafe { arithmetic_pair(l, r) };
                     if n.abs() > limit || d > limit {
                         assert!(pair.is_none());
                         continue;
