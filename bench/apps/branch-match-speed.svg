@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 853" width="1260" height="853" font-family="DejaVu Sans, sans-serif" fill="#17334b"><title>Warmed application times with direct type branches compared with SBCL</title><rect width="1260" height="853" fill="white"/>
+<text x="24" y="37" font-size="26" font-weight="700" fill="#17334b" text-anchor="start">Direct type branches   /   Warmed applications</text>
+<text x="24" y="66" font-size="16" font-weight="400" fill="#17334b" text-anchor="start">Time per validated request, in milliseconds. Shorter is faster. Each group of three bars has its own scale.</text>
+<rect x="24" y="84" width="21.00" height="13" rx="3" fill="#8a9db0"/>
+<text x="53" y="96" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">Baseline · cf95a3fa</text>
+<rect x="254" y="84" width="21.00" height="13" rx="3" fill="#14856b"/>
+<text x="283" y="96" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">Direct · c3bf9d1c</text>
+<rect x="498" y="84" width="21.00" height="13" rx="3" fill="#396fb6"/>
+<text x="527" y="96" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">SBCL</text>
+<text x="24" y="131" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Workload</text>
+<text x="229" y="131" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Median time</text>
+<text x="755" y="131" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Direct / SBCL</text>
+<text x="942" y="131" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Paired time saved · 95% interval</text>
+<rect x="22" y="144" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="180" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON</text>
+<text x="24" y="206" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch A  ·  6 rounds</text>
+<rect x="229" y="157" width="389.00" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="171" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">3,289.9</text>
+<rect x="229" y="181" width="379.96" height="17" rx="3" fill="#14856b"/>
+<text x="618.960706624203" y="195" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">3,213.4</text>
+<rect x="229" y="205" width="169.51" height="17" rx="3" fill="#396fb6"/>
+<text x="408.5051817436417" y="219" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,433.5</text>
+<text x="805" y="196" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">2.24×</text>
+<text x="942" y="181" font-size="19" font-weight="700" fill="#17334b" text-anchor="start">+3.73%</text>
+<text x="942" y="206" font-size="15" font-weight="400" fill="#546879" text-anchor="start">-1.95% to +5.52%</text>
+<rect x="22" y="236" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="272" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON</text>
+<text x="24" y="298" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch B  ·  6 rounds</text>
+<rect x="229" y="249" width="389.00" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="263" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">2,916.2</text>
+<rect x="229" y="273" width="338.31" height="17" rx="3" fill="#14856b"/>
+<text x="577.3111555332739" y="287" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">2,536.2</text>
+<rect x="229" y="297" width="180.97" height="17" rx="3" fill="#396fb6"/>
+<text x="419.9676258104692" y="311" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,356.7</text>
+<text x="805" y="288" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">1.87×</text>
+<text x="942" y="273" font-size="19" font-weight="700" fill="#17334b" text-anchor="start">+13.67%</text>
+<text x="942" y="298" font-size="15" font-weight="400" fill="#546879" text-anchor="start">-4.38% to +31.05%</text>
+<rect x="22" y="328" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="364" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON</text>
+<text x="24" y="390" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch C  ·  12 rounds</text>
+<rect x="229" y="341" width="389.00" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="355" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">3,152.9</text>
+<rect x="229" y="365" width="371.79" height="17" rx="3" fill="#14856b"/>
+<text x="610.7932724406073" y="379" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">3,013.4</text>
+<rect x="229" y="389" width="175.84" height="17" rx="3" fill="#396fb6"/>
+<text x="414.84300495390386" y="403" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,425.2</text>
+<text x="805" y="380" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">2.11×</text>
+<text x="942" y="365" font-size="19" font-weight="700" fill="#17334b" text-anchor="start">+5.29%</text>
+<text x="942" y="390" font-size="15" font-weight="400" fill="#546879" text-anchor="start">-10.17% to +12.39%</text>
+<rect x="22" y="420" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="456" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-PPCRE</text>
+<text x="24" y="482" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch A  ·  9 rounds</text>
+<rect x="229" y="433" width="389.00" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="447" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">832.4</text>
+<rect x="229" y="457" width="384.96" height="17" rx="3" fill="#14856b"/>
+<text x="623.9642241886772" y="471" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">823.8</text>
+<rect x="229" y="481" width="98.36" height="17" rx="3" fill="#396fb6"/>
+<text x="337.35965142010025" y="495" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">210.5</text>
+<text x="805" y="472" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">3.91×</text>
+<text x="942" y="457" font-size="19" font-weight="700" fill="#17334b" text-anchor="start">+3.86%</text>
+<text x="942" y="482" font-size="15" font-weight="400" fill="#546879" text-anchor="start">-9.42% to +41.87%</text>
+<rect x="22" y="512" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="548" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-PPCRE</text>
+<text x="24" y="574" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch B  ·  9 rounds</text>
+<rect x="229" y="525" width="389.00" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="539" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">866.2</text>
+<rect x="229" y="549" width="369.21" height="17" rx="3" fill="#14856b"/>
+<text x="608.2090736864709" y="563" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">822.1</text>
+<rect x="229" y="573" width="95.10" height="17" rx="3" fill="#396fb6"/>
+<text x="334.10458706275824" y="587" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">211.8</text>
+<text x="805" y="564" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">3.88×</text>
+<text x="942" y="549" font-size="19" font-weight="700" fill="#127659" text-anchor="start">+4.99%</text>
+<text x="942" y="574" font-size="15" font-weight="400" fill="#546879" text-anchor="start">+4.77% to +39.24%</text>
+<rect x="22" y="604" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="640" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">UTF-8/16 · Babel</text>
+<text x="24" y="666" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch A  ·  9 rounds</text>
+<rect x="229" y="617" width="388.82" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="631" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">160.7</text>
+<rect x="229" y="641" width="389.00" height="17" rx="3" fill="#14856b"/>
+<text x="628" y="655" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">160.8</text>
+<rect x="229" y="665" width="115.44" height="17" rx="3" fill="#396fb6"/>
+<text x="354.44335027464837" y="679" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">47.7</text>
+<text x="805" y="656" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">3.37×</text>
+<text x="942" y="641" font-size="19" font-weight="700" fill="#17334b" text-anchor="start">+0.14%</text>
+<text x="942" y="666" font-size="15" font-weight="400" fill="#546879" text-anchor="start">-0.45% to +0.47%</text>
+<rect x="22" y="696" width="1216.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="732" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">UTF-8/16 · Babel</text>
+<text x="24" y="758" font-size="14" font-weight="400" fill="#546879" text-anchor="start">Launch B  ·  9 rounds</text>
+<rect x="229" y="709" width="389.00" height="17" rx="3" fill="#8a9db0"/>
+<text x="628" y="723" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">161.3</text>
+<rect x="229" y="733" width="388.43" height="17" rx="3" fill="#14856b"/>
+<text x="628" y="747" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">161.1</text>
+<rect x="229" y="757" width="148.99" height="17" rx="3" fill="#396fb6"/>
+<text x="387.9853938574847" y="771" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">61.8</text>
+<text x="805" y="748" font-size="22" font-weight="700" fill="#244d75" text-anchor="middle">2.61×</text>
+<text x="942" y="733" font-size="19" font-weight="700" fill="#17334b" text-anchor="start">+0.14%</text>
+<text x="942" y="758" font-size="15" font-weight="400" fill="#546879" text-anchor="start">-0.14% to +0.73%</text>
+<text x="24" y="816" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">Each launch uses fresh processes. A and B reverse launch order. C repeats the six CL-JSON orders twice.</text>
+<text x="24" y="839" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">Paired savings compare direct branches with baseline in each round. An interval crossing zero leaves the direction uncertain.</text>
+</svg>

@@ -1,0 +1,21 @@
+path,egcl_user_ms,sbcl_user_ms,difference_ms
+Decode,1255.44,283.74,971.7
+Decode/Key,363.71,80.8,282.91
+Decode/Key/Convert,236.46,48.86,187.6
+Decode/Key/Intern,85.17,27.25,57.92
+Decode/Key/Other,42.08,4.7,37.38
+Decode/Other,154.3,42.28,112.02
+Decode/Parse number,294.57,30.06,264.51
+Decode/Read string,273.53,111.8,161.73
+Decode/Token,169.33,18.79,150.54
+Encode,1467.85,423.73,1044.12
+Encode/Alist,1021.98,233.94,788.04
+Encode/Alist/Error,90.18,19.73,70.45
+Encode/Alist/Key string,364.71,72.34,292.36
+Encode/Alist/Member rest,465.9,119.32,346.59
+Encode/Alist/Other,101.2,22.55,78.65
+Encode/Error,167.32,129.65,37.67
+Encode/Other,278.54,60.13,218.41
+GC,291.57,144.69,146.88
+Missing RUN,3.01,3.76,-0.75
+Other,72.14,14.09,58.05

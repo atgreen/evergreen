@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [direct type branches](#direct-type-branches-in-t1-helpers),
+New results appear first. Jump to [the latest matched comparison](#direct-type-branches-compared-with-sbcl),
+[direct type branches](#direct-type-branches-in-t1-helpers),
 [control dispatch and string copying](#shorter-control-dispatch-and-string-copying),
 [thread slots for dynamic variables](#thread-slots-for-dynamic-variables),
 [two shorter instruction sequences](#two-shorter-instruction-sequences),
@@ -29,6 +30,75 @@ New results appear first. Jump to [direct type branches](#direct-type-branches-i
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct type branches compared with SBCL
+
+![Matched CL-JSON, CL-PPCRE and Babel elapsed times](branch-match-speed.svg)
+
+**CL-JSON took 3.013 s versus SBCL's 1.425 s in the longest run.** At
+2.11×, EGCL would need to save another 163 ms per request to reach 2×.
+The two shorter comparisons came in at 2.24× and 1.87×. We have yet to
+reproduce the sub-2× result consistently. The change closed 4.1%, 24.4%
+and 8.1% of the baseline gap in A, B and C. All three paired time
+intervals include zero.
+
+This compares the final compiler from [#1551](https://github.com/atgreen/evergreen/pull/1551)
+(`c3bf9d1c`, merged as `01e58f5a`) with the default at `cf95a3fa`.
+We rebuilt both with the same runtime. Across six separate CL-JSON
+counter passes, the final build retired 2.24–5.04% fewer instructions
+and used 3.20–6.68% fewer cycles. It still retired about 25 billion
+instructions per request versus SBCL's 8.8 billion in C.
+
+Branch samples show the targeted T1 store, reload and NIL comparison
+falling from 109 to 44 million sequences in A and 104 to 47 million
+in B. The estimated number of symbol cell calls also fell, by 5.5
+million in A and 0.5 million in B. That path varies across processes,
+so the full difference cannot be attributed to direct branches.
+
+**CL-PPCRE** used 3.27–4.90% fewer cycles and 1.75–2.16% fewer
+instructions. Paired time savings were 3.86% and 4.99%, with a wide
+interval in both runs. Near calls rose 0.26% in A. **Babel** used
+essentially the same number of instructions. Cycles ranged from
+0.53% more to 1.01% fewer. While EGCL stayed near 161 ms, SBCL
+moved from 47.7 to 61.8 ms across processes.
+
+### Why the timings vary
+
+In C, a separate process on CPU 2 sampled CPU 4's reported clock every
+50 ms. Mean readings per optimized CL-JSON request ranged from 2.29
+to 2.72 GHz. Higher readings coincided with shorter requests (Pearson
+correlation −0.97 across 12 requests). These readings are approximate.
+The chart includes every timed request at its original elapsed time.
+
+[Raw timings](branch-match-times.csv), [summary and gap closed](branch-match-summary.csv)
+and [hardware counters](branch-match-counters.csv) use fresh processes
+on shared x86-64 Linux. The three engines rotated on CPU 4 after equal
+warmups (12 CL-JSON, 116 CL-PPCRE, 18 Babel) and three settling requests.
+The two EGCL builds reached matching automatic T2 coverage with 44 JSON
+functions, 53 CL-PPCRE functions and eight Babel converters. Application
+and library tier sets remained stable in each process through the separate
+counter runs. Paired savings are the median of 100 × (1 − direct / baseline)
+within rounds. Intervals use 10,000 paired bootstrap resamples with
+seed 5066. Ratios and fractions of the original gap closed use separate
+medians. These calculations can differ in sign.
+
+### Where the time remains
+
+![Matched CL-JSON flamegraphs with path differences](branch-match-flames.svg)
+
+[CPU time by path](branch-match-paths.csv) groups related operations even
+when the two implementations have different call stacks. Each parent
+includes its children. After 14 warmups, we sampled two requests per
+engine at 997 Hz, with frame pointers in EGCL and 44 stable JSON T2
+functions. The graphs show main-thread user CPU time. Clock rates and
+profiling builds differ from the elapsed comparison.
+
+Encoding association lists took 1,022 ms in EGCL and 234 ms in SBCL.
+Making key strings accounted for 365 versus 72 ms of that. Reading
+the symbol name through `%STRING` and the runtime took about 50 ms
+inside that path. SBCL loaded the name directly. Even eliminating those
+50 ms would leave most of the key conversion gap. Parsing numbers on
+decode took another 295 versus 30 ms.
 
 ## Direct type branches in T1 helpers
 
