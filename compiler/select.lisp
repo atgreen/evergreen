@@ -236,13 +236,15 @@
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
                         :inputs inputs :outputs outputs :clobbers '(:flags)))
-      ((and *split-arithmetic* analysis (member op '(:add :sub)) (instruction-before inst))
-       ;; The noncollecting numeric helper is only reachable on a tag miss.
-       (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
-                        :clobbers '(:slow-arithmetic :flags)))
+      ;; A product by a proven power of two whose result stays a fixnum.
       (left-shift
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
                         :outputs outputs :immediate left-shift :clobbers '(:rax :flags)))
+      ((and *split-arithmetic* analysis (instruction-before inst)
+            (or (member op '(:add :sub)) (and (eq op :rational-product) (eq target :x64))))
+       ;; The noncollecting numeric helper is only reachable on a tag miss.
+       (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
+                        :clobbers '(:slow-arithmetic :flags)))
       ;; Drop the count input only when every incoming path agrees.
       ;; Unknown dividends retain the returning integer helper.
       ((and shift (instruction-before inst) *split-arithmetic*)
@@ -252,6 +254,12 @@
          (make-machine-op :source inst :opcode (if known :leaf :generic-arithmetic)
                           :inputs (list (first inputs)) :outputs outputs :immediate shift
                           :clobbers (if known '(:rax :flags) '(:slow-arithmetic :flags)))))
+      ((and *select-leaves* (or analysis guard-fixnums) (eq target :x64) (eq op :svstore)
+            (= 3 (length inputs)))
+       ;; The inline store reads the value into RDX first and uses RCX
+       ;; and RSI for the write barrier. Failures leave the frame.
+       (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
+                        :clobbers '(:rax :rcx :r11 :flags :fixed 2 6)))
       ((and *select-leaves* (or analysis guard-fixnums)
             (eq target :x64) (eq op :structure)
             (eq :primary-line (car (instruction-immediate inst))))
@@ -458,6 +466,33 @@
                                          :outputs (tagged-operands (instruction-results inst)))))))))))
     sites))
 
+(defun demote-barrier-loop-stores (blocks regions target analysis guard-fixnums)
+  ;; An SVSTORE leaf keeps loop values in registers. If the innermost
+  ;; loop around it also has a full-clobber operation, those values would
+  ;; spill and reload around that barrier on every iteration, which costs
+  ;; more than the template store saves. Keep the template there.
+  (flet ((barrier-p (b)
+           (some (lambda (op) (member :all (machine-op-clobbers op)))
+                 (aref blocks (bb-index b)))))
+    (loop for ops across blocks for index from 0 do
+      (loop for cell on ops for op = (car cell)
+            when (and (eq :leaf (machine-op-opcode op))
+                      (eq :svstore (instruction-op (machine-op-source op))))
+              do (let ((loop (loop with best = nil
+                                   for region in regions
+                                   when (and (member index (natural-loop-blocks region)
+                                                     :key #'bb-index)
+                                             (or (null best)
+                                                 (< (length (natural-loop-blocks region))
+                                                    (length (natural-loop-blocks best)))))
+                                     do (setf best region)
+                                   finally (return best))))
+                   (when (and loop (some #'barrier-p (natural-loop-blocks loop)))
+                     (setf (car cell)
+                           (let ((*select-leaves* nil))
+                             (select-operation (machine-op-source op) target analysis
+                                               guard-fixnums)))))))))
+
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
   (check-type target (member :x64 :arm64 :s390x :aarch64))
   (let* ((sites (make-hash-table)) singles scalar-edges
@@ -475,6 +510,7 @@
                   unless (member (machine-op-opcode selected) '(:template :leaf :generic-arithmetic))
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
+    (demote-barrier-loop-stores blocks regions target analysis guard-fixnums)
     (make-machine-function :cfg cfg :regions regions :target target
                            :blocks blocks :sites sites :scalar-edges scalar-edges
                            :single-runs (and singles (single-runs (cfg-core cfg) singles sites)))))

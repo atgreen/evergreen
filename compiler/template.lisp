@@ -1011,14 +1011,14 @@
   (emit-callable-dispatch c transfer frame))
 
 (defun emit-svref-failures (c transfer return-roots)
-  (loop for (slot owner index) in (body-code-svref-failures c) do
+  (loop for (slot owner index store) in (body-code-svref-failures c) do
     (mark-label c owner)
     ;; The tag check uses R11 as scratch. Supply a safe tagged zero
     ;; when the owner failed before the index was loaded.
     (octets c #x45 #x31 #xdb)
     (mark-label c index)
     (octets c #x48 #x89 #xc7 #x4c #x89 #xde) ; RDI = owner, RSI = index
-    (octets-5 c #xb9 2 0 0 0)
+    (octets-5 c #xb9 (if store 3 2) 0 0 0)
     (emit-named-dispatch c slot transfer)
     ;; A failed load cannot resume. The callee owns both arguments.
     (when return-roots (push 0 (body-code-site-masks c)))
@@ -1748,9 +1748,11 @@
   (reference c 0 failure)
   (octets c #x48 #x8b #x52 (- 8 +heap-tag+)))
 
-(defun svref-failure-labels (c slot)
-  (or (assoc slot (body-code-svref-failures c))
-      (let ((entry (list slot (fresh-label) (fresh-label))))
+(defun svref-failure-labels (c slot &optional store)
+  ;; STORE entries also pass the value, already in RDX, as a third argument.
+  (or (find-if (lambda (entry) (and (eql (first entry) slot) (eq (fourth entry) store)))
+               (body-code-svref-failures c))
+      (let ((entry (list slot (fresh-label) (fresh-label) store)))
         (push entry (body-code-svref-failures c))
         entry)))
 
@@ -3017,8 +3019,9 @@
                (push (list id (first operands) (second operands) next) cold-tests)))
             (:deferred (assert (eq op :constant)))
             (:leaf
+             ;; A proven left-shift product is an ordinary leaf.
              (if (or (member op '(:add :sub))
-                     (and (member op '(:logand :logior :ash-right))
+                     (and (member op '(:rational-product :logand :logior :ash-right))
                           (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
                  (funcall shuffle :numeric id c #'load-home #'store-home
                           (list op bad-number transfer

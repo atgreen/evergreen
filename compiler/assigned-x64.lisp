@@ -955,8 +955,12 @@
                     (unless proofs (setf proofs (make-hash-table)))
                     (setf (gethash (instruction-id (machine-op-source op)) proofs) :list))
                   (setf (gethash owner lists) block))))
-          (when (or (svref-leaf-p op)
-                    (and known (eq :svstore (instruction-op (machine-op-source op)))))
+          ;; An SVSTORE leaf reads its operands where they are, so it takes
+          ;; only layout and bounds facts. A store plan would omit the
+          ;; copies it reads.
+          (when (or (svref-leaf-p op) (svstore-leaf-p op)
+                    (and known (eq :svstore (instruction-op (machine-op-source op)))
+                         (not (eq :leaf (machine-op-opcode op)))))
             (unless known (setf known (make-hash-table :test #'eq)))
             (let* ((owner (copy-source (first (machine-op-inputs op))))
                    (index (literal-step (second (machine-op-inputs op))))
@@ -971,7 +975,8 @@
               (let* ((high (if path (cdar path) -1))
                      (bounded (and index (<= 0 index high)))
                      (direct (and bounded (typep (x64-vector-displacement index) '(signed-byte 32))))
-                     (read (svref-leaf-p op)))
+                     (leaf-store (svstore-leaf-p op))
+                     (read (or (svref-leaf-p op) leaf-store)))
                 ;; A store needs the full proof. Partial facts can still
                 ;; remove a read's layout or bounds checks independently.
                 (when (and path (or read direct))
@@ -982,6 +987,7 @@
                                                schedule proofs))
                               ((not bounded) :layout)
                               ((not direct) :bounds)
+                              (leaf-store index)
                               (t
                                (when (private-index-literal-p prior op schedule)
                                  (setf (gethash (instruction-id (machine-op-source prior)) proofs) :omit))
@@ -991,6 +997,10 @@
                 (setf (gethash owner known) path))))
           (setf oldest previous previous prior prior op))))
     proofs))
+
+(defun svstore-leaf-p (op)
+  (and (eq (machine-op-opcode op) :leaf)
+       (eq (instruction-op (machine-op-source op)) :svstore)))
 
 (defun encode-x64-leaf (leaf context c homes load store wide-store access-proof)
   (destructuring-bind (op args bad-list bad-arity bad-number step) context
@@ -1076,6 +1086,33 @@
                (when dst (x64-vector-read c 0 (or index 11) r)))
              (unless dst (return-from encode-x64-leaf nil))
              (finish r)))
+          (:svstore
+           ;; The value goes to RDX first, so either failure can pass the
+           ;; owner, index and value to the error helper like T1 does.
+           ;; RCX and RSI are free for the write barrier.
+           (let* ((slot (fifth args))
+                  (labels (and slot (egcl.abi::svref-failure-labels c slot t)))
+                  (failure (or (second labels) bad-list)))
+             (input 2 (third inputs))
+             (input 0 src)
+             ;; A proven literal index addresses its slot directly.
+             (when (integerp access-proof)
+               (egcl.abi::emit-tagged-store c (x64-vector-displacement access-proof) nil)
+               (when dst (finish 2))
+               (return-from encode-x64-leaf nil))
+             ;; A dominating SVREF or SVSTORE of this owner proved its layout,
+             ;; and for :BOUNDS also this index.
+             (unless access-proof
+               (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ failure)
+               (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                     egcl.abi::+simple-vector-layout+)
+               (branch #x85 failure))
+             (input 11 (second inputs))
+             (unless (eq access-proof :bounds)
+               (egcl.abi::check-array-index c (lambda ()) (or (third labels) bad-list)
+                                             (logbitp 1 (assigned-leaf-fixnum-mask leaf))))
+             (egcl.abi::emit-tagged-store c (- 16 egcl.abi::+heap-tag+) t)
+             (when dst (finish 2))))
           (otherwise
            ;; There is no error edge requiring the original receiver in
            ;; RAX once the exact layout has already been checked.
@@ -3102,7 +3139,9 @@
                                (b (if immediate rhs (or (x64-assigned-register rhs) 11)))
                                ;; Reuse a dying LHS only when its register is the
                                ;; assigned result. Undo needs an untouched RHS.
-                               (a (or (and (equal lhs (assigned-leaf-output leaf))
+                               ;; A product keeps LHS in RAX for the helper.
+                               (a (or (and (not (eq kind :rational-product))
+                                           (equal lhs (assigned-leaf-output leaf))
                                            (not (eql (x64-assigned-register lhs) b))
                                            (x64-assigned-register lhs))
                                       0)))
@@ -3119,6 +3158,15 @@
                                  (x64-arithmetic-immediate c kind a (ash (second rhs) 1)))
                                 ((eq kind :logand) (x64-rr c #x21 a b))
                                 ((eq kind :logior) (x64-rr c #x09 a b))
+                                ((eq kind :rational-product)
+                                 ;; Untag one factor into RCX. IMUL overflow then
+                                 ;; tests the tagged product. LHS stays in RAX, so
+                                 ;; an overflow goes straight to the helper.
+                                 (egcl.abi::octets c #x48 #x89 #xc1 #x48 #xd1 #xf9
+                                                   (if (> b 7) #x49 #x48) #x0f #xaf (+ #xc8 (mod b 8))
+                                                   #x0f #x80)
+                                 (egcl.abi::reference c 0 miss)
+                                 (egcl.abi::octets c #x48 #x89 #xc8))
                                 (t (x64-checked-arithmetic c kind a b undo)))
                           (egcl.abi::mark-label c done)
                           (moves (list (list (assigned-leaf-output leaf) (list :reg a))))
@@ -3360,7 +3408,8 @@
                         (unless (= b 2) (x64-rr c #x89 2 b)))
                     (x64-rr c #x89 6 0)
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
-                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:logand 7) (:ash-right 8) (:logior 9)) 4)
+                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:rational-product 5)
+                                                (:logand 7) (:ash-right 8) (:logior 9)) 4)
                     ;; The noncollecting host helper clobbers its inputs.
                     ;; Preserve alignment and pop into Lisp argument order.
                     (when failure (egcl.abi::octets c #x56 #x52))
