@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Restart rows A,9,Saved frame maps,Local exits,0.006051,0.005298,0.001367,3.87564,12.25764,10.672736,14.731707,16.076003,13.491967,14.262318,3.570922
+Restart rows B,9,Saved frame maps,Local exits,0.005955,0.005269,0.001364,3.862903,13.067151,10.209908,14.191475,14.942278,14.011549,14.262317,3.570922
+CL-JSON A,6,Saved frame maps,Local exits,2.744645,2.65356,1.434614,1.849667,5.04458,-8.112864,12.529406,6.95293,1.278649,-0.189859,-0.71442
+CL-JSON B,6,Saved frame maps,Local exits,2.753178,2.642908,1.419507,1.861849,3.497017,-5.243513,10.274248,8.268159,0.050343,-0.167126,-0.60986
+CL-PPCRE,9,Saved frame maps,Local exits,0.766704,0.750776,0.211505,3.549684,1.748573,-8.402255,2.54826,2.868881,2.264444,-0.228715,-0.815396
+Babel UTF-8/16,9,Saved frame maps,Local exits,0.15915,0.158755,0.060563,2.62132,0.360347,0.073644,1.201894,0.400661,-0.059502,0.000248,-7.5e-05
