@@ -59,3 +59,14 @@
 (let ((a nil)) (tagbody (let ((*fr-state* :inner)) (setq a (fr-observe)) (go end)) end) (list a (fr-observe)))
 (let ((a nil)) (list (block b (let ((*fr-state* :inner)) (unwind-protect (return-from b :done) (setq a (fr-observe))))) a (fr-observe)))
 (let ((x nil)) (list (block b (let ((*fr-state* :inner)) (progv x nil (return-from b (fr-observe))))) (fr-observe)))
+
+;; DOLIST's normal result crosses the same label as an early return.
+;; An empty result supplies NIL. Secondary values still have effects.
+(progn (defun fr-done (k) (if k (values 10 20 30 40) (values))) t)
+(progn (defun fr-end (xs k) (list (dolist (x xs (fr-done k)) (when x (return (values x 2)))))) t)
+(list (fr-end nil t) (fr-end nil nil) (fr-end '(nil 7) t))
+(let ((n 0)) (list (dolist (x nil (values 5 (incf n))) x) n))
+(list (dolist (x nil (values)) x))
+(multiple-value-list (dolist (x nil (fr-done t)) x))
+(progn (defun fr-escape (flag) (list (block b (when flag (funcall (lambda () (return-from b (values :escaped 2))))) (fr-done t)))) t)
+(list (fr-escape t) (fr-escape nil))

@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [decimal parsing and direct branches](#decimal-parsing-and-direct-branches),
+New results appear first. Jump to [returning one value across labels](#returning-one-value-across-labels),
+[decimal parsing and direct branches](#decimal-parsing-and-direct-branches),
 [plain number formatting](#plain-number-formatting),
 [control dispatch and symbol reads](#control-dispatch-and-symbol-reads),
 [small strings and structures](#small-strings-and-structures),
@@ -52,6 +53,91 @@ New results appear first. Jump to [decimal parsing and direct branches](#decimal
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Returning one value across labels
+
+![Paired speed results for primary value forwarding](primary-result-speed.svg)
+
+**The field reader saved 7.8% and 8.9%.** Both launches of
+[read-fields.lisp](read-fields.lisp) eliminated about 1.70 million calls
+per request, down from 5.93 million to 4.23 million. Retired instructions
+fell 8.84%. These gains are on top of the previous decimal parser change.
+Clock speeds were higher than in the previous report. Compare builds
+within the same launch.
+
+**CL-JSON took about 1.88× SBCL's time** in the three rounds where
+both engines ran within 3% of 2.3 GHz. Separate medians were 2.654
+and 1.416 seconds. EGCL needs to save another 1.24 seconds to reach
+parity at that speed. Only two rounds matched all three builds.
+
+The paired elapsed estimates for JSON were 6.3% faster and 0.3%
+slower. Both intervals include zero. Calls fell 5.0% and 3.0%,
+instructions fell 2.29% and 1.38%, and cycles fell 3.40% and 0.05%.
+Those measurements leave the effect on elapsed time uncertain.
+
+Babel saved 1.5% in one launch. Removing 88.6% of its calls saved
+only 0.99% of its instructions. CL-PPCRE was flat with a wide
+interval. In round 3 the baseline averaged 4.43 GHz and the new
+build 2.29 GHz. We kept those observations in the chart.
+
+### What the compiler skips
+
+An ordinary exit from DOLIST can fall through the label used by
+an early return. Even if only the first value mattered, EGCL would
+save the values in a runtime packet, cross the label and restore
+the packet. The compiler already knew how to bypass that work
+on an explicit jump. It now checks the fallthrough path too.
+The other paths can still enter at the shared label with a packet.
+
+Here is the installed T1 code at the end of the loop in `%MIN`.
+The new jump skips the restore call at +0x402. RAX receives the
+minimum and ECX receives the result count.
+
+```asm
+Before                         After
+420  call *0x88(%r15)          3fa  jmp  0x428
+427  mov  %r15,%rdi            ...
+42a  call *0x90(%r15)          428  mov  -8(%rbp),%rax
+431  mov  (%rax),%rcx          42c  mov  $1,%ecx
+```
+
+In the installed T2 `READ-JSON-NUMBER-TOKEN`, all three calls
+to capture results disappeared. For example, the old code called
+capture at +0xe3e and restore at +0xe48. The new code jumps from
++0xe45 to +0xe76. SBCL's same function can return two values in
+RDI and RDX at +0x177 through +0x189. EGCL still has much larger
+code here, 13,134 bytes against 1,706. This includes cold paths.
+The new EGCL body grew by 103 bytes despite the reduced work.
+
+### Warm JSON profiles
+
+![Warmed CL-JSON call paths on both engines](primary-result-flames.svg)
+
+The [path totals](primary-result-paths.csv) put association list
+encoding at 864 ms of user CPU against 291 ms in SBCL, including
+269 versus 69 ms for keys. Number parsing took 182 versus 30 ms
+and token reading took 113 versus 27 ms. Parent totals include
+children. GC has a separate row. The previous profile supplies the
+baseline. The new profiles used two requests after 14 warmups on
+CPU 4, with frame pointers in EGCL. RUN was present in 2,512 of
+2,515 EGCL samples and 1,039 of 1,041 SBCL samples. These profiles
+locate costs and are sensitive to clock speed.
+
+### Measurement details
+
+The [raw timings](primary-result-times.csv), [hardware counters](primary-result-counters.csv)
+and [summary](primary-result-summary.csv) compare `61e9f4e5` with
+`76f5f2535` on shared x86-64 Linux. We used the same workload and
+checks in SBCL and both EGCL builds. JSON A, Babel and CL-PPCRE
+ran on CPU 4. JSON B and both field reader launches ran on CPU 2.
+Fresh processes warmed up for 12 JSON, 116 CL-PPCRE and 18 other
+requests, then made three requests through the driver. Each launch
+held 44 JSON functions, 53 CL-PPCRE functions, eight Babel converters
+or two field reader functions in T2. Counters ran separately.
+
+The chart shows median paired changes and time ratios. Each round
+varied request order. Intervals resample within each launch 10,000
+times with seed 5066. Summaries also give separate medians.
 
 ## Decimal parsing and direct branches
 
