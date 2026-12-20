@@ -817,6 +817,7 @@ fn place_double(p: &mut impl Place, bits: u64) -> Option<usize> {
 }
 
 /// The layout PackedString::filled builds, written in place.
+#[inline(always)]
 fn place_filled_string(p: &mut impl Place, len: usize, ch: char) -> Option<usize> {
     let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
     if logical & LITERAL_STRING_SIZE != 0 {
@@ -906,17 +907,20 @@ impl Results for LocalObjects {
     }
 }
 
+#[inline(always)]
 fn place_instance(p: &mut impl Place, layout: u32, count: u32, slots: &[usize]) -> Option<usize> {
     let head = header(layout, count).ok()? as usize;
     let words = Object::instance_words(count)?.0;
     p.place(words.div_ceil(2), INSTANCE_TAG, |w| {
-        // The header and slots overwrite every word except odd-length padding.
-        if words % 2 != 0 {
-            w[words / 2].0[1] = 0;
+        // Write whole blocks, including padding when eden reuses storage.
+        let mut slots = slots.iter();
+        w[0] = Block([head, slots.next().copied().unwrap_or(0)]);
+        let (pairs, tail) = slots.as_slice().as_chunks::<2>();
+        for (block, &pair) in w[1..].iter_mut().zip(pairs) {
+            *block = Block(pair);
         }
-        w[0].0[0] = head;
-        for (i, &value) in (1..).zip(slots) {
-            w[i / 2].0[i % 2] = value;
+        if let &[last] = tail {
+            w[1 + pairs.len()] = Block([last, 0]);
         }
     })
 }
@@ -971,6 +975,7 @@ impl Eden {
         address.wrapping_sub(self.base()) < size_of_val(&*self.space)
     }
 
+    #[inline(always)]
     fn ensure(&mut self, capacity: usize) {
         if self.space.is_empty() {
             // SAFETY: Block contains two usize words. Zero is valid for
@@ -995,6 +1000,7 @@ impl Eden {
 
     /// Room for `blocks` blocks, or None to fall back to a box. The
     /// space is allocated on first use.
+    #[inline(always)]
     fn alloc(&mut self, blocks: usize, capacity: usize) -> Option<&mut [Block]> {
         if blocks > EDEN_OBJECT_BLOCKS {
             return None;
@@ -1205,11 +1211,14 @@ impl Source<'_> {
 impl Place for Objects {
     #[inline(always)]
     fn place(&mut self, blocks: usize, tag: u32, fill: impl FnOnce(&mut [Block])) -> Option<usize> {
+        // A failed reservation must leave the cursor unchanged for fallback.
+        let bytes = blocks.checked_mul(size_of::<Block>())?;
+        let allocated = self.allocated.checked_add(bytes)?;
         let capacity = self.eden_capacity();
         let words = self.eden.alloc(blocks, capacity)?;
         fill(words);
         let value = words.as_ptr().expose_provenance() + tag as usize;
-        self.allocated = self.allocated.checked_add(blocks * size_of::<Block>())?;
+        self.allocated = allocated;
         Some(value)
     }
 }
@@ -1368,6 +1377,41 @@ impl Objects {
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.insert(Object::String(PackedString::new(text)?))
+    }
+
+    // Keep the native allocation helpers small. An established compiler
+    // nursery has a byte budget and can reuse its existing space. Leave
+    // first use, large objects and boxed fallback to the general allocator.
+    #[inline(always)]
+    pub(crate) fn ready_zero_string(&mut self, len: usize) -> Option<(usize, bool)> {
+        if !self.compiler_heap()
+            || self.eden.space.is_empty()
+            || len > 4 * (EDEN_OBJECT_BLOCKS - 1)
+        {
+            return None;
+        }
+        let value = place_filled_string(self, len, '\0')?;
+        Some((value, self.nursery_due()))
+    }
+
+    #[inline(always)]
+    pub(crate) fn ready_instance(
+        &mut self,
+        layout: u32,
+        slots: &[usize],
+    ) -> Option<(usize, bool)> {
+        let (id, count) = self.sizes.recent[layout as usize % self.sizes.recent.len()];
+        // Only a complete cache hit validates the layout without a map lookup.
+        if !self.compiler_heap()
+            || self.eden.space.is_empty()
+            || layout != id
+            || count as usize != slots.len() + 1
+            || count & crate::abi::MIXED_SIZE != 0
+        {
+            return None;
+        }
+        let value = place_instance(self, layout, count, slots)?;
+        Some((value, self.nursery_due()))
     }
 
     pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
@@ -1629,12 +1673,17 @@ impl Objects {
         (self.allocated, self.fresh.index.len(), self.major_due())
     }
 
+    #[inline]
+    fn nursery_due(&self) -> bool {
+        self.allocated >= self.nursery_budget
+    }
+
     pub fn due(&self) -> bool {
         if self.compiler_heap() {
             // Only evacuation adds promotion debt. Let collect() check
             // that debt at the next collection instead of immediately
             // promoting the survivors we just copied.
-            self.allocated >= self.nursery_budget
+            self.nursery_due()
         } else {
             self.allocated >= BUDGET || (!self.marking && self.major_due())
         }
@@ -2713,6 +2762,71 @@ mod tests {
             assert!(local.instance(b, &[2, 4], 1).is_some());
         }
         objects.adopt(&mut local);
+    }
+
+    #[test]
+    fn ready_allocations_initialize_storage_and_arm_the_same_poll() {
+        use super::{Block, FIRST_INSTANCE_LAYOUT, Objects};
+        let mut objects = Objects::default();
+        objects.configure_compiler();
+        assert!(objects.ready_zero_string(3).is_none());
+        let layout = FIRST_INSTANCE_LAYOUT;
+        objects.instance(layout, &[2, 4, 6, 8]).unwrap();
+        let bytes = size_of::<Block>();
+        for len in [0usize, 1, 2, 3, 4, 5, 16, 17] {
+            let blocks = 1 + len.div_ceil(4);
+            let start = objects.eden.next;
+            objects.eden.space[start..start + blocks].fill(Block([usize::MAX; 2]));
+            objects.nursery_budget = objects.allocated + blocks * bytes;
+            let (value, due) = objects.ready_zero_string(len).unwrap();
+            assert!(due && objects.due());
+            assert_eq!(objects.allocated, objects.nursery_budget);
+            assert_eq!(objects.eden.next, start + blocks);
+            assert!(objects.eden.contains(value));
+            let words = &objects.eden.space[start..start + blocks];
+            assert_eq!(words[0].0[1], len << 1);
+            assert!(words[1..].iter().all(|block| block.0 == [0, 0]));
+        }
+        let start = objects.eden.next;
+        objects.nursery_budget = objects.allocated + 3 * bytes + 1;
+        let (value, due) = objects.ready_instance(layout, &[10, 12, 14, 16]).unwrap();
+        assert!(!due && !objects.due());
+        assert!(objects.eden.contains(value));
+        assert_eq!(objects.allocated + 1, objects.nursery_budget);
+        let words = &objects.eden.space[start..objects.eden.next];
+        assert_eq!(words[0].0[1], 10);
+        assert_eq!(words[1].0, [12, 14]);
+        assert_eq!(words[2].0, [16, 0]);
+    }
+
+    #[test]
+    fn ready_allocation_misses_leave_the_nursery_unchanged() {
+        use super::{EDEN_OBJECT_BLOCKS, FIRST_INSTANCE_LAYOUT, Objects};
+        let mut objects = Objects::default();
+        objects.configure_compiler();
+        let a = FIRST_INSTANCE_LAYOUT;
+        let b = a + objects.sizes.recent.len() as u32;
+        objects.instance(a, &[2, 4]).unwrap();
+        objects.instance_with_raw(b, &[2, 4], 1).unwrap();
+        let before = (objects.eden.next, objects.allocated);
+        assert!(objects.ready_instance(a, &[2, 4]).is_none());
+        assert!(objects.ready_instance(b, &[2, 4]).is_none());
+        assert!(objects.ready_zero_string(4 * (EDEN_OBJECT_BLOCKS - 1) + 1).is_none());
+        assert_eq!(before, (objects.eden.next, objects.allocated));
+        objects.instance(a, &[2, 4]).unwrap();
+        let before = (objects.eden.next, objects.allocated);
+        assert!(objects.ready_instance(a, &[2]).is_none());
+        assert_eq!(before, (objects.eden.next, objects.allocated));
+        objects.allocated = usize::MAX;
+        assert!(objects.ready_zero_string(1).is_none());
+        assert!(objects.ready_instance(a, &[2, 4]).is_none());
+        assert_eq!(before.0, objects.eden.next);
+        objects.allocated = before.1;
+        objects.eden.next = objects.eden.space.len();
+        assert!(objects.ready_zero_string(1).is_none());
+        assert!(objects.ready_instance(a, &[2, 4]).is_none());
+        assert_eq!(before.1, objects.allocated);
+        assert_eq!(objects.eden.next, objects.eden.space.len());
     }
 
     #[test]
