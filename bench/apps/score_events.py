@@ -20,7 +20,7 @@ def warmups(name):
     # Counter and profile passes run additional requests after the first
     # timed request. Some libraries promote again during those passes.
     extra = {"compression": 230, "brightness": 30, "json": 24,
-             "ppcre": 152, "babel": 30, "log": 128}
+             "ppcre": 152, "babel": 64, "log": 128}
     return extra.get(name, run.warmups(name))
 
 
