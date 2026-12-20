@@ -80,11 +80,17 @@ def chart(rows, table, benchmarks):
     egcl = next((r for r in rows if r["implementation"] == "egcl"), None)
     sbcl = next((r for r in rows if r["implementation"] == "sbcl"), None)
     commit = egcl["egcl_commit"] if egcl else ""
+    repetitions = {int(r["runs"]) for r in rows}
+    if "session" in rows[0]:
+        count = str(max(repetitions)) if len(repetitions) == 1 else "varying"
+        label_runs = "one trial" if repetitions == {1} else f"median of {count} trials"
+    else:
+        label_runs = runs(max(repetitions))
     subtitle = " · ".join(filter(None, [
         egcl and egcl["version"] + (f" @ {commit[:9]}" if commit and commit != "local" else ""),
         sbcl and sbcl["version"],
         rows[0]["platform"],
-        runs(max(int(r["runs"]) for r in rows)),
+        label_runs,
     ]))
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
            f'viewBox="0 0 {WIDTH} {height}" {FONT}>',
@@ -129,7 +135,9 @@ def chart(rows, table, benchmarks):
             w = max(1.0, value * scale)
             out.append(f'<rect x="{bx}" y="{by}" width="{w:.1f}" height="{BAR}" rx="2" fill="{color}"/>')
             out.append(text(bx + w + 6, by + BAR - 4, label(value), 12))
-    if "warmups" in rows[0]:
+    if "session" in rows[0]:
+        footer = "Warm trials reuse each process after warmup. Startup and compilation use fresh processes."
+    elif "warmups" in rows[0]:
         footer = "Warm bars exclude warmup. Startup and compilation measure separate cold operations."
     else:
         footer = ("Warm bars show the second call. First calls show EGCL / SBCL. "

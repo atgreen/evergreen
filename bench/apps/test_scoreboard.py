@@ -84,3 +84,34 @@ class Counts(unittest.TestCase):
             for lang in run.LISPS:
                 self.assertEqual(rows[lang]["time"], [1])
                 self.assertEqual(rows[lang]["stat"], [{}])
+
+    def test_speed_export_distinguishes_warm_trials(self):
+        import csv
+        import json
+        from pathlib import Path
+        import tempfile
+        from xml.etree import ElementTree
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            name = "floats"
+            (root / name).mkdir()
+            raw = {lang: dict(time=[0.125, 0.25, 0.375],
+                              stat=[dict.fromkeys(scoreboard.EVENTS, 42)])
+                   for lang in run.LISPS}
+            (root / name / "results.json").write_text(json.dumps(raw))
+            rows = {name: {lang: dict(seconds=0.25) for lang in run.LISPS}}
+            meta = dict(egcl="EGCL", sbcl="SBCL", revision="abc", platform="Linux-x86_64",
+                        warmups={name: 12}, cpu=4)
+            scoreboard.export_trials(root, rows, meta)
+            with (root / "trials.csv").open() as data:
+                trials = list(csv.DictReader(data))
+            self.assertEqual(len(trials), 8)
+            self.assertEqual(trials[0]["instructions"], "")
+            self.assertEqual(trials[3]["instructions"], "42")
+            self.assertEqual(trials[3]["seconds"], "")
+            svg = "".join(ElementTree.parse(root / "speed.svg").getroot().itertext())
+            self.assertIn("median of 3 trials", svg)
+            self.assertIn("250 ms", svg)
+            self.assertNotIn("median of 3 fresh processes", svg)
+            self.assertNotIn("allocated", svg)

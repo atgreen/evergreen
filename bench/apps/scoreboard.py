@@ -257,6 +257,37 @@ def read_rows(root, detail):
     return rows
 
 
+def export_trials(root, rows, metadata):
+    """Keep clean timings separate from the hardware-counter repetitions."""
+    import chart
+
+    with ((root / "trials.csv").open("w", newline="") as trials,
+          (root / "speed.tsv").open("w", newline="") as speed):
+        counts = csv.writer(trials, lineterminator="\n")
+        times = csv.writer(speed, delimiter="\t", lineterminator="\n")
+        counts.writerow(["workload", "engine", "cpu", "warmups", "pass", "repetition",
+                         "seconds", *EVENTS])
+        times.writerow(["implementation", "benchmark", "status", "seconds", "runs",
+                        "version", "egcl_commit", "platform", "warmups", "session"])
+        for name, pair in rows.items():
+            raw = json.loads((root / name / "results.json").read_text())
+            warm = metadata["warmups"][name]
+            cpu = metadata.get("cpus", {}).get(name, metadata["cpu"])
+            for engine, summary in pair.items():
+                group = raw[engine]
+                for phase in ("time", "stat"):
+                    for i, trial in enumerate(group[phase], 1):
+                        values = ([trial] + [""] * len(EVENTS) if phase == "time"
+                                  else [""] + [trial[key] for key in EVENTS])
+                        counts.writerow([name, engine, cpu, warm, phase, i, *values])
+                times.writerow([engine, name, "ok", summary["seconds"], len(group["time"]),
+                                metadata[engine], metadata["revision"] if engine == "egcl" else "",
+                                metadata["platform"].split("-")[0] + " x86-64", warm,
+                                "warm" if name in run.WARM else "cold"])
+    (root / "speed.svg").write_text(chart.chart(*chart.read(root / "speed.tsv")),
+                                    encoding="utf-8")
+
+
 def replay(root, previous):
     with (root / "locations.csv").open("w") as out:
         detail = csv.writer(out, lineterminator="\n")
@@ -277,6 +308,9 @@ def replay(root, previous):
             for key in dict.fromkeys([*egcl, *sbcl]):
                 a, b = egcl.get(key), sbcl.get(key)
                 writer.writerow([name, key, a, b, difference(a, b), difference(a, old.get(key))])
+    metadata = root / "metadata.json"
+    if metadata.exists():
+        export_trials(root, rows, json.loads(metadata.read_text()))
     print(root / "scoreboard.csv")
 
 
