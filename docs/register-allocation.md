@@ -154,10 +154,12 @@ every iteration even when the slot already held it.
 [Assignment](../compiler/assign.lisp) now tracks *home facts*: the one
 SSA name whose value each frame location holds. Facts cross an edge by
 renaming each argument to its parameter. Entries are the meet over
-predecessors, computed by optimistic forward iteration. The function
-entry, OSR headers and blocks reached by non-local transfers start
-with their parameters alone. An edge move into a slot that already
-holds its parameter's value is dropped.
+predecessors, computed by optimistic forward iteration. OSR headers
+and blocks reached by non-local transfers start with their parameters
+alone. The function entry starts with no facts: a fused register entry
+(X64-REGISTER-ENTRY) moves arguments straight to their registers and
+delays the argument homes. An edge move into a slot that already holds
+its parameter's value is dropped.
 
 The replay follows VERIFY-ASSIGNMENT with three deliberate
 differences:
@@ -172,10 +174,17 @@ differences:
   can hand a call's primary result straight to its register
   (X64-RESULT-REGISTERS) without storing the home that the verifier
   models. An earlier version trusted that store and miscompiled
-  %OBJECT-TEXT.
+  %OBJECT-TEXT. Another seeded the entry with its argument homes and
+  miscompiled an automatically promoted %GETHASH-UNLOCKED.
 
 VERIFY-ASSIGNMENT starts each block from the same entry facts and
 still checks every use, recovery recipe and edge contract.
+
+Elision is enabled only for ahead-of-time release bodies
+(EMIT-RELEASE-BODY binds `*elide-held-moves*`). With it on for
+runtime promotion, an automatically promoted %GETHASH-UNLOCKED still
+intermittently read a stale home in tests/asdf/default-promotion.py
+(bliss-dxpnq.13). Guided and inlined bodies are excluded as well.
 
 To debug a suspected bad fact, set `*check-held-moves*` in
 assign.lisp. Each elided store becomes `cmp [slot],reg; jne ud2`

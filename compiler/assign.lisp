@@ -666,7 +666,10 @@ lets the overflow edge invert an in-place operation modulo word size."
 ;;; BLOCK-FACTS replays a block exactly as VERIFY-ASSIGNMENT does, minus
 ;;; its checks. Facts flow across edges by renaming each argument to its
 ;;; parameter, so a home written in one iteration still counts in the next.
-(defvar *elide-held-moves* t)
+;;; Bound to T for ahead-of-time release bodies (EMIT-RELEASE-BODY).
+;;; Runtime promotion still lost a home write in default-promotion.py
+;;; with elision on; see bliss-dxpnq.13.
+(defvar *elide-held-moves* nil)
 (defvar *check-held-moves* nil)
 (defvar *held-check-count* 0)
 (defvar *print-held-checks* nil)
@@ -830,7 +833,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                          unless (or (equal dst src)
                                                     (find dst kept :key #'first :test #'equal))
                                            collect (let ((id (incf *held-check-count*)))
-                                                     (when *print-held-checks* (format t "~&HELDCHECK ~D ~S edge ~D->~D ~S dst ~S src ~S~%"
+                                                     (when *print-held-checks* (format *error-output* "~&HELDCHECK ~D ~S edge ~D->~D ~S dst ~S src ~S~%"
                                                              id (core-function-name (cfg-core (machine-function-cfg machine)))
                                                              (bb-index (arc-from edge)) (bb-index (arc-to edge)) (arc-kind edge) dst src))
                                                      (list (list :check dst id) src))))
@@ -863,7 +866,13 @@ lets the overflow edge invert an in-place operation modulo word size."
             (setf (gethash edge raw) pairs)
             (setf (gethash edge (assignment-edges allocation))
                   (parallel-moves (mapcar #'butlast pairs)))))))
-    (when *elide-held-moves* (elide-held-edge-moves machine allocation raw))
+    ;; Guided and inlined bodies have entry checks, OSR entries and
+    ;; recovery paths whose home writes the facts do not model.
+    (when (and *elide-held-moves*
+               (null (machine-function-entry-checks machine))
+               (null (machine-function-osr-headers machine))
+               (null (cfg-origins (machine-function-cfg machine))))
+      (elide-held-edge-moves machine allocation raw))
     (assign-fixed-transfers machine allocation)
     (assign-recipes machine allocation)))
 
