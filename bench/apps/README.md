@@ -1,5 +1,36 @@
 # Application comparison with SBCL
 
+## All 19 programs after checked index increments · 20 December 2026 · 3e091f1d
+
+![Warmed application speed, cold startup and compilation](scoreboard-3e091f1d.svg)
+
+[Instruction breakdown and exits](scoreboard-3e091f1d.md) · [All 228 trials](scoreboard-3e091f1d-trials.csv) · [Speed data](scoreboard-3e091f1d.tsv)
+
+EGCL led on 6 of 15 warmed programs. CL-JSON took 2.46 s against 1.46 s
+for SBCL. EGCL still retired 2.39× as many instructions. Runtime helpers
+and libraries accounted for about 7.0 billion of the 12.3 billion extra
+instructions. Babel retired 1.65% fewer instructions than at the previous
+milestone. CL-PPCRE retired 1.78% more. No warmed diagnostic request
+recorded a deoptimization.
+
+This chart covers [PR #1598](https://github.com/atgreen/evergreen/pull/1598).
+The filter retry and receiver cache measurements below came later. The full-suite charts run from newest
+to oldest.
+
+### Focused T2 measurements
+
+- [Primitive receiver counts](../dispatch/README.md) compares CL-JSON,
+  YASON and six receiver types after removing repeated registry lookups.
+- [Filter response after a change to doubles](response.md) follows the
+  first eight exits through reoptimization and compares the active loop
+  with SBCL.
+- [Incrementing a checked index](index-increments.md) compares four warmed
+  programs on two cores and shows the removed instructions in Babel.
+- [Squared error between two images](frame-error.md) compares checked
+  multiplication in the caller with the previous named call and SBCL.
+- [Polygon coverage](polygon.md) measures re-optimization after integer
+  coordinates change to doubles.
+
 ## All 19 programs after counted-loop guards · 20 December 2026 · 805fd48b
 
 ![Warmed application speed, cold startup and compilation](scoreboard-805fd48b.svg)
@@ -14,19 +45,7 @@ in T2. None of the 15 warmed diagnostic requests recorded a deoptimization.
 
 This chart uses the performance branch at [PR #1594](https://github.com/atgreen/evergreen/pull/1594).
 It predates the separate allocator change and the checked multiplication
-experiment below. Earlier charts follow in reverse chronological order.
-
-### Focused T2 measurements
-
-- [Filter response after a change to doubles](response.md) follows the
-  first eight exits through reoptimization and compares the active loop
-  with SBCL.
-- [Incrementing a checked index](index-increments.md) compares four warmed
-  programs on two cores and shows the removed instructions in Babel.
-- [Squared error between two images](frame-error.md) compares checked
-  multiplication in the caller with the previous named call and SBCL.
-- [Polygon coverage](polygon.md) measures re-optimization after integer
-  coordinates change to doubles.
+experiment above. Earlier charts follow in reverse chronological order.
 
 ## All 19 programs with checked byte sums · 20 December 2026 · c46370a5
 

@@ -1,5 +1,70 @@
 # Generic function dispatch
 
+## Primitive receiver counts after a cache hit · 20 December 2026
+
+The CL-JSON and YASON encoders call generic functions on ordinary Lisp
+values. A successful method lookup used to enter the class registry in
+T1 and read a symbol cell to count the receiver. The cache now keeps
+the live class vector and the position of the counter seen on the first
+call. Each hit checks the method list, class identity and counter key.
+Replacing or removing the class clears the live slot. The ordinary
+observer still handles changes and classes outside the first four keys.
+
+**CL-JSON retired 1.27–2.60% fewer instructions. YASON retired 5.96%
+fewer in both launches.** The mixed-receiver test checks the dispatch
+cost in isolation. All three workloads check results.
+
+| Program | CPU | Parent M instr | New M instr | Change | M calls saved | Parent ms | New ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| CL-JSON | 3 | 20,786.32 | 20,246.73 | -2.60% | 13.48 | 2,618.13 | 2,425.18 |
+| CL-JSON | 4 | 20,900.07 | 20,633.65 | -1.27% | 5.76 | 2,645.16 | 2,536.37 |
+| YASON | 1 | 1,879.63 | 1,767.55 | -5.96% | 2.70 | 167.97 | 155.53 |
+| YASON | 1 | 1,880.09 | 1,767.99 | -5.96% | 2.70 | 166.72 | 153.33 |
+| Mixed receivers | 3 | 108.03 | 83.07 | -23.11% | 0.56 | 10.67 | 8.55 |
+| Mixed receivers | 4 | 107.98 | 83.04 | -23.10% | 0.56 | 10.38 | 7.90 |
+
+Each row shows the medians of eight alternating pairs of instruction
+counts and eight separate timing pairs on one pinned core. The two
+launches reversed the starting order. The first two [YASON](yason.lisp)
+launches used version 0.8.3 and checked all three encoded batches against
+the reference string. The [mixed test](primitive.lisp) used 120,000
+dispatches. EGCL ran a plain Linux x86-64 bundle with automatic T2.
+The [parent](https://github.com/atgreen/evergreen/commit/6c5bda0904e2904c433550db5edf7935c3709a44)
+and candidate had matching sets of T2 functions at measurement boundaries.
+
+The median paired time reductions in CL-JSON were 3.87% and 1.65%.
+Resampling each launch’s eight instruction pairs 10,000 times gave
+95% intervals of 1.73–4.35% and 1.30–1.37% fewer instructions.
+The pairs share processes. The difference between launches shows why
+the narrower interval alone understates uncertainty. Branch misses rose
+3.08% on CPU 4 and fell about 14% on CPU 3.
+
+The [raw observations](primitive-receivers.csv) include the earlier
+vector-only experiment. It saved 19.09% of the mixed test’s instructions
+and four calls per hit. Checking the counter key as well saved about
+23.1% and removed an additional 80,000 observer calls for the four
+tracked types. In CL-JSON the vector alone saved 2.34% in one launch,
+within the range of the final change.
+
+In direct comparisons with the vector alone, adding the counter key
+saved another 1.08% of YASON instructions in both launches. On CPU 1
+the release build shared the core. The processes spent about half
+the interval waiting to run. Branch misses rose 31.84% and elapsed
+time rose 7.23%. On CPU 4 misses fell 5.51% and time fell 4.21%.
+One earlier attempt had different T2 sets and was discarded.
+
+### What runs on each hit
+
+In the installed EGCL T2 body of `%PRIMITIVE-PRIMARY`, the parent’s
+indirect call at `+0x1cc` entered `%CLASS-REGISTRY`. That routine read
+the symbol cell through the runtime. The new body reads the vector
+through the cached entry and updates the counter directly on a matching
+key. It grew from 1,186 to 1,809 bytes. The warmed SBCL dispatcher for
+`CLASSIFY-VALUE` was 598 bytes. It tests tags and object headers and
+selects the method without maintaining EGCL’s receiver diagnostics.
+These bodies do different amounts of work. The measured savings above
+compare EGCL with its own parent.
+
 ## Stream classification and integer printing at a5a47d5b
 
 ![Warm YASON, output, storage and field-count comparisons](dispatch-a5a47d5b.svg)
