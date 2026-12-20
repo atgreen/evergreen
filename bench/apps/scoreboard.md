@@ -1,6 +1,6 @@
 # Application instruction scoreboard
 
-[Current main breakdown, 20 December 2026](scoreboard-c4fcb0cb.md)
+[Main at PR #1585, 20 December 2026](scoreboard-d376c8da.md) · [Earlier baseline](scoreboard-c4fcb0cb.md)
 
 Use [scoreboard.py](scoreboard.py) on Linux x86-64 with an Intel
 `cpu_core` PMU supporting precise retired instructions, near calls and

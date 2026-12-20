@@ -32,6 +32,9 @@ TITLES = {
     "json": "Round trip / CL-JSON",
     "log": "Log file / CL-PPCRE",
     "compression": "gzip / Salza2 + Chipz",
+    "filter": "Low-pass filter",
+    "restarts": "Row validation",
+    "package-search": "Package search",
 }
 STATUS = {"failed": "fails", "timeout": "times out", "missing": "not run"}
 

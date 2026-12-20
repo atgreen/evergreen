@@ -1,7 +1,21 @@
 # Application comparison with SBCL
 
-For hardware counts, helper costs and T2 exits, see the
-[instruction scoreboard](scoreboard-c4fcb0cb.md).
+## All 19 programs on main · 20 December 2026
+
+![Application speed at the merge of PR 1585](scoreboard-d376c8da.svg)
+
+[Instruction breakdown and exits](scoreboard-d376c8da.md) · [All 228 trials](scoreboard-d376c8da-trials.csv) · [Speed data](scoreboard-d376c8da.tsv)
+
+The chart covers the source tree merged in [PR #1585](https://github.com/atgreen/evergreen/pull/1585).
+CL-JSON took 2.28 s against 1.34 s for SBCL. All eight Babel converters
+were in T2. No speculative exits were recorded in any measured warm
+request on the application thread. Startup and compilation run cold.
+
+Three workloads are new here. Package search matches 512 of 2,048
+symbols in a private package with a precompiled regular expression,
+48 times. Row validation processes 11,000 fields, recovering 1,000
+out-of-range values through two restarts. The low-pass filter applies
+500,000 updates to a constant input and checks its final value.
 
 ## Short string copies on x86-64
 

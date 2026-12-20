@@ -32,7 +32,7 @@ WORKLOADS = HERE / "workloads"
 # compiled-file cache; every other workload reuses a warm one for its setup.
 SUITE = ("idle", "fib", "tak", "sort", "hash", "babel", "compile-alexandria",
          "compile-ironclad", "ppcre", "json", "brightness", "mix", "floats", "compile-ppcre",
-         "log", "compression")
+         "log", "compression", "filter", "restarts", "package-search")
 COLD = {"compile-alexandria", "compile-ironclad", "compile-ppcre"}
 WARM = set(SUITE) - COLD - {"idle"}
 # The eight hot Babel converters can take nine REPL turns to reach T2.

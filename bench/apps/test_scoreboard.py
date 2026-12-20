@@ -115,3 +115,19 @@ class Counts(unittest.TestCase):
             self.assertIn("250 ms", svg)
             self.assertNotIn("median of 3 fresh processes", svg)
             self.assertNotIn("allocated", svg)
+
+    def test_workload_tiers_require_the_hot_function(self):
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            job = score_events.Session(None, None, path, "egcl")
+            for name, needed in score_events.HOT_FUNCTIONS.items():
+                with self.subTest(name=name):
+                    code = path / "jit.map"
+                    code.write_text("1000 10 T2:UNRELATED\n")
+                    with self.assertRaises(run.Failed):
+                        job.tiers(name)
+                    code.write_text("".join(f"{i:x} 10 {fn}\n" for i, fn in enumerate(needed)))
+                    self.assertEqual(len(job.tiers(name)), len(needed))
