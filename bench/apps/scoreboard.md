@@ -59,6 +59,21 @@ for the failed workload and investigate the changing tiers.
   retain raw perf output and logs. Inspect lost events, sample volume,
   unresolved addresses and run variation before interpreting a change.
 
+## CPU time and scheduling delays
+
+For warmed timings the runner reads `/proc/<pid>/schedstat` on either
+side of the request, outside the elapsed timer. The engineering table
+gives median `cpu_seconds` spent running the application thread and
+`wait_seconds` spent runnable in the queue. The raw timing rows in
+`trials.csv` retain both deltas in nanoseconds. Time waiting on I/O
+or other threads, work on helper threads and timing overhead can make
+the sum differ from elapsed time. Medians are computed independently.
+
+A missing, decreasing or still-zero cumulative counter gives a blank
+field. If any repetition lacks a reading, the summary leaves that
+median blank. Earlier archives and cold runs lack these readings.
+Neither the speed chart nor instruction totals depend on these counters.
+
 ## Boundaries and interpretation
 
 The runner checks the same Lisp programs as [run.py](run.py). It pins

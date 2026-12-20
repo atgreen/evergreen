@@ -75,9 +75,30 @@ def execute(job, name):
     return job.send(run.GO, b"BENCH-DONE")[0]
 
 
+def thread_times(pid):
+    """Read the application thread's cumulative CPU and run queue nanoseconds."""
+    try:
+        cpu, wait, _ = map(int, Path(f"/proc/{pid}/schedstat").read_text().split())
+    except (OSError, ValueError):
+        return None
+    return cpu, wait
+
+
 def measure(job, name, mode, index, reference):
     if mode == "time":
-        return execute(job, name)
+        if name not in run.WARM:
+            return execute(job, name)
+        before = thread_times(job.child.pid)
+        elapsed = execute(job, name)
+        after = thread_times(job.child.pid)
+        delta = {}
+        if before and after:
+            for key, start, end in zip(("cpu_ns", "wait_ns"), before, after):
+                # An always-zero counter may be disabled by the kernel.
+                if end > 0 and end >= start:
+                    delta[key] = end - start
+        reference.setdefault("scheduler", []).append(delta)
+        return elapsed
     if mode == "stat":
         path = job.directory / f"stat-{index}.csv"
         counters = ",".join(f"cpu_core/{ev}/u" for ev in EVENTS.values())
@@ -209,6 +230,11 @@ def summarize_row(path, row, detail):
     result = {key: statistics.median(s[key] for s in row["stat"]) for key in EVENTS}
     result.update(seconds=statistics.median(times), minimum=min(times), maximum=max(times),
                   miss_rate=result["misses"] / result["branches"])
+    if "scheduler" in row:
+        for clock in ("cpu", "wait"):
+            samples = [r.get(clock + "_ns") for r in row["scheduler"]]
+            complete = len(samples) == len(times) and None not in samples
+            result[clock + "_seconds"] = statistics.median(samples) / 1e9 if complete else None
     diag = row.get("diagnostic")
     if diag:
         result["allocated"] = diag["allocated"]
@@ -266,7 +292,7 @@ def export_trials(root, rows, metadata):
         counts = csv.writer(trials, lineterminator="\n")
         times = csv.writer(speed, delimiter="\t", lineterminator="\n")
         counts.writerow(["workload", "engine", "cpu", "warmups", "pass", "repetition",
-                         "seconds", *EVENTS])
+                         "seconds", *EVENTS, "cpu_ns", "wait_ns"])
         times.writerow(["implementation", "benchmark", "status", "seconds", "runs",
                         "version", "egcl_commit", "platform", "warmups", "session"])
         for name, pair in rows.items():
@@ -275,11 +301,14 @@ def export_trials(root, rows, metadata):
             cpu = metadata.get("cpus", {}).get(name, metadata["cpu"])
             for engine, summary in pair.items():
                 group = raw[engine]
+                scheduler = group.get("scheduler", [])
                 for phase in ("time", "stat"):
                     for i, trial in enumerate(group[phase], 1):
                         values = ([trial] + [""] * len(EVENTS) if phase == "time"
                                   else [""] + [trial[key] for key in EVENTS])
-                        counts.writerow([name, engine, cpu, warm, phase, i, *values])
+                        clocks = scheduler[i - 1] if phase == "time" and i <= len(scheduler) else {}
+                        counts.writerow([name, engine, cpu, warm, phase, i, *values,
+                                         clocks.get("cpu_ns"), clocks.get("wait_ns")])
                 times.writerow([engine, name, "ok", summary["seconds"], len(group["time"]),
                                 metadata[engine], metadata["revision"] if engine == "egcl" else "",
                                 metadata["platform"].split("-")[0] + " x86-64", warm,

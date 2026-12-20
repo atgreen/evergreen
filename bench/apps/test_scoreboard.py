@@ -54,6 +54,29 @@ class Counts(unittest.TestCase):
         self.assertIsNone(scoreboard.difference(100, None))
         self.assertEqual(scoreboard.difference(0, 2), -2)
 
+    def test_scheduler_readings_only_for_warm_timings(self):
+        from unittest.mock import Mock, patch
+
+        row = {}
+        job = Mock()
+        with (patch.object(scoreboard, "thread_times",
+                           side_effect=[(100, 30), (300, 30), None, (500, 50)]) as read,
+              patch.object(scoreboard, "execute", return_value=.125)):
+            for i in range(2):
+                self.assertEqual(scoreboard.measure(job, "fib", "time", i, row), .125)
+            scoreboard.measure(job, "idle", "time", 0, row)
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual(row["scheduler"], [dict(cpu_ns=200, wait_ns=0), {}])
+
+    def test_scheduler_medians_require_complete_data(self):
+        row = dict(time=[1, 2], stat=[dict.fromkeys(scoreboard.EVENTS, 5)])
+        self.assertNotIn("cpu_seconds", scoreboard.summarize_row(None, row, None))
+        row["scheduler"] = [dict(cpu_ns=1000000, wait_ns=10000), dict(cpu_ns=3000000)]
+        summary = scoreboard.summarize_row(None, row, None)
+        self.assertEqual(summary["cpu_seconds"], .002)
+        self.assertIsNone(summary["wait_seconds"])
+        self.assertEqual(summary["seconds"], 1.5)
+
     def test_retry_discards_both_engines(self):
         from contextlib import nullcontext
         import json
@@ -99,6 +122,7 @@ class Counts(unittest.TestCase):
             raw = {lang: dict(time=[0.125, 0.25, 0.375],
                               stat=[dict.fromkeys(scoreboard.EVENTS, 42)])
                    for lang in run.LISPS}
+            raw["egcl"]["scheduler"] = [dict(cpu_ns=120000000, wait_ns=3000), {}, {}]
             (root / name / "results.json").write_text(json.dumps(raw))
             rows = {name: {lang: dict(seconds=0.25) for lang in run.LISPS}}
             meta = dict(egcl="EGCL", sbcl="SBCL", revision="abc", platform="Linux-x86_64",
@@ -108,6 +132,9 @@ class Counts(unittest.TestCase):
                 trials = list(csv.DictReader(data))
             self.assertEqual(len(trials), 8)
             self.assertEqual(trials[0]["instructions"], "")
+            self.assertEqual(trials[0]["cpu_ns"], "120000000")
+            self.assertEqual(trials[0]["wait_ns"], "3000")
+            self.assertTrue(all(row["cpu_ns"] == "" for row in trials[1:]))
             self.assertEqual(trials[3]["instructions"], "42")
             self.assertEqual(trials[3]["seconds"], "")
             svg = "".join(ElementTree.parse(root / "speed.svg").getroot().itertext())

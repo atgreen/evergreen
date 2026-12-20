@@ -16,8 +16,10 @@ explains both effects.
 
 CL-JSON took 1.73 s against 0.807 s, a 2.14× gap. Its instruction
 count rose 1.2% from the previous scoreboard. Two further comparisons
-gave mixed instruction counts and slower elapsed medians. The result
-needs further investigation. Babel took 161 ms against 66.2 ms with
+gave mixed instruction counts and slower elapsed medians. [Two additional
+runs](scoreboard-c46370a5.md#how-much-of-the-cl-json-slowdown-was-time-waiting-for-a-core)
+found slightly lower CPU times in both. In one run, waiting for the
+core explained a 14.4% elapsed slowdown. Babel took 161 ms against 66.2 ms with
 all eight converters in T2. Package search took 78.5 ms against 8.20 ms.
 No measured warm diagnostic request recorded a deoptimization.
 

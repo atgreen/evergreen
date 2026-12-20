@@ -25,13 +25,36 @@ CL-JSON took 1.73 s versus 0.807 s, a gap of 2.14× compared with
 1.35–2.46 s and SBCL’s was 0.739–1.21 s. Runs shared a busy machine.
 On two more launches against the compiler at `e67d255e`, CL-JSON
 elapsed medians rose 19.9% and 7.7%. Instruction changes were −2.6%
-and +1.1%. All 74 T2 names and sizes matched. The slowdown remains
-unexplained. The byte-sum speedup does not extend to CL-JSON.
+and +1.1%. All 74 T2 names and sizes matched. Neither
+run recorded time in the scheduler queue. The byte-sum speedup does
+not extend to CL-JSON.
 
 The first two restart launches failed to promote VALIDATE-ROWS
 after 12 and 36 warmups. The accepted launch used 160 and verified
 both required bodies. Each cold Ironclad compiler cache was archived
 and verified after the paired processes exited, outside measurement.
+
+## How much of the CL-JSON slowdown was time waiting for a core?
+
+[Two fresh comparisons](json-scheduler-c46370a5.csv) alternated EGCL
+builds on CPU 3 and reversed launch order in the second pair. Each
+process ran 24 warmups, four counter passes and ten unprofiled timings.
+All four installed the same 74 T2 names and code sizes. Instruction
+medians fell 0.27% and 1.15%, within earlier process variation.
+
+| Launch | Revision | Elapsed | Application thread on CPU | Waiting for CPU |
+|---|---|---:|---:|---:|
+| A | e67d255e | 3.239 s | 2.645 s | 585 ms |
+| A | c46370a5 | 3.705 s | 2.609 s | 1,075 ms |
+| B | e67d255e | 2.692 s | 2.662 s | 4.1 ms |
+| B | c46370a5 | 2.631 s | 2.602 s | 4.7 ms |
+
+In A, the new process waited an extra 490 ms for the core. That
+accounts for the 466 ms increase in elapsed time even though CPU
+time fell slightly. In B, both processes waited less than 5 ms at
+the median and the new build finished 2.2% sooner. These runs show
+no consistent CPU slowdown. They cannot reconstruct the scheduling
+delays in the earlier measurements. See [counter definitions](scoreboard.md#cpu-time-and-scheduling-delays).
 
 ## Work per request
 
