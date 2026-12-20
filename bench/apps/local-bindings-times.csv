@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Saved frame maps,0.103893,0.1,3.3
+Babel UTF-8/16,0,1,Local exits,0.078315,0.08,4.8
+Babel UTF-8/16,0,2,SBCL,0.041498,0.03,4.7
+Babel UTF-8/16,1,0,Saved frame maps,0.078984,0.08,4.5838
+Babel UTF-8/16,1,1,SBCL,0.0343,0.03,4.7122
+Babel UTF-8/16,1,2,Local exits,0.078418,0.08,4.8
+Babel UTF-8/16,2,0,SBCL,0.033711,0.03,4.7855
+Babel UTF-8/16,2,1,Saved frame maps,0.110432,0.11,3.55
+Babel UTF-8/16,2,2,Local exits,0.160773,0.16,2.292
+Babel UTF-8/16,3,0,SBCL,0.060563,0.06,2.1662
+Babel UTF-8/16,3,1,Local exits,0.158809,0.16,2.261
+Babel UTF-8/16,3,2,Saved frame maps,0.15915,0.16,2.3
+Babel UTF-8/16,4,0,Local exits,0.158717,0.15,2.3
+Babel UTF-8/16,4,1,SBCL,0.062006,0.06,2.3
+Babel UTF-8/16,4,2,Saved frame maps,0.159291,0.16,2.2674
+Babel UTF-8/16,5,0,Local exits,0.158755,0.16,2.2777
+Babel UTF-8/16,5,1,Saved frame maps,0.158872,0.16,2.2955
+Babel UTF-8/16,5,2,SBCL,0.063025,0.06,2.3
+Babel UTF-8/16,6,0,Saved frame maps,0.16266,0.16,2.261
+Babel UTF-8/16,6,1,Local exits,0.160705,0.16,2.3
+Babel UTF-8/16,6,2,SBCL,0.06369,0.06,2.3
+Babel UTF-8/16,7,0,Saved frame maps,0.159422,0.16,2.2905
+Babel UTF-8/16,7,1,SBCL,0.060017,0.06,2.2261
+Babel UTF-8/16,7,2,Local exits,0.158732,0.16,2.3
+Babel UTF-8/16,8,0,SBCL,0.076941,0.07,2.2793
+Babel UTF-8/16,8,1,Saved frame maps,0.159569,0.15,2.3
+Babel UTF-8/16,8,2,Local exits,0.15939,0.16,2.3
+CL-JSON A,0,0,Saved frame maps,2.734727,2.71,2.3879
+CL-JSON A,0,1,Local exits,2.79564,2.78,2.2962
+CL-JSON A,0,2,SBCL,1.437364,1.13,2.2989
+CL-JSON A,1,0,Saved frame maps,2.427745,2.42,2.7033
+CL-JSON A,1,1,SBCL,1.440746,1.13,2.298
+CL-JSON A,1,2,Local exits,2.767589,2.75,2.2979
+CL-JSON A,2,0,SBCL,1.431865,1.11,2.2962
+CL-JSON A,2,1,Saved frame maps,2.421742,2.41,2.7452
+CL-JSON A,2,2,Local exits,2.112065,2.11,3.0058
+CL-JSON A,3,0,SBCL,1.440929,1.13,2.2995
+CL-JSON A,3,1,Local exits,2.487065,2.47,2.648
+CL-JSON A,3,2,Saved frame maps,2.834955,2.83,2.3416
+CL-JSON A,4,0,Local exits,2.697884,2.69,2.2967
+CL-JSON A,4,1,SBCL,1.038438,0.8,3.4381
+CL-JSON A,4,2,Saved frame maps,2.754563,2.74,2.2988
+CL-JSON A,5,0,Local exits,2.609235,2.6,2.4882
+CL-JSON A,5,1,Saved frame maps,2.837097,2.83,2.3
+CL-JSON A,5,2,SBCL,1.428485,1.13,2.2991
+CL-JSON B,0,0,SBCL,1.195889,0.93,2.9701
+CL-JSON B,0,1,Local exits,2.813979,2.81,2.2987
+CL-JSON B,0,2,Saved frame maps,2.560645,2.54,2.5334
+CL-JSON B,1,0,SBCL,1.428338,1.12,2.2879
+CL-JSON B,1,1,Saved frame maps,2.756034,2.75,2.2942
+CL-JSON B,1,2,Local exits,2.463463,2.45,2.6546
+CL-JSON B,2,0,Saved frame maps,2.750322,2.74,2.297
+CL-JSON B,2,1,SBCL,1.420726,1.09,2.2981
+CL-JSON B,2,2,Local exits,2.763642,2.76,2.3
+CL-JSON B,3,0,Saved frame maps,2.810033,2.8,2.2983
+CL-JSON B,3,1,Local exits,2.826715,2.81,2.2957
+CL-JSON B,3,2,SBCL,1.292128,0.98,2.5759
+CL-JSON B,4,0,Local exits,2.501905,2.5,2.5399
+CL-JSON B,4,1,Saved frame maps,2.704129,2.69,2.3
+CL-JSON B,4,2,SBCL,1.418289,1.13,2.2915
+CL-JSON B,5,0,Local exits,2.522174,2.51,2.5922
+CL-JSON B,5,1,SBCL,1.430095,1.1,2.2981
+CL-JSON B,5,2,Saved frame maps,2.800326,2.79,2.2971
+CL-PPCRE,0,0,Saved frame maps,0.440521,0.43,4.1752
+CL-PPCRE,0,1,Local exits,0.733553,0.73,2.292
+CL-PPCRE,0,2,SBCL,0.105084,0.1,4.8
+CL-PPCRE,1,0,Saved frame maps,0.69185,0.69,2.4863
+CL-PPCRE,1,1,SBCL,0.211592,0.21,2.3
+CL-PPCRE,1,2,Local exits,0.749981,0.75,2.2928
+CL-PPCRE,2,0,SBCL,0.210853,0.21,2.2875
+CL-PPCRE,2,1,Saved frame maps,0.766577,0.77,2.2898
+CL-PPCRE,2,2,Local exits,0.752132,0.75,2.2943
+CL-PPCRE,3,0,SBCL,0.210858,0.21,2.3
+CL-PPCRE,3,1,Local exits,0.650666,0.65,2.6736
+CL-PPCRE,3,2,Saved frame maps,0.651981,0.65,2.6811
+CL-PPCRE,4,0,Local exits,0.753445,0.75,2.2904
+CL-PPCRE,4,1,SBCL,0.210149,0.21,2.3
+CL-PPCRE,4,2,Saved frame maps,0.766854,0.76,2.2901
+CL-PPCRE,5,0,Local exits,0.753689,0.75,2.2866
+CL-PPCRE,5,1,Saved frame maps,0.766704,0.76,2.2914
+CL-PPCRE,5,2,SBCL,0.212076,0.21,2.3
+CL-PPCRE,6,0,Saved frame maps,0.770408,0.77,2.2937
+CL-PPCRE,6,1,Local exits,0.750776,0.75,2.293
+CL-PPCRE,6,2,SBCL,0.211505,0.21,2.3
+CL-PPCRE,7,0,Saved frame maps,0.767136,0.76,2.2935
+CL-PPCRE,7,1,SBCL,0.212396,0.21,2.3
+CL-PPCRE,7,2,Local exits,0.430629,0.43,4.1699
+CL-PPCRE,8,0,SBCL,0.211538,0.21,2.3
+CL-PPCRE,8,1,Saved frame maps,0.773351,0.77,2.2955
+CL-PPCRE,8,2,Local exits,0.753878,0.75,2.2904
+Restart rows A,0,0,Saved frame maps,0.017312,0.02,1.8
+Restart rows A,0,1,Local exits,0.008708,0.01,
+Restart rows A,0,2,SBCL,0.001481,0.01,
+Restart rows A,1,0,Saved frame maps,0.006013,0.01,
+Restart rows A,1,1,SBCL,0.001367,0.0,
+Restart rows A,1,2,Local exits,0.005275,0.0,
+Restart rows A,2,0,SBCL,0.001413,0.0,
+Restart rows A,2,1,Saved frame maps,0.00615,0.0,
+Restart rows A,2,2,Local exits,0.005244,0.01,
+Restart rows A,3,0,SBCL,0.001458,0.0,
+Restart rows A,3,1,Local exits,0.00534,0.0,
+Restart rows A,3,2,Saved frame maps,0.006086,0.01,4.0111
+Restart rows A,4,0,Local exits,0.005298,0.01,
+Restart rows A,4,1,SBCL,0.001362,0.0,
+Restart rows A,4,2,Saved frame maps,0.005931,0.01,
+Restart rows A,5,0,Local exits,0.006432,0.0,
+Restart rows A,5,1,Saved frame maps,0.007001,0.0,
+Restart rows A,5,2,SBCL,0.001391,0.0,
+Restart rows A,6,0,Saved frame maps,0.005937,0.01,
+Restart rows A,6,1,Local exits,0.005274,0.01,
+Restart rows A,6,2,SBCL,0.001316,0.0,
+Restart rows A,7,0,Saved frame maps,0.006032,0.0,4.8
+Restart rows A,7,1,SBCL,0.00136,0.0,
+Restart rows A,7,2,Local exits,0.005307,0.0,
+Restart rows A,8,0,SBCL,0.001323,0.0,
+Restart rows A,8,1,Saved frame maps,0.006051,0.01,
+Restart rows A,8,2,Local exits,0.005296,0.01,
+Restart rows B,0,0,SBCL,0.003992,0.01,
+Restart rows B,0,1,Local exits,0.01368,0.01,1.8
+Restart rows B,0,2,Saved frame maps,0.009613,0.01,
+Restart rows B,1,0,SBCL,0.001198,0.0,
+Restart rows B,1,1,Saved frame maps,0.005908,0.0,
+Restart rows B,1,2,Local exits,0.00509,0.01,
+Restart rows B,2,0,Saved frame maps,0.005903,0.01,
+Restart rows B,2,1,SBCL,0.001182,0.0,
+Restart rows B,2,2,Local exits,0.005112,0.0,
+Restart rows B,3,0,Saved frame maps,0.005912,0.0,
+Restart rows B,3,1,Local exits,0.005073,0.01,
+Restart rows B,3,2,SBCL,0.001419,0.0,4.7863
+Restart rows B,4,0,Local exits,0.005269,0.0,
+Restart rows B,4,1,Saved frame maps,0.006061,0.01,
+Restart rows B,4,2,SBCL,0.001443,0.0,
+Restart rows B,5,0,Local exits,0.00643,0.01,
+Restart rows B,5,1,SBCL,0.001364,0.0,
+Restart rows B,5,2,Saved frame maps,0.007167,0.01,
+Restart rows B,6,0,SBCL,0.001365,0.0,
+Restart rows B,6,1,Local exits,0.005219,0.0,
+Restart rows B,6,2,Saved frame maps,0.006119,0.0,
+Restart rows B,7,0,SBCL,0.001126,0.0,
+Restart rows B,7,1,Saved frame maps,0.005955,0.01,4.8
+Restart rows B,7,2,Local exits,0.005347,0.01,
+Restart rows B,8,0,Saved frame maps,0.005946,0.0,
+Restart rows B,8,1,SBCL,0.001277,0.0,
+Restart rows B,8,2,Local exits,0.005294,0.0,

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 427" font-family="DejaVu Sans, sans-serif"><title>CL-JSON warm round trips relative to SBCL in 32 alternating rounds</title><rect width="1150" height="427" fill="white"/>
+<text x="22" y="35.0" font-size="26" font-weight="700" fill="#16354c" text-anchor="start">Warmed CL-JSON   /   1.94× SBCL time at similar clock speeds</text>
+<text x="22" y="65.0" font-size="17" font-weight="400" fill="#16354c" text-anchor="start">Each point is one EGCL time divided by its paired SBCL time. Lower is better.</text>
+<text x="90" y="108.0" font-size="17" font-weight="700" fill="#16354c" text-anchor="start">Launch A    ·    1.93× across 7 rounds near 2.3 GHz</text>
+<path d="M83 355.50 L578 355.50" stroke="#dae3ea" stroke-width="1"/>
+<text x="70" y="360.5" font-size="14" font-weight="600" fill="#526d82" text-anchor="end">1.25×</text>
+<path d="M83 313.00 L578 313.00" stroke="#dae3ea" stroke-width="1"/>
+<text x="70" y="318.0" font-size="14" font-weight="600" fill="#526d82" text-anchor="end">1.50×</text>
+<path d="M83 270.50 L578 270.50" stroke="#dae3ea" stroke-width="1"/>
+<text x="70" y="275.5" font-size="14" font-weight="600" fill="#526d82" text-anchor="end">1.75×</text>
+<path d="M83 228.00 L578 228.00" stroke="#b86327" stroke-width="2"/>
+<text x="70" y="233.0" font-size="14" font-weight="600" fill="#b86327" text-anchor="end">2.00×</text>
+<path d="M83 185.50 L578 185.50" stroke="#dae3ea" stroke-width="1"/>
+<text x="70" y="190.5" font-size="14" font-weight="600" fill="#526d82" text-anchor="end">2.25×</text>
+<path d="M83 143.00 L578 143.00" stroke="#dae3ea" stroke-width="1"/>
+<text x="70" y="148.0" font-size="14" font-weight="600" fill="#526d82" text-anchor="end">2.50×</text>
+<circle cx="99" cy="296.2" r="5" fill="#96a8bd"><title>Round 1 · 1.599× · EGCL 2.297388 s · SBCL 1.437162 s</title></circle>
+<text x="99" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">1</text>
+<circle cx="130" cy="239.8" r="7" fill="#00796c"><title>Round 2 · 1.931× · EGCL 2.744998 s · SBCL 1.421656 s</title></circle>
+<text x="130" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">2</text>
+<circle cx="161" cy="207.0" r="5" fill="#96a8bd"><title>Round 3 · 2.124× · EGCL 2.459764 s · SBCL 1.158341 s</title></circle>
+<text x="161" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">3</text>
+<circle cx="192" cy="233.7" r="7" fill="#00796c"><title>Round 4 · 1.966× · EGCL 2.782942 s · SBCL 1.415382 s</title></circle>
+<text x="192" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">4</text>
+<circle cx="223" cy="222.3" r="5" fill="#96a8bd"><title>Round 5 · 2.034× · EGCL 2.427271 s · SBCL 1.193556 s</title></circle>
+<text x="223" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">5</text>
+<circle cx="254" cy="290.1" r="5" fill="#96a8bd"><title>Round 6 · 1.634× · EGCL 2.328355 s · SBCL 1.42453 s</title></circle>
+<text x="254" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">6</text>
+<circle cx="285" cy="252.5" r="7" fill="#00796c"><title>Round 7 · 1.856× · EGCL 2.644102 s · SBCL 1.424938 s</title></circle>
+<text x="285" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">7</text>
+<circle cx="316" cy="239.3" r="7" fill="#00796c"><title>Round 8 · 1.934× · EGCL 2.721389 s · SBCL 1.407399 s</title></circle>
+<text x="316" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">8</text>
+<circle cx="347" cy="195.8" r="5" fill="#96a8bd"><title>Round 9 · 2.189× · EGCL 2.071781 s · SBCL 0.946291 s</title></circle>
+<text x="347" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">9</text>
+<circle cx="378" cy="139.0" r="5" fill="#96a8bd"><title>Round 10 · 2.523× · EGCL 2.76714 s · SBCL 1.096601 s</title></circle>
+<text x="378" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">10</text>
+<circle cx="409" cy="247.2" r="7" fill="#00796c"><title>Round 11 · 1.887× · EGCL 2.700216 s · SBCL 1.430953 s</title></circle>
+<text x="409" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">11</text>
+<circle cx="440" cy="225.6" r="7" fill="#00796c"><title>Round 12 · 2.014× · EGCL 2.866574 s · SBCL 1.423425 s</title></circle>
+<text x="440" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">12</text>
+<circle cx="471" cy="240.0" r="7" fill="#00796c"><title>Round 13 · 1.930× · EGCL 2.739436 s · SBCL 1.41972 s</title></circle>
+<text x="471" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">13</text>
+<circle cx="502" cy="242.2" r="5" fill="#96a8bd"><title>Round 14 · 1.917× · EGCL 2.35255 s · SBCL 1.227479 s</title></circle>
+<text x="502" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">14</text>
+<circle cx="533" cy="270.3" r="5" fill="#96a8bd"><title>Round 15 · 1.751× · EGCL 1.426453 s · SBCL 0.814653 s</title></circle>
+<text x="533" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">15</text>
+<circle cx="564" cy="279.0" r="5" fill="#96a8bd"><title>Round 16 · 1.700× · EGCL 1.354554 s · SBCL 0.796805 s</title></circle>
+<text x="564" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">16</text>
+<text x="619" y="108.0" font-size="17" font-weight="700" fill="#16354c" text-anchor="start">Launch B    ·    1.96× across 6 rounds near 2.3 GHz</text>
+<path d="M612 355.50 L1107 355.50" stroke="#dae3ea" stroke-width="1"/>
+<path d="M612 313.00 L1107 313.00" stroke="#dae3ea" stroke-width="1"/>
+<path d="M612 270.50 L1107 270.50" stroke="#dae3ea" stroke-width="1"/>
+<path d="M612 228.00 L1107 228.00" stroke="#b86327" stroke-width="2"/>
+<path d="M612 185.50 L1107 185.50" stroke="#dae3ea" stroke-width="1"/>
+<path d="M612 143.00 L1107 143.00" stroke="#dae3ea" stroke-width="1"/>
+<circle cx="628" cy="235.2" r="7" fill="#00796c"><title>Round 1 · 1.958× · EGCL 2.816674 s · SBCL 1.4388 s</title></circle>
+<text x="628" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">1</text>
+<circle cx="659" cy="268.0" r="5" fill="#96a8bd"><title>Round 2 · 1.765× · EGCL 2.50085 s · SBCL 1.417043 s</title></circle>
+<text x="659" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">2</text>
+<circle cx="690" cy="283.6" r="5" fill="#96a8bd"><title>Round 3 · 1.673× · EGCL 2.3708 s · SBCL 1.41716 s</title></circle>
+<text x="690" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">3</text>
+<circle cx="721" cy="307.7" r="5" fill="#96a8bd"><title>Round 4 · 1.531× · EGCL 2.185239 s · SBCL 1.427158 s</title></circle>
+<text x="721" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">4</text>
+<circle cx="752" cy="244.4" r="7" fill="#00796c"><title>Round 5 · 1.904× · EGCL 2.694661 s · SBCL 1.415497 s</title></circle>
+<text x="752" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">5</text>
+<circle cx="783" cy="234.6" r="7" fill="#00796c"><title>Round 6 · 1.961× · EGCL 2.768822 s · SBCL 1.411984 s</title></circle>
+<text x="783" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">6</text>
+<circle cx="814" cy="276.8" r="5" fill="#96a8bd"><title>Round 7 · 1.713× · EGCL 2.436404 s · SBCL 1.422557 s</title></circle>
+<text x="814" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">7</text>
+<circle cx="845" cy="311.9" r="5" fill="#96a8bd"><title>Round 8 · 1.507× · EGCL 2.124899 s · SBCL 1.410407 s</title></circle>
+<text x="845" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">8</text>
+<circle cx="876" cy="199.9" r="5" fill="#96a8bd"><title>Round 9 · 2.165× · EGCL 2.37037 s · SBCL 1.094639 s</title></circle>
+<text x="876" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">9</text>
+<circle cx="907" cy="232.4" r="7" fill="#00796c"><title>Round 10 · 1.974× · EGCL 2.78322 s · SBCL 1.409718 s</title></circle>
+<text x="907" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">10</text>
+<circle cx="938" cy="241.6" r="7" fill="#00796c"><title>Round 11 · 1.920× · EGCL 2.709145 s · SBCL 1.41113 s</title></circle>
+<text x="938" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">11</text>
+<circle cx="969" cy="282.8" r="5" fill="#96a8bd"><title>Round 12 · 1.678× · EGCL 2.400546 s · SBCL 1.430653 s</title></circle>
+<text x="969" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">12</text>
+<circle cx="1000" cy="233.3" r="7" fill="#00796c"><title>Round 13 · 1.969× · EGCL 2.763983 s · SBCL 1.403702 s</title></circle>
+<text x="1000" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">13</text>
+<circle cx="1031" cy="289.5" r="5" fill="#96a8bd"><title>Round 14 · 1.638× · EGCL 2.308319 s · SBCL 1.408986 s</title></circle>
+<text x="1031" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">14</text>
+<circle cx="1062" cy="303.8" r="5" fill="#96a8bd"><title>Round 15 · 1.554× · EGCL 2.192083 s · SBCL 1.410748 s</title></circle>
+<text x="1062" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">15</text>
+<circle cx="1093" cy="298.3" r="5" fill="#96a8bd"><title>Round 16 · 1.586× · EGCL 2.009442 s · SBCL 1.266746 s</title></circle>
+<text x="1093" y="375.0" font-size="12" font-weight="400" fill="#526d82" text-anchor="middle">16</text>
+<circle cx="91" cy="408" r="6" fill="#00796c"/>
+<text x="106" y="414.0" font-size="15" font-weight="400" fill="#16354c" text-anchor="start">Both within 3% of 2.3 GHz</text>
+<circle cx="418" cy="408" r="6" fill="#96a8bd"/>
+<text x="433" y="414.0" font-size="15" font-weight="400" fill="#16354c" text-anchor="start">Other rounds</text>
+<path d="M643 408.00 L670 408.00" stroke="#b86327" stroke-width="2"/>
+<text x="680" y="414.0" font-size="15" font-weight="400" fill="#16354c" text-anchor="start">2× threshold</text>
+<text x="1105" y="414.0" font-size="14" font-weight="400" fill="#526d82" text-anchor="end">Rounds in execution order</text>
+</svg>

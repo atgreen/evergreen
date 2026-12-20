@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [live T1 stack maps and shorter tag checks](#live-t1-stack-maps-and-shorter-tag-checks),
+New results appear first. Jump to [local exits across special bindings](#local-exits-across-special-bindings),
+[live T1 stack maps and shorter tag checks](#live-t1-stack-maps-and-shorter-tag-checks),
 [ratio conversion and finite arithmetic](#ratio-conversion-and-finite-arithmetic),
 [direct stream calls](#direct-string-stream-calls),
 [T1 copy forwarding](#forwarding-temporary-copies-in-t1),
@@ -47,6 +48,111 @@ New results appear first. Jump to [live T1 stack maps and shorter tag checks](#l
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Local exits across special bindings
+
+**Warmed CL-JSON took 1.94× SBCL’s time in two fresh confirmation
+launches.** The medians were 2.745 s for EGCL and 1.4155 s for SBCL
+in 13 rounds near 2.3 GHz. Twelve of the 13 were under 2×. That puts
+EGCL about 86 ms inside the threshold on this sample. Parity still
+requires saving 1.33 s, about 48% of the current time.
+
+![Elapsed ratios for all 32 paired CL-JSON requests](local-confirm-speed.svg)
+
+[All 32 pairs and clock samples](local-confirm-times.csv) compare the
+[local exit change](https://github.com/atgreen/evergreen/pull/1574)
+with SBCL. Each launch warmed both processes for 12 requests and ran
+three settling requests. The timed requests alternated order on CPU 4
+on shared x86-64 Linux. B reversed the starting order. EGCL retained
+44 CL-JSON and 27 library T2 functions.
+
+The chart highlights rounds where both processes averaged within 3%
+of 2.3 GHz, the [same rule as before](#live-t1-stack-maps-and-shorter-tag-checks).
+The ratio of medians was 1.93× in A and 1.96× in B. Allowing any pair
+of frequencies within 3% of one another gave 1.93× in 16 rounds.
+Across all 32 pairs, the median of individual ratios was 1.91×.
+Frequency samples are approximate. These runs cover two launches on
+one machine. [Separate counters](local-confirm-counters.csv) recorded
+21.8–22.4 billion user instructions for EGCL and 8.8 billion for SBCL.
+
+### How much did the compiler change help?
+
+![Warmed local exits, saved frame maps and SBCL](local-bindings-speed.svg)
+
+**Restart validation saved 12.3% and 13.1% in paired time.** Both
+launches retired 14.3% fewer instructions. We used the
+[restart validator](restart-rows.lisp) with 55,000 rows per request.
+SBCL still ran about 3.9× as fast.
+
+**The CL-JSON effect is uncertain.** The prior compiler also came in
+under 2× in these launches. Paired elapsed time fell 5.0% in A and
+3.5% in B. The 95% intervals include zero. Cycles fell 1.3% and
+0.05%, while instructions rose about 0.2% in both. The improvement
+in the confirmation runs relative to older reports cannot be
+attributed to the local exit change alone.
+
+CL-PPCRE used 2.3% fewer cycles with 0.2% more instructions. Its 1.7%
+paired time saving has a wide interval. Babel saved 0.36% in paired
+time with effectively unchanged instructions and 0.06% more cycles.
+
+The [times](local-bindings-times.csv), [counter passes](local-bindings-counters.csv)
+and [paired intervals](local-bindings-summary.csv) compare against
+ff0c7b981. We rotated three processes after 12 JSON, 116 CL-PPCRE or
+18 Babel and restart warmups and three settling requests. T2 coverage
+stayed stable during timing. Each launch had six JSON or nine other
+rounds, followed by two counter passes in opposite orders. The 95%
+intervals resample complete rounds 10,000 times with seed 5066.
+The charts show independent medians, which can differ from the paired
+percentages.
+
+### Why local returns took the unwinder
+
+Follow the [earlier object writer profile](verified-frames-flames.svg)
+through `ENCODE-JSON-LIST-GUESSING-ENCODER`. It installs a restart to
+switch from array to object encoding. The successful path of a
+`RESTART-CASE` can leave a local block across a special binding and
+a catch. EGCL installed a target, selected it at return and entered
+the general unwinder even when the destination was known.
+
+Here are excerpts from the installed x86-64 `BOUNDED-FIELD` function
+in the independent validator. The offsets on the right are relative
+to the start of SBCL’s listing. The snippets omit argument setup.
+
+```asm
+EGCL T2 with local exits                  SBCL
++6b7  mov edx,0ch       ; unbind          +19e  mov rax,[r13+16]
++6c7  call [r15+0a0h]                     +1a5  sub rax,16
++6d1  mov edx,4         ; pop catch       +1a9  mov rbx,[rax]
++6e1  call [r15+0a0h]                     +1ac  mov [r13+488],rbx
++6e8  jmp +e7e                            +1b9  mov [r13+16],rax
+                                          +1bd  jmp L3
+```
+
+The old validator installed the target at +ed and had three runtime
+return sites. The new body shrank from 4,448 to 4,248 bytes. SBCL
+uses 530 bytes and restores the thread binding inline. EGCL keeps its
+runtime helpers for the individual restores and emits them innermost
+first. Crossings of arbitrary cleanup code, conditional PROGV bindings
+and targets that can escape still use the unwinder.
+
+### The remaining object writer gap
+
+![Matched warm JSON profiles after local exit lowering](local-bindings-flames.svg)
+
+In the [profile breakdown](local-bindings-paths.csv), encoding
+association lists took 872 ms of user CPU against 274 ms for SBCL.
+Member values and surrounding work account for 301 ms of the gap,
+writing key strings for another 190 ms. Decoding keys separately
+cost 281 vs 84 ms. The runtime control dispatcher still accounted
+for 171 ms in its own instructions.
+
+The separate profiles used 14 warmups, a counter pass and two sampled
+requests per process. EGCL had frame pointers and 44 stable CL-JSON T2
+functions. RUN appeared in 2,525 of 2,527 EGCL stacks and 1,085 of
+1,088 SBCL stacks. The baseline column reuses the previous profile.
+The table separates collection and groups equivalent work despite
+different stacks. Parent times include children. Process clocks may
+differ, so use the release timings above to judge elapsed performance.
 
 ## Live T1 stack maps and shorter tag checks
 
