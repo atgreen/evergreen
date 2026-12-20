@@ -1,5 +1,8 @@
 # Application comparison with SBCL
 
+For hardware counts, helper costs and T2 exits, see the
+[instruction scoreboard](scoreboard.md).
+
 ## All 16 programs at c4fcb0cb5
 
 ![EGCL and SBCL elapsed times for all 16 programs](comparison.svg)
