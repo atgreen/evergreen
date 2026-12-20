@@ -297,8 +297,9 @@
         ;; the complete store on a miss, including displaced arrays.
         (destructuring-bind (owner index value) (machine-op-inputs op)
           (let ((src (assigned-location plan value at)))
-            (move '(:reg 0) src)
-            (egcl.abi::emit-fixnum-guard c 0 255 fail)
+            (unless (eq :range (machine-op-interval-proof op))
+              (move '(:reg 0) src)
+              (egcl.abi::emit-fixnum-guard c 0 255 fail))
             (move '(:reg 0) (assigned-location plan owner at))
             (unless (entry-octet-layout-p machine op)
               (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)

@@ -2286,10 +2286,25 @@
              (assign-helper-cfg cfg loops samples))))
     (let ((hot (select-store #(1 380 400 0 0))))
       (assert (eq :guard-octet-store (machine-op-opcode (live-site hot 1))))
+      (assert (null (machine-op-interval-proof (live-site hot 1))))
       (egcl.abi::save-test "BYTE-WRITE" 1856 1 3 4 ops)
       (save-assigned "BYTE-WRITE-T2" hot))
     (dolist (profile '(nil #(1 379 400 0 0) #(1 0 400 400 0) #(1 24 24 0 0)))
       (assert (eq :template (machine-op-opcode (live-site (select-store profile) 1)))))))
+
+;; A sampled layout says nothing about the value. Only the result
+;; of the first mask fits in a byte for every possible integer input.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (mask '(255 256 -1))
+    (let* ((ops `((1 :constant 3 ,mask) (2 :logand 4 2 3)
+                  (3 :store 5 0 1 4) (4 :return 5)))
+           (m (build-helper-machine (test-core 3 6 ops) #(3 400 400 0 0)))
+           (store (live-site m 3)))
+      (assert (eq :guard-octet-store (machine-op-opcode store)))
+      (assert (eq (if (= mask 255) :range nil) (machine-op-interval-proof store)))
+      (when (= mask 255)
+        (egcl.abi::save-test "BYTE-MASK" 1 1 3 6 ops)
+        (save-assigned "BYTE-MASK-T2" m)))))
 
 ;; The cold helper must preserve the dividend and a live neighbour.
 (loop for count in '(0 1 10 62 63 64 -1) for id from 1100
