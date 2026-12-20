@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Main,0.110719,0.11,3.223
+Babel UTF-8/16,0,1,Stream calls,0.078807,0.08,4.7447
+Babel UTF-8/16,0,2,SBCL,0.04184,0.03,4.6647
+Babel UTF-8/16,1,0,Main,0.078919,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.036121,0.03,4.7646
+Babel UTF-8/16,1,2,Stream calls,0.078813,0.08,4.7239
+Babel UTF-8/16,2,0,SBCL,0.037722,0.04,
+Babel UTF-8/16,2,1,Main,0.1617,0.16,2.2781
+Babel UTF-8/16,2,2,Stream calls,0.161583,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.063857,0.06,2.3
+Babel UTF-8/16,3,1,Stream calls,0.159675,0.16,2.3
+Babel UTF-8/16,3,2,Main,0.15929,0.16,2.2852
+Babel UTF-8/16,4,0,Stream calls,0.159491,0.16,2.2569
+Babel UTF-8/16,4,1,SBCL,0.064413,0.07,2.3
+Babel UTF-8/16,4,2,Main,0.159258,0.16,2.2839
+Babel UTF-8/16,5,0,Stream calls,0.15984,0.15,2.2788
+Babel UTF-8/16,5,1,Main,0.159593,0.16,2.2651
+Babel UTF-8/16,5,2,SBCL,0.064958,0.06,2.3
+Babel UTF-8/16,6,0,Main,0.161717,0.16,2.2669
+Babel UTF-8/16,6,1,Stream calls,0.161598,0.17,2.2675
+Babel UTF-8/16,6,2,SBCL,0.066075,0.06,2.3
+Babel UTF-8/16,7,0,Main,0.159578,0.16,2.281
+Babel UTF-8/16,7,1,SBCL,0.063187,0.07,2.3
+Babel UTF-8/16,7,2,Stream calls,0.160313,0.15,2.2501
+Babel UTF-8/16,8,0,SBCL,0.081449,0.06,2.3
+Babel UTF-8/16,8,1,Main,0.160002,0.16,2.3
+Babel UTF-8/16,8,2,Stream calls,0.159464,0.16,2.3
+CL-JSON A,0,0,Main,2.876981,2.86,2.5839
+CL-JSON A,0,1,Stream calls,2.478643,2.47,3.0439
+CL-JSON A,0,2,SBCL,1.443203,1.12,2.2984
+CL-JSON A,1,0,Main,2.676508,2.66,2.7633
+CL-JSON A,1,1,SBCL,1.434081,1.12,2.3
+CL-JSON A,1,2,Stream calls,3.143127,3.13,2.2947
+CL-JSON A,2,0,SBCL,1.432685,1.09,2.2953
+CL-JSON A,2,1,Main,2.856244,2.85,2.5607
+CL-JSON A,2,2,Stream calls,3.110026,3.09,2.2986
+CL-JSON A,3,0,SBCL,1.428505,1.12,2.2821
+CL-JSON A,3,1,Stream calls,3.175992,3.17,2.3
+CL-JSON A,3,2,Main,2.593901,2.58,2.8764
+CL-JSON A,4,0,Stream calls,2.107861,2.1,3.4133
+CL-JSON A,4,1,SBCL,0.837882,0.64,4.2775
+CL-JSON A,4,2,Main,2.067808,2.06,3.5581
+CL-JSON A,5,0,Stream calls,2.407461,2.39,3.0414
+CL-JSON A,5,1,Main,2.576318,2.54,2.9168
+CL-JSON A,5,2,SBCL,0.8691,0.67,4.3023
+CL-JSON B,0,0,SBCL,1.173076,0.91,2.9909
+CL-JSON B,0,1,Stream calls,3.137086,3.13,2.2968
+CL-JSON B,0,2,Main,3.199749,3.19,2.2992
+CL-JSON B,1,0,SBCL,1.42314,1.13,2.2995
+CL-JSON B,1,1,Main,3.171113,3.16,2.2927
+CL-JSON B,1,2,Stream calls,2.944662,2.93,2.4265
+CL-JSON B,2,0,Main,2.572108,2.56,2.8779
+CL-JSON B,2,1,SBCL,1.241416,0.95,2.7745
+CL-JSON B,2,2,Stream calls,3.087453,3.07,2.296
+CL-JSON B,3,0,Main,3.205622,3.19,2.2965
+CL-JSON B,3,1,Stream calls,2.742756,2.73,2.663
+CL-JSON B,3,2,SBCL,1.426395,1.11,2.2971
+CL-JSON B,4,0,Stream calls,3.045191,3.03,2.2983
+CL-JSON B,4,1,Main,2.829573,2.82,2.5186
+CL-JSON B,4,2,SBCL,1.428372,1.11,2.2996
+CL-JSON B,5,0,Stream calls,3.106609,3.09,2.2975
+CL-JSON B,5,1,SBCL,1.085748,0.85,3.2277
+CL-JSON B,5,2,Main,3.186423,3.17,2.2974
+CL-PPCRE,0,0,Main,0.45084,0.45,4.0047
+CL-PPCRE,0,1,Stream calls,0.819442,0.82,2.2977
+CL-PPCRE,0,2,SBCL,0.2096,0.2,2.3
+CL-PPCRE,1,0,Main,0.814715,0.81,2.2906
+CL-PPCRE,1,1,SBCL,0.211747,0.22,2.3
+CL-PPCRE,1,2,Stream calls,0.6641,0.66,2.872
+CL-PPCRE,2,0,SBCL,0.10684,0.1,4.8
+CL-PPCRE,2,1,Main,0.548117,0.55,3.4286
+CL-PPCRE,2,2,Stream calls,0.817956,0.82,2.2955
+CL-PPCRE,3,0,SBCL,0.211487,0.21,2.3
+CL-PPCRE,3,1,Stream calls,0.818299,0.81,2.295
+CL-PPCRE,3,2,Main,0.815472,0.81,2.2953
+CL-PPCRE,4,0,Stream calls,0.819339,0.81,2.2941
+CL-PPCRE,4,1,SBCL,0.112503,0.11,3.9667
+CL-PPCRE,4,2,Main,0.704575,0.7,2.6534
+CL-PPCRE,5,0,Stream calls,0.819478,0.82,2.2949
+CL-PPCRE,5,1,Main,0.815758,0.81,2.2965
+CL-PPCRE,5,2,SBCL,0.212416,0.21,2.3
+CL-PPCRE,6,0,Main,0.815329,0.82,2.2919
+CL-PPCRE,6,1,Stream calls,0.819715,0.81,2.2905
+CL-PPCRE,6,2,SBCL,0.21247,0.21,2.3
+CL-PPCRE,7,0,Main,0.814702,0.81,2.2956
+CL-PPCRE,7,1,SBCL,0.212966,0.22,2.3
+CL-PPCRE,7,2,Stream calls,0.818172,0.82,2.2948
+CL-PPCRE,8,0,SBCL,0.213157,0.21,2.3
+CL-PPCRE,8,1,Main,0.816951,0.81,2.2957
+CL-PPCRE,8,2,Stream calls,0.819811,0.81,2.2957
+Filter words A,0,0,Main,0.031574,0.03,1.8
+Filter words A,0,1,Stream calls,0.015127,0.01,
+Filter words A,0,2,SBCL,0.009033,0.01,
+Filter words A,1,0,Main,0.016907,0.02,4.8
+Filter words A,1,1,SBCL,0.007275,0.01,
+Filter words A,1,2,Stream calls,0.015064,0.02,
+Filter words A,2,0,SBCL,0.007385,0.0,
+Filter words A,2,1,Main,0.016865,0.02,4.8
+Filter words A,2,2,Stream calls,0.014997,0.01,
+Filter words A,3,0,SBCL,0.008267,0.01,
+Filter words A,3,1,Stream calls,0.015018,0.02,
+Filter words A,3,2,Main,0.016748,0.01,4.8
+Filter words A,4,0,Stream calls,0.014986,0.01,
+Filter words A,4,1,SBCL,0.00689,0.01,
+Filter words A,4,2,Main,0.016931,0.02,4.8
+Filter words A,5,0,Stream calls,0.022331,0.02,
+Filter words A,5,1,Main,0.022819,0.02,4.8
+Filter words A,5,2,SBCL,0.008472,0.01,
+Filter words A,6,0,Main,0.016941,0.01,
+Filter words A,6,1,Stream calls,0.015171,0.01,
+Filter words A,6,2,SBCL,0.007462,0.0,
+Filter words A,7,0,Main,0.016654,0.02,4.8
+Filter words A,7,1,SBCL,0.007412,0.01,
+Filter words A,7,2,Stream calls,0.014966,0.02,
+Filter words A,8,0,SBCL,0.0084,0.01,
+Filter words A,8,1,Main,0.016819,0.02,4.8
+Filter words A,8,2,Stream calls,0.01501,0.01,
+Filter words B,0,0,SBCL,0.020041,0.02,1.4
+Filter words B,0,1,Stream calls,0.018828,0.02,
+Filter words B,0,2,Main,0.016926,0.02,
+Filter words B,1,0,SBCL,0.007369,0.0,4.8
+Filter words B,1,1,Main,0.017,0.01,
+Filter words B,1,2,Stream calls,0.015009,0.02,
+Filter words B,2,0,Main,0.016813,0.02,4.8
+Filter words B,2,1,SBCL,0.007336,0.01,
+Filter words B,2,2,Stream calls,0.014844,0.01,
+Filter words B,3,0,Main,0.016721,0.02,
+Filter words B,3,1,Stream calls,0.015055,0.02,4.8
+Filter words B,3,2,SBCL,0.008349,0.01,
+Filter words B,4,0,Stream calls,0.01497,0.01,
+Filter words B,4,1,Main,0.016814,0.01,
+Filter words B,4,2,SBCL,0.007504,0.0,4.8
+Filter words B,5,0,Stream calls,0.022017,0.02,
+Filter words B,5,1,SBCL,0.008392,0.01,
+Filter words B,5,2,Main,0.02436,0.02,4.678
+Filter words B,6,0,SBCL,0.007358,0.01,
+Filter words B,6,1,Stream calls,0.015026,0.01,
+Filter words B,6,2,Main,0.016811,0.02,
+Filter words B,7,0,SBCL,0.007331,0.01,4.8
+Filter words B,7,1,Main,0.016958,0.02,
+Filter words B,7,2,Stream calls,0.015003,0.02,
+Filter words B,8,0,Main,0.016881,0.01,4.8
+Filter words B,8,1,SBCL,0.00846,0.01,
+Filter words B,8,2,Stream calls,0.014926,0.01,

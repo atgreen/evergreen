@@ -1,6 +1,8 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [string copying](#separating-string-copying-from-runtime-changes),
+New results appear first. Jump to [character I/O](#character-io-with-explicit-streams),
+[warmed JSON stacks](#comparing-warmed-json-stacks),
+[string copying](#separating-string-copying-from-runtime-changes),
 [runtime dispatch](#runtime-dispatch-and-character-conversion),
 [direct searches](#direct-list-searches),
 [combined experiments](#combining-compiler-and-runtime-changes),
@@ -38,6 +40,124 @@ New results appear first. Jump to [string copying](#separating-string-copying-fr
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Character I/O with explicit streams
+
+![Warmed character I/O and application times](character-io-speed.svg)
+
+**Filtering text took about 11% less time in both launches.**
+The [filter](filter-words.lisp) skips whitespace, reads the next
+character, writes it into a second stream and checks the result.
+It ran 32,768 times per request. Medians fell from 16.91 to 15.02 ms
+and 16.88 to 15.01 ms. SBCL took 7.46 and 7.50 ms. This closed
+20% of the gap. The call count stayed the same. Instructions fell
+9.0% and cycles fell 11.6% and 10.8%.
+
+**CL-JSON took 1.95× SBCL in A and 2.30× in B.** The faster ratio
+occurred in the launch where the change made the median worse.
+In A the time rose from 2.64 to 2.79 s, widening the gap by 13.2%.
+In B it fell from 3.18 to 3.07 s, closing 6.1% of the gap. Both
+paired intervals include zero. Cycles fell 1.0% and 1.7% in separate
+passes. The 2× milestone remains open.
+
+**CL-PPCRE** regressed from 814.7 to 819.3 ms. Its paired slowdown
+was 0.46%, with a wide interval from 0.35% to 49.2% on this shared
+machine. Cycles rose 0.15%. **Babel** moved by 0.1 ms. Both retained
+the same promoted application functions or matching converter bodies.
+
+### What changed in the reader
+
+The [compiler change](https://github.com/atgreen/evergreen/pull/1562)
+fills in known defaults at direct calls of `READ-CHAR`, `PEEK-CHAR`
+and `WRITE-CHAR` with explicit streams. In the ordinary one-argument
+read, the old code checks all four optional parameters. The new
+reader has three required parameters and reaches its first stream
+check after seven instructions. The public entry still handles
+indirect calls and explicit recursive arguments.
+
+```asm
+EGCL T2 original                    EGCL T2 fixed entry
+00b  cmp     $4,%rcx                00b  cmp     $3,%rcx
+00f  ja      wrong_count            00f  jne     wrong_count
+015  mov     %rcx,(%rsp)            015  mov     %rsi,-0x10(%rbp)
+019  xor     %eax,%eax              019  mov     %rdx,-0x18(%rbp)
+01b  cmp     $0,%rcx                01d  lea     -5(%rdi),%r11d
+01f  cmovbe  %rax,%rdi              021  test    $0xf,%r11b
+023  cmp     $1,%rcx                025  jne     slow
+027  cmovbe  %rax,%rsi
+     ... more default handling ...
+0b7  lea     -5(%rdi),%r11d
+```
+
+SBCL's inner string input function has already received the stream.
+It reads the position, source and end, then advances the position
+and loads the character. Its outer stream dispatch is separate.
+
+```asm
+SBCL CHARACTER-IN
+014  mov  0x7d(%r10),%r9
+018  mov  0x8d(%r10),%r11
+01f  mov  0x85(%r10),%r14
+026  cmp  %r14,%r9
+029  jge  refill
+02b  lea  2(%r9),%r14
+02f  mov  %r14,0x7d(%r10)
+033  mov  1(%r11,%r9,2),%edi
+```
+
+Offsets are hexadecimal. Separate branch samples in A estimate
+2.26 billion instructions across the three EGCL helpers before
+and 1.81 billion after. Across all generated Lisp, `CMOVBE`
+fell from about 54 million to 1.4 million. The entire request
+saved only 160 million instructions. Calls from the variable
+reader into the symbol helper rose from an estimated 5.4 to
+7.5 million. The same main binary reached 7.2 million in an
+earlier launch, so process variation complicates attribution.
+
+### Comparing warmed JSON stacks
+
+![Matched CPU flamegraphs with fixed-arity stream calls](stream-call-flames.svg)
+
+These profiles use one horizontal scale for main-thread user CPU
+time. The [breakdown](stream-call-paths.csv) separates garbage
+collection from callers. Encoding and decoding each account for
+about 0.81 s of excess CPU time. Encoding association lists accounts
+for 0.62 s of the encoding gap. Number parsing alone took 265 ms
+against 31 ms for SBCL. Nested rows overlap their parents.
+
+After 14 warmups, one counter pass and two profiled requests,
+2,787 of 2,788 EGCL samples and 1,066 of 1,068 SBCL samples included
+the request root. Median stack depths were 56 and 32. There were
+12 and 22 unresolved leaves respectively. EGCL used native frame
+pointers for this diagnostic. All 44 JSON functions and the full
+installed T2 set stayed stable. The graph includes collection under
+its callers. The scale measures CPU time in these particular
+processes, which ran at variable clock rates.
+
+### Timing conditions and raw results
+
+[Times](character-io-times.csv), [hardware counts](character-io-counters.csv)
+and [summary](character-io-summary.csv) compare main at `6c8b8dc4`,
+the stream change at `53d4a96d` (merged as `8b44dd51`) and SBCL
+2.6.11. Timings used default automatic promotion on CPU 4, with
+12 warmups for JSON, 116 for CL-PPCRE and 18 for Babel and the
+filter. We used fresh processes, reversed their launch order in B,
+ran three settling rounds and rotated timing order. Installed code
+stayed stable through two separate counter passes per build. The
+95% intervals use 10,000 resamples of paired rounds. To run the
+filter, define `(defpackage :bench-app (:use :cl))`, load the file
+and call `(bench-app::run)` once per request.
+
+An earlier trial used equivalent code with a different way to build
+the call form. It measured 2.06× and 2.00× SBCL in JSON. Its
+[raw times](stream-trial-times.csv), [counts](stream-trial-counters.csv)
+and [summary](stream-trial-summary.csv) are separate.
+
+A [clock check](cpu14-stream-times.csv) on low-power CPU 14 gave a
+ratio of 1.33×. The median sampled clocks were 2.44 GHz for main,
+2.42 GHz for the trial and 1.49 GHz for SBCL. This core gave the
+implementations very different clock rates. Its [counts](cpu14-stream-counters.csv)
+and [summary](cpu14-stream-summary.csv) stay separate from CPU 4.
 
 ## Separating string copying from runtime changes
 
