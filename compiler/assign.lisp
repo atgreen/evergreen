@@ -698,7 +698,9 @@ lets the overflow edge invert an in-place operation modulo word size."
             do (setf (gethash root kept) input))
     kept))
 
-(defun block-facts (machine allocation b state)
+(defun block-facts (machine allocation b state &optional before-splits)
+  ;; BEFORE-SPLITS sees the facts just before the split moves at each
+  ;; operation and may rewrite those moves.
   (let* ((live (machine-function-liveness machine))
          (block (aref (live-plan-blocks live) (bb-index b)))
          (splits (assignment-splits allocation)))
@@ -706,6 +708,7 @@ lets the overflow edge invert an in-place operation modulo word size."
              (setf (gethash (assigned-location allocation name point) state) name)))
       (dolist (op (aref (machine-function-blocks machine) (bb-index b)))
         (let ((at (gethash op (live-plan-positions live))))
+          (when before-splits (funcall before-splits at state))
           (replay-facts state (gethash at splits))
           (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
             (remhash (list :reg r) state))
@@ -723,10 +726,16 @@ lets the overflow edge invert an in-place operation modulo word size."
             (loop for (name . seg) in (live-block-segments block)
                   when (< (live-segment-start seg) (1+ at) (live-segment-end seg))
                     do (setf (gethash (canonical-location name) state) name)))
-          ;; The emitter may hand a call's primary result straight to its
-          ;; register and never store the home VERIFY-ASSIGNMENT assumes.
-          (unless (member :all (machine-op-clobbers op))
-            (dolist (name (machine-op-outputs op)) (put name (+ at 2))))))
+          ;; Emitter shortcuts can skip the home write VERIFY-ASSIGNMENT
+          ;; assumes for an output: a call result handed straight to its
+          ;; register (X64-RESULT-REGISTERS), a copy forwarded past a reader
+          ;; (X64-READER-TRANSFERS) or folded into a call prefix. Only a
+          ;; register result is certain.
+          (dolist (name (machine-op-outputs op))
+            (let ((loc (assigned-location allocation name (+ at 2))))
+              (if (and (eq :reg (first loc)) (not (member :all (machine-op-clobbers op))))
+                  (setf (gethash loc state) name)
+                  (remhash loc state))))))
       (replay-facts state (gethash (live-block-exit block) splits))
       state)))
 
@@ -840,17 +849,38 @@ lets the overflow edge invert an in-place operation modulo word size."
                                  (parallel-moves kept))))))
              raw)))
 
+(defun elide-held-split-moves (machine allocation raw)
+  ;; The in-block twin of ELIDE-HELD-EDGE-MOVES. A value stored back to
+  ;; its home before a barrier is dropped when the home still holds it,
+  ;; such as a loop invariant saved before every call in the body.
+  (let ((entries (home-fact-entries machine allocation))
+        (splits (assignment-splits allocation)))
+    (dolist (b (cfg-blocks (machine-function-cfg machine)))
+      (let ((state (make-hash-table :test #'equal)))
+        (maphash (lambda (k v) (setf (gethash k state) v)) (gethash b entries))
+        (block-facts machine allocation b state
+                     (lambda (at facts)
+                       (let* ((pairs (gethash at raw))
+                              (kept (loop for (dst src name) in pairs
+                                          unless (and (member (first dst) '(:slot :spill))
+                                                      (eq name (gethash dst facts)))
+                                            collect (list dst src))))
+                         (when (< (length kept) (length pairs))
+                           (setf (gethash at splits) (parallel-moves (reverse kept)))))))))))
+
 (defun assign-moves (machine allocation)
   (let* ((live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
          (splits (assignment-splits allocation))
-         (raw (make-hash-table)))
+         (raw (make-hash-table)) (raw-splits (make-hash-table)))
     (dolist (range (live-plan-intervals live))
       (loop for (a b) on (gethash (live-interval-name range) (assignment-fragments allocation))
             when (and b (eq (fragment-segment a) (fragment-segment b))
                       (not (equal (fragment-location a) (fragment-location b)))) do
               (push (list (fragment-location b) (fragment-location a))
-                    (gethash (fragment-start b) splits))))
+                    (gethash (fragment-start b) splits))
+              (push (list (fragment-location b) (fragment-location a) (live-interval-name range))
+                    (gethash (fragment-start b) raw-splits))))
     (maphash (lambda (point pairs)
                (setf (gethash point splits) (parallel-moves (reverse pairs)))) splits)
     (dolist (b (cfg-blocks (machine-function-cfg machine)))
@@ -872,7 +902,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                (null (machine-function-entry-checks machine))
                (null (machine-function-osr-headers machine))
                (null (cfg-origins (machine-function-cfg machine))))
-      (elide-held-edge-moves machine allocation raw))
+      (elide-held-edge-moves machine allocation raw)
+      (elide-held-split-moves machine allocation raw-splits))
     (assign-fixed-transfers machine allocation)
     (assign-recipes machine allocation)))
 
