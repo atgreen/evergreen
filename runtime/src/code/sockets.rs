@@ -979,7 +979,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     raw.as_ptr().cast(),
                     len,
                     name.as_mut_ptr().cast(),
-                    name.len() as libc::socklen_t,
+                    name.len() as _,
                     std::ptr::null_mut(),
                     0,
                     libc::NI_NAMEREQD,
