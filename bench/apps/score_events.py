@@ -20,8 +20,16 @@ def warmups(name):
     # Counter and profile passes run additional requests after the first
     # timed request. Some libraries promote again during those passes.
     extra = {"compression": 230, "brightness": 30, "json": 24,
-             "ppcre": 152, "babel": 30, "log": 128}
+             "ppcre": 152, "babel": 64, "log": 128}
     return extra.get(name, run.warmups(name))
+
+
+HOT_FUNCTIONS = {
+    "floats": {"T2:BENCH-APP::DECAY"},
+    "filter": {"T2:BENCH-APP::LOW-PASS"},
+    "restarts": {"T2:COMMON-LISP-USER::VALIDATE-ROWS", "T2:COMMON-LISP-USER::BOUNDED-FIELD"},
+    "package-search": {"T2:BENCH-APP::RUN", "T2:CL-PPCRE::REGEX-APROPOS-LIST"},
+}
 
 
 def summarize(log):
@@ -72,6 +80,10 @@ class Session:
         rows = {line for line in path.read_text().splitlines() if " T2:" in line}
         if name in run.WARM and not rows:
             raise run.Failed(f"{name} did not reach T2")
+        if name in HOT_FUNCTIONS:
+            missing = HOT_FUNCTIONS[name] - {row.split(None, 2)[2] for row in rows}
+            if missing:
+                raise run.Failed(f"{name} still warming: {sorted(missing)}")
         if name == "json" and sum(" T2:JSON::" in row for row in rows) < 44:
             raise run.Failed("CL-JSON still warming")
         if name == "ppcre" and not any(" T2:CL-PPCRE::SCAN" in row for row in rows):

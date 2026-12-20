@@ -84,3 +84,50 @@ class Counts(unittest.TestCase):
             for lang in run.LISPS:
                 self.assertEqual(rows[lang]["time"], [1])
                 self.assertEqual(rows[lang]["stat"], [{}])
+
+    def test_speed_export_distinguishes_warm_trials(self):
+        import csv
+        import json
+        from pathlib import Path
+        import tempfile
+        from xml.etree import ElementTree
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            name = "floats"
+            (root / name).mkdir()
+            raw = {lang: dict(time=[0.125, 0.25, 0.375],
+                              stat=[dict.fromkeys(scoreboard.EVENTS, 42)])
+                   for lang in run.LISPS}
+            (root / name / "results.json").write_text(json.dumps(raw))
+            rows = {name: {lang: dict(seconds=0.25) for lang in run.LISPS}}
+            meta = dict(egcl="EGCL", sbcl="SBCL", revision="abc", platform="Linux-x86_64",
+                        warmups={name: 12}, cpu=4)
+            scoreboard.export_trials(root, rows, meta)
+            with (root / "trials.csv").open() as data:
+                trials = list(csv.DictReader(data))
+            self.assertEqual(len(trials), 8)
+            self.assertEqual(trials[0]["instructions"], "")
+            self.assertEqual(trials[3]["instructions"], "42")
+            self.assertEqual(trials[3]["seconds"], "")
+            svg = "".join(ElementTree.parse(root / "speed.svg").getroot().itertext())
+            self.assertIn("median of 3 trials", svg)
+            self.assertIn("250 ms", svg)
+            self.assertNotIn("median of 3 fresh processes", svg)
+            self.assertNotIn("allocated", svg)
+
+    def test_workload_tiers_require_the_hot_function(self):
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            job = score_events.Session(None, None, path, "egcl")
+            for name, needed in score_events.HOT_FUNCTIONS.items():
+                with self.subTest(name=name):
+                    code = path / "jit.map"
+                    code.write_text("1000 10 T2:UNRELATED\n")
+                    with self.assertRaises(run.Failed):
+                        job.tiers(name)
+                    code.write_text("".join(f"{i:x} 10 {fn}\n" for i, fn in enumerate(needed)))
+                    self.assertEqual(len(job.tiers(name)), len(needed))

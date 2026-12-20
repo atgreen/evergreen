@@ -320,6 +320,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_integer_assertions(call)
             check_backoff(call)
             check_phase_sites(call)
+            check_loop_literals(call, work)
+            check_literal_chunks(call, work)
             check_double_reductions(call)
             check_scalar_chunks(call)
             check_double_join(call)
@@ -3293,6 +3295,85 @@ def check_double_prefix(call):
                 "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "*"
     assert call("(handler-case (square-plus 1d0 :bad) "
                 "(type-error (c) (type-error-datum c)))") == ":BAD"
+
+
+def check_loop_literals(call, work):
+    # Both literals are heap objects. Neither may be rebuilt on each
+    # trip, even after FASL reload, promotion or a moving collection.
+    (work / "constants.lisp").write_text(
+        "(defun choose-constant (n) (let (x) (dotimes (i n x) "
+        "(setq x (if (oddp i) -0d0 1.25d0)))))")
+    assert call('(load (compile-file "constants.lisp" :verbose nil))') == "T"
+    assert call("(egcl-ext:function-tier 'choose-constant)") == "1"
+    for tier in (1, 2):
+        if tier == 2:
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'choose-constant)") != "2":
+                assert time.monotonic() < deadline
+                call("(dotimes (i 60) (choose-constant 513))")
+                time.sleep(.02)
+        call("(progn (egcl-ext:gc) nil)")
+        assert call("(choose-constant 0)") == "NIL"
+        assert call("(choose-constant 513)") == "1.25d0"
+        assert call("(egcl-prim:double-high (choose-constant 512))") == str(0x80000000)
+        assert call("(let ((start (egcl-prim:clock 5))) (choose-constant 512) "
+                    "(- (egcl-prim:clock 5) start))") == "0"
+
+
+def check_literal_chunks(call, work):
+    # Test both direct compilation and a FASL with an initialized local.
+    (work / "chunks.lisp").write_text(
+        "(defun local-growth (n) (let ((x 1d0)) (dotimes (i n x) "
+        "(setq x (* (+ x 1d0) 2d0)))))")
+    assert call('(load (compile-file "chunks.lisp" :verbose nil))') == "T"
+    for name, body, args in (
+            ("local-growth", None, ""),
+            ("attenuate", "(* (+ x 2d0) 0.5d0)", " 2d0"),
+            ("reflect", "(- 3d0 x)", " 1d0"),
+            ("shift", "(+ (* x 1d0) 0.125d0)", " 1d0")):
+        if body:
+            assert call(f"(defun {name} (n x) (dotimes (i n x) (setq x {body})))") == name.upper()
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{name})") != "2":
+            assert time.monotonic() < deadline
+            call(f"(dotimes (i 60) ({name} 513{args}))")
+            time.sleep(.02)
+        call("(progn (egcl-ext:gc) nil)")
+        for n in (0, 1, 255, 256, 257, 513):
+            expected = {"local-growth": f"(float (- (* 3 (ash 1 {n})) 2) 1d0)",
+                        "attenuate": "2d0", "reflect": f"{1 + n % 2}d0",
+                        "shift": f"{1 + n / 8}d0"}[name]
+            assert call(f"(= ({name} {n}{args}) {expected})") == "T", (name, n)
+        # Initial local and final result at most. Intermediate values stay unboxed.
+        result = call(f"(let* ((x 1d0) (start (egcl-prim:clock 5))) "
+                      f"({name} 513{' x' if body else ''}) (- (egcl-prim:clock 5) start))")
+        assert int(result) <= (16 if body else 32), (name, result)
+    assert call("(attenuate 0 :untouched)") == ":UNTOUCHED"
+    assert call("(reflect 3 1/2)") == "2.5d0"
+    assert call("(handler-case (shift 3 :bad) (type-error (c) (type-error-datum c)))") == ":BAD"
+    # A linked second operation can have effects. It must execute exactly
+    # once per iteration, even if its inputs look like a scalar update.
+    call("(defvar *scale-calls* 0)")
+    call("(defun counted-scale (x k) (incf *scale-calls*) (/ x k))")
+    call("(defun linked-scale (n x) (declare (notinline counted-scale)) "
+         "(dotimes (i n x) (setq x (counted-scale (+ x 2d0) 2d0))))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'linked-scale)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 60) (linked-scale 257 2d0))")
+        time.sleep(.02)
+    assert call("(let ((*scale-calls* 0)) (list (linked-scale 513 2d0) *scale-calls*))") == "(2.0d0 513)"
+    # The second operation fails after three polls. Replaying the iteration
+    # must recover the last completed value and repeat the addition once.
+    assert call("(handler-case (local-growth 1100) (floating-point-overflow (c) "
+                "(let ((args (arithmetic-error-operands c))) "
+                "(list (arithmetic-error-operation c) (= (first args) (* 3 (ash 1 1022))) "
+                "(= (second args) 2d0)))))") == "(* T T)"
+    code = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::LOCAL-GROWTH"))[-1]
+    ops = [op.split()[0] for _, op in decode(code, work)]
+    i = ops.index("addsd")
+    assert ops[i + 1] == "mulsd", ops[i:i + 3]
 
 
 def check_scalar_chunks(call):

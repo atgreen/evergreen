@@ -1,6 +1,6 @@
 # Application instruction scoreboard
 
-[Current main breakdown, 20 December 2026](scoreboard-c4fcb0cb.md)
+[Main at PR #1585, 20 December 2026](scoreboard-d376c8da.md) · [Earlier baseline](scoreboard-c4fcb0cb.md)
 
 Use [scoreboard.py](scoreboard.py) on Linux x86-64 with an Intel
 `cpu_core` PMU supporting precise retired instructions, near calls and
@@ -49,6 +49,11 @@ for the failed workload and investigate the changing tiers.
 - `locations.csv` lists exclusive instruction samples by tier and symbol,
   and call samples by caller and callee. Estimates multiply the sample
   fraction by the corresponding median hardware total.
+- `speed.svg` compares clean elapsed medians with SBCL. Regenerate it
+  from the speed-only table with `python3 bench/apps/chart.py build/score-main/speed.tsv`.
+  Warm trials reuse each process. Startup and compilation launch fresh
+  processes. The separate `trials.csv` lists the CPU, warmup count,
+  engine and individual timing and counter repetitions.
 - Per-workload `results.json` retains individual trials. Each process
   directory includes its REPL transcript. Counter and profile passes
   retain raw perf output and logs. Inspect lost events, sample volume,

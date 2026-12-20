@@ -1,7 +1,67 @@
 # Application comparison with SBCL
 
-For hardware counts, helper costs and T2 exits, see the
-[instruction scoreboard](scoreboard-c4fcb0cb.md).
+## Scalar T2 loops · 20 December 2026 · 7c4d3ed8
+
+![Nine warm programs including both scalar loops](numeric-7c4d3ed8.svg)
+
+**EGCL ran the float recurrence in 4.18 ms against SBCL’s 10.67 ms.
+The low-pass filter took 4.67 ms against 11.96 ms.** Both use ordinary
+Lisp with no numeric declarations. The chart shows nine warmed programs.
+The [19-program main comparison](#all-19-programs-on-main--20-december-2026)
+below predates the numeric changes.
+
+| Warm program | Main instructions | New instructions | SBCL instructions | New / SBCL time |
+|---|---:|---:|---:|---:|
+| Float recurrence | 1,106 M | 13.7 M | 33.6 M | 0.39× |
+| Low-pass filter | 507 M | 9.86 M | 79.6 M | 0.39× |
+| CL-JSON | 20,958 M | 20,889 M | 8,839 M | 1.79× |
+| Package search | 1,562 M | 1,596 M | 110 M | 13.08× |
+
+On the recurrence, three changes removed different costs. Decoding both
+floating operands once in the runtime cut instructions by 35.5%. Keeping
+immutable double literals in traced roots saved another 28.5%. Extending
+T2’s existing scalar loop lowering to local initial values and invariant
+operands then removed 97.4% of the remaining instructions. The loop now
+polls at most 256 iterations apart. If arithmetic traps, it resumes the
+original loop at the failing iteration with the last completed value.
+
+| Installed loop | Floating arithmetic | Loop control |
+|---|---|---|
+| Earlier T2 | Construct literal boxes at +11a and +1a6. Enter the runtime to calculate each result. | Per-iteration poll and type checks |
+| Current T2 | `addsd xmm3,xmm1` at +21f and `mulsd xmm3,xmm2` at +223, then commit to XMM0 | Tagged index add, compare and branch at +22b through +232 |
+| SBCL | `addsd` and `mulsd` in XMM1 at +50 and +58 | Save XMM1 around calls at +6d and +8d for increment and comparison |
+
+Two independent EGCL launches alternating main and the candidate on
+CPU 0 measured 94.0–94.5% lower elapsed time on the recurrence and
+90.9–91.6% lower time on the filter. Each used eight counter and seven
+clean timing pairs. Float sensor calibration also saved 28% of instructions
+with just the runtime change on CPU 2. The chart uses a separate three-pair
+comparison against SBCL. Each engine warmed up on the same core. No
+measured warm request recorded an exit on the application thread.
+
+CL-JSON’s elapsed changes were −1.4% and +0.3%. Its branch misses
+rose 13.9% and 7.7%. Two processes running the same candidate differed
+by 6% in misses. The cause remains open. Package search retired 2.1%
+more instructions in the suite and still needs much more work.
+
+[Paired EGCL trials](numeric-7c4d3ed8-trials.csv) · [Chart data](numeric-7c4d3ed8.tsv) · [Method](scoreboard.md)
+
+## All 19 programs on main · 20 December 2026
+
+![Application speed at the merge of PR 1585](scoreboard-d376c8da.svg)
+
+[Instruction breakdown and exits](scoreboard-d376c8da.md) · [All 228 trials](scoreboard-d376c8da-trials.csv) · [Speed data](scoreboard-d376c8da.tsv)
+
+The chart covers the source tree merged in [PR #1585](https://github.com/atgreen/evergreen/pull/1585).
+CL-JSON took 2.28 s against 1.34 s for SBCL. All eight Babel converters
+were in T2. No speculative exits were recorded in any measured warm
+request on the application thread. Startup and compilation run cold.
+
+Three workloads are new here. Package search matches 512 of 2,048
+symbols in a private package with a precompiled regular expression,
+48 times. Row validation processes 11,000 fields, recovering 1,000
+out-of-range values through two restarts. The low-pass filter applies
+500,000 updates to a constant input and checks its final value.
 
 ## Short string copies on x86-64
 
