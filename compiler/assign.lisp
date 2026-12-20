@@ -755,7 +755,8 @@ lets the overflow edge invert an in-place operation modulo word size."
   ;; Optimistic forward dataflow: a block whose predecessors have not
   ;; been reached yet stays at top. Entries only shrink, so it ends.
   ;; T1 can enter an OSR header and non-local transfers bypass edges,
-  ;; so those blocks, like the entry, start with their parameters alone.
+  ;; so those blocks start with their parameters alone. The entry starts
+  ;; with nothing: its argument homes may not be written yet.
   (let* ((cfg (machine-function-cfg machine))
          (live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
@@ -780,8 +781,12 @@ lets the overflow edge invert an in-place operation modulo word size."
           (dolist (b (cfg-blocks cfg)) (setf (gethash b entries) (base b)))
           (return))
         (dolist (b (cfg-blocks cfg))
-          (let ((in (if (closed-p b)
-                        (base b)
+          (let ((in (cond
+                      ;; A fused register entry moves arguments straight to
+                      ;; their registers and delays the argument homes.
+                      ((eq b (cfg-entry cfg)) (make-hash-table :test #'equal))
+                      ((closed-p b) (base b))
+                      (t
                         (let (acc)
                           (dolist (e (bb-incoming b))
                             (let ((exit (gethash (arc-from e) exits)))
@@ -792,7 +797,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                           ;; Every edge contract places the parameters.
                           (when acc
                             (maphash (lambda (loc name) (setf (gethash loc acc) name)) (base b)))
-                          acc))))
+                          acc)))))
             (when in
               (let ((old (gethash b entries)))
                 (unless (and old (facts-equal-p old in))
