@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Redact rows A,9,Forward copies,Direct ranges,0.024019,0.022745,0.018196,1.25,5.078056,4.638637,5.754404,21.878757,6.053015,6.955813,10.684684
+Redact rows B,9,Forward copies,Direct ranges,0.023528,0.022916,0.017958,1.276089,3.967575,2.205269,5.399604,10.987433,5.818692,6.508196,10.103436
+CL-JSON A,6,Forward copies,Direct ranges,1.686597,1.587041,0.806843,1.966976,-0.289515,-24.282549,18.877799,11.316452,-1.327,-3.00963,-5.057924
+CL-JSON B,6,Forward copies,Direct ranges,2.994914,2.884111,1.421108,2.02948,3.720414,1.953091,18.092102,7.040421,1.670763,0.695026,1.124433
+CL-PPCRE,9,Forward copies,Direct ranges,0.803708,0.806582,0.211257,3.818013,-0.303912,-35.458883,-0.057171,-0.485103,-0.138727,0.201065,0.255731
+Babel UTF-8/16,9,Forward copies,Direct ranges,0.093136,0.079621,0.034852,2.284546,0.276647,-0.222458,37.719807,23.188182,-0.30878,0.035025,-0.006701

@@ -1,0 +1,73 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+CL-JSON A,0,0,Forward copies,2.644334,2.63,2.6287
+CL-JSON A,0,1,Direct streams,2.24295,2.22,3.136
+CL-JSON A,0,2,SBCL,1.309388,1.01,2.6474
+CL-JSON A,1,0,Forward copies,2.993574,2.98,2.299
+CL-JSON A,1,1,SBCL,1.114632,0.86,3.1688
+CL-JSON A,1,2,Direct streams,1.897664,1.89,3.6839
+CL-JSON A,2,0,SBCL,1.370825,1.07,2.3886
+CL-JSON A,2,1,Forward copies,2.979164,2.97,2.2985
+CL-JSON A,2,2,Direct streams,2.916846,2.91,2.2973
+CL-JSON A,3,0,SBCL,1.288761,1.03,2.656
+CL-JSON A,3,1,Direct streams,2.641189,2.63,2.6266
+CL-JSON A,3,2,Forward copies,2.607269,2.59,2.6749
+CL-JSON A,4,0,Direct streams,2.879784,2.86,2.3
+CL-JSON A,4,1,SBCL,1.432578,1.12,2.2979
+CL-JSON A,4,2,Forward copies,2.937962,2.92,2.2991
+CL-JSON A,5,0,Direct streams,2.829809,2.82,2.3851
+CL-JSON A,5,1,Forward copies,2.824251,2.82,2.4769
+CL-JSON A,5,2,SBCL,1.418059,1.11,2.2897
+Redact rows A,0,0,Forward copies,0.048697,0.05,1.8
+Redact rows A,0,1,Direct streams,0.022101,0.02,4.8
+Redact rows A,0,2,SBCL,0.018241,0.02,
+Redact rows A,1,0,Forward copies,0.024182,0.03,
+Redact rows A,1,1,SBCL,0.01781,0.01,4.4648
+Redact rows A,1,2,Direct streams,0.023848,0.03,
+Redact rows A,2,0,SBCL,0.017031,0.02,4.8
+Redact rows A,2,1,Forward copies,0.022705,0.02,
+Redact rows A,2,2,Direct streams,0.022607,0.02,
+Redact rows A,3,0,SBCL,0.017017,0.01,4.0275
+Redact rows A,3,1,Direct streams,0.023608,0.02,
+Redact rows A,3,2,Forward copies,0.023726,0.02,4.8
+Redact rows A,4,0,Direct streams,0.022029,0.02,
+Redact rows A,4,1,SBCL,0.017233,0.02,4.8
+Redact rows A,4,2,Forward copies,0.022518,0.02,
+Redact rows A,5,0,Direct streams,0.023963,0.03,
+Redact rows A,5,1,Forward copies,0.023779,0.03,
+Redact rows A,5,2,SBCL,0.017148,0.02,
+Redact rows A,6,0,Forward copies,0.023694,0.02,4.8
+Redact rows A,6,1,Direct streams,0.02388,0.02,
+Redact rows A,6,2,SBCL,0.017637,0.01,4.8
+Redact rows A,7,0,Forward copies,0.0223,0.02,
+Redact rows A,7,1,SBCL,0.016097,0.02,
+Redact rows A,7,2,Direct streams,0.022288,0.02,4.8
+Redact rows A,8,0,SBCL,0.016618,0.02,
+Redact rows A,8,1,Forward copies,0.024238,0.03,4.8
+Redact rows A,8,2,Direct streams,0.024246,0.03,
+Redact rows B,0,0,SBCL,0.029006,0.03,2.33
+Redact rows B,0,1,Direct streams,0.022556,0.02,
+Redact rows B,0,2,Forward copies,0.022512,0.02,4.8
+Redact rows B,1,0,SBCL,0.016826,0.01,
+Redact rows B,1,1,Forward copies,0.023946,0.03,
+Redact rows B,1,2,Direct streams,0.024056,0.02,4.8
+Redact rows B,2,0,Forward copies,0.022762,0.02,
+Redact rows B,2,1,SBCL,0.014887,0.02,4.8
+Redact rows B,2,2,Direct streams,0.022154,0.02,
+Redact rows B,3,0,Forward copies,0.023204,0.02,4.8
+Redact rows B,3,1,Direct streams,0.02373,0.03,
+Redact rows B,3,2,SBCL,0.016224,0.01,
+Redact rows B,4,0,Direct streams,0.022245,0.02,4.8
+Redact rows B,4,1,Forward copies,0.022497,0.02,
+Redact rows B,4,2,SBCL,0.0158,0.02,4.8
+Redact rows B,5,0,Direct streams,0.022972,0.02,
+Redact rows B,5,1,SBCL,0.017195,0.01,
+Redact rows B,5,2,Forward copies,0.023149,0.03,4.8
+Redact rows B,6,0,SBCL,0.017137,0.02,
+Redact rows B,6,1,Direct streams,0.023906,0.03,4.8
+Redact rows B,6,2,Forward copies,0.023871,0.02,
+Redact rows B,7,0,SBCL,0.015582,0.01,4.8
+Redact rows B,7,1,Forward copies,0.022183,0.02,
+Redact rows B,7,2,Direct streams,0.02253,0.02,
+Redact rows B,8,0,Forward copies,0.023622,0.03,4.8
+Redact rows B,8,1,SBCL,0.016742,0.02,
+Redact rows B,8,2,Direct streams,0.023435,0.02,4.8

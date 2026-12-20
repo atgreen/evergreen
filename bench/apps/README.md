@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [T1 copy forwarding](#forwarding-temporary-copies-in-t1),
+New results appear first. Jump to [direct stream calls](#direct-string-stream-calls),
+[T1 copy forwarding](#forwarding-temporary-copies-in-t1),
 [runtime handlers](#splitting-runtime-handlers),
 [loop branches](#direct-branches-for-numeric-loops),
 [numeric trials](#numeric-comparisons-and-t2-eligibility),
@@ -44,6 +45,104 @@ New results appear first. Jump to [T1 copy forwarding](#forwarding-temporary-cop
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct string stream calls
+
+![Warmed speed comparisons for string stream calls](stream-ranges-speed.svg)
+
+**Log redaction ran 4–5% faster. CL-JSON took 1.97× and 2.03× SBCL's
+time.** The two JSON launches disagree on the cost of the change.
+We still lack a repeatable result within 2×.
+
+### What the writer does
+
+The [redaction test](redact-output.lisp) checks 100,000 rewritten
+log lines. It writes a fixed prefix and a slice of the original line.
+Both calls have an explicit stream. The second passes a starting
+position. A [first trial](direct-streams-speed.svg) simplified only
+the default constructor and writes with no keywords. The second write
+still went through a wrapper. Calls stayed flat and paired redaction
+times changed by less than 0.5% in both launches.
+
+The compiler now passes the string, stream and bounds directly when
+it can preserve evaluation order. The public function still handles
+computed, repeated and reordered keywords. Here are executed entries
+from the JSON workload. SBCL's internal worker also gets the range
+directly. The frame sizes show how much storage each entry reserves.
+They do not measure the work saved.
+
+```asm
+EGCL T1 %WRITE-STRING      EGCL T1 %WRITE-STRING-TO   SBCL %WRITE-STRING
+04 sub $0x110,%rsp         04 sub $0xe0,%rsp          ec0 pop 8(%rbp)
+0b cmp $1,%rcx             0b cmp $4,%rcx             ec3 lea -0x20(%rbp),%rsp
+0f jb  arity_error         0f jne arity_error         ec7 mov %rsi,%r10
+15 cmp $0x3fffffff,%rcx    15 mov %rdi,-8(%rbp)       eca mov -0x10(%rbp),%r8
+1c ja  arity_error         19 mov %rsi,-0x10(%rbp)    ece mov %rdi,-8(%rbp)
+```
+
+* **Redaction** retired about 700,000 fewer calls per request.
+  Instructions fell 7.0% and 6.5%, cycles fell 6.1% and 5.8%.
+  Paired savings were 5.1% (95% interval 4.6–5.8%) and 4.0%
+  (2.2–5.4%). The medians closed 22% and 11% of the gap.
+* **CL-JSON A** closed 11% of the gap by raw medians, yet paired
+  time rose 0.3% (24% slower to 19% faster). Cycles rose 1.3%
+  and instructions rose 3.0%. Branch samples suggest that calls to
+  `%MAKE-STRING-OUTPUT-STREAM` fell from about 1.9 million to zero
+  observed. Calls into the symbol lookup routine `%RESIDENT-VALUE`
+  rose from an estimated 4.3 to 10.4 million. The variation in
+  [symbol lookups](#symbol-reads-across-fresh-processes)
+  can hide smaller changes in the writer.
+* **CL-JSON B** closed 7% of the gap. Paired time fell 3.7%
+  (2.0–18.1%), cycles fell 1.7% and instructions fell 0.7%.
+  Only three rounds had all three processes within 3% of 2.3 GHz.
+  In those rounds the median was 2.982 s against 1.423 s, or 2.10×.
+* **CL-PPCRE** was 0.3% slower in paired rounds and used 0.1% more
+  cycles. That widened the gap by 0.5%. **Babel** closed 23% by
+  raw medians, but paired time fell only 0.3% and cycles rose 0.3%.
+  All eight T2 converters matched in size. The baseline also promoted
+  `%SLOT-OFFSET`. Neither control provides evidence of a speedup.
+
+### Where JSON time remains
+
+![CL-JSON profiles after direct stream calls](stream-ranges-flames.svg)
+
+[Grouped paths](stream-ranges-paths.csv) align equivalent operations
+and separate collection. The [previous profile](block-copies-flames.svg)
+provides the baseline column. Each profile is a separate capture on
+a shared machine, so differences between profiles are approximate.
+
+The constructor wrapper disappeared. The buffered constructor itself
+still used 52 ms. Assigning each sample to the deepest matching
+constructor, string or character writer, grower or result extractor
+gave 316 ms before and 284 ms after, excluding GC. The writer alone
+went from 46 to 48 ms. The profiles give little reason to expect more
+changes to keyword handling to close the gap on their own.
+
+Encoding association lists took **648 ms more** than SBCL. Of this,
+190 ms went to converting keys to strings and 335 ms to other work
+inside the member writer. Writing numbers accounted for 111 ms of
+that 335 ms. On the decode side, parsing numbers cost an extra 201 ms.
+These two number paths together account for about 312 ms of excess
+main-thread CPU. Only a fraction may be recoverable.
+
+The two new profiles cover two requests each after 14 warmups and one
+counter pass on CPU 4. EGCL held 74 T2 bodies throughout, including
+44 in CL-JSON. Of 2,585 EGCL and 1,079 SBCL samples, 9 and 20 had
+unknown leaves. Three on each side lacked the application root.
+Median depths were 56 and 32. No lost events were reported.
+
+### Measurements for direct stream calls
+
+The [raw times and clocks](stream-ranges-times.csv),
+[separate counter passes](stream-ranges-counters.csv) and
+[paired summary](stream-ranges-summary.csv) compare `c4da42161`
+with the direct range changes in [#1568](https://github.com/atgreen/evergreen/pull/1568).
+We rotated processes on CPU 4 on shared x86-64 Linux. Each launch used
+12 JSON, 116 CL-PPCRE or 18 Babel or redaction warmups and three
+settling rounds. Tiers stayed stable through measurement. Intervals
+use 10,000 resamples of paired rounds within each launch. The first
+trial's [times](direct-streams-times.csv), [counters](direct-streams-counters.csv)
+and [summary](direct-streams-summary.csv) include its single JSON launch.
 
 ## Forwarding temporary copies in T1
 
