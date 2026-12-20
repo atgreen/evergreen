@@ -52,3 +52,10 @@
 (let* ((a (make-symbol "A")) (names (make-list 33 :initial-element a))) (set a 7) (reduce #'+ (fr-rebind names names)))
 (let* ((x (make-symbol "X")) (bad (list x))) (list (handler-case (fr-rebind nil bad) (unbound-variable () :unbound)) (handler-case (fr-rebind bad bad) (unbound-variable () :unbound)) (boundp x)))
 (let ((names (list '*print-base*))) (list (progv names (mapcar #'symbol-value names) (setq *print-base* 16) (princ-to-string 255)) *print-base*))
+
+;; A normal return and a throw leave the same bindings by different paths.
+(progn (defun fr-exit (x) (block b (let ((*fr-state* :outer)) (catch x (let ((*fr-state* :inner)) (when x (return-from b (values (fr-observe) :two))) (throw x (values (fr-observe) :throw))))))) t)
+(list (multiple-value-list (fr-exit t)) (fr-observe) (multiple-value-list (fr-exit nil)) (fr-observe))
+(let ((a nil)) (tagbody (let ((*fr-state* :inner)) (setq a (fr-observe)) (go end)) end) (list a (fr-observe)))
+(let ((a nil)) (list (block b (let ((*fr-state* :inner)) (unwind-protect (return-from b :done) (setq a (fr-observe))))) a (fr-observe)))
+(let ((x nil)) (list (block b (let ((*fr-state* :inner)) (progv x nil (return-from b (fr-observe))))) (fr-observe)))
