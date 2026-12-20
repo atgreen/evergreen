@@ -195,10 +195,12 @@ lets the overflow edge invert an in-place operation modulo word size."
             (count (length (argument-registers :x64))))
         (loop for block across (machine-function-blocks machine) do
           (dolist (op block)
-            (when (and (eq :call (instruction-op (machine-op-source op)))
-                       (member :all (machine-op-clobbers op)))
-              (setf (gethash (1+ (gethash op positions)) table)
-                    (loop for name in (machine-op-inputs op) repeat count collect name)))))))
+            (let ((kind (instruction-op (machine-op-source op))))
+              (when (and (member kind '(:call :invoke))
+                         (member :all (machine-op-clobbers op)))
+                (setf (gethash (1+ (gethash op positions)) table)
+                      (loop for name in (transfer-inputs kind (machine-op-inputs op))
+                            repeat count collect name))))))))
     table))
 
 (defun register-argument-p (barriers name barrier end)
@@ -605,9 +607,15 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct fixed-transfer prefix tail count-register count result)
 
+(defun transfer-inputs (kind inputs)
+  ;; INVOKE's first input is the callable, which stays in its home for
+  ;; the template. Only the arguments take part in the register transfer.
+  (if (eq kind :invoke) (rest inputs) inputs))
+
 (defun fixed-prefix (target op)
   (case op
     ((:call :save-call :forward-call) (argument-registers target))
+    (:invoke (and (eq target :x64) (argument-registers target)))
     ((:return :save-values :inline-publish) (result-registers target))))
 
 (defun assign-fixed-transfers (machine allocation)
@@ -620,7 +628,7 @@ lets the overflow edge invert an in-place operation modulo word size."
         (let* ((inst (machine-op-source op)) (kind (instruction-op inst))
                (regs (fixed-prefix target kind)) (point (gethash op positions)))
           (when regs
-            (let ((sources (loop for name in (machine-op-inputs op)
+            (let ((sources (loop for name in (transfer-inputs kind (machine-op-inputs op))
                                  collect (assigned-location allocation name point))))
               (setf (gethash (instruction-id inst) (assignment-fixed allocation))
                     (make-fixed-transfer
@@ -628,7 +636,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                               (loop for r in regs for src in sources collect (list (list :reg r) src)))
                      :tail (nthcdr (length regs) sources)
                      :count-register (count-register target) :count (length sources)
-                     :result (when (eq kind :call)
+                     :result (when (member kind '(:call :invoke))
                                (list (assigned-location allocation (first (machine-op-outputs op))
                                                         (+ point 2))
                                      (list :reg (first (result-registers target)))))))))))))
@@ -960,8 +968,12 @@ lets the overflow edge invert an in-place operation modulo word size."
          (regs (fixed-prefix target kind))
          (plan (gethash (instruction-id inst) (assignment-fixed allocation))))
     (when regs
-      (let* ((args (tagged-operands (instruction-inputs inst)))
+      (let* ((inputs (tagged-operands (instruction-inputs inst)))
+             (args (transfer-inputs kind inputs))
              (prefix (make-hash-table :test #'equal)))
+        ;; The INVOKE template loads its callable from the canonical home.
+        (when (eq kind :invoke)
+          (assert (eq (first inputs) (gethash (canonical-location (first inputs)) state))))
         (assert (= (length args) (fixed-transfer-count plan)))
         (assert (= (count-register target) (fixed-transfer-count-register plan)))
         (assert (equal (fixed-transfer-tail plan)
@@ -969,7 +981,7 @@ lets the overflow edge invert an in-place operation modulo word size."
         (loop for name in args for i from 0 do
           (let ((src (if (or (and (eq kind :return) (<= (length args) (length regs)))
                              ;; x64 register arguments may stay in registers.
-                             (and (eq kind :call) (eq target :x64) (< i (length regs))))
+                             (and (member kind '(:call :invoke)) (eq target :x64) (< i (length regs))))
                          (assigned-location allocation name point)
                          (canonical-location name))))
             (setf (gethash src prefix) (gethash src state))))
@@ -977,7 +989,7 @@ lets the overflow edge invert an in-place operation modulo word size."
         (loop for r in regs for name in args do
           (assert (eq (gethash (list :reg r) prefix) name)))
         (assert (equal (fixed-transfer-result plan)
-                       (when (eq kind :call)
+                       (when (member kind '(:call :invoke))
                          (list (canonical-location (first (instruction-results inst)))
                                (list :reg (first (result-registers target)))))))))))
 
