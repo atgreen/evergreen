@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Compare two EGCL builds and SBCL after a change in coordinate types."""
+"""Compare warmed polygon coverage or image error with two EGCL builds and SBCL."""
 
 import argparse
 import contextlib
@@ -14,10 +14,16 @@ from score_events import session
 from scoreboard import EVENTS, execute, measure
 
 
-def warm(job):
-    source = Path(__file__).resolve().with_suffix(".lisp")
+def warm(job, workload):
+    source = Path(__file__).resolve().with_name(workload + ".lisp")
     job.evaluate(f'(defpackage :bench-app (:use :cl))\n(load "{source}")\n'.encode())
-    for label, function in (("integer", b"integer-grid"), ("double", b"run")):
+    if workload == "polygon":
+        phases = (("integer", b"integer-grid"), ("double", b"run"))
+        required = ("INSIDE-P", "COVERAGE", "ORIENTATION")
+    else:
+        phases = (("image", b"run"),)
+        required = ("FRAME-ERROR",)
+    for label, function in phases:
         request = run.GO.replace(b"bench-app::run", b"bench-app::" + function)
         for _ in range(12):
             job.send(request, b"BENCH-DONE")
@@ -27,11 +33,11 @@ def warm(job):
                     job.evaluate()
         if job.lisp == "egcl":
             bodies = job.tiers()
-            for name in ("INSIDE-P", "COVERAGE", "ORIENTATION"):
+            for name in required:
                 expected = 2 if name == "ORIENTATION" and label == "double" else 1
                 if sum(row.endswith(" T2:BENCH-APP::" + name) for row in bodies) != expected:
                     raise run.Failed(f"unexpected {label} T2 versions of {name}")
-    execute(job, "polygon")
+    execute(job, workload)
     before = job.tiers()
     _, diagnostics = job.phase("steady", run.GO)
     if diagnostics and diagnostics["exits"] != 0:
@@ -45,11 +51,12 @@ def main():
     parser.add_argument("parent", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--cpu", type=int, required=True)
+    parser.add_argument("--workload", choices=("polygon", "frame-error"), default="polygon")
     parser.add_argument("--reverse", action="store_true")
     args = parser.parse_args()
     root = args.directory.resolve()
     root.mkdir()
-    run.WARM.add("polygon")
+    run.WARM.add(args.workload)
     versions = [("parent", args.parent.resolve()), ("candidate", args.candidate.resolve()),
                 ("sbcl", "sbcl")]
     if args.reverse:
@@ -63,12 +70,12 @@ def main():
             engine = "sbcl" if name == "sbcl" else "egcl"
             jobs[name] = stack.enter_context(session(root / name, engine, binary, args.cpu,
                                                      root / ("cache-" + name)))
-            tiers[name] = warm(jobs[name])
+            tiers[name] = warm(jobs[name], args.workload)
         order = list(jobs)
         for mode, repeats in (("stat", 6), ("time", 9)):
             for i in range(repeats):
                 for name in order:
-                    result = measure(jobs[name], "polygon", mode, i, {})
+                    result = measure(jobs[name], args.workload, mode, i, {})
                     row = result if mode == "stat" else {"seconds": result}
                     writer.writerow(dict(version=name, sample=i, cpu=args.cpu, **row))
                 if any(job.tiers() != tiers[name] for name, job in jobs.items()):

@@ -283,7 +283,9 @@
         (dst (first (machine-op-outputs op))))
     (when (member code '(:guard-add :guard-sub))
       (dolist (arg args) (pushnew arg facts)))
-    (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
+    ;; A masked return or checked product proves only the result.
+    ;; An unused argument, for example, can still be an arbitrary object.
+    (when (and dst (or (member code '(:literal :guard-add :guard-sub :guard-word :add :sub :logand))
                        (and (member code '(:guard-aref :octet-read))
                             (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
                        (fixnum-primitive-p op)

@@ -3055,7 +3055,7 @@
             (:selected
              (assert (and (not *profile-t1*)
                           (member op '(:add :sub :rational-product :logand :aref :store :svref :copy :constant
-                                       :masked-inline))))
+                                       :word-inline))))
              (funcall encoder replacement c #'load-home #'store-home))
             (:label
              (destructuring-bind (name) operands

@@ -91,8 +91,11 @@
       (:constant (check-type imm (signed-byte 63)) (cons imm imm))
       (:copy (first inputs))
       ;; The guard exits to T1 before the original call on any miss.
-      ;; Only a successful final LOGAND can feed the next iteration.
-      (:masked-inline (cons 0 (third (second imm))))
+      ;; A product has a signed overflow check. Only a masked result
+      ;; is known to be nonnegative.
+      (:word-inline (ecase (first (second imm))
+                      (:logand (cons 0 (third (second imm))))
+                      (:rational-product (fix-range))))
       (:commit (fix-range))
       ;; A non-character takes the failure exit. Only a character
       ;; scalar reaches the normal successor, including after OSR.

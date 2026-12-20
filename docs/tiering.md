@@ -2671,6 +2671,29 @@ bytes. The loop no longer emitted `mov %rsi,%rdx` followed by
 `mov %rdx,-0x40(%rbp)`. Its type and overflow checks remained.
 This is a code-size observation only.
 
+### Checked product calls on x86-64
+
+A dominant named call can inline a single multiplication that returns
+one value. The leaf may use arguments, constants, copies and supported
+integer declarations. T1 also samples a direct call inside an array
+loop even if the whole caller cannot be flattened. The worker replaces
+only that call with a private `:word-inline` operation and retains the
+other operand samples at their original sites. NOTINLINE still applies.
+
+The code tests the binding and any unproven argument types or ranges.
+Multiplication by a signed 32-bit constant uses IMUL on a tagged value.
+For two variable operands, untag one copy before IMUL. In both cases
+the signed overflow flag tests whether the tagged result fits. Check
+it before writing the destination. Any failed guard restores the caller
+at the original CALL. T1 performs the lookup and handles bignums, mixed
+numbers and conditions with the original arguments.
+
+The existing low-bit arithmetic path still permits wrapping intermediates
+under a final nonnegative mask. Only that path may truncate a multiplier
+to the bits observed by the mask. Both paths prove a fixnum result on
+success. The assignment verifier checks uses of this fact. See the
+[image comparison](../bench/apps/frame-error.md) for measurements.
+
 ### Reusing successful arithmetic guards in assigned T2
 
 After instruction selection and entry guard placement, [live.lisp](../compiler/live.lisp)

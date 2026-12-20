@@ -16,6 +16,13 @@ This chart uses the performance branch at [PR #1594](https://github.com/atgreen/
 It predates the separate allocator change and the checked multiplication
 experiment below. Earlier charts follow in reverse chronological order.
 
+### Focused T2 measurements
+
+- [Squared error between two images](frame-error.md) compares checked
+  multiplication in the caller with the previous named call and SBCL.
+- [Polygon coverage](polygon.md) measures re-optimization after integer
+  coordinates change to doubles.
+
 ## All 19 programs with checked byte sums · 20 December 2026 · c46370a5
 
 ![Warmed application speed, cold startup and compilation](scoreboard-c46370a5.svg)

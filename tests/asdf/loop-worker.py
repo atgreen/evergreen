@@ -322,6 +322,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_phase_sites(call)
             check_arithmetic_phases(call)
             check_counted_limit(call, work)
+            check_inline_product(call, work)
             check_loop_literals(call, work)
             check_literal_chunks(call, work)
             check_double_reductions(call)
@@ -3504,6 +3505,62 @@ def check_counted_limit(call, work):
                        and int(m[1], 16) <= poll < pc]
     [tag] = [pc for pc, op in rows if pc <= end and "test" in op and "$0x1," in op]
     assert tag < header, rows
+    hot = [op for pc, op in rows if header <= pc <= end]
+    assert not any(op.startswith("call") for op in hot), hot
+    [mul] = [i for i, op in enumerate(hot) if op.startswith("imul") and "$0x5," in op]
+    assert hot[mul + 1].startswith("jo "), hot
+
+
+def check_inline_product(call, work):
+    # Both operands must survive overflow, a type miss
+    # or invalidated binding. Recover at CALL using the original inputs.
+    assert call("(defun ticket-cost (x y) (* x y))") == "TICKET-COST"
+    assert call("(defun last-cost (n x y) (let ((s 0)) (dotimes (i n s) "
+                "(setf s (ticket-cost x y)))))") == "LAST-COST"
+    tier = "(egcl-ext:function-tier 'last-cost)"
+    deadline = time.monotonic() + 30
+    while call(tier) != "2":
+        assert time.monotonic() < deadline
+        assert call("(last-cost 200000 7 -3)") == "-21"
+        time.sleep(.02)
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    for inputs, expected in (("4611686018427387903 2", "9223372036854775806"),
+                             ("-4611686018427387904 -1", "4611686018427387904"),
+                             ("1/3 27", "9"), ("2.5d0 4", "10.0d0"),
+                             ("5000000000 3", "15000000000")):
+        assert call(f"(last-cost 1 {inputs})") == expected
+    assert call("(restart-case (handler-bind ((type-error (lambda (e) "
+                "(invoke-restart 'recover (type-error-datum e))))) "
+                "(last-cost 1 :bad 3)) (recover (v) v))") == ":BAD"
+    assert call(tier) == "2"
+    assert call("(defun ticket-cost (x y) (- x y))") == "TICKET-COST"
+    assert call("(last-cost 1 7 2)") == "5"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1] * 6, events
+    [body] = installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::LAST-COST")
+    ops = [op for _, op in decode(body, work)]
+    [mul] = [i for i, op in enumerate(ops) if op.startswith("imul")]
+    assert ops[mul + 1].startswith("jo "), ops
+    assert not any(op.startswith("call") for op in ops[:ops.index("ret")]), ops
+
+    # The array read belongs to the caller. Preserve its profile and
+    # count each effect exactly once, even when the product overflows.
+    assert call("(defun square-value (v) (* v v))") == "SQUARE-VALUE"
+    assert call("(defun sum-squares (data) (let ((sum 0)) "
+                "(dotimes (i (length data) sum) "
+                "(incf sum (square-value (aref data i))))))") == "SUM-SQUARES"
+    tier = "(egcl-ext:function-tier 'sum-squares)"
+    deadline = time.monotonic() + 30
+    while call(tier) != "2":
+        assert time.monotonic() < deadline
+        assert call("(sum-squares (make-array 30000 :initial-element 3))") == "270000"
+        time.sleep(.02)
+    assert call("(sum-squares #(1 2 4294967296 3))") == str(2**64 + 14)
+    assert call("(sum-squares #(5 -6 7))") == "110"
+    [body] = installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-SQUARES")
+    assert any(op.startswith("imul") for _, op in decode(body, work))
 
 
 def check_arithmetic_phases(call):

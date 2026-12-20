@@ -138,7 +138,7 @@
                        (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
                             (<= 0 (car rhs) 62) (car rhs))))))
     (cond
-      ((and (eq target :x64) (eq op :masked-inline))
+      ((and (eq target :x64) (eq op :word-inline))
        (assert (instruction-before inst))
        (destructuring-bind (slot expr bounds) (instruction-immediate inst)
          (let* ((facts (and analysis (gethash inst (range-analysis-inputs analysis))))
