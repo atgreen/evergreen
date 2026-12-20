@@ -51,8 +51,8 @@ cat "$out/base.lisp" "${optimizer[@]}" \
     compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \
     "$out/resident.lisp" >"$out/libraries.lisp"
-# Only the release builder needs the optimizer in its own cold image.
-if (( !release )); then optimizer=(); fi
+# The T1 image builder only needs control-flow and liveness analysis.
+if (( !release )); then optimizer=(compiler/cfg.lisp); fi
 cat "$out/base.lisp" "${optimizer[@]}" "$out/libraries.lisp" compiler/repl.lisp \
     compiler/bootstrap/{helpers,cold,resident,fasl}.lisp >"$out/unit.lisp"
 # Preserve the exact expanded input for host-free rebuilds on request.

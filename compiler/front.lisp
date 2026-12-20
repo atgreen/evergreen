@@ -3493,7 +3493,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (when (= count 2) (x64-linked-writer c slot desc nil))
                     (when (= count 1) (x64-linked-reader c slot desc)))))))))))
 
-(defun emit-core-t1 (core id revision &optional local-rest packed-loop-encoder)
+(defun emit-core-t1 (core id revision &optional local-rest packed-loop-encoder roots)
   ;; Every T1 emission fits the native frame, whichever path built CORE
   ;; (a FASL relinking its structures calls here directly).
   (fit-home-limit core)
@@ -3501,7 +3501,7 @@ slots. Assign each ID before following any edge, including backedges."
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (profiled-loop-headers core)
                             (core-function-minimum core) (core-function-rest-p core)
-                            nil nil nil nil nil nil nil nil nil nil
+                            nil nil nil nil nil nil nil roots nil nil
                             (and local-rest (core-function-stack-rest-site core))
                             nil nil nil t nil (image-accessor-guard core) nil packed-loop-encoder)))
 
@@ -3759,10 +3759,11 @@ slots. Assign each ID before following any edge, including backedges."
   (when (> (core-function-homes core) egcl.abi::+home-limit+)
     (pack-homes-by-liveness core)))
 
-(defun emit-seed (core id revision)
+(defun emit-seed (core id revision &optional root-planner)
   (forward-result-calls core)
   (fit-home-limit core)
-  (emit-core-t1 core id revision (not egcl.abi::*profile-t1*)))
+  (emit-core-t1 core id revision (not egcl.abi::*profile-t1*) nil
+                (and root-planner (funcall root-planner core))))
 
 (defun compile-seed (s definition slots id revision)
   (let ((core (lower-seed s definition slots)))

@@ -395,6 +395,52 @@
       (assert (equal live (bb-live-in b)))))
   cfg)
 
+;; The prebuilt T1 library uses canonical slots. A call only needs the
+;; old values that survive it. A poll, including CONS, can collect before
+;; consuming its inputs. Keep saved-call recovery, local landing pads,
+;; stack rest arguments and unknown operations on the dense convention.
+(defun saved-t1-roots (core)
+  (let ((homes (core-function-homes core))
+        (arity (core-function-arity core))
+        (ops (core-function-operations core)))
+    (unless (and (<= (+ arity 2) homes +mask-width+)
+                 (not (core-function-minimum core))
+                 (not (core-function-rest-p core))
+                 (not (core-function-stack-rest-site core)))
+      (return-from saved-t1-roots nil))
+    (let ((points 0))
+      (loop for (nil kind . args) in ops for contract = (egcl.abi::core-contract kind) do
+        (unless (or (member kind '(:call :forward-call :return-saved :poll :cons :bind-values
+                                   :save-values :read-special :symbol-cell :structure :function
+                                   :svstore :char-store :schar-store :store))
+                    (and (member (egcl.abi::core-contract-effect contract) '(:pure :checked :consume))
+                         (not (eq (egcl.abi::core-contract-support contract) :canonical))
+                         (not (egcl.abi::core-safepoint contract args))))
+          (return-from saved-t1-roots nil))
+        (when (egcl.abi::core-safepoint contract args) (incf points)))
+      (let* ((cfg (compute-liveness (compute-block-uses (build-cfg core))))
+             (roots (make-hash-table))
+             (slots (1- (ash 1 homes))))
+        ;; A local read before its first write depends on entry clearing.
+        (loop for h from arity below homes
+              when (mask-member-p h (bb-live-in (cfg-entry cfg)))
+                do (return-from saved-t1-roots nil))
+        (dolist (b (cfg-blocks cfg))
+          (dolist (inst (bb-instructions b))
+            (let ((point (egcl.abi::core-safepoint (instruction-contract inst) (instruction-args inst))))
+              (when point
+                (let ((live (if (eq point :poll) (instruction-live-before inst)
+                                (instruction-live-after inst))))
+                  (when (eq point :call)
+                    (dolist (v (instruction-writes inst))
+                      (setf live (mask-combine :difference live (mask-bit v)))))
+                  ;; Only the low word contains physical slots. Discard
+                  ;; the effect and packet variables that follow them.
+                  (setf (gethash (instruction-id inst) roots)
+                        (logand slots (if (consp live) (car live) live))))))))
+        ;; Unreachable safepoints still require an object map.
+        (and (= points (hash-table-count roots)) roots)))))
+
 (defun place-phis (cfg)
   ;; Propagate all definitions for a block together. A new phi is itself
   ;; a definition for the next frontier. Include only live incoming values.

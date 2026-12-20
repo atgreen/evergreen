@@ -7,6 +7,28 @@
 (defun test-core (arity homes ops)
   (make-core-function :name 'fixture :arity arity :homes homes :operations ops))
 
+;; A CONS safepoint precedes consumption of both operands. At the next
+;; call only the pair survives. Its result slot is still uninitialized.
+(let* ((ops '((1 :cons 2 0 1) (2 :call 3 0 0) (3 :poll) (4 :return 2 3)))
+       (core (test-core 2 4 ops))
+       (roots (saved-t1-roots core)))
+  (assert (= #b0011 (gethash 1 roots)))
+  (assert (= #b0100 (gethash 2 roots)))
+  (assert (= #b1100 (gethash 3 roots))))
+;; Both branch arms need roots while the callee runs, even though
+;; neither input is an argument to that call.
+(let* ((ops '((1 :call 2 0) (2 :branch-nil 2 skip)
+              (3 :return 0) (4 :label skip) (5 :return 1)))
+       (roots (saved-t1-roots (test-core 2 4 ops))))
+  (assert (= #b11 (gethash 1 roots))))
+;; Keep the dense entry if a path reads an initially zero local, a
+;; recovery path consumes a saved packet, or a landing pad is present.
+(dolist (ops '(((1 :branch-nil 0 skip) (2 :copy 1 0) (3 :label skip) (4 :return 1))
+               ((1 :save-call nil 0 0) (2 :return-saved))
+               ((1 :push-catch 0 done) (2 :pop-catch) (3 :return 0)
+                (4 :label done) (5 :return-saved))))
+  (assert (not (saved-t1-roots (test-core 1 3 ops)))))
+
 ;; A copied value is a snapshot until its final read. Neither a write
 ;; to the source after that read nor a repeated input needs a new home.
 (flet ((forward (ops &optional types)

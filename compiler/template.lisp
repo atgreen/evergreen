@@ -276,8 +276,12 @@
   (little c (logior (ash code 4) +character-tag+) 4))
 
 (defun check-rax-tag (c tag failure &optional (kind 0))
-  (octets c #x41 #x89 #xc3 #x41 #x83 #xe3 +tag-mask+ ; r11d = eax & mask
-            #x41 #x83 #xfb tag #x0f #x85)
+  ;; The loader validates the exact byte sequence at an invoke guard.
+  ;; Elsewhere the low bits of EAX - tag are zero iff the tag matches.
+  (if (= kind +invoke-guard+)
+      (octets c #x41 #x89 #xc3 #x41 #x83 #xe3 +tag-mask+
+                #x41 #x83 #xfb tag #x0f #x85)
+      (octets c #x44 #x8d #x58 (- 256 tag) #x41 #xf6 #xc3 +tag-mask+ #x0f #x85))
   (reference c kind failure))
 
 (defun emit-char-code (c failure)
@@ -370,8 +374,7 @@
     (octets c #xe9)
     (reference c 0 done)
     (mark-label c wrapper)
-    (octets c #x41 #x83 #xfb +instance-tag+ #x0f #x85)
-    (reference c 0 failure)
+    (check-rax-tag c +instance-tag+ failure)
     (funcall load-index)
     (mark-label c again)
     (octets c #x83 #x78 (ldb (byte 8 0) (- +instance-tag+)) +adjustable-vector-layout+ #x0f #x85)
@@ -1371,7 +1374,7 @@
       (if (= i room)
           (progn (octets c #xe9) (reference c 0 slow))
           (progn
-            (octets c #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+ #x0f #x85)
+            (octets c #x8d #x50 (- 256 +list-tag+) #xf6 #xc2 +tag-mask+ #x0f #x85)
             (reference c 0 slow)                         ; not a cons
             (octets c #x48 #x8b #x40 (- +cdr-offset+ +list-tag+) ; rax = cdr
                     #xff #xc1))))                         ; inc ecx
@@ -2440,7 +2443,7 @@
      ;; The byte offset is a tagged fixnum, either 0 or 8.
      (destructuring-bind (dst owner offset) operands
        (funcall load-home 0 owner)
-       (octets c #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
+       (octets c #x8d #x50 (- 256 +list-tag+) #xf6 #xc2 +tag-mask+)
        (funcall branch #x85 bad-list)
        (funcall load-home 2 offset)
        (octets c #x48 #xf7 #xc2)
@@ -2456,7 +2459,7 @@
     ((:car :cdr :require-cons)
      (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
        (funcall load-home 0 src)
-       (octets c #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
+       (octets c #x8d #x50 (- 256 +list-tag+) #xf6 #xc2 +tag-mask+)
        (funcall branch #x85 (unary-failure-label c 0 failure bad-list))
        (cond ((eq op :require-cons)
               (octets-4 c #x49 #x3b #x47 +exec-nil+)
@@ -2896,7 +2899,7 @@
               (when (and early-return (not prefix))
                 (funcall (cdr early-return) c args #'branch #'epilogue))
               (spill-environment c environment #'store-home)
-              (unless (and return-roots (funcall shuffle :register-entry nil c nil nil))
+              (unless (and return-roots shuffle (funcall shuffle :register-entry nil c nil nil))
                 (dotimes (i (min 6 arity)) (store-home i (aref args i))))
               (emit-incoming c arity #'store-home)
               (when (and (not return-roots) (< arity homes))
