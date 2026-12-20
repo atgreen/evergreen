@@ -1,0 +1,3 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+List lookups A,9,Direct branches,List proof,0.006216,0.006254,0.00526,1.188973,-0.659907,-2.339744,1.980198,-3.974895,0.072816,3.409085,0.0
+List lookups B,9,Direct branches,List proof,0.006143,0.006302,0.005274,1.194918,-2.849741,-4.846769,-2.386327,-18.296893,-3.597531,3.409083,0.0

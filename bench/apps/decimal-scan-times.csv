@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu_mean_ghz
+Babel UTF-8/16,0,0,Plain format,0.092014,0.09,3.86
+Babel UTF-8/16,0,1,Decimal scan,0.078568,0.08,4.8
+Babel UTF-8/16,0,2,SBCL,0.041733,0.03,
+Babel UTF-8/16,1,0,Plain format,0.078668,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.035246,0.03,4.7097
+Babel UTF-8/16,1,2,Decimal scan,0.136033,0.13,2.3
+Babel UTF-8/16,2,0,SBCL,0.066736,0.06,2.242
+Babel UTF-8/16,2,1,Plain format,0.162528,0.16,2.3
+Babel UTF-8/16,2,2,Decimal scan,0.161101,0.16,2.2506
+Babel UTF-8/16,3,0,SBCL,0.063622,0.07,2.3
+Babel UTF-8/16,3,1,Decimal scan,0.159781,0.16,2.3
+Babel UTF-8/16,3,2,Plain format,0.159046,0.16,2.3
+Babel UTF-8/16,4,0,Decimal scan,0.159352,0.16,2.2638
+Babel UTF-8/16,4,1,SBCL,0.064649,0.06,2.3
+Babel UTF-8/16,4,2,Plain format,0.158652,0.15,2.3
+Babel UTF-8/16,5,0,Decimal scan,0.158683,0.16,2.295
+Babel UTF-8/16,5,1,Plain format,0.158856,0.16,2.2968
+Babel UTF-8/16,5,2,SBCL,0.065974,0.06,2.2271
+Babel UTF-8/16,6,0,Plain format,0.160792,0.16,2.2739
+Babel UTF-8/16,6,1,Decimal scan,0.161157,0.16,2.3
+Babel UTF-8/16,6,2,SBCL,0.065685,0.07,2.3
+Babel UTF-8/16,7,0,Plain format,0.159751,0.16,2.2939
+Babel UTF-8/16,7,1,SBCL,0.062767,0.06,2.3
+Babel UTF-8/16,7,2,Decimal scan,0.158545,0.16,2.2616
+Babel UTF-8/16,8,0,SBCL,0.07864,0.06,2.2225
+Babel UTF-8/16,8,1,Plain format,0.159025,0.16,2.3
+Babel UTF-8/16,8,2,Decimal scan,0.15902,0.16,2.2917
+CL-JSON A,0,0,Plain format,2.595004,2.54,2.5771
+CL-JSON A,0,1,Decimal scan,2.864636,2.84,2.3
+CL-JSON A,0,2,SBCL,1.201577,0.94,2.8804
+CL-JSON A,1,0,Plain format,2.780606,2.77,2.2965
+CL-JSON A,1,1,SBCL,1.197257,0.93,2.9859
+CL-JSON A,1,2,Decimal scan,2.690394,2.68,2.3893
+CL-JSON A,2,0,SBCL,1.349575,1.05,2.4802
+CL-JSON A,2,1,Plain format,1.397663,1.39,4.7485
+CL-JSON A,2,2,Decimal scan,1.392196,1.39,4.7509
+CL-JSON A,3,0,SBCL,0.806839,0.62,4.6991
+CL-JSON A,3,1,Decimal scan,2.157593,2.15,3.1
+CL-JSON A,3,2,Plain format,2.48895,2.48,2.6464
+CL-JSON A,4,0,Decimal scan,2.688199,2.68,2.3
+CL-JSON A,4,1,SBCL,1.422779,1.08,2.2971
+CL-JSON A,4,2,Plain format,2.705458,2.69,2.2988
+CL-JSON A,5,0,Decimal scan,2.536987,2.52,2.5329
+CL-JSON A,5,1,Plain format,2.793644,2.78,2.2979
+CL-JSON A,5,2,SBCL,1.423247,1.1,2.2885
+CL-JSON B,0,0,SBCL,0.942623,0.73,3.925
+CL-JSON B,0,1,Decimal scan,2.39845,2.37,2.7638
+CL-JSON B,0,2,Plain format,2.806929,2.76,2.2945
+CL-JSON B,1,0,SBCL,1.442431,1.13,2.2975
+CL-JSON B,1,1,Plain format,2.688895,2.68,2.2982
+CL-JSON B,1,2,Decimal scan,2.713172,2.7,2.3
+CL-JSON B,2,0,Plain format,2.647738,2.63,2.2989
+CL-JSON B,2,1,SBCL,1.299173,1.03,2.5765
+CL-JSON B,2,2,Decimal scan,2.662563,2.65,2.2999
+CL-JSON B,3,0,Plain format,2.549886,2.54,2.4884
+CL-JSON B,3,1,Decimal scan,2.733197,2.72,2.3
+CL-JSON B,3,2,SBCL,1.362679,1.07,2.463
+CL-JSON B,4,0,Decimal scan,2.270432,2.27,2.6791
+CL-JSON B,4,1,Plain format,2.226169,2.2,2.7911
+CL-JSON B,4,2,SBCL,1.317074,1.02,2.4741
+CL-JSON B,5,0,Decimal scan,2.706096,2.69,2.2999
+CL-JSON B,5,1,SBCL,1.420504,1.13,2.2991
+CL-JSON B,5,2,Plain format,2.67986,2.67,2.296
+CL-PPCRE,0,0,Plain format,0.372055,0.37,4.3602
+CL-PPCRE,0,1,Decimal scan,0.70166,0.7,2.4786
+CL-PPCRE,0,2,SBCL,0.209633,0.21,2.2898
+CL-PPCRE,1,0,Plain format,0.703571,0.7,2.2877
+CL-PPCRE,1,1,SBCL,0.211057,0.21,2.3
+CL-PPCRE,1,2,Decimal scan,0.720512,0.72,2.3
+CL-PPCRE,2,0,SBCL,0.211027,0.21,2.3
+CL-PPCRE,2,1,Plain format,0.698916,0.7,2.2942
+CL-PPCRE,2,2,Decimal scan,0.719494,0.71,2.3
+CL-PPCRE,3,0,SBCL,0.212251,0.21,2.3
+CL-PPCRE,3,1,Decimal scan,0.721912,0.72,2.3
+CL-PPCRE,3,2,Plain format,0.700463,0.7,2.2938
+CL-PPCRE,4,0,Decimal scan,0.721221,0.72,2.3
+CL-PPCRE,4,1,SBCL,0.210086,0.21,2.3
+CL-PPCRE,4,2,Plain format,0.70173,0.7,2.2936
+CL-PPCRE,5,0,Decimal scan,0.717589,0.72,2.3
+CL-PPCRE,5,1,Plain format,0.702324,0.69,2.2939
+CL-PPCRE,5,2,SBCL,0.211608,0.21,2.3
+CL-PPCRE,6,0,Plain format,0.704314,0.71,2.2936
+CL-PPCRE,6,1,Decimal scan,0.722873,0.72,2.3
+CL-PPCRE,6,2,SBCL,0.211643,0.21,2.3
+CL-PPCRE,7,0,Plain format,0.701186,0.69,2.2933
+CL-PPCRE,7,1,SBCL,0.210571,0.21,2.2834
+CL-PPCRE,7,2,Decimal scan,0.718865,0.71,2.3
+CL-PPCRE,8,0,SBCL,0.220135,0.21,2.3
+CL-PPCRE,8,1,Plain format,0.701387,0.7,2.2917
+CL-PPCRE,8,2,Decimal scan,0.72199,0.72,2.3
+Read fields A,0,0,Plain format,0.057289,0.06,1.8
+Read fields A,0,1,Decimal scan,0.040835,0.04,2.3
+Read fields A,0,2,SBCL,0.009455,0.01,
+Read fields A,1,0,Plain format,0.044478,0.04,2.3
+Read fields A,1,1,SBCL,0.009433,0.0,
+Read fields A,1,2,Decimal scan,0.039259,0.03,2.3
+Read fields A,2,0,SBCL,0.009459,0.01,
+Read fields A,2,1,Plain format,0.044316,0.05,2.3
+Read fields A,2,2,Decimal scan,0.039363,0.04,2.3
+Read fields A,3,0,SBCL,0.009225,0.01,
+Read fields A,3,1,Decimal scan,0.039353,0.04,2.3
+Read fields A,3,2,Plain format,0.044747,0.04,2.3
+Read fields A,4,0,Decimal scan,0.039486,0.04,2.3
+Read fields A,4,1,SBCL,0.009338,0.01,
+Read fields A,4,2,Plain format,0.045483,0.05,2.3
+Read fields A,5,0,Decimal scan,0.039584,0.04,2.3
+Read fields A,5,1,Plain format,0.045106,0.04,
+Read fields A,5,2,SBCL,0.009376,0.01,2.2305
+Read fields A,6,0,Plain format,0.044894,0.05,2.3
+Read fields A,6,1,Decimal scan,0.039612,0.04,
+Read fields A,6,2,SBCL,0.009371,0.01,2.3
+Read fields A,7,0,Plain format,0.045154,0.04,
+Read fields A,7,1,SBCL,0.009311,0.01,2.3
+Read fields A,7,2,Decimal scan,0.039845,0.04,
+Read fields A,8,0,SBCL,0.009287,0.01,2.3
+Read fields A,8,1,Plain format,0.044646,0.05,2.3
+Read fields A,8,2,Decimal scan,0.039447,0.04,
+Read fields B,0,0,SBCL,0.012105,0.01,
+Read fields B,0,1,Decimal scan,0.047409,0.04,1.8
+Read fields B,0,2,Plain format,0.045096,0.04,2.3
+Read fields B,1,0,SBCL,0.00942,0.01,
+Read fields B,1,1,Plain format,0.04552,0.05,2.3
+Read fields B,1,2,Decimal scan,0.040086,0.04,2.3
+Read fields B,2,0,Plain format,0.045027,0.04,2.3
+Read fields B,2,1,SBCL,0.009311,0.01,
+Read fields B,2,2,Decimal scan,0.039905,0.04,2.3
+Read fields B,3,0,Plain format,0.045529,0.05,2.3
+Read fields B,3,1,Decimal scan,0.039353,0.04,2.3
+Read fields B,3,2,SBCL,0.009234,0.01,
+Read fields B,4,0,Decimal scan,0.039643,0.04,2.3
+Read fields B,4,1,Plain format,0.045157,0.04,2.3
+Read fields B,4,2,SBCL,0.009333,0.01,
+Read fields B,5,0,Decimal scan,0.039652,0.04,2.3
+Read fields B,5,1,SBCL,0.009267,0.01,
+Read fields B,5,2,Plain format,0.045065,0.04,2.3
+Read fields B,6,0,SBCL,0.00925,0.01,
+Read fields B,6,1,Decimal scan,0.039502,0.04,2.3
+Read fields B,6,2,Plain format,0.04493,0.05,2.3
+Read fields B,7,0,SBCL,0.0093,0.01,
+Read fields B,7,1,Plain format,0.045268,0.04,2.3
+Read fields B,7,2,Decimal scan,0.040042,0.04,
+Read fields B,8,0,Plain format,0.044776,0.05,2.3
+Read fields B,8,1,SBCL,0.009383,0.01,2.3
+Read fields B,8,2,Decimal scan,0.039643,0.04,

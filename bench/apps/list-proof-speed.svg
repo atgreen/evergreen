@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="331" viewBox="0 0 1140 331" font-family="DejaVu Sans,sans-serif" fill="#152f44"><title>Reusing a list check   /   Time saved over direct branches on warmed applications</title><rect width="100%" height="100%" fill="white"/>
+<text x="20" y="36" font-size="26" font-weight="700" fill="#152f44" text-anchor="start">Reusing a list check   /   Time saved over direct branches</text>
+<text x="20" y="65" font-size="17" font-weight="400" fill="#152f44" text-anchor="start">Median change in elapsed time within each round. The horizontal lines show 95% bootstrap intervals.</text>
+<text x="20" y="106" font-size="16" font-weight="700" fill="#152f44" text-anchor="start">Warmed workload</text>
+<text x="260" y="106" font-size="16" font-weight="700" fill="#152f44" text-anchor="start">Time saved</text>
+<text x="603" y="106" font-size="15" font-weight="600" fill="#516577" text-anchor="middle">Slower    ←    0    →    Faster</text>
+<text x="935" y="106" font-size="16" font-weight="700" fill="#152f44" text-anchor="start">Time vs SBCL</text>
+<path d="M401.0 133L401.0 272" stroke-width="1" stroke="#dae3ea" stroke-linecap="round"/>
+<text x="401.0" y="126" font-size="13" font-weight="500" fill="#516577" text-anchor="middle">-10%</text>
+<path d="M603.0 133L603.0 272" stroke-width="2" stroke="#8b9ca9" stroke-linecap="round"/>
+<text x="603.0" y="126" font-size="13" font-weight="500" fill="#516577" text-anchor="middle">0%</text>
+<path d="M805.0 133L805.0 272" stroke-width="1" stroke="#dae3ea" stroke-linecap="round"/>
+<text x="805.0" y="126" font-size="13" font-weight="500" fill="#516577" text-anchor="middle">+10%</text>
+<path d="M20.0 133L1120.0 133" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="162" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">List lookups A</text>
+<text x="20" y="183" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="170" font-size="19" font-weight="700" fill="#58697b" text-anchor="start">-0.7%</text>
+<path d="M555.7 166L643.0 166" stroke-width="4" stroke="#58697b" stroke-linecap="round"/>
+<circle cx="589.7" cy="166" r="7.5" fill="#58697b" stroke="white" stroke-width="1.5"/>
+<text x="820" y="171" font-size="13" font-weight="500" fill="#58697b" text-anchor="start">-2.3 to +2.0%</text>
+<text x="1000" y="172" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.20×</text>
+<path d="M20.0 201L1120.0 201" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="230" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">List lookups B</text>
+<text x="20" y="251" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="238" font-size="19" font-weight="700" fill="#b34621" text-anchor="start">-2.8%</text>
+<path d="M505.1 234L554.8 234" stroke-width="4" stroke="#b34621" stroke-linecap="round"/>
+<circle cx="545.4" cy="234" r="7.5" fill="#b34621" stroke="white" stroke-width="1.5"/>
+<text x="820" y="239" font-size="13" font-weight="500" fill="#b34621" text-anchor="start">-4.8 to -2.4%</text>
+<text x="1000" y="240" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.19×</text>
+<text x="20" y="308" font-size="15" font-weight="400" fill="#152f44" text-anchor="start">Right column shows the median of EGCL / SBCL time ratios within rounds. CPU speeds varied on this shared host.</text>
+</svg>

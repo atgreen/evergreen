@@ -1,0 +1,3 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Filter words A,9,Decimal scan,Direct compare,0.027555,0.027698,0.013638,2.030943,0.036421,-0.81697,1.649448,-1.02752,1.063936,1.870003,-9.3e-05
+Filter words B,9,Decimal scan,Direct compare,0.028528,0.027971,0.013676,2.045262,2.014824,1.595632,2.398434,3.750337,1.793101,1.870076,0.0

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="875" viewBox="0 0 1140 875" font-family="DejaVu Sans,sans-serif" fill="#152f44"><title>Decimal parsing and direct branches   /   Time saved over baseline on warmed applications</title><rect width="100%" height="100%" fill="white"/>
+<text x="20" y="36" font-size="26" font-weight="700" fill="#152f44" text-anchor="start">Decimal parsing and direct branches   /   Time saved over baseline</text>
+<text x="20" y="65" font-size="17" font-weight="400" fill="#152f44" text-anchor="start">Median change in elapsed time within each round. The horizontal lines show 95% bootstrap intervals.</text>
+<text x="20" y="106" font-size="16" font-weight="700" fill="#152f44" text-anchor="start">Warmed workload</text>
+<text x="260" y="106" font-size="16" font-weight="700" fill="#152f44" text-anchor="start">Time saved</text>
+<text x="603" y="106" font-size="15" font-weight="600" fill="#516577" text-anchor="middle">Slower    ←    0    →    Faster</text>
+<text x="935" y="106" font-size="16" font-weight="700" fill="#152f44" text-anchor="start">Time vs SBCL</text>
+<path d="M401.0 133L401.0 816" stroke-width="1" stroke="#dae3ea" stroke-linecap="round"/>
+<text x="401.0" y="126" font-size="13" font-weight="500" fill="#516577" text-anchor="middle">-20%</text>
+<path d="M603.0 133L603.0 816" stroke-width="2" stroke="#8b9ca9" stroke-linecap="round"/>
+<text x="603.0" y="126" font-size="13" font-weight="500" fill="#516577" text-anchor="middle">0%</text>
+<path d="M805.0 133L805.0 816" stroke-width="1" stroke="#dae3ea" stroke-linecap="round"/>
+<text x="805.0" y="126" font-size="13" font-weight="500" fill="#516577" text-anchor="middle">+20%</text>
+<path d="M20.0 133L1120.0 133" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="162" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">Read fields A</text>
+<text x="20" y="183" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="170" font-size="19" font-weight="700" fill="#077761" text-anchor="start">+14.3%</text>
+<path d="M742.1 166L760.9 166" stroke-width="4" stroke="#077761" stroke-linecap="round"/>
+<circle cx="747.7" cy="166" r="7.5" fill="#077761" stroke="white" stroke-width="1.5"/>
+<text x="820" y="171" font-size="13" font-weight="500" fill="#077761" text-anchor="start">+13.8 to +15.6%</text>
+<text x="1000" y="172" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">4.15×</text>
+<path d="M20.0 201L1120.0 201" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="230" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">Read fields B</text>
+<text x="20" y="251" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="238" font-size="19" font-weight="700" fill="#077761" text-anchor="start">+13.2%</text>
+<path d="M730.3 234L744.3 234" stroke-width="4" stroke="#077761" stroke-linecap="round"/>
+<circle cx="736.4" cy="234" r="7.5" fill="#077761" stroke="white" stroke-width="1.5"/>
+<text x="820" y="239" font-size="13" font-weight="500" fill="#077761" text-anchor="start">+12.6 to +14.0%</text>
+<text x="1000" y="240" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">4.17×</text>
+<path d="M20.0 269L1120.0 269" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="298" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">Filter words A</text>
+<text x="20" y="319" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="306" font-size="19" font-weight="700" fill="#077761" text-anchor="start">+7.1%</text>
+<path d="M663.4 302L678.9 302" stroke-width="4" stroke="#077761" stroke-linecap="round"/>
+<circle cx="674.6" cy="302" r="7.5" fill="#077761" stroke="white" stroke-width="1.5"/>
+<text x="820" y="307" font-size="13" font-weight="500" fill="#077761" text-anchor="start">+6.0 to +7.5%</text>
+<text x="1000" y="308" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.92×</text>
+<path d="M20.0 337L1120.0 337" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="366" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">Filter words B</text>
+<text x="20" y="387" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="374" font-size="19" font-weight="700" fill="#077761" text-anchor="start">+6.3%</text>
+<path d="M640.5 370L674.0 370" stroke-width="4" stroke="#077761" stroke-linecap="round"/>
+<circle cx="666.8" cy="370" r="7.5" fill="#077761" stroke="white" stroke-width="1.5"/>
+<text x="820" y="375" font-size="13" font-weight="500" fill="#077761" text-anchor="start">+3.7 to +7.0%</text>
+<text x="1000" y="376" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.91×</text>
+<path d="M20.0 405L1120.0 405" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="434" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">CL-JSON A</text>
+<text x="20" y="455" font-size="14" font-weight="400" fill="#516577" text-anchor="start">6 rounds</text>
+<text x="260" y="442" font-size="19" font-weight="700" fill="#58697b" text-anchor="start">+6.9%</text>
+<path d="M599.1 438L744.1 438" stroke-width="4" stroke="#58697b" stroke-linecap="round"/>
+<circle cx="672.6" cy="438" r="7.5" fill="#58697b" stroke="white" stroke-width="1.5"/>
+<text x="820" y="443" font-size="13" font-weight="500" fill="#58697b" text-anchor="start">-0.4 to +14.0%</text>
+<text x="1000" y="444" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.81×</text>
+<path d="M20.0 473L1120.0 473" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="502" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">CL-JSON B</text>
+<text x="20" y="523" font-size="14" font-weight="400" fill="#516577" text-anchor="start">6 rounds</text>
+<text x="260" y="510" font-size="19" font-weight="700" fill="#58697b" text-anchor="start">-2.1%</text>
+<path d="M501.5 506L661.6 506" stroke-width="4" stroke="#58697b" stroke-linecap="round"/>
+<circle cx="582.2" cy="506" r="7.5" fill="#58697b" stroke="white" stroke-width="1.5"/>
+<text x="820" y="511" font-size="13" font-weight="500" fill="#58697b" text-anchor="start">-10.1 to +5.8%</text>
+<text x="1000" y="512" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.92×</text>
+<path d="M20.0 541L1120.0 541" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="570" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">CL-JSON C</text>
+<text x="20" y="591" font-size="14" font-weight="400" fill="#516577" text-anchor="start">12 rounds</text>
+<text x="260" y="578" font-size="19" font-weight="700" fill="#58697b" text-anchor="start">+1.9%</text>
+<path d="M556.1 574L746.6 574" stroke-width="4" stroke="#58697b" stroke-linecap="round"/>
+<circle cx="622.2" cy="574" r="7.5" fill="#58697b" stroke="white" stroke-width="1.5"/>
+<text x="820" y="579" font-size="13" font-weight="500" fill="#58697b" text-anchor="start">-4.6 to +14.2%</text>
+<text x="1000" y="580" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.87×</text>
+<path d="M20.0 609L1120.0 609" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="638" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">CL-JSON D</text>
+<text x="20" y="659" font-size="14" font-weight="400" fill="#516577" text-anchor="start">12 rounds</text>
+<text x="260" y="646" font-size="19" font-weight="700" fill="#58697b" text-anchor="start">-3.5%</text>
+<path d="M512.8 642L695.0 642" stroke-width="4" stroke="#58697b" stroke-linecap="round"/>
+<circle cx="568.0" cy="642" r="7.5" fill="#58697b" stroke="white" stroke-width="1.5"/>
+<text x="820" y="647" font-size="13" font-weight="500" fill="#58697b" text-anchor="start">-8.9 to +9.1%</text>
+<text x="1000" y="648" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">1.93×</text>
+<path d="M20.0 677L1120.0 677" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="706" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">CL-PPCRE</text>
+<text x="20" y="727" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="714" font-size="19" font-weight="700" fill="#077761" text-anchor="start">+4.7%</text>
+<path d="M631.0 710L665.5 710" stroke-width="4" stroke="#077761" stroke-linecap="round"/>
+<circle cx="650.6" cy="710" r="7.5" fill="#077761" stroke="white" stroke-width="1.5"/>
+<text x="820" y="715" font-size="13" font-weight="500" fill="#077761" text-anchor="start">+2.8 to +6.2%</text>
+<text x="1000" y="716" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">3.27×</text>
+<path d="M20.0 745L1120.0 745" stroke-width="1" stroke="#dce6eb" stroke-linecap="round"/>
+<text x="20" y="774" font-size="18" font-weight="650" fill="#152f44" text-anchor="start">Babel UTF-8/16</text>
+<text x="20" y="795" font-size="14" font-weight="400" fill="#516577" text-anchor="start">9 rounds</text>
+<text x="260" y="782" font-size="19" font-weight="700" fill="#58697b" text-anchor="start">+0.1%</text>
+<path d="M602.2 778L611.3 778" stroke-width="4" stroke="#58697b" stroke-linecap="round"/>
+<circle cx="604.0" cy="778" r="7.5" fill="#58697b" stroke="white" stroke-width="1.5"/>
+<text x="820" y="783" font-size="13" font-weight="500" fill="#58697b" text-anchor="start">-0.1 to +0.8%</text>
+<text x="1000" y="784" font-size="20" font-weight="700" fill="#386ab0" text-anchor="middle">2.48×</text>
+<text x="20" y="852" font-size="15" font-weight="400" fill="#152f44" text-anchor="start">Right column shows the median of EGCL / SBCL time ratios within rounds. CPU speeds varied on this shared host.</text>
+</svg>

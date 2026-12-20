@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [plain number formatting](#plain-number-formatting),
+New results appear first. Jump to [decimal parsing and direct branches](#decimal-parsing-and-direct-branches),
+[plain number formatting](#plain-number-formatting),
 [control dispatch and symbol reads](#control-dispatch-and-symbol-reads),
 [small strings and structures](#small-strings-and-structures),
 [local exits across special bindings](#local-exits-across-special-bindings),
@@ -51,6 +52,119 @@ New results appear first. Jump to [plain number formatting](#plain-number-format
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Decimal parsing and direct branches
+
+![Paired changes in warmed elapsed time](direct-branches-speed.svg)
+
+**Reading fields took 13.2–14.3% less time and filtering words took
+6.3–7.1% less.** The [field reader](read-fields.lisp) went from about
+45 to 39 ms against 9.3 ms in SBCL. The [word filter](filter-words.lisp)
+went from 27.8 to 26 ms against 13.7–14.1 ms. Both results repeated
+in fresh processes. The field reader retired 16.8% fewer instructions
+and made 20.6% fewer calls. The filter retired 2.84% fewer instructions.
+
+**CL-JSON still takes about 1.94× SBCL's time.** Separate medians
+were 2.764 and 1.428 seconds in the five rounds where both ran
+within 3% of 2.3 GHz. Parity requires saving roughly 1.34 seconds,
+or 48% of EGCL time. Only one round matched all three builds.
+The four launches gave paired changes from 3.5% slower to 6.9%
+faster and every interval includes zero. We found no reliable
+JSON speedup.
+
+CL-PPCRE took 4.7% less time in the chart. The [three-way repeat](regex-steps-summary.csv)
+on another core saved 0.6% with a 95% interval from −2.1% to +0.7%.
+The decimal change alone initially cost 2.8% and then saved 0.9%.
+The regex results varied across launches. Babel was flat at 159 ms
+against 65 ms in SBCL.
+
+### What changed in the installed code
+
+In the original `%PARSE-INTEGER`, EGCL called `%DIGIT-CHAR-P` for
+each digit at +0xf28. SBCL's `PARSE-INTEGER10` used LEA at +0x4e4
+to subtract the character code for zero, followed by CMP against 9
+and JA to reject a non-digit. EGCL now selects the decimal loop
+once and checks the digit range directly. It retains the signed
+accumulator and bignum path. We compared 4,130 inputs with SBCL.
+[Decimal parsing alone](decimal-scan-speed.svg) saved 11.8% and
+11.9% in the field reader.
+
+The T1 whitespace predicate in the token reader compared each
+character against a series of constants. The compiler now compares
+the literal still in RAX to the other operand in its stack slot.
+A successful match jumps directly to the shared result. A miss
+falls through to the next test. The first comparison looks like this
+after saving the literal for recovery.
+
+```asm
+Original EGCL T1                  New EGCL T1
+2a  mov -0x10(%rbp),%rax          2a  cmp -0x10(%rbp),%rax
+2e  mov -0x20(%rbp),%rdx          2e  je  0x85
+32  cmp %rdx,%rax                 34  mov $0x99,%eax
+35  je  0x40
+3b  jmp 0x45
+40  jmp 0xd0
+45  mov $0x99,%eax
+```
+
+The body shrank from 343 to 308 bytes with [just the comparison](direct-compare-speed.svg)
+and to 268 with direct branches. The comparison alone saved 0.04%
+and 2.0% on the word filter. SBCL's general whitespace predicate
+uses an indexed table. We have not established that this was the
+exact SBCL predicate on the timed path.
+
+### Where JSON still spends time
+
+![Warmed CL-JSON stacks in EGCL and SBCL](direct-branches-flames.svg)
+
+The [path totals](direct-branches-paths.csv) estimate 796 ms of user
+CPU time encoding association lists against 285 ms in SBCL. This
+includes 261 versus 88 ms encoding keys. Parsing numbers took 196
+versus 29 ms. The totals exclude GC from application paths and
+include child calls in each parent. These two-request profiles used
+CPU 2 after 14 warmups and frame pointers in EGCL. RUN was visible
+in 2,448 of 2,451 EGCL samples and 1,096 of 1,098 SBCL samples.
+Clock variation and profiling overhead limit direct comparisons.
+The baseline column comes from the previous profile.
+
+### A list check that did not save time
+
+On the writer path in `%RASSOC-EQ`, SBCL tests the pair tag at +0x2b
+before loading the CDR at +0x32. EGCL tested the same SSA value
+at +0x15a and +0x16b. A trial reused the successful CONSP check,
+moving the load from +0x179 to +0x16b. It saved 6.49 million
+instructions per request on [list lookups](list-lookups.lisp).
+[Elapsed time](list-proof-speed.svg) rose by 0.7% and 2.8%.
+We left this trial out.
+
+### Measurements and data
+
+The chart compares `f19e81d4` to `01b63bde0` on shared x86-64 Linux.
+The word filter starts at `4f301786` to isolate the compiler changes.
+All builds use the same application inputs and validation. Each
+launch rotated and reversed request order after 12 warmups for JSON,
+116 for CL-PPCRE and 18 for other workloads, followed by three
+driver requests. The installed sets stayed stable with 44 JSON
+functions, 53 CL-PPCRE functions, eight Babel converters, two
+field reader functions or three word filter functions in T2.
+Counters were collected separately. The chart shows median paired
+changes and ratios. The intervals resample paired changes 10,000
+times within each launch with seed 5066. The summaries also give
+separate medians.
+
+JSON A, B and C, Babel and the primary regex run used CPU 4.
+JSON D and the independent readers used CPU 2. We omitted frequency
+readings for C because the monitor sampled the wrong core. An earlier
+B launch ended during counter collection before the tier check.
+Its [18 timings](direct-branches-interrupted.csv) are separate.
+
+| Experiment | Times | Counters | Summary |
+| --- | --- | --- | --- |
+| Combined | [Rounds](direct-branches-times.csv) | [Passes](direct-branches-counters.csv) | [Results](direct-branches-summary.csv) |
+| Decimal scan | [Rounds](decimal-scan-times.csv) | [Passes](decimal-scan-counters.csv) | [Results](decimal-scan-summary.csv) |
+| Comparison only | [Rounds](direct-compare-times.csv) | [Passes](direct-compare-counters.csv) | [Results](direct-compare-summary.csv) |
+| Regex repeat | [Rounds](regex-steps-times.csv) | [Passes](regex-steps-counters.csv) | [Results](regex-steps-summary.csv) |
+| List proof trial | [Rounds](list-proof-times.csv) | [Passes](list-proof-counters.csv) | [Results](list-proof-summary.csv) |
 
 ## Plain number formatting
 
