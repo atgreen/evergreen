@@ -969,7 +969,16 @@ unsafe extern "C" fn arithmetic(
         return allocation_result(ctx, objects.ratio(num, den), objects.due());
     }
     let result = if matches!(operation, 0..=2 | 5 | 6) {
-        let pair = unsafe { Real::decode_pair(l, r) };
+        // Comparisons need the exact rational even if it rounds to its peer.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let pair = if operation != 6 && l & r & 1 != 0 {
+            unsafe { float::ratio_pair(l, r) }
+        } else {
+            None
+        };
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        let pair = None;
+        let pair = pair.or_else(|| unsafe { Real::decode_pair(l, r) });
         let Some((x, y)) = pair else {
             ctx.pending = if operation == 6 {
                 ctx.type_error
@@ -994,19 +1003,33 @@ unsafe extern "C" fn arithmetic(
                 let (a, b) = ($a, $b);
                 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                 {
-                    let double = size_of_val(&a) == 8;
-                    match float::calculate(
-                        ctx.fp_traps,
-                        operation,
-                        u64::from(a.to_bits()),
-                        u64::from(b.to_bits()),
-                        double,
-                    ) {
-                        Ok(bits) => bits,
-                        Err(fault) => {
-                            ctx.fp_fault = fault;
-                            ctx.pending = ctx.number_error;
-                            return 0;
+                    // EGCL_ENTER already installed masked nearest-even arithmetic.
+                    // Invalid, overflow and division by zero all give nonfinite
+                    // results in this mode. Only those need the checked service
+                    // to reproduce the configured condition or exact NaN bits.
+                    let result = match operation {
+                        0 => a + b,
+                        1 => a - b,
+                        2 => a / b,
+                        _ => a * b,
+                    };
+                    if result.is_finite() {
+                        u64::from(result.to_bits())
+                    } else {
+                        let double = size_of_val(&a) == 8;
+                        match float::calculate(
+                            ctx.fp_traps,
+                            operation,
+                            u64::from(a.to_bits()),
+                            u64::from(b.to_bits()),
+                            double,
+                        ) {
+                            Ok(bits) => bits,
+                            Err(fault) => {
+                                ctx.fp_fault = fault;
+                                ctx.pending = ctx.number_error;
+                                return 0;
+                            }
                         }
                     }
                 }
