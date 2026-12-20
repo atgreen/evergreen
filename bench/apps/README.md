@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [the latest matched comparison](#direct-type-branches-compared-with-sbcl),
+New results appear first. Jump to [byte stores in T2](#using-proven-byte-ranges-in-t2),
+[direct branch comparison](#direct-type-branches-compared-with-sbcl),
 [direct type branches](#direct-type-branches-in-t1-helpers),
 [control dispatch and string copying](#shorter-control-dispatch-and-string-copying),
 [thread slots for dynamic variables](#thread-slots-for-dynamic-variables),
@@ -30,6 +31,73 @@ New results appear first. Jump to [the latest matched comparison](#direct-type-b
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Using proven byte ranges in T2
+
+![Warmed UTF-8 and UTF-16, CL-JSON and CL-PPCRE times](octet-range-speed.svg)
+
+**Babel took about 1.5 ms less per request** in two fresh launches.
+Its median went from 161.2 to 159.7 ms and from 161.4 to 159.9 ms.
+SBCL took 64.9 and 63.1 ms, leaving EGCL at 2.46× and 2.54×.
+This closed 1.59% and 1.53% of the original gap. Paired time savings
+were 0.71% and 0.99%. Clock variation makes the size of the gain
+uncertain, especially in A. Across four counter runs, instructions
+fell 2.05–2.06%, branches fell 2.35% and cycles fell 0.52–4.01%.
+
+### The UTF-16LE encoder
+
+The selector knew the result of masking an integer with 255 was an
+integer from 0 to 255. The byte store still checked it. Here is the
+executed code from launch B. EGCL represents the mask as 510 because
+it shifts integers left by one bit. The compiler now omits the six
+lines between the jump and the array load on the left.
+
+```asm
+EGCL before                          EGCL with the proof
+335  andq    $0x1fe,%r8              335  andq    $0x1fe,%r8
+33c  jmp     0x391                   33c  jmp     0x391
+391  movq    %r8,%rax
+394  testb   $1,%al
+396  jne     0xcf9
+39c  movabsq $0x1fe,%r11
+3a6  cmpq    %rax,%r11
+3a9  jb      0xcf9
+3af  movq    %r10,%rax               391  movq    %r10,%rax
+3b2  movq    %r9,%r11                394  movq    %r9,%r11
+3b5  testb   $1,%r11b                397  testb   $1,%r11b
+3b9  jne     0xcf9                   39b  jne     0xcbd
+3bf  cmpq    1(%rax),%r11            3a1  cmpq    1(%rax),%r11
+```
+
+In the same operation SBCL zero-extends the low byte with
+`movzbl %dil,%ecx`, checks the index against the array length and
+stores with `movb %cl,1(%r8,%rax)`. EGCL still checks the index tag
+and bounds. The value check remains when the range is unknown or
+could include 256. A separate trial that also changed the index check
+promoted only six of eight converters after 34 warmups. We retained
+that failed trial separately and dropped the index change.
+
+### Independent checks
+
+**CL-JSON** took 3.006 and 3.017 s, or 2.22× and 2.12× SBCL. That
+leaves 292 and 172 ms to reach 2×. The change closed −0.05% and
+10.97% of the measured gaps, but both paired intervals include zero.
+The sampled CL-JSON paths showed no hits on the specialized byte
+store. The variation in calls and instruction counts across processes
+limits what we can infer from the faster launch.
+
+**CL-PPCRE** retired within 0.001% of the baseline instruction count.
+One counter pass used 0.43% more cycles. Paired elapsed estimates were
+0.51% and 0.12% faster and both intervals include zero.
+
+[Single-request timings](octet-range-times.csv), [counter runs](octet-range-counters.csv)
+and [summary](octet-range-summary.csv) compare `01e58f5a` with
+[`585199c4`](https://github.com/atgreen/evergreen/pull/1553) and SBCL.
+We used the [three-way rotation](#why-the-timings-vary) with reversed
+launch order in B on the same shared machine. The counts of 44, 53 and
+eight automatically promoted application functions were stable for
+CL-JSON, CL-PPCRE and Babel respectively. The two Babel encoders shrank
+by 60 and 30 bytes. The other six converters retained their sizes.
 
 ## Direct type branches compared with SBCL
 
