@@ -324,6 +324,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_access_increment(call, work)
             check_counted_limit(call, work)
             check_inline_product(call, work)
+            check_inline_retry(call, work)
+            check_scale_retry(call, work)
             check_loop_literals(call, work)
             check_literal_chunks(call, work)
             check_double_reductions(call)
@@ -3591,6 +3593,72 @@ def check_inline_product(call, work):
     assert call("(sum-squares #(5 -6 7))") == "110"
     [body] = installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::SUM-SQUARES")
     assert any(op.startswith("imul") for _, op in decode(body, work))
+
+
+def promote_product(call, function, args, expected):
+    deadline = time.monotonic() + 30
+    while call(f"(egcl-ext:function-tier '{function})") != "2":
+        assert time.monotonic() < deadline
+        assert call(f"({function} 100001 {args})") == expected
+        time.sleep(.02)
+
+
+def check_inline_retry(call, work):
+    # A stable named target says nothing about the next operands. Once
+    # doubles disprove the integer inline, the next T2 must accept them.
+    assert call("(defun amount (x y) (* x y))") == "AMOUNT"
+    assert call("(defun price-series (n x y) (let ((s 0)) (dotimes (i n s) "
+                "(setf s (amount x y)))))") == "PRICE-SERIES"
+    tier = "(egcl-ext:function-tier 'price-series)"
+
+    promote_product(call, "price-series", "3 5", "15")
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    for i in range(8):
+        assert call("(price-series 1 2.0d0 3.0d0)") == "6.0d0"
+        assert call(tier) == ("2" if i < 7 else "1")
+    promote_product(call, "price-series", "2.0d0 3.0d0", "6.0d0")
+    for _ in range(12):
+        assert call("(price-series 20 2.0d0 3.0d0)") == "6.0d0"
+        assert call("(price-series 20 3 -5)") == "-15"
+    assert call(tier) == "2"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1] * 8, events
+    first, retry = installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::PRICE-SERIES")
+    assert any(op.startswith("imul") for _, op in decode(first, work))
+    assert not any(op.startswith("imul") for _, op in decode(retry, work))
+    assert call("(defun amount (x y) (- x y))") == "AMOUNT"
+    assert call("(price-series 20 3 5)") == "-2"
+
+
+def check_scale_retry(call, work):
+    # A true recurrence can keep doubles in registers across iterations.
+    assert call("(defun scale-by (x y) (* x y))") == "SCALE-BY"
+    assert call("(defun rescale (n x y) (dotimes (i n x) (setf x (scale-by x y))))") == "RESCALE"
+    tier = "(egcl-ext:function-tier 'rescale)"
+
+    promote_product(call, "rescale", "3 -1", "-3")
+    call("(egcl-ext:events-reset)")
+    assert call("(egcl-ext:events-start)") == "T"
+    for _ in range(8):
+        assert call("(rescale 3 2d0 1.5d0)") == "6.75d0"
+    assert call(tier) == "1"
+    promote_product(call, "rescale", "2d0 -1d0", "-2.0d0")
+    assert call("(rescale 100001 2d0 -1d0)") == "-2.0d0"
+    assert call("(rescale 3 2d0 1.5d0)") == "6.75d0"
+    assert call("(rescale 0 :zero 2d0)") == ":ZERO"
+    assert call("(rescale 5 3 2)") == "96"
+    assert call("(rescale 4 1/3 2)") == "16/3"
+    assert call("(egcl-ext:events-stop)") == "NIL"
+    events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1] * 8, events
+    first, retry = installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::RESCALE")
+    assert any(op.startswith("imul") for _, op in decode(first, work))
+    ops = [op for _, op in decode(retry, work)]
+    assert any(op.startswith("mulsd") for op in ops), ops
+    assert call("(defun scale-by (x y) (- x y))") == "SCALE-BY"
+    assert call("(rescale 3 2d0 1.5d0)") == "-2.5d0"
 
 
 def check_arithmetic_phases(call):

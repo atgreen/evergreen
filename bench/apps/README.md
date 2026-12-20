@@ -18,6 +18,9 @@ experiment below. Earlier charts follow in reverse chronological order.
 
 ### Focused T2 measurements
 
+- [Filter response after a change to doubles](response.md) follows the
+  first eight exits through reoptimization and compares the active loop
+  with SBCL.
 - [Incrementing a checked index](index-increments.md) compares four warmed
   programs on two cores and shows the removed instructions in Babel.
 - [Squared error between two images](frame-error.md) compares checked

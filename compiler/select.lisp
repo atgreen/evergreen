@@ -15,6 +15,17 @@
 (defconstant +helper-sample-width+ 5)
 
 #+egcl
+(defun word-inline-operands-p (site observations)
+  ;; A target profile alone suffices for calls without a tag sampler.
+  ;; For sampled calls respect the same filtered counts as arithmetic,
+  ;; including a zero numerator after an integer guard failed.
+  (loop for i from 0 below (length observations) by +helper-sample-width+
+        when (eql (aref observations i) site)
+          return (dominant-profile-p (aref observations (1+ i))
+                                     (aref observations (+ i 2)) 32)
+        finally (return t)))
+
+#+egcl
 (defun profiled-heap-pair-p (site observations)
   (and site
        (loop for i from 0 below (length observations) by +helper-sample-width+

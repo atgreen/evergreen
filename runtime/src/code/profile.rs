@@ -115,8 +115,10 @@ impl Window {
             if hot_threshold(site.kind).is_some() {
                 // SAFETY: initialized, pinned RW counter under exclusive ownership.
                 unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).retire_heat() };
-            } else if matches!(site.kind, PROFILE_TAGS | PROFILE_LAYOUT) {
-                // Start a fresh operand window after the input phase change.
+            } else if matches!(site.kind, PROFILE_TAGS | PROFILE_LAYOUT | PROFILE_CALL) {
+                // A named target can trigger an integer inline. Start its
+                // window with the operand window so stale target hits cannot
+                // qualify a call before its first fresh tag sample.
                 // SAFETY: same exclusive access as the heat counters above.
                 unsafe {
                     self.base
