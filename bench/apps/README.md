@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [thread slots for dynamic variables](#thread-slots-for-dynamic-variables),
+New results appear first. Jump to [control dispatch and string copying](#shorter-control-dispatch-and-string-copying),
+[thread slots for dynamic variables](#thread-slots-for-dynamic-variables),
 [two shorter instruction sequences](#two-shorter-instruction-sequences),
 [young cons writes](#updating-young-cons-cells),
 [the CL-JSON gap](#where-the-cl-json-time-goes),
@@ -27,6 +28,71 @@ New results appear first. Jump to [thread slots for dynamic variables](#thread-s
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Shorter control dispatch and string copying
+
+![Paired time savings and separate hardware counts for three experiments](combined-speed.svg)
+
+**Three changes together cut CL-JSON instructions by 5.8–8.1%
+and cycles by 3.5–6.6%.** Paired elapsed time improved by 1.3%
+in A and 9.7% in B. Both intervals include zero. These are private
+experiments. The [last matched SBCL runs](#where-the-cl-json-time-goes)
+still put EGCL at **2.30× and 2.27×**, requiring about 12–13% less
+elapsed time to reach 2×.
+
+* **Dispatch** selects a control operation before setting up its
+  stack frame. The original x86-64 dispatcher pushes six registers
+  and reserves 1,000 bytes before choosing an operation. The trial
+  reaches the operation in seven instructions ending with
+  `jmpq *(%r9,%rax,8)`. The selected handler still has to do its
+  work. [SBCL handles common bindings inline](#following-the-control-calls).
+* **Slice** creates a string directly from the requested characters.
+  For a common string path, SBCL's `VECTOR-SUBSEQ` jumps through
+  a table at offset `+0x8d` and calls a helper at `+0xd3a`. EGCL's
+  `%SUBSEQ` calls three Lisp helpers for the span, vector kind and
+  allocation, then calls the copy helper. The trial reaches one
+  allocation and copy operation at `+0xf2`. It also avoids filling
+  a fresh string just before copying stream output over it.
+  Unsupported inputs and allocation misses use the original path.
+* **Combined** adds the [restored thread slots](#thread-slots-for-dynamic-variables)
+  to Dispatch and Slice. Branch samples put entries to the string
+  fill helper at 6.9–7.1 million in the default build and 3.2–3.5
+  million in the trial. Explicit stack accesses in the dispatcher
+  and its handlers fell from about 301–305 million to 196–228 million.
+
+The default build entered the variable reader an estimated 3.2
+million times in A and 8.1 million times in B. Combined reduced those
+counts to 0.19 and 0.13 million. That difference in the starting
+point helps explain the larger savings in B. Adding the separate
+percentages would double count some of this variation.
+
+**Independent applications.** CL-PPCRE used 4.1–7.2% fewer cycles
+with Combined and the elapsed estimates favored it by 4.2% and 7.3%.
+Both intervals include zero. Babel time changed by less than 0.5% with
+Combined. Cycles ranged from 0.25% lower to 0.46% higher.
+
+**The string change by itself regressed in one CL-PPCRE launch.**
+In A, Slice took 7.4% longer and used about 16% more instructions.
+In B, it took 3.45% less time and used about 1.6% fewer instructions.
+In A the extra work was concentrated in dynamic variable reads.
+Branch samples put the symbol path at 228 million instructions in
+the default build and 1.60 billion in Slice. That increase alone
+exceeds the 1.20 billion extra instructions counted across the
+request. This evidence locates the regression. It does not establish
+that copying a string caused the additional lookups.
+
+[Times](combined-times.csv) and [counters](combined-counters.csv) compare
+each trial to the default runtime from `aa5ca0377` on a shared x86-64
+host. Each launch started fresh processes in opposite orders. We
+warmed each process for 12 CL-JSON, 116 CL-PPCRE or 18 Babel requests,
+then ran three settling requests. Each pair had the same promoted
+application functions or matching Babel converter bodies. Library
+promotion counts could differ. Installed sets stayed stable.
+We alternated order on CPU 4. The intervals resample complete pairs
+10,000 times with seed 5066. Counters cover the application thread
+during two additional requests per build in opposite orders. The
+instruction excerpts and frequency estimates come from separate
+branch samples.
 
 ## Thread slots for dynamic variables
 
