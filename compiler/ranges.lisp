@@ -432,4 +432,69 @@
         (unless (eq core ordered)
           (multiple-value-bind (next loops) (build-loop-ssa ordered definition revision)
             (setf cfg next regions loops)))))
+    (prove-simple-vector-accesses cfg)
     (values cfg regions (analyze-ranges cfg :regions regions :guard-counters guard-counters))))
+
+;;; (MAKE-ARRAY N) lowers to a :FILL vector call, which always returns a
+;;; fresh simple vector. Follow copies and phis whose every argument is
+;;; such a vector, starting optimistic so loops that swap two buffers
+;;; qualify, and access those through SVREF and SVSTORE. Both share the
+;;; AREF and STORE contracts and signal on a bad index.
+(defun prove-simple-vector-accesses (cfg)
+  (let ((incoming (make-hash-table)) (status (make-hash-table)))
+    (dolist (b (cfg-blocks cfg))
+      ;; A name can reappear as a parameter of later blocks that only pass
+      ;; it along. Read edge arguments in the phi's own block alone.
+      (loop for param in (bb-parameters b) for i from 0
+            when (and (eq :tagged (ssa-name-kind param)) (eq :phi (ssa-name-origin param))
+                      (eq b (ssa-name-block param)))
+              do (setf (gethash param incoming)
+                       (loop for e in (bb-incoming b) collect (nth i (arc-arguments e))))))
+    (labels ((candidate-p (name)
+               (let ((origin (ssa-name-origin name)))
+                 (or (gethash name incoming)
+                     (and (instruction-p origin)
+                          (member (instruction-op origin) '(:copy :vector-call))))))
+             (vector-p (name)
+               ;; Only visited names start optimistic. Anything else,
+               ;; such as a value from a pruned block, is unproven.
+               (gethash name status))
+             (derive (name)
+               (let ((origin (ssa-name-origin name)) (args (gethash name incoming)))
+                 (cond (args (every #'vector-p args))
+                       ((eq :vector-call (instruction-op origin))
+                        (and (eq :fill (second (instruction-args origin)))
+                             (eq name (first (instruction-results origin)))))
+                       (t (vector-p (first (instruction-inputs origin))))))))
+      (let ((names nil))
+        (dolist (b (cfg-blocks cfg))
+          (dolist (name (bb-parameters b)) (when (candidate-p name) (push name names)))
+          (dolist (inst (bb-instructions b))
+            (dolist (name (instruction-results inst)) (when (candidate-p name) (push name names)))))
+        (dolist (name names) (setf (gethash name status) t))
+        (loop for changed = nil do
+          (dolist (name names)
+            (when (and (gethash name status) (not (derive name)))
+              (setf (gethash name status) nil changed t)))
+          (unless changed (return))))
+      ;; Core forms can be shared with inlined callees and saved Core,
+      ;; so replace this function's list and forms rather than edit them.
+      (let ((core (cfg-core cfg)) (rewrites (make-hash-table)))
+        (dolist (b (cfg-blocks cfg))
+          (dolist (inst (bb-instructions b))
+            (let ((op (instruction-op inst)))
+              (when (and (member op '(:aref :store))
+                         (vector-p (first (instruction-inputs inst))))
+                (setf (gethash (instruction-id inst) rewrites) inst)))))
+        (when (plusp (hash-table-count rewrites))
+          (setf (core-function-operations core)
+                (loop for form in (core-function-operations core)
+                      for inst = (gethash (first form) rewrites)
+                      collect (if (and inst (eq (second form) (instruction-op inst))
+                                       (equal (cddr form) (instruction-args inst)))
+                                  (let ((kind (if (eq (second form) :aref) :svref :svstore)))
+                                    (setf (instruction-op inst) kind
+                                          (instruction-contract inst) (egcl.abi::core-contract kind))
+                                    (list* (first form) kind (cddr form)))
+                                  form))))))
+    cfg))
