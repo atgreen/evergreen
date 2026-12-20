@@ -1270,10 +1270,16 @@ slots. Assign each ID before following any edge, including backedges."
                    ((typep value 'single-float)
                     (new :bits-single (constant (binary32-bits value))))
                    ((typep value 'double-float)
-                    (multiple-value-bind (low high) (binary64-bits value)
-                      (let ((a (constant low)) (b (constant high)))
-                        (emit :poll)
-                        (new :words-double a b))))
+                    ;; Reuse a traced box inside loops. Keep the word pair
+                    ;; for cold code and for the initial accumulator of an
+                    ;; unboxed reduction outside the loop.
+                    (if (and (or active-counters tags) helper-slot
+                             (world-resident (session-world s)))
+                        (new :literal (literal-root s value))
+                        (multiple-value-bind (low high) (binary64-bits value)
+                          (let ((a (constant low)) (b (constant high)))
+                            (emit :poll)
+                            (new :words-double a b)))))
                    ((typep value '(signed-byte 63)) (new :constant value))
                    ;; Rebuild a bignum from 31-bit digits. Overflowing
                    ;; products and sums resume through the exact helper.

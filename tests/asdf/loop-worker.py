@@ -320,6 +320,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_integer_assertions(call)
             check_backoff(call)
             check_phase_sites(call)
+            check_loop_literals(call, work)
             check_double_reductions(call)
             check_scalar_chunks(call)
             check_double_join(call)
@@ -3293,6 +3294,29 @@ def check_double_prefix(call):
                 "(floating-point-overflow (c) (arithmetic-error-operation c)))") == "*"
     assert call("(handler-case (square-plus 1d0 :bad) "
                 "(type-error (c) (type-error-datum c)))") == ":BAD"
+
+
+def check_loop_literals(call, work):
+    # Both literals are heap objects. Neither may be rebuilt on each
+    # trip, even after FASL reload, promotion or a moving collection.
+    (work / "constants.lisp").write_text(
+        "(defun choose-constant (n) (let (x) (dotimes (i n x) "
+        "(setq x (if (oddp i) -0d0 1.25d0)))))")
+    assert call('(load (compile-file "constants.lisp" :verbose nil))') == "T"
+    assert call("(egcl-ext:function-tier 'choose-constant)") == "1"
+    for tier in (1, 2):
+        if tier == 2:
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'choose-constant)") != "2":
+                assert time.monotonic() < deadline
+                call("(dotimes (i 60) (choose-constant 513))")
+                time.sleep(.02)
+        call("(progn (egcl-ext:gc) nil)")
+        assert call("(choose-constant 0)") == "NIL"
+        assert call("(choose-constant 513)") == "1.25d0"
+        assert call("(egcl-prim:double-high (choose-constant 512))") == str(0x80000000)
+        assert call("(let ((start (egcl-prim:clock 5))) (choose-constant 512) "
+                    "(- (egcl-prim:clock 5) start))") == "0"
 
 
 def check_scalar_chunks(call):
