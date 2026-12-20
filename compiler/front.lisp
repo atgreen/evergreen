@@ -1703,7 +1703,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (emit :copy dst (expr no vars))
                  (emit :label done)
                  dst)))
-           (counted (var count result body vars &optional context)
+           (counted (var count result body vars context &optional real-limit)
              (check-var var)
              (let* ((limit (new :copy (expr count vars)))
                     (i (constant 0))
@@ -1720,7 +1720,11 @@ slots. Assign each ID before following any edge, including backedges."
                    (dolist (decl (type-declarations body))
                      (when (member var (cdr decl))
                        (declare-variable var (car decl) (car bindings) t)))))
-               (emit :exit-ge (lexical-value i) limit end)
+               ;; DOTIMES requires an integer. LOOP BELOW accepts real
+               ;; bounds and must compare them without truncating.
+               (if real-limit
+                   (compare-branch (lexical-value i) limit end)
+                   (emit :exit-ge (lexical-value i) limit end))
                ;; The induction home counts completed iterations exactly
                ;; unless the body writes it, including from a nested loop.
                (let ((counter (cons i id)))
@@ -1769,7 +1773,8 @@ slots. Assign each ID before following any edge, including backedges."
                             (consp return) (eq (car return) (standard-name s "RETURN"))
                             (= (length return) 2))
                  (error "Unsupported LOOP syntax ~S" x))
-               (counted i count (second return) (list action) vars context)))
+               (counted i count (second return) (list action) vars context
+                        (not (or (integerp count) (simple-fixnum-p count vars))))))
            (expr (source vars)
              (expanded-expr (expand-source source env) vars))
            (standard-function-form-p (source)

@@ -605,19 +605,11 @@
       (funcall branch nil (if (eq op :exit-ge) resume done))
       (mark-label c negative)
       (funcall branch nil (if (eq op :exit-ge) done resume))
-      ;; LOOP BELOW also counts here and takes real limits: a ratio or
-      ;; float keeps the numeric path. Only a non-number is a type error.
+      ;; The integer comparison keeps the original bound in RAX.
       (mark-label c other)
-      (let ((non-real (if (body-code-runtime-ok c)
-                          (runtime-failure-label c +runtime-integer-error+)
-                          bad-number)))
-        (octets c #x83 #xf8 +single-tag+ #x0f #x84)
-        (reference c 0 bad-number)
-        (check-rax-tag c +heap-tag+ non-real)
-        (dolist (layout (list +ratio-layout+ +double-layout+))
-          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
-          (reference c 0 bad-number))
-        (funcall branch nil non-real)))))
+      (funcall branch nil (if (body-code-runtime-ok c)
+                              (runtime-failure-label c +runtime-integer-error+)
+                              bad-number)))))
 
 ;;; At the transfer label of a frame with handlers or bindings: an error
 ;;; code still pending from a failed check or helper becomes its Lisp
