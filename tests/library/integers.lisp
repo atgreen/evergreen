@@ -117,3 +117,14 @@
 (let ((n 0)) (handler-case (binary-equal nil (incf n)) (type-error () n)))
 (list (= 1) (= 1 2 1) (= 1 2 3))
 (let ((n 0)) (handler-case (= (progn (incf n) nil) (incf n)) (type-error () n)))
+
+;;; Check the value and stopping position together, including overflow
+;;; in either direction and a sign that is not followed by a digit.
+(loop for text in '("-4611686018427387904" "4611686018427387903"
+                     "-4611686018427387905" "4611686018427387904"
+                     "  -12 " " +0?" "  - 9" "+")
+      collect (multiple-value-list (parse-integer text :junk-allowed t)))
+(loop for base from 2 to 36
+      collect (multiple-value-list (parse-integer " -101?" :radix base :junk-allowed t)))
+(multiple-value-list (parse-integer "X -fF Y" :start 1 :end 6 :radix 16))
+(handler-case (parse-integer "1a") (parse-error () :invalid))

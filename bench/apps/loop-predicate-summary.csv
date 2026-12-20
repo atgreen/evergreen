@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Parse fields A,9,T2 eligibility,Direct loop test,0.022441,0.021411,0.004602,4.652542,4.589813,3.686264,6.389308,5.773866,4.990725,1.987051,0.0
+Parse fields B,9,T2 eligibility,Direct loop test,0.022472,0.021198,0.004642,4.566566,5.920469,3.440919,6.278925,7.145261,5.164409,1.98705,0.0
+CL-JSON A,6,T2 eligibility,Direct loop test,2.735736,2.729106,1.41231,1.93237,2.591604,-8.867415,6.911854,0.50101,2.115063,1.065158,1.453909
+CL-JSON B,6,T2 eligibility,Direct loop test,3.018174,2.832974,1.289467,2.197012,1.463696,-2.990547,13.845945,10.713235,0.959693,0.886507,1.143798
+CL-PPCRE,9,T2 eligibility,Direct loop test,0.809701,0.82627,0.211283,3.910726,-1.923706,-2.396556,14.703595,-2.7688,-2.24378,-1.813106,-3.671016
+Babel UTF-8/16,9,T2 eligibility,Direct loop test,0.159689,0.159782,0.064801,2.465734,0.008135,-0.612297,1.458774,-0.09801,-0.534024,0.00011,0.008088

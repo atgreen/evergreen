@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 776" width="1180" height="776" font-family="DejaVu Sans, sans-serif" fill="#17334b"><title>Warmed numeric and loop branches compared with main and SBCL</title><rect width="1180" height="776" fill="white"/>
+<text x="24" y="36" font-size="26" font-weight="700" fill="#17334b" text-anchor="start">Warmed applications   /   Numeric and loop branches</text>
+<text x="24" y="65" font-size="16" font-weight="400" fill="#17334b" text-anchor="start">Each row uses its own scale. Shorter is faster. Each launch compares both versions with SBCL.</text>
+<rect x="24" y="83" width="20.00" height="13" rx="3" fill="#899eb2"/>
+<text x="53" y="95" font-size="16" font-weight="600" fill="#17334b" text-anchor="start">Stream calls</text>
+<rect x="290" y="83" width="20.00" height="13" rx="3" fill="#007e76"/>
+<text x="319" y="95" font-size="16" font-weight="600" fill="#17334b" text-anchor="start">Direct branches</text>
+<rect x="673" y="83" width="20.00" height="13" rx="3" fill="#386ab0"/>
+<text x="702" y="95" font-size="16" font-weight="600" fill="#17334b" text-anchor="start">SBCL</text>
+<text x="24" y="130" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Workload</text>
+<text x="246" y="130" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Median time in milliseconds</text>
+<text x="935" y="130" font-size="15" font-weight="700" fill="#17334b" text-anchor="start">Time relative to SBCL</text>
+<rect x="22" y="143" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="180" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Parse fields A</text>
+<text x="24" y="205" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="155" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="170" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">71.0</text>
+<text x="1020" y="170" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">7.86×</text>
+<rect x="246" y="180" width="360.75" height="18" rx="3" fill="#007e76"/>
+<text x="616.7468611001633" y="195" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">46.6</text>
+<text x="1020" y="195" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">5.15×</text>
+<rect x="246" y="205" width="69.99" height="18" rx="3" fill="#386ab0"/>
+<text x="325.9925398344688" y="220" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">9.0</text>
+<text x="1020" y="220" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="239" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="276" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Parse fields B</text>
+<text x="24" y="301" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="251" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="266" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">34.3</text>
+<text x="1020" y="266" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">7.49×</text>
+<rect x="246" y="276" width="359.21" height="18" rx="3" fill="#007e76"/>
+<text x="615.2114852062382" y="291" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">22.4</text>
+<text x="1020" y="291" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">4.89×</text>
+<rect x="246" y="301" width="73.45" height="18" rx="3" fill="#386ab0"/>
+<text x="329.4455618714473" y="316" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">4.6</text>
+<text x="1020" y="316" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="335" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="372" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON A</text>
+<text x="24" y="397" font-size="14" font-weight="400" fill="#546879" text-anchor="start">6 rounds</text>
+<rect x="246" y="347" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="362" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">2,966.6</text>
+<text x="1020" y="362" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">2.09×</text>
+<rect x="246" y="372" width="519.45" height="18" rx="3" fill="#007e76"/>
+<text x="775.4512835794129" y="387" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">2,801.8</text>
+<text x="1020" y="387" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">1.97×</text>
+<rect x="246" y="397" width="263.70" height="18" rx="3" fill="#386ab0"/>
+<text x="519.7022949267963" y="412" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,422.4</text>
+<text x="1020" y="412" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="431" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="468" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-JSON B</text>
+<text x="24" y="493" font-size="14" font-weight="400" fill="#546879" text-anchor="start">6 rounds</text>
+<rect x="246" y="443" width="550.00" height="18" rx="3" fill="#899eb2"/>
+<text x="806.0" y="458" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">3,023.0</text>
+<text x="1020" y="458" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">2.21×</text>
+<rect x="246" y="468" width="548.01" height="18" rx="3" fill="#007e76"/>
+<text x="804.0113172588694" y="483" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">3,012.1</text>
+<text x="1020" y="483" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">2.20×</text>
+<rect x="246" y="493" width="248.59" height="18" rx="3" fill="#386ab0"/>
+<text x="504.58579748848285" y="508" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">1,366.3</text>
+<text x="1020" y="508" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="527" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="564" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">CL-PPCRE</text>
+<text x="24" y="589" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="539" width="548.44" height="18" rx="3" fill="#899eb2"/>
+<text x="804.4379190870378" y="554" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">814.2</text>
+<text x="1020" y="554" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">3.85×</text>
+<rect x="246" y="564" width="550.00" height="18" rx="3" fill="#007e76"/>
+<text x="806.0" y="579" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">816.5</text>
+<text x="1020" y="579" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">3.86×</text>
+<rect x="246" y="589" width="142.58" height="18" rx="3" fill="#386ab0"/>
+<text x="398.58383577850526" y="604" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">211.7</text>
+<text x="1020" y="604" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<rect x="22" y="623" width="1132.00" height="1" rx="3" fill="#d4dee8"/>
+<text x="24" y="660" font-size="18" font-weight="700" fill="#17334b" text-anchor="start">Babel UTF-8/16</text>
+<text x="24" y="685" font-size="14" font-weight="400" fill="#546879" text-anchor="start">9 rounds</text>
+<rect x="246" y="635" width="549.24" height="18" rx="3" fill="#899eb2"/>
+<text x="805.2424858983428" y="650" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">159.5</text>
+<text x="1020" y="650" font-size="16" font-weight="600" fill="#466177" text-anchor="middle">3.62×</text>
+<rect x="246" y="660" width="550.00" height="18" rx="3" fill="#007e76"/>
+<text x="806.0" y="675" font-size="15" font-weight="600" fill="#17334b" text-anchor="start">159.7</text>
+<text x="1020" y="675" font-size="16" font-weight="600" fill="#007e76" text-anchor="middle">3.63×</text>
+<rect x="246" y="685" width="151.57" height="18" rx="3" fill="#386ab0"/>
+<text x="407.5682420038439" y="700" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">44.0</text>
+<text x="1020" y="700" font-size="16" font-weight="600" fill="#386ab0" text-anchor="middle">1.00×</text>
+<text x="24" y="757" font-size="15" font-weight="400" fill="#17334b" text-anchor="start">Shared x86-64 Linux host. Medians include clock variation. Each launch starts fresh processes.</text>
+</svg>

@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [numeric trials](#numeric-comparisons-and-t2-eligibility),
+New results appear first. Jump to [loop branches](#direct-branches-for-numeric-loops),
+[numeric trials](#numeric-comparisons-and-t2-eligibility),
 [character I/O](#character-io-with-explicit-streams),
 [warmed JSON stacks](#comparing-warmed-json-stacks),
 [string copying](#separating-string-copying-from-runtime-changes),
@@ -41,6 +42,89 @@ New results appear first. Jump to [numeric trials](#numeric-comparisons-and-t2-e
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct branches for numeric loops
+
+![Warmed loop and comparison changes on normal tier settings](numeric-branches-speed.svg)
+
+**The [field reader](read-fields.lisp) took about 35% less time with
+the normal promotion policy.** It made 45% fewer machine calls, ran
+28.7% fewer instructions and used 34–35% fewer cycles. The two launches
+closed 39% and 40% of the gap to SBCL. All three medians roughly doubled
+between launches on the shared host. Compare builds within each
+launch.
+
+Two changes work together. The numeric library uses `<` directly,
+removing the three-way comparison described [below](#branching-directly-on-a-comparison).
+The compiler uses its usual conditional branch for the test of a
+primitive `LOOP WHILE`. Previously this loop requested a Lisp value
+even though it only needed to know which way to branch.
+
+**CL-JSON took 1.97× and 2.20× SBCL.** In A, medians moved from
+2.97 to 2.80 s against 1.42 s for SBCL. In B, they went from
+3.02 to 3.01 s against 1.37 s. That closed 10.7% and 0.7% of
+the gap. The paired estimates favor the change by 3.0% in A
+and favor the baseline by 1.4% in B. Both intervals include zero.
+Cycles rose 0.3% in A and fell 0.9% in B. There is no reliable
+JSON gain here. The 2× milestone remains open.
+
+**CL-PPCRE** moved from 814.2 to 816.5 ms. It made 2.5% fewer
+calls and used 0.4% fewer cycles. The extra calls in the diagnostic
+experiment below did not recur here. **Babel** went from 159.5 to
+159.7 ms. Its SBCL median was 44.0 ms, with individual requests from
+31 to 64 ms. Both paired timing intervals include zero.
+
+### Following the loop through both tiers
+
+The installed digit loop now goes from the compare to an exit or a
+string access. SBCL keeps the untagged index in a register. EGCL still
+reloads the string and index from the frame and checks the string and
+bounds. The [matched stacks](#comparing-warmed-json-stacks) put only
+about 2% of the round trip under the integer parser.
+
+```asm
+EGCL T1 normal policy           EGCL T2 diagnostic          SBCL decimal parser
+ef9  cmp  %rdx,%rsi             b6a  cmp  %rdx,%rsi         3fe  cmp  %r9,%r14
+efc  jge  0x115d                b6d  jge  0xdaa             401  jb   0x370
+f02  mov  -8(%rbp),%rax         b73  mov  -8(%rbp),%r9      370  cmpb $0xe5,-0xf(%r15)
+f06  mov  %eax,%r11d            b77  mov  -0xa0(%rbp),%rbx  375  jne  0x4f9
+```
+
+In the [previous T2 sequence](#what-runs-for-each-digit), another
+comparison with NIL followed the loop comparison. The new code still
+checks the argument types where necessary and can fall back to general
+real arithmetic. Offsets are hexadecimal. The SBCL excerpt follows
+the taken edge.
+
+### Isolating the loop change
+
+![Isolating the primitive loop branch in the numeric promotion trial](loop-predicate-speed.svg)
+
+This pair starts with [numeric promotion](#letting-t2-compile-the-parser)
+enabled in both builds. Only the loop transformation changes. That
+shortened the parser by 86 bytes in T1 and 73 bytes in T2. The field
+reader used another 5% fewer cycles and finished 4.6% and 5.9% faster
+by paired round. The machine call count stayed unchanged.
+
+JSON medians fell from 2.736 to 2.729 s and from 3.018 to 2.833 s,
+closing 0.5% and 10.7% of the gap. The ratios were 1.93× and 2.20×.
+Both paired timing intervals include zero. Cycles fell by 2.1% and
+1.0%. All 44 JSON functions stayed in T2. One additional library
+function, `%CONVERT-CASE`, reached T2 in each modified build.
+The JSON difference includes this extra promotion.
+
+CL-PPCRE rose from 810 to 826 ms. Cycles rose 2.2%, instructions
+1.8% and calls 3.7%. All 53 tracked application functions reached
+T2 in both runs. Babel changed by less than 0.1 ms.
+
+Both comparisons use the [same timing protocol](#timing-conditions-and-raw-results).
+Reversing process launch order in B is a check on variation across
+launches. The intervals only measure variation within each launch.
+
+| Comparison | Individual times | Hardware counters | Paired estimates and gaps |
+| --- | --- | --- | --- |
+| Normal promotion, both changes against [25aa692c](https://github.com/atgreen/evergreen/commit/25aa692c3bc716ca974d71eeb30b740e363fdc56) | [Times](numeric-branches-times.csv) | [Counters](numeric-branches-counters.csv) | [Summary](numeric-branches-summary.csv) |
+| Extra T2 eligibility, loop change only | [Times](loop-predicate-times.csv) | [Counters](loop-predicate-counters.csv) | [Summary](loop-predicate-summary.csv) |
 
 ## Numeric comparisons and T2 eligibility
 
