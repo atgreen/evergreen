@@ -10,3 +10,9 @@
 (list (multiple-value-call #'spread-list (spread-v0)) (multiple-value-call #'spread-list (spread-v3 7)) (multiple-value-call #'spread-list (spread-v6 7)) (multiple-value-call #'spread-list (floor 7 2)) (multiple-value-call #'spread-list 9))
 (let ((s 0) (l (list 1 2 3))) (dotimes (i 200000 s) (setq s (+ s (apply #'+ i l) (multiple-value-call #'+ (spread-v3 i))))))
 (let ((keep nil)) (dotimes (i 100000) (let ((a (apply #'spread-list i (make-list (mod i 8) :initial-element i))) (b (multiple-value-call #'spread-list (if (evenp i) (spread-v6 i) (spread-v3 i))))) (unless (and (= (length a) (1+ (mod i 8))) (= (length b) (if (evenp i) 6 3))) (return :bad)) (when (zerop (mod i 25000)) (push (list a b) keep)))) keep)
+;;; A computed producer uses SAVE-INVOKE. Exercise the register path and
+;;; the packet fallback, including a non-tail consumer.
+(defun spread-indirect (fn) (multiple-value-call #'spread-list (funcall fn)))
+(defun spread-indirect-count (fn) (length (multiple-value-call #'spread-list (funcall fn))))
+(loop for n in '(0 1 2 3 4 6 7 12) for xs = (loop for i below n collect i) for fn = (lambda () (values-list xs)) collect (list (spread-indirect fn) (spread-indirect-count fn)))
+(let ((calls 0)) (list (spread-indirect (lambda () (incf calls) (values :a :b :c))) calls))
