@@ -19,6 +19,11 @@ cases=("$@")
 for file in "${cases[@]}"; do
     source=$file
     if [[ $source != /* ]]; then source="$PWD/$source"; fi
+    if [[ ! -f "$source" || ! -r "$source" ]]; then
+        echo "FAIL $file (missing or unreadable test file)" >&2
+        status=1
+        continue
+    fi
     expected=$(cd "$work" && CASE=$source sbcl --noinform --no-sysinit --no-userinit --non-interactive \
         --eval '(setf *print-pretty* nil)' \
         --eval '(with-open-file (in (sb-ext:posix-getenv "CASE"))
