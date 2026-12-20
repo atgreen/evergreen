@@ -255,21 +255,19 @@
     (assert (equalp (subseq (egcl.abi::body-code-bytes c) 0 (egcl.abi::pc c))
                     (concatenate 'vector (cddr case) '(#x41 #xf6 #xc3 #x0f))))))
 
-;; Compact copies reach RBP-128 inclusive. Wider offsets and poll
-;; moves still go through the full-width load/store callbacks.
-(flet ((encode (dst src limit)
+;; Scheduled copies use the same frame encoder as ordinary home moves.
+(flet ((encode (dst src)
          (let ((c (egcl.abi::make-body-code)))
            (encode-assigned-move c 15
-             (lambda (reg slot) (egcl.abi::octets c 1 reg slot))
-             (lambda (slot reg) (egcl.abi::octets c 2 reg slot))
-             dst src limit)
+             (lambda (reg slot) (egcl.abi::emit-home-operand c #x8b reg slot 17))
+             (lambda (slot reg) (egcl.abi::emit-home-operand c #x89 reg slot 17))
+             dst src)
            (subseq (egcl.abi::body-code-bytes c) 0 (egcl.abi::pc c)))))
-  (assert (equalp (encode '(:reg 9) '(:slot 0) 17) #(#x4c #x8b #x4d #xf8)))
-  (assert (equalp (encode '(:spill 0) '(:reg 2) 17) #(#x48 #x89 #x55 #x80)))
-  (assert (equalp (encode '(:reg 9) '(:spill 1) 17) #(1 9 16)))
-  (assert (equalp (encode '(:reg 9) '(:slot 7) 7) #(1 9 7)))
-  (assert (equalp (encode '(:slot 0) '(:reg 2) nil) #(2 2 0)))
-  (assert (equalp (encode '(:spill 0) '(:slot 0) 17)
+  (assert (equalp (encode '(:reg 9) '(:slot 0)) #(#x4c #x8b #x4d #xf8)))
+  (assert (equalp (encode '(:spill 0) '(:reg 2)) #(#x48 #x89 #x55 #x80)))
+  (assert (equalp (encode '(:reg 9) '(:spill 1)) #(#x4c #x8b #x8d #x78 #xff #xff #xff)))
+  (assert (nth-value 1 (ignore-errors (encode '(:reg 9) '(:spill 2)))))
+  (assert (equalp (encode '(:spill 0) '(:slot 0))
                   #(#x48 #x8b #x45 #xf8 #x48 #x89 #x45 #x80))))
 
 ;; The shortest encoding reaches exactly 126 preceding body bytes.
@@ -2561,6 +2559,30 @@
                                   (list (list 1 :copy slot 0) (list 2 :return slot)))))
   (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x45 #x80) (store-slot 15)))
   (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x85 #x78 #xff #xff #xff) (store-slot 16))))
+
+;; Assigned arithmetic still uses the template for unguarded operands.
+;; Check both sides of the disp8 boundary in the same body.
+(let* ((core (test-core 1 17 '((1 :rational-product 15 0 0)
+                               (2 :rational-product 16 15 0) (3 :return 16))))
+       (code (emit-assigned-x64 (build-assigned-machine core 1 1))))
+  (assert (search #(#x48 #x89 #x7d #xf8) code)) ; incoming RDI
+  (assert (search #(#x48 #x89 #x45 #x80) code))
+  (assert (search #(#x48 #x8b #x45 #x80) code))
+  (assert (search #(#x48 #x89 #x85 #x78 #xff #xff #xff) code))
+  (assert (search #(#x48 #x8b #x85 #x78 #xff #xff #xff) code)))
+
+;; A symbol relocation through RAX requires a wide store even in a
+;; nearby slot. Exercise both a register-starved leaf and the exact
+;; argument count shortcut for a function with &REST.
+(let* ((core (test-core 0 1 '((1 :symbol 0 5) (2 :return 0))))
+       (code (emit-assigned-x64 (build-assigned-machine core 1 1 :bank nil)))
+       (c (egcl.abi::make-body-code))
+       (publish #(#x48 #x8b #x05 0 0 0 0 #x48 #x89 #x85)))
+  (assert (search publish code))
+  (egcl.abi::emit-ranged-entry c 0 1 3 #(7)
+                               (lambda (slot reg) (egcl.abi::emit-home-operand c #x89 reg slot 3))
+                               'failure t 'transfer nil nil '(done (2 :symbol 5)))
+  (assert (search publish (egcl.abi::body-code-bytes c) :end2 (egcl.abi::pc c))))
 
 ;; A numeric comparison can keep assigned registers only with two
 ;; independent fixnum witnesses. Unknown inputs still need the helper.
