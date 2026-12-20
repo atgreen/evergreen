@@ -637,15 +637,22 @@ pub enum HelperRetry {
     Generic,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Assumption {
+    #[default]
+    FixnumOrLayout,
+    Double,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct MissLog {
-    operations: [u32; 8],
+    operations: [(u32, Assumption); 8],
     count: usize,
 }
 
 impl MissLog {
-    pub(super) fn contains(&self, operation: u32) -> bool {
-        self.operations[..self.count].contains(&operation)
+    pub(super) fn contains(&self, operation: u32, assumption: Assumption) -> bool {
+        self.operations[..self.count].contains(&(operation, assumption))
     }
 }
 
@@ -896,7 +903,7 @@ impl Arena {
 
     // Code in the helper arena is append-only. The site PC identifies
     // this exact installed candidate, independent of shared Core IDs.
-    fn record_miss(&mut self, pc: usize, operation: u32) {
+    fn record_miss(&mut self, pc: usize, operation: u32, assumption: Assumption) {
         let Some(offset) = pc.checked_sub(self.code.base.as_ptr().addr()) else {
             return;
         };
@@ -928,12 +935,12 @@ impl Arena {
                 ..site
             });
         // Zero marks an exit that changing sample policy cannot repair.
-        misses.operations[misses.count] = if sampled { operation } else { 0 };
+        misses.operations[misses.count] = (if sampled { operation } else { 0 }, assumption);
         misses.count += 1;
         if misses.count < misses.operations.len() {
             return;
         }
-        let repairable = !misses.contains(0);
+        let repairable = misses.operations.iter().all(|&(site, _)| site != 0);
         // A stale frame must not reset a newer entry's heat or policy.
         if self.code.demote(id).is_err() || !repairable {
             return;
@@ -1468,7 +1475,14 @@ pub(super) unsafe extern "C" fn install(
         if let Some(context) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             && let Some(arena) = context.helpers.as_deref_mut()
         {
-            arena.record_miss(ptr.addr(), u32::try_from(len).unwrap_or(0));
+            // Low 32 bits are the original Core site. Only the double
+            // arithmetic exit sets bit 32. Unknown kinds block retry.
+            let (site, assumption) = match (len as u64) >> 32 {
+                0 => (len as u32, Assumption::FixnumOrLayout),
+                1 => (len as u32, Assumption::Double),
+                _ => (0, Assumption::FixnumOrLayout),
+            };
+            arena.record_miss(ptr.addr(), site, assumption);
         }
         return 0;
     }

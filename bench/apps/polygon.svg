@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 264" role="img" aria-labelledby="title">
+<title id="title">Polygon coverage, median milliseconds per request</title>
+<rect width="800" height="264" fill="white"/>
+<g font-family="sans-serif" font-size="15" fill="#19232d">
+<text x="18" y="28" font-weight="bold">Polygon coverage · warmed median time in milliseconds · lower is faster</text>
+<text x="18" y="53" fill="#526071">Launch A</text>
+<text x="18" y="76">EGCL before</text><rect x="138" y="63" width="429.78" height="16" fill="#687782" rx="2"/><text x="575.78" y="76">76.7 ms</text>
+<text x="18" y="100">EGCL after</text><rect x="138" y="87" width="129.88" height="16" fill="#247b46" rx="2"/><text x="275.88" y="100">23.2 ms</text>
+<text x="18" y="124">SBCL</text><rect x="138" y="111" width="123.87" height="16" fill="#2c65af" rx="2"/><text x="269.87" y="124">22.1 ms</text>
+<text x="18" y="159" fill="#526071">Launch B</text>
+<text x="18" y="182">EGCL before</text><rect x="138" y="169" width="560.20" height="16" fill="#687782" rx="2"/><text x="706.20" y="182">100.0 ms</text>
+<text x="18" y="206">EGCL after</text><rect x="138" y="193" width="254.23" height="16" fill="#247b46" rx="2"/><text x="400.23" y="206">45.4 ms</text>
+<text x="18" y="230">SBCL</text><rect x="138" y="217" width="213.46" height="16" fill="#2c65af" rx="2"/><text x="359.46" y="230">38.1 ms</text>
+</g></svg>

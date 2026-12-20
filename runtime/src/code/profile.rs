@@ -3,6 +3,7 @@
 
 //! T1 writes approximate counts directly into non-executable site records.
 //! Only the window owner takes snapshots, between managed invocations.
+use super::helpers::Assumption;
 use super::{Callable, Compilation, LoadError, Window};
 use crate::abi::*;
 use std::mem::{offset_of, size_of};
@@ -306,12 +307,18 @@ impl Window {
     ) -> Vec<usize> {
         let mut rows = Vec::new();
         for (site, counts) in self.operand_profile(definition, revision, helper.is_some()) {
-            let suppress = helper.is_some_and(|v| {
-                v.retry == super::HelperRetry::Generic
-                    || v.misses
-                        .as_ref()
-                        .is_some_and(|log| log.contains(site.operation))
-            });
+            // A failed fixnum guess need not rule out a fresh window
+            // of double operands at the same operation (or vice versa).
+            let suppress = |assumption| {
+                helper.is_some_and(|v| {
+                    v.retry == super::HelperRetry::Generic
+                        || v.misses
+                            .as_ref()
+                            .is_some_and(|log| log.contains(site.operation, assumption))
+                })
+            };
+            let suppress_double = suppress(Assumption::Double);
+            let suppress = suppress(Assumption::FixnumOrLayout);
             let mut total = counts.other as usize;
             let mut eligible = 0;
             let mut secondary = 0;
@@ -332,7 +339,7 @@ impl Window {
                     || key == 1 + (u64::from(SINGLE_TAG) << 4)
                 {
                     secondary += hits;
-                } else if !suppress && key == 1 + 17 * u64::from(HEAP_TAG) {
+                } else if !suppress_double && key == 1 + 17 * u64::from(HEAP_TAG) {
                     // Both nibbles name heap objects. Only the emitted
                     // layout checks can prove these are doubles.
                     heap_pairs += hits;

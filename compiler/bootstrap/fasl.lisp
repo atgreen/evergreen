@@ -577,10 +577,10 @@
                                      (profiled-heap-pair-p (double-choice-site (core-function-operations original))
                                                            observations)
                                      (funcall 'lower-double-run original t))
-                                (and observations
-                                     (profiled-heap-pair-p (double-run-site (core-function-operations original))
-                                                           observations)
-                                     (funcall 'lower-double-run original))))
+                                (when observations
+                                  (let ((site (double-run-site (core-function-operations original))))
+                                    (and (profiled-heap-pair-p site observations)
+                                         (funcall 'lower-double-run original nil nil site))))))
                        original)))
         (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
           (declare (special *prefer-ties*))

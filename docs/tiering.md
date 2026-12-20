@@ -2388,8 +2388,8 @@ For example, in
 the second addition reads the first result directly from an XMM
 register. Each operation rounds separately. A failed type check or
 enabled floating-point trap runs the original prefix with
-its original failure handlers. This is a local branch before any
-visible effect. Neither calls nor packet operations are replayed.
+its original failure handlers. Recovery occurs before any visible
+effect. Neither calls nor packet operations are replayed.
 
 A short straight-line suffix (up to 16 operations) can keep an
 unobserved double live as two tagged fixnums across a call, a GC poll
@@ -2424,6 +2424,15 @@ before it returns, such as `(+ (* x x) y)`. The implicit BLOCK landing
 of a DEFUN stays in the original body when nothing jumps to it. With
 at least 32 samples and 95% heap pairs, the same pure prefix keeps
 each intermediate in an XMM register and boxes only the result.
+
+For these sampled straight-line leaves the worker uses the installed
+T1 body for fallback. The first T2 operation keeps the original entry
+operation ID. On a tag or layout miss or a floating-point trap, T2
+restores MXCSR, records the failed double assumption at the sampled
+site, restores the T1 frame size and resumes before that first
+operation. The arguments are still in their original homes. No
+result has been boxed. Inlined calls, branches and longer suffixes
+retain their local fallback. See the [polygon coverage measurements](../bench/apps/polygon.md).
 
 A counted DOTIMES loop with one argument accumulator, an invariant
 argument operand and a single arithmetic update uses the same 256-step
@@ -3126,19 +3135,21 @@ Successful calls do not replenish the budget, so even rare misses can
 eventually cause demotion. An entry or other unsampled miss keeps the
 demoted function in T1. Redefinition starts with a fresh budget.
 
-The first exit lazily allocates space for eight operation IDs on the
-installed version. Zero records a miss without a matching T1 tag or
-layout counter in this owner and revision. Such misses prevent retry.
+The first exit lazily allocates space for eight pairs of operation ID
+and failed assumption on the installed version. Zero records a miss
+without a matching T1 tag or layout counter in this owner and revision.
+Such misses prevent retry.
 Late exits from an exhausted version cannot change the owner's policy.
 
-After a successful sampled demotion the owner retains the failed IDs.
-The first retry suppresses eligible fixnum and octet hits only for
-these operations. For instance, one changing accumulator can use
-generic arithmetic while a second retains its guarded integer path.
+After a successful sampled demotion the first retry suppresses only
+the failed assumptions at the affected operations. A fixnum miss still
+allows fresh heap-pair samples to qualify a double path. A double miss
+still allows a fresh fixnum specialization. One changing accumulator
+can use generic arithmetic while a second retains its guarded integer path.
 Other sites must still qualify from fresh observations. Mixed single
 counts remain available for the non-exiting numeric fast path.
 If this version also exhausts the budget with sampled failures, one
-final retry suppresses all eligible fixnum and octet hits. The SVREF
+final retry suppresses fixnum, array layout and double guesses. The SVREF
 entry guard and index proof remain independent. At most three T2
 versions are requested per helper, including its initial promotion.
 
