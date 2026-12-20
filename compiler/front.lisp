@@ -1583,10 +1583,30 @@ slots. Assign each ID before following any edge, including backedges."
              (and (eq name 'eq)
                   (not (member name (environment-shadowed env)))
                   (not (member name (environment-notinline env)))))
-           (branch-if-false (test vars else)
-             ;; EXIT-GE checks both tags but cannot handle general reals.
-             ;; Only lexical reads and literals can bypass argument copies.
+           (branch-eq-true (x vars yes)
+             (destructuring-bind (left right) (cdr x)
+               ;; A lexical read cannot change the left operand. For
+               ;; effectful right operands, snapshot it before evaluation.
+               (let* ((value (expr left vars))
+                      (rhs (expand-source right env))
+                      (a (if (and (symbolp rhs) (integerp (cdr (assoc rhs vars))))
+                             value (new :copy value)))
+                      (b (expanded-expr rhs vars)))
+                 (emit :branch-eq a b yes))))
+           (branch-if-false (test vars else &optional success)
+             ;; For (IF test T next), branch directly to the shared
+             ;; success label when EQ can fall through on a mismatch.
+             ;; Expand TEST only once, including on the generic path.
              (let ((x (expand-source test env :compiler-macros :predicate)))
+               (cond ((and success (consp x) (inline-eq-p (car x)))
+                      (with-source x (lambda () (branch-eq-true x vars success))))
+                     (success
+                      (let ((next (gensym)))
+                        (branch-expanded x vars next)
+                        (emit :jump success)
+                        (emit :label next)))
+                     (t (branch-expanded x vars else)))))
+           (branch-expanded (x vars else)
                (with-source x (lambda () (cond
                  ;; Negating a condition swaps the two edges. Preserve
                  ;; primary-value evaluation and expand the operand once.
@@ -1604,16 +1624,22 @@ slots. Assign each ID before following any edge, including backedges."
                  ((and (consp x) (eq (car x) 'if))
                   (destructuring-bind (op predicate yes &optional no) x
                     (declare (ignore op))
-                    (if (null no)
-                        (progn (branch-if-false predicate vars else)
-                               (branch-if-false yes vars else))
-                        (let ((alternative (gensym)) (done (gensym)))
-                          (branch-if-false predicate vars alternative)
-                          (unless (eq yes t) (branch-if-false yes vars else))
-                          (emit :jump done)
-                          (emit :label alternative)
-                          (branch-if-false no vars else)
-                          (emit :label done)))))
+                    (cond ((null no)
+                           (branch-if-false predicate vars else)
+                           (branch-if-false yes vars else))
+                          ((eq yes t)
+                           (let ((done (gensym)))
+                             (branch-if-false predicate vars nil done)
+                             (branch-if-false no vars else)
+                             (emit :label done)))
+                          (t
+                           (let ((alternative (gensym)) (done (gensym)))
+                             (branch-if-false predicate vars alternative)
+                             (branch-if-false yes vars else)
+                             (emit :jump done)
+                             (emit :label alternative)
+                             (branch-if-false no vars else)
+                             (emit :label done))))))
                  ;; A sign predicate in branch position needs only the
                  ;; checked real comparison. Evaluate its argument once.
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
@@ -1647,20 +1673,12 @@ slots. Assign each ID before following any edge, including backedges."
                  ;; Branch on the words directly. Materializing T or NIL
                  ;; for every CASE key consumes two extra frame homes.
                  ((and (consp x) (inline-eq-p (car x)))
-                  (destructuring-bind (left right) (cdr x)
-                    ;; A lexical read cannot change the left operand. For
-                    ;; effectful right operands, snapshot it before evaluation.
-                    (let* ((value (expr left vars))
-                           (rhs (expand-source right env))
-                           (a (if (and (symbolp rhs) (integerp (cdr (assoc rhs vars))))
-                                  value (new :copy value)))
-                           (b (expanded-expr rhs vars))
-                           (yes (gensym)))
-                      (emit :branch-eq a b yes)
-                      (emit :jump else)
-                      (emit :label yes))))
+                  (let ((yes (gensym)))
+                    (branch-eq-true x vars yes)
+                    (emit :jump else)
+                    (emit :label yes)))
                  ((binary-order-p x) (order-branch x vars else))
-                 (t (emit :branch-nil (expanded-expr x vars) else)))))))
+                 (t (emit :branch-nil (expanded-expr x vars) else))))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form
                (declare (ignore op))
