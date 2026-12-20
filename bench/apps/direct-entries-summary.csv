@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Restart rows A,9,Paired stores,Direct entries,0.010338,0.009281,0.002522,3.680016,9.995373,8.759339,14.173629,13.523541,10.10485,6.640145,3.063673
+Restart rows B,9,Paired stores,Direct entries,0.005142,0.004669,0.00135,3.458519,7.934656,5.666531,9.638088,12.473629,9.475786,6.640145,3.063673
+CL-JSON A,6,Paired stores,Direct entries,2.630015,2.763638,1.380636,2.001714,-2.976035,-16.377529,4.646402,-10.695198,-1.754374,0.408199,-1.779892
+CL-JSON B,6,Paired stores,Direct entries,2.673215,2.686786,1.418614,1.89395,-0.470697,-5.600961,9.672884,-1.081659,-0.285203,1.752375,0.466727
+CL-PPCRE,9,Paired stores,Direct entries,0.743307,0.753373,0.211422,3.563361,-1.69449,-2.32974,0.953557,-1.892514,-1.02205,0.952213,1.355051
+Babel UTF-8/16,9,Paired stores,Direct entries,0.159452,0.159558,0.062593,2.549135,-0.066478,-0.350549,0.291443,-0.109437,0.740107,0.000296,0.002114

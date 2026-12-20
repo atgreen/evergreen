@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Paired stores,0.092237,0.09,3.3
+Babel UTF-8/16,0,1,Second slot,0.078941,0.08,4.8
+Babel UTF-8/16,0,2,SBCL,0.040186,0.03,
+Babel UTF-8/16,1,0,Paired stores,0.087579,0.09,4.7645
+Babel UTF-8/16,1,1,SBCL,0.064619,0.06,2.2608
+Babel UTF-8/16,1,2,Second slot,0.160323,0.15,2.2782
+Babel UTF-8/16,2,0,SBCL,0.064383,0.06,2.3
+Babel UTF-8/16,2,1,Paired stores,0.161637,0.16,2.3
+Babel UTF-8/16,2,2,Second slot,0.163259,0.17,2.2506
+Babel UTF-8/16,3,0,SBCL,0.060911,0.06,2.2409
+Babel UTF-8/16,3,1,Second slot,0.158876,0.15,2.3
+Babel UTF-8/16,3,2,Paired stores,0.159126,0.16,2.3
+Babel UTF-8/16,4,0,Second slot,0.159686,0.16,2.2592
+Babel UTF-8/16,4,1,SBCL,0.062343,0.06,2.3
+Babel UTF-8/16,4,2,Paired stores,0.159888,0.15,2.2688
+Babel UTF-8/16,5,0,Second slot,0.159101,0.16,2.2758
+Babel UTF-8/16,5,1,Paired stores,0.159419,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.062335,0.06,2.3
+Babel UTF-8/16,6,0,Paired stores,0.160792,0.16,2.3
+Babel UTF-8/16,6,1,Second slot,0.161097,0.16,2.2807
+Babel UTF-8/16,6,2,SBCL,0.063298,0.06,2.1483
+Babel UTF-8/16,7,0,Paired stores,0.159301,0.16,2.2774
+Babel UTF-8/16,7,1,SBCL,0.059959,0.06,2.1522
+Babel UTF-8/16,7,2,Second slot,0.159318,0.16,2.2354
+Babel UTF-8/16,8,0,SBCL,0.077647,0.06,2.3
+Babel UTF-8/16,8,1,Paired stores,0.159367,0.16,2.3
+Babel UTF-8/16,8,2,Second slot,0.159353,0.16,2.3
+CL-JSON A,0,0,Paired stores,2.26773,2.26,2.7862
+CL-JSON A,0,1,Second slot,2.767368,2.76,2.3
+CL-JSON A,0,2,SBCL,1.429456,1.11,2.2967
+CL-JSON A,1,0,Paired stores,2.485467,2.45,2.5331
+CL-JSON A,1,1,SBCL,1.430953,1.13,2.2993
+CL-JSON A,1,2,Second slot,2.735172,2.72,2.2965
+CL-JSON A,2,0,SBCL,1.270205,0.97,2.6481
+CL-JSON A,2,1,Paired stores,2.4245,2.39,2.5557
+CL-JSON A,2,2,Second slot,2.717144,2.71,2.299
+CL-JSON A,3,0,SBCL,1.426941,1.09,2.2965
+CL-JSON A,3,1,Second slot,2.416104,2.4,2.6557
+CL-JSON A,3,2,Paired stores,2.788782,2.75,2.2993
+CL-JSON A,4,0,Second slot,2.672142,2.67,2.2973
+CL-JSON A,4,1,SBCL,1.428826,1.12,2.3
+CL-JSON A,4,2,Paired stores,2.659853,2.65,2.2987
+CL-JSON A,5,0,Second slot,2.750489,2.73,2.2958
+CL-JSON A,5,1,Paired stores,2.755999,2.7,2.2995
+CL-JSON A,5,2,SBCL,1.424063,1.12,2.2938
+CL-JSON B,0,0,SBCL,1.444673,1.15,2.2637
+CL-JSON B,0,1,Second slot,2.482436,2.47,2.6471
+CL-JSON B,0,2,Paired stores,2.776588,2.76,2.2941
+CL-JSON B,1,0,SBCL,1.429937,1.15,2.3
+CL-JSON B,1,1,Paired stores,2.203678,2.19,2.9241
+CL-JSON B,1,2,Second slot,2.556924,2.55,2.5383
+CL-JSON B,2,0,Paired stores,2.737072,2.72,2.3
+CL-JSON B,2,1,SBCL,1.126406,0.86,3.0623
+CL-JSON B,2,2,Second slot,2.760203,2.75,2.3
+CL-JSON B,3,0,Paired stores,2.776531,2.77,2.2988
+CL-JSON B,3,1,Second slot,2.823165,2.81,2.2978
+CL-JSON B,3,2,SBCL,1.43329,1.13,2.2976
+CL-JSON B,4,0,Second slot,2.141783,2.13,2.9864
+CL-JSON B,4,1,Paired stores,2.680261,2.66,2.2987
+CL-JSON B,4,2,SBCL,1.433654,1.11,2.2958
+CL-JSON B,5,0,Second slot,2.811093,2.8,2.2961
+CL-JSON B,5,1,SBCL,1.436533,1.13,2.2983
+CL-JSON B,5,2,Paired stores,2.272088,2.27,2.8386
+CL-PPCRE,0,0,Paired stores,0.431601,0.42,3.9054
+CL-PPCRE,0,1,Second slot,0.770413,0.77,2.2941
+CL-PPCRE,0,2,SBCL,0.209378,0.2,2.3
+CL-PPCRE,1,0,Paired stores,0.750817,0.75,2.2933
+CL-PPCRE,1,1,SBCL,0.211487,0.21,2.2812
+CL-PPCRE,1,2,Second slot,0.768654,0.77,2.2927
+CL-PPCRE,2,0,SBCL,0.212589,0.21,2.3
+CL-PPCRE,2,1,Paired stores,0.750328,0.75,2.2951
+CL-PPCRE,2,2,Second slot,0.764938,0.76,2.2933
+CL-PPCRE,3,0,SBCL,0.211958,0.22,2.2608
+CL-PPCRE,3,1,Second slot,0.770159,0.77,2.2949
+CL-PPCRE,3,2,Paired stores,0.748118,0.74,2.29
+CL-PPCRE,4,0,Second slot,0.766591,0.76,2.2948
+CL-PPCRE,4,1,SBCL,0.21067,0.2,2.3
+CL-PPCRE,4,2,Paired stores,0.750226,0.75,2.2952
+CL-PPCRE,5,0,Second slot,0.76971,0.77,2.2902
+CL-PPCRE,5,1,Paired stores,0.75211,0.75,2.2949
+CL-PPCRE,5,2,SBCL,0.21182,0.21,2.3
+CL-PPCRE,6,0,Paired stores,0.752527,0.75,2.2921
+CL-PPCRE,6,1,Second slot,0.76508,0.76,2.2919
+CL-PPCRE,6,2,SBCL,0.213247,0.21,2.3
+CL-PPCRE,7,0,Paired stores,0.748528,0.75,2.2951
+CL-PPCRE,7,1,SBCL,0.212559,0.21,2.3
+CL-PPCRE,7,2,Second slot,0.767544,0.76,2.2936
+CL-PPCRE,8,0,SBCL,0.212525,0.21,2.3
+CL-PPCRE,8,1,Paired stores,0.749709,0.74,2.2932
+CL-PPCRE,8,2,Second slot,0.556448,0.56,3.2044
+Restart rows A,0,0,Paired stores,0.01298,0.01,
+Restart rows A,0,1,Second slot,0.013048,0.02,1.8
+Restart rows A,0,2,SBCL,0.003159,0.01,
+Restart rows A,1,0,Paired stores,0.012805,0.01,
+Restart rows A,1,1,SBCL,0.003152,0.0,
+Restart rows A,1,2,Second slot,0.011915,0.01,
+Restart rows A,2,0,SBCL,0.002635,0.0,
+Restart rows A,2,1,Paired stores,0.010128,0.01,2.3
+Restart rows A,2,2,Second slot,0.010158,0.01,
+Restart rows A,3,0,SBCL,0.002555,0.0,
+Restart rows A,3,1,Second slot,0.010204,0.01,
+Restart rows A,3,2,Paired stores,0.010227,0.01,
+Restart rows A,4,0,Second slot,0.010163,0.01,2.3
+Restart rows A,4,1,SBCL,0.002598,0.01,
+Restart rows A,4,2,Paired stores,0.010235,0.01,
+Restart rows A,5,0,Second slot,0.011614,0.01,
+Restart rows A,5,1,Paired stores,0.01144,0.02,
+Restart rows A,5,2,SBCL,0.002507,0.0,
+Restart rows A,6,0,Paired stores,0.010077,0.01,2.3
+Restart rows A,6,1,Second slot,0.01015,0.01,
+Restart rows A,6,2,SBCL,0.002467,0.0,
+Restart rows A,7,0,Paired stores,0.010336,0.01,
+Restart rows A,7,1,SBCL,0.002604,0.0,
+Restart rows A,7,2,Second slot,0.010283,0.01,
+Restart rows A,8,0,SBCL,0.002584,0.0,
+Restart rows A,8,1,Paired stores,0.010319,0.01,2.3
+Restart rows A,8,2,Second slot,0.010202,0.01,
+Restart rows B,0,0,SBCL,0.003304,0.01,
+Restart rows B,0,1,Second slot,0.01321,0.01,1.8
+Restart rows B,0,2,Paired stores,0.009026,0.01,
+Restart rows B,1,0,SBCL,0.001578,0.0,
+Restart rows B,1,1,Paired stores,0.005164,0.0,
+Restart rows B,1,2,Second slot,0.005106,0.01,
+Restart rows B,2,0,Paired stores,0.005109,0.01,
+Restart rows B,2,1,SBCL,0.001404,0.0,
+Restart rows B,2,2,Second slot,0.00511,0.0,
+Restart rows B,3,0,Paired stores,0.005182,0.0,
+Restart rows B,3,1,Second slot,0.005131,0.01,4.8
+Restart rows B,3,2,SBCL,0.001325,0.0,
+Restart rows B,4,0,Second slot,0.00495,0.0,
+Restart rows B,4,1,Paired stores,0.005135,0.01,
+Restart rows B,4,2,SBCL,0.001355,0.0,
+Restart rows B,5,0,Second slot,0.00622,0.01,
+Restart rows B,5,1,SBCL,0.001358,0.0,
+Restart rows B,5,2,Paired stores,0.006177,0.0,
+Restart rows B,6,0,SBCL,0.001388,0.0,
+Restart rows B,6,1,Second slot,0.005115,0.0,
+Restart rows B,6,2,Paired stores,0.005119,0.01,
+Restart rows B,7,0,SBCL,0.00136,0.0,
+Restart rows B,7,1,Paired stores,0.00507,0.0,
+Restart rows B,7,2,Second slot,0.005067,0.01,4.6035
+Restart rows B,8,0,Paired stores,0.005071,0.01,
+Restart rows B,8,1,SBCL,0.001116,0.01,
+Restart rows B,8,2,Second slot,0.004903,0.0,
