@@ -1,0 +1,271 @@
+workload,round,order,build,seconds,main_user_seconds,cpu_mean_ghz
+Babel UTF-8/16,0,0,Plain format,0.173771,0.18,2.15
+Babel UTF-8/16,0,1,Direct branches,0.159048,0.16,2.3
+Babel UTF-8/16,0,2,SBCL,0.075005,0.06,2.2629
+Babel UTF-8/16,1,0,Plain format,0.159003,0.16,2.2632
+Babel UTF-8/16,1,1,SBCL,0.065331,0.06,2.2598
+Babel UTF-8/16,1,2,Direct branches,0.158851,0.16,2.215
+Babel UTF-8/16,2,0,SBCL,0.065028,0.06,2.3
+Babel UTF-8/16,2,1,Plain format,0.161014,0.16,2.2873
+Babel UTF-8/16,2,2,Direct branches,0.161136,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.061287,0.06,2.3
+Babel UTF-8/16,3,1,Direct branches,0.159395,0.16,2.26
+Babel UTF-8/16,3,2,Plain format,0.158908,0.15,2.3
+Babel UTF-8/16,4,0,Direct branches,0.15909,0.15,2.2388
+Babel UTF-8/16,4,1,SBCL,0.062117,0.06,2.2338
+Babel UTF-8/16,4,2,Plain format,0.158967,0.16,2.2995
+Babel UTF-8/16,5,0,Direct branches,0.159177,0.16,2.2335
+Babel UTF-8/16,5,1,Plain format,0.159396,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.063103,0.06,2.3
+Babel UTF-8/16,6,0,Plain format,0.162145,0.16,2.3
+Babel UTF-8/16,6,1,Direct branches,0.160812,0.16,2.2822
+Babel UTF-8/16,6,2,SBCL,0.065399,0.07,2.3
+Babel UTF-8/16,7,0,Plain format,0.159097,0.16,2.3
+Babel UTF-8/16,7,1,SBCL,0.060202,0.06,2.3
+Babel UTF-8/16,7,2,Direct branches,0.159215,0.16,2.2871
+Babel UTF-8/16,8,0,SBCL,0.080359,0.06,2.3
+Babel UTF-8/16,8,1,Plain format,0.159152,0.16,2.3
+Babel UTF-8/16,8,2,Direct branches,0.158881,0.16,2.245
+CL-JSON A,0,0,Plain format,2.57231,2.55,2.5303
+CL-JSON A,0,1,Direct branches,2.619701,2.58,2.4849
+CL-JSON A,0,2,SBCL,1.423741,1.11,2.2898
+CL-JSON A,1,0,Plain format,2.721981,2.72,2.2966
+CL-JSON A,1,1,SBCL,1.412524,1.11,2.2894
+CL-JSON A,1,2,Direct branches,2.289441,2.29,2.7182
+CL-JSON A,2,0,SBCL,1.2797,0.99,2.5897
+CL-JSON A,2,1,Plain format,2.676752,2.66,2.3
+CL-JSON A,2,2,Direct branches,2.647958,2.64,2.2993
+CL-JSON A,3,0,SBCL,1.235087,0.95,2.7957
+CL-JSON A,3,1,Direct branches,2.429417,2.42,2.5534
+CL-JSON A,3,2,Plain format,2.762549,2.76,2.3
+CL-JSON A,4,0,Direct branches,2.454362,2.44,2.4563
+CL-JSON A,4,1,SBCL,1.425393,1.13,2.2985
+CL-JSON A,4,2,Plain format,2.648849,2.64,2.2975
+CL-JSON A,5,0,Direct branches,2.552609,2.55,2.4463
+CL-JSON A,5,1,Plain format,2.728466,2.72,2.2994
+CL-JSON A,5,2,SBCL,1.440533,1.13,2.2916
+CL-JSON B,0,0,SBCL,1.442603,1.11,2.2747
+CL-JSON B,0,1,Direct branches,2.744052,2.7,2.5131
+CL-JSON B,0,2,Plain format,2.845077,2.82,2.2972
+CL-JSON B,1,0,SBCL,1.427405,1.15,2.2943
+CL-JSON B,1,1,Plain format,2.407766,2.4,2.6662
+CL-JSON B,1,2,Direct branches,2.801527,2.8,2.3
+CL-JSON B,2,0,Plain format,2.705169,2.7,2.2941
+CL-JSON B,2,1,SBCL,1.428627,1.09,2.2925
+CL-JSON B,2,2,Direct branches,2.766172,2.75,2.299
+CL-JSON B,3,0,Plain format,2.506508,2.5,2.6415
+CL-JSON B,3,1,Direct branches,2.60049,2.59,2.494
+CL-JSON B,3,2,SBCL,1.414967,1.12,2.2902
+CL-JSON B,4,0,Direct branches,2.71604,2.71,2.3
+CL-JSON B,4,1,Plain format,2.666112,2.65,2.3
+CL-JSON B,4,2,SBCL,1.222675,0.96,2.7976
+CL-JSON B,5,0,Direct branches,2.545271,2.53,2.588
+CL-JSON B,5,1,SBCL,1.414284,1.09,2.2901
+CL-JSON B,5,2,Plain format,2.768427,2.75,2.2981
+CL-JSON C,0,0,Plain format,2.559494,2.51,
+CL-JSON C,0,1,Direct branches,2.67043,2.65,
+CL-JSON C,0,2,SBCL,1.420252,1.09,
+CL-JSON C,1,0,Plain format,2.730535,2.72,
+CL-JSON C,1,1,SBCL,1.418429,1.12,
+CL-JSON C,1,2,Direct branches,2.155702,2.14,
+CL-JSON C,10,0,Direct branches,2.707717,2.7,
+CL-JSON C,10,1,SBCL,0.918039,0.69,
+CL-JSON C,10,2,Plain format,2.579958,2.58,
+CL-JSON C,11,0,Direct branches,2.630542,2.62,
+CL-JSON C,11,1,Plain format,2.753588,2.73,
+CL-JSON C,11,2,SBCL,1.415735,1.11,
+CL-JSON C,2,0,SBCL,1.202956,0.95,
+CL-JSON C,2,1,Plain format,2.557033,2.54,
+CL-JSON C,2,2,Direct branches,2.716872,2.7,
+CL-JSON C,3,0,SBCL,1.412501,1.13,
+CL-JSON C,3,1,Direct branches,2.793576,2.78,
+CL-JSON C,3,2,Plain format,3.429987,2.32,
+CL-JSON C,4,0,Direct branches,1.621698,1.62,
+CL-JSON C,4,1,SBCL,1.018554,0.77,
+CL-JSON C,4,2,Plain format,2.249901,2.24,
+CL-JSON C,5,0,Direct branches,2.753386,2.74,
+CL-JSON C,5,1,Plain format,2.73534,2.72,
+CL-JSON C,5,2,SBCL,1.408539,1.1,
+CL-JSON C,6,0,Plain format,2.626638,2.61,
+CL-JSON C,6,1,Direct branches,2.647015,2.64,
+CL-JSON C,6,2,SBCL,1.416559,1.1,
+CL-JSON C,7,0,Plain format,2.756237,2.75,
+CL-JSON C,7,1,SBCL,1.414714,1.12,
+CL-JSON C,7,2,Direct branches,2.619033,2.61,
+CL-JSON C,8,0,SBCL,1.416088,1.11,
+CL-JSON C,8,1,Plain format,1.820505,1.81,
+CL-JSON C,8,2,Direct branches,2.653722,2.64,
+CL-JSON C,9,0,SBCL,1.422544,1.1,
+CL-JSON C,9,1,Direct branches,2.458454,2.44,
+CL-JSON C,9,2,Plain format,2.728183,2.72,
+CL-JSON D,0,0,Plain format,2.64883,2.6,2.5728
+CL-JSON D,0,1,Direct branches,2.674695,2.65,2.5083
+CL-JSON D,0,2,SBCL,1.447831,1.11,2.2983
+CL-JSON D,1,0,Plain format,2.581329,2.57,2.5363
+CL-JSON D,1,1,SBCL,1.376828,1.1,2.3812
+CL-JSON D,1,2,Direct branches,2.723366,2.72,2.2969
+CL-JSON D,10,0,Direct branches,2.68192,2.67,2.3
+CL-JSON D,10,1,SBCL,1.428373,1.11,2.2907
+CL-JSON D,10,2,Plain format,2.506932,2.5,2.5918
+CL-JSON D,11,0,Direct branches,2.740406,2.73,2.3
+CL-JSON D,11,1,Plain format,2.612794,2.6,2.4932
+CL-JSON D,11,2,SBCL,1.436333,1.11,2.289
+CL-JSON D,2,0,SBCL,1.308498,1.03,2.5723
+CL-JSON D,2,1,Plain format,2.329125,2.32,2.7826
+CL-JSON D,2,2,Direct branches,2.694753,2.68,2.2967
+CL-JSON D,3,0,SBCL,1.424248,1.13,2.2957
+CL-JSON D,3,1,Direct branches,2.054533,2.05,3.1852
+CL-JSON D,3,2,Plain format,2.850023,2.85,2.3
+CL-JSON D,4,0,Direct branches,2.584088,2.57,2.391
+CL-JSON D,4,1,SBCL,1.044549,0.81,3.38
+CL-JSON D,4,2,Plain format,2.532309,2.5,2.498
+CL-JSON D,5,0,Direct branches,2.104085,2.08,3.097
+CL-JSON D,5,1,Plain format,2.297452,2.28,2.8862
+CL-JSON D,5,2,SBCL,1.417432,1.11,2.2948
+CL-JSON D,6,0,Plain format,2.709601,2.7,2.3
+CL-JSON D,6,1,Direct branches,2.444131,2.44,2.5015
+CL-JSON D,6,2,SBCL,1.252827,0.98,2.6787
+CL-JSON D,7,0,Plain format,2.343318,2.34,2.8321
+CL-JSON D,7,1,SBCL,1.418666,1.11,2.2937
+CL-JSON D,7,2,Direct branches,2.764049,2.74,2.2982
+CL-JSON D,8,0,SBCL,1.24998,0.97,2.6807
+CL-JSON D,8,1,Plain format,2.326804,2.31,2.7256
+CL-JSON D,8,2,Direct branches,1.853984,1.85,3.3367
+CL-JSON D,9,0,SBCL,1.298817,1.03,2.5622
+CL-JSON D,9,1,Direct branches,2.734218,2.73,2.3
+CL-JSON D,9,2,Plain format,2.466094,2.46,2.7041
+CL-PPCRE,0,0,Plain format,0.737494,0.74,2.263
+CL-PPCRE,0,1,Direct branches,0.691838,0.69,2.2942
+CL-PPCRE,0,2,SBCL,0.210834,0.21,2.3
+CL-PPCRE,1,0,Plain format,0.730216,0.72,2.2814
+CL-PPCRE,1,1,SBCL,0.211017,0.21,2.3
+CL-PPCRE,1,2,Direct branches,0.694906,0.7,2.2923
+CL-PPCRE,2,0,SBCL,0.211662,0.21,2.3
+CL-PPCRE,2,1,Plain format,0.72348,0.72,2.2969
+CL-PPCRE,2,2,Direct branches,0.448184,0.44,3.6776
+CL-PPCRE,3,0,SBCL,0.212445,0.21,2.3
+CL-PPCRE,3,1,Direct branches,0.619958,0.62,2.709
+CL-PPCRE,3,2,Plain format,0.543141,0.55,2.9811
+CL-PPCRE,4,0,Direct branches,0.588208,0.58,2.748
+CL-PPCRE,4,1,SBCL,0.104583,0.11,4.8
+CL-PPCRE,4,2,Plain format,0.604981,0.6,2.9169
+CL-PPCRE,5,0,Direct branches,0.693287,0.7,2.2936
+CL-PPCRE,5,1,Plain format,0.724333,0.72,2.2962
+CL-PPCRE,5,2,SBCL,0.212262,0.21,2.3
+CL-PPCRE,6,0,Plain format,0.731509,0.73,2.2973
+CL-PPCRE,6,1,Direct branches,0.697011,0.69,2.2943
+CL-PPCRE,6,2,SBCL,0.211388,0.21,2.27
+CL-PPCRE,7,0,Plain format,0.724209,0.72,2.293
+CL-PPCRE,7,1,SBCL,0.212059,0.21,2.3
+CL-PPCRE,7,2,Direct branches,0.69113,0.69,2.2901
+CL-PPCRE,8,0,SBCL,0.213069,0.21,2.3
+CL-PPCRE,8,1,Plain format,0.730651,0.73,2.2988
+CL-PPCRE,8,2,Direct branches,0.693648,0.69,2.2944
+Filter words A,0,0,Decimal scan,0.035419,0.03,1.8
+Filter words A,0,1,Direct branches,0.028597,0.03,
+Filter words A,0,2,SBCL,0.015574,0.02,2.3
+Filter words A,1,0,Decimal scan,0.027549,0.03,
+Filter words A,1,1,SBCL,0.013227,0.01,2.3
+Filter words A,1,2,Direct branches,0.025681,0.02,
+Filter words A,2,0,SBCL,0.013426,0.01,
+Filter words A,2,1,Decimal scan,0.027799,0.03,2.3
+Filter words A,2,2,Direct branches,0.025912,0.03,
+Filter words A,3,0,SBCL,0.015071,0.02,2.3
+Filter words A,3,1,Direct branches,0.025791,0.03,
+Filter words A,3,2,Decimal scan,0.02784,0.02,2.2762
+Filter words A,4,0,Direct branches,0.02577,0.02,
+Filter words A,4,1,SBCL,0.013405,0.01,2.3
+Filter words A,4,2,Decimal scan,0.027836,0.03,
+Filter words A,5,0,Direct branches,0.036204,0.03,2.3
+Filter words A,5,1,Decimal scan,0.038505,0.03,2.2872
+Filter words A,5,2,SBCL,0.015428,0.01,
+Filter words A,6,0,Decimal scan,0.027939,0.03,
+Filter words A,6,1,Direct branches,0.025957,0.03,2.2794
+Filter words A,6,2,SBCL,0.013282,0.02,
+Filter words A,7,0,Decimal scan,0.027517,0.03,2.2893
+Filter words A,7,1,SBCL,0.014121,0.01,
+Filter words A,7,2,Direct branches,0.02545,0.02,2.3
+Filter words A,8,0,SBCL,0.015101,0.02,
+Filter words A,8,1,Decimal scan,0.02748,0.02,
+Filter words A,8,2,Direct branches,0.025923,0.03,2.3
+Filter words B,0,0,SBCL,0.020086,0.02,1.8
+Filter words B,0,1,Direct branches,0.033238,0.03,
+Filter words B,0,2,Decimal scan,0.030234,0.03,2.1881
+Filter words B,1,0,SBCL,0.01366,0.02,
+Filter words B,1,1,Decimal scan,0.027603,0.03,2.3
+Filter words B,1,2,Direct branches,0.026063,0.03,
+Filter words B,2,0,Decimal scan,0.027748,0.03,2.2919
+Filter words B,2,1,SBCL,0.013593,0.01,
+Filter words B,2,2,Direct branches,0.025995,0.02,2.2872
+Filter words B,3,0,Decimal scan,0.027847,0.02,
+Filter words B,3,1,Direct branches,0.0258,0.03,2.3
+Filter words B,3,2,SBCL,0.01482,0.01,
+Filter words B,4,0,Direct branches,0.025911,0.02,
+Filter words B,4,1,Decimal scan,0.027871,0.03,2.3
+Filter words B,4,2,SBCL,0.013213,0.02,
+Filter words B,5,0,Direct branches,0.036443,0.03,2.2857
+Filter words B,5,1,SBCL,0.014924,0.01,
+Filter words B,5,2,Decimal scan,0.03785,0.03,2.3
+Filter words B,6,0,SBCL,0.013261,0.01,
+Filter words B,6,1,Direct branches,0.025981,0.03,2.3
+Filter words B,6,2,Decimal scan,0.027771,0.03,
+Filter words B,7,0,SBCL,0.013485,0.02,2.3
+Filter words B,7,1,Decimal scan,0.027788,0.02,
+Filter words B,7,2,Direct branches,0.025904,0.02,2.3
+Filter words B,8,0,Decimal scan,0.027624,0.03,
+Filter words B,8,1,SBCL,0.014943,0.01,2.3
+Filter words B,8,2,Direct branches,0.02614,0.03,
+Read fields A,0,0,Plain format,0.058225,0.06,1.8
+Read fields A,0,1,Direct branches,0.03961,0.04,2.3
+Read fields A,0,2,SBCL,0.009339,0.01,
+Read fields A,1,0,Plain format,0.045379,0.04,2.3
+Read fields A,1,1,SBCL,0.009354,0.01,
+Read fields A,1,2,Direct branches,0.038761,0.04,2.3
+Read fields A,2,0,SBCL,0.009357,0.01,
+Read fields A,2,1,Plain format,0.044947,0.05,2.3
+Read fields A,2,2,Direct branches,0.038628,0.04,2.3
+Read fields A,3,0,SBCL,0.009169,0.01,
+Read fields A,3,1,Direct branches,0.038275,0.04,2.3
+Read fields A,3,2,Plain format,0.04537,0.04,2.3
+Read fields A,4,0,Direct branches,0.039083,0.04,2.3
+Read fields A,4,1,SBCL,0.00931,0.01,
+Read fields A,4,2,Plain format,0.04512,0.05,2.3
+Read fields A,5,0,Direct branches,0.038478,0.04,2.3
+Read fields A,5,1,Plain format,0.044844,0.04,
+Read fields A,5,2,SBCL,0.009377,0.01,2.3
+Read fields A,6,0,Plain format,0.044995,0.05,
+Read fields A,6,1,Direct branches,0.038798,0.03,2.3
+Read fields A,6,2,SBCL,0.009051,0.01,
+Read fields A,7,0,Plain format,0.045251,0.04,2.3
+Read fields A,7,1,SBCL,0.009374,0.01,2.3
+Read fields A,7,2,Direct branches,0.038419,0.04,
+Read fields A,8,0,SBCL,0.009334,0.01,2.3
+Read fields A,8,1,Plain format,0.045161,0.05,
+Read fields A,8,2,Direct branches,0.038692,0.04,2.3
+Read fields B,0,0,SBCL,0.011851,0.01,
+Read fields B,0,1,Direct branches,0.034007,0.04,1.8
+Read fields B,0,2,Plain format,0.044457,0.05,2.3
+Read fields B,1,0,SBCL,0.009272,0.01,
+Read fields B,1,1,Plain format,0.044885,0.04,2.3
+Read fields B,1,2,Direct branches,0.039151,0.04,2.3
+Read fields B,2,0,Plain format,0.044518,0.05,2.3
+Read fields B,2,1,SBCL,0.009318,0.01,
+Read fields B,2,2,Direct branches,0.038828,0.04,2.3
+Read fields B,3,0,Plain format,0.044336,0.04,2.3
+Read fields B,3,1,Direct branches,0.038304,0.03,
+Read fields B,3,2,SBCL,0.009324,0.01,2.3
+Read fields B,4,0,Direct branches,0.039159,0.04,
+Read fields B,4,1,Plain format,0.044807,0.04,2.3
+Read fields B,4,2,SBCL,0.009302,0.01,2.3
+Read fields B,5,0,Direct branches,0.039195,0.04,
+Read fields B,5,1,SBCL,0.009155,0.01,
+Read fields B,5,2,Plain format,0.044698,0.05,2.3
+Read fields B,6,0,SBCL,0.009171,0.01,2.3
+Read fields B,6,1,Direct branches,0.038767,0.04,
+Read fields B,6,2,Plain format,0.04499,0.04,2.3
+Read fields B,7,0,SBCL,0.009335,0.01,
+Read fields B,7,1,Plain format,0.044917,0.05,2.2612
+Read fields B,7,2,Direct branches,0.038634,0.04,2.3
+Read fields B,8,0,Plain format,0.044646,0.04,2.3
+Read fields B,8,1,SBCL,0.009305,0.0,
+Read fields B,8,2,Direct branches,0.038751,0.04,2.3

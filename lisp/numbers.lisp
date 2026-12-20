@@ -324,14 +324,22 @@
       (let ((sign (char string i)))
         (cond ((eq sign #\+) (incf i))
               ((eq sign #\-) (setf negative t) (incf i)))))
-    (block digits
-      (loop while (< i limit) do
-        (let ((digit (%digit-char-p (char string i) radix)))
-          (unless digit (return-from digits nil))
-          ;; Accumulate with the requested sign so MIN-FIXNUM fits.
-          (setf value (+ (%product value radix) (if negative (- 0 digit) digit))
-                any t)
-          (incf i))))
+    ;; Select the decimal loop once. Its unsigned range test covers
+    ;; exactly the decimal digits accepted by %DIGIT-CHAR-P.
+    ;; Accumulate with the requested sign so MIN-FIXNUM fits.
+    (if (eql radix 10)
+        (loop while (< i limit) do
+          (let ((digit (- (char-code (char string i)) 48)))
+            (unless (typep digit '(integer 0 9)) (return))
+            (setf value (+ (%product value 10) (if negative (- 0 digit) digit))
+                  any t)
+            (incf i)))
+        (loop while (< i limit) do
+          (let ((digit (%digit-char-p (char string i) radix)))
+            (unless digit (return))
+            (setf value (+ (%product value radix) (if negative (- 0 digit) digit))
+                  any t)
+            (incf i))))
     (unless junk-allowed
       (loop while (and (< i limit) (%integer-space (char string i))) do (incf i))
       (unless (and any (eq i limit)) (error 'parse-error)))

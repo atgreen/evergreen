@@ -1,0 +1,19 @@
+round,order,build,seconds,main_user_seconds
+0,0,SBCL,1.164845,0.89
+0,1,Direct branches,2.775054,2.74
+0,2,Plain format,2.810656,2.76
+1,0,SBCL,1.319953,1.04
+1,1,Plain format,2.564635,2.55
+1,2,Direct branches,2.658029,2.65
+2,0,Plain format,2.193222,2.19
+2,1,SBCL,1.417436,1.1
+2,2,Direct branches,2.616899,2.61
+3,0,Plain format,2.478686,2.47
+3,1,Direct branches,2.691724,2.68
+3,2,SBCL,1.419684,1.13
+4,0,Direct branches,2.575881,2.57
+4,1,Plain format,2.588839,2.58
+4,2,SBCL,1.422525,1.12
+5,0,Direct branches,2.662971,2.65
+5,1,SBCL,1.286771,1.01
+5,2,Plain format,2.682602,2.67

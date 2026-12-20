@@ -1,0 +1,4 @@
+launch,baseline,candidate,paired_pct_saved,lo95,hi95
+B,Plain format,Decimal scan,0.905467,0.168651,1.355165
+B,Decimal scan,Direct branches,-0.747154,-2.303116,-0.241881
+B,Plain format,Direct branches,0.590014,-2.130581,0.666784

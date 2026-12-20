@@ -1,0 +1,55 @@
+workload,round,order,build,seconds,main_user_seconds,cpu2_mean_ghz
+Filter words A,0,0,Decimal scan,0.035386,0.04,1.8
+Filter words A,0,1,Direct compare,0.030767,0.03,
+Filter words A,0,2,SBCL,0.015822,0.01,2.3
+Filter words A,1,0,Decimal scan,0.027296,0.02,
+Filter words A,1,1,SBCL,0.013314,0.01,2.3
+Filter words A,1,2,Direct compare,0.027519,0.03,
+Filter words A,2,0,SBCL,0.01337,0.02,
+Filter words A,2,1,Decimal scan,0.027838,0.03,2.3
+Filter words A,2,2,Direct compare,0.027698,0.03,2.2879
+Filter words A,3,0,SBCL,0.014778,0.01,
+Filter words A,3,1,Direct compare,0.027533,0.02,
+Filter words A,3,2,Decimal scan,0.027494,0.03,2.3
+Filter words A,4,0,Direct compare,0.027607,0.03,
+Filter words A,4,1,SBCL,0.01353,0.02,2.2402
+Filter words A,4,2,Decimal scan,0.02807,0.03,
+Filter words A,5,0,Direct compare,0.037268,0.03,2.3
+Filter words A,5,1,Decimal scan,0.037707,0.03,2.3
+Filter words A,5,2,SBCL,0.014928,0.01,
+Filter words A,6,0,Decimal scan,0.027457,0.02,2.3
+Filter words A,6,1,Direct compare,0.027447,0.03,
+Filter words A,6,2,SBCL,0.013638,0.01,
+Filter words A,7,0,Decimal scan,0.027555,0.03,2.3
+Filter words A,7,1,SBCL,0.013298,0.02,
+Filter words A,7,2,Direct compare,0.027757,0.03,2.3
+Filter words A,8,0,SBCL,0.014914,0.01,
+Filter words A,8,1,Decimal scan,0.027496,0.03,2.3
+Filter words A,8,2,Direct compare,0.027732,0.02,
+Filter words B,0,0,SBCL,0.019496,0.02,
+Filter words B,0,1,Direct compare,0.034924,0.03,1.8
+Filter words B,0,2,Decimal scan,0.028497,0.03,2.3
+Filter words B,1,0,SBCL,0.013431,0.01,
+Filter words B,1,1,Decimal scan,0.028202,0.03,2.3
+Filter words B,1,2,Direct compare,0.027752,0.03,
+Filter words B,2,0,Decimal scan,0.028479,0.03,2.2898
+Filter words B,2,1,SBCL,0.013676,0.01,
+Filter words B,2,2,Direct compare,0.027835,0.03,2.3
+Filter words B,3,0,Decimal scan,0.028563,0.03,
+Filter words B,3,1,Direct compare,0.028095,0.03,2.3
+Filter words B,3,2,SBCL,0.014721,0.02,
+Filter words B,4,0,Direct compare,0.027389,0.02,2.3
+Filter words B,4,1,Decimal scan,0.028528,0.03,
+Filter words B,4,2,SBCL,0.013281,0.01,
+Filter words B,5,0,Direct compare,0.038765,0.03,2.3
+Filter words B,5,1,SBCL,0.01456,0.01,
+Filter words B,5,2,Decimal scan,0.039678,0.03,2.1552
+Filter words B,6,0,SBCL,0.013254,0.02,2.3
+Filter words B,6,1,Direct compare,0.027971,0.03,
+Filter words B,6,2,Decimal scan,0.028453,0.02,2.3
+Filter words B,7,0,SBCL,0.013423,0.01,
+Filter words B,7,1,Decimal scan,0.028737,0.03,2.3
+Filter words B,7,2,Direct compare,0.028158,0.03,
+Filter words B,8,0,Decimal scan,0.028602,0.03,2.3
+Filter words B,8,1,SBCL,0.015043,0.01,
+Filter words B,8,2,Direct compare,0.027916,0.03,2.3

@@ -3050,10 +3050,17 @@
                (store-home dst 0)))
             (:branch-eq
              (destructuring-bind (a b target) operands
-               (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
-                 (load-home 0 a)
-                 (load-home 2 b)
-                 (emit #x48 #x39 #xd0))
+               ;; A preceding literal leaves its value in RAX. Equality
+               ;; is symmetric, so compare the other home in place even
+               ;; when the literal is the right operand.
+               (cond ((and shuffle (funcall shuffle :compare id c #'load-home #'store-home)))
+                     ((and rax-home (= (pc c) rax-end)
+                           (or (eql a rax-home) (eql b rax-home)))
+                      (move-home #x3b 0 (if (eql a rax-home) b a)))
+                     (t
+                      (load-home 0 a)
+                      (load-home 2 b)
+                      (emit #x48 #x39 #xd0)))
                (equality-branch target id)))
             (:branch-nil
              (destructuring-bind (src target) operands
@@ -3570,7 +3577,8 @@
           (setf rax-home
                 (and (not shuffle) (not direct) (or (not selected) (zerop (hash-table-count selected)))
                      (not deferred-literal)
-                     (member op '(:symbol :literal :string :constant :nil))
+                     (or (member op '(:symbol :literal :string :constant :nil))
+                         (and (eq op :character) (eq (second (car remaining)) :branch-eq)))
                      (member (second (car remaining))
                              '(:copy :branch-nil :branch-eq :call :tag-test :fixnum-test :return :add :sub))
                      (first operands)))

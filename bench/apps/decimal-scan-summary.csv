@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Read fields A,9,Plain format,Decimal scan,0.044894,0.039486,0.009371,4.213638,11.765492,11.64494,13.185146,15.223939,12.197489,16.134727,20.613293
+Read fields B,9,Plain format,Decimal scan,0.045096,0.039652,0.009311,4.258619,11.93761,11.375397,12.210731,15.213078,11.433268,16.134727,20.613293
+CL-JSON A,6,Plain format,Decimal scan,2.650231,2.612593,1.275576,2.048167,1.941131,-4.999637,11.25015,2.737996,1.459247,1.98114,2.807633
+CL-JSON B,6,Plain format,Decimal scan,2.663799,2.68433,1.339876,2.003416,-0.940934,-4.588646,6.996306,-1.550733,0.090363,-1.273161,-2.0865
+CL-PPCRE,9,Plain format,Decimal scan,0.701387,0.720512,0.211057,3.413827,-2.777564,-3.062117,-2.407859,-3.900434,-2.669896,-0.522142,-0.840206
+Babel UTF-8/16,9,Plain format,Decimal scan,0.159025,0.15902,0.064649,2.459744,0.003144,-0.46213,0.878003,0.005298,0.171385,-0.00033,-0.008273
