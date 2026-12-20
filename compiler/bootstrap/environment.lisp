@@ -1509,6 +1509,21 @@
                              ((equal element '(unsigned-byte 8)) :octets))
                        (rest options))))))))
 
+(defun transform-default-search (form env)
+  ;; The compiler expander has ruled out local bindings and NOTINLINE.
+  ;; The two required arguments are both data, even when they are symbols.
+  (let* ((s (environment-session env))
+         (seq (world-sequence-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (fn (call-name s form)))
+    (if (and seq (= (length args) 2))
+        (cons (intern (cond ((eq fn (standard-name s "MEMBER")) "%MEMBER-DEFAULT")
+                            ((eq fn (standard-name s "ASSOC")) "%ASSOC-DEFAULT")
+                            ((eq fn (standard-name s "RASSOC")) "%RASSOC-EQ")
+                            (t (return-from transform-default-search form))) seq)
+              args)
+        form)))
+
 (defun transform-apply-sequence (form env)
   (let* ((s (environment-session env))
          (sequences (world-sequence-package (session-world s)))
@@ -1765,6 +1780,8 @@
     (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
+  (dolist (name '("MEMBER" "ASSOC" "RASSOC"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-default-search))
   (setf (gethash (standard-name s "APPLY") (session-compiler-macros s)) #'transform-apply-sequence)
   (dolist (name '("UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-case-test))

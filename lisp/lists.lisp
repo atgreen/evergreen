@@ -128,16 +128,33 @@
 (defun %rassoc-if (pred alist &key key) (%assoc-scan pred alist key t nil))
 (defun %rassoc-if-not (pred alist &key key) (%assoc-scan pred alist key t t))
 
+;; With no key or test, EQ implements EQL for all but boxed numbers.
+;; Keep the general searches for numbers with multiple representations.
+(defun %member-default (item list)
+  (when (and (not (characterp item)) (not (typep item 'fixnum)) (numberp item))
+    (return-from %member-default (%member item list)))
+  (loop while list do
+    (when (eq item (car list)) (return-from %member-default list))
+    (setf list (cdr list)))
+  nil)
+
+(defun %assoc-default (item alist)
+  (when (and (not (characterp item)) (not (typep item 'fixnum)) (numberp item))
+    (return-from %assoc-default (%assoc item alist)))
+  (dolist (pair alist)
+    (when (and pair (eq item (car pair)))
+      (return-from %assoc-default pair))))
+
 (defun %rassoc-eq (item alist)
+  (when (and (not (characterp item)) (not (typep item 'fixnum)) (numberp item))
+    ;; Supplying the test selects the general scan even without a key.
+    (return-from %rassoc-eq (%rassoc item alist :test #'eql)))
   (dolist (entry alist)
     (when (and (consp entry) (eq item (cdr entry)))
       (return-from %rassoc-eq entry))))
 
 (defun %rassoc (item alist &key key (test #'eql supplied) (test-not nil negate))
-  ;; EGCL gives each character and fixnum one immediate representation.
-  ;; Only other numbers can be EQL without sharing the same tagged word.
-  (when (and (not supplied) (not negate) (not key)
-             (or (characterp item) (typep item 'fixnum) (not (numberp item))))
+  (when (and (not supplied) (not negate) (not key))
     (return-from %rassoc (%rassoc-eq item alist)))
   (let ((fn (%choose-test test supplied test-not negate)))
     (dolist (entry alist)
