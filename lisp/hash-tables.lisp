@@ -324,7 +324,10 @@
                        (next (svref page (+ at 3))))
                   (multiple-value-bind (alive key value) (%weak-entry mode page at)
                     (if alive
-                        (progn (when collect (push (if keys key value) out))
+                        (progn (when collect
+                                 (if (eq keys :pairs)
+                                     (progn (push key out) (push value out))
+                                     (push (if keys key value) out)))
                                (setf links page slot (+ at 3)))
                         (setf (svref links slot) next
                               (svref page at) nil (svref page (+ at 1)) nil
@@ -626,6 +629,29 @@
                 (let ((page (svref entries (ash entry -10))) (at (logand entry 1023)))
                   (setf (svref result index) (svref page (+ at offset)))
                   (setf index (+ index 1) entry (svref page (+ at 3))))))))))))
+
+(defun %table-pairs (table)
+  ;; One pass collects every key and its value as a fresh list
+  ;; K1 V1 K2 V2 ..., so an iteration needs no lookup per entry.
+  (if (%table-locked-p table)
+      (%call-with-table-lock table (lambda () (%table-pairs-unlocked table)))
+      (%table-pairs-unlocked table)))
+
+(defun %table-pairs-unlocked (table)
+  (when (%table-weakness table)
+    (return-from %table-pairs-unlocked
+      (coerce (%weak-scan table t :pairs) 'list)))
+  (let ((buckets (%table-buckets table)) (entries (%table-entries table)) (result nil))
+    (dotimes (i (length buckets) (nreverse result))
+      (let ((heads (svref buckets i)))
+        (when heads
+          (dotimes (j (length heads))
+            (let ((entry (svref heads j)))
+              (loop while entry do
+                (let ((page (svref entries (ash entry -10))) (at (logand entry 1023)))
+                  (push (svref page (+ at 1)) result)
+                  (push (svref page (+ at 2)) result)
+                  (setf entry (svref page (+ at 3))))))))))))
 
 (defun %hash-table-count (table)
   (if (%table-locked-p table)
