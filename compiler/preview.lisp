@@ -220,6 +220,7 @@
                   (intern "%INPUT-STREAM-TYPE" inputs) (intern "%OUTPUT-STREAM-TYPE" streams)
                   (intern "%INPUT-DIRECTION" inputs) (intern "%INPUT-CLOSED" inputs) (intern "%OUTPUT-CLOSED" streams)
                   (intern "%TABLE-VALUES" hashes)
+                  (intern "%SIGNAL-RUNTIME-ERROR" conditions)
                   (intern "%INSTANCE-P" mop) (intern "%STRUCTURE-LINEAGE" mop)) packages)
     (import (list (intern "%STREAM-ENDPOINT" packages) (intern "%CLOSE-WRAPPER" packages)
                   (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages) (intern "%EMBEDDED-ENTRY" packages)) inputs)

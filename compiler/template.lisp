@@ -624,8 +624,12 @@
 ;;; condition here, in this frame's dynamic context, through the same
 ;;; poll-shaped runtime site (kind 16 + code). A handler's transfer comes
 ;;; back to TRANSFER; an unhandled signal leaves the code, as before.
-(defun emit-pending-conversion (c branch transfer)
-  (when (body-code-runtime-ok c)
+(defun emit-pending-conversion (c branch transfer return-roots)
+  ;; Even in assigned code, transfer edges have canonical homes. A
+  ;; dense frame can be walked during the nested signal. A sparse frame
+  ;; would need a site mask for this extra call. Revocable bodies also
+  ;; require a barrier and an AfterPoll resume for every poll site.
+  (unless (or return-roots (find +return-barrier+ (body-code-fixups c) :key #'second))
     (let ((skip (fresh-label)) (return (fresh-label)))
       (octets c #x49 #x8b #x47 +exec-pending+)    ; mov rax,[r15+pending]
       (octets c #x48 #x85 #xc0)                   ; test rax,rax
@@ -3701,7 +3705,7 @@
                 (find :bind-symbol operations :key #'second)
                 (find :bind-lists operations :key #'second)
                 (find :bind-progv operations :key #'second))
-        (emit-pending-conversion c #'branch transfer)
+        (emit-pending-conversion c #'branch transfer return-roots)
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))
