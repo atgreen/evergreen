@@ -569,6 +569,8 @@
 
 ;;; Merge adjacent runs into alternating scratch vectors. Read active
 ;;; elements once and leave any slots beyond the fill pointer untouched.
+;;; SRC and DST are always fresh simple vectors, so SVREF needs no
+;;; generic array dispatch.
 (defun %sort (seq predicate &key key)
   (let* ((n (length seq)) (width 1) (src (%join :general nil (list seq)))
          (dst (make-array n)))
@@ -581,16 +583,16 @@
               (progn
                 (if (or (eq left mid)
                         (and (not (eq right end))
-                             (let ((a (aref src right)) (b (aref src left)))
+                             (let ((a (svref src right)) (b (svref src left)))
                                (funcall predicate (if key (funcall key a) a)
                                                   (if key (funcall key b) b)))))
-                    (progn (setf (aref dst i) (aref src right)) (setf right (+ right 1)))
-                    (progn (setf (aref dst i) (aref src left)) (setf left (+ left 1))))
+                    (progn (setf (svref dst i) (svref src right)) (setf right (+ right 1)))
+                    (progn (setf (svref dst i) (svref src left)) (setf left (+ left 1))))
                 (setf i (+ i 1))))))
         (let ((tmp src)) (setf src dst) (setf dst tmp))
         (setf width (+ width width))))
     (if (listp seq) (%finish :list src n)
-        (dotimes (i n seq) (setf (aref seq i) (aref src i))))))
+        (dotimes (i n seq) (setf (aref seq i) (svref src i))))))
 
 ;; Adapted from Evergreen lib/boot.lisp. Stop at the end even for a
 ;; large index. Calls through function objects use the same list walk.
