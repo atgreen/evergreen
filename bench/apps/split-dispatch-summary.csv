@@ -1,0 +1,7 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+Validate rows A,9,Stream calls,Split dispatch,0.006676,0.006124,0.001379,4.440899,7.562264,7.309811,9.511684,10.420993,6.577318,3.149682,-2.942236
+Validate rows B,9,Stream calls,Split dispatch,0.006598,0.0061,0.001368,4.459064,6.97181,3.981203,8.435905,9.521989,7.746984,3.149681,-2.942236
+CL-JSON A,6,Stream calls,Split dispatch,2.82934,3.016948,1.421245,2.12275,2.34622,-10.278766,8.601658,-13.323493,3.128269,3.801566,1.605266
+CL-JSON B,6,Stream calls,Split dispatch,2.91827,2.886032,1.312864,2.198272,-2.267107,-9.739152,10.10986,2.008059,-0.351926,1.940472,-2.040172
+CL-PPCRE,9,Stream calls,Split dispatch,0.834072,0.812763,0.211647,3.840182,2.686552,-39.170402,44.610363,3.423545,2.490788,0.882275,-1.458616
+Babel UTF-8/16,9,Stream calls,Split dispatch,0.159911,0.159304,0.061594,2.586356,0.281171,0.017576,15.66445,0.617391,-0.802281,-0.000265,-0.020018

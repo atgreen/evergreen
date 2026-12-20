@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [loop branches](#direct-branches-for-numeric-loops),
+New results appear first. Jump to [runtime handlers](#splitting-runtime-handlers),
+[loop branches](#direct-branches-for-numeric-loops),
 [numeric trials](#numeric-comparisons-and-t2-eligibility),
 [character I/O](#character-io-with-explicit-streams),
 [warmed JSON stacks](#comparing-warmed-json-stacks),
@@ -42,6 +43,72 @@ New results appear first. Jump to [loop branches](#direct-branches-for-numeric-l
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Splitting runtime handlers
+
+![Separate handlers for control and symbol operations](split-dispatch-speed.svg)
+
+**Validating rows took 7–8% less time. CL-JSON showed no consistent
+improvement.** This experiment used the stream-call baseline at
+`25aa692c3`, before the [numeric loop change](#direct-branches-for-numeric-loops).
+The trial stays out of the default build.
+
+In the [warmed JSON profiles](#comparing-warmed-json-stacks), about
+266 ms of EGCL CPU time passed through the control handler. The list
+encoder and string decoder accounted for about 70 and 60 ms of that.
+[SBCL can install a dynamic binding directly](#following-the-control-calls).
+EGCL enters a routine that also handles throws, restarts and cleanup.
+Even a simple operation saves six registers and reserves 1,000 bytes
+before selecting its handler.
+
+The trial split control and symbol operations into separate routines.
+The x86-64 control entry now selects a handler before setting up its
+frame. These excerpts end at the range check.
+
+```asm
+Stream calls                 Split dispatch
+push %rbp                    push %rax
+push %r15                    dec  %edx
+push %r14                    cmp  $0x12,%edx
+push %r13                    ja   0x47e65a
+push %r12
+push %rbx
+sub  $0x3e8,%rsp
+mov  %r8,0x18(%rsp)
+mov  %edx,%r12d
+mov  %rsi,0xb8(%rsp)
+mov  $0x28,%ebp
+lea  -0x15527d(%rip),%r13
+lea  -0x1(%r12),%r14d
+cmp  $0x12,%r14d
+ja   0x4dc47f
+```
+
+* **[Row validation](restart-rows.lisp)** ran `(validate-rows 55000)`
+  in the application package with its checksum enabled. Two fresh
+  launches saved 7.6% and 7.0% in paired rounds, closing 10.4% and
+  9.5% of the gap to SBCL. Calls rose 2.9% while cycles fell 6.6%
+  and 7.7%.
+* **CL-JSON A** went from 2.829 to 3.017 s against 1.421 s for
+  SBCL. That widened the gap by 13.3%. **B** went from 2.918 to
+  2.886 s against 1.313 s, closing 2.0%. The median paired change
+  favored the trial by 2.3% in A and the baseline by 2.3% in B.
+  Both intervals include zero. Cycles fell 3.1% in A and rose 0.4% in B.
+* **CL-PPCRE** went from 834 to 813 ms and used 2.5% fewer cycles.
+  **Babel** went from 159.9 to 159.3 ms and used 0.8% more cycles.
+
+The sampled branch paths in A suggest 1.62 to 1.49 billion instructions
+for control and 1.19 to 0.61 billion for symbol operations, counting
+the selector **and** its handlers. Variable lookup also ran less often
+in this launch, so the shorter entry sequence cannot take credit for
+the entire difference. Control code grew from 7,094 to 11,562 bytes.
+The next question is how often generated code can avoid the call.
+
+The [individual times](split-dispatch-times.csv) rotate all three
+builds on the same shared core after promotion. The [summary](split-dispatch-summary.csv)
+includes paired bootstrap intervals and the fraction of the median
+gap closed. [Two separate counter passes](split-dispatch-counters.csv)
+record the warmup and promotion counts for each build.
 
 ## Direct branches for numeric loops
 
