@@ -143,6 +143,15 @@ with tempfile.TemporaryDirectory() as tmp:
 (egcl-ext:generic-method-profile 'fruit)
 (dotimes (i 32) (fruit *pear*))
 (egcl-ext:generic-method-profile 'fruit)
+(defgeneric mixed-counts (x &optional y))
+(defmethod mixed-counts ((x t) &optional y) y)
+(defmethod mixed-counts ((x character) &optional y) (+ 1 y))
+(dotimes (i 64) (dolist (x '(#\\a "a" :name (a) 3 nil)) (mixed-counts x i)))
+(list (egcl-ext:generic-receiver-profile 'mixed-counts) (egcl-ext:generic-receiver-profile-count 'mixed-counts))
+(defparameter *saved-character* (find-class 'character))
+(progn (setf (find-class 'character) (find-class 'symbol)) (mixed-counts #\\a 9))
+(progn (setf (find-class 'character) *saved-character*) (mixed-counts #\\a 9))
+(list (egcl-ext:generic-receiver-profile 'mixed-counts) (egcl-ext:generic-receiver-profile-count 'mixed-counts))
 """
     p = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True,
@@ -151,6 +160,12 @@ with tempfile.TemporaryDirectory() as tmp:
     stdout, stderr = p.communicate(probe, timeout=60)
     assert not p.returncode and not stderr, (p.returncode, stderr)
     lines = stdout.splitlines()
+    # Count all six receivers but expose only the first four keys.
+    # A warm hit must follow a live class replacement to a different key.
+    mixed = lines[-9:]
+    lines = lines[:-9]
+    assert mixed[4] == "(((CHARACTER 64) (STRING 64) (SYMBOL 64) (CONS 64)) 384)", mixed
+    assert mixed[6:] == ["10", "10", "(((CHARACTER 65) (STRING 64) (SYMBOL 65) (CONS 64)) 386)"], mixed
     assert lines[:3] == ["SQ", "9", "16"], lines
     assert lines[4:11] == ["(1 2)", "*OLD*", "SQ", "6", "(2 1)", "T", "42"], lines
     assert lines[11] == "1", lines

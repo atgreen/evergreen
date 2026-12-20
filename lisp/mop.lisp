@@ -1103,8 +1103,15 @@
             (let ((new (make-array (length (%primitive-precedences)) :initial-element nil)))
               (when table
                 (dotimes (i (length table)) (setf (svref new i) (svref table i))))
-              (setf (svref new index) (second (car sorted))
-                    table new)))
+              ;; %OBSERVE-RECEIVER already counted this dispatch. Save
+              ;; the matching key slot as a hint and retain the live
+              ;; class vector so SETF FIND-CLASS can invalidate the hit.
+              (let* ((classes (cdr (%class-registry)))
+                     (class (svref classes index))
+                     (key (loop for i from 3 to 6
+                                when (eq class (svref profile i)) return i)))
+                (setf (svref new index) (vector (second (car sorted)) classes key)
+                      table new))))
           (setf (svref profile 14)
                 (list* owner excluded table (cons classes sorted) entries)))))
     sorted))
@@ -1609,15 +1616,19 @@
     (when (and history (eq methods (car history)) (third history)
                (not (and (second history) (%excluded-receiver-p a (second history)))))
       (let* ((index (%primitive-index a))
-             (fn (and index (svref (third history) index))))
-        (when fn
+             (entry (and index (svref (third history) index))))
+        (when entry
           ;; A hit already classified A. Read the live class slot and
           ;; fall back if SETF FIND-CLASS or method replacement invalidated it.
-          (let ((class (svref (cdr (%class-registry)) index)))
+          (let ((class (svref (svref entry 1) index)) (key (svref entry 2)))
             (if (and class (eq methods (svref profile 0)))
-                (progn (incf (svref profile 1)) (%observe-class profile class))
+                (progn
+                  (incf (svref profile 1))
+                  (if (and key (eq class (svref profile key)))
+                      (incf (svref profile (+ 4 key)))
+                      (%observe-class profile class)))
                 (%observe-receiver profile methods a)))
-          fn)))))
+          (svref entry 0))))))
 
 (defun %dispatch (name state args profile)
   (when (consp (fourth (car (cdr state))))

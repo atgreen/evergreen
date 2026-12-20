@@ -14,11 +14,13 @@ milestone. CL-PPCRE retired 1.78% more. No warmed diagnostic request
 recorded a deoptimization.
 
 This chart covers [PR #1598](https://github.com/atgreen/evergreen/pull/1598).
-The filter retry below came later. The full-suite charts run from newest
+The filter retry and receiver cache measurements below came later. The full-suite charts run from newest
 to oldest.
 
 ### Focused T2 measurements
 
+- [Primitive receiver counts](../dispatch/README.md) compares CL-JSON,
+  YASON and six receiver types after removing repeated registry lookups.
 - [Filter response after a change to doubles](response.md) follows the
   first eight exits through reoptimization and compares the active loop
   with SBCL.
