@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Direct comparisons,0.106088,0.11,3.3
+Babel UTF-8/16,0,1,T2 eligibility,0.079079,0.08,4.7063
+Babel UTF-8/16,0,2,SBCL,0.041797,0.02,4.5918
+Babel UTF-8/16,1,0,Direct comparisons,0.079093,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.035496,0.04,4.6536
+Babel UTF-8/16,1,2,T2 eligibility,0.078585,0.08,4.7284
+Babel UTF-8/16,2,0,SBCL,0.035369,0.03,4.5972
+Babel UTF-8/16,2,1,Direct comparisons,0.08036,0.08,4.6978
+Babel UTF-8/16,2,2,T2 eligibility,0.120829,0.12,2.3
+Babel UTF-8/16,3,0,SBCL,0.032196,0.03,4.5769
+Babel UTF-8/16,3,1,T2 eligibility,0.07888,0.08,4.6682
+Babel UTF-8/16,3,2,Direct comparisons,0.078741,0.08,4.7526
+Babel UTF-8/16,4,0,T2 eligibility,0.0788,0.08,4.7008
+Babel UTF-8/16,4,1,SBCL,0.033562,0.03,
+Babel UTF-8/16,4,2,Direct comparisons,0.078876,0.08,4.8
+Babel UTF-8/16,5,0,T2 eligibility,0.08993,0.09,3.55
+Babel UTF-8/16,5,1,Direct comparisons,0.160014,0.15,2.3
+Babel UTF-8/16,5,2,SBCL,0.065243,0.07,2.2625
+Babel UTF-8/16,6,0,Direct comparisons,0.161769,0.17,2.3
+Babel UTF-8/16,6,1,T2 eligibility,0.161475,0.16,2.3
+Babel UTF-8/16,6,2,SBCL,0.066904,0.06,2.3
+Babel UTF-8/16,7,0,Direct comparisons,0.159572,0.15,2.3
+Babel UTF-8/16,7,1,SBCL,0.063672,0.06,2.187
+Babel UTF-8/16,7,2,T2 eligibility,0.160024,0.16,2.3
+Babel UTF-8/16,8,0,SBCL,0.077996,0.06,2.2771
+Babel UTF-8/16,8,1,Direct comparisons,0.16026,0.16,2.3
+Babel UTF-8/16,8,2,T2 eligibility,0.159621,0.15,2.3
+CL-JSON A,0,0,Direct comparisons,2.777787,2.75,2.6523
+CL-JSON A,0,1,T2 eligibility,2.670194,2.65,2.707
+CL-JSON A,0,2,SBCL,1.029976,0.8,3.5439
+CL-JSON A,1,0,Direct comparisons,3.133074,3.12,2.2993
+CL-JSON A,1,1,SBCL,0.978757,0.76,3.6931
+CL-JSON A,1,2,T2 eligibility,3.083914,3.08,2.2997
+CL-JSON A,2,0,SBCL,1.409327,1.1,2.2886
+CL-JSON A,2,1,Direct comparisons,3.115723,3.1,2.3
+CL-JSON A,2,2,T2 eligibility,2.854225,2.84,2.4744
+CL-JSON A,3,0,SBCL,1.422953,1.13,2.2915
+CL-JSON A,3,1,T2 eligibility,1.886151,1.88,3.9134
+CL-JSON A,3,2,Direct comparisons,3.006051,3.0,2.4204
+CL-JSON A,4,0,T2 eligibility,2.84738,2.83,2.4697
+CL-JSON A,4,1,SBCL,1.421627,1.11,2.3
+CL-JSON A,4,2,Direct comparisons,3.069892,3.05,2.3
+CL-JSON A,5,0,T2 eligibility,3.096127,3.09,2.2973
+CL-JSON A,5,1,Direct comparisons,2.589367,2.55,2.8716
+CL-JSON A,5,2,SBCL,1.336332,1.03,2.4878
+CL-JSON B,0,0,SBCL,1.191829,0.92,2.9836
+CL-JSON B,0,1,T2 eligibility,3.176313,3.14,2.2993
+CL-JSON B,0,2,Direct comparisons,2.046188,2.03,3.5982
+CL-JSON B,1,0,SBCL,1.273956,1.01,2.6722
+CL-JSON B,1,1,Direct comparisons,3.095547,3.08,2.2972
+CL-JSON B,1,2,T2 eligibility,3.137002,3.12,2.3
+CL-JSON B,2,0,Direct comparisons,2.503224,2.49,2.8471
+CL-JSON B,2,1,SBCL,1.425085,1.11,2.2952
+CL-JSON B,2,2,T2 eligibility,2.935181,2.92,2.425
+CL-JSON B,3,0,Direct comparisons,3.141915,3.13,2.293
+CL-JSON B,3,1,T2 eligibility,2.957569,2.95,2.5065
+CL-JSON B,3,2,SBCL,1.428274,1.13,2.2924
+CL-JSON B,4,0,T2 eligibility,2.902816,2.89,2.4661
+CL-JSON B,4,1,Direct comparisons,3.032029,3.02,2.2999
+CL-JSON B,4,2,SBCL,1.428479,1.11,2.2928
+CL-JSON B,5,0,T2 eligibility,2.065517,2.06,3.6054
+CL-JSON B,5,1,SBCL,1.259318,1.02,2.6867
+CL-JSON B,5,2,Direct comparisons,3.049823,3.04,2.3417
+CL-PPCRE,0,0,Direct comparisons,0.408178,0.41,4.4372
+CL-PPCRE,0,1,T2 eligibility,0.684904,0.68,2.8295
+CL-PPCRE,0,2,SBCL,0.208548,0.2,2.3
+CL-PPCRE,1,0,Direct comparisons,0.80914,0.8,2.293
+CL-PPCRE,1,1,SBCL,0.210971,0.21,2.3
+CL-PPCRE,1,2,T2 eligibility,0.821425,0.82,2.2968
+CL-PPCRE,2,0,SBCL,0.212195,0.21,2.3
+CL-PPCRE,2,1,Direct comparisons,0.819369,0.82,2.2914
+CL-PPCRE,2,2,T2 eligibility,0.822176,0.82,2.2903
+CL-PPCRE,3,0,SBCL,0.211628,0.21,2.287
+CL-PPCRE,3,1,T2 eligibility,0.820421,0.81,2.2985
+CL-PPCRE,3,2,Direct comparisons,0.814935,0.81,2.2925
+CL-PPCRE,4,0,T2 eligibility,0.821219,0.82,2.2974
+CL-PPCRE,4,1,SBCL,0.209216,0.21,2.3
+CL-PPCRE,4,2,Direct comparisons,0.816092,0.81,2.298
+CL-PPCRE,5,0,T2 eligibility,0.820937,0.82,2.2981
+CL-PPCRE,5,1,Direct comparisons,0.812005,0.81,2.2929
+CL-PPCRE,5,2,SBCL,0.212333,0.21,2.3
+CL-PPCRE,6,0,Direct comparisons,0.816625,0.81,2.2942
+CL-PPCRE,6,1,T2 eligibility,0.822783,0.82,2.2965
+CL-PPCRE,6,2,SBCL,0.211892,0.21,2.3
+CL-PPCRE,7,0,Direct comparisons,0.81813,0.82,2.2864
+CL-PPCRE,7,1,SBCL,0.212217,0.22,2.3
+CL-PPCRE,7,2,T2 eligibility,0.823821,0.82,2.2956
+CL-PPCRE,8,0,SBCL,0.212196,0.2,2.3
+CL-PPCRE,8,1,Direct comparisons,0.818557,0.81,2.2958
+CL-PPCRE,8,2,T2 eligibility,0.822194,0.82,2.297
+Parse fields A,0,0,Direct comparisons,0.03827,0.04,1.8
+Parse fields A,0,1,T2 eligibility,0.02267,0.02,
+Parse fields A,0,2,SBCL,0.004612,0.01,4.3432
+Parse fields A,1,0,Direct comparisons,0.022741,0.03,
+Parse fields A,1,1,SBCL,0.004578,0.0,
+Parse fields A,1,2,T2 eligibility,0.022482,0.02,4.8
+Parse fields A,2,0,SBCL,0.004386,0.01,
+Parse fields A,2,1,Direct comparisons,0.023295,0.02,
+Parse fields A,2,2,T2 eligibility,0.022426,0.02,4.8
+Parse fields A,3,0,SBCL,0.004625,0.0,
+Parse fields A,3,1,T2 eligibility,0.022588,0.03,
+Parse fields A,3,2,Direct comparisons,0.023469,0.02,4.8
+Parse fields A,4,0,T2 eligibility,0.022563,0.02,
+Parse fields A,4,1,SBCL,0.004745,0.0,
+Parse fields A,4,2,Direct comparisons,0.023082,0.02,4.8
+Parse fields A,5,0,T2 eligibility,0.022381,0.02,
+Parse fields A,5,1,Direct comparisons,0.023876,0.03,4.8
+Parse fields A,5,2,SBCL,0.004671,0.01,
+Parse fields A,6,0,Direct comparisons,0.023119,0.02,
+Parse fields A,6,1,T2 eligibility,0.022339,0.02,4.8
+Parse fields A,6,2,SBCL,0.004599,0.0,
+Parse fields A,7,0,Direct comparisons,0.023157,0.02,
+Parse fields A,7,1,SBCL,0.004584,0.01,
+Parse fields A,7,2,T2 eligibility,0.0225,0.03,4.8
+Parse fields A,8,0,SBCL,0.004592,0.0,
+Parse fields A,8,1,Direct comparisons,0.023051,0.03,
+Parse fields A,8,2,T2 eligibility,0.03109,0.03,4.8
+Parse fields B,0,0,SBCL,0.012566,0.01,
+Parse fields B,0,1,T2 eligibility,0.032033,0.03,1.8588
+Parse fields B,0,2,Direct comparisons,0.022987,0.03,
+Parse fields B,1,0,SBCL,0.004571,0.0,4.1463
+Parse fields B,1,1,Direct comparisons,0.02327,0.02,
+Parse fields B,1,2,T2 eligibility,0.024626,0.03,4.7864
+Parse fields B,2,0,Direct comparisons,0.023052,0.02,
+Parse fields B,2,1,SBCL,0.004604,0.01,
+Parse fields B,2,2,T2 eligibility,0.024732,0.02,4.8
+Parse fields B,3,0,Direct comparisons,0.023329,0.02,
+Parse fields B,3,1,T2 eligibility,0.024483,0.02,4.8
+Parse fields B,3,2,SBCL,0.004655,0.0,
+Parse fields B,4,0,T2 eligibility,0.024679,0.03,
+Parse fields B,4,1,Direct comparisons,0.023148,0.03,4.8
+Parse fields B,4,2,SBCL,0.004532,0.01,
+Parse fields B,5,0,T2 eligibility,0.024746,0.02,
+Parse fields B,5,1,SBCL,0.0046,0.0,
+Parse fields B,5,2,Direct comparisons,0.022992,0.02,4.8
+Parse fields B,6,0,SBCL,0.004665,0.01,
+Parse fields B,6,1,T2 eligibility,0.024898,0.03,
+Parse fields B,6,2,Direct comparisons,0.023375,0.02,4.8
+Parse fields B,7,0,SBCL,0.004575,0.0,
+Parse fields B,7,1,Direct comparisons,0.022791,0.03,
+Parse fields B,7,2,T2 eligibility,0.024503,0.02,4.8
+Parse fields B,8,0,Direct comparisons,0.023435,0.02,
+Parse fields B,8,1,SBCL,0.004626,0.01,
+Parse fields B,8,2,T2 eligibility,0.024854,0.03,4.8

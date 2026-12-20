@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [character I/O](#character-io-with-explicit-streams),
+New results appear first. Jump to [numeric trials](#numeric-comparisons-and-t2-eligibility),
+[character I/O](#character-io-with-explicit-streams),
 [warmed JSON stacks](#comparing-warmed-json-stacks),
 [string copying](#separating-string-copying-from-runtime-changes),
 [runtime dispatch](#runtime-dispatch-and-character-conversion),
@@ -40,6 +41,95 @@ New results appear first. Jump to [character I/O](#character-io-with-explicit-st
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Numeric comparisons and T2 eligibility
+
+**Two private trials left CL-JSON above twice SBCL's time.**
+Both use the [same warmed workloads](#timing-conditions-and-raw-results).
+The [matched stacks](#comparing-warmed-json-stacks) attributed 265 ms
+to parsing numbers in EGCL and 31 ms in SBCL. Only 57 ms of EGCL's
+roughly 3 s request ran under `PARSE-INTEGER`. Even matching SBCL's
+3 ms there would recover less than 2% of the whole request.
+
+### Branching directly on a comparison
+
+![Warmed numeric comparison experiment](numeric-comparison-speed.svg)
+
+The numeric library asked a helper for the three-way ordering of
+two real numbers and tested whether that result was −1. Branch
+sampling estimates about five million entries to the helper in one
+JSON request. Using ordinary binary `<` lets the compiler branch on
+the comparison and retain the general real-number fallback.
+
+The independent [fixed-column reader](read-fields.lisp) parses a
+year, a station number and a signed offset. Each request checks
+32,768 sums across four rows. Its time fell **32%** in both launches,
+closing 37–38% of the gap with SBCL. It executed 45% fewer machine
+calls and 27% fewer instructions. It still took five times as long
+as SBCL.
+
+**JSON got slower.** Medians rose from 2.76 to 3.02 s and from 2.69
+to 3.01 s, widening the gap by 20% and 25%. The paired estimates were
+about 10% slower in both launches. Both intervals include zero.
+The original build ran at higher sampled frequencies in both launches.
+Cycles fell by less than 1% in separate counter runs. CL-PPCRE moved
+from 826 to 815 ms and Babel changed by less than 0.1 ms.
+
+### Letting T2 compile the parser
+
+![Warmed numeric helper promotion experiment](numeric-promotion-speed.svg)
+
+The second experiment starts from the **direct comparison trial**.
+It retains bounded numeric routines that read characters or their codes
+and compare real numbers. Both `%PARSE-INTEGER` and `%DIGIT-CHAR-P`
+reached T2 under the usual heat threshold. All 44 JSON functions
+remained in T2. The field reader executed another 6.7% fewer instructions
+but made the same number of calls. It sped up in A and slowed down in B.
+
+JSON medians improved from 3.04 to 2.85 s and from 3.04 to 2.95 s,
+closing 11% and 6% of the remaining gap in these launches. Neither
+paired interval excludes zero. Cycles fell 2.5% in A and rose 1.3%
+in B. The result was **2.08× and 2.18× SBCL**. CL-PPCRE slowed
+from 816 to 821 ms, with a 0.7% paired slowdown. Babel medians of
+106 and 90 ms conceal large clock changes between requests. The
+median paired saving was just 0.18% and its interval includes zero.
+
+### What runs for each digit
+
+The two columns show instructions sampled in the installed digit
+loops. Hexadecimal offsets are relative to the function entry.
+The excerpts omit intervening instructions.
+
+```asm
+EGCL T2 %PARSE-INTEGER               SBCL PARSE-INTEGER10
+b7e  cmp   %rdx,%rsi                 3fe  cmp   %r9,%r14
+b81  jge   0x1760                    401  jb    0x370
+ba2  cmp   0x20(%r15),%rdx           37b  mov   1(%r15,%r14,4),%r10d
+ba6  je    0x1750                    4e4  lea   -0x30(%r9),%rdi
+c81  call  *5(%rax)                  4e8  cmp   $9,%rdi
+cad  cmp   0x20(%r15),%rsi           4ec  ja    0x44d
+d2b  imul  %rdx,%rax                 3e0  mulq  -0x407(%rip)
+d2f  jo    0x11c0                    3ea  lea   (%rdi,%rax),%r11
+```
+
+EGCL compares the loop index with its limit and then tests the
+boolean against NIL. It calls the digit helper, which checks its
+argument count and validates the radix again. SBCL's short decimal
+path subtracts the code for zero, checks the unsigned result against
+nine and accumulates the value in a register. Its general paths
+handle other inputs.
+
+A and B start fresh processes in opposite orders. Each row rotates
+the request order on CPU 4. The field reader uses 18 warmups and
+two promoted application functions. The other applications keep
+their usual warmup counts. Intervals resample paired rounds 10,000
+times within one launch. Counter passes run separately from elapsed
+measurements. The clock sampler can miss short requests.
+
+| Trial | Individual times | Hardware counters | Paired estimates and gaps |
+| --- | --- | --- | --- |
+| Direct comparisons against [main at 8b44dd51](https://github.com/atgreen/evergreen/commit/8b44dd510c87911dac070a33b152a2acf5107b41) | [Times](numeric-comparison-times.csv) | [Counters](numeric-comparison-counters.csv) | [Summary](numeric-comparison-summary.csv) |
+| T2 eligibility against direct comparisons | [Times](numeric-promotion-times.csv) | [Counters](numeric-promotion-counters.csv) | [Summary](numeric-promotion-summary.csv) |
 
 ## Character I/O with explicit streams
 

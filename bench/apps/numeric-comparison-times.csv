@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Stream calls,0.169826,0.17,2.1333
+Babel UTF-8/16,0,1,Direct comparisons,0.160199,0.16,2.2693
+Babel UTF-8/16,0,2,SBCL,0.074183,0.06,2.141
+Babel UTF-8/16,1,0,Stream calls,0.159772,0.16,2.3
+Babel UTF-8/16,1,1,SBCL,0.06368,0.05,2.3
+Babel UTF-8/16,1,2,Direct comparisons,0.16015,0.15,2.3
+Babel UTF-8/16,2,0,SBCL,0.064262,0.06,2.2402
+Babel UTF-8/16,2,1,Stream calls,0.161721,0.16,2.2712
+Babel UTF-8/16,2,2,Direct comparisons,0.162435,0.17,2.2632
+Babel UTF-8/16,3,0,SBCL,0.05984,0.06,2.1941
+Babel UTF-8/16,3,1,Direct comparisons,0.160225,0.16,2.2975
+Babel UTF-8/16,3,2,Stream calls,0.160204,0.16,2.2405
+Babel UTF-8/16,4,0,Direct comparisons,0.159795,0.15,2.2826
+Babel UTF-8/16,4,1,SBCL,0.061647,0.06,2.3
+Babel UTF-8/16,4,2,Stream calls,0.160023,0.16,2.2716
+Babel UTF-8/16,5,0,Direct comparisons,0.160253,0.16,2.3
+Babel UTF-8/16,5,1,Stream calls,0.160285,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.062135,0.06,2.3
+Babel UTF-8/16,6,0,Stream calls,0.161619,0.16,2.2448
+Babel UTF-8/16,6,1,Direct comparisons,0.161189,0.16,2.2667
+Babel UTF-8/16,6,2,SBCL,0.062555,0.06,2.3
+Babel UTF-8/16,7,0,Stream calls,0.160564,0.16,2.2752
+Babel UTF-8/16,7,1,SBCL,0.050865,0.05,2.3
+Babel UTF-8/16,7,2,Direct comparisons,0.079649,0.08,4.739
+Babel UTF-8/16,8,0,SBCL,0.045285,0.04,4.6283
+Babel UTF-8/16,8,1,Stream calls,0.079357,0.08,4.8
+Babel UTF-8/16,8,2,Direct comparisons,0.133865,0.14,3.0453
+CL-JSON A,0,0,Stream calls,2.641821,2.63,2.7204
+CL-JSON A,0,1,Direct comparisons,3.097969,3.08,2.2971
+CL-JSON A,0,2,SBCL,1.437109,1.11,2.2893
+CL-JSON A,1,0,Stream calls,2.747346,2.73,2.6071
+CL-JSON A,1,1,SBCL,1.425458,1.13,2.2941
+CL-JSON A,1,2,Direct comparisons,3.066171,3.05,2.2955
+CL-JSON A,2,0,SBCL,1.41967,1.1,2.2914
+CL-JSON A,2,1,Stream calls,3.072831,3.07,2.2972
+CL-JSON A,2,2,Direct comparisons,2.81418,2.81,2.5185
+CL-JSON A,3,0,SBCL,1.014118,0.81,3.534
+CL-JSON A,3,1,Direct comparisons,3.110609,3.1,2.2999
+CL-JSON A,3,2,Stream calls,2.763725,2.75,2.6516
+CL-JSON A,4,0,Direct comparisons,2.234187,2.23,3.1409
+CL-JSON A,4,1,SBCL,1.420755,1.12,2.2907
+CL-JSON A,4,2,Stream calls,3.027799,3.02,2.2979
+CL-JSON A,5,0,Direct comparisons,2.971845,2.96,2.4232
+CL-JSON A,5,1,Stream calls,2.728713,2.71,2.6621
+CL-JSON A,5,2,SBCL,0.872594,0.68,4.2748
+CL-JSON B,0,0,SBCL,1.008207,0.78,3.5971
+CL-JSON B,0,1,Direct comparisons,2.183631,2.17,3.3656
+CL-JSON B,0,2,Stream calls,3.136588,3.13,2.2971
+CL-JSON B,1,0,SBCL,1.420394,1.11,2.299
+CL-JSON B,1,1,Stream calls,2.515122,2.5,2.8829
+CL-JSON B,1,2,Direct comparisons,3.054688,3.04,2.2998
+CL-JSON B,2,0,Stream calls,2.252149,2.24,3.221
+CL-JSON B,2,1,SBCL,1.360886,1.08,2.4765
+CL-JSON B,2,2,Direct comparisons,3.034224,3.02,2.2971
+CL-JSON B,3,0,Stream calls,2.87369,2.86,2.5549
+CL-JSON B,3,1,Direct comparisons,2.454691,2.45,2.9881
+CL-JSON B,3,2,SBCL,1.420736,1.12,2.29
+CL-JSON B,4,0,Direct comparisons,2.993655,2.98,2.2973
+CL-JSON B,4,1,Stream calls,3.041166,3.03,2.2996
+CL-JSON B,4,2,SBCL,1.421236,1.11,2.2956
+CL-JSON B,5,0,Direct comparisons,3.072907,3.06,2.2978
+CL-JSON B,5,1,SBCL,1.287141,1.04,2.5633
+CL-JSON B,5,2,Stream calls,1.596065,1.59,4.748
+CL-PPCRE,0,0,Stream calls,0.469409,0.47,3.9934
+CL-PPCRE,0,1,Direct comparisons,0.817976,0.81,2.2928
+CL-PPCRE,0,2,SBCL,0.208595,0.2,2.3
+CL-PPCRE,1,0,Stream calls,0.635032,0.63,3.0633
+CL-PPCRE,1,1,SBCL,0.123213,0.13,3.55
+CL-PPCRE,1,2,Direct comparisons,0.815024,0.81,2.2949
+CL-PPCRE,2,0,SBCL,0.211035,0.2,2.3
+CL-PPCRE,2,1,Stream calls,0.82513,0.82,2.291
+CL-PPCRE,2,2,Direct comparisons,0.813348,0.81,2.2928
+CL-PPCRE,3,0,SBCL,0.211153,0.21,2.3
+CL-PPCRE,3,1,Direct comparisons,0.81276,0.82,2.2938
+CL-PPCRE,3,2,Stream calls,0.826364,0.83,2.2764
+CL-PPCRE,4,0,Direct comparisons,0.818059,0.81,2.2928
+CL-PPCRE,4,1,SBCL,0.210249,0.21,2.3
+CL-PPCRE,4,2,Stream calls,0.828181,0.82,2.2914
+CL-PPCRE,5,0,Direct comparisons,0.817325,0.81,2.2935
+CL-PPCRE,5,1,Stream calls,0.827947,0.83,2.2937
+CL-PPCRE,5,2,SBCL,0.211358,0.21,2.3
+CL-PPCRE,6,0,Stream calls,0.830062,0.82,2.2928
+CL-PPCRE,6,1,Direct comparisons,0.818047,0.82,2.2954
+CL-PPCRE,6,2,SBCL,0.212837,0.21,2.2679
+CL-PPCRE,7,0,Stream calls,0.830074,0.83,2.293
+CL-PPCRE,7,1,SBCL,0.211319,0.21,2.3
+CL-PPCRE,7,2,Direct comparisons,0.660408,0.66,2.8266
+CL-PPCRE,8,0,SBCL,0.106913,0.11,4.8
+CL-PPCRE,8,1,Stream calls,0.607511,0.61,3.1242
+CL-PPCRE,8,2,Direct comparisons,0.621161,0.62,2.9174
+Parse fields A,0,0,Stream calls,0.04883,0.05,1.9153
+Parse fields A,0,1,Direct comparisons,0.023314,0.02,4.8
+Parse fields A,0,2,SBCL,0.004634,0.01,
+Parse fields A,1,0,Stream calls,0.034117,0.03,
+Parse fields A,1,1,SBCL,0.004652,0.0,
+Parse fields A,1,2,Direct comparisons,0.02315,0.03,4.8
+Parse fields A,2,0,SBCL,0.004492,0.0,
+Parse fields A,2,1,Stream calls,0.034199,0.04,4.8
+Parse fields A,2,2,Direct comparisons,0.023073,0.02,
+Parse fields A,3,0,SBCL,0.004632,0.01,
+Parse fields A,3,1,Direct comparisons,0.022907,0.02,4.8
+Parse fields A,3,2,Stream calls,0.034369,0.03,
+Parse fields A,4,0,Direct comparisons,0.023122,0.02,4.8
+Parse fields A,4,1,SBCL,0.00463,0.0,
+Parse fields A,4,2,Stream calls,0.034028,0.04,4.8
+Parse fields A,5,0,Direct comparisons,0.022872,0.03,
+Parse fields A,5,1,Stream calls,0.034188,0.03,4.8
+Parse fields A,5,2,SBCL,0.004656,0.01,
+Parse fields A,6,0,Stream calls,0.034127,0.03,4.8
+Parse fields A,6,1,Direct comparisons,0.022974,0.02,
+Parse fields A,6,2,SBCL,0.004587,0.0,
+Parse fields A,7,0,Stream calls,0.034007,0.04,4.8
+Parse fields A,7,1,SBCL,0.004449,0.01,
+Parse fields A,7,2,Direct comparisons,0.022932,0.02,
+Parse fields A,8,0,SBCL,0.00458,0.0,
+Parse fields A,8,1,Stream calls,0.039894,0.04,4.6209
+Parse fields A,8,2,Direct comparisons,0.048907,0.05,2.3
+Parse fields B,0,0,SBCL,0.01192,0.01,
+Parse fields B,0,1,Direct comparisons,0.030538,0.03,4.332
+Parse fields B,0,2,Stream calls,0.034223,0.04,
+Parse fields B,1,0,SBCL,0.004804,0.01,4.4773
+Parse fields B,1,1,Stream calls,0.034287,0.03,
+Parse fields B,1,2,Direct comparisons,0.023611,0.02,4.8
+Parse fields B,2,0,Stream calls,0.034423,0.03,
+Parse fields B,2,1,SBCL,0.004704,0.0,
+Parse fields B,2,2,Direct comparisons,0.02319,0.03,4.7999
+Parse fields B,3,0,Stream calls,0.034399,0.04,4.8
+Parse fields B,3,1,Direct comparisons,0.023216,0.02,
+Parse fields B,3,2,SBCL,0.004628,0.01,
+Parse fields B,4,0,Direct comparisons,0.023272,0.02,4.8
+Parse fields B,4,1,Stream calls,0.034687,0.03,
+Parse fields B,4,2,SBCL,0.004641,0.0,
+Parse fields B,5,0,Direct comparisons,0.023177,0.03,4.5261
+Parse fields B,5,1,SBCL,0.004424,0.01,
+Parse fields B,5,2,Stream calls,0.034096,0.04,4.8
+Parse fields B,6,0,SBCL,0.004419,0.0,
+Parse fields B,6,1,Direct comparisons,0.023399,0.02,
+Parse fields B,6,2,Stream calls,0.034007,0.03,4.8
+Parse fields B,7,0,SBCL,0.004556,0.0,
+Parse fields B,7,1,Stream calls,0.034044,0.03,4.8
+Parse fields B,7,2,Direct comparisons,0.023116,0.02,
+Parse fields B,8,0,Stream calls,0.034516,0.04,4.8
+Parse fields B,8,1,SBCL,0.004654,0.01,
+Parse fields B,8,2,Direct comparisons,0.023749,0.02,
