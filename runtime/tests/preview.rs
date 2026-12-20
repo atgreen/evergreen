@@ -75,6 +75,38 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
 
 #[test]
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn counted_guard_condition() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/guard-condition.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        let (_, trace) = checked_with_gc(
+            &["--tier", tier, "--trace", "--entry", "probe", "--script", file, "0"],
+            Ok("(-1 1)\n"),
+            true,
+        );
+        assert!(trace.contains("deoptimizations=0 "), "{trace}");
+    }
+    // Warm the counted loop, fail its speculative entry guard, then
+    // re-enter with a valid limit. Only the middle invocation deopts.
+    let trace = run(
+        &[
+            "--tier", "auto", "--trace", "--entry", "probe", "--script", file, "200000",
+            "--next", "0", "--next", "10",
+        ],
+        Ok("(999995 1)\n(-1 1)\n(45 1)\n"),
+    );
+    assert!(trace.contains("promoted=COUNTED "), "{trace}");
+    let exits: Vec<_> = trace
+        .lines()
+        .filter_map(|s| s.strip_prefix("deoptimizations=")?.split_whitespace().next())
+        .collect();
+    assert_eq!(exits, ["0", "1", "0"], "{trace}");
+}
+
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn float_trap_operands() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/float-traps.lisp");
     for tier in ["T1", "allocated"] {
