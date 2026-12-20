@@ -552,42 +552,62 @@
 (defun svref-bounds-proved-p (machine block op)
   (eql 0 (vector-loop-minimum machine block op)))
 
-(defun guard-declared-arguments (machine)
-  ;; Declarations guide speculation. Only the entry check proves the tag.
+(defun plain-loop-entry-p (machine)
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
-    (when (and (machine-function-regions machine)
-               (eq (machine-function-target machine) :x64)
-               ;; Lowered kernels already guard their inputs and have
-               ;; synthetic homes and PCs without a matching T1 body.
-               (not (loop for form in (core-function-operations core)
-                          thereis (member (second form)
-                                          '(:double-reduce :double-map :double-run :octet-sum))))
-               (not (or (cfg-origins cfg) (machine-function-osr-headers machine)
-                        (machine-function-entry-checks machine)
-                        (core-function-minimum core) (core-function-rest-p core))))
+    (and (machine-function-regions machine)
+         (eq (machine-function-target machine) :x64)
+         (not (or (cfg-origins cfg) (machine-function-osr-headers machine)
+                  (machine-function-entry-checks machine)
+                  (core-function-minimum core) (core-function-rest-p core)))
+         ;; Lowered kernels have synthetic homes and PCs without a
+         ;; matching T1 body.
+         (not (loop for form in (core-function-operations core)
+                    thereis (member (second form)
+                                    '(:double-reduce :double-map :double-run :octet-sum)))))))
+
+(defun guard-entry-limits (machine)
+  ;; A counted loop over an unchanged argument needs one tag test.
+  ;; Copy chains stop at phis. Only a matching T1 entry can recover
+  ;; from a miss before the first effect.
+  (when (and *hoist-loop-tests* *allocated-tests*)
+    (let ((arity (core-function-arity (cfg-core (machine-function-cfg machine)))))
+      (dolist (region (machine-function-regions machine))
+        (let* ((iv (counted-induction region))
+               (bound (and iv (copy-source (induction-bound iv)))))
+          (when (and bound (eq (ssa-name-origin bound) :entry)
+                     (< (ssa-name-variable bound) arity))
+            (pushnew (list (ssa-name-variable bound))
+                     (machine-function-entry-checks machine) :test #'equal)))))))
+
+(defun guard-loop-arguments (machine declared-p)
+  ;; Declarations guide speculation. Only the entry check proves the tag.
+  (let ((core (cfg-core (machine-function-cfg machine))))
+    (when (plain-loop-entry-p machine)
       (loop for (home . spec) in (core-function-types core)
-            when (and (< home (core-function-arity core)) (eq spec 'fixnum))
+            when (and declared-p (< home (core-function-arity core)) (eq spec 'fixnum))
               do (pushnew (list home) (machine-function-entry-checks machine) :test #'equal))
+      ;; A bound alone does not authorize speculative arithmetic steps.
+      (unless (machine-function-entry-checks machine)
+        (return-from guard-loop-arguments (guard-entry-limits machine)))
       ;; Extend a guarded loop entry with one sampled array layout.
       ;; No length or index is implied by this check.
-      (when (machine-function-entry-checks machine)
-        (loop for ops across (machine-function-blocks machine) do
-          (dolist (op ops)
-            (when (or (eq (machine-op-opcode op) :guard-octet-store)
-                      (and (eq (machine-op-opcode op) :guard-aref)
-                           (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)))
-              (let* ((owner (copy-source (first (machine-op-inputs op))))
-                     (home (ssa-name-variable owner)))
-                (when (and (eq (ssa-name-origin owner) :entry)
-                           (< home (core-function-arity core))
-                           (not (assoc home (machine-function-entry-checks machine))))
-                  (push (list home :octets 0 (instruction-id (machine-op-source op)))
-                        (machine-function-entry-checks machine))
-                  (return-from guard-declared-arguments (machine-function-entry-checks machine))))))))
+      (loop for ops across (machine-function-blocks machine) do
+        (dolist (op ops)
+          (when (or (eq (machine-op-opcode op) :guard-octet-store)
+                    (and (eq (machine-op-opcode op) :guard-aref)
+                         (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+)))
+            (let* ((owner (copy-source (first (machine-op-inputs op))))
+                   (home (ssa-name-variable owner)))
+              (when (and (eq (ssa-name-origin owner) :entry)
+                         (< home (core-function-arity core))
+                         (not (assoc home (machine-function-entry-checks machine))))
+                (push (list home :octets 0 (instruction-id (machine-op-source op)))
+                      (machine-function-entry-checks machine))
+                (return-from guard-loop-arguments (machine-function-entry-checks machine)))))))
       (machine-function-entry-checks machine))))
 
 (defun discharge-fixnum-guards (machine &optional helper)
-  (let* ((guard-steps (and helper (guard-declared-arguments machine)))
+  (let* ((guard-steps (and helper (guard-loop-arguments machine t)))
          (blocks (machine-function-blocks machine))
          (order (cfg-blocks (machine-function-cfg machine)))
          (entries (make-array (length blocks) :initial-element :unseen))
@@ -844,8 +864,10 @@
   machine)
 
 (defun build-live-machine (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group)
-  (let ((helper (eq guard-fixnums :helper)))
-    (attach-liveness (build-selected-ssa core definition revision :target target :optimize optimize
-                                        :guard-fixnums (if helper :counters guard-fixnums)
-                                        :rotate rotate :group group)
-                     (and helper optimize))))
+  (let* ((helper (eq guard-fixnums :helper))
+         (forced (eq guard-fixnums :assigned))
+         (machine (build-selected-ssa core definition revision :target target :optimize optimize
+                                      :guard-fixnums (cond (helper :counters) (forced t) (t guard-fixnums))
+                                      :rotate rotate :group group)))
+    (when (and forced optimize) (guard-loop-arguments machine nil))
+    (attach-liveness machine (and helper optimize))))

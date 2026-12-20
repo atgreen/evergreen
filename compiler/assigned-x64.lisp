@@ -2815,7 +2815,16 @@
          (numeric-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (fused-entry nil)
-         (reader-exit (and reader-layouts (gensym)))
+         ;; An unsampled fixnum miss can use the same cold T1 frame
+         ;; reconstruction as a reader guard. Keep the ordinary call
+         ;; result registers and sparse root maps on the success path.
+         (fixnum-entry (and checks helper-backoff (not reader-layouts)
+                            (not (or inline-encoder return-barriers egcl.abi::*profile-t1*
+                                     (core-function-minimum core) (core-function-rest-p core)))
+                            (<= (core-function-arity core) 6)
+                            (not (eq :environment (second (first (core-function-operations core)))))
+                            (every (lambda (check) (null (cdr check))) checks)))
+         (entry-exit (and (or reader-layouts fixnum-entry) (gensym)))
          (exits (make-hash-table))
          (recipe (when force-exit
                    (or (gethash force-exit (assignment-recipes plan))
@@ -2837,7 +2846,7 @@
                     (x64-argument-offsets machine schedule ops forwards)))
          ;; The result arrives after the call's GC point. Its destination
          ;; depends on the verified edge moves, not the width of the root map.
-         (normal-calls (not (or checks force-exit return-barriers inline-encoder osr-entries
+         (normal-calls (not (or (and checks (not fixnum-entry)) force-exit return-barriers inline-encoder osr-entries
                                 (cfg-origins cfg) (core-function-rest-p core) egcl.abi::*profile-t1*)))
          (return-roots (or inline-roots
                            (when normal-calls
@@ -3154,10 +3163,15 @@
                   (setf fused-entry (x64-register-entry schedule (core-function-arity core))))
                  (:entry (unless (or checks reader-layouts) (moves (move-schedule-entry schedule))))
                  (:before
-                  (when (and reader-layouts (= id (caar ops)))
-                    (x64-reader-entry c reader-layouts load reader-exit (core-function-minimum core))
+                  (when (and entry-exit (= id (caar ops)))
+                    (if fixnum-entry
+                        (dolist (check checks)
+                          (x64-test-fixnum c (nth (car check) (argument-registers :x64)))
+                          (egcl.abi::octets c #x0f #x85)
+                          (egcl.abi::reference c 0 entry-exit))
+                        (x64-reader-entry c reader-layouts load entry-exit (core-function-minimum core)))
                     (moves (move-schedule-entry schedule)))
-                  (when (and checks (= id (caar ops)))
+                  (when (and checks (not fixnum-entry) (= id (caar ops)))
                     (x64-entry-checks c core checks load id inline-encoder helper-backoff)
                     (moves (move-schedule-entry schedule)))
                   (let ((exit (gethash id exits))
@@ -3281,8 +3295,8 @@
                     (encode-assigned-move c homes load store '(:reg 11) index)
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 target))
-                  (when reader-exit
-                    (egcl.abi::mark-label c reader-exit)
+                  (when entry-exit
+                    (egcl.abi::mark-label c entry-exit)
                     ;; Reconstruct delayed T1 argument and local homes before resuming.
                     (when fused-entry
                       (loop for reg in (argument-registers :x64)
@@ -3292,6 +3306,7 @@
                       ;; Arity includes the tagged count for optional entry.
                       (egcl.abi::clear-local-homes c (core-function-arity core) homes store
                                                    (core-function-minimum core) t))
+                    (when fixnum-entry (x64-helper-miss c))
                     (emit-frame-exit c homes (core-function-minimum core) (caar ops) :before))
                   (dolist (stub retries)
                     (destructuring-bind (label opcode out other) (second stub)
@@ -3347,12 +3362,13 @@
              (inverted (and ordinary
                             (or (not checks)
                                 (and (not (eq (second (first placed)) :label))
-                                     (every (lambda (check)
-                                              (or (eql (cdr check) 0)
-                                                  (and (consp (cdr check))
-                                                       (member (second check) '(:octets :vector))
-                                                       (zerop (third check)))))
-                                            checks)))
+                                     (or fixnum-entry
+                                         (every (lambda (check)
+                                                  (or (eql (cdr check) 0)
+                                                      (and (consp (cdr check))
+                                                           (member (second check) '(:octets :vector))
+                                                           (zerop (third check)))))
+                                                checks))))
                             (x64-rotate-exits placed schedule regions))))
         (when (and inverted checks (not offsets))
           (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))

@@ -80,29 +80,34 @@ fn counted_guard_condition() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/guard-condition.lisp"
     );
-    for tier in ["T1", "allocated"] {
+    for (tier, count) in [("T1", 0), ("allocated", 1)] {
         let (_, trace) = checked_with_gc(
             &["--tier", tier, "--trace", "--entry", "probe", "--script", file, "0"],
             Ok("(-1 1)\n"),
             true,
         );
-        assert!(trace.contains("deoptimizations=0 "), "{trace}");
+        assert!(trace.contains(&format!("deoptimizations={count} ")), "{trace}");
+        // A bignum is a valid count. A negative one takes zero trips.
+        let trace = run(
+            &["--tier", tier, "--trace", "--entry", "probe", "--script", file, "-1"],
+            Ok("(0 1)\n"),
+        );
+        assert!(trace.contains(&format!("deoptimizations={count} ")), "{trace}");
     }
-    // Warm the counted loop, fail its speculative entry guard, then
-    // re-enter with a valid limit. Only the middle invocation deopts.
+    // After warming, both misses should exit once and preserve cleanup.
     let trace = run(
         &[
             "--tier", "auto", "--trace", "--entry", "probe", "--script", file, "200000",
-            "--next", "0", "--next", "10",
+            "--next", "0", "--next", "-1", "--next", "10",
         ],
-        Ok("(999995 1)\n(-1 1)\n(45 1)\n"),
+        Ok("(999995 1)\n(-1 1)\n(0 1)\n(45 1)\n"),
     );
     assert!(trace.contains("promoted=COUNTED "), "{trace}");
     let exits: Vec<_> = trace
         .lines()
         .filter_map(|s| s.strip_prefix("deoptimizations=")?.split_whitespace().next())
         .collect();
-    assert_eq!(exits, ["0", "1", "0"], "{trace}");
+    assert_eq!(exits, ["0", "1", "1", "0"], "{trace}");
 }
 
 #[test]
