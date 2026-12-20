@@ -1,5 +1,53 @@
 # Application comparison with SBCL
 
+## All 16 programs at c4fcb0cb5
+
+![EGCL and SBCL elapsed times for all 16 programs](comparison.svg)
+
+**EGCL led on four of the 12 warmed workloads** — pixel sum, audio
+mixing, Fibonacci and TAK. It also compiled CL-PPCRE and Ironclad
+faster. SBCL led on the other eight warmed workloads, Alexandria
+compilation and REPL startup.
+
+| Warmed workload | EGCL | SBCL | EGCL time / SBCL time |
+| --- | ---: | ---: | ---: |
+| CL-JSON round trip | 2.553 s | 1.432 s | 1.78× |
+| UTF-8/16 with Babel | 172.5 ms | 75.8 ms | 2.27× |
+| CL-PPCRE access log | 672.4 ms | 222.4 ms | 3.02× |
+| CL-PPCRE log file | 265.6 ms | 94.3 ms | 2.82× |
+| gzip round trip | 399.6 ms | 95.9 ms | 4.17× |
+
+CL-JSON needs another 1.12 seconds per request to reach SBCL's
+time here. The largest warmed ratios were gzip (4.17×)
+and the floating-point recurrence (3.78×). The separate
+cold startup measurement includes the first REPL response.
+
+[All medians](comparison.tsv) · [96 measurements and T2 counts](suite-c4fcb0cb.csv) · [Previous full suite](#full-suite-at-fe28f929)
+
+Each bar is the median of three fresh processes on shared x86-64
+Linux. We used the same pinned dependencies and checked workloads
+from [run.py](run.py) with startup files disabled. One process pair
+ran on each of CPUs 0–1, 2–3 and 4–5. The three pairs ran concurrently.
+We varied which Lisp ran first and repeated samples with late
+promotions or unequal warmup counts. Shared load and CPU frequency
+can move these medians. Use the paired investigations below to
+attribute a speed change to a particular patch.
+
+Both engines ran 12 checked warmups for each throughput sample,
+except Fibonacci and CL-JSON (24), Babel (30), gzip (100), CL-PPCRE
+access log (116) and CL-PPCRE log file (140). Early trials exposed late
+promotions. We required the installed EGCL T2 map to stay unchanged
+during each timed request. All three JSON runs had 44 promoted JSON
+bodies and Babel had all eight converters. Automatic promotion leaves
+some code at T1. In the raw file, `installed_t2` counts all installed
+T2 bodies. `workload_t2` counts JSON or CL-PPCRE bodies for those
+programs, the eight Babel converters, Chipz and Salza2 bodies for
+gzip, or BENCH-APP bodies for the remaining warmed programs.
+Startup and the three empty-cache compilation tests
+had no warmup.
+
+## Performance investigations
+
 New results appear first. Jump to [walking package tables](#walking-package-tables-without-sorting),
 [returning one value across labels](#returning-one-value-across-labels),
 [decimal parsing and direct branches](#decimal-parsing-and-direct-branches),
@@ -51,7 +99,7 @@ New results appear first. Jump to [walking package tables](#walking-package-tabl
 [collection results](#paired-collection-thresholds-at-5f477a24),
 [instruction audit](#cl-json-instruction-audit-at-976beac7),
 [gzip profile](#faster-gzip-round-trips-with-direct-array-reads-and-bulk-copies),
-[full suite](#latest-full-suite-at-fe28f929),
+[earlier full suite](#full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
 
@@ -3568,7 +3616,7 @@ directly. Both test the ASCII threshold. These are path counts
 with different starting registers and earlier guards. They do
 not measure the speedup available from any one change.
 
-The earlier [full suite](#latest-full-suite-at-fe28f929) used a
+The earlier [full suite](#full-suite-at-fe28f929) used a
 different warmup policy. Use the warmed chart above for Babel.
 
 ## Symbol reads across fresh processes
@@ -3957,9 +4005,9 @@ pairs each gave CL-JSON +3.2% (−4.6 to +7.4%), CL-PPCRE +0.6%
 on CPUs 0–1 gave startup +1.1%, compiling Alexandria −0.6% and
 CL-JSON +1.7%. All three changed direction between pairs.
 
-## Latest full suite at fe28f929
+## Full suite at fe28f929
 
-![Elapsed time across 16 workloads](comparison.svg)
+![Elapsed time across 16 workloads](comparison-fe28f929.svg)
 
 EGCL led on six of 16 workloads, down from eight in the previous suite.
 CL-JSON took 4.873 s vs 1.237 s (3.94×), up from 3.878 s vs 1.237 s.
@@ -3967,7 +4015,7 @@ The largest ratios were REPL startup (41.2×) and the warm float
 recurrence (7.2×). The separate matched comparison below uses more
 CL-JSON runs and randomizes the order of the three builds.
 
-The [medians](comparison.tsv) use three fresh processes for each
+The [medians](comparison-fe28f929.tsv) use three fresh processes for each
 implementation and workload on CPUs 2–3. Both skipped startup files.
 The suite resumed after an interruption during SBCL compilation,
 keeping 70 completed observations and collecting the remaining 26.
@@ -7716,14 +7764,14 @@ Lisp, so their untimed setup stays short. The table reports medians of
 three samples (`--runs`). Each phase has a time limit of 300 s
 (`--timeout`).
 
-This suite does not replace the paired experiments elsewhere in
-`bench/`. It runs three samples, in a fixed order, with no CPU pinning.
+The default runner takes three samples in a fixed order with no CPU
+pinning. Individual reports describe any changes to that protocol.
 Use it to see broad trends between commits. To decide about a compiler
 change, use a paired protocol.
 
 ### Warm throughput
 
-Throughput comparisons use only warmed execution. Both Lisps run
+Throughput comparisons use only warmed execution. By default both Lisps run
 12 untimed checked requests (100 for gzip), wait 250 ms and cross a REPL boundary
 before timing. The TSV records the count in `warmups`. Startup and
 cold compilation retain their original definitions. Historical
