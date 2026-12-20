@@ -1341,11 +1341,11 @@
       (t (return nil)))))
 
 (defun spread-call-sites (operations)
-  ;; SAVE-VALUES or SAVE-CALL id -> (list-home combine-id entry-label).
+  ;; SAVE-VALUES, SAVE-CALL or SAVE-INVOKE id -> (list-home combine-id entry-label).
   (let ((sites (make-hash-table)))
     (when *inline-spread-calls*
       (loop for ((id op . operands) . remaining) on operations
-            when (member op '(:save-values :save-call)) do
+            when (member op '(:save-values :save-call :save-invoke)) do
               (multiple-value-bind (list-home combine) (spread-call-plan remaining)
                 (when (and combine
                            (if (eq op :save-values)
@@ -1396,19 +1396,17 @@
     (octets c #xe9)
     (reference c 0 entry)))
 
-(defun result-binding-mode (remaining shuffle selected id c load store)
+(defun result-binding-mode (remaining shuffle selected id c load store spread-site)
   (cond ((member (second (car remaining)) '(:bind-values :return-saved))
          (cond (shuffle
                 (when (funcall shuffle :bind-results id c load store (caar remaining))
                   :registers))
                ((not selected) :recover)))
-        ((and *inline-spread-calls*
-              (multiple-value-bind (list-home combine) (spread-call-plan remaining)
-                (and combine (null list-home))))
-         ;; MULTIPLE-VALUE-CALL of one form into a named function.
+        (spread-site
+         ;; The site owns the entry label and the COMBINE-VALUES id.
+         ;; Never select the register path without a jump destination.
          (cond (shuffle
-                (when (funcall shuffle :bind-results id c load store
-                               (nth-value 1 (spread-call-plan remaining)))
+                (when (funcall shuffle :bind-results id c load store (second spread-site))
                   :register-spread))
                ((not selected) :spread)))
         ((and *inline-value-lists* (value-list-drain remaining))
@@ -3279,7 +3277,7 @@
                        (if forward
                            (if shuffle :registers :recover)
                            (result-binding-mode remaining shuffle selected id c
-                                                #'load-home #'store-home)))
+                                                #'load-home #'store-home (gethash id spread-sites))))
                  (setf tail-invoke (tail-invoke-p op forward-joins register-bind forward remaining inputs))
                  (when tail-invoke
                    ;; Even mutually recursive indirect jumps must let a
