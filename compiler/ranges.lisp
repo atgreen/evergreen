@@ -260,6 +260,22 @@
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
           (let ((group (and last (full-group-edge-p block last kind))))
             (cond
+              ;; An indexed vector or string access returns
+              ;; only for 0 <= index < length. Even the largest tagged
+              ;; length leaves room to increment the index once.
+              ((and last (member kind '(:next :after-call))
+                    (member (instruction-op last) '(:svref :schar :svstore :schar-store
+                                                     :aref :char :store :char-store)))
+               (let* ((index (second (instruction-inputs last)))
+                      (source (copy-source index boundary))
+                      (prior (or (fact index) (fix-range)))
+                      (lo (max 0 (car prior)))
+                      (hi (min (1- +fix-high+) (cdr prior))))
+                 (when (<= lo hi)
+                   (funcall emit edge
+                            (loop with range = (cons lo hi) for name in args
+                                  collect (if (eq source (copy-source name boundary))
+                                              range (fact name)))))))
               ((and last (eq (instruction-op last) :branch-eq) (member kind '(:next :eq)))
                (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
                  ;; Limit both work per join and convergence steps.

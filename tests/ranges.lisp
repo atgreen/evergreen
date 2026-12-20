@@ -6,6 +6,36 @@
 (defun range-site (cfg id)
   (find id (bb-instructions (at-site cfg id)) :key #'instruction-id))
 
+;; The strict bound proves room for one increment on the successful
+;; path. Importing a frame after the access loses the proof.
+(dolist (access '((:svref 3 0 1) (:schar 3 0 1)
+                  (:svstore 3 0 1 2) (:schar-store 3 0 1 2)
+                  (:aref 3 0 1) (:char 3 0 1)
+                  (:store 3 0 1 2) (:char-store 3 0 1 2)))
+  (let* ((core (test-core 3 6
+                 `((1 :copy 4 1) (2 ,@access) (3 :label next)
+                   (4 :constant 3 1) (5 :add 5 4 3) (6 :return 5))))
+         (cfg (build-loop-ssa core 1 1))
+         (analysis (analyze-ranges cfg))
+         (add (range-site cfg 5))
+         (osr (analyze-ranges cfg :unknown-entries (list (at-site cfg 3)))))
+    (assert (gethash add (range-analysis-safe analysis)))
+    (assert (not (gethash add (range-analysis-safe osr))))))
+
+(let* ((core (test-core 2 5
+               '((1 :svref 2 0 1) (2 :constant 3 2) (3 :add 4 1 3) (4 :return 4))))
+       (cfg (build-loop-ssa core 1 1)))
+  ;; A tagged length alone does not prove room for a second step.
+  (assert (not (gethash (range-site cfg 3) (range-analysis-safe (analyze-ranges cfg))))))
+
+;; A bypass or an overwritten index must keep the checked addition.
+(dolist (body '(((1 :branch-nil 2 skip) (2 :svref 3 0 1) (3 :label skip))
+                ((1 :schar-store 3 0 1 2) (2 :copy 1 2))))
+  (let* ((core (test-core 3 6
+                 `(,@body (4 :constant 4 1) (5 :add 5 1 4) (6 :return 5))))
+         (cfg (build-loop-ssa core 1 1)))
+    (assert (not (gethash (range-site cfg 5) (range-analysis-safe (analyze-ranges cfg)))))))
+
 ;; A successful CHAR-CODE bounds the addend, even with an unknown
 ;; character argument. A synthetic arrival after the conversion must
 ;; forget both operands. Keep overflow possible near the fixnum limit.

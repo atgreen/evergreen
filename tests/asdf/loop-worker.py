@@ -321,6 +321,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_backoff(call)
             check_phase_sites(call)
             check_arithmetic_phases(call)
+            check_access_increment(call, work)
             check_counted_limit(call, work)
             check_inline_product(call, work)
             check_loop_literals(call, work)
@@ -3472,6 +3473,27 @@ def check_double_reductions(call):
                 "(arithmetic-error-operation c)))))") == "((+ T) *)"
     assert call(f"(handler-case (chunk-dot *reduce-data* {array(512)}) "
                 "(error () :short))") == ":SHORT"
+
+
+def check_access_increment(call, work):
+    assert call("(defun advance-index (v i x) (setf (aref v i) x) (1+ i))") == "ADVANCE-INDEX"
+    call("(defparameter *storage* (make-array 5 :initial-element 0))")
+    call("(defparameter *view* (make-array 2 :displaced-to *storage* :displaced-index-offset 2))")
+    deadline = time.monotonic() + 30
+    while call("(egcl-ext:function-tier 'advance-index)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(dotimes (i 30000) (advance-index *view* 0 1))") == "NIL"
+        time.sleep(.01)
+    assert call("(advance-index *view* 1 8)") == "2"
+    for bad in ("-1", "2", "1/2", "(ash 1 63)"):
+        assert call(f"(handler-case (advance-index *view* {bad} 9) (error () :bad))") == ":BAD"
+    assert call("(equalp *storage* #(0 0 1 8 0))") == "T"
+    dump = (work / "profile.dump").read_bytes()
+    [body] = installed(dump, "COMMON-LISP-USER::ADVANCE-INDEX")
+    rows = decode(body, work)
+    # Only the increment could overflow. Displacement arithmetic is
+    # checked by the array implementation when the view is constructed.
+    assert not any(op.startswith("jo ") for _, op in rows), rows
 
 
 def check_counted_limit(call, work):
