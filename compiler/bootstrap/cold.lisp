@@ -68,8 +68,9 @@
   (forward-result-calls core)
   ;; The assigned frame also needs spill space above the Core homes.
   ;; Sparse root maps cover 64 slots, and without them the prologue must
-  ;; clear every home. Pack any body that would otherwise miss that limit.
-  (when (> (core-function-homes core) 63)
+  ;; clear every home. Pack any body that would otherwise miss that limit,
+  ;; and every body with a rest area, which always uses dense maps.
+  (when (or (> (core-function-homes core) 63) (core-function-rest-p core))
     (pack-local-homes core))
   (let* ((lowered (or (lower-double-reduction core) core))
          (machine (let ((*elide-held-moves* t)) (build-assigned-machine lowered id 1)))
