@@ -1,0 +1,145 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Forward copies,0.093136,0.09,3.623
+Babel UTF-8/16,0,1,Direct ranges,0.0792,0.08,4.8
+Babel UTF-8/16,0,2,SBCL,0.041385,0.03,
+Babel UTF-8/16,1,0,Forward copies,0.079088,0.08,4.8
+Babel UTF-8/16,1,1,SBCL,0.034852,0.03,4.8
+Babel UTF-8/16,1,2,Direct ranges,0.079171,0.07,4.8
+Babel UTF-8/16,2,0,SBCL,0.035007,0.03,4.7742
+Babel UTF-8/16,2,1,Forward copies,0.080608,0.08,4.6931
+Babel UTF-8/16,2,2,Direct ranges,0.080385,0.08,4.8
+Babel UTF-8/16,3,0,SBCL,0.033412,0.04,4.8
+Babel UTF-8/16,3,1,Direct ranges,0.079292,0.08,4.8
+Babel UTF-8/16,3,2,Forward copies,0.079116,0.08,4.7129
+Babel UTF-8/16,4,0,Direct ranges,0.079345,0.08,4.8
+Babel UTF-8/16,4,1,SBCL,0.033557,0.03,
+Babel UTF-8/16,4,2,Forward copies,0.163165,0.16,3.0832
+Babel UTF-8/16,5,0,Direct ranges,0.159931,0.16,2.3
+Babel UTF-8/16,5,1,Forward copies,0.160403,0.16,2.2614
+Babel UTF-8/16,5,2,SBCL,0.065186,0.06,2.3
+Babel UTF-8/16,6,0,Forward copies,0.129375,0.13,3.0852
+Babel UTF-8/16,6,1,Direct ranges,0.080575,0.08,4.8
+Babel UTF-8/16,6,2,SBCL,0.033792,0.03,4.8
+Babel UTF-8/16,7,0,Forward copies,0.078808,0.08,4.6605
+Babel UTF-8/16,7,1,SBCL,0.031735,0.04,
+Babel UTF-8/16,7,2,Direct ranges,0.079621,0.08,4.7459
+Babel UTF-8/16,8,0,SBCL,0.053283,0.03,2.3864
+Babel UTF-8/16,8,1,Forward copies,0.161162,0.16,2.281
+Babel UTF-8/16,8,2,Direct ranges,0.161109,0.16,2.282
+CL-JSON A,0,0,Forward copies,2.192244,2.18,3.2825
+CL-JSON A,0,1,Direct ranges,3.086106,3.07,2.2985
+CL-JSON A,0,2,SBCL,1.441773,1.12,2.2955
+CL-JSON A,1,0,Forward copies,2.055075,2.04,3.4665
+CL-JSON A,1,1,SBCL,0.809793,0.61,4.7005
+CL-JSON A,1,2,Direct ranges,1.583485,1.56,4.7247
+CL-JSON A,2,0,SBCL,0.803893,0.62,4.7063
+CL-JSON A,2,1,Forward copies,1.51748,1.51,4.7497
+CL-JSON A,2,2,Direct ranges,1.543525,1.53,4.7472
+CL-JSON A,3,0,SBCL,0.800017,0.61,4.6991
+CL-JSON A,3,1,Direct ranges,1.669263,1.66,4.4452
+CL-JSON A,3,2,Forward copies,1.548607,1.55,4.7559
+CL-JSON A,4,0,Direct ranges,1.503043,1.5,4.7612
+CL-JSON A,4,1,SBCL,0.812544,0.62,4.693
+CL-JSON A,4,2,Forward copies,1.764301,1.75,3.925
+CL-JSON A,5,0,Direct ranges,1.590596,1.57,4.7335
+CL-JSON A,5,1,Forward copies,1.608894,1.61,4.5561
+CL-JSON A,5,2,SBCL,0.795169,0.63,4.7078
+CL-JSON B,0,0,SBCL,1.015441,0.78,3.615
+CL-JSON B,0,1,Direct ranges,1.977988,1.97,3.6806
+CL-JSON B,0,2,Forward copies,2.524293,2.51,2.8855
+CL-JSON B,1,0,SBCL,1.423176,1.13,2.285
+CL-JSON B,1,1,Forward copies,3.039816,3.03,2.2991
+CL-JSON B,1,2,Direct ranges,2.982277,2.97,2.2984
+CL-JSON B,2,0,Forward copies,3.022594,3.01,2.2988
+CL-JSON B,2,1,SBCL,1.425975,1.13,2.2818
+CL-JSON B,2,2,Direct ranges,2.961739,2.95,2.3
+CL-JSON B,3,0,Forward copies,2.967233,2.95,2.3764
+CL-JSON B,3,1,Direct ranges,2.806483,2.79,2.4769
+CL-JSON B,3,2,SBCL,1.057872,0.8,3.4481
+CL-JSON B,4,0,Direct ranges,2.316771,2.3,2.9454
+CL-JSON B,4,1,Forward copies,2.711015,2.7,2.5314
+CL-JSON B,4,2,SBCL,1.425894,1.15,2.2943
+CL-JSON B,5,0,Direct ranges,2.99781,2.99,2.2995
+CL-JSON B,5,1,SBCL,1.419041,1.11,2.2937
+CL-JSON B,5,2,Forward copies,3.059718,3.05,2.2995
+CL-PPCRE,0,0,Forward copies,0.40445,0.41,4.4391
+CL-PPCRE,0,1,Direct ranges,0.759616,0.76,2.4647
+CL-PPCRE,0,2,SBCL,0.208948,0.21,2.3
+CL-PPCRE,1,0,Forward copies,0.802539,0.8,2.2986
+CL-PPCRE,1,1,SBCL,0.210935,0.21,2.2744
+CL-PPCRE,1,2,Direct ranges,0.806582,0.8,2.2964
+CL-PPCRE,2,0,SBCL,0.212088,0.21,2.3
+CL-PPCRE,2,1,Forward copies,0.806841,0.8,2.2973
+CL-PPCRE,2,2,Direct ranges,0.807337,0.8,2.2987
+CL-PPCRE,3,0,SBCL,0.211257,0.21,2.3
+CL-PPCRE,3,1,Direct ranges,0.804727,0.81,2.2966
+CL-PPCRE,3,2,Forward copies,0.803341,0.8,2.2971
+CL-PPCRE,4,0,Direct ranges,0.80705,0.8,2.2981
+CL-PPCRE,4,1,SBCL,0.208705,0.21,2.3
+CL-PPCRE,4,2,Forward copies,0.803708,0.8,2.3
+CL-PPCRE,5,0,Direct ranges,0.805979,0.8,2.2968
+CL-PPCRE,5,1,Forward copies,0.594999,0.6,3.1314
+CL-PPCRE,5,2,SBCL,0.192248,0.19,2.3
+CL-PPCRE,6,0,Forward copies,0.804811,0.8,2.3
+CL-PPCRE,6,1,Direct ranges,0.804849,0.81,2.2998
+CL-PPCRE,6,2,SBCL,0.212171,0.21,2.272
+CL-PPCRE,7,0,Forward copies,0.806355,0.8,2.3
+CL-PPCRE,7,1,SBCL,0.211623,0.21,2.3
+CL-PPCRE,7,2,Direct ranges,0.806816,0.8,2.2977
+CL-PPCRE,8,0,SBCL,0.212247,0.21,2.3
+CL-PPCRE,8,1,Forward copies,0.80451,0.8,2.2984
+CL-PPCRE,8,2,Direct ranges,0.806955,0.8,2.2996
+Redact rows A,0,0,Forward copies,0.037322,0.03,1.8
+Redact rows A,0,1,Direct ranges,0.021489,0.02,
+Redact rows A,0,2,SBCL,0.0184,0.02,4.8
+Redact rows A,1,0,Forward copies,0.024131,0.03,
+Redact rows A,1,1,SBCL,0.018196,0.02,4.8
+Redact rows A,1,2,Direct ranges,0.02297,0.02,
+Redact rows A,2,0,SBCL,0.016929,0.01,
+Redact rows A,2,1,Forward copies,0.022548,0.02,3.5816
+Redact rows A,2,2,Direct ranges,0.021403,0.03,
+Redact rows A,3,0,SBCL,0.017848,0.02,4.8
+Redact rows A,3,1,Direct ranges,0.02284,0.02,
+Redact rows A,3,2,Forward copies,0.023951,0.02,4.8
+Redact rows A,4,0,Direct ranges,0.020939,0.02,
+Redact rows A,4,1,SBCL,0.017411,0.02,
+Redact rows A,4,2,Forward copies,0.022137,0.03,4.8
+Redact rows A,5,0,Direct ranges,0.022678,0.02,
+Redact rows A,5,1,Forward copies,0.023846,0.02,4.7838
+Redact rows A,5,2,SBCL,0.01732,0.01,
+Redact rows A,6,0,Forward copies,0.024019,0.02,4.8
+Redact rows A,6,1,Direct ranges,0.022745,0.02,
+Redact rows A,6,2,SBCL,0.018644,0.02,4.8
+Redact rows A,7,0,Forward copies,0.024056,0.03,
+Redact rows A,7,1,SBCL,0.027761,0.03,2.3
+Redact rows A,7,2,Direct ranges,0.041894,0.05,
+Redact rows A,8,0,SBCL,0.027966,0.03,2.3
+Redact rows A,8,1,Forward copies,0.046434,0.04,2.3
+Redact rows A,8,2,Direct ranges,0.043762,0.04,2.3
+Redact rows B,0,0,SBCL,0.029845,0.02,1.8
+Redact rows B,0,1,Direct ranges,0.021301,0.03,
+Redact rows B,0,2,Forward copies,0.022407,0.02,4.8
+Redact rows B,1,0,SBCL,0.017865,0.02,
+Redact rows B,1,1,Forward copies,0.023982,0.03,4.8
+Redact rows B,1,2,Direct ranges,0.023296,0.02,
+Redact rows B,2,0,Forward copies,0.022205,0.02,
+Redact rows B,2,1,SBCL,0.017278,0.02,4.8
+Redact rows B,2,2,Direct ranges,0.021324,0.02,
+Redact rows B,3,0,Forward copies,0.024224,0.02,4.8
+Redact rows B,3,1,Direct ranges,0.022916,0.02,
+Redact rows B,3,2,SBCL,0.018205,0.01,4.8
+Redact rows B,4,0,Direct ranges,0.021082,0.02,
+Redact rows B,4,1,Forward copies,0.022436,0.02,
+Redact rows B,4,2,SBCL,0.017233,0.02,4.2924
+Redact rows B,5,0,Direct ranges,0.023459,0.03,
+Redact rows B,5,1,SBCL,0.017958,0.02,4.8
+Redact rows B,5,2,Forward copies,0.023988,0.03,
+Redact rows B,6,0,SBCL,0.018038,0.02,
+Redact rows B,6,1,Direct ranges,0.023486,0.02,
+Redact rows B,6,2,Forward copies,0.024046,0.02,
+Redact rows B,7,0,SBCL,0.016976,0.01,4.7321
+Redact rows B,7,1,Forward copies,0.022286,0.02,
+Redact rows B,7,2,Direct ranges,0.021114,0.02,4.8
+Redact rows B,8,0,Forward copies,0.023528,0.03,
+Redact rows B,8,1,SBCL,0.018029,0.02,4.8
+Redact rows B,8,2,Direct ranges,0.023303,0.02,
