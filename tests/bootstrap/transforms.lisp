@@ -120,6 +120,18 @@
     (let ((code (ops "(defun f () (tagbody (catch 1 (go end)) end))")))
       (assert (search '(:pop-catch :jump) code))
       (assert (not (intersection code '(:push-tags :go)))))
+    ;; A local exit restores bindings in stack order, before its jump.
+    (let ((code (ops "(defun f (x) (block b (let ((a x)) (declare (special a))
+                         (catch x (let ((a 9)) (declare (special a))
+                                    (return-from b (values a x)))))))")))
+      (assert (search '(:unbind-special :pop-catch :unbind-special :jump) code))
+      (assert (not (intersection code '(:push-block :return-from)))))
+    (let ((code (ops "(defun f (x) (tagbody (let ((a x)) (declare (special a)) (go end)) end))")))
+      (assert (search '(:unbind-special :jump) code))
+      (assert (not (intersection code '(:push-tags :go)))))
+    (let ((code (ops "(defun f (x) (block b (let ((a x)) (declare (special a))
+                         (unwind-protect (return-from b a) (setq a nil)))))")))
+      (assert (member :return-from code)))
     (dolist (source '("(defun f () (block b (catch 1 (unwind-protect (return-from b 2) nil))))"
                       "(defun f () (block b (catch 1 (multiple-value-prog1 3 (return-from b 2)))))"))
       (assert (member :return-from (ops source))))))

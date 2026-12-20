@@ -386,14 +386,15 @@ slots. Assign each ID before following any edge, including backedges."
              (edge (label d)
                (when d (setf (gethash label labels) d)))
              (close-target (frame end)
-               ;; A CATCH can be disarmed without running user code. Leave
-               ;; other dynamic scopes and captured targets to the unwinder.
+               ;; Only cross scopes with an unconditional, non-signalling
+               ;; restore. A cleanup may run user code and a list binding
+               ;; may have skipped installation for an empty name list.
                (let ((start (local-target-push frame)))
                  (unless (or (local-target-keep frame)
                              (loop for (nil crossed) in (local-target-exits frame)
                                    thereis (some (lambda (inner)
-                                                   (and (not (eq inner :catch))
-                                                        (or (null inner)
+                                                   (or (null inner)
+                                                       (and (local-target-p inner)
                                                             (second (local-target-push inner)))))
                                                  crossed)))
                    (dolist (exit (local-target-exits frame))
@@ -401,10 +402,10 @@ slots. Assign each ID before following any edge, including backedges."
                             (label (if (eq (second op) :go)
                                        (nth (fourth op) (cdddr start))
                                        (fourth start))))
-                       (let ((count (count :catch (second exit))))
-                         (when (plusp count)
+                       (let ((restores (remove-if #'local-target-p (second exit))))
+                         (when restores
                            (unless pops (setf pops (make-hash-table)))
-                           (setf (gethash (first op) pops) count)))
+                           (setf (gethash (first op) pops) restores)))
                        (setf (cdr op) (list :jump label))))
                    (setf (second start) nil (second end) nil)))))
       (dolist (op ops)
@@ -419,9 +420,10 @@ slots. Assign each ID before following any edge, including backedges."
                  (edge (fourth op) (and depth (1+ depth)))))
             (:pop-target (close-target (pop stack) op))
             ((:push-cleanup :push-catch)
-             (push (and (eq kind :push-catch) :catch) stack)
+             (push (and (eq kind :push-catch) :pop-catch) stack)
              (edge (if (eq kind :push-cleanup) arg (fourth op)) (and depth (1+ depth))))
-            ((:bind-special :bind-symbol :bind-lists :bind-progv) (push nil stack))
+            ((:bind-special :bind-symbol) (push :unbind-special stack))
+            ((:bind-lists :bind-progv) (push nil stack))
             ((:pop-catch :end-cleanup :unbind-special :end-progv) (pop stack))
             (:cons
              (let ((frame (owner (fourth op))))
@@ -446,13 +448,12 @@ slots. Assign each ID before following any edge, including backedges."
             ((:combine-values :invoke-packet)
              (when depth (setf depth (1+ (- depth arg))))))))
       (assert (null stack))
-      ;; Insert these pops only on the direct exit edge. Other paths
-      ;; still execute the original end of each catch or its landing.
+      ;; Restore innermost first, only on the direct exit edge.
       (when pops
         (let ((result nil))
           (dolist (op ops)
-            (loop repeat (or (gethash (first op) pops) 0)
-                  do (push (list (funcall fresh-id) :pop-catch) result))
+            (dolist (restore (gethash (first op) pops))
+              (push (list (funcall fresh-id) restore) result))
             (push op result))
           (setf ops (nreverse result))))
       (forward-local-results (delete-if-not #'second ops) fresh-id))))
