@@ -67,7 +67,9 @@
 (defun emit-release-body (core id)
   (forward-result-calls core)
   ;; The assigned frame also needs spill space above the Core homes.
-  (when (> (core-function-homes core) (ash egcl.abi::+home-limit+ -1))
+  ;; Sparse root maps cover 64 slots, and without them the prologue must
+  ;; clear every home. Pack any body that would otherwise miss that limit.
+  (when (> (core-function-homes core) 63)
     (pack-local-homes core))
   (let* ((lowered (or (lower-double-reduction core) core))
          (machine (let ((*elide-held-moves* t)) (build-assigned-machine lowered id 1)))
