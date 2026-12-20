@@ -71,12 +71,39 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
     files
 }
 
+fn check_type_branch(files: &HashMap<String, Vec<u8>>) {
+    for (name, expected) in [("TYPE-TRUE", 16), ("TYPE-FALSE", 18)] {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let base = w.install(verify(&files["TYPE-BRANCH"]).unwrap()).unwrap();
+        w.bind(0, base).unwrap();
+        for (x, result) in [(4, 16), (100, 18)] {
+            assert_eq!(
+                unsafe { w.invoke_values(base, &[x, 16, 18], None) }.unwrap(),
+                [result]
+            );
+        }
+        let job = w.begin_compilation(0, base, &[]).unwrap();
+        let hot = w
+            .install_compilation(&job, verify(&files[name]).unwrap())
+            .unwrap();
+        w.promote(job, hot).unwrap();
+        for x in [4, 100] {
+            assert_eq!(
+                unsafe { w.invoke_values(hot, &[x, 16, 18], None) }.unwrap(),
+                [expected]
+            );
+            assert_eq!(w.last_deopts, 1);
+        }
+    }
+}
+
 #[test]
 fn native_pipeline() {
     let files = fixtures();
     check_thread_entry(&files);
     check_parked_parent(&files);
     check_entry_clear(&files);
+    check_type_branch(&files);
     check_layout_guard(&files["char-layout"]);
     check_values(&files);
     check_recovery(&files);
