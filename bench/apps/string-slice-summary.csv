@@ -1,0 +1,6 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+City labels,9,Main,String slice trial,0.011413,0.00985,0.005715,1.723535,13.501734,12.852637,15.442885,27.430677,14.166573,14.499302,17.855662
+CL-JSON A,6,Main,String slice trial,2.887668,2.989139,1.321944,2.261169,-1.734396,-45.513958,4.771519,-6.480806,0.343481,2.90388,2.286118
+CL-JSON B,6,Main,String slice trial,2.490876,2.88311,1.315896,2.190986,-17.835907,-34.577322,2.712296,-33.382128,5.330268,5.262778,6.312085
+CL-PPCRE,9,Main,String slice trial,0.749262,0.80163,0.212053,3.780329,2.810109,-7.004359,34.653279,-9.748161,2.398917,1.090619,0.799563
+Babel UTF-8/16,9,Main,String slice trial,0.159968,0.159671,0.063897,2.498881,0.328191,-0.314949,3.367069,0.309146,0.460453,-0.001317,-0.017837

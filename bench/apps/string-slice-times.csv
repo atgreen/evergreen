@@ -1,0 +1,118 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16,0,0,Main,0.094041,0.09,3.3456
+Babel UTF-8/16,0,1,String slice trial,0.078743,0.08,4.6972
+Babel UTF-8/16,0,2,SBCL,0.042036,0.04,
+Babel UTF-8/16,1,0,Main,0.078819,0.08,4.75
+Babel UTF-8/16,1,1,SBCL,0.035706,0.03,4.8
+Babel UTF-8/16,1,2,String slice trial,0.161039,0.16,2.2539
+Babel UTF-8/16,2,0,SBCL,0.067382,0.06,2.3
+Babel UTF-8/16,2,1,Main,0.161834,0.16,2.2922
+Babel UTF-8/16,2,2,String slice trial,0.161095,0.16,2.3
+Babel UTF-8/16,3,0,SBCL,0.063897,0.06,2.3
+Babel UTF-8/16,3,1,String slice trial,0.159443,0.16,2.2423
+Babel UTF-8/16,3,2,Main,0.159968,0.16,2.3
+Babel UTF-8/16,4,0,String slice trial,0.159671,0.16,2.2609
+Babel UTF-8/16,4,1,SBCL,0.064692,0.06,2.3
+Babel UTF-8/16,4,2,Main,0.160142,0.16,2.3
+Babel UTF-8/16,5,0,String slice trial,0.15991,0.16,2.3
+Babel UTF-8/16,5,1,Main,0.160074,0.16,2.3
+Babel UTF-8/16,5,2,SBCL,0.064752,0.07,2.2797
+Babel UTF-8/16,6,0,Main,0.161931,0.16,2.2896
+Babel UTF-8/16,6,1,String slice trial,0.162441,0.16,2.3
+Babel UTF-8/16,6,2,SBCL,0.065996,0.06,2.1073
+Babel UTF-8/16,7,0,Main,0.081614,0.08,3.4794
+Babel UTF-8/16,7,1,SBCL,0.032565,0.03,4.7398
+Babel UTF-8/16,7,2,String slice trial,0.078866,0.08,4.8
+Babel UTF-8/16,8,0,SBCL,0.045755,0.04,4.7044
+Babel UTF-8/16,8,1,Main,0.080008,0.08,4.8
+Babel UTF-8/16,8,2,String slice trial,0.079037,0.07,4.8
+CL-JSON A,0,0,Main,1.872248,1.86,3.9986
+CL-JSON A,0,1,String slice trial,3.082301,3.05,2.3393
+CL-JSON A,0,2,SBCL,1.233579,0.94,2.8715
+CL-JSON A,1,0,Main,2.936551,2.93,2.4671
+CL-JSON A,1,1,SBCL,1.431208,1.12,2.2946
+CL-JSON A,1,2,String slice trial,3.089753,3.08,2.3
+CL-JSON A,2,0,SBCL,1.000729,0.77,3.7084
+CL-JSON A,2,1,Main,2.838784,2.82,2.5226
+CL-JSON A,2,2,String slice trial,2.728844,2.71,2.6531
+CL-JSON A,3,0,SBCL,1.428851,1.11,2.2961
+CL-JSON A,3,1,String slice trial,2.744907,2.74,2.6435
+CL-JSON A,3,2,Main,2.171657,2.16,3.4324
+CL-JSON A,4,0,String slice trial,2.895977,2.88,2.3876
+CL-JSON A,4,1,SBCL,1.014275,0.81,3.4925
+CL-JSON A,4,2,Main,3.070057,3.06,2.2984
+CL-JSON A,5,0,String slice trial,3.102243,3.09,2.2968
+CL-JSON A,5,1,Main,3.157444,3.15,2.2998
+CL-JSON A,5,2,SBCL,1.410309,1.11,2.2939
+CL-JSON B,0,0,SBCL,0.902314,0.69,4.0833
+CL-JSON B,0,1,String slice trial,3.109807,3.08,2.2997
+CL-JSON B,0,2,Main,2.573288,2.56,2.9647
+CL-JSON B,1,0,SBCL,1.213147,0.95,2.8929
+CL-JSON B,1,1,Main,3.201353,3.19,2.2993
+CL-JSON B,1,2,String slice trial,2.578637,2.57,2.7309
+CL-JSON B,2,0,Main,2.408465,2.4,3.1175
+CL-JSON B,2,1,SBCL,1.419077,1.11,2.297
+CL-JSON B,2,2,String slice trial,2.765454,2.76,2.5184
+CL-JSON B,3,0,Main,1.88397,1.87,4.2398
+CL-JSON B,3,1,String slice trial,2.411141,2.4,3.0231
+CL-JSON B,3,2,SBCL,1.419458,1.14,2.2924
+CL-JSON B,4,0,String slice trial,3.000766,2.98,2.2982
+CL-JSON B,4,1,Main,2.125599,2.12,3.4728
+CL-JSON B,4,2,SBCL,1.418645,1.12,2.386
+CL-JSON B,5,0,String slice trial,3.003532,3.0,2.3404
+CL-JSON B,5,1,SBCL,1.060218,0.83,3.3408
+CL-JSON B,5,2,Main,2.634052,2.62,2.8173
+CL-PPCRE,0,0,Main,0.745978,0.74,2.5961
+CL-PPCRE,0,1,String slice trial,0.387495,0.39,4.7992
+CL-PPCRE,0,2,SBCL,0.105027,0.11,4.8
+CL-PPCRE,1,0,Main,0.609594,0.61,3.1289
+CL-PPCRE,1,1,SBCL,0.212006,0.21,2.3
+CL-PPCRE,1,2,String slice trial,0.804953,0.8,2.289
+CL-PPCRE,2,0,SBCL,0.212053,0.21,2.3
+CL-PPCRE,2,1,Main,0.824808,0.82,2.2943
+CL-PPCRE,2,2,String slice trial,0.80163,0.8,2.296
+CL-PPCRE,3,0,SBCL,0.212595,0.21,2.3
+CL-PPCRE,3,1,String slice trial,0.801743,0.8,2.2944
+CL-PPCRE,3,2,Main,0.749262,0.75,2.4383
+CL-PPCRE,4,0,String slice trial,0.538951,0.53,3.4262
+CL-PPCRE,4,1,SBCL,0.210144,0.21,2.3
+CL-PPCRE,4,2,Main,0.824756,0.82,2.292
+CL-PPCRE,5,0,String slice trial,0.46042,0.46,4.2376
+CL-PPCRE,5,1,Main,0.482842,0.48,3.9667
+CL-PPCRE,5,2,SBCL,0.21217,0.21,2.3
+CL-PPCRE,6,0,Main,0.825543,0.82,2.2967
+CL-PPCRE,6,1,String slice trial,0.804498,0.8,2.2973
+CL-PPCRE,6,2,SBCL,0.213038,0.21,2.3
+CL-PPCRE,7,0,Main,0.825931,0.83,2.2968
+CL-PPCRE,7,1,SBCL,0.212969,0.21,2.3
+CL-PPCRE,7,2,String slice trial,0.807525,0.81,2.2915
+CL-PPCRE,8,0,SBCL,0.163448,0.17,3.1333
+CL-PPCRE,8,1,Main,0.690716,0.68,2.6516
+CL-PPCRE,8,2,String slice trial,0.504026,0.5,3.7952
+City labels,0,0,Main,0.024821,0.02,1.8
+City labels,0,1,String slice trial,0.010177,0.01,
+City labels,0,2,SBCL,0.005715,0.0,
+City labels,1,0,Main,0.011413,0.01,
+City labels,1,1,SBCL,0.005866,0.01,
+City labels,1,2,String slice trial,0.00985,0.0,4.8
+City labels,2,0,SBCL,0.005712,0.0,
+City labels,2,1,Main,0.011333,0.02,
+City labels,2,2,String slice trial,0.009671,0.01,
+City labels,3,0,SBCL,0.007124,0.01,
+City labels,3,1,String slice trial,0.009823,0.01,
+City labels,3,2,Main,0.011617,0.01,4.8
+City labels,4,0,String slice trial,0.009874,0.01,
+City labels,4,1,SBCL,0.005687,0.01,
+City labels,4,2,Main,0.011331,0.01,
+City labels,5,0,String slice trial,0.009947,0.01,
+City labels,5,1,Main,0.011414,0.01,4.1785
+City labels,5,2,SBCL,0.005686,0.0,
+City labels,6,0,Main,0.014515,0.01,
+City labels,6,1,String slice trial,0.012988,0.02,
+City labels,6,2,SBCL,0.005975,0.01,4.8
+City labels,7,0,Main,0.011276,0.01,
+City labels,7,1,SBCL,0.005731,0.0,
+City labels,7,2,String slice trial,0.009775,0.0,
+City labels,8,0,SBCL,0.005661,0.01,
+City labels,8,1,Main,0.011243,0.02,
+City labels,8,2,String slice trial,0.009725,0.01,4.8

@@ -1,6 +1,8 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [direct searches](#direct-list-searches),
+New results appear first. Jump to [string copying](#separating-string-copying-from-runtime-changes),
+[runtime dispatch](#runtime-dispatch-and-character-conversion),
+[direct searches](#direct-list-searches),
 [combined experiments](#combining-compiler-and-runtime-changes),
 [saved-call fix](#warmed-applications-after-the-saved-call-fix),
 [CL-JSON lookup trials](#cl-json-lookup-and-character-trials),
@@ -36,6 +38,80 @@ New results appear first. Jump to [direct searches](#direct-list-searches),
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Separating string copying from runtime changes
+
+![String extraction compared with main and SBCL](string-slice-speed.svg)
+
+**The string experiment saved 13.5% on a separate label formatter.
+Both CL-JSON medians got worse.** Neither this change nor the runtime
+experiment below reproduced the [combined result](#combining-compiler-and-runtime-changes)
+of less than twice SBCL's elapsed time in two launches. Both remain private.
+
+The [label workload](city-labels.lisp) takes two substrings from each
+of 65,536 records and formats a label in a reusable string stream.
+It checks the text and mutates each result. The median dropped from
+11.41 to 9.85 ms, closing 27% of the gap to SBCL at 5.72 ms. The
+paired saving was 13.5% (95% interval 12.9% to 15.4%). Cycles fell
+14.2% and calls fell from 3.67 to 3.01 million.
+
+On the [key and string paths](#shorter-control-dispatch-and-string-copying),
+EGCL calls Lisp helpers to check the range, determine the vector kind
+and allocate the destination before copying. SBCL dispatches on the
+representation and calls a copy helper. The trial allocates a short
+flat string and initializes it directly from the source in one
+runtime operation. It uses the general path for unsupported inputs
+and allocation misses. Adding this operation changes the interface
+between compiled code and the runtime.
+
+* **CL-JSON A** took 2.99 s against 2.89 s for main and 1.32 s for
+  SBCL. Even with 6.7 million fewer calls and 700 million fewer
+  instructions per request, cycles fell only 0.34%.
+* **CL-JSON B** took 2.88 s against 2.49 s and 1.32 s. Main ran at a
+  higher sampled clock in five of six pairs. Cycles in separate
+  passes fell 5.3%. The elapsed gap widened by 6.5% in A and 33.4%
+  in B. Both paired timing intervals include zero.
+* **CL-PPCRE** went from 749 to 802 ms. The median paired change
+  favored the trial by 2.8%, with an interval spanning both directions.
+  Cycles fell 2.4%. **Babel** changed by less than 0.3 ms.
+
+See the [times](string-slice-times.csv), [hardware counts](string-slice-counters.csv)
+and [summary](string-slice-summary.csv). To run the label workload,
+define `(defpackage :bench-app (:use :cl))`, load the file and call
+`(bench-app::run)` once per request.
+
+## Runtime dispatch and character conversion
+
+![Runtime and T2 experiment compared with main and SBCL](runtime-t2-speed.svg)
+
+This separate trial combines guarded ASCII case conversion and
+symbol name reads in T2 with shorter control and symbol dispatch.
+The original x86-64 symbol handler saves six registers and reserves
+168 bytes before choosing an operation. The trial tests the operation
+first and jumps to a small reader that saves three registers.
+Branch samples estimate 1.03 billion instructions in the old symbol
+handler versus 88 million in the new dispatcher **plus** 538 million
+in the selected handlers. Counting only the dispatcher would greatly
+overstate the saving.
+
+**CL-JSON took 2.31× and 2.03× SBCL.** Cycles fell 4.1% and 3.0%,
+and instructions fell 5.8% and 4.6%. The gap between the medians
+widened by 5.3% in A and narrowed by 16.5% in B. Paired estimates
+favored the trial by 4.1% and 4.8%, with both intervals spanning zero.
+CL-PPCRE and Babel medians each moved by less than half a millisecond.
+See the [times](runtime-t2-times.csv), [hardware counts](runtime-t2-counters.csv)
+and [summary](runtime-t2-summary.csv).
+
+Both experiments used `6c8b8dc4` as main and SBCL 2.6.11 on shared
+x86-64 Linux. Each launch started fresh processes, reversing the
+startup order in B. We warmed with 12 JSON, 116 CL-PPCRE, 18 Babel
+or 18 label requests and ran three settling rounds. Both EGCL builds
+reached the same application T2 coverage. Installed code stayed
+stable through rotating timed rounds on CPU 4 and two separate
+counter requests per build. Intervals resample paired rounds
+10,000 times. The ratio uses the two elapsed medians. The paired
+estimate uses the median of the individual percentage changes.
+Clock variation can make those measures disagree.
 
 ## Direct list searches
 
