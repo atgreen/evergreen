@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Compare warmed polygon coverage or image error with two EGCL builds and SBCL."""
+"""Compare warmed geometry, image error or filter response with two EGCL builds and SBCL."""
 
 import argparse
 import contextlib
@@ -14,10 +14,47 @@ from score_events import session
 from scoreboard import EVENTS, execute, measure
 
 
+def warm_response(job):
+    # The map includes retired bodies. Read the active entry too so a
+    # demoted baseline cannot be mistaken for a warmed T2 result.
+    initial = run.GO.replace(b"bench-app::run", b"bench-app::initial")
+    if job.lisp == "sbcl":
+        for _ in range(12):
+            job.send(run.GO, b"BENCH-DONE")
+        return
+    check = b"(egcl-ext:function-tier 'bench-app::advance)\n"
+
+    def tier():
+        return next(int(x) for x in job.evaluate(check).splitlines() if x in (b"1", b"2"))
+
+    for _ in range(100):
+        job.send(initial, b"BENCH-DONE")
+        time.sleep(.025)
+        if tier() == 2:
+            break
+    else:
+        raise run.Failed("integer filter did not reach T2")
+    exits = 0
+    for i in range(24):
+        output, counts = job.phase(f"response-{i}", run.GO)
+        if b"BENCH-FAIL" in output or b"BENCH-DONE" not in output or counts["exits"] is None:
+            raise run.Failed("invalid filter result or incomplete exit counts")
+        exits += counts["exits"]
+        time.sleep(.025)
+    active = tier()
+    versions = sum(row.endswith(" T2:BENCH-APP::ADVANCE") for row in job.tiers())
+    print(job.directory.name, "transition exits", exits, "versions", versions, "tier", active)
+    if active != 2 and job.directory.name != "parent":
+        raise run.Failed("double filter did not reach T2")
+
+
 def warm(job, workload):
     source = Path(__file__).resolve().with_name(workload + ".lisp")
     job.evaluate(f'(defpackage :bench-app (:use :cl))\n(load "{source}")\n'.encode())
-    if workload == "polygon":
+    if workload == "response":
+        warm_response(job)
+        phases = ()
+    elif workload == "polygon":
         phases = (("integer", b"integer-grid"), ("double", b"run"))
         required = ("INSIDE-P", "COVERAGE", "ORIENTATION")
     else:
@@ -51,7 +88,7 @@ def main():
     parser.add_argument("parent", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--cpu", type=int, required=True)
-    parser.add_argument("--workload", choices=("polygon", "frame-error"), default="polygon")
+    parser.add_argument("--workload", choices=("polygon", "frame-error", "response"), default="polygon")
     parser.add_argument("--reverse", action="store_true")
     args = parser.parse_args()
     root = args.directory.resolve()

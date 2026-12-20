@@ -3215,6 +3215,24 @@ the failed assumptions at the affected operations. A fixnum miss still
 allows fresh heap-pair samples to qualify a double path. A double miss
 still allows a fresh fixnum specialization. One changing accumulator
 can use generic arithmetic while a second retains its guarded integer path.
+
+A named call can have both target and operand profiles. Reset the
+named targets alongside the operand window on demotion. Otherwise a
+stale target can qualify before its first fresh operand sample. For
+a sampled integer inline require at least 32 pairs with at least 95%
+eligible fixnum hits. The failed operation has zero eligible integer
+hits on the first retry. Unsampled calls retain the target heuristic.
+
+For a plain binary product in argument order without entry checks,
+a fresh dominant heap pair can instead select the existing double
+accumulator loop. Heap tags alone cannot prove a double. Check both
+layouts at run time and guard the live binding at every step. Use the
+original loop for other values or after a change of binding. The
+accumulator and index identify the completed prefix. The loop can
+include an adjustment, with separate rounding for each operation.
+A call outside the supported loop shape can stay in T2 as an ordinary
+call. See the [filter comparison](../bench/apps/response.md).
+
 Other sites must still qualify from fresh observations. Mixed single
 counts remain available for the non-exiting numeric fast path.
 If this version also exhausts the budget with sampled failures, one
@@ -3222,8 +3240,8 @@ final retry suppresses fixnum, array layout and double guesses. The SVREF
 entry guard and index proof remain independent. At most three T2
 versions are requested per helper, including its initial promotion.
 
-Each retry resets just this owner's entry and backedge heat and
-operand window, preserving lifetime counts. Both schedulers track the
+Each retry resets just this owner's entry and backedge heat, named
+targets and operand window, preserving lifetime heat counts. Both schedulers track the
 attempts separately. A previous rate cannot qualify a cold retry.
 The worker receives the original Core and filtered observations.
 The binding and generation are checked again before publication.
