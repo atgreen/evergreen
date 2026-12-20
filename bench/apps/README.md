@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [returning one value across labels](#returning-one-value-across-labels),
+New results appear first. Jump to [walking package tables](#walking-package-tables-without-sorting),
+[returning one value across labels](#returning-one-value-across-labels),
 [decimal parsing and direct branches](#decimal-parsing-and-direct-branches),
 [plain number formatting](#plain-number-formatting),
 [control dispatch and symbol reads](#control-dispatch-and-symbol-reads),
@@ -53,6 +54,62 @@ New results appear first. Jump to [returning one value across labels](#returning
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Walking package tables without sorting
+
+![Package iteration and application controls](table-walk-speed.svg)
+
+**Package search took 36–37% less time.** CL-PPCRE's
+[REGEX-APROPOS-LIST workload](package-search-run.lisp) went from
+253 to 161 ms and from 247 to 156 ms. Removing the sort closed
+38–39% of the previous gap. At 12.7–12.9× SBCL's time, the remaining
+cost is substantial. Retired instructions dropped 43%, cycles 37%
+and calls 20–21%.
+
+A separate [inventory of COMMON-LISP exports](package-exports-run.lisp)
+fell from 96 to 16 ms in both launches. Each request counts the
+978 exports and 11,271 characters in their names 96 times. SBCL
+took about 0.9 ms.
+
+**CL-JSON still took 1.84× SBCL's time** in the four rounds where
+the new build and SBCL both averaged within 3% of 2.3 GHz.
+The medians were 2.605 and 1.414 seconds, leaving 1.19 seconds
+to recover. The chart includes every round. In launch B, round 1,
+the previous build averaged 4.74 GHz and the new one 2.62 GHz.
+Both JSON intervals and the regular CL-PPCRE interval include gains
+and losses. Babel was flat in elapsed time, with 1.9% more cycles
+and essentially unchanged instructions.
+
+![Warmed package search before the change](table-walk-flames.svg)
+
+The profiles show each engine's share of its own samples. EGCL
+spent 336 of 865 samples under `RUN` collecting symbols, including
+212 merging sorted runs. SBCL spent 52 of 416 in `PACKAGE-ITER-STEP`.
+In the installed code, SBCL advances the index at +0x85, compares
+it with the limit at +0x9e and branches at +0xa1. EGCL's
+`%MERGE-SYMBOLS` calls the comparator at +0x154 and jumps back at
++0x249. Neither search nor inventory needs alphabetical order.
+
+The resident library now collects each present symbol directly,
+checks locally masked names when visiting inherited exports and
+deduplicates re-exports from multiple parents. It still takes a
+snapshot so the loop body can unintern the current symbol safely.
+**Iteration order can change.** Host compiler and keyword registry
+enumeration are unchanged.
+
+[Times](table-walk-times.csv), [counters](table-walk-counters.csv)
+and [summary](table-walk-summary.csv) compare `c2edd5632`,
+`480f7901` and SBCL 2.6.11 on a shared x86-64 Linux machine.
+Use the regular CL-PPCRE setup for search and an empty setup for
+the export inventory, replacing the run file with the linked source.
+We rotated process order on one CPU per launch and reversed starting
+order for B. We used CPU 2 for search, exports and JSON B, CPU 4
+for the other controls. After warmup and three settling requests,
+installed code was stable. The two EGCL builds matched on application
+T2 functions within each launch. Both promoted `LEXER-POS` only in
+search A. The 95% intervals resample paired rounds 10,000 times
+within each launch. The separate CPU profiles use frame pointers
+and cover nine EGCL requests and 130 SBCL requests.
 
 ## Returning one value across labels
 
