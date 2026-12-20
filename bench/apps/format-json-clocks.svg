@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1050 490" width="1050" height="490" font-family="DejaVu Sans,sans-serif" fill="#182f43"><rect width="1050" height="490" fill="white"/><title>CL-JSON time saved and relative clock speed by paired round</title>
+<text x="24" y="34" font-size="24" font-weight="700" text-anchor="start" fill="#182f43">CL-JSON   /   Clock differences between paired runs</text>
+<text x="24" y="64" font-size="16" font-weight="400" text-anchor="start" fill="#182f43">Each dot compares one request before and after the formatting change on the same CPU.</text>
+<rect x="364.373786407767" y="115" width="43.90121359223298" height="282" fill="#e1f4ec"/>
+<text x="88" y="99" font-size="15" font-weight="700" text-anchor="start" fill="#182f43">Time saved</text>
+<path d="M89 397.0 L683 397.0" stroke="#dce5ea" fill="none"/>
+<path d="M89.0 115 L89.0 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="402.0" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">-40%</text>
+<text x="89.0" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">-40%</text>
+<path d="M89 361.75 L683 361.75" stroke="#dce5ea" fill="none"/>
+<path d="M163.25 115 L163.25 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="366.75" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">-30%</text>
+<text x="163.25" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">-30%</text>
+<path d="M89 326.5 L683 326.5" stroke="#dce5ea" fill="none"/>
+<path d="M237.5 115 L237.5 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="331.5" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">-20%</text>
+<text x="237.5" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">-20%</text>
+<path d="M89 291.25 L683 291.25" stroke="#dce5ea" fill="none"/>
+<path d="M311.75 115 L311.75 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="296.25" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">-10%</text>
+<text x="311.75" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">-10%</text>
+<path d="M89 256.0 L683 256.0" stroke="#8093a4" fill="none"/>
+<path d="M386.0 115 L386.0 397" stroke="#8093a4" fill="none"/>
+<text x="78" y="261.0" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">0%</text>
+<text x="386.0" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">0%</text>
+<path d="M89 220.75 L683 220.75" stroke="#dce5ea" fill="none"/>
+<path d="M460.25 115 L460.25 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="225.75" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">+10%</text>
+<text x="460.25" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">+10%</text>
+<path d="M89 185.5 L683 185.5" stroke="#dce5ea" fill="none"/>
+<path d="M534.5 115 L534.5 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="190.5" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">+20%</text>
+<text x="534.5" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">+20%</text>
+<path d="M89 150.25 L683 150.25" stroke="#dce5ea" fill="none"/>
+<path d="M608.75 115 L608.75 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="155.25" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">+30%</text>
+<text x="608.75" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">+30%</text>
+<path d="M89 115.0 L683 115.0" stroke="#dce5ea" fill="none"/>
+<path d="M683.0 115 L683.0 397" stroke="#dce5ea" fill="none"/>
+<text x="78" y="120.0" font-size="13" font-weight="400" text-anchor="end" fill="#182f43">+40%</text>
+<text x="683.0" y="418" font-size="13" font-weight="400" text-anchor="middle" fill="#182f43">+40%</text>
+<circle cx="178.88" cy="385.09" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -27.9% · Time saved -36.6%</title></circle>
+<circle cx="299.14" cy="293.45" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -11.7% · Time saved -10.6%</title></circle>
+<circle cx="386.69" cy="245.02" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.1% · Time saved +3.1%</title></circle>
+<circle cx="389.14" cy="245.16" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.4% · Time saved +3.1%</title></circle>
+<circle cx="281.94" cy="297.08" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -14.0% · Time saved -11.7%</title></circle>
+<circle cx="432.21" cy="226.86" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +6.2% · Time saved +8.3%</title></circle>
+<circle cx="282.03" cy="334.65" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -14.0% · Time saved -22.3%</title></circle>
+<circle cx="387.60" cy="265.58" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.2% · Time saved -2.7%</title></circle>
+<circle cx="241.99" cy="342.67" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -19.4% · Time saved -24.6%</title></circle>
+<circle cx="316.80" cy="301.16" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -9.3% · Time saved -12.8%</title></circle>
+<circle cx="266.17" cy="328.62" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -16.1% · Time saved -20.6%</title></circle>
+<circle cx="445.70" cy="242.16" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +8.0% · Time saved +3.9%</title></circle>
+<circle cx="388.76" cy="268.02" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.4% · Time saved -3.4%</title></circle>
+<circle cx="387.83" cy="252.95" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.2% · Time saved +0.9%</title></circle>
+<circle cx="386.69" cy="253.78" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.1% · Time saved +0.6%</title></circle>
+<circle cx="284.95" cy="306.98" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -13.6% · Time saved -14.5%</title></circle>
+<circle cx="385.80" cy="254.98" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -0.0% · Time saved +0.3%</title></circle>
+<circle cx="386.09" cy="254.62" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.0% · Time saved +0.4%</title></circle>
+<circle cx="386.08" cy="256.36" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.0% · Time saved -0.1%</title></circle>
+<circle cx="406.55" cy="244.50" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +2.8% · Time saved +3.3%</title></circle>
+<circle cx="385.87" cy="257.05" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -0.0% · Time saved -0.3%</title></circle>
+<circle cx="488.72" cy="217.02" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +13.8% · Time saved +11.1%</title></circle>
+<circle cx="372.46" cy="263.36" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -1.8% · Time saved -2.1%</title></circle>
+<circle cx="385.76" cy="241.58" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -0.0% · Time saved +4.1%</title></circle>
+<circle cx="220.84" cy="358.83" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -22.2% · Time saved -29.2%</title></circle>
+<circle cx="329.45" cy="278.52" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -7.6% · Time saved -6.4%</title></circle>
+<circle cx="386.17" cy="251.46" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.0% · Time saved +1.3%</title></circle>
+<circle cx="385.87" cy="252.07" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -0.0% · Time saved +1.1%</title></circle>
+<circle cx="388.41" cy="251.12" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +0.3% · Time saved +1.4%</title></circle>
+<circle cx="480.40" cy="217.84" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +12.7% · Time saved +10.8%</title></circle>
+<circle cx="475.39" cy="215.33" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +12.0% · Time saved +11.5%</title></circle>
+<circle cx="385.95" cy="251.18" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -0.0% · Time saved +1.4%</title></circle>
+<circle cx="274.79" cy="302.63" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -15.0% · Time saved -13.2%</title></circle>
+<circle cx="343.63" cy="270.53" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -5.7% · Time saved -4.1%</title></circle>
+<circle cx="385.91" cy="252.15" r="5.6" fill="#057962" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock -0.0% · Time saved +1.1%</title></circle>
+<circle cx="521.69" cy="189.89" r="5.6" fill="#b75014" fill-opacity=".75" stroke="white" stroke-width=".8"><title>Clock +18.3% · Time saved +18.8%</title></circle>
+<text x="386" y="447" font-size="15" font-weight="700" text-anchor="middle" fill="#182f43">Clock change after formatting update</text>
+<text x="386" y="471" font-size="14" font-weight="400" text-anchor="middle" fill="#182f43">← Slower clock                         Faster clock →</text>
+<text x="732" y="121" font-size="19" font-weight="700" text-anchor="start" fill="#182f43">Median time saved</text>
+<text x="732" y="162" font-size="16" font-weight="500" text-anchor="start" fill="#182f43">All 36 pairs</text>
+<text x="732" y="198" font-size="28" font-weight="700" text-anchor="start" fill="#182f43">+0.34%</text>
+<text x="732" y="245" font-size="16" font-weight="500" text-anchor="start" fill="#057962">18 pairs within 3%</text>
+<text x="732" y="281" font-size="28" font-weight="700" text-anchor="start" fill="#057962">+0.98%</text>
+<text x="732" y="328" font-size="16" font-weight="500" text-anchor="start" fill="#b75014">18 other pairs</text>
+<text x="732" y="364" font-size="28" font-weight="700" text-anchor="start" fill="#b75014">-11.14%</text>
+<text x="732" y="418" font-size="14" font-weight="400" text-anchor="start" fill="#182f43">Green marks similar clocks.</text>
+<text x="732" y="441" font-size="14" font-weight="400" text-anchor="start" fill="#182f43">All timings are unadjusted.</text>
+</svg>

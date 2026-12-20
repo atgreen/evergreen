@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [control dispatch and symbol reads](#control-dispatch-and-symbol-reads),
+New results appear first. Jump to [plain number formatting](#plain-number-formatting),
+[control dispatch and symbol reads](#control-dispatch-and-symbol-reads),
 [small strings and structures](#small-strings-and-structures),
 [local exits across special bindings](#local-exits-across-special-bindings),
 [live T1 stack maps and shorter tag checks](#live-t1-stack-maps-and-shorter-tag-checks),
@@ -50,6 +51,169 @@ New results appear first. Jump to [control dispatch and symbol reads](#control-d
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Plain number formatting
+
+![Paired speed changes for plain numeric formatting](plain-format-speed.svg)
+
+**Exporting sensor records took 12.4% and 13.4% less time.**
+The [sensor workload](sensors.lisp) writes and checks 200,000 rows.
+The two launches took 183 and 185 ms before, 160 ms in both after,
+and 76 ms on SBCL. EGCL retired 6.46% fewer instructions and used
+12.5% and 13.4% fewer cycles.
+
+**CL-JSON still takes about 1.95× SBCL's time.** In seven rounds with
+the new build and SBCL within 3% of 2.3 GHz, separate medians were
+2.778 and 1.428 seconds. Parity requires saving another 1.35 seconds,
+or about 49% of EGCL time. Only two rounds matched across all three
+builds. CL-PPCRE's paired estimate was 6.8% faster. Babel moved by
+less than 0.1%. Both intervals include a slowdown.
+
+### Checking the JSON result
+
+The two initial JSON launches were 3.8% and 16.7% slower on paired
+elapsed time. In B the original build sometimes ran at 2.85–2.99 GHz
+while the new one ran at 2.30 GHz. Cycles fell 1.6% in A but rose 3.4%
+in B. Both time intervals include a speedup.
+
+![Unadjusted elapsed changes and CPU frequencies in 36 JSON pairs](format-json-clocks.svg)
+
+Two fresh EGCL-only repeats alternated the order on CPU 4 for
+12 pairs each. C saved 0.34% and D saved 1.20%. Across those 24
+pairs the estimate was 0.75%, with a 95% bootstrap interval from
+0.30% slower to 1.37% faster. The new build used 1.8% and 0.1% more
+cycles in separate passes. The large slowdown did not repeat.
+
+Across all 36 pairs, median time saved was 0.34%. In 18 pairs where
+the higher mean CPU frequency was at most 1.03 times the lower,
+median time saved was 0.98%. The remaining 18 pairs showed an 11.14%
+slowdown. This split examines clock variation after observing it.
+The intervals measure round-to-round variation and do not account for
+differences between fresh processes. **The JSON result is inconclusive.**
+See [all paired times and frequencies](format-json-rounds.csv)
+and [counter passes](format-json-counters.csv).
+
+### What the formatter avoided
+
+In the [previous profile](paired-stores-flames.svg), writing a number
+inside an association list took 143 ms on EGCL and 44 ms on SBCL.
+EGCL's installed T2 `WRITE-JSON-NUMBER` contained 14 call sites in
+1,210 bytes. SBCL's 333 bytes included one call at +0xc7 and tail
+jumps at +0x125 and +0x141. These are static counts, including
+uncommon paths. Following the calls into EGCL's `%PLAN-TEXT` showed
+work that the simple directives could skip.
+
+Plain `~F` already has all the precision it needs after obtaining
+the shortest digits. The new path goes directly to the fixed layout
+routine. Integers under `~D` and explicit radices go straight to
+digit conversion. Short strings that fit the current buffer use the
+existing checked bulk copy.
+
+Two further launches on CPU 2 compared three EGCL builds. The
+formatting changes alone saved 12.5% and 11.7% on sensor export.
+Bulk copying saved a further 0.6% and 1.7% relative to that build.
+See the [three-build timings](format-steps-times.csv),
+[counters](format-steps-counters.csv) and [estimates](format-steps-summary.csv).
+
+### Warm call paths
+
+![Matched CL-JSON call stacks after numeric formatting](plain-format-flames.svg)
+
+The [path totals](plain-format-paths.csv) use two requests on CPU 2
+after 14 warmups. We identified RUN in 2,652 of 2,655 EGCL samples
+and 1,226 of 1,228 SBCL samples. EGCL used a frame-pointer build.
+The baseline column uses the previous profile. The captures had
+different clock speeds. Use them to locate work and the release
+build timings to judge speed.
+
+Excluding collection, writing numbers now took 123 ms versus 53 ms
+on SBCL. Reading numbers took 199 ms versus 41 ms. Encoding alists
+still accounts for 895 ms versus 315 ms, including 270 ms versus
+83 ms for keys. Collection alone varied from 240 ms in the previous
+EGCL profile to 307 ms in this one.
+
+### Measurement details
+
+The [timings](plain-format-times.csv), [counter passes](plain-format-counters.csv)
+and [summary](plain-format-summary.csv) compare `8886e4f61` with
+`126323b8a` on shared x86-64 Linux. The baseline labeled *Paired stores*
+has the same implementation as `c451267de`. For each chart we rotated
+and reversed the request order on CPU 4 unless specified. A and B
+started fresh processes. We used 12 JSON, 116 CL-PPCRE and 18 other
+warmups, then three requests through the driver. The timed runs held
+44 JSON functions, 53 CL-PPCRE functions, eight Babel converters,
+one sensor export or three filter functions in T2. SBCL used identical
+input and validation. Hardware counters ran separately.
+
+The charts show median paired savings and median time ratios within
+rounds. Summaries also include separate medians. Each 95% interval
+resamples paired changes 10,000 times within the launch, with seed 5066.
+
+### Character store trial
+
+![Paired savings from carrying a character check through a store](guarded-store-speed.svg)
+
+**We kept the original compiler.** In the [word filter](filter-words.lisp)
+both launches retired 1.31% fewer instructions. One was 7.4% slower,
+the other 3.6% faster. CL-JSON used 0.5% and 1.6% fewer cycles, but
+its paired elapsed estimates were 8.1% and 6.4% slower. Both intervals
+include a speedup. Only one round matched all three CPU frequencies
+within 3% of 2.3 GHz. Babel changed by 0.1%.
+
+CL-PPCRE slowed 3.0% and made 5.4 million more calls. A separate
+counter repeat on CPU 2 after 116 warmups showed 73.67 million calls
+in each build on the last pass. Both installed the same T2 names
+and sizes in the timing run. The cause of the extra calls is unresolved.
+
+In the installed T2 string writer, an earlier test at +0x51
+established that the value was a character. The trial kept the
+cursor in registers across the write. The successful store
+proved the exact index was a fixnum, so the increment no longer
+needed its own test. The code shrank from 832 to 807 bytes.
+
+```asm
+EGCL before                     EGCL trial
+10e  mov    %edx,%ecx            dc  test   $1,%r11b
+110  and    $15,%ecx             e0  jne    miss
+113  cmp    $9,%ecx              e6  cmp    1(%rax),%r11
+116  jne    miss                 ea  jae    miss
+11c  shr    $4,%edx              f0  lea    9(%rax,%r11,2),%rax
+11f  mov    %edx,9(%rax,%r11,2)  f5  mov    %rsi,%r11
+124  mov    -16(%rbp),%rbx       f8  shr    $4,%r11d
+128  mov    -32(%rbp),%rdi       fc  mov    %r11d,(%rax)
+12c  test   $1,%dil              ff  mov    %rsi,-8(%rbp)
+130  jne    slow                103  add    $2,%rdi
+136  add    $2,%rdi             107  jo     overflow
+```
+
+SBCL's `CHARACTER-OUT` checks available space at +0x2c, computes
+the new cursor at +0x31, writes it at +0x35 and stores the character
+at +0x53. EGCL still has to handle a generic arithmetic result on
+overflow and validate the linked cursor setter.
+
+[Timings](guarded-store-times.csv) · [Counters](guarded-store-counters.csv)
+· [Summary](guarded-store-summary.csv)
+
+### Rechecking the stream before updating its cursor
+
+![Effect of checking the output layout once](layout-reuse-speed.svg)
+
+In a separate trial, the linked setter reused the structure layout
+established by a read on every path reaching the write. At +0x15a,
+the installed writer now checks the slot bound. The repeated tag
+and layout tests are gone. It still checks the setter binding and
+keeps both garbage collector barriers. The old slot can hold a
+reference, and overflow calls the generic arithmetic helper at +0x307
+in the original code. That path rejoins at +0x140 with a result
+that could be a bignum.
+
+This reduced code size from 832 to 805 bytes. The word filter
+retired 2.05% fewer instructions in both CPU 2 launches but ran
+2.0% faster in A and 2.2% slower in B. We stopped the experiment
+after this screen.
+
+[Timings](layout-reuse-times.csv) · [Counters](layout-reuse-counters.csv)
+· [Summary](layout-reuse-summary.csv)
 
 ## Control dispatch and symbol reads
 

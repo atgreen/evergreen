@@ -1,0 +1,7 @@
+launch,baseline,candidate,paired_pct_saved,lo95,hi95
+A,Paired stores,Formatting only,12.486837,11.922949,13.036416
+A,Formatting only,With bulk copy,0.640951,0.047621,0.90957
+A,Paired stores,With bulk copy,13.047753,12.504151,13.336136
+B,Paired stores,Formatting only,11.746402,11.573659,12.231971
+B,Formatting only,With bulk copy,1.721773,1.186054,1.992548
+B,Paired stores,With bulk copy,13.272326,12.622443,13.7952
