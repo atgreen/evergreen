@@ -565,11 +565,11 @@
 ;;; A counted loop's limit check. The counter is a fixnum; a bignum limit
 ;;; leaves the fast compare for an out-of-line stub (CLHS DOTIMES: a
 ;;; negative count runs no iterations).
-(defun emit-exit-compare (c op operands id shuffle inverted-tests bad-number load-home store-home
+(defun emit-exit-compare (c op operands id shuffle inverted-tests bad-number bad-type load-home store-home
                           branch decision)
   (destructuring-bind (a b done) operands
     (let ((limit nil) (step (and inverted-tests (gethash id inverted-tests))))
-      (unless (and shuffle (funcall shuffle :compare id c load-home store-home bad-number))
+      (unless (and shuffle (funcall shuffle :compare id c load-home store-home (cons bad-number bad-type)))
         (setf limit (fresh-label))
         (funcall load-home 0 a)
         (funcall load-home 2 b)
@@ -584,13 +584,13 @@
       (when limit
         (let ((resume (or step (fresh-label))))
           (unless step (mark-label c resume))
-          (push (list limit op done resume bad-number) (body-code-limit-stubs c)))))))
+          (push (list limit op done resume bad-number bad-type) (body-code-limit-stubs c)))))))
 
 ;;; RAX holds the counter and RDX the limit. A counter that left the
 ;;; fixnum range keeps the numeric error. A bignum limit is beyond every
 ;;; fixnum: its sign decides. Anything else is not an integer.
 (defun emit-limit-stubs (c branch)
-  (loop for (label op done resume bad-number) in (reverse (body-code-limit-stubs c)) do
+  (loop for (label op done resume bad-number bad-type) in (reverse (body-code-limit-stubs c)) do
     (let ((negative (fresh-label)) (other (fresh-label)))
       (mark-label c label)
       (octets c #xf6 #xc2 +fixnum-mask+)  ; test dl,mask: a fixnum limit
@@ -605,19 +605,11 @@
       (funcall branch nil (if (eq op :exit-ge) resume done))
       (mark-label c negative)
       (funcall branch nil (if (eq op :exit-ge) done resume))
-      ;; LOOP BELOW also counts here and takes real limits: a ratio or
-      ;; float keeps the numeric path. Only a non-number is a type error.
+      ;; The integer comparison keeps the original bound in RAX.
       (mark-label c other)
-      (let ((non-real (if (body-code-runtime-ok c)
-                          (runtime-failure-label c +runtime-integer-error+)
-                          bad-number)))
-        (octets c #x83 #xf8 +single-tag+ #x0f #x84)
-        (reference c 0 bad-number)
-        (check-rax-tag c +heap-tag+ non-real)
-        (dolist (layout (list +ratio-layout+ +double-layout+))
-          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
-          (reference c 0 bad-number))
-        (funcall branch nil non-real)))))
+      (funcall branch nil (if (body-code-runtime-ok c)
+                              (runtime-failure-label c +runtime-integer-error+)
+                              bad-type)))))
 
 ;;; At the transfer label of a frame with handlers or bindings: an error
 ;;; code still pending from a failed check or helper becomes its Lisp
@@ -3162,7 +3154,7 @@
                  (emit-real-branch c id operands entry-test deferred-literal transfer
                                    #'load-home #'branch #'decision)))
             ((:exit-ge :exit-lt)
-             (emit-exit-compare c op operands id shuffle inverted-tests bad-number
+             (emit-exit-compare c op operands id shuffle inverted-tests bad-number bad-list
                                 #'load-home #'store-home #'branch #'decision))
             ((:ash-right :logand :logior)
              (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))

@@ -3489,12 +3489,20 @@ def check_counted_limit(call, work):
     assert call("(egcl-ext:events-start)") == "T"
     assert call("(last-scaled 0)") == "0"
     assert call("(last-scaled -4611686018427387905)") == "0"
-    assert call("(handler-case (last-scaled 1.5) (arithmetic-error () :caught))") == ":CAUGHT"
+    for datum in ("1.5", "1.5d0", "3/2", "-1/2"):
+        assert call(f"(let ((n {datum})) (handler-case (last-scaled n) "
+                    "(type-error (c) (and (eql (type-error-datum c) n) "
+                    "(eq (type-error-expected-type c) 'integer)))))") == "T"
     assert call("(last-scaled 9)") == "40"
     assert call("(egcl-ext:events-stop)") == "NIL"
     events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
-    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1, 1], events
+    assert [e["value"] for e in events if e["kind"] == "deopts-at-return"] == [1] * 5, events
     assert call(tier) == "2"
+    # The primitive LOOP syntax also accepts non-integral real bounds.
+    assert call("(defun steps-below (n) (let ((s 0)) (loop for i below n "
+                "do (incf s) finally (return s))))") == "STEPS-BELOW"
+    assert call("(list (steps-below 1.5) (steps-below 3/2) (steps-below -1/2) "
+                "(steps-below 2.5d0) (steps-below 0))") == "(2 2 0 3 0)"
     dump = (work / "profile.dump").read_bytes()
     [body] = installed(dump, "COMMON-LISP-USER::LAST-SCALED")
     rows = decode(body, work)

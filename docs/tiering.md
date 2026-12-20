@@ -2707,9 +2707,12 @@ An x86-64 promoted helper or forced assigned function can check an
 unchanged counted-loop limit at ordinary fixed-arity entry. Follow
 copies of the limit to an original argument. A phi, OSR entry or
 synthetic kernel cannot supply this proof. Any miss resumes T1 before
-the first operation, so a negative bignum takes zero trips and a float
-reaches the original condition handler. An unprofiled limit alone
-does not enable speculation on unrelated arithmetic.
+the first operation. A negative bignum takes zero trips. A fractional
+DOTIMES count signals TYPE-ERROR with the original datum and expected
+type INTEGER. The direct LOOP FOR ... BELOW form uses the ordinary
+real comparison when the bound is not known to be an integer. For
+example, a bound of 1.5 admits both 0 and 1. An unprofiled limit
+alone does not enable speculation on unrelated arithmetic.
 
 For up to six register arguments, a live helper with only fixnum entry
 checks tests the incoming registers before shuffling them. Its cold

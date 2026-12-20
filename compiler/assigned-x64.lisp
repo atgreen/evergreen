@@ -3242,7 +3242,9 @@
                                 unless (logbitp bit (assigned-comparison-fixnum-mask test)) do
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
-                                  (egcl.abi::reference c 0 detail)))
+                                  ;; A bad counter is arithmetic overflow.
+                                  ;; A noninteger bound is a type error.
+                                  (egcl.abi::reference c 0 (if (zerop bit) (car detail) (cdr detail)))))
                         (when (and pairs (gethash id pairs))
                           ;; The vector bound proves I+1 fits. If there is
                           ;; only one element left, use the scalar body.
