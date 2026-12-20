@@ -8,6 +8,41 @@
                        :if-exists :supersede)
     (write-sequence (emit-baseline definition revision arity homes operations minimum rest-p) out)))
 
+;; Reusing a dead temporary does not keep the preceding predicate live.
+;; A read at a label can observe either lifetime, so keep both in that case.
+(let ((ops '((1 :symbol 1 0) (2 :tag-test 2 0 1 :character) (3 :branch-nil 2 miss)
+             (4 :symbol 2 0) (5 :fixnum-test 1 0 2 1 9) (6 :branch-nil 1 miss)
+             (7 :return 0) (8 :label miss) (9 :return 0))))
+  (assert (= 6 (hash-table-count (t1-type-branches ops 3))))
+  (dolist (h '(1 2))
+    (let ((other (copy-tree ops)))
+      (setf (third (car (last other))) h)
+      (assert (null (t1-type-branches other 3))))))
+
+(save-test "TYPE-BRANCH" 1793 1 3 5
+           '((1 :symbol 3 0) (2 :fixnum-test 4 0 3 -4 3) (3 :branch-nil 4 miss)
+             (4 :return 1) (5 :label miss) (6 :return 2)))
+
+;; Force a dense exit before the branch with a boolean unrelated to the
+;; original input. Repeating the predicate would give the wrong answer.
+(let ((selected (make-hash-table)))
+  (setf (gethash 3 selected) t)
+  (dolist (truth '(nil t))
+    (with-open-file (out (merge-pathnames (if truth "TYPE-TRUE" "TYPE-FALSE")
+                                         (pathname (second sb-ext:*posix-argv*)))
+                         :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+      (write-sequence
+       (emit-baseline 1793 1 3 5
+                      (list (if truth '(1 :constant 4 1) '(1 :nil 4))
+                            '(3 :copy 3 0) '(4 :return 2))
+                      nil nil selected
+                      (lambda (op c load store)
+                        (declare (ignore op load store))
+                        (octets c #x49 #xff #x47 +exec-deopts+
+                                  #x4d #x8d #x5f +exec-deopts+ #xe9)
+                        (reference c 4 3)))
+       out))))
+
 ;; The first binding is at byte zero. A second mark must still fail,
 ;; and a distinct uninterned symbol must remain unresolved.
 (let ((code (make-body-code)) (label (make-symbol "L")))

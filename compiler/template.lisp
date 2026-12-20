@@ -1536,17 +1536,20 @@
   (octets c #x0f #x85)
   (reference c 0 miss))
 
+(defun emit-fixnum-branch (c low high miss)
+  ;; RAX is scratch after either form of the predicate.
+  (let ((mask (x64-interval-mask low high)))
+    (if mask
+        (progn
+          (unless (zerop low)
+            (octets c #x48 #x05)
+            (little c (* -2 low) 4))
+          (emit-interval-mask c mask miss))
+        (emit-fixnum-guard c low high miss))))
+
 (defun emit-fixnum-test (c low high load-truth)
   (let ((miss (fresh-label)) (done (fresh-label)))
-    (let ((mask (x64-interval-mask low high)))
-      (if mask
-          (progn
-            ;; This predicate overwrites RAX with a boolean on both paths.
-            (unless (zerop low)
-              (octets c #x48 #x05)
-              (little c (* -2 low) 4))
-            (emit-interval-mask c mask miss))
-          (emit-fixnum-guard c low high miss)))
+    (emit-fixnum-branch c low high miss)
     (funcall load-truth)
     (octets c #xe9)
     (reference c 0 done)
@@ -2616,6 +2619,49 @@
         (octets c #x41 #xbb) (little c (second operands) 4)
         (when (third operands) (mark-label c (third operands)))))))
 
+(defun t1-test-uses (operations homes)
+  ;; A label can bypass a definition. Reject a home if it is ever
+  ;; read before being written in the current region. Otherwise each
+  ;; write starts a distinct lifetime, even if T1 reused the slot.
+  (let ((defs (make-array homes :initial-element nil))
+        (blocks (make-array homes :initial-element nil))
+        (shared (make-array homes :initial-element nil))
+        (uses (make-hash-table))
+        (block 0))
+    (dolist (inst operations)
+      (when (eq :label (second inst)) (incf block))
+      (multiple-value-bind (reads dst outputs)
+          (decode-operands (core-contract (second inst)) (cddr inst) homes)
+        (dolist (h reads)
+          (if (eql (aref blocks h) block)
+              (incf (gethash (aref defs h) uses 0))
+              (setf (aref shared h) t)))
+        (when dst (setf (aref blocks dst) block (aref defs dst) (first inst)))
+        (dolist (h outputs)
+          (setf (aref blocks h) block (aref defs h) (first inst)))))
+    (values uses shared)))
+
+(defun t1-type-branches (operations homes)
+  ;; Core emits NIL separately. An adjacent :SYMBOL supplies a non-NIL
+  ;; true result. Neither temporary may be observed after the branch.
+  (let (pairs uses shared)
+    (loop for (truth test branch) on operations
+          when (and (eq (second truth) :symbol)
+                    (member (second test) '(:tag-test :fixnum-test))
+                    (eq (second branch) :branch-nil)
+                    (eql (third truth) (fifth test))
+                    (eql (third test) (third branch))) do
+      (unless uses
+        (multiple-value-bind (counts escaped) (t1-test-uses operations homes)
+          (setf uses counts shared escaped)))
+      (when (and (not (aref shared (third truth))) (not (aref shared (third test)))
+                 (eql (gethash (first truth) uses) 1) (eql (gethash (first test) uses) 1))
+        (unless pairs (setf pairs (make-hash-table)))
+        (setf (gethash (first truth) pairs) :skip-truth
+              (gethash (first test) pairs) :direct-test
+              (gethash (first branch) pairs) :resume-test)))
+    pairs))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
@@ -2647,6 +2693,10 @@
          (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
          (cold-arithmetic nil)
          (rax-home nil) (rax-end nil)
+         (direct-tests (and (not (or shuffle selected recovery inverted-tests layout))
+                            (not (eq t *profile-t1*))
+                            (t1-type-branches operations homes)))
+         (cold-tests nil)
          (landings nil) (cold-polls nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil)
          (value-list-ends (make-hash-table))
          (spread-sites (spread-call-sites operations))
@@ -2881,6 +2931,7 @@
         (loop for ((id op . operands) . remaining) on operations
               for contract = (core-contract op)
               for replacement = (and selected (gethash id selected))
+              for direct = (and direct-tests (gethash id direct-tests))
               for prior-maps = (body-code-calls c)
               for forward = nil for tail-invoke = nil for early-guard = nil do
           (check-type id (unsigned-byte 32))
@@ -2904,12 +2955,24 @@
             (load-home 0 (third exact-rest))
             (emit #x48 #x85 #xc0 #x0f #x85)             ; test rax,rax / jnz
             (reference c 0 (car exact-rest)))
-          (if rax-home
-              (push (list id 0 (third (first (body-code-resumes c)))) (body-code-resumes c))
-              (resume id 0))
+          ;; The standalone branch resume is emitted out of line.
+          (cond ((eq direct :resume-test))
+                (rax-home (push (list id 0 (third (first (body-code-resumes c)))) (body-code-resumes c)))
+                (t (resume id 0)))
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-          (ecase (cond ((and deferred-literal (= id (caar operations))) :deferred)
+          (ecase (cond (direct) ((and deferred-literal (= id (caar operations))) :deferred)
                        (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+            (:skip-truth)
+            (:direct-test
+             (let ((target (fourth (car remaining))))
+               (load-home 0 (second operands))
+               (if (eq op :tag-test)
+                   (emit-tag-branch c (fourth operands) target)
+                   (emit-fixnum-branch c (fourth operands) (fifth operands) target))))
+            (:resume-test
+             (let ((next (fresh-label)))
+               (mark-label c next)
+               (push (list id (first operands) (second operands) next) cold-tests)))
             (:deferred (assert (eq op :constant)))
             (:leaf
              (if (or (member op '(:add :sub))
@@ -3504,7 +3567,7 @@
           ;; for GC and recovery. Only forward to the very next instruction
           ;; before any code, label or alternate entry can intervene.
           (setf rax-home
-                (and (not shuffle) (or (not selected) (zerop (hash-table-count selected)))
+                (and (not shuffle) (not direct) (or (not selected) (zerop (hash-table-count selected)))
                      (not deferred-literal)
                      (member op '(:symbol :literal :string :constant :nil))
                      (member (second (car remaining))
@@ -3523,6 +3586,14 @@
         (service-poll id nil)
         (record-core-map c (core-contract :poll) nil prior :poll id return-roots)
         (branch nil resume))
+      ;; A client resuming before a branch supplies the boolean in
+      ;; its home. Neither original input is live at that point.
+      (loop for (id src target next) in cold-tests do
+        (resume id 0)
+        (load-home 0 src)
+        (octets-4 c #x49 #x3b #x47 +exec-nil+)
+        (branch #x84 target)
+        (branch nil next))
       (emit-cold-arithmetic c cold-arithmetic #'load-home)
       (emit-numeric-failures c transfer return-roots #'load-home)
       (emit-unary-failures c transfer return-roots)

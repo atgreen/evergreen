@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [control dispatch and string copying](#shorter-control-dispatch-and-string-copying),
+New results appear first. Jump to [direct type branches](#direct-type-branches-in-t1-helpers),
+[control dispatch and string copying](#shorter-control-dispatch-and-string-copying),
 [thread slots for dynamic variables](#thread-slots-for-dynamic-variables),
 [two shorter instruction sequences](#two-shorter-instruction-sequences),
 [young cons writes](#updating-young-cons-cells),
@@ -28,6 +29,38 @@ New results appear first. Jump to [control dispatch and string copying](#shorter
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Direct type branches in T1 helpers
+
+![Warmed CL-JSON, CL-PPCRE and Babel times for direct type branches](type-branches-speed.svg)
+
+Warmed T2 application code still calls T1 helpers. In `%CHAR-UPCASE`,
+EGCL used a comparison to select a Lisp boolean, stored it on the stack,
+reloaded it, compared it to NIL and branched. SBCL branches directly on
+the condition in its character case routine. The two runtimes use different
+Unicode algorithms. This change targets the redundant boolean in EGCL.
+
+On x86-64, the new T1 code branches straight from the comparison when
+both temporary values have a single use. Counting uses over the entire
+function missed cases where different values share a stack slot. Counting
+each lifetime separately cut the estimated CL-JSON store, reload and NIL
+test sequences from 113 to 45 million in launch A and 107 to 49 million in B.
+These estimates use sampled branch traces and include other boolean tests.
+
+Against the default at `cf95a3fa`, the slot reuse trial retired 2.56–2.68%
+fewer CL-JSON instructions across four counter runs. Both launches suggest
+about 5% less elapsed time, but both 95% intervals include a slowdown.
+CL-PPCRE took 3.29% and 3.54% less time despite a small increase in calls.
+Babel elapsed time changed by less than 0.25% and one run used 2.64% more
+cycles. These shared-host measurements cover the trial before factoring
+out the shared comparison emitter. Three compiled probes matched byte for
+byte after that refactor.
+
+[Individual times](type-branches-times.csv) and [separate counter runs](type-branches-counters.csv)
+cover two launches per comparison. Each used automatic T2 promotion,
+three settling requests and alternating timed requests pinned to CPU 4.
+CL-JSON used 12 warmups and six pairs, CL-PPCRE 116 warmups and nine pairs,
+and Babel 18 warmups and nine pairs.
 
 ## Shorter control dispatch and string copying
 
