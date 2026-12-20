@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 356" font-family="sans-serif" font-size="14" fill="#202733">
+<rect width="960" height="356" fill="white"/><text x="18" y="29" font-size="20" font-weight="bold">Warmed application times with short string copies</text>
+<text x="18" y="53" fill="#556371">Shared x86-64 host · paired medians · each row scaled to its slower build</text>
+<text x="660" y="30" fill="#546578">■ Parent</text><text x="775" y="30" fill="#207747">■ Inline copy</text>
+<text x="18" y="89" font-weight="bold">CL-JSON A</text>
+<rect x="203" y="70" width="610.00" height="15" rx="2" fill="#677789"/><text x="823.00" y="83">2,625.8 ms</text>
+<rect x="203" y="88" width="560.38" height="15" rx="2" fill="#2f8f4e"/><text x="773.38" y="101">2,412.2 ms</text>
+<text x="18" y="136" font-weight="bold">CL-JSON B</text>
+<rect x="203" y="117" width="610.00" height="15" rx="2" fill="#677789"/><text x="823.00" y="130">2,316.7 ms</text>
+<rect x="203" y="135" width="588.58" height="15" rx="2" fill="#2f8f4e"/><text x="801.58" y="148">2,235.3 ms</text>
+<text x="18" y="183" font-weight="bold">EQUAL hash A</text>
+<rect x="203" y="164" width="610.00" height="15" rx="2" fill="#677789"/><text x="823.00" y="177">158.3 ms</text>
+<rect x="203" y="182" width="556.25" height="15" rx="2" fill="#2f8f4e"/><text x="769.25" y="195">144.3 ms</text>
+<text x="18" y="230" font-weight="bold">EQUAL hash B</text>
+<rect x="203" y="211" width="605.95" height="15" rx="2" fill="#677789"/><text x="818.95" y="224">161.2 ms</text>
+<rect x="203" y="229" width="610.00" height="15" rx="2" fill="#2f8f4e"/><text x="823.00" y="242">162.3 ms</text>
+<text x="18" y="277" font-weight="bold">CL-PPCRE access log</text>
+<rect x="203" y="258" width="610.00" height="15" rx="2" fill="#677789"/><text x="823.00" y="271">702.1 ms</text>
+<rect x="203" y="276" width="588.00" height="15" rx="2" fill="#2f8f4e"/><text x="801.00" y="289">676.7 ms</text>
+<text x="18" y="324" font-weight="bold">CL-PPCRE log file</text>
+<rect x="203" y="305" width="610.00" height="15" rx="2" fill="#677789"/><text x="823.00" y="318">249.2 ms</text>
+<rect x="203" y="323" width="575.84" height="15" rx="2" fill="#2f8f4e"/><text x="788.84" y="336">235.3 ms</text>
+</svg>

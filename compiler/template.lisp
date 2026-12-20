@@ -1613,15 +1613,76 @@
   (little c (* -8 (1+ (second inputs))) 4)
   (octets c #xe9) (reference c 0 done))
 
+(defun check-writable-string (c failure)
+  ;; Only layout 5 has 32-bit lanes. Wide literals share that layout
+  ;; but carry the pool flag in the top byte of the size field.
+  (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +string-layout+ #x0f #x85)
+  (reference c 0 failure)
+  (octets c #xf6 #x40 (- 7 +heap-tag+) (ash +literal-string-size+ -24) #x0f #x85)
+  (reference c 0 failure))
+
+(defun emit-short-character-copy (c inputs slow done)
+  ;; The caller has homed all live values for a noncollecting helper.
+  ;; RCX, RDI and RSI hold tagged count, destination and source offsets.
+  (destructuring-bind (dest to source from count) inputs
+    (let ((one (fresh-label)) (few (fresh-label)))
+      (flet ((load-word (home modrm)
+               (octets c #x48 #x8b modrm) (little c (* -8 (1+ home)) 4))
+             (miss (condition)
+               (octets c #x0f condition) (reference c 0 slow))
+             (finish-copy ()
+               (octets c #xe9) (reference c 0 done)))
+        (load-word count #x8d)
+        (octets c #x48 #x8d #x41 #xfe #x48 #x83 #xf8 14) ; 1..8
+        (miss #x87)
+        (load-word to #xbd)
+        (load-word from #xb5)
+        ;; Nonnegative fixnums. Adding at most 16 cannot wrap unsigned.
+        (octets c #x48 #x89 #xf8 #x48 #x09 #xf0 #x48 #x09 #xc8)
+        (miss #x8c)
+        (octets c #xa8 +fixnum-mask+)
+        (miss #x85)
+        (load-word source #x85)
+        (check-rax-tag c +heap-tag+ slow)
+        (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +string-layout+)
+        (miss #x85)
+        (octets c #x48 #x8d #x14 #x0e #x48 #x3b #x50 (- 8 +heap-tag+))
+        (miss #x87)
+        (octets c #x48 #x89 #xc2)
+        (load-word dest #x85)
+        (check-rax-tag c +heap-tag+ slow)
+        (check-writable-string c slow)
+        (octets c #x4c #x8d #x04 #x0f #x4c #x3b #x40 (- 8 +heap-tag+))
+        (miss #x87)
+        ;; Full-width strings have unboxed 32-bit lanes. Load both
+        ;; ends before writing either, including when the spans overlap.
+        (octets c #x48 #x8d #x7c #x78 (- 16 +heap-tag+)
+                  #x48 #x8d #x74 #x72 (- 16 +heap-tag+)
+                  #x83 #xf9 8 #x0f #x82)
+        (reference c 0 few)
+        (octets c #xf3 #x0f #x6f #x06 #xf3 #x0f #x6f #x4c #x4e #xf0
+                  #xf3 #x0f #x7f #x07 #xf3 #x0f #x7f #x4c #x4f #xf0)
+        (finish-copy)
+        (mark-label c few)
+        (octets c #x83 #xf9 2 #x0f #x84) (reference c 0 one)
+        (octets c #x48 #x8b #x16 #x4c #x8b #x44 #x4e #xf8
+                  #x48 #x89 #x17 #x4c #x89 #x44 #x4f #xf8)
+        (finish-copy)
+        (mark-label c one)
+        (octets c #x8b #x16 #x89 #x17)
+        (finish-copy)))))
+
 (defun emit-buffer-call (c helper plan inputs homes transfer &key (raw 0))
   ;; Noncollecting SysV helper. Both allocators have spilled live words.
   ;; Stack arguments are a temporary contiguous slice in source order.
   (let* ((n (length inputs))
-         (done (when (and (= helper +exec-symbol-cell+) (eql plan 0) (= n 2) (zerop raw))
-                 (fresh-label))))
+         (readp (and (= helper +exec-symbol-cell+) (eql plan 0) (= n 2) (zerop raw)))
+         (copyp (and (= helper +exec-install-code+) (eql plan 4) (= n 5) (zerop raw)))
+         (done (when (or readp copyp) (fresh-label))))
     (when done
       (let ((slow (fresh-label)))
-        (emit-movable-read c inputs slow done)
+        (if readp (emit-movable-read c inputs slow done)
+            (emit-short-character-copy c inputs slow done))
         (mark-label c slow)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
     (loop for h in (reverse inputs) for i from 0 do
@@ -1675,14 +1736,6 @@
   (octets c #x83 #x7a (- 256 +heap-tag+) +double-layout+ #x0f #x85)
   (reference c 0 failure)
   (octets c #x48 #x8b #x52 (- 8 +heap-tag+)))
-
-(defun check-writable-string (c failure)
-  ;; Only layout 5 has 32-bit lanes. Wide literals share that layout
-  ;; but carry the pool flag in the top byte of the size field.
-  (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +string-layout+ #x0f #x85)
-  (reference c 0 failure)
-  (octets c #xf6 #x40 (- 7 +heap-tag+) (ash +literal-string-size+ -24) #x0f #x85)
-  (reference c 0 failure))
 
 (defun svref-failure-labels (c slot)
   (or (assoc slot (body-code-svref-failures c))

@@ -1,69 +1,239 @@
+# Close Evergreen Common Lisp’s execution gap with SBCL
+
 ```text
-/goal Implement Evergreen Common Lisp (EGCL), a production-quality,
-high-performance, self-hosting implementation of ANSI Common Lisp,
-following the architecture and implementation plan in this repository.
+/goal Read GOAL.md and follow it. Start with a fresh measurement of current
+main and a verified count of deoptimizations. Use retired instructions
+on a pinned core to choose changes. Prioritize the generated code and
+runtime boundary, then standard library call sites. Continue through
+verification and reporting until the goal is met or genuinely blocked.
+```
 
-Explain and close the remaining execution gap with optimized SBCL
-on x86-64 Linux for ordinary, undeclared Common Lisp. Before further
-local tuning, test how much work EGCL can eliminate through broader
-T2 coverage, cheaper calls and optimization across function boundaries.
-Use warmed CL-JSON, Babel UTF-8/16 and CL-PPCRE throughout.
-Start each optimization cycle with matched EGCL and SBCL application
-flamegraphs. Follow the widest paths from callers to callees.
-Compare the installed machine code across those paths. Rank shared
-causes by how much CL-JSON elapsed time they could save in total.
-Find the largest amount of application time we can recover by removing
-work. Make the remaining work cheaper only after checking why it runs.
-Follow the evidence into the library, runtime, calling convention,
-T1 or T2.
+Make ordinary, undeclared Common Lisp competitive with optimized SBCL on
+x86-64 Linux. Match and then beat SBCL on the warmed CL-JSON round trip.
+Demonstrate that the same improvements help independent programs. Keep
+only T1 and T2. Preserve safety, full Lisp semantics and the release
+requirements below. Never recognize benchmark names, inputs or checksums
+in the compiler, runtime or library.
 
-The first milestone is to halve the default CL-JSON round-trip time
-relative to eeef5066 and demonstrate a measurable gain from the same
-changes in an independent application. Then bring the round trip
-within 2x of matched SBCL and continue toward parity and beyond.
-These are interim engineering targets. Preserve the release criteria
-below and report the remaining gap at every checkpoint.
-Continue autonomously toward the release criteria below.
+The original milestones were to halve CL-JSON time from `eeef5066` and
+then get within 2× of SBCL. Preserve the evidence for both. The
+comparison at `c4fcb0cb5` measured 2.553 s for EGCL and 1.432 s for SBCL,
+a ratio of 1.78×. Establish a fresh baseline before changing code.
 
-For the current performance investigation, measure and report speed
-only. Skip memory sampling in benchmarks and omit memory usage from
-new charts and comparisons. Preserve historical results. This applies
-to the measurements below while the speed-only focus is in effect.
+## 1. Make the instruction breakdown the scoreboard
 
-PROJECT IDENTITY
+Work exclusively in `build/t2-numeric-review` on `perf/t2-numeric-review`.
+Set `TMPDIR`, `TMP` and `TEMP` to an existing disk-backed directory under
+that worktree before running tools. Never write to `/tmp`. Check free space
+before builds and profiles and monitor it during long runs. Preserve raw
+results and unrelated changes.
+
+Read `AGENTS.md`, run `bd ready` and `bd prime`, and inspect the latest
+checkpoint, relevant issues and [application report](bench/apps/README.md).
+Fetch `origin/main`, record its full SHA and build that exact revision
+first. Keep any measurement tooling separate from the code under test.
+Use the same harness on main, the parent of a proposed change and the
+candidate. Record any differences between the branch and main.
+
+### One command at every milestone
+
+Turn the [extra instructions by location table](bench/apps/README.md#two-large-sources-of-extra-work)
+into a reproducible script under `bench/apps/`. Reuse the suite definitions
+and measurement boundaries in `run.py`. Document one command to run the
+suite and write the tables, plus a replay mode for archived per-run data. Test the
+aggregation against known counts, missing events and unmatched samples.
+
+For every workload, show EGCL, SBCL, EGCL minus SBCL and the change from
+the previous accepted build. Record the following per completed workload.
+
+| Measure | Required detail |
+| --- | --- |
+| Retired user instructions | Total, per-thread scope, and excess by location |
+| Retired calls | Total and estimated source-to-destination counts for generated and native code in both directions, including calls within each group |
+| Allocation | Bytes allocated during the measured work, with the counter definition and scope for each implementation |
+| Branches | Retired branches, misses and miss rate |
+| Tier activity | Installed hot tiers, promotions, invalidations, recompilations and actual deoptimizations |
+| Elapsed time | Unprofiled repetitions, median and spread as a secondary check |
+
+Partition instruction estimates once, using the same rules on both systems.
+
+1. Runtime helpers and external libraries, including their own stack traffic.
+2. Generated stack loads and stores, with the move classification documented.
+3. Generated comparisons, tests and conditional branches.
+4. Generated calls, returns and frame operations.
+5. Other generated instructions.
+6. Unresolved locations and the sampling residual.
+
+Reconcile the rows with the hardware total. Break out helper families,
+hot caller/callee pairs and generated tiers. Distinguish direct counts
+from estimates based on instruction samples or sampled branch histories.
+Keep unknown destinations visible. Report missing counters, multiplexing,
+lost samples and uncertainty. Never turn an unavailable count into zero.
+
+### Check for deoptimization on every EGCL workload
+
+Separate setup, warmup and the measured interval. Verify that counters
+cover every relevant thread and return boundary. The runtime reports
+`deopts-at-return` once per returning invocation with exits. Sum the event
+**values**. Check the `dropped` field and ensure the invocation returns
+before collection stops. If an invocation spans phases, or the thread-local
+4,096-event buffer loses data, use phase-local counter deltas at the exit path.
+
+Prove the measurement with a deliberate failed speculation and a stable
+control. Report exits per workload and phase, including verified zeros
+or an explicit unknown. A stable code map, a guard instruction or a
+branch miss cannot establish whether a side exit ran. For nonzero counts,
+identify the function, guard, reason, T1 resume point and frequency.
+Check for repeated exits, recompilation and lost T2 execution. Verify
+exactly-once effects on both sides of calls, including OSR and GC.
+
+### Run matched comparisons on the shared machine
+
+- Use release builds, default automatic promotion and optimized SBCL.
+  Match input, work, declarations, safety, library versions and warmup.
+  Record compiler settings, CPU, affinity, heap and GC configuration,
+  event names, thread scope, commands, revisions and raw repetitions.
+- Pin the application to the same physical core for each paired run.
+  Alternate run order. Account for compiler and GC workers separately
+  and consistently. Check for interference on the core and its sibling.
+  Follow [the validation protocol](docs/validation.md). Use separate
+  passes for counters, profiling, intrusive diagnostics and clean timings.
+- Warm both systems. Validate the installed hot application and library
+  bodies before and after the interval from `BENCH-READY` to `BENCH-DONE`.
+  Exclude tier changes from steady-state comparisons and disclose T1
+  holdouts. Verify the eight Babel converters. Label forced tiers as
+  diagnostics. Keep cold startup, compilation and first use separate.
+- Preserve the CL-JSON workload and checksum. It builds 20,000 records,
+  encodes and decodes them and sums their IDs, five times. Attribute
+  each phase separately in a diagnostic run. Include Babel UTF-8/16,
+  CL-PPCRE and every other application suite entry in each milestone.
+- Keep allocation bytes in the engineering scoreboard. Keep the public
+  application charts speed-only. Omit RSS and peak memory sampling.
+
+## 2. Redesign the boundary between generated code and the runtime
+
+Treat this and the call-site work in section 3 as the leading candidates.
+Use the fresh breakdown to set the order within them. The old CL-JSON
+estimate was about 95 million native-to-native calls versus 17 million
+in SBCL. Drive that count toward SBCL's level while reducing total
+instructions. Track generated-to-native calls separately.
+
+Rank the 15–20 hottest runtime entry points by attributable instructions.
+For each, record its callers, call count, common case, slow cases, work
+SBCL performs, and estimated removable instructions. Decide whether to
+emit the common case inline, use a shared stub or retain a runtime call.
+Document the reason and verify the installed code. Avoid double counting
+nested helpers when estimating savings.
+
+Start with handler and restart setup. Compare SBCL's stack record setup
+with EGCL's full call chain on the same successful path. Determine what
+can be installed and removed without a call. Test signaling, unwinding,
+nested handlers, restart invocation and GC. Apply the same analysis to
+dynamic reads, binding and unbinding, allocation, argument packets and
+symbol lookup. Account for existing thread slots and direct binding slots.
+Use one design across both tiers for the ABI, roots, barriers, exceptional
+paths and fallback. Land independently testable changes.
+
+## 3. Specialize standard library calls at the call site
+
+Inspect the actual lowering of `(rassoc x alist)` through wrappers,
+keyword parsing and the selected worker. Distinguish sites already
+specialized to `%RASSOC-EQ` from those still paying for generic dispatch.
+Explain which facts the compiler loses and where a rewrite can retain them.
+
+Build reusable call-site rewrites for ASSOC, RASSOC, MEMBER, FIND,
+POSITION, GETHASH, constant-control-string FORMAT and CONCATENATE.
+Prioritize common argument shapes with known defaults or constant
+keywords. Share workers and keep the general path for uncertain cases.
+Show the eliminated work in installed assembly and in application counts.
+
+Test left-to-right evaluation exactly once, duplicate and unknown
+keywords, default tests, :KEY, :TEST and :TEST-NOT, errors, multiple
+values, sequence types and stream effects as applicable. Respect lexical
+bindings, NOTINLINE and redefinition rules. Use differential tests with
+SBCL and examples outside the benchmark suite.
+
+## 4. Improve T2 code quality before expanding promotion
+
+Reproduce the reported doubling of branch misses with broader T2
+coverage. Compare T1, default promotion and broader promotion on matched
+inputs. Record which functions changed tier. Isolate application and
+library promotion, then compare the same hot bodies. Locate the extra
+misses in the installed code. Test guard frequency, actual exits,
+indirect calls, code layout and branch direction separately. Explain
+why CL-PPCRE benefited where other workloads did not.
+
+The old estimate of 3.2 billion excess generated stack moves includes
+more than spills. Classify the hot moves by cause, including argument
+passing, frame setup, root materialization, register shuffles and
+spill/reload pairs. Compare live ranges and register assignments with
+SBCL. Fix the largest proven cause. Expand coverage only when the newly
+promoted code earns its cost against T1 in the application scoreboard.
+
+## 5. Audit library algorithms and broaden the suite
+
+Recheck the historical package-search gap of roughly 15× in instructions.
+Trace collection, copying, sorting and traversal after the package-walk
+changes. Compare work per element and scaling with SBCL. Look for
+avoidable passes, repeated lookup and intermediate objects across the
+library. Verify behavior on mutation, early exit and errors.
+
+Add independent real workloads beyond CL-JSON, Babel and CL-PPCRE, for
+example package and symbol traversal, CLOS-heavy dispatch or stream
+processing. Establish their inputs, correctness checks and baselines
+before tuning. Include them in the same milestone command.
+
+## How to select and verify a change
+
+1. Start with matched EGCL and SBCL application flamegraphs. Follow the
+   widest stacks from callers to callees. Ask at each edge why the child
+   runs, how often, and whether SBCL avoids it. Compare the installed
+   instruction sequences side by side at the first divergence. Retain
+   JIT maps, tier labels and unresolved samples. See [runtime tools](docs/runtime-tools.md).
+2. Rank causes by recoverable whole-workload instructions and recurrence
+   across applications. Predict which calls, instructions or allocations
+   will disappear. Change one cause and add source-level regression tests.
+3. Iterate quickly with a paired pinned-core run of the affected workload
+   and an independent control. Repeat enough to separate the change from
+   run variation. Reject a result that merely moves work between buckets.
+   A microbenchmark can diagnose a cause but cannot qualify a change.
+4. Keep a performance change only with a reproducible reduction in total
+   retired instructions, unchanged results and no unexplained material
+   regression in independent workloads. Investigate conflicting elapsed
+   results. Timing alone cannot qualify a change. Demonstrate a gain in
+   a second application before claiming a general win.
+5. At each milestone rerun the full scoreboard, regenerate affected
+   profiles and update the speed charts. Put the latest revision and
+   date first. Preserve historical data under clear labels. Report
+   measured wins, regressions, uncertainty and remaining gaps in plain
+   language. Record rejected experiments and their evidence in Beads.
+
+The performance target requires repeatable warmed results against SBCL
+with matching semantics, an explanation of the remaining instruction
+gap and independent validation. Use elapsed time to verify any claim
+about speed or parity. Continue past intermediate milestones when this
+goal is active. Honor explicit pauses.
+
+## Project and release requirements
+
+The following requirements remain in force throughout the investigation.
+Use the T2 catalog to check correctness and coverage when the scoreboard
+points to a specific cause. The investigation above sets the work order.
+
+### Project identity
 
 The implementation is called Evergreen Common Lisp.
 
 - Executable: egcl
 - LISP-IMPLEMENTATION-TYPE: "Evergreen Common Lisp"
-- Implementation feature: :EGCL in *FEATURES*
+- Implementation feature: :EGCL in `*FEATURES*`
 - Implementation-specific package prefix: EGCL
 - Foreign function interface package: EGCL-FFI
 
 eg2 is the development repository name. Avoid introducing eg2 as a
 public implementation identity. Preserve existing Beads identifiers.
 
-STARTING POINT
-
-Read AGENTS.md, README.md, every document under docs/, the existing
-tests and benchmarks, and the Beads issue graph before making major
-implementation decisions.
-
-The repository contains a detailed architecture, executable semantic
-oracles, assembly probes, benchmark controls, and an implementation
-dependency graph. The initial planning baseline is commit e7378cb.
-
-Use these as the starting point. Begin implementing promptly.
-
-Consult ~/git/evergreen for lessons, algorithms, compatibility
-requirements and existing library integrations. Pay particular
-attention to its performance problems at execution-tier boundaries.
-Do not reproduce those architectural problems.
-
-Consult ~/git/miser as an independent bootstrap host candidate.
-SBCL remains the primary bootstrap host.
-
-ARCHITECTURAL REQUIREMENTS
+### Architectural requirements
 
 Preserve the following fundamental design decisions.
 
@@ -183,308 +353,7 @@ Preserve the following fundamental design decisions.
    GDB JIT integration, platform unwind information and the facilities
    needed by SLIME and SLY.
 
-EXPLAIN THE EXECUTION GAP
-
-Keep eeef5066 as the historical baseline for the first milestone.
-One Linux x86-64 application run took 8.80 seconds in EGCL and 0.80
-seconds in SBCL for CL-JSON. A separate diagnostic run measured the
-following totals over five rounds. Reproduce both under matched
-conditions when verifying that milestone. Base new experiments on
-the latest verified build and a contemporaneous SBCL comparison.
-
-    Phase          EGCL      EGCL GC       SBCL    EGCL / SBCL
-    Build records  0.356 s   0.155 s    0.029 s       12.3x
-    Encode         7.166 s   0.457 s    0.759 s        9.4x
-    Decode         7.158 s   0.493 s    0.535 s       13.4x
-
-GC accounted for about 7.5% of measured EGCL time. Even subtracting
-all reported EGCL GC time leaves decoding over 12x slower. Allocation
-itself, initialization, barriers and cache effects remain possible
-costs. Telling both encoders the row type still left a large gap.
-Treat these observations as leads. No single cause is established.
-
-CURRENT PRIORITY — FIND WHY EGCL EXECUTES MORE WORK
-
-At ec36c6fd4, a warmed CL-JSON profile put about 33% of main-thread
-CPU samples in T1, 18% in T2 JSON functions, 14% in other T2 code
-and 35% in native runtime and other code. All 44 tracked JSON functions
-had reached T2. In a separate warmed counter run, EGCL retired about
-2.9x as many instructions as SBCL for CL-JSON, 3.2x for Babel and
-3.6x for CL-PPCRE. CL-JSON retired 3.33 instructions per cycle in
-EGCL and 3.35 in SBCL. These observations motivate the investigation.
-A tier's CPU share alone cannot establish how much time we can save.
-
-Run the following three experiments before resuming isolated library
-or instruction tuning. Use the application profiling procedure below
-for each. Start with the default build and change one factor at a time.
-Keep the inputs, validation, declarations and safety policy matched.
-
-1. Measure the effect of broader T2 coverage.
-
-   Compare T1 only, default automatic T2 and a diagnostic build that
-   aggressively promotes eligible hot application and library functions.
-   Verify which bodies actually run after warmup. Split self CPU time
-   by tier and by application, library and runtime. Explain why hot
-   code remains in T1. Check eligibility, thresholds, compiler failures
-   and calls that still enter old bodies. Report the time and work
-   saved per request, including any shift into callees. Measure the
-   cost of compilation separately. Use the diagnostic result to decide
-   whether changing default promotion policy is worth pursuing.
-
-2. Count calls that actually execute and measure their cost.
-
-   Count calls per validated request within each tier, in both
-   directions between tiers and into runtime helpers. Identify hot
-   caller and callee pairs and the equivalent operation in SBCL.
-   Separate useful callee work from dispatch, argument preparation,
-   frame setup, spills, multiple values, return and recovery. Measure
-   how often slow paths run. Compare the same operation with a
-   same-tier and a cross-tier call, controlling for work inside the
-   callee. Static call sites include cold exits and cannot substitute
-   for dynamic counts.
-
-3. Test what optimization across function boundaries can remove.
-
-   At the most expensive recurring calls, compare the same promoted
-   bodies with and without more aggressive guarded inlining. Inspect
-   installed code before and after. Check whether type, range and
-   layout facts now survive across calls and loop iterations. Count
-   eliminated calls, checks, boxing, temporary objects and frame
-   traffic. Identify what still prevents elimination. Test redefinition,
-   invalidation, deoptimization and exactly-once effects. Keep only
-   general rules that work through the ordinary T1 and T2 system.
-
-For each experiment compare the three applications side by side.
-Report elapsed time, cycles, instructions, branches and instructions
-per cycle for each validated request. Explain how much of the gap
-each mechanism could account for. Collect hardware counters
-and instrumented traces separately from unprofiled timings. On a busy
-machine, repeat in fresh processes with reversed launch order. Report
-variation between launches as well as uncertainty within each launch.
-Treat forced promotion as diagnostic. Confirm any proposed speedup
-with default automatic promotion before claiming a production gain.
-
-ATTRIBUTING THE EXCESS WORK
-
-Apply this audit to the three experiments. Trace costs across encoding,
-decoding and the rest of CL-JSON, and check whether the same causes
-recur in Babel and CL-PPCRE.
-
-1. Select the 20 hottest EGCL functions by self CPU time in the
-   matched warm run. Include the dominant callers from the widest
-   branches to expose work they could eliminate. Record the installed
-   tier and match each operation to optimized SBCL, including inlined
-   code, runtime helpers and work absent on one side. Report how much
-   of the request the selected functions cover.
-
-2. Compare installed disassembly side by side. Measure retired
-   instructions and cycles per checked request on both systems.
-   Attribute the excess to executed paths using instruction samples,
-   call counts and loop frequencies. Distinguish estimates from direct
-   counts. Static code size and call sites alone cannot establish cost.
-   Separate hot paths from cold exits and time spent compiling.
-
-3. Publish a table by cause across all callers. Break out spills and
-   reloads, calls and frame setup, argument and multiple-value handling,
-   type checks and generic arithmetic, dynamic bindings and lookups,
-   allocation and collection. Show excess instructions, CPU time,
-   estimated recoverable elapsed time and uncertainty. Reconcile with
-   request totals, leave unexplained costs visible and count each
-   operation once. Never sum nested inclusive times or assume that
-   removing a fraction of instructions saves the same fraction of time.
-
-4. Trace recurring costs back to register allocation, instruction
-   selection, inlining, type propagation, tier selection or ABI rules.
-   Check where EGCL introduced each operation, which information
-   would let it remove the work and how SBCL handles the same case.
-
-5. Trace temporary objects to their creation sites in separate
-   diagnostic runs. Check whether escape analysis, scalar replacement,
-   stack allocation or eliminating intermediate results can remove
-   work while preserving identity, lifetime and observable behavior.
-   Measure the effect on execution and GC time. Keep benchmark runs
-   and charts speed-only.
-
-SELECTING AND VERIFYING FIXES
-
-Rank shared causes by recoverable seconds across the entire CL-JSON
-round trip and reach across other programs. Prioritize changes with
-a credible path to reducing total elapsed time by 10–20% or more.
-This is a planning target. Use small experiments to test a larger
-hypothesis. If no cause reaches that range, document the evidence
-and pursue the largest supported opportunity. Resume library tuning
-when the audit identifies a substantial shared cost there.
-
-Before implementation, record the affected paths, predicted savings,
-uncertainty and independent workload in Beads. Prefer eliminating work
-at its source. Prototype ABI changes compatibly across both tiers.
-Compare observed savings with the prediction and update the ranking
-after each experiment. Use the T2 coverage inventory below as a guide.
-
-For each milestone rebuild the baseline and candidate under matched
-conditions. Report median time for each, the ratio to contemporaneous
-SBCL and the fraction of the original time gap closed, computed as
-(baseline - candidate) / (baseline - SBCL) when baseline exceeds SBCL.
-Select an independent application that exercises the same operation
-before tuning. Explain any regressions. Retain inconclusive results.
-Keep the standard JSON workload, validation and dependencies unchanged.
-
-APPLICATION PERFORMANCE
-
-Use Beads for dependencies, current status and evidence. Keep the
-default build and automatic promotion enabled for the primary run.
-For each architectural experiment, use steps 1–4 to locate the work
-and the audit above to attribute it. Use steps 5–8 to test the cause
-and verify the result. Rank the three experiments by recoverable
-CL-JSON seconds and evidence from the other two applications.
-
-1. Reproduce the gap. Run make and then
-   python3 bench/apps/run.py --runs 3 json
-   python3 bench/apps/diagnose-json.py
-   as separate checks. Record the revision, machine, versions, inputs
-   and results. Keep the original workload and its checksum intact.
-   It builds 20,000 records, encodes and decodes them, then sums
-   their IDs, five times. Measure these phases separately in a
-   diagnostic run so record creation and validation are visible.
-   Run the corresponding Babel and CL-PPCRE workloads from bench/apps.
-   Verify all eight Babel converters reach T2 in the default run.
-   Check that the installed tiers of hot application and library
-   functions stay stable during measurement. Record differences
-   between builds and exclude rounds that include a tier change.
-
-2. Capture CPU flamegraphs for both EGCL and optimized SBCL over
-   the same timed work, input, CPU placement and warmup state. Start
-   after BENCH-READY and stop at BENCH-DONE. Exclude dependency
-   loading. On Linux x86-64 try
-   perf record -e cpu-clock:u -g --user-callchains -p PID
-   Give EGCL_PERF_MAP and EGCL_PERF_JITDUMP fresh filenames under
-   the disk-backed worktree TMPDIR (docs/runtime-tools.md). Resolve
-   JIT addresses and retain T1 and T2 labels. Separate application,
-   compiler and GC threads. Check stack depth, unresolved samples
-   and lost events on both systems. If stacks are unreliable, report
-   that limitation and use phase timings, call counters and leaf
-   samples to verify attribution. Diagnose allocation separately and
-   isolate GC time from its callers.
-
-3. Compare the graphs side by side. Build a differential flamegraph
-   for corresponding paths, aligning equivalent operations even when
-   names differ. For each thread, multiply the fraction of samples
-   on a path by the thread's user CPU seconds in the same interval.
-   Use the same scale for both systems. Equal percentages can hide a
-   large time gap. Keep unmatched paths visible and use unprofiled
-   elapsed time to check how much of the gap is recoverable.
-
-4. Start at the bottom of a conventional flamegraph, where the
-   application enters the work. Width measures inclusive sampled
-   time, including descendants. Follow the widest branches upward,
-   prioritizing the largest excess seconds over SBCL. At each level
-   ask why the caller needs each expensive child. Does SBCL avoid
-   the operation, perform it fewer times, inline it or use a different
-   algorithm or representation? Can EGCL remove the call and its
-   entire subtree, hoist work out of a loop or reuse a result?
-   Compare executed EGCL and SBCL assembly at the first divergence.
-   A missing frame alone cannot distinguish inlining from elimination.
-   Check call counts and return to the next widest branch when the
-   potential saving is small.
-
-5. For a Lisp library routine, check the algorithm and representation.
-   Count traversals, temporary lists, string copies, buffer growth,
-   conversions and generic calls. Vary input size to expose repeated
-   scans. For example, if a stream copies its entire output on each
-   append, fix buffer growth before tuning the copy loop. Check
-   sequence, string, stream, FORMAT, numeric and hash operations
-   where profiles implicate them. Keep third-party sources pinned.
-
-6. For runtime costs, trace allocation, collection, dispatch and
-   transitions to their callers. For compiler costs, verify which
-   bodies ran, why hot functions stayed in T1, and what checks,
-   calls, boxing or spills survived in T2. Compare the same program
-   with EGCL_AUTO_T2=0 to isolate the effect of automatic tiering.
-   Inspect installed instructions alongside optimized SBCL. Separate
-   common paths from cold recovery code.
-
-7. Change one cause at a time. Prefer a reusable library algorithm,
-   runtime primitive or compiler rule. Never recognize a benchmark
-   name, literal expression or fixture. Preserve public semantics,
-   including argument checks, evaluation order, mutation, identity,
-   dynamic bindings, conditions and user callbacks. Test the generic
-   path and boundary cases as well as the fast path.
-
-8. Regenerate the matched and differential flamegraphs after the
-   change. Check that the predicted subtree shrank and look for work
-   shifted elsewhere. Time independent runs without profiling.
-   Alternate old and new builds under matched conditions. Report
-   raw samples, medians and uncertainty per docs/validation.md.
-   Compare only steady-state throughput after matching warmups on
-   both Lisps. Verify hot EGCL functions reached automatic T2 before
-   reporting a T2 comparison. Exclude first calls and warmup timings.
-   Startup and cold compilation are separate workloads.
-   Check an independent caller and run the full bench/apps suite
-   at milestones. Retain slow rows, failures and regressions.
-   Re-rank costs after each change and move to the next largest
-   reproducible gap across the suite.
-
-DIAGNOSTIC EXAMPLE FOR CHARACTER ACCESS
-
-Use microbenchmarks to isolate a cause identified in an application
-or guard against a regression. Let the application determine priority.
-When DECODE-JSON-STRING implicates character access, use the existing
-bench/characters comparisons. Keep the source, data and observable
-result matched across systems.
-
-1. Begin with a checksum over a string using CHAR. Compare a direct
-   loop with a separately compiled helper called once per character.
-   Use a matched NOTINLINE control and verify the call survived.
-   Vary string length and invocation count independently to separate
-   fixed setup cost from cost per character. Include non-ASCII data.
-
-2. Measure one change at a time. Compare lexical and special access,
-   moving a dynamic binding outside versus inside the loop, direct
-   calls versus FUNCALL, and string indexing versus READ-CHAR on a
-   string stream. Add PEEK-CHAR and the decoder's actual control flow
-   incrementally. Verify the checksum and final stream position.
-   Keep each variant's semantics identical across implementations.
-
-3. Compare default EGCL, T1 alone and optimized SBCL. Record the
-   installed tier of each hot caller and callee after warmup. Where
-   useful, isolate T1-to-T2 and T2-to-T1 calls and compare them with
-   same-tier calls. Check what happens when definitions change.
-
-4. Place the executed loop and callee disassemblies side by side.
-   Trace argument passing, frame setup, stack checks, safepoints,
-   dynamic lookup, multiple-value handling, boxing, indirect calls,
-   Rust transitions and spills. Distinguish operations executed on
-   every iteration from cold branches. Count instructions and cycles
-   per character with hardware counters where available. Otherwise
-   report elapsed time per character and the limits of static counts.
-
-5. Test whether the largest difference also occurs in the real
-   decoder. Count executions in a separate instrumented run. Multiply
-   the measured extra cost per operation by its frequency to estimate
-   seconds lost, then test that prediction with a controlled change.
-   Avoid adding overlapping caller and callee costs. Record predicted
-   savings, observed savings and unexplained time. If the experiment
-   explains little, follow the next measured path in decode or encode.
-
-WHAT COUNTS AS PROGRESS
-
-Distinguish three claims in Beads and performance reports.
-
-- Implemented means the change runs through the default system
-  and regression tests cover correctness and fallback behavior.
-- Effective means a second input or caller exhibits the intended
-  mechanism. Show fewer traversals, bytes allocated, calls, checks
-  or instructions and quantify the effect on the affected routine.
-- Application improvement means a validated end-to-end workload
-  improves beyond measurement noise. Report the remaining SBCL gap
-  and any speed tradeoffs on other workloads. A smaller
-  function or a faster microbenchmark alone supports no such claim.
-
-When results are inconclusive, record that outcome and investigate
-the next measured cost. Keep startup, compilation and loading as
-regression checks. Preserve the platform and release goals below.
-
-T2 OPTIMIZATION COVERAGE
+### T2 optimization coverage
 
 Use this catalog to assess coverage when profiles point to generated
 code. A closed issue establishes the scope demonstrated by its tests.
@@ -545,7 +414,7 @@ them. Track correctness blockers independently of performance rank.
     test scalar fallback, CPU feature selection, overlapping arrays,
     short inputs, tails and floating-point exceptions.
 
-VALIDATING EACH T2 OPTIMIZATION
+### Validating each T2 optimization
 
 Exercise each change through the default compiler on source-level Lisp.
 Use forced tiers and hand-built Core to isolate failures. Keep the
@@ -560,7 +429,7 @@ range splitting and instruction selection where warranted. Verify
 GC maps, OSR entries and deoptimization state. Check sensitivity
 to code placement before attributing small timing changes to T2.
 
-RELEASE MILESTONES
+### Release milestones
 
 Preserve these requirements and their regression tests throughout
 performance work. Follow their dependency order for broader release work.
@@ -605,15 +474,17 @@ performance work. Follow their dependency order for broader release work.
    EVAL available to compiled ASDF code loading Alexandria.
 
    Start the ASDF-enabled EGCL REPL with Babel unloaded. From CL-USER,
-   enter these forms in order in the same session:
+   enter these forms in order in the same session.
 
+   ```lisp
    (asdf:load-system :babel)
    (defparameter *bytes* (babel:string-to-octets "Héλ🌲" :encoding :utf-8))
    (babel:octets-to-string *bytes* :encoding :utf-8)
+   ```
 
    ASDF must discover and load Babel and its dependencies. The reader
    must resolve BABEL's exported symbols on the next input. Verify that
-   *bytes* contains (72 195 169 206 187 240 159 140 178) and the final
+   `*bytes*` contains (72 195 169 206 187 240 159 140 178) and the final
    form returns "Héλ🌲". Run tests/asdf/babel.lisp as REPL input in
    fresh processes with cold and warm caches, without a host Lisp.
    Both sessions must finish without errors.
@@ -630,7 +501,7 @@ docs/compiler.md.
 Continue beyond individual milestones without waiting for routine
 approval.
 
-SPECULATIVE OPTIMIZATION IN T2
+### Speculative optimization in T2
 
 Make ordinary undeclared Common Lisp competitive with carefully
 type-declared code. Build on general guard elimination on x86-64
@@ -663,18 +534,7 @@ T1 recovery points and shared calling convention.
   revised assumptions or back off at unstable sites. Test that a
   change in operand types cannot cause a persistent deopt loop.
 
-PERFORMANCE OBJECTIVES
-
-The central engineering objective is to produce a Common Lisp
-implementation capable of outperforming SBCL on meaningful workloads.
-
-Use steady-state execution time after automatic T2 promotion as
-the throughput metric. Record the warmup protocol. Compare both ordinary
-and type-declared Lisp with SBCL compiled for speed. Record compiler
-versions, optimization settings, safety policy and type declarations.
-Match declarations and safety within each comparison. Label forced
-T2 and hand-built Core measurements as diagnostic results. Confirm
-gains on source-level Lisp before claiming an application speedup.
+### Release performance checks
 
 Keep compiler throughput, startup and FASL load times as regression
 checks. Use bench/fasl/babel.py with pinned sources to distinguish
@@ -682,8 +542,6 @@ empty-cache builds from cached first use. Preserve the UTF-8 checks
 and verify cached files remain unchanged.
 
 Follow docs/validation.md and preserve its statistical methodology.
-
-In particular:
 
 - Demonstrate negligible overhead at native tier boundaries.
 - Demonstrate genuine speculative optimization wins on ordinary
@@ -699,26 +557,22 @@ In particular:
   end-to-end compilation latency.
 - Match or beat SBCL when loading a FASL and using its contents
   for the first time.
-- Measure startup time, memory consumption, generated code size,
-  GC throughput and pause latency.
+- Measure startup time, generated code size, GC throughput and pause
+  latency. Reserve memory consumption tests for release qualification.
 - Validate performance against real applications and established
   benchmark suites.
 
-Inspect generated assembly frequently. Use hardware performance
-counters where available.
+Inspect generated assembly frequently. If hardware counters are
+unavailable, report the limitation and defer the performance decision.
 
 Do not accept benchmark improvements caused by eliminated workloads,
 weaker semantics, reduced safety, inappropriate declarations,
 unmatched inputs or measurement artifacts.
 
-If the early speculative experiment fails, investigate the cause,
-record the evidence, revise the architecture where justified, and
-repeat the experiment.
-
 Never silently weaken an acceptance criterion to make a milestone
 pass.
 
-ENGINEERING PRACTICES
+### Engineering practices
 
 Work incrementally. Prefer small, working, independently testable
 changes.
@@ -747,7 +601,7 @@ infrastructure and large untested rewrites.
 Do not leave placeholder implementations, silent fallbacks or
 unimplemented execution paths disguised as completed features.
 
-ISSUE TRACKING
+### Issue tracking
 
 Use Beads continuously.
 
@@ -764,146 +618,32 @@ Use Beads continuously.
 
 Do not maintain a separate Markdown TODO list.
 
-GIT AND COMMIT POLICY
+### Git and commit policy
 
-You are explicitly authorized to create local Git commits throughout
-this goal without requesting permission for each commit.
+Commit tested changes frequently on the performance branch. Review
+the staged diff and exclude artifacts, credentials, local configuration
+and unrelated changes. Preserve published history. Follow the user's
+current authorization for pushes, pull requests and merges. Verify
+required checks before merging. Never force-push.
 
-Follow the AI-Assisted Contributions policy in AGENTS.md. A human
-owns every change. The human committer or merger reviews the work,
-confirms it can be distributed under the project's licence and takes
-responsibility for it. Only humans may add a Signed-off-by: trailer.
+Follow AGENTS.md. A human owns the change and reviews licensing. Only
+a human may add a Signed-off-by trailer. Use a concise imperative
+subject with a lowercase subsystem prefix. Explain the cause, design,
+invariants, validation and any tests or targets left unverified.
+For performance changes give the platform, workload, paired counts,
+timings and uncertainty. Include applicable trailers in this order.
 
-Work on main unless a separate branch is justified by an isolated
-experiment or substantial architectural change.
+```text
+Fixes: <12-character SHA> ("subject")
+Beads: <issue ID>
+Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
+```
 
-Commit frequently at coherent, tested checkpoints. Each commit should
-represent one understandable engineering change and leave the
-repository in a usable state.
+Include Fixes for identifiable regressions. End AI-assisted commits
+with one Assisted-by trailer per assistant. List only analysis tools
+that informed the change.
 
-Do not accumulate an entire milestone into a single commit.
-Do not create meaningless commits merely to demonstrate activity.
-Do not rewrite published history, force-push, create a remote or
-push to a remote without separate authorization. The human also
-decides whether to open pull requests or send bug reports to other
-projects. Obtain explicit authorization before doing either.
-
-Review the staged diff before every commit. Exclude build artifacts,
-temporary files, credentials, unrelated changes and machine-local
-configuration.
-
-COMMIT MESSAGE REQUIREMENTS
-
-Write commit messages for experienced compiler and runtime engineers
-who may need to understand the change years later.
-
-Use this subject format:
-
-    subsystem: Imperative summary of the change
-
-Use lowercase subsystem names such as:
-
-    abi, runtime, gc, compiler, reader, bootstrap, core, templates,
-    x86-64, aarch64, ssa, optimizer, deopt, osr, fasl, threads,
-    fibers, ffi, clos, conditions, debugger, profiler, build,
-    tests, bench, docs
-
-Keep the subject concise, preferably within 72 characters.
-Use the imperative mood and omit the trailing period.
-
-Separate the subject from the body with a blank line.
-Wrap prose at approximately 72 characters.
-
-For substantive changes, explain:
-
-- What problem motivated the change.
-- Why the chosen solution is appropriate.
-- Which invariants or architectural decisions matter.
-- Any compatibility, ABI, representation or performance consequences.
-- How the change was verified.
-
-State which relevant tests, targets or benchmarks could not be run.
-Distinguish execution under QEMU from testing on physical hardware.
-
-Explain non-obvious reasoning. Avoid narrating the diff.
-
-Performance commits must include actual before-and-after measurements,
-the relevant platform and workload, and appropriate uncertainty when
-available. Distinguish measured improvements from expected ones.
-
-Use one trailer block in the following order. For a bug introduced by
-an identifiable commit, give its first 12 SHA characters and exact
-subject. Always include the relevant Beads issue IDs. End every commit
-containing AI-generated content with one Assisted-by: trailer per
-assistant.
-
-    Fixes: <12-character SHA> ("subject")
-    Beads: eg2-2ec.1
-    Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
-
-Use the actual assistant and model version. List only analysis tools
-that shaped the change, such as perf or llvm-dwarfdump. Omit everyday
-tools such as git, cargo, sbcl, compilers and editors. Omit the tool
-list when no analysis tools contributed.
-
-Do not credit assistants with Co-Authored-By: trailers. Omit generated-by
-notices, session identifiers, conversational commentary, emojis and
-generic progress reports.
-
-Avoid vague subjects such as:
-
-    Initial implementation
-    Update code
-    Fix bugs
-    Make progress on compiler
-    Implement phase 2
-    Various improvements
-
-Example of a good commit message:
-
-    abi: Reject interior pointers in safepoint maps
-
-    The copying nursery can relocate an array while optimized code
-    holds an address into its payload. Treating that address as a
-    tagged root would leave the resumed loop with a stale pointer.
-
-    Require a tagged owner and a reconstructible byte offset at
-    safepoints. Reject maps containing an independently live managed
-    interior address.
-
-    This keeps the first stack map format independent of derived
-    pointer relocation.
-
-    Verifier tests passed for valid owner-offset pairs and malformed
-    maps on x86-64 Linux and under AArch64 QEMU. Physical AArch64
-    hardware was unavailable.
-
-    Beads: eg2-2ec.1
-    Assisted-by: Codex:GPT-6
-
-Another example:
-
-    compiler: Preserve compiler macro expansion environments
-
-    Compiler macro functions can inspect lexical declarations and
-    local macro definitions through their environment argument.
-    Passing the global environment produced incorrect expansions
-    inside MACROLET and LOCALLY.
-
-    Thread the lexical environment through shared call lowering so
-    both native tiers consume the same expansion. Preserve NOTINLINE
-    declarations and identity-based expansion refusal.
-
-    The bootstrap corpus passed for direct calls, FUNCALL and SETF
-    function names.
-
-    Beads: eg2-gwu
-    Assisted-by: Claude:claude-opus-5-5
-
-These examples illustrate the desired writing style. Only describe
-changes and verification that actually occurred.
-
-AUTONOMY AND CONTINUITY
+### Autonomy and continuity
 
 Make routine engineering decisions independently.
 
@@ -925,10 +665,10 @@ continue without reconstructing the project's history from chat.
 Do not declare success merely because a planning milestone is complete,
 a reference test passes, or a prototype executes.
 
-DEFINITION OF DONE
+### Definition of done
 
-The goal is complete when Evergreen Common Lisp is a working,
-self-hosting, independently usable Common Lisp implementation that:
+For release, Evergreen Common Lisp must meet all of the following
+requirements as a self-hosting, independently usable implementation.
 
 - Builds reproducibly from documented bootstrap prerequisites.
 - Generates a cross-compiler on x86-64 Linux that produces a runnable
@@ -962,6 +702,3 @@ self-hosting, independently usable Common Lisp implementation that:
 
 Report any unmet acceptance criteria honestly. Continue working until
 they are resolved or a concrete external blocker prevents progress.
-
-Begin implementation now.
-```
