@@ -353,14 +353,20 @@ slots. Assign each ID before following any edge, including backedges."
          (setf returning (and (third op) (null (cdddr op)) (list result nil))))
         ((:save-values :save-call)
          (cond
-           ((and (consp returning) (eq (second (second result)) :jump))
+           ((consp returning)
             (let* ((bind (first returning)) (dst (third (car bind))))
               (unless (second returning)
                 (let ((label (gensym)))
                   (setf (second returning) label)
                   (push (list (funcall fresh-id) :label label)
                         (cdr bind))))
-              (setf (third (second result)) (second returning))
+              ;; Fallthrough may cross a shared landing label. Bypass
+              ;; the packet consumer on this edge only, leaving it in
+              ;; place for predecessors that still deliver a packet.
+              (if (eq (second (second result)) :jump)
+                  (setf (third (second result)) (second returning))
+                  (push (list (funcall fresh-id) :jump (second returning))
+                        (cdr result)))
               (if (eq (second op) :save-call)
                   (setf (second op) :call (third op) dst)
                   ;; Every source has already run, even the ignored ones.
