@@ -1,0 +1,172 @@
+workload,round,order,build,seconds,main_user_seconds,cpu4_mean_ghz
+Babel UTF-8/16 A,0,0,Local exits,0.16896,0.17,2.111
+Babel UTF-8/16 A,0,1,Paired stores,0.159178,0.16,2.2696
+Babel UTF-8/16 A,0,2,SBCL,0.07489,0.06,2.3
+Babel UTF-8/16 A,1,0,Local exits,0.158996,0.16,2.2619
+Babel UTF-8/16 A,1,1,SBCL,0.064475,0.06,2.3
+Babel UTF-8/16 A,1,2,Paired stores,0.159544,0.15,2.3
+Babel UTF-8/16 A,2,0,SBCL,0.042361,0.04,4.8
+Babel UTF-8/16 A,2,1,Local exits,0.080334,0.08,4.8
+Babel UTF-8/16 A,2,2,Paired stores,0.078953,0.08,4.684
+Babel UTF-8/16 A,3,0,SBCL,0.030971,0.03,
+Babel UTF-8/16 A,3,1,Paired stores,0.078889,0.08,4.719
+Babel UTF-8/16 A,3,2,Local exits,0.078908,0.08,4.7816
+Babel UTF-8/16 A,4,0,Paired stores,0.078613,0.08,4.566
+Babel UTF-8/16 A,4,1,SBCL,0.032247,0.03,4.7885
+Babel UTF-8/16 A,4,2,Local exits,0.078696,0.08,4.7913
+Babel UTF-8/16 A,5,0,Paired stores,0.079252,0.08,4.8
+Babel UTF-8/16 A,5,1,Local exits,0.078699,0.07,4.6831
+Babel UTF-8/16 A,5,2,SBCL,0.032258,0.04,4.476
+Babel UTF-8/16 A,6,0,Local exits,0.080735,0.08,4.8
+Babel UTF-8/16 A,6,1,Paired stores,0.159447,0.16,2.2651
+Babel UTF-8/16 A,6,2,SBCL,0.062346,0.06,2.3
+Babel UTF-8/16 A,7,0,Local exits,0.159139,0.16,2.3
+Babel UTF-8/16 A,7,1,SBCL,0.059387,0.06,2.1873
+Babel UTF-8/16 A,7,2,Paired stores,0.161021,0.16,2.2597
+Babel UTF-8/16 A,8,0,SBCL,0.079555,0.05,2.3
+Babel UTF-8/16 A,8,1,Local exits,0.159287,0.16,2.3
+Babel UTF-8/16 A,8,2,Paired stores,0.161482,0.16,2.2935
+Babel UTF-8/16 B,0,0,SBCL,0.076747,0.06,3.078
+Babel UTF-8/16 B,0,1,Paired stores,0.078372,0.08,4.7555
+Babel UTF-8/16 B,0,2,Local exits,0.078413,0.08,4.8
+Babel UTF-8/16 B,1,0,SBCL,0.034456,0.03,
+Babel UTF-8/16 B,1,1,Local exits,0.078235,0.08,4.6913
+Babel UTF-8/16 B,1,2,Paired stores,0.120341,0.12,3.5149
+Babel UTF-8/16 B,2,0,Local exits,0.162398,0.16,2.3
+Babel UTF-8/16 B,2,1,SBCL,0.064974,0.06,2.3
+Babel UTF-8/16 B,2,2,Paired stores,0.161522,0.16,2.3
+Babel UTF-8/16 B,3,0,Local exits,0.158989,0.16,2.2787
+Babel UTF-8/16 B,3,1,Paired stores,0.159975,0.16,2.295
+Babel UTF-8/16 B,3,2,SBCL,0.059937,0.06,2.2257
+Babel UTF-8/16 B,4,0,Paired stores,0.159134,0.16,2.3
+Babel UTF-8/16 B,4,1,Local exits,0.159124,0.16,2.3
+Babel UTF-8/16 B,4,2,SBCL,0.06157,0.06,2.3
+Babel UTF-8/16 B,5,0,Paired stores,0.159648,0.16,2.235
+Babel UTF-8/16 B,5,1,SBCL,0.061931,0.06,2.3
+Babel UTF-8/16 B,5,2,Local exits,0.159348,0.16,2.3
+Babel UTF-8/16 B,6,0,SBCL,0.062728,0.06,2.3
+Babel UTF-8/16 B,6,1,Paired stores,0.162372,0.16,2.3
+Babel UTF-8/16 B,6,2,Local exits,0.161547,0.16,2.3
+Babel UTF-8/16 B,7,0,SBCL,0.059519,0.06,2.3
+Babel UTF-8/16 B,7,1,Local exits,0.15916,0.16,2.3
+Babel UTF-8/16 B,7,2,Paired stores,0.159408,0.16,2.3
+Babel UTF-8/16 B,8,0,Local exits,0.159083,0.15,2.3
+Babel UTF-8/16 B,8,1,SBCL,0.07877,0.05,2.3
+Babel UTF-8/16 B,8,2,Paired stores,0.159593,0.16,2.3
+CL-JSON A,0,0,Local exits,2.440667,2.42,2.6428
+CL-JSON A,0,1,Paired stores,2.071894,2.06,3.138
+CL-JSON A,0,2,SBCL,1.188992,0.89,3.0286
+CL-JSON A,1,0,Local exits,2.735259,2.73,2.2938
+CL-JSON A,1,1,SBCL,1.433944,1.13,2.3
+CL-JSON A,1,2,Paired stores,2.736345,2.72,2.2978
+CL-JSON A,2,0,SBCL,1.420742,1.1,2.2972
+CL-JSON A,2,1,Local exits,2.714164,2.7,2.2983
+CL-JSON A,2,2,Paired stores,2.716625,2.71,2.3
+CL-JSON A,3,0,SBCL,1.426386,1.12,2.2945
+CL-JSON A,3,1,Paired stores,2.775183,2.77,2.2985
+CL-JSON A,3,2,Local exits,2.772108,2.76,2.3
+CL-JSON A,4,0,Paired stores,2.265904,2.26,2.7854
+CL-JSON A,4,1,SBCL,1.424553,1.13,2.2999
+CL-JSON A,4,2,Local exits,2.676217,2.67,2.2976
+CL-JSON A,5,0,Paired stores,2.350743,2.34,2.7801
+CL-JSON A,5,1,Local exits,2.76474,2.76,2.2983
+CL-JSON A,5,2,SBCL,1.182981,0.94,2.8144
+CL-JSON B,0,0,SBCL,1.172297,0.89,2.9463
+CL-JSON B,0,1,Paired stores,2.005651,2.0,3.2726
+CL-JSON B,0,2,Local exits,2.891984,2.88,2.2973
+CL-JSON B,1,0,SBCL,1.428366,1.14,2.3
+CL-JSON B,1,1,Local exits,2.54803,2.54,2.586
+CL-JSON B,1,2,Paired stores,2.657889,2.64,2.2961
+CL-JSON B,2,0,Local exits,2.855843,2.83,2.2972
+CL-JSON B,2,1,SBCL,1.422458,1.09,2.2959
+CL-JSON B,2,2,Paired stores,2.687923,2.68,2.2995
+CL-JSON B,3,0,Local exits,2.901221,2.89,2.2993
+CL-JSON B,3,1,Paired stores,2.749315,2.74,2.2998
+CL-JSON B,3,2,SBCL,1.100331,0.82,3.2843
+CL-JSON B,4,0,Paired stores,2.631768,2.62,2.2998
+CL-JSON B,4,1,Local exits,2.799367,2.79,2.3
+CL-JSON B,4,2,SBCL,1.274992,1.0,2.6532
+CL-JSON B,5,0,Paired stores,2.716372,2.71,2.2998
+CL-JSON B,5,1,SBCL,1.408502,1.11,2.298
+CL-JSON B,5,2,Local exits,2.711302,2.7,2.4707
+CL-PPCRE,0,0,Local exits,0.425667,0.43,4.1823
+CL-PPCRE,0,1,Paired stores,0.748628,0.75,2.2924
+CL-PPCRE,0,2,SBCL,0.209907,0.21,2.3
+CL-PPCRE,1,0,Local exits,0.785025,0.78,2.293
+CL-PPCRE,1,1,SBCL,0.211614,0.21,2.3
+CL-PPCRE,1,2,Paired stores,0.767695,0.76,2.2926
+CL-PPCRE,2,0,SBCL,0.21118,0.21,2.3
+CL-PPCRE,2,1,Local exits,0.763381,0.76,2.2945
+CL-PPCRE,2,2,Paired stores,0.746268,0.74,2.293
+CL-PPCRE,3,0,SBCL,0.21178,0.21,2.3
+CL-PPCRE,3,1,Paired stores,0.742689,0.74,2.2969
+CL-PPCRE,3,2,Local exits,0.76542,0.76,2.2873
+CL-PPCRE,4,0,Paired stores,0.743453,0.74,2.2864
+CL-PPCRE,4,1,SBCL,0.209575,0.21,2.3
+CL-PPCRE,4,2,Local exits,0.758551,0.75,2.2901
+CL-PPCRE,5,0,Paired stores,0.745008,0.75,2.2886
+CL-PPCRE,5,1,Local exits,0.761503,0.76,2.2927
+CL-PPCRE,5,2,SBCL,0.211777,0.21,2.3
+CL-PPCRE,6,0,Local exits,0.759071,0.76,2.2932
+CL-PPCRE,6,1,Paired stores,0.746487,0.74,2.2868
+CL-PPCRE,6,2,SBCL,0.211526,0.21,2.3
+CL-PPCRE,7,0,Local exits,0.759483,0.76,2.2896
+CL-PPCRE,7,1,SBCL,0.211524,0.21,2.3
+CL-PPCRE,7,2,Paired stores,0.743604,0.74,2.2902
+CL-PPCRE,8,0,SBCL,0.211441,0.21,2.3
+CL-PPCRE,8,1,Local exits,0.758229,0.75,2.2914
+CL-PPCRE,8,2,Paired stores,0.74525,0.74,2.2909
+Redaction A,0,0,Local exits,0.037458,0.04,1.8
+Redaction A,0,1,Paired stores,0.021241,0.02,
+Redaction A,0,2,SBCL,0.016392,0.02,4.8
+Redaction A,1,0,Local exits,0.023747,0.02,
+Redaction A,1,1,SBCL,0.016008,0.01,4.8
+Redaction A,1,2,Paired stores,0.022664,0.02,
+Redaction A,2,0,SBCL,0.016903,0.02,
+Redaction A,2,1,Local exits,0.02252,0.03,4.8
+Redaction A,2,2,Paired stores,0.021293,0.02,
+Redaction A,3,0,SBCL,0.017929,0.01,4.8
+Redaction A,3,1,Paired stores,0.022685,0.02,
+Redaction A,3,2,Local exits,0.023815,0.02,4.8
+Redaction A,4,0,Paired stores,0.020665,0.02,
+Redaction A,4,1,SBCL,0.016987,0.02,
+Redaction A,4,2,Local exits,0.022469,0.02,4.8
+Redaction A,5,0,Paired stores,0.023003,0.03,
+Redaction A,5,1,Local exits,0.023514,0.03,4.8
+Redaction A,5,2,SBCL,0.016682,0.02,
+Redaction A,6,0,Local exits,0.023788,0.02,4.7942
+Redaction A,6,1,Paired stores,0.022994,0.02,
+Redaction A,6,2,SBCL,0.017819,0.01,
+Redaction A,7,0,Local exits,0.022534,0.02,4.8
+Redaction A,7,1,SBCL,0.014998,0.02,
+Redaction A,7,2,Paired stores,0.039701,0.04,2.3
+Redaction A,8,0,SBCL,0.028048,0.02,
+Redaction A,8,1,Local exits,0.04633,0.05,2.3
+Redaction A,8,2,Paired stores,0.044066,0.04,2.3
+Redaction B,0,0,SBCL,0.028751,0.03,1.8
+Redaction B,0,1,Paired stores,0.020614,0.02,
+Redaction B,0,2,Local exits,0.022077,0.02,4.8
+Redaction B,1,0,SBCL,0.018194,0.02,
+Redaction B,1,1,Local exits,0.023695,0.02,4.8
+Redaction B,1,2,Paired stores,0.022091,0.02,
+Redaction B,2,0,Local exits,0.021939,0.03,
+Redaction B,2,1,SBCL,0.015156,0.01,4.8
+Redaction B,2,2,Paired stores,0.020735,0.02,
+Redaction B,3,0,Local exits,0.023835,0.02,4.8
+Redaction B,3,1,Paired stores,0.021721,0.02,
+Redaction B,3,2,SBCL,0.018147,0.02,
+Redaction B,4,0,Paired stores,0.020213,0.02,4.8
+Redaction B,4,1,Local exits,0.022145,0.02,
+Redaction B,4,2,SBCL,0.015595,0.01,4.8
+Redaction B,5,0,Paired stores,0.021828,0.03,
+Redaction B,5,1,SBCL,0.01648,0.02,
+Redaction B,5,2,Local exits,0.022922,0.02,4.7905
+Redaction B,6,0,SBCL,0.017771,0.02,
+Redaction B,6,1,Paired stores,0.022493,0.02,4.8
+Redaction B,6,2,Local exits,0.023769,0.03,
+Redaction B,7,0,SBCL,0.016833,0.01,
+Redaction B,7,1,Local exits,0.02195,0.02,4.5423
+Redaction B,7,2,Paired stores,0.020834,0.02,
+Redaction B,8,0,Local exits,0.02759,0.03,4.8
+Redaction B,8,1,SBCL,0.028147,0.03,
+Redaction B,8,2,Paired stores,0.04242,0.04,2.2908

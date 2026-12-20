@@ -1,6 +1,7 @@
 # Application comparison with SBCL
 
-New results appear first. Jump to [local exits across special bindings](#local-exits-across-special-bindings),
+New results appear first. Jump to [small strings and structures](#small-strings-and-structures),
+[local exits across special bindings](#local-exits-across-special-bindings),
 [live T1 stack maps and shorter tag checks](#live-t1-stack-maps-and-shorter-tag-checks),
 [ratio conversion and finite arithmetic](#ratio-conversion-and-finite-arithmetic),
 [direct stream calls](#direct-string-stream-calls),
@@ -48,6 +49,91 @@ New results appear first. Jump to [local exits across special bindings](#local-e
 [full suite](#latest-full-suite-at-fe28f929),
 [previous CL-JSON profiles](#cl-json-at-fe28f929), [earlier T2 timings](#earlier-t2-compilation-at-fe28f929)
 or [earlier results](#earlier-results).
+
+## Small strings and structures
+
+![Paired time savings with 95% bootstrap intervals and warmed comparisons with SBCL](paired-stores-speed.svg)
+
+**Log redaction ran 4.7% and 5.5% faster. CL-PPCRE ran 2.1%
+faster in one launch.** The [redaction workload](redact-output.lisp)
+writes 100,000 log lines using ordinary string output streams. Both
+launches retired over 7% fewer instructions and roughly 8% fewer calls.
+CL-PPCRE saved 0.45% of instructions and 2.7% of cycles. Its interval
+measures variation within one process per implementation.
+
+**CL-JSON took 1.91× SBCL's time in both launches** using the median
+of the ratios within rounds. Six rounds had mean CPU frequencies for
+the candidate and SBCL within 3% of 2.3 GHz. Their separate medians
+were 2.716 and 1.424 seconds, also 1.91×. Parity still requires
+saving about 1.29 seconds, or 48% of EGCL time. Only four rounds
+matched across all three builds. The paired estimates favor the
+change by 7.5% and 5.6%, but both intervals include a slowdown.
+Instructions fell 1.7% and 7.1%. Cycles fell 0.6% and 4.6%.
+
+Babel is a useful warning about comparing separate medians. In round 6
+of launch A the baseline took 81 ms near 4.8 GHz. The candidate took
+159 ms near 2.27 GHz. That put the two medians on opposite sides of
+the frequency change. The median of the paired changes was a 0.34%
+slowdown, with a 95% interval from 1.38% slower to 1.72% faster.
+The two counter passes put cycles within 0.14% and instructions within
+0.02%. Reversing the launch order gave a 0.19% slowdown
+with an interval spanning zero. Cycles rose 0.97% in that repeat.
+
+The [individual times and CPU frequencies](paired-stores-times.csv),
+[separate hardware counts](paired-stores-counters.csv) and
+[summary](paired-stores-summary.csv) compare `c451267de` with
+`e8536489b` on a shared x86-64 Linux host. Each launch used fresh
+processes. After 12 CL-JSON, 116 CL-PPCRE or 18 Babel or redaction
+warmups we ran three more requests through the driver. The timed
+requests rotated and reversed order on CPU 4. T2 counts stayed at
+44 JSON functions, 53 CL-PPCRE functions, eight Babel converters
+and three redaction functions. SBCL used the same input and checks.
+
+The chart shows median paired savings and the median of the candidate
+to SBCL ratios within rounds. The summary also includes separate
+medians and their ratio. Positive savings mean less work or time.
+The 95% intervals resample paired changes 10,000 times with seed 5066.
+
+### From the key writer to the allocator
+
+Writing a JSON key starts a string output stream. T2 `%OPEN-BUFFERED`
+calls the vector allocator at +0xa9 and the structure allocator at
++0x17e. SBCL's `%MAKE-CHARACTER-STRING-OSTREAM` reserves space inline.
+For the first reservation it loads the cursor at +0xe, adds 208
+bytes, compares against the limit, then stores the new cursor at +0x1f.
+It repeats the pattern for 144 bytes at +0x3f.
+
+EGCL still makes the two calls. A zero-filled string or a structure
+whose exact layout is already known can now use existing nursery
+space directly. The general allocator handles a first allocation,
+an exhausted nursery, a cache miss or a structure containing raw words.
+The fast path still checks the collection budget. The structure copy
+loop uses four pairs of 16-byte loads and stores per iteration on this
+machine. Previously each field needed its own block index, bounds
+check and choice of word.
+
+In separate branch samples for CL-JSON A, estimated instructions in
+allocation routines fell from 1.72 billion to 1.04 billion. Estimated
+calls to the dynamic variable reader rose from 2.68 million to 5.04
+million. [Cache collisions vary between processes](#symbol-reads-across-fresh-processes).
+The whole request saved far less work than the allocator alone.
+
+### Where time still goes
+
+![CL-JSON call stacks for the allocation change and SBCL](paired-stores-flames.svg)
+
+The [path breakdown](paired-stores-paths.csv) uses two requests after
+14 warmups. The new profiles used CPU 2 and a frame-pointer build of
+EGCL. The earlier baseline profile came from the local exit study.
+CPU speed can differ across captures. Use the separate release timings
+above for speed comparisons.
+
+Encoding association lists took 898 ms of user CPU time in EGCL
+against 307 ms in SBCL. Writing member values and surrounding work
+accounted for 483 vs 153 ms. Writing keys took 241 vs 91 ms.
+Across the request, EGCL spent 179 ms in the control dispatcher
+itself, including 54 ms directly under the list encoder and 35 ms
+under the string decoder.
 
 ## Local exits across special bindings
 
