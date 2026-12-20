@@ -1,0 +1,5 @@
+workload,rounds,baseline,candidate,baseline_seconds,candidate_seconds,sbcl_seconds,candidate_over_sbcl,paired_pct_saved,lo95,hi95,gap_pct_closed,cycles_pct_saved,instructions_pct_saved,calls_pct_saved
+CL-JSON A,6,Main,Runtime and T2 trial,2.961572,3.048621,1.320309,2.30902,4.142878,-7.373847,21.937955,-5.303719,4.079395,5.772015,4.739235
+CL-JSON B,6,Main,Runtime and T2 trial,3.044043,2.765464,1.360624,2.032497,4.773836,-29.452653,22.974902,16.54843,3.031429,4.640482,3.202229
+CL-PPCRE,9,Main,Runtime and T2 trial,0.820831,0.821194,0.212462,3.865134,-0.024975,-0.462263,0.077925,-0.059668,-0.252127,0.929292,-1.596419
+Babel UTF-8/16,9,Main,Runtime and T2 trial,0.159566,0.15955,0.064514,2.473107,0.023188,-0.768748,16.022708,0.016833,0.79323,0.000425,-0.005664
