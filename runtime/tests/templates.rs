@@ -5116,6 +5116,28 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(unsafe { w.invoke(read, &[bytes, 0]) }.unwrap()[1], 14);
     assert!(unsafe { w.invoke(fill, &[bytes, 6, 42]) }.is_err());
     assert_eq!(unsafe { w.invoke(read, &[bytes, 2]) }.unwrap()[1], 42);
+    let mask_base = w.install(verify(&files["BYTE-MASK"]).unwrap()).unwrap();
+    let masked = w
+        .install_specialized(verify(&files["BYTE-MASK-T2"]).unwrap(), mask_base, &[])
+        .unwrap();
+    // The result of LOGAND fits. Layout and bounds still require checks.
+    for (constructor, exits) in [(make, 0), (words, 1)] {
+        let data = unsafe { w.invoke(constructor, &[4, 14]) }.unwrap()[1];
+        for (input, expected) in [(512, 0), (usize::MAX - 1, 510)] {
+            assert_eq!(unsafe { w.invoke(masked, &[data, 2, input]) }.unwrap()[1], expected);
+            assert_eq!(w.last_deopts, exits);
+            assert_eq!(unsafe { w.invoke(read, &[data, 2]) }.unwrap()[1], expected);
+            assert_eq!(unsafe { w.invoke(read, &[data, 0]) }.unwrap()[1], 14);
+        }
+    }
+    let data = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
+    for index in [4, usize::MAX - 1, w.conses.nil()] {
+        assert_eq!(unsafe { w.invoke(masked, &[data, index, 512]) }, Err(2));
+        assert_eq!(w.last_deopts, 1);
+        for i in [0, 2] {
+            assert_eq!(unsafe { w.invoke(read, &[data, i]) }.unwrap()[1], 14);
+        }
+    }
     let byte_base = w.install(verify(&files["BYTE-WRITE"]).unwrap()).unwrap();
     let guarded = w
         .install_specialized(verify(&files["BYTE-WRITE-T2"]).unwrap(), byte_base, &[])

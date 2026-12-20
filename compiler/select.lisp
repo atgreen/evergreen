@@ -204,8 +204,12 @@
                           :clobbers (when (member target '(:x64 :s390x :aarch64)) '(:flags)))))
       ((and (eq op :store) (eq target :x64) (instruction-before inst)
             (eql (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
-       (make-machine-op :source inst :opcode :guard-octet-store :inputs inputs
-                        :outputs outputs :clobbers '(:flags)))
+       ;; The profile suggests the layout, never the range of the value.
+       (let ((value (and analysis (third (gethash inst (range-analysis-inputs analysis))))))
+         (make-machine-op :source inst :opcode :guard-octet-store :inputs inputs
+                          :interval-proof (and (integer-fact-p value)
+                                               (<= 0 (car value) (cdr value) 255) :range)
+                          :outputs outputs :clobbers '(:flags))))
       ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
