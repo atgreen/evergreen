@@ -177,6 +177,18 @@
     (assert (eq (first result) (if free :reg :slot)))
     (emit-assigned-x64 m)))
 
+;; A copy whose source dies there joins the source's allocation family,
+;; so both get one register. A source that stays live does not.
+(dolist (live '(nil t))
+  (let* ((ops `((1 :car 2 0 0) (2 :copy 3 2) (3 :cons 4 3 ,(if live 2 0)) (4 :return 4)))
+         (m (build-assigned-machine (test-core 1 5 ops) 963 1 :target :x64))
+         (src (first (machine-op-outputs (live-site m 1))))
+         (dst (first (machine-op-outputs (live-site m 2))))
+         (family (find-if (lambda (ranges) (find src ranges :key #'live-interval-name))
+                          (allocation-families m))))
+    (assert (eq (not live) (not (null (find dst family :key #'live-interval-name)))))
+    (emit-assigned-x64 m)))
+
 ;; A wrapper must supply exactly the NIL default and the original
 ;; arguments. Even a single changed operand invalidates this shortcut.
 (let* ((ops '((1 :constant 4 3) (2 :branch-eq 4 3 supplied) (3 :nil 5)
@@ -1277,6 +1289,8 @@
                                   (6 :label join)
                                   ,@(when use '((7 :add 2 2 2)))
                                   (8 :return 2))))
+           ;; Phi families only. Copy coalescing may join a source too.
+           (*coalesce-copies* nil)
            (m (build-live-machine core 1 1 :target target :guard-fixnums t))
            (plan (assign-machine m))
            (families (allocation-families m))

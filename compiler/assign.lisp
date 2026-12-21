@@ -325,10 +325,58 @@ encoders.")
 
 (defvar *coalesce-phis* t "Carry register demand through SSA joins.")
 
+(defvar *coalesce-copies* t
+  "Join a copy's source and result into one allocation family when their
+live ranges are disjoint, so both can share a register.")
+
+(defun coalesce-copy-links (machine links)
+  ;; Union phi families first, then each copy whose families never
+  ;; overlap. A family shares a register only if all its pieces are
+  ;; disjoint, so check every segment of both families before joining.
+  (let* ((live (machine-function-liveness machine))
+         (parent (make-hash-table)) (members (make-hash-table)))
+    (labels ((find-root (name)
+               (let ((up (gethash name parent)))
+                 (if (or (null up) (eq up name)) name
+                     (setf (gethash name parent) (find-root up)))))
+             (segments (root)
+               (loop for name in (or (gethash root members) (list root))
+                     for range = (gethash name (live-plan-by-name live))
+                     when range append (live-interval-segments range)))
+             (overlap-p (a b)
+               (let ((sa (segments a)) (sb (segments b)))
+                 (loop for x in sa thereis
+                   (loop for y in sb thereis
+                     (and (eq (live-segment-block x) (live-segment-block y))
+                          (< (live-segment-start x) (live-segment-end y))
+                          (< (live-segment-start y) (live-segment-end x)))))))
+             (join (a b)
+               (let ((ra (find-root a)) (rb (find-root b)))
+                 (unless (eq ra rb)
+                   (setf (gethash rb parent) ra
+                         (gethash ra members) (append (or (gethash ra members) (list ra))
+                                                      (or (gethash rb members) (list rb))))
+                   t))))
+      (maphash (lambda (name others) (dolist (o others) (join name o))) links)
+      (loop for block across (machine-function-blocks machine) do
+        (dolist (op block)
+          (when (eq :copy (machine-op-opcode op))
+            (let ((src (first (machine-op-inputs op))) (dst (first (machine-op-outputs op))))
+              (when (and src dst (eq :tagged (ssa-name-kind src)) (eq :tagged (ssa-name-kind dst))
+                         (gethash src (live-plan-by-name live))
+                         (gethash dst (live-plan-by-name live))
+                         (not (eq (find-root src) (find-root dst)))
+                         (not (overlap-p (find-root src) (find-root dst))))
+                (join src dst)
+                (push dst (gethash src links))
+                (push src (gethash dst links))))))))
+    links))
+
 (defun allocation-families (machine)
   ;; SSA construction guarantees each phi argument is the reaching
   ;; definition of the same Core variable. Connect only those names,
   ;; leaving unrelated definitions of a reused home independent.
+  ;; Copies may also join families when their live ranges are disjoint.
   (let ((links (make-hash-table)) (seen (make-hash-table))
         (live (machine-function-liveness machine)))
     (when *coalesce-phis*
@@ -339,6 +387,8 @@ encoders.")
                   do (assert (= (ssa-name-variable name) (ssa-name-variable arg)))
                      (push arg (gethash name links))
                      (push name (gethash arg links))))))
+    (when (and *coalesce-copies* (eq :x64 (machine-function-target machine)))
+      (coalesce-copy-links machine links))
     ;; Iterate in interval order, independent of host hash iteration.
     (loop for range in (live-plan-intervals live)
           for root = (live-interval-name range)
