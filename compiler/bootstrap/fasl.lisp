@@ -586,8 +586,14 @@
                                     (and (profiled-heap-pair-p site observations)
                                          (funcall 'lower-double-run original nil nil site))))))
                        original)))
-        (let ((*prefer-ties* (eq egcl.abi::*machine-target* :x64)))
-          (declare (special *prefer-ties*))
+        (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
+               (guess (symbol-value '*speculate-unsampled*))
+               ;; Profile rows name sites of the original Core. A lowered or
+               ;; inlined body can neither match them as evidence nor resume
+               ;; a guessed exit in the original T1 frame. Guess only in the
+               ;; final build of the unchanged original.
+               (*speculate-unsampled* nil))
+          (declare (special *prefer-ties* *speculate-unsampled*))
           (when (eq (fourth indirect) :pair)
             (let ((body (funcall 'emit-helper-pair (without-block-landing original)
                                  (second indirect) (third indirect))))
@@ -656,7 +662,9 @@
               (setf indirect nil)))
           ;; The substituted CALL has no operand sample. Other sites
           ;; still identify their original arithmetic and array reads.
-          (let ((machine (build-helper-machine core (and (or word-site (eq core original)) observations))))
+          (let ((machine (let ((*speculate-unsampled* (and guess (eq core original))))
+                           (declare (special *speculate-unsampled*))
+                           (build-helper-machine core (and (or word-site (eq core original)) observations)))))
             (coerce (cond ((eq egcl.abi::*target-architecture* :s390x)
                            (funcall 'emit-assigned-s390x machine))
                           ((or imports readers indirect)

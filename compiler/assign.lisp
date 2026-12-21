@@ -1228,6 +1228,10 @@ encoders.")
             (unless (zerop mask)
               (assert (and (<= 1 mask 3)
                            (or (= 2 (length args))
+                               ;; A guard with a literal right operand (an immediate).
+                               (and (= 1 mask) (= 1 (length args))
+                                    (member code '(:guard-add :guard-sub))
+                                    (integerp (machine-op-immediate op)))
                                (and (= 1 mask) (= 1 (length args))
                                     (eq code :generic-arithmetic)
                                     (case (instruction-op (machine-op-source op))
@@ -1417,15 +1421,26 @@ encoders.")
                      bank))
 
 (defun assign-helper-cfg (cfg regions observations)
-  (when observations
+  ;; A failed guess in a loop retires a lot of warm-up. Guess unsampled
+  ;; sites only in loop-free bodies.
+  (let ((*speculate-unsampled* (and *speculate-unsampled* (null regions))))
+    (assign-helper-cfg-1 cfg regions observations)))
+
+(defun assign-helper-cfg-1 (cfg regions observations)
+  ;; Unsampled + and - sites are guessed fixnum even without any rows.
+  (when (or observations *speculate-unsampled*)
     (apply-operand-observations
-     cfg observations
+     cfg (or observations #())
      (lambda (block args)
        (or (masked-index-minimum (second args))
            (and regions (not (cfg-origins cfg)) (vector-index-minimum regions block args))))))
   (let* ((analysis (analyze-ranges cfg :regions regions :guard-counters t))
          (low (and (not (cfg-origins cfg)) (masked-arithmetic-sites cfg analysis (null regions))))
-         (machine (select-machine-function cfg regions analysis :x64 (and observations :profile) low)))
+         ;; Loop matchers still expect two-input guards.
+         (machine (let ((*guard-immediates* (null regions)))
+                    (select-machine-function cfg regions analysis :x64
+                                           (and (or observations *speculate-unsampled*) :profile)
+                                           low))))
     (attach-assignment (attach-liveness machine t) (register-bank :x64))))
 
 (defun build-helper-machine (core observations)

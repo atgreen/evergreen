@@ -353,6 +353,13 @@ impl Window {
                 rows.extend([secondary, heap_pairs]);
             }
         }
+        // Only a first attempt guesses fixnum at unsampled operations. A
+        // retry follows a logged miss, possibly at a sampled operation
+        // whose non-fixnum result feeds an unsampled one. Operation 0
+        // tells the compiler to use only sampled evidence.
+        if helper.is_some_and(|v| v.retry != super::HelperRetry::Initial) {
+            rows.extend([0, 0, 0, 0, 0]);
+        }
         rows
     }
 

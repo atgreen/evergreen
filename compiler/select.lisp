@@ -44,10 +44,51 @@
             for mask = (literal-step arg)
             when (typep mask '(integer 0 #x3ffffffe)) return (1+ mask)))))
 
+(defvar *speculate-unsampled* t
+  "Guess fixnum operands for helper + and - sites with no tag samples on
+a first attempt. A failed guess is logged, and the retry guesses nowhere.")
+
+(defun fixnum-guess-plausible-p (inst)
+  ;; A constant operand that is not a fixnum (a double literal, a boxed
+  ;; literal or a symbol) would miss at once. Computed values may be anything.
+  (every (lambda (name)
+           (let ((origin (ssa-name-origin (copy-source name))))
+             (not (and (instruction-p origin)
+                       (case (instruction-op origin)
+                         (:constant (not (typep (instruction-immediate origin) 'fixnum)))
+                         ((:literal :symbol :string :character :words-double :make-complex) t))))))
+         (tagged-operands (instruction-inputs inst))))
+
 (defun apply-operand-observations (cfg observations &optional helper-read-p)
   ;; IDs refer to one unchanged Core body. The opcode determines
   ;; whether the first two hit counts represent octet and simple-vector
   ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
+  ;; A helper request with no row for an operation has never sampled it.
+  ;; Assume fixnum there unless the request marks a retry (operation 0).
+  ;; A retry follows a logged miss and uses only sampled evidence.
+  (when (and helper-read-p *speculate-unsampled*)
+    (let ((rows (make-hash-table)) (generic nil) (arithmetic (make-hash-table)))
+      (dolist (block (cfg-blocks cfg))
+        (dolist (inst (bb-instructions block))
+          (when (member (instruction-op inst) '(:add :sub))
+            (setf (gethash (instruction-id inst) arithmetic) t))))
+      ;; A sampled + or - that already saw non-fixnum operands shows float
+      ;; or bignum traffic in this body. Guess nowhere unsampled then.
+      (loop for i from 0 below (length observations) by +helper-sample-width+
+            for site = (aref observations i)
+            do (cond ((eql 0 site) (setf generic t))
+                     (t (setf (gethash site rows) t)
+                        (when (and (gethash site arithmetic)
+                                   (< (aref observations (1+ i)) (aref observations (+ i 2))))
+                          (setf generic t)))))
+      (unless generic
+        (dolist (block (cfg-blocks cfg))
+          (dolist (inst (bb-instructions block))
+            (when (and (member (instruction-op inst) '(:add :sub))
+                       (instruction-before inst)
+                       (not (gethash (instruction-id inst) rows))
+                       (fixnum-guess-plausible-p inst))
+              (setf (instruction-tag-hint inst) '((0 0)))))))))
   (when observations
     (let ((sites (make-hash-table)))
       (loop for i from 0 below (length observations) by (if helper-read-p +helper-sample-width+ 3)
@@ -114,6 +155,10 @@
 
 (defvar *split-arithmetic* t "Preserve registers on generic fixnum hits.")
 (defvar *select-leaves* t "Select noncalling operations with reserved scratch only.")
+
+(defvar *guard-immediates* nil
+  "Give a guarded + or - with a literal fixnum right operand an immediate
+instead of a second input. Bound for helper compilations.")
 
 (defun leaf-operation-p (op target)
   (or (member op '(:nil :symbol :car :cdr :branch-nil :check-end
@@ -265,8 +310,23 @@
                   (:profile (equal (instruction-tag-hint inst) '((0 0)))))))
        ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
-       (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
-                        :inputs inputs :outputs outputs :clobbers '(:flags)))
+       (let* ((usable (lambda (step) (and (integerp step) (typep (ash step 1) '(signed-byte 32)))))
+              (pair (and *guard-immediates* (eq target :x64) (= 2 (length inputs))
+                         (not (eq (first inputs) (second inputs)))))
+              (right (and pair (literal-step (second inputs))))
+              ;; Addition commutes: a literal left operand serves too.
+              (left (and pair (eq op :add) (not (funcall usable right))
+                         (literal-step (first inputs))))
+              (step (if (funcall usable left) left right))
+              (other (if (funcall usable left) (second inputs) (first inputs))))
+         (if (funcall usable step)
+             ;; A literal fixnum operand becomes an immediate. Its value is
+             ;; recovered as a literal, not loaded into a register.
+             (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
+                              :inputs (list other) :immediate step
+                              :outputs outputs :clobbers '(:flags))
+             (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
+                              :inputs inputs :outputs outputs :clobbers '(:flags)))))
       ;; A product by a proven power of two whose result stays a fixnum.
       (left-shift
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))

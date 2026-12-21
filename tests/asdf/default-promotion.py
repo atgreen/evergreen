@@ -829,10 +829,16 @@ def check_live_chain(work, call, dump, promoted):
         assert call(f"(dotimes (i 64) (assert (= ({name} 1.5 2) 1.5)))") == "NIL"
         assert call(f"(egcl-ext:function-tier '{name})") == "2"
 
-    # An unrelated third argument still needs its own check. Repeated
-    # misses there should keep using the returning numeric helper.
+    # An unrelated third argument still needs its own check. The first
+    # promotion guesses fixnum at the unsampled subtraction. Repeated
+    # misses there demote it, and the retry keeps the returning numeric
+    # helper, so floats no longer leave T2.
     call("(defun independent-sub (x y z) (- (+ x y) z))")
     assert call("(dotimes (i 20000) (independent-sub 5 7 3))") == "NIL"
+    promoted("independent-sub")
+    assert call("(dotimes (i 32) (assert (= (independent-sub 5 7 0.5) 11.5)))") == "NIL"
+    assert call("(egcl-ext:function-tier 'independent-sub)") == "1"
+    call("(dotimes (i 20000) (independent-sub 5 7 0.5))")
     promoted("independent-sub")
     assert call("(dotimes (i 32) (assert (= (independent-sub 5 7 0.5) 11.5)))") == "NIL"
     assert call("(egcl-ext:function-tier 'independent-sub)") == "2"
@@ -876,7 +882,10 @@ def check_live_arithmetic(call, dump):
         f"(2 {2**62 - 1 + 64 + 2**30} {2**62 - 1 + 2**30})")
     assert call("(handler-case (live-sub 'bad) (type-error () :caught))") == ":CAUGHT"
     hot = installed_body(dump, "LIVE-SUB").split(bytes.fromhex("5dc3"), 1)[0]
-    assert bytes.fromhex("83ef80 0f80") in hot and bytes.fromhex("81ef00000080 0f80") in hot
+    # Both subtract their tagged literal as an immediate, in any register,
+    # including -2**31, whose negation would not fit imm32.
+    assert re.search(rb"\x83[\xe8-\xef]\x80\x0f\x80", hot), hot.hex()
+    assert re.search(rb"\x81[\xe8-\xef]\x00\x00\x00\x80\x0f\x80", hot), hot.hex()
 
 
 def check_live_pairs(work, call, dump):

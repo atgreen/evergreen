@@ -321,10 +321,8 @@ fn symbol_dispatch(
         return None;
     }
     for target in [undefined, invalid] {
-        let cold = text
-            .get(target as usize..)?
-            .strip_prefix(&[0x48, 0x8d, 0xa5])?;
-        let cold = cold.strip_prefix(&frame.wrapping_neg().to_le_bytes())?;
+        let at = text.get(target as usize..)?;
+        let cold = at.get(rsp_below_fp(at, frame)?..)?;
         if target == undefined {
             cold.strip_prefix(&[0x49, 0x8b, 0x87])?
                 .strip_prefix(&EXEC_UNDEFINED_FUNCTION.to_le_bytes())?;
@@ -458,6 +456,30 @@ fn inline_target(
     Ok(t)
 }
 
+/// LEA RSP,[RBP-SIZE]: disp32, or disp8 when SIZE is at most 128.
+/// Returns the instruction length.
+pub(super) fn rsp_below_fp(code: &[u8], size: u32) -> Option<usize> {
+    let disp = size.wrapping_neg();
+    match code.get(..3)? {
+        [0x48, 0x8d, 0xa5] => (code.get(3..7)? == disp.to_le_bytes()).then_some(7),
+        [0x48, 0x8d, 0x65] if size <= 128 => (*code.get(3)? == disp as u8).then_some(4),
+        _ => None,
+    }
+}
+
+/// SUB RSP,SIZE: imm32, or imm8 when SIZE is below 128. Returns the
+/// reserved size and the instruction length.
+fn frame_reservation(code: &[u8]) -> Option<(u32, usize)> {
+    match code.get(..3)? {
+        [0x48, 0x81, 0xec] => Some((u32::from_le_bytes(code.get(3..7)?.try_into().ok()?), 7)),
+        [0x48, 0x83, 0xec] => {
+            let size = *code.get(3)?;
+            (size < 0x80).then_some((u32::from(size), 4))
+        }
+        _ => None,
+    }
+}
+
 // Both OSR and recovery preserve the raw count at [rsp], even when
 // alignment leaves the frame size unchanged. Return the verified length.
 pub(super) fn frame_adjustment(code: &[u8], ranged: bool, homes: u32) -> Option<usize> {
@@ -465,24 +487,36 @@ pub(super) fn frame_adjustment(code: &[u8], ranged: bool, homes: u32) -> Option<
 }
 
 fn check_adjustment(code: &[u8], ranged: bool, homes: u32, scratch: u8) -> Option<usize> {
-    let (adj, len) = if ranged {
-        if code.get(..4)? != [0x48, 0x8b, scratch, 0x24]
-            || code.get(11..15)? != [0x48, 0x89, scratch, 0x24]
-        {
+    let size = ((homes + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    if ranged {
+        if code.get(..4)? != [0x48, 0x8b, scratch, 0x24] {
             return None;
         }
-        (&code[4..11], 15)
+        let lea = rsp_below_fp(code.get(4..)?, size)?;
+        (code.get(4 + lea..8 + lea)? == [0x48, 0x89, scratch, 0x24]).then_some(8 + lea)
     } else {
-        (code.get(..7)?, 7)
-    };
-    let size = ((homes + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
-    (adj[..3] == [0x48, 0x8d, 0xa5] && adj[3..] == size.wrapping_neg().to_le_bytes()).then_some(len)
+        rsp_below_fp(code, size)
+    }
+}
+
+// The exit sequence before the JMP is 21 bytes (29 when ranged) with a
+// disp32 frame LEA, or 3 fewer with the disp8 form.
+fn exit_span(before: &[u8], ranged: bool) -> Option<usize> {
+    let long = if ranged { 29 } else { 21 };
+    let lea = if ranged { 4 } else { 0 };
+    [long, long - 3].into_iter().find(|&n| {
+        before
+            .len()
+            .checked_sub(n)
+            .and_then(|start| before.get(start + lea..start + lea + 3))
+            .is_some_and(|op| op == [0x48, 0x8d, if n == long { 0xa5 } else { 0x65 }])
+    })
 }
 
 // Check the complete no-poll stack adjustment ending at a resume fixup.
 // The immediate home count distinguishes equally padded frame sizes.
 fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError> {
-    let n = if ranged { 29 } else { 21 };
+    let n = exit_span(before, ranged).ok_or(LoadError::Resume)?;
     let start = before.len().checked_sub(n).ok_or(LoadError::Resume)?;
     let code = &before[start..];
     // MOV ESI,homes marks a register-preserving exit. The after-call
@@ -533,6 +567,19 @@ fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
         }
         return Ok(25);
     }
+    // The same offset with a sign-extended imm8: ADD/SUB RAX,imm8.
+    if *arity == 1 && text.get(5) == Some(&17) && text.get(12..15) == Some(&[0x48, 0x89, 0xf8]) {
+        let code = text.get(..23).ok_or(LoadError::Format)?;
+        if code[4..15] != [0x75, 17, 0x40, 0xf6, 0xc7, 1, 0x75, 11, 0x48, 0x89, 0xf8]
+            || code[15..17] != [0x48, 0x83]
+            || !matches!(code[17], 0xc0 | 0xe8)
+            || code[18] & 1 != 0
+            || code[19..] != [0x70, 2, 0xf8, 0xc3]
+        {
+            return Err(LoadError::Format);
+        }
+        return Ok(23);
+    }
     let end = if *arity == 1 { 23 } else { 28 };
     let code = text.get(..end).ok_or(LoadError::Format)?;
     let regs = [
@@ -572,6 +619,10 @@ fn count_guard(code: &[u8]) -> Result<(u32, u8, &[u8]), LoadError> {
         [0x48, 0x81, 0xf9, a, b, c, d, rest @ ..] => (u32::from_le_bytes([*a, *b, *c, *d]), rest),
         _ => return Err(LoadError::Format),
     };
+    // A covered frameless body may use JE rel8 (see the fixed-arity check).
+    if let [0x74, _, rest @ ..] = branch {
+        return Ok((count, 0x84, rest));
+    }
     let [0x0f, condition, _, _, _, _, rest @ ..] = branch else {
         return Err(LoadError::Format);
     };
@@ -661,12 +712,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let early_arity = (prefix != 0).then(|| u32::from(body[3]));
     let body = &body[prefix..];
     let prologue = (text.len() - body.len()) as u32;
-    if !body.starts_with(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec])
-        || body.get(7..11) != Some(size.to_le_bytes().as_slice())
-    {
-        return Err(LoadError::Format);
-    }
-    let (first, condition, rest) = count_guard(&body[11..])?;
+    // PUSH RBP; MOV RBP,RSP; SUB RSP,size (imm32 or imm8).
+    let frame_prologue = match body.strip_prefix(&[0x55, 0x48, 0x89, 0xe5]).and_then(frame_reservation) {
+        Some((reserved, len)) if reserved == size => 4 + len as u32,
+        _ => return Err(LoadError::Format),
+    };
+    let (first, condition, rest) = count_guard(&body[frame_prologue as usize..])?;
     let arity = if ranged {
         // A leading JA implies minimum zero. Accept older explicit
         // JB 0 bounds as well. The raw count must still spill at [rsp].
@@ -687,7 +738,14 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         min..=max
     } else {
-        if condition != 0x85 {
+        // JNE to the arity stub, or, behind a frameless prefix whose framed
+        // operation can only miss, JE to that miss with the arity stub
+        // (PUSH [RBP+8]; PUSH [RBP]) as the fall-through.
+        let covered = condition == 0x84
+            && prefix != 0
+            && (rest.starts_with(&[0xff, 0x75, 0x08, 0xff, 0x75, 0x00])
+                || rest.starts_with(&[0x41, 0xff, 0x67, EXEC_ARITY_STUB as u8]));
+        if condition != 0x85 && !covered {
             return Err(LoadError::Format);
         }
         let arity = first;
@@ -708,11 +766,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     // exactly the caller's fixed frame displacement on that path.
     let result_start = |pc: usize| -> Option<usize> {
         let tail = text.get(pc..)?;
-        let cleanup = if tail.starts_with(&[0x48, 0x8d, 0xa5]) {
-            if tail.get(3..7)? != (-(size as i32)).to_le_bytes() {
-                return None;
-            }
-            7
+        let cleanup = if tail.starts_with(&[0x48, 0x8d]) {
+            rsp_below_fp(tail, size)?
         } else {
             0
         };
@@ -1147,7 +1202,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut prev = None;
     for _ in 0..states {
         let (operation, kind, pc) = r.record(compact)?;
-        if prefix != 0 && pc < prologue + 11 {
+        if prefix != 0 && pc < prologue + frame_prologue {
             return Err(LoadError::Resume);
         }
         if matches!(kind, 3 | 4) {
@@ -1426,7 +1481,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 continue;
             }
             let i = resumes.partition_point(|r| r.pc <= *pos);
-            let span = if ranged { 29 } else { 21 };
+            let span = exit_span(&text[..*pos as usize], ranged).ok_or(LoadError::Resume)? as u32;
             if i == 0
                 || resumes[i - 1].operation != *op
                 || resumes[i - 1].phase != *phase

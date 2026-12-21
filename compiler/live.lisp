@@ -363,8 +363,11 @@
   ;; unknown definitions, OSR imports and unproved cycles. No facts
   ;; from a different call result or a reused slot can enter the proof.
   (let* ((args (machine-op-inputs op))
-         (right (local-integer-literal (second args) use-block))
-         (n (or right (local-integer-literal (first args) use-block)))
+         ;; A guard may carry its literal right operand as an immediate.
+         (right (if (rest args)
+                    (local-integer-literal (second args) use-block)
+                    (machine-op-immediate op)))
+         (n (or right (and (rest args) (local-integer-literal (first args) use-block))))
          (code (instruction-op (machine-op-source op))))
     (unless (and n (member code '(:add :sub))) (return-from guarded-range-safe-p nil))
     (let ((lit (fix-range n n))

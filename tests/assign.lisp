@@ -2,6 +2,10 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 (in-package #:egcl.xc)
+
+;; These fixtures pin helper selection for given samples. Guessing at
+;; unsampled sites is checked explicitly where it is bound to T.
+(setf *speculate-unsampled* nil)
 (load "../tests/pressure.lisp")
 
 ;; A choice flag is a home number, even when it looks like step zero.
@@ -1672,7 +1676,7 @@
   (save-assigned "RESULT-T2"
                  (build-assigned-machine (test-core 2 4 ops) 935 1 :guard-fixnums t)))
 
-;; The second call is emitted but has no reachable SSA interval.
+;; The second call has no reachable SSA interval and is not emitted.
 (save-assigned "ROOT-DENSE"
                (build-assigned-machine
                 (test-core 1 2 '((1 :call 1 0 0) (2 :return 1)
@@ -2188,11 +2192,29 @@
   (let ((egcl.abi::*machine-target* :x64))
     (flet ((guarded (samples)
              (eq :guard-add (machine-op-opcode (live-site (build-helper-machine core samples) 9)))))
+      ;; Sampled sites need a dominant fixnum count.
       (assert (not (guarded nil)))
       (assert (not (guarded #(9 255 255 0 0))))
       (assert (not (guarded #(7 400 400 0 0))))
       (assert (not (guarded #(9 379 400 0 0))))
-      (assert (guarded #(9 380 400 0 0)))))
+      (assert (guarded #(9 380 400 0 0)))
+      ;; A loop never guesses at an unsampled site: a miss would retire
+      ;; its warm-up. Sampled evidence still applies.
+      (let ((*speculate-unsampled* t))
+        (assert (not (guarded nil)))
+        (assert (not (guarded #(7 400 400 0 0))))
+        (assert (guarded #(9 380 400 0 0))))))
+  ;; A loop-free body guesses fixnum at an unsampled site on a first
+  ;; attempt. A row without dominant hits stays generic, and a retry
+  ;; (operation 0) guesses at no unsampled site.
+  (let ((egcl.abi::*machine-target* :x64) (*speculate-unsampled* t)
+        (flat (test-core 1 4 '((2 :constant 2 4) (3 :add 3 0 2 0) (4 :return 3)))))
+    (flet ((guarded (samples)
+             (eq :guard-add (machine-op-opcode (live-site (build-helper-machine flat samples) 3)))))
+      (assert (guarded nil))
+      (assert (not (guarded #(3 0 1 0 0))))
+      (assert (not (guarded #(0 0 0 0 0))))
+      (assert (guarded #(3 400 400 0 0)))))
   (let ((egcl.abi::*machine-target* :x64))
     (flet ((mixed (samples)
              (let* ((m (build-helper-machine core samples))

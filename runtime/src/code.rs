@@ -82,6 +82,23 @@ unsafe extern "C" {
     fn egcl_sync_text(begin: *mut u8, end: *mut u8);
 }
 
+#[cfg(target_arch = "x86_64")]
+unsafe extern "C" {
+    fn egcl_shared_arity();
+}
+
+/// The shared wrong-argument-count exit, or 0 on targets without one.
+fn shared_arity_stub() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        egcl_shared_arity as usize
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
+}
+
 const WINDOW: usize = 7 << 28;
 const PAGE: usize = 4096;
 
@@ -259,7 +276,8 @@ struct Execution {
     host_fp: usize,
     arithmetic: unsafe extern "C" fn(*mut Execution, usize, usize, usize) -> usize,
     deopts: usize,
-    numbers: *mut std::ffi::c_void,
+    // Shared wrong-argument-count exit (egcl_shared_arity on x86-64).
+    arity_stub: usize,
     context: *mut std::ffi::c_void,
     prepare: unsafe extern "C" fn(*mut Execution, usize) -> usize,
     capture: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize),
@@ -328,6 +346,7 @@ struct Execution {
     // Lisp segments suspended below nested entries on this stack, innermost
     // first. Null unless a poll has re-entered Lisp.
     boundary: *const crate::walk::Boundary,
+    numbers: *mut std::ffi::c_void,
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
     interrupted: AtomicBool,
@@ -375,6 +394,7 @@ const _: () = {
     assert!(offset_of!(Execution, restore) == EXEC_RESTORE as usize);
     assert!(offset_of!(Execution, arithmetic) == EXEC_ARITHMETIC as usize);
     assert!(offset_of!(Execution, deopts) == EXEC_DEOPTS as usize);
+    assert!(offset_of!(Execution, arity_stub) == EXEC_ARITY_STUB as usize);
     assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
     assert!(offset_of!(Execution, poll_requested) == EXEC_POLL_REQUESTED as usize);
     assert!(offset_of!(Execution, host_fp) == EXEC_HOST_FP as usize);
@@ -3171,6 +3191,7 @@ impl Window {
             host_fp: 0,
             arithmetic,
             deopts: 0,
+            arity_stub: shared_arity_stub(),
             numbers: std::ptr::from_mut(&mut self.numbers).cast(),
             context: context
                 .as_mut()
