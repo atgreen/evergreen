@@ -2501,7 +2501,11 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(obj[pos - 6..pos - 4], [0x0f, 0x82]);
         assert_eq!(obj[pos..pos + 3], [0x4c, 0x8b, 0x1d]);
         let mut bad = obj.clone();
-        let extent = pos + 16 + span - 6;
+        // A frame below 128 bytes restores RSP with the 4-byte LEA form.
+        let short = obj[pos + 16..pos + 24]
+            .windows(3)
+            .any(|v| v == [0x48, 0x8d, 0x65]);
+        let extent = pos + 16 + span - 6 - if short { 3 } else { 0 };
         assert_eq!(bad[extent], 0xbe);
         bad[extent] = 0xb8; // MOV EAX would destroy the primary.
         assert!(verify(&bad).is_err());
@@ -2836,7 +2840,9 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     // Both count comparisons fit imm8. Reject a signed short count,
     // reversed branch conditions or a damaged raw-count spill.
     let original = &files["ROOT-OPTIONAL"];
-    let guards = original.len() - w.text(optional).unwrap().len() + 11;
+    let text = original.len() - w.text(optional).unwrap().len();
+    // PUSH RBP; MOV RBP,RSP; then SUB RSP in its imm32 or imm8 form.
+    let guards = text + 4 + if original[text + 5] == 0x81 { 7 } else { 4 };
     assert_eq!(&original[guards..guards + 4], &[0x48, 0x83, 0xf9, 6]);
     for (offset, byte) in [(3, 128), (5, 0x87), (15, 0x82), (23, 0)] {
         let mut damaged = original.clone();
@@ -3355,10 +3361,12 @@ fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
         .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE as usize)
         .unwrap();
     let jump = obj.len() - word(44) + word(fix);
+    // The exit opens with LEA RSP,[RBP-frame]: 7 bytes, or 4 below 128.
+    let lea = if obj[jump - 18..jump - 15] == [0x48, 0x8d, 0x65] { jump - 18 } else { jump - 21 };
     // Wrong opcode, adjustment, phase, site and legacy relocation.
     for (at, v) in [
-        (jump - 21, 0),
-        (jump - 18, 0),
+        (lea, 0),
+        (lea + 3, 0),
         (fix + 4, 19),
         (fix + 8, 8),
         (fix + 4, 4),
