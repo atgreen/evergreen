@@ -310,14 +310,20 @@ instead of a second input. Bound for helper compilations.")
                   (:profile (equal (instruction-tag-hint inst) '((0 0)))))))
        ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
-       (let ((step (and *guard-immediates* (eq target :x64) (= 2 (length inputs))
-                        (not (eq (first inputs) (second inputs)))
-                        (literal-step (second inputs)))))
-         (if (and (integerp step) (typep (ash step 1) '(signed-byte 32)))
-             ;; A literal fixnum right operand becomes an immediate. Its
-             ;; value is recovered as a literal, not loaded into a register.
+       (let* ((usable (lambda (step) (and (integerp step) (typep (ash step 1) '(signed-byte 32)))))
+              (pair (and *guard-immediates* (eq target :x64) (= 2 (length inputs))
+                         (not (eq (first inputs) (second inputs)))))
+              (right (and pair (literal-step (second inputs))))
+              ;; Addition commutes: a literal left operand serves too.
+              (left (and pair (eq op :add) (not (funcall usable right))
+                         (literal-step (first inputs))))
+              (step (if (funcall usable left) left right))
+              (other (if (funcall usable left) (second inputs) (first inputs))))
+         (if (funcall usable step)
+             ;; A literal fixnum operand becomes an immediate. Its value is
+             ;; recovered as a literal, not loaded into a register.
              (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
-                              :inputs (list (first inputs)) :immediate step
+                              :inputs (list other) :immediate step
                               :outputs outputs :clobbers '(:flags))
              (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
                               :inputs inputs :outputs outputs :clobbers '(:flags)))))

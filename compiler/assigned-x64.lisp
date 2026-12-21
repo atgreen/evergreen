@@ -3668,7 +3668,10 @@
       ;; A frameless prefix that covers a guarded + or - makes the framed
       ;; operation an unconditional miss. Nothing after it is reachable.
       (let ((covered-op (and covered (gethash covered (machine-function-sites machine)))))
-        (unless (and covered-op (member (machine-op-opcode covered-op) '(:guard-add :guard-sub)))
+        ;; Only an immediate guard: a literal in a register would place its
+        ;; load between the arity fall-through and the arity exit.
+        (unless (and covered-op (member (machine-op-opcode covered-op) '(:guard-add :guard-sub))
+                     (null (rest (machine-op-inputs covered-op))))
           (setf covered nil))
         (when covered
           (setf ops (loop for form in ops collect form until (eql (first form) covered)))))
