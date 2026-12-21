@@ -78,7 +78,8 @@
   (when (or (> (core-function-homes core) 63) (core-function-rest-p core))
     (pack-local-homes core))
   (let* ((lowered (or (lower-double-reduction core) core))
-         (machine (let ((*elide-held-moves* t)) (build-assigned-machine lowered id 1)))
+         (machine (let ((*elide-held-moves* t) (*unpin-call-results* t))
+                       (build-assigned-machine lowered id 1)))
          (spills (assignment-spill-count (machine-function-assignment machine))))
     ;; A body whose homes and spills overflow the frame stays T1.
     (if (> (+ (core-function-homes lowered) spills) egcl.abi::+home-limit+)
