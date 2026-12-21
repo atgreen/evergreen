@@ -1459,6 +1459,20 @@
                                    (3 :return 5) (4 :label slow) (5 :return 1)))
                   955 1)))
 
+;; A closure constructor is one noncollecting helper call. It clobbers only
+;; the volatile registers, so a value live across it can stay in RBX or
+;; R12-R14 instead of its home.
+(let* ((ops '((1 :car 2 0 0) (2 :closure 3 1 0) (3 :cons 4 3 2) (4 :return 4 2)))
+       (m (build-assigned-machine (test-core 2 5 ops) 961 1 :target :x64))
+       (op (live-site m 2))
+       (plan (machine-function-assignment m))
+       (at (gethash op (live-plan-positions (machine-function-liveness m))))
+       (car-value (first (machine-op-outputs (live-site m 1)))))
+  (assert (eq :leaf (machine-op-opcode op)))
+  (assert (not (member :all (machine-op-clobbers op))))
+  (assert (member (second (assigned-location plan car-value (1+ at))) '(3 12 13 14)))
+  (emit-assigned-x64 m))
+
 ;; AREF with a linked failure handler is a leaf that keeps registers live.
 ;; Without a handler its failure must transfer, so it keeps the template.
 (dolist (slot '(3 nil))

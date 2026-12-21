@@ -778,12 +778,17 @@ lets the overflow edge invert an in-place operation modulo word size."
         for name = (gethash src state)
         do (if name (setf (gethash dst state) name) (remhash dst state))))
 
+(defun home-io-leaf-p (op)
+  (and (eq :leaf (machine-op-opcode op))
+       (member (instruction-op (machine-op-source op)) +home-io-operations+)))
+
 (defun home-writing-leaf-p (op)
   ;; The loader requires a linked function-cell load to be followed by a
   ;; store of RAX to the result's home. That leaf writes the home as well
-  ;; as the result's assigned location.
+  ;; as the result's assigned location, as does a home I/O leaf.
   (and (eq :leaf (machine-op-opcode op))
-       (eq :function (instruction-op (machine-op-source op)))))
+       (or (eq :function (instruction-op (machine-op-source op)))
+           (home-io-leaf-p op))))
 
 (defun slow-path-survivors (state allocation inst op at)
   ;; A cold poll or arithmetic stub stores each register-resident
@@ -845,6 +850,9 @@ lets the overflow edge invert an in-place operation modulo word size."
           ;; register (X64-RESULT-REGISTERS), a copy forwarded past a reader
           ;; (X64-READER-TRANSFERS) or folded into a call prefix. Only a
           ;; register result is certain.
+          (when (home-io-leaf-p op)
+            (dolist (name (machine-op-inputs op))
+              (setf (gethash (canonical-location name) state) name)))
           (dolist (name (machine-op-outputs op))
             (let ((loc (assigned-location allocation name (+ at 2))))
               (when (home-writing-leaf-p op)
@@ -1334,6 +1342,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                                (assert (member (first root) '(:slot :spill)))
                                (setf (gethash root roots) name)))
                   (setf state roots)))
+              (when (home-io-leaf-p op)
+                (dolist (name (machine-op-inputs op))
+                  (setf (gethash (canonical-location name) state) name)))
               (dolist (name (machine-op-outputs op))
                 (when (home-writing-leaf-p op)
                   (setf (gethash (canonical-location name) state) name))
@@ -1418,7 +1429,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct assigned-comparison left right fixnum-mask)
 
-(defstruct assigned-leaf inputs output (fixnum-mask 0) interval-proof in-bounds mixed-add)
+(defstruct assigned-leaf inputs output (fixnum-mask 0) interval-proof in-bounds mixed-add names)
 
 (defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
@@ -1469,6 +1480,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                      :range :tag))))
                          :in-bounds (machine-op-in-bounds op)
                          :fixnum-mask (machine-op-fixnum-mask op)
+                         :names (append (machine-op-inputs op) (machine-op-outputs op))
                          :inputs (append (loop for name in (machine-op-inputs op)
                                                collect (assigned-location allocation name at))
                                          (when (machine-op-immediate op)

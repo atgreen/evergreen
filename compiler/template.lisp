@@ -3023,6 +3023,24 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (cond
+               ((member op '(:closure :cell-store :words-double :make-complex))
+                ;; The unchanged template body reads and writes homes.
+                (funcall shuffle :home-io id c #'load-home #'store-home
+                         (lambda ()
+                           (ecase op
+                             (:cell-store
+                              (emit-buffer-call c +exec-store-slot+ 0 operands homes transfer))
+                             (:closure
+                              (destructuring-bind (dst body env) operands
+                                (emit-buffer-call c +exec-instance+ +callable-layout+
+                                                  (list body env) homes transfer)
+                                (store-home dst 0)))
+                             ((:words-double :make-complex)
+                              (destructuring-bind (dst a b) operands
+                                (emit-buffer-call c +exec-instance+
+                                                  (if (eq op :words-double) +double-layout+ +complex-layout+)
+                                                  (list a b) homes transfer)
+                                (store-home dst 0)))))))
                ((eq op :aref)
                 (destructuring-bind (dst owner index slot) operands
                   (declare (ignore dst))

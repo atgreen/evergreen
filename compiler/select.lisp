@@ -113,6 +113,10 @@
 (defvar *split-arithmetic* t "Preserve registers on generic fixnum hits.")
 (defvar *select-leaves* t "Select noncalling operations with reserved scratch only.")
 
+(defparameter +home-io-operations+ '(:closure :cell-store :words-double :make-complex)
+  "Templates whose body is one noncollecting SysV buffer call. Their T2
+leaf homes the inputs, runs the template body and keeps RBX and R12-R14.")
+
 (defun leaf-operation-p (op target)
   (or (member op '(:nil :symbol :car :cdr :branch-nil :check-end
                    :complex-real :complex-imag :double-low :double-high
@@ -197,6 +201,12 @@
        ;; stub that saves the live registers of the Before snapshot.
        (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
                         :clobbers '(:rax :r11 :flags :slow-arithmetic)))
+      ((and *select-leaves* (member op +home-io-operations+) (eq target :x64) analysis
+            (instruction-before inst) (null (rest outputs)))
+       ;; One noncollecting SysV helper call. It clobbers only the volatile
+       ;; registers, so values in RBX and R12-R14 stay live across it.
+       (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
+                        :clobbers '(:rax :rcx :r11 :flags :fixed 7 6 2 8 9 10)))
       ((and *select-leaves* (eq op :function) (eq target :x64) (or analysis guard-fixnums)
             (null inputs) (= 1 (length outputs)))
        ;; One RIP-relative load of the linked function cell.

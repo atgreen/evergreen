@@ -3345,6 +3345,21 @@
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
                             (x64-rr c #x39 a b)))
                       t)))
+                 (:home-io
+                  ;; Home the inputs, run the template body, then copy the
+                  ;; result from RAX unless its assigned location is its home.
+                  (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                         (inputs (assigned-leaf-inputs leaf))
+                         (names (assigned-leaf-names leaf))
+                         (dst (assigned-leaf-output leaf)))
+                    (loop for loc in inputs for name in names
+                          for home = (list :slot (ssa-name-variable name))
+                          unless (equal loc home)
+                            do (encode-assigned-move c homes load store home loc))
+                    (funcall detail)
+                    (when (and dst (not (equal dst (list :slot (ssa-name-variable (car (last names)))))))
+                      (encode-assigned-move c homes load store dst '(:reg 0)))
+                    t))
                  (:aref
                   ;; Owner in RAX and index in R11 from their assigned
                   ;; locations. The template dispatch leaves the element in RAX.
