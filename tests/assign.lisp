@@ -1676,7 +1676,7 @@
   (save-assigned "RESULT-T2"
                  (build-assigned-machine (test-core 2 4 ops) 935 1 :guard-fixnums t)))
 
-;; The second call is emitted but has no reachable SSA interval.
+;; The second call has no reachable SSA interval and is not emitted.
 (save-assigned "ROOT-DENSE"
                (build-assigned-machine
                 (test-core 1 2 '((1 :call 1 0 0) (2 :return 1)

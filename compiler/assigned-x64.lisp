@@ -2919,9 +2919,26 @@
          (recipe (when force-exit
                    (or (gethash force-exit (assignment-recipes plan))
                        (error "Unknown assigned exit ~S" force-exit))))
-         (ops (loop for form in (core-function-operations core)
-                    for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (retarget-branch form target) form)))
+         ;; Core can keep operations after an unconditional transfer, such
+         ;; as a RETURN-SAVED behind a plain RETURN. They have no SSA block
+         ;; and nothing reaches them, so ordinary bodies do not emit them.
+         (reachable (unless (or force-exit osr-entries recovery inline-encoder (cfg-origins cfg)
+                                egcl.abi::*profile-t1*)
+                      (let ((ids (make-hash-table)))
+                        (dolist (b (cfg-blocks cfg) ids)
+                          (dolist (inst (bb-instructions b))
+                            (setf (gethash (instruction-id inst) ids) t))))))
+         (ops (let ((kept (if reachable
+                              (remove-if-not (lambda (form) (gethash (first form) reachable))
+                                             (core-function-operations core))
+                              (core-function-operations core))))
+                ;; The emitter requires a terminating final operation.
+                (unless (member (second (car (last kept)))
+                                '(:return :return-saved :forward-call :numeric-failure))
+                  (setf kept (core-function-operations core)))
+                (loop for form in kept
+                      for target = (gethash (first form) (move-schedule-targets schedule))
+                      collect (if target (retarget-branch form target) form))))
          (distances (and (cfg-origins cfg)
                          (not (or force-exit return-barriers osr-entries egcl.abi::*profile-t1*))
                          (x64-group-distances ops schedule)))
@@ -3523,11 +3540,16 @@
                     (when (assigned-leaf-mixed-add (gethash site (move-schedule-leaves schedule)))
                       (x64-mixed-add c a b done))
                     (moves saves)
-                    (unless (zerop a) (x64-rr c #x89 0 a))
-                    (if (consp b)
-                        (x64-load-fixnum c 2 (second b))
-                        (unless (= b 2) (x64-rr c #x89 2 b)))
-                    (x64-rr c #x89 6 0)
+                    ;; RSI = LHS and RDX = RHS. Copy LHS directly unless RHS
+                    ;; is already in RSI, which would be overwritten first.
+                    (if (eql b 6)
+                        (progn (unless (zerop a) (x64-rr c #x89 0 a))
+                               (x64-rr c #x89 2 6)
+                               (x64-rr c #x89 6 0))
+                        (progn (unless (= a 6) (x64-rr c #x89 6 a))
+                               (if (consp b)
+                                   (x64-load-fixnum c 2 (second b))
+                                   (unless (= b 2) (x64-rr c #x89 2 b)))))
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
                     (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:rational-product 5)
                                                 (:logand 7) (:ash-right 8) (:logior 9)) 4)
@@ -3538,7 +3560,10 @@
                     (when failure (egcl.abi::octets c #x5e #x5f))
                     (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
                     (egcl.abi::reference c 0 (or failure transfer))
-                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
+                    ;; The result replaces A, so its saved value is not reloaded.
+                    (loop for (slot reg) in saves
+                          unless (equal reg (list :reg a))
+                            do (encode-assigned-move c homes load store reg slot))
                     (unless (zerop a) (x64-rr c #x89 a 0))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))

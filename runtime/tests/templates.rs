@@ -2930,8 +2930,10 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
 
     let caller = w.install(verify(obj).unwrap()).unwrap();
     assert_eq!(w.metadata(caller).unwrap().return_masks, [2, 4]);
+    // The unreachable second call is no longer emitted, so the one
+    // remaining call has a sparse map with nothing live across it.
     let dense = w.install(verify(&files["ROOT-DENSE"]).unwrap()).unwrap();
-    assert!(w.metadata(dense).unwrap().return_masks.is_empty());
+    assert_eq!(w.metadata(dense).unwrap().return_masks, [0]);
     let nil = w.conses.nil();
     let x = w.conses.cons(42, nil).unwrap();
     let y = w.conses.cons(84, nil).unwrap();
