@@ -1486,16 +1486,41 @@
                 (egcl.abi::mark-label c miss)
                 nil))))))
 
+(defun x64-early-return-ops (ops arity core)
+  ;; The unary fast path checks the tag before returning. That proves
+  ;; exactly a full fixnum declaration.
+  (if (and (= arity 1) (eq :symbol (second (first ops))))
+      (multiple-value-bind (body checks) (integer-entry-checks core)
+        (if (equal checks '((0 -4611686018427387904 4611686018427387903))) body ops))
+      ops))
+
+(defun x64-early-compare-p (ops arity)
+  ;; A literal comparison whose arm returns an argument. The frameless
+  ;; prefix tests it before the frame exists.
+  (let ((literal (first ops)) (test (second ops)) (ret (third ops)))
+    (and (eq (second literal) :constant)
+         (typep (fourth literal) '(signed-byte 7))
+         (>= (third literal) arity)
+         (member (second test) '(:exit-ge :exit-lt :branch-real-ge))
+         (= (fourth test) (third literal))
+         (< (third test) (min arity 6))
+         (eq (second ret) :return) (= (length ret) 3)
+         (< (third ret) (min arity 6)))))
+
+(defun x64-entry-test-id (core)
+  ;; The comparison a frameless prefix may enter with its literal
+  ;; deferred. It keeps its template so that entry state stays valid.
+  (let* ((arity (core-function-arity core))
+         (ops (x64-early-return-ops (core-function-operations core) arity core)))
+    (when (x64-early-compare-p ops arity)
+      (first (second ops)))))
+
 (defun x64-early-return (ops arity cfg schedule)
   ;; Split a side-effect-free return arm before spilling incoming arguments.
   ;; On a tag miss use the original checked branch with its full frame.
-  ;; The unary fast path checks the tag before returning. That proves
-  ;; exactly a full fixnum declaration. A miss runs the original checks,
-  ;; including the linked error call, in the ordinary framed body.
-  (when (and (= arity 1) (eq :symbol (second (first ops))))
-    (multiple-value-bind (body checks) (integer-entry-checks (cfg-core cfg))
-      (when (equal checks '((0 -4611686018427387904 4611686018427387903)))
-        (setf ops body))))
+  ;; A miss runs the original checks, including the linked error call,
+  ;; in the ordinary framed body.
+  (setf ops (x64-early-return-ops ops arity (cfg-core cfg)))
   (let ((literal (first ops)) (test (second ops)) (ret (third ops)))
     ;; A pure unary offset needs no frame on a fixnum hit. Preserve
     ;; the input and count so all misses can restart at normal entry.
@@ -1518,14 +1543,7 @@
                 (funcall branch #x80 nil)
                 (funcall epilogue #xf8)
                 nil))))
-    (when (and (eq (second literal) :constant)
-               (typep (fourth literal) '(signed-byte 7))
-               (>= (third literal) arity)
-               (member (second test) '(:exit-ge :exit-lt :branch-real-ge))
-               (= (fourth test) (third literal))
-               (< (third test) (min arity 6))
-               (eq (second ret) :return) (= (length ret) 3)
-               (< (third ret) (min arity 6)))
+    (when (x64-early-compare-p ops arity)
       (cons (if (= arity 1) 23 28)
             (lambda (c args branch epilogue)
               (let ((a (aref args (third test))) (normal (gensym)))
@@ -2867,7 +2885,7 @@
                             (x64-character-codes cfg schedule)))
          (scalar-stores (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
                           (x64-scalar-stores machine schedule)))
-         (numeric-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
+         (numeric-stubs nil) (compare-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (fused-entry nil)
          ;; An unsampled fixnum miss can use the same cold T1 frame
@@ -3276,6 +3294,21 @@
                           (egcl.abi::octets c #x48 #x83 #xf8 #xf8)
                           (return-from shuffle :negative))
                         (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                        (when (eq (car detail) :real)
+                          ;; A generic real comparison. Non-fixnums take a cold
+                          ;; stub that leaves the helper's order flags in place.
+                          (let ((slow (gensym)) (rejoin (gensym)))
+                            (loop for r in (list a b) for bit from 0
+                                  unless (logbitp bit (assigned-comparison-fixnum-mask test)) do
+                                    (x64-test-fixnum c r)
+                                    (egcl.abi::octets c #x0f #x85)
+                                    (egcl.abi::reference c 0 slow))
+                            (x64-rr c #x39 a b)
+                            (egcl.abi::mark-label c rejoin)
+                            (unless (= (assigned-comparison-fixnum-mask test) 3)
+                              (push (list slow rejoin id a b (second detail) (third detail))
+                                    compare-stubs))
+                            (return-from shuffle t)))
                         (when detail
                           (loop for r in (list a b) for bit from 0
                                 unless (logbitp bit (assigned-comparison-fixnum-mask test)) do
@@ -3421,6 +3454,23 @@
                     (unless (zerop a) (x64-rr c #x89 a 0))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))
+                  (loop for (slow rejoin site a b transfer failure) in compare-stubs
+                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    ;; Save live registers, then RSI = A and RDX = B for operation 6,
+                    ;; which returns the tagged order in RAX or a pending type error.
+                    (egcl.abi::mark-label c slow)
+                    (moves saves)
+                    (unless (zerop b) (x64-rr c #x89 0 b))
+                    (unless (= a 6) (x64-rr c #x89 6 a))
+                    (x64-rr c #x89 2 0)
+                    (egcl.abi::octets c #x4c #x89 #xff #xb9 6 0 0 0 #x56 #x52
+                                      #x41 #xff #x57 egcl.abi::+exec-arithmetic+ #x5e #x5f
+                                      #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                    (egcl.abi::reference c 0 (or failure transfer))
+                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
+                    ;; TEST sets SF and clears OF, so JGE reads the order.
+                    (egcl.abi::octets c #x48 #x85 #xc0 #xe9)
+                    (egcl.abi::reference c 0 rejoin))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))
                   (when osr-entries
                     (funcall osr-entries c #'wide-load #'wide-store))

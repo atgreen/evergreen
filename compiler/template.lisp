@@ -3142,7 +3142,10 @@
                              (if (eq op :short-group) #x82 #x83))
                          target))))
             (:branch-real-ge
-             (if (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+             (if (and shuffle (funcall shuffle :compare id c #'load-home #'store-home
+                                       (list :real transfer
+                                             (numeric-error-label c (fourth operands)
+                                                                  +exec-type-error+ 2))))
                  (let ((step (and inverted-tests (gethash id inverted-tests))))
                    (if step (progn (emit-loop-backedge c #x8c step) (branch nil (third operands)))
                        (decision #x8d (third operands) id)))
