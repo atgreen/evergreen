@@ -2819,7 +2819,8 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
     assert_eq!(word(52), 0x8000_0002);
     let masks = 60 + 12 * word(48) + 8;
-    for (pos, value) in [(52, 2u32), (masks, 16), (masks + 4, 1 << 31)] {
+    // Slot 16 is outside the frame, which holds four homes and a few spills.
+    for (pos, value) in [(52, 2u32), (masks, 1 << 16), (masks + 4, 1 << 31)] {
         let mut bad = obj.clone();
         bad[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
         assert!(verify(&bad).is_err());

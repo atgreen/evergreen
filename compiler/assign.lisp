@@ -203,11 +203,55 @@ lets the overflow edge invert an in-place operation modulo word size."
                             repeat count collect name))))))))
     table))
 
+(defvar *call-spill-slots* t
+  "Let values live across an x64 call use any stack slot, not only their home.")
+
+;;; A call template reads its stack arguments and INVOKE's callable from
+;;; their homes and commits its result to the result's home. Every other
+;;; value live across the call only needs some traced stack slot. Map each
+;;; such barrier position to the names that must still use their homes.
+;;; Other full-clobber templates keep the complete window in homes.
+(defconstant +call-spill-homes+ 48
+  "Largest home count that still leaves sparse map bits for call spills.")
+
+(defun call-home-pins (machine)
+  ;; Spill slots follow the homes. Sparse root maps name only slots
+  ;; below 64, so a large frame keeps its call-crossing values in homes.
+  (let ((table (make-hash-table)))
+    (when (and *call-spill-slots* (eq (machine-function-target machine) :x64)
+               (<= (core-function-homes (cfg-core (machine-function-cfg machine)))
+                   +call-spill-homes+))
+      (let ((positions (live-plan-positions (machine-function-liveness machine))))
+        (loop for block across (machine-function-blocks machine) do
+          (dolist (op block)
+            (let ((kind (instruction-op (machine-op-source op))))
+              (when (and (member kind '(:call :invoke))
+                         (member :all (machine-op-clobbers op)))
+                (setf (gethash (1+ (gethash op positions)) table)
+                      (list (append (when (eq kind :invoke) (list (first (machine-op-inputs op))))
+                                    (nthcdr (length (argument-registers :x64))
+                                            (transfer-inputs kind (machine-op-inputs op)))
+                                    (machine-op-outputs op))
+                            (machine-op-inputs op)))))))))
+    table))
+
+(defun home-window-p (pins name barrier end)
+  ;; True when NAME, whose segment ends at END, must sit in its canonical
+  ;; home across BARRIER. An input that dies at the call does not cross
+  ;; it. It stays in its home, where call shortcuts expect it.
+  ;; An argument already owns its home, so it gains nothing elsewhere.
+  (let ((entry (gethash barrier pins)))
+    (or (null entry)
+        (eq :entry (ssa-name-origin name))
+        (member name (first entry))
+        (and (member name (second entry)) (<= end barrier)))))
+
 (defun register-argument-p (barriers name barrier end)
   ;; Dying at the call: its value is not needed once the prefix has run.
   (and (<= end barrier) (member name (gethash barrier barriers))))
 
-(defun split-interval (range live &optional (barriers (make-hash-table)))
+(defun split-interval (range live &optional (barriers (make-hash-table))
+                                             (pins (make-hash-table)))
   ;; Shared templates consume and commit homes. Reserve the complete
   ;; input/clobber/output window. Empty gaps and recovery-only portions
   ;; can stay in their homes without a register round trip. A register
@@ -231,7 +275,10 @@ lets the overflow edge invert an in-place operation modulo word size."
                                do (incf cost (live-use-weight use)))
                        (push (make-fragment :name name :segment segment :start cursor :end stop
                                             :weight (if fixed 0 cost)
-                                            :location (when fixed (canonical-location name)))
+                                            :location (case fixed
+                                                        ((nil) nil)
+                                                        (:stack (list :stack))
+                                                        (t (canonical-location name))))
                              parts))
                      (setf cursor stop)))))
           (unless (live-segment-stay-home segment)
@@ -239,7 +286,8 @@ lets the overflow edge invert an in-place operation modulo word size."
               (if (register-argument-p barriers name barrier end)
                   (emit-until end nil)
                   (progn (emit-until (1- barrier) nil)
-                         (emit-until (+ barrier 2) t)))))
+                         (emit-until (+ barrier 2)
+                                     (if (home-window-p pins name barrier end) t :stack))))))
           (emit-until end (live-segment-stay-home segment)))))
     (nreverse parts)))
 
@@ -384,6 +432,18 @@ lets the overflow edge invert an in-place operation modulo word size."
                            (let ((src (assigned-location allocation name exit)))
                              (when (and (eq :spill (first src)) (<= (aref ends (second src)) start))
                                (return (second src))))))))
+             (previous-slot (piece)
+               ;; The same name's preceding piece, when it ends here in a
+               ;; spill slot that nothing else has claimed since.
+               (let* ((start (fragment-start piece))
+                      (before (find start (gethash (fragment-name piece)
+                                                   (assignment-fragments allocation))
+                                    :key #'fragment-end)))
+                 (when before
+                   (progn
+                     (when (eq :spill (first (fragment-location before)))
+                       (let ((i (second (fragment-location before))))
+                         (when (<= (aref ends i) start) i)))))))
              (place (piece i)
                (setf (aref ends i) (fragment-end piece)
                      (fragment-location piece) (list :spill i))))
@@ -391,7 +451,8 @@ lets the overflow edge invert an in-place operation modulo word size."
             while pending for start = (fragment-start (first pending))
             do (let (fresh)
                  (loop while (and pending (= start (fragment-start (first pending))))
-                       for piece = (pop pending) for slot = (incoming-slot piece)
+                       for piece = (pop pending)
+                       for slot = (or (previous-slot piece) (incoming-slot piece))
                        do (if slot (place piece slot) (push piece fresh)))
                  (dolist (piece (nreverse fresh))
                    (place piece (or (position-if (lambda (end) (<= end start)) ends)
@@ -463,6 +524,7 @@ lets the overflow edge invert an in-place operation modulo word size."
          (results (result-registers (machine-function-target machine)))
          (retain (machine-function-reused-blocks machine))
          (barriers (call-argument-barriers machine))
+         (pins (call-home-pins machine))
          ;; A name passed as register argument I of a call, where it
          ;; dies, prefers argument register I: the prefix move vanishes.
          (hints (let ((table (make-hash-table))
@@ -543,7 +605,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                    (push b retain)))
       (dolist (family (allocation-families machine))
         (let* ((parts (loop for range in family
-                            for pieces = (split-interval range live barriers)
+                            for pieces = (split-interval range live barriers pins)
                             for literal = (recovery-literal machine range)
                             do (setf (gethash (live-interval-name range) table) pieces)
                                (index-fragments allocation (live-interval-name range) pieces)
@@ -591,10 +653,37 @@ lets the overflow edge invert an in-place operation modulo word size."
         (dolist (args returns) (mapc #'try-result args)))
       (when retain
         (retain-edge-registers retain allocation blocks #'available #'place))
-      (maphash (lambda (name parts)
-                 (dolist (part parts)
-                   (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
-                     (setf (fragment-location part) (canonical-location name))))) table)
+      ;; Visit names in interval order, independent of host hash order,
+      ;; so that spill slots are reproducible.
+      ;; A name that crosses a call in a spill slot keeps its other
+      ;; demand-free pieces there too, instead of moving through its home.
+      (dolist (range (live-plan-intervals live))
+        (let ((name (live-interval-name range)))
+          (let* ((parts (gethash name table))
+                 (entry (cfg-entry (machine-function-cfg machine)))
+                        (first-entry
+                          (lambda (part)
+                            (and (eq (live-segment-block (fragment-segment part)) entry)
+                                 (= (fragment-start part) (live-block-start (aref blocks 0))))))
+                        (stack (find '(:stack) parts :key #'fragment-location :test #'equal)))
+                   ;; A name that already uses its home somewhere, such as an
+                   ;; argument the prologue stored or a template result, keeps
+                   ;; it at every call. A spill slot would only add moves.
+                   (when (and stack
+                              (find :slot parts :key (lambda (part) (first (fragment-location part)))))
+                     (dolist (part parts)
+                       (when (equal (fragment-location part) '(:stack))
+                         (setf (fragment-location part) (canonical-location name))))
+                     (setf stack nil))
+                   (dolist (part parts)
+                     (cond ((equal (fragment-location part) '(:stack))
+                            (setf (fragment-location part) nil)
+                            (push part spills))
+                           ((and (zerop (fragment-weight part)) (not (fragment-location part)))
+                            ;; Entry arguments start in the homes the prologue writes.
+                            (if (and stack (not (funcall first-entry part)))
+                                (push part spills)
+                                (setf (fragment-location part) (canonical-location name)))))))))
       ;; Color the spill pool independently of the canonical root slots.
       ;; Spill slots are traced in place across slow polls.
       (when spills
@@ -742,7 +831,8 @@ lets the overflow edge invert an in-place operation modulo word size."
               (loop for (name . seg) in (live-block-segments block)
                     when (and (< (live-segment-start seg) (1+ at) (live-segment-end seg))
                               (not (member name copied)))
-                      do (setf (gethash (canonical-location name) state) name))))
+                      do (setf (gethash (assigned-location allocation name (1+ at)) state)
+                               name))))
           ;; Emitter shortcuts can skip the home write VERIFY-ASSIGNMENT
           ;; assumes for an output: a call result handed straight to its
           ;; register (X64-RESULT-REGISTERS), a copy forwarded past a reader
@@ -930,6 +1020,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let* ((live (machine-function-liveness machine))
          (occupied (make-hash-table :test #'equal))
          (barriers (call-argument-barriers machine))
+         (pins (call-home-pins machine))
          (bank (assignment-bank allocation)))
     (assert (valid-register-bank-p machine bank))
     (dolist (range (live-plan-intervals live))
@@ -955,8 +1046,16 @@ lets the overflow edge invert an in-place operation modulo word size."
                         (loop for p in (live-block-barriers block)
                               thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part))
                                            (not (register-argument-p barriers name p
-                                                                     (live-segment-end segment))))))
+                                                                     (live-segment-end segment)))
+                                           (home-window-p pins name p
+                                                          (live-segment-end segment)))))
                 (assert (equal location (canonical-location name))))
+              ;; Any other window across a call needs a traced stack slot.
+              (when (loop for p in (live-block-barriers block)
+                          thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part))
+                                       (not (register-argument-p barriers name p
+                                                                 (live-segment-end segment)))))
+                (assert (member (first location) '(:slot :spill))))
               (push part (gethash location occupied))
               (setf cursor (fragment-end part)))
             (assert (= cursor (live-segment-end segment)))))
@@ -1220,7 +1319,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                 (let ((roots (make-hash-table :test #'equal)))
                   (loop for (name . seg) in (live-block-segments block)
                         when (< (live-segment-start seg) (1+ at) (live-segment-end seg))
-                          do (setf (gethash (canonical-location name) roots) name))
+                          do (let ((root (location name (1+ at))))
+                               (assert (member (first root) '(:slot :spill)))
+                               (setf (gethash root roots) name)))
                   (setf state roots)))
               (dolist (name (machine-op-outputs op)) (put name out))
               (check-frame (instruction-after inst) out)))

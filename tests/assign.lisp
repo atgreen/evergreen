@@ -142,16 +142,21 @@
 
 ;; A register argument that dies at its call is produced in its argument
 ;; register: no home store and no prefix move. Keep a value needed after
-;; the call in its home, where the prefix loads it.
+;; the call in a traced stack slot, where the prefix loads it.
 (dolist (live '(nil t))
   (let* ((ops `((1 :constant 1 9) (2 :call 2 0 0 1) (3 :return 2 ,@(when live '(1)))))
          (m (build-assigned-machine (test-core 1 3 ops) 1 1 :target :x64))
          (plan (machine-function-assignment m))
          (schedule (schedule-assignment m))
-         (roots (x64-return-roots m ops 3 nil)))
-    (assert (eql live (logbitp 1 (gethash 2 roots))))
-    (assert (equal (fixed-transfer-prefix (gethash 2 (assignment-fixed plan)))
-                   (when live '(((:reg 6) (:slot 1))))))
+         (total (+ 3 (assignment-spill-count plan)))
+         (roots (x64-return-roots m ops total nil))
+         (prefix (fixed-transfer-prefix (gethash 2 (assignment-fixed plan)))))
+    (if live
+        (destructuring-bind ((dst src)) prefix
+          (assert (equal dst '(:reg 6)))
+          (assert (member (first src) '(:slot :spill)))
+          (assert (= (gethash 2 roots) (ash 1 (x64-assigned-slot src 3)))))
+        (assert (and (null prefix) (zerop (gethash 2 roots)))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots nil))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots '(2)))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops (make-hash-table) nil))))))

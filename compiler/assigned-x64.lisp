@@ -1617,7 +1617,7 @@
 
 (defun x64-call-forwards (machine schedule ops self-sites)
   ;; Bypass a dead argument home when the preceding checked operation
-  ;; leaves the exact SSA argument in RAX. Only register-to-home stores
+  ;; leaves the exact SSA argument in RAX. Only register-to-stack stores
   ;; may intervene before the fixed argument shuffle.
   (let* ((plan (machine-function-assignment machine))
          (sites (machine-function-sites machine))
@@ -1644,7 +1644,8 @@
                          (not (mask-member-p home (instruction-live-after (machine-op-source consumer))))
                          (null (gethash next (move-schedule-before schedule)))
                          (every (lambda (move)
-                                  (and (eq (caar move) :slot) (not (equal slot (first move)))
+                                  (and (member (caar move) '(:slot :spill))
+                                       (not (equal slot (first move)))
                                        (eq (caadr move) :reg)))
                                 (gethash id (move-schedule-after schedule)))
                          fixed (equal (fixed-transfer-prefix fixed) (list (list '(:reg 7) slot))))
@@ -1768,7 +1769,7 @@
 (defun x64-result-registers (plan schedule)
   ;; At a normal call edge the verified assignment starts with the
   ;; result in its canonical home. Fuse that store with a unique load
-  ;; when the whole edge is independent home-to-register copies.
+  ;; when the whole edge is independent stack-to-register copies.
   (let ((registers (make-hash-table)) (after (move-schedule-after schedule)))
     (maphash
      (lambda (id fixed)
@@ -1778,7 +1779,8 @@
          (when (and load (eq (first slot) :slot) (equal (second result) '(:reg 0))
                     (= 1 (count slot moves :key #'second :test #'equal))
                     (every (lambda (move) (and (eq (caar move) :reg)
-                                               (eq (caadr move) :slot))) moves)
+                                               (member (caadr move) '(:slot :spill))))
+                           moves)
                     (= 1 (count (first load) moves :key #'first :test #'equal)))
            (setf (gethash id registers) (second (first load))
                  (gethash id after) (remove load moves)))))
@@ -1795,8 +1797,8 @@
              (or (equal src (list :slot home)) (eq :reg (first src)))))))
 
 (defun x64-reader-transfers (machine ops schedule readers roots results prefixes)
-  ;; A copy into a call home, immediately followed by a guarded
-  ;; reader, can go straight to its post-call register on a hit.
+  ;; A copy into a call-crossing stack slot, immediately followed by a
+  ;; guarded reader, can go straight to its post-call register on a hit.
   ;; The miss still needs the original store and a GC-updated reload.
   (let ((plan (machine-function-assignment machine))
         (positions (live-plan-positions (machine-function-liveness machine)))
@@ -1812,7 +1814,11 @@
                     (null (gethash site after))
                     (null (gethash id (move-schedule-before schedule)))) do
       (let* ((op (gethash site (machine-function-sites machine)))
-             (home (third copy)) (slot (list :slot home))
+             (home (third copy))
+             ;; The copy crosses the call in its home or a spill slot.
+             (slot (and op (eq (machine-op-opcode op) :copy)
+                        (assigned-location plan (first (machine-op-outputs op))
+                                           (+ (gethash op positions) 2))))
              (loads (gethash id after))
              (reload (find slot loads :key #'second :test #'equal))
              (reg (second (first reload))))
@@ -1820,8 +1826,11 @@
         ;; RDI, RAX and R11. The result and remaining edge moves must
         ;; not overwrite the forwarded register.
         (when (and op (eq (machine-op-opcode op) :copy)
+                   (member (first slot) '(:slot :spill))
                    (not (member home (list (third call) (fifth call))))
-                   (logbitp home (gethash id roots 0))
+                   (logbitp (x64-assigned-slot slot (core-function-homes
+                                                     (cfg-core (machine-function-cfg machine))))
+                            (gethash id roots 0))
                    reload (eq (caar reload) :reg) (not (member reg '(0 7 11)))
                    ;; The prefix still reads its register source after the copy.
                    (not (equal (first reload)
@@ -1842,7 +1851,7 @@
 
 (defun x64-return-roots (machine ops total forwards)
   ;; At an all-register clobber VERIFY-ASSIGNMENT keeps precisely the
-  ;; canonical homes of segments spanning the barrier. A call input
+  ;; stack locations of segments spanning the barrier. A call input
   ;; dying at the barrier is already owned by the callee.
   (let* ((cfg (machine-function-cfg machine))
          (arity (core-function-arity (cfg-core cfg)))
@@ -1886,13 +1895,18 @@
                  (setf (gethash id roots) 0))
                 ((:call :save-call :invoke)
                  (assert (member :all (machine-op-clobbers op)))
-                 (let ((point (1+ (gethash op (live-plan-positions live)))))
+                 ;; Each live value is in its home or a spill slot, as
+                 ;; VERIFY-ASSIGNMENT checks.
+                 (let ((point (1+ (gethash op (live-plan-positions live))))
+                       (plan (machine-function-assignment machine))
+                       (homes (core-function-homes (cfg-core cfg))))
                    (loop for (name . segment) in
                          (live-block-segments (aref (live-plan-blocks live) index))
                          when (< (live-segment-start segment) point (live-segment-end segment))
-                           do (let ((home (ssa-name-variable name)))
-                                (assert (not (eql home (and forwards (gethash id forwards)))))
-                                (mark home))))
+                           do (let ((slot (x64-assigned-slot (assigned-location plan name point)
+                                                             homes)))
+                                (assert (not (eql slot (and forwards (gethash id forwards)))))
+                                (mark slot))))
                  (setf (gethash id roots) mask))
                 ((:poll :cons)
                  ;; SAVE-POLL writes register values to their own homes.
