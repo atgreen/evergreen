@@ -2884,10 +2884,11 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.conses.fields(got[0]), Some((84, nil)));
     assert_eq!(&got[1..], &[10, 2]);
     // The allocation poll owns both inputs. At the next call only
-    // the new pair survives. The terminal CAR failure has no roots.
+    // the new pair survives, in spill slot 0 after the five homes.
+    // The terminal CAR failure has no roots.
     let list = w.install(verify(&files["ROOT-LIST"]).unwrap()).unwrap();
     assert_eq!(w.metadata(list).unwrap().poll_masks, [6]);
-    assert_eq!(w.metadata(list).unwrap().return_masks, [8, 0]);
+    assert_eq!(w.metadata(list).unwrap().return_masks, [32, 0]);
     let nil = w.conses.nil();
     let head = w.conses.cons(42, nil).unwrap();
     let x = w.conses.cons(head, nil).unwrap();
