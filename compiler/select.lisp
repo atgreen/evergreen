@@ -45,28 +45,49 @@
             when (typep mask '(integer 0 #x3ffffffe)) return (1+ mask)))))
 
 (defvar *speculate-unsampled* t
-  "Guess fixnum operands for helper + and - sites with no tag samples.
-A failed guess is logged, and the retry keeps that site generic.")
+  "Guess fixnum operands for helper + and - sites with no tag samples on
+a first attempt. A failed guess is logged, and the retry guesses nowhere.")
+
+(defun fixnum-guess-plausible-p (inst)
+  ;; A constant operand that is not a fixnum (a double literal, a boxed
+  ;; literal or a symbol) would miss at once. Computed values may be anything.
+  (every (lambda (name)
+           (let ((origin (ssa-name-origin (copy-source name))))
+             (not (and (instruction-p origin)
+                       (case (instruction-op origin)
+                         (:constant (not (typep (instruction-immediate origin) 'fixnum)))
+                         ((:literal :symbol :string :character :words-double :make-complex) t))))))
+         (tagged-operands (instruction-inputs inst))))
 
 (defun apply-operand-observations (cfg observations &optional helper-read-p)
   ;; IDs refer to one unchanged Core body. The opcode determines
   ;; whether the first two hit counts represent octet and simple-vector
   ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
   ;; A helper request with no row for an operation has never sampled it.
-  ;; Assume fixnum there unless the request marks a generic retry
-  ;; (operation 0). A failed guess comes back as a row with no hits.
+  ;; Assume fixnum there unless the request marks a retry (operation 0).
+  ;; A retry follows a logged miss and uses only sampled evidence.
   (when (and helper-read-p *speculate-unsampled*)
-    (let ((rows (make-hash-table)) (generic nil))
+    (let ((rows (make-hash-table)) (generic nil) (arithmetic (make-hash-table)))
+      (dolist (block (cfg-blocks cfg))
+        (dolist (inst (bb-instructions block))
+          (when (member (instruction-op inst) '(:add :sub))
+            (setf (gethash (instruction-id inst) arithmetic) t))))
+      ;; A sampled + or - that already saw non-fixnum operands shows float
+      ;; or bignum traffic in this body. Guess nowhere unsampled then.
       (loop for i from 0 below (length observations) by +helper-sample-width+
-            do (if (eql 0 (aref observations i))
-                   (setf generic t)
-                   (setf (gethash (aref observations i) rows) t)))
+            for site = (aref observations i)
+            do (cond ((eql 0 site) (setf generic t))
+                     (t (setf (gethash site rows) t)
+                        (when (and (gethash site arithmetic)
+                                   (< (aref observations (1+ i)) (aref observations (+ i 2))))
+                          (setf generic t)))))
       (unless generic
         (dolist (block (cfg-blocks cfg))
           (dolist (inst (bb-instructions block))
             (when (and (member (instruction-op inst) '(:add :sub))
                        (instruction-before inst)
-                       (not (gethash (instruction-id inst) rows)))
+                       (not (gethash (instruction-id inst) rows))
+                       (fixnum-guess-plausible-p inst))
               (setf (instruction-tag-hint inst) '((0 0)))))))))
   (when observations
     (let ((sites (make-hash-table)))

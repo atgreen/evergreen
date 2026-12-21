@@ -829,10 +829,16 @@ def check_live_chain(work, call, dump, promoted):
         assert call(f"(dotimes (i 64) (assert (= ({name} 1.5 2) 1.5)))") == "NIL"
         assert call(f"(egcl-ext:function-tier '{name})") == "2"
 
-    # An unrelated third argument still needs its own check. Repeated
-    # misses there should keep using the returning numeric helper.
+    # An unrelated third argument still needs its own check. The first
+    # promotion guesses fixnum at the unsampled subtraction. Repeated
+    # misses there demote it, and the retry keeps the returning numeric
+    # helper, so floats no longer leave T2.
     call("(defun independent-sub (x y z) (- (+ x y) z))")
     assert call("(dotimes (i 20000) (independent-sub 5 7 3))") == "NIL"
+    promoted("independent-sub")
+    assert call("(dotimes (i 32) (assert (= (independent-sub 5 7 0.5) 11.5)))") == "NIL"
+    assert call("(egcl-ext:function-tier 'independent-sub)") == "1"
+    call("(dotimes (i 20000) (independent-sub 5 7 0.5))")
     promoted("independent-sub")
     assert call("(dotimes (i 32) (assert (= (independent-sub 5 7 0.5) 11.5)))") == "NIL"
     assert call("(egcl-ext:function-tier 'independent-sub)") == "2"

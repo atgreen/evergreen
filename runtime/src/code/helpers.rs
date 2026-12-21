@@ -655,16 +655,6 @@ impl MissLog {
         self.operations[..self.count].contains(&(operation, assumption))
     }
 
-    /// Distinct operations whose fixnum or layout guess failed.
-    pub(super) fn fixnum_misses(&self) -> impl Iterator<Item = u32> + '_ {
-        let logged = &self.operations[..self.count];
-        logged.iter().enumerate().filter_map(move |(i, &(op, assumption))| {
-            (op != 0
-                && assumption == Assumption::FixnumOrLayout
-                && !logged[..i].contains(&(op, assumption)))
-            .then_some(op)
-        })
-    }
 }
 
 fn patch_guard(text: &mut [u8], cmp: u32, cell: usize, callable: usize) -> Result<(), LoadError> {
@@ -945,10 +935,10 @@ impl Arena {
                 kind: PROFILE_LAYOUT,
                 ..site
             });
-        // A fixnum guess at an unsampled site is still repairable: the
-        // next request carries a zero-hit row for it (operand_rows), and
-        // the compiler then keeps that operation generic. Zero marks an
-        // exit that changing sample policy cannot repair.
+        // A fixnum guess at an unsampled site is still repairable: every
+        // retry request asks the compiler to guess nowhere unsampled
+        // (operand_rows). Zero marks an exit that changing sample policy
+        // cannot repair.
         let repair = sampled || (operation != 0 && assumption == Assumption::FixnumOrLayout);
         misses.operations[misses.count] = (if repair { operation } else { 0 }, assumption);
         misses.count += 1;

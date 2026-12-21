@@ -2198,8 +2198,9 @@
       (assert (not (guarded #(7 400 400 0 0))))
       (assert (not (guarded #(9 379 400 0 0))))
       (assert (guarded #(9 380 400 0 0)))
-      ;; An unsampled site is guessed fixnum. A failed guess returns as a
-      ;; row with no hits, and the generic retry (operation 0) guesses none.
+      ;; An unsampled site is guessed fixnum on a first attempt. A row
+      ;; without dominant hits stays generic, and a retry (operation 0)
+      ;; guesses at no unsampled site.
       (let ((*speculate-unsampled* t))
         (assert (guarded nil))
         (assert (guarded #(7 400 400 0 0)))
