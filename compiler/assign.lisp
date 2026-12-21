@@ -1291,7 +1291,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                 ;; Cold calls preserve every register in the input snapshot.
                 ;; A poll can relocate the saved values.
                 (assert (if (member :slow-poll (machine-op-clobbers op))
-                            (eq :poll (instruction-op inst))
+                            (member (instruction-op inst) '(:poll :cons))
                             (or (member (instruction-op inst) '(:add :sub :logand :logior))
                                 (and (member (instruction-op inst) '(:rational-product :branch-real-ge))
                                      (eq (machine-function-target machine) :x64))
@@ -1480,7 +1480,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                 (let* ((key (resume-state-key (instruction-before inst)))
                        (recipe (gethash key (assignment-recipes allocation))))
                   (setf (gethash (instruction-id inst)
-                                 (if (member (instruction-op inst) '(:poll :save-invoke))
+                                 (if (member (instruction-op inst) '(:poll :save-invoke :cons))
                                      (move-schedule-poll-saves schedule)
                                      (move-schedule-numeric-saves schedule)))
                         (loop for (home src) in (frame-recipe-sources recipe)

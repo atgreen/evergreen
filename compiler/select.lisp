@@ -186,6 +186,13 @@
             (member op '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
        (assert (and (= 2 (length inputs)) (null outputs)))
        (make-machine-op :source inst :opcode :template :inputs inputs :clobbers '(:flags)))
+      ((and *select-leaves* (eq op :cons) (eq target :x64) (or analysis guard-fixnums)
+            (instruction-before inst) (= 2 (length inputs)) (= 1 (length outputs)))
+       ;; Inline bump allocation. RAX holds the new cell before either
+       ;; operand is stored through RDX. Only exhaustion polls, from a
+       ;; cold path that saves the live registers of the Before snapshot.
+       (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
+                        :clobbers '(:rax :flags :slow-poll :fixed 2)))
       ((and *split-polls* (eq op :poll) (or analysis guard-fixnums))
        (assert (and (instruction-before inst) (null inputs) (null outputs)))
        (make-machine-op :source inst :opcode :template :clobbers '(:slow-poll :flags)))
@@ -493,6 +500,18 @@
                              (select-operation (machine-op-source op) target analysis
                                                guard-fixnums)))))))))
 
+(defun demote-stack-rest-cons (blocks site target analysis guard-fixnums)
+  ;; The stack rest list's CONS chooses between stack and heap cells
+  ;; and keeps its template.
+  (when site
+    (loop for ops across blocks do
+      (loop for cell on ops for op = (car cell)
+            when (and (eq :leaf (machine-op-opcode op))
+                      (eql site (instruction-id (machine-op-source op))))
+              do (setf (car cell)
+                       (let ((*select-leaves* nil))
+                         (select-operation (machine-op-source op) target analysis guard-fixnums)))))))
+
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
   (check-type target (member :x64 :arm64 :s390x :aarch64))
   (let* ((sites (make-hash-table)) singles scalar-edges
@@ -511,6 +530,8 @@
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (demote-barrier-loop-stores blocks regions target analysis guard-fixnums)
+    (demote-stack-rest-cons blocks (core-function-stack-rest-site (cfg-core cfg))
+                            target analysis guard-fixnums)
     (make-machine-function :cfg cfg :regions regions :target target
                            :blocks blocks :sites sites :scalar-edges scalar-edges
                            :single-runs (and singles (single-runs (cfg-core cfg) singles sites)))))

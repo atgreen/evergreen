@@ -1459,6 +1459,16 @@
                                    (3 :return 5) (4 :label slow) (5 :return 1)))
                   955 1)))
 
+;; CONS allocates inline with register operands. Only exhaustion polls,
+;; saving the registers of its Before snapshot.
+(let* ((ops '((1 :car 2 0 0) (2 :cons 3 2 1) (3 :cons 4 3 0) (4 :return 4 2)))
+       (m (build-assigned-machine (test-core 2 5 ops) 958 1 :target :x64))
+       (op (live-site m 2)))
+  (assert (eq :leaf (machine-op-opcode op)))
+  (assert (member :slow-poll (machine-op-clobbers op)))
+  (assert (not (member :all (machine-op-clobbers op))))
+  (emit-assigned-x64 m))
+
 ;; A generic comparison keeps registers live across its cold helper.
 ;; Only the comparison a frameless prefix enters keeps its template.
 (let* ((ops '((1 :constant 2 3) (2 :branch-real-ge 0 1 slow 0)

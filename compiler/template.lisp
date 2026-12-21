@@ -3019,17 +3019,26 @@
                (push (list id (first operands) (second operands) next) cold-tests)))
             (:deferred (assert (eq op :constant)))
             (:leaf
-             ;; A proven left-shift product is an ordinary leaf.
-             (if (or (member op '(:add :sub))
+             (cond
+               ((eq op :cons)
+                ;; Same bump and poll as the template. Operands come from
+                ;; their assigned locations and the cell goes to its own.
+                (funcall shuffle :cons id c #'load-home #'store-home
+                         (lambda (load store)
+                           (emit-heap-cons c id '(:dst :car :cdr) exhausted #'branch #'poll
+                                           load store))))
+               ;; A proven left-shift product is an ordinary leaf.
+               ((or (member op '(:add :sub))
                      (and (member op '(:rational-product :logand :logior :ash-right))
                           (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
                  (funcall shuffle :numeric id c #'load-home #'store-home
                           (list op bad-number transfer
                                 (numeric-error-label c (fourth operands)
-                                                     (if (member op '(:logand :logior)) +exec-type-error+ +exec-number-error+))))
-                 (funcall shuffle :leaf id c #'load-home #'store-home
-                          (list op operands bad-list bad-arity bad-number
-                                (and inverted-tests (gethash id inverted-tests))))))
+                                                     (if (member op '(:logand :logior)) +exec-type-error+ +exec-number-error+)))))
+               (t
+                (funcall shuffle :leaf id c #'load-home #'store-home
+                         (list op operands bad-list bad-arity bad-number
+                               (and inverted-tests (gethash id inverted-tests)))))))
             ((:double-run :double-reduce :double-map :octet-sum)
              (if shuffle
                  (funcall shuffle op id c #'load-home #'store-home operands)
