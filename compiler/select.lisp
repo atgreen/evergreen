@@ -156,6 +156,10 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
 (defvar *split-arithmetic* t "Preserve registers on generic fixnum hits.")
 (defvar *select-leaves* t "Select noncalling operations with reserved scratch only.")
 
+(defvar *guard-immediates* nil
+  "Give a guarded + or - with a literal fixnum right operand an immediate
+instead of a second input. Bound for helper compilations.")
+
 (defun leaf-operation-p (op target)
   (or (member op '(:nil :symbol :car :cdr :branch-nil :check-end
                    :complex-real :complex-imag :double-low :double-high
@@ -306,7 +310,7 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
                   (:profile (equal (instruction-tag-hint inst) '((0 0)))))))
        ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
-       (let ((step (and (eq target :x64) (= 2 (length inputs))
+       (let ((step (and *guard-immediates* (eq target :x64) (= 2 (length inputs))
                         (not (eq (first inputs) (second inputs)))
                         (literal-step (second inputs)))))
          (if (and (integerp step) (typep (ash step 1) '(signed-byte 32)))

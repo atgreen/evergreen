@@ -369,7 +369,10 @@
       (if forward
           (assert (and (equal dst (list :slot forward)) (equal result '(:reg 0))))
           (move dst result))
-      (unless (and (machine-op-no-overflow op) (= 3 (machine-op-fixnum-mask op)))
+      ;; No exit when overflow is impossible and every input is a known fixnum.
+      (unless (and (machine-op-no-overflow op)
+                   (= (machine-op-fixnum-mask op)
+                      (1- (ash 1 (length (machine-op-inputs op))))))
         (list fail repair (third key) recipe)))))
 
 (defun x64-clear-recovery-holes (c homes recipe)
@@ -3537,9 +3540,9 @@
                     (when fixnum-entry (x64-helper-miss c))
                     (emit-frame-exit c homes (core-function-minimum core) (caar ops) :before))
                   (dolist (stub retries)
-                    (destructuring-bind (label opcode out other) (second stub)
+                    (destructuring-bind (label kind out other) (second stub)
                       (egcl.abi::mark-label c label)
-                      (x64-rr c opcode out other)
+                      (x64-add-sub c kind out other)
                       (egcl.abi::octets c #xe9)
                       (egcl.abi::reference c 0 (first stub))))
                   (dolist (stub (nreverse guard-stubs))
