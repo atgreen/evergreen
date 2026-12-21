@@ -1459,6 +1459,18 @@
                                    (3 :return 5) (4 :label slow) (5 :return 1)))
                   955 1)))
 
+;; AREF with a linked failure handler is a leaf that keeps registers live.
+;; Without a handler its failure must transfer, so it keeps the template.
+(dolist (slot '(3 nil))
+  (let* ((ops `((1 :aref 2 0 1 ,@(when slot (list slot))) (2 :cons 3 2 0) (3 :return 3 1)))
+         (m (build-assigned-machine (test-core 2 4 ops) 960 1 :target :x64))
+         (op (live-site m 1)))
+    (if slot
+        (progn (assert (eq :leaf (machine-op-opcode op)))
+               (assert (not (member :all (machine-op-clobbers op))))
+               (emit-assigned-x64 m))
+        (assert (eq :template (machine-op-opcode op))))))
+
 ;; A linked function-cell load is a leaf. It still stores RAX to the
 ;; result's home first, as the loader requires, and clobbers only RAX.
 (let* ((ops '((1 :function 2 7) (2 :cons 3 2 0) (3 :return 3 2)))

@@ -2899,7 +2899,7 @@
                             (x64-character-codes cfg schedule)))
          (scalar-stores (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
                           (x64-scalar-stores machine schedule)))
-         (numeric-stubs nil) (compare-stubs nil) (special-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
+         (numeric-stubs nil) (compare-stubs nil) (special-stubs nil) (aref-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (fused-entry nil)
          ;; An unsampled fixnum miss can use the same cold T1 frame
@@ -3345,6 +3345,22 @@
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
                             (x64-rr c #x39 a b)))
                       t)))
+                 (:aref
+                  ;; Owner in RAX and index in R11 from their assigned
+                  ;; locations. The template dispatch leaves the element in RAX.
+                  (destructuring-bind (miss owner-home index-home transfer emit) detail
+                    (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                           (inputs (assigned-leaf-inputs leaf))
+                           (dst (assigned-leaf-output leaf))
+                           (fail (gensym)) (box (gensym)) (done (gensym)))
+                      (funcall emit
+                               (lambda () (encode-assigned-move c homes load store '(:reg 0) (first inputs)))
+                               (lambda () (encode-assigned-move c homes load store '(:reg 11) (second inputs)))
+                               fail box)
+                      (egcl.abi::mark-label c done)
+                      (when dst (encode-assigned-move c homes load store dst '(:reg 0)))
+                      (push (list fail box done id miss owner-home index-home inputs transfer) aref-stubs)
+                      t)))
                  (:function
                   ;; MOV RAX,[RIP+cell] and the wide store to the result's
                   ;; home that the loader requires, as the template does.
@@ -3514,6 +3530,23 @@
                     (egcl.abi::reference c 0 (or failure transfer))
                     (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     (unless (zerop a) (x64-rr c #x89 a 0))
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 done))
+                  (loop for (fail box done site miss owner-home index-home inputs transfer) in aref-stubs
+                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    ;; A failure never resumes. Its linked handler reads the
+                    ;; original operands from their homes, as in T1.
+                    (egcl.abi::mark-label c fail)
+                    (encode-assigned-move c homes load store (list :slot owner-home) (first inputs))
+                    (encode-assigned-move c homes load store (list :slot index-home) (second inputs))
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 miss)
+                    ;; Box a raw double from RAX with the noncollecting
+                    ;; constructor, preserving the live registers.
+                    (egcl.abi::mark-label c box)
+                    (moves saves)
+                    (egcl.abi::box-raw-double c transfer)
+                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))
                   (loop for (slow done site index transfer) in special-stubs

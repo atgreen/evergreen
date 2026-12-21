@@ -186,6 +186,17 @@
             (member op '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
        (assert (and (= 2 (length inputs)) (null outputs)))
        (make-machine-op :source inst :opcode :template :inputs inputs :clobbers '(:flags)))
+      ((and *select-leaves* *split-arithmetic* (eq op :aref) (eq target :x64) analysis
+            ;; A profiled layout takes the speculative guard below instead.
+            (not (member (instruction-layout-hint inst) (array-layouts)))
+            (instruction-before inst) (= 2 (length inputs)) (= 1 (length outputs))
+            (fourth (instruction-args inst)))
+       ;; The layout dispatch, displacement and index checks use only RAX
+       ;; and R11. A failure leaves the frame through its linked handler.
+       ;; Only a double-float element calls out, to box it, from a cold
+       ;; stub that saves the live registers of the Before snapshot.
+       (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
+                        :clobbers '(:rax :r11 :flags :slow-arithmetic)))
       ((and *select-leaves* (eq op :function) (eq target :x64) (or analysis guard-fixnums)
             (null inputs) (= 1 (length outputs)))
        ;; One RIP-relative load of the linked function cell.
