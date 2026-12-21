@@ -44,10 +44,30 @@
             for mask = (literal-step arg)
             when (typep mask '(integer 0 #x3ffffffe)) return (1+ mask)))))
 
+(defvar *speculate-unsampled* t
+  "Guess fixnum operands for helper + and - sites with no tag samples.
+A failed guess is logged, and the retry keeps that site generic.")
+
 (defun apply-operand-observations (cfg observations &optional helper-read-p)
   ;; IDs refer to one unchanged Core body. The opcode determines
   ;; whether the first two hit counts represent octet and simple-vector
   ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
+  ;; A helper request with no row for an operation has never sampled it.
+  ;; Assume fixnum there unless the request marks a generic retry
+  ;; (operation 0). A failed guess comes back as a row with no hits.
+  (when (and helper-read-p *speculate-unsampled*)
+    (let ((rows (make-hash-table)) (generic nil))
+      (loop for i from 0 below (length observations) by +helper-sample-width+
+            do (if (eql 0 (aref observations i))
+                   (setf generic t)
+                   (setf (gethash (aref observations i) rows) t)))
+      (unless generic
+        (dolist (block (cfg-blocks cfg))
+          (dolist (inst (bb-instructions block))
+            (when (and (member (instruction-op inst) '(:add :sub))
+                       (instruction-before inst)
+                       (not (gethash (instruction-id inst) rows)))
+              (setf (instruction-tag-hint inst) '((0 0)))))))))
   (when observations
     (let ((sites (make-hash-table)))
       (loop for i from 0 below (length observations) by (if helper-read-p +helper-sample-width+ 3)

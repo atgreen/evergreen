@@ -1417,15 +1417,18 @@ encoders.")
                      bank))
 
 (defun assign-helper-cfg (cfg regions observations)
-  (when observations
+  ;; Unsampled + and - sites are guessed fixnum even without any rows.
+  (when (or observations *speculate-unsampled*)
     (apply-operand-observations
-     cfg observations
+     cfg (or observations #())
      (lambda (block args)
        (or (masked-index-minimum (second args))
            (and regions (not (cfg-origins cfg)) (vector-index-minimum regions block args))))))
   (let* ((analysis (analyze-ranges cfg :regions regions :guard-counters t))
          (low (and (not (cfg-origins cfg)) (masked-arithmetic-sites cfg analysis (null regions))))
-         (machine (select-machine-function cfg regions analysis :x64 (and observations :profile) low)))
+         (machine (select-machine-function cfg regions analysis :x64
+                                           (and (or observations *speculate-unsampled*) :profile)
+                                           low)))
     (attach-assignment (attach-liveness machine t) (register-bank :x64))))
 
 (defun build-helper-machine (core observations)

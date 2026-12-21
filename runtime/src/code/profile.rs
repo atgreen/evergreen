@@ -353,6 +353,23 @@ impl Window {
                 rows.extend([secondary, heap_pairs]);
             }
         }
+        if let Some(version) = helper {
+            // A failed guess at an unsampled operation has no row above.
+            // A row with no eligible hits keeps it generic. Operation 0
+            // marks the generic retry: guess at no unsampled operation.
+            let width = 5;
+            let present: Vec<usize> = rows.chunks(width).map(|row| row[0]).collect();
+            if let Some(log) = version.misses.as_ref() {
+                for operation in log.fixnum_misses() {
+                    if !present.contains(&(operation as usize)) {
+                        rows.extend([operation as usize, 0, 1, 0, 0]);
+                    }
+                }
+            }
+            if version.retry == super::HelperRetry::Generic {
+                rows.extend([0, 0, 0, 0, 0]);
+            }
+        }
         rows
     }
 

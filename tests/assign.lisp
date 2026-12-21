@@ -2,6 +2,10 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 (in-package #:egcl.xc)
+
+;; These fixtures pin helper selection for given samples. Guessing at
+;; unsampled sites is checked explicitly where it is bound to T.
+(setf *speculate-unsampled* nil)
 (load "../tests/pressure.lisp")
 
 ;; A choice flag is a home number, even when it looks like step zero.
@@ -2188,11 +2192,21 @@
   (let ((egcl.abi::*machine-target* :x64))
     (flet ((guarded (samples)
              (eq :guard-add (machine-op-opcode (live-site (build-helper-machine core samples) 9)))))
+      ;; Sampled sites need a dominant fixnum count.
       (assert (not (guarded nil)))
       (assert (not (guarded #(9 255 255 0 0))))
       (assert (not (guarded #(7 400 400 0 0))))
       (assert (not (guarded #(9 379 400 0 0))))
-      (assert (guarded #(9 380 400 0 0)))))
+      (assert (guarded #(9 380 400 0 0)))
+      ;; An unsampled site is guessed fixnum. A failed guess returns as a
+      ;; row with no hits, and the generic retry (operation 0) guesses none.
+      (let ((*speculate-unsampled* t))
+        (assert (guarded nil))
+        (assert (guarded #(7 400 400 0 0)))
+        (assert (not (guarded #(9 0 1 0 0))))
+        (assert (not (guarded #(0 0 0 0 0))))
+        (assert (not (guarded #(9 379 400 0 0))))
+        (assert (guarded #(9 380 400 0 0))))))
   (let ((egcl.abi::*machine-target* :x64))
     (flet ((mixed (samples)
              (let* ((m (build-helper-machine core samples))
