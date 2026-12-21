@@ -1757,7 +1757,7 @@
         entry)))
 
 (defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical
-                                                        svref-slot transfer)
+                                                        svref-slot transfer box)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
   (let ((words (fresh-label)) (done (fresh-label)) (index-failure failure))
@@ -1808,7 +1808,10 @@
                  (octets c #x4a #x89 #x54 #x98 (- 16 +heap-tag+)))
                (progn
                  (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+))
-                 (if transfer (box-raw-double c transfer) (jump failure))))
+                 ;; A T2 leaf boxes the raw payload in RAX out of line.
+                 (cond (box (jump box))
+                       (transfer (box-raw-double c transfer))
+                       (t (jump failure)))))
            (jump done)
            (mark-label c bits)
            (index)
@@ -3020,6 +3023,15 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (cond
+               ((eq op :aref)
+                (destructuring-bind (dst owner index slot) operands
+                  (declare (ignore dst))
+                  (funcall shuffle :aref id c #'load-home #'store-home
+                           (list (indexed-miss c bad-list slot owner index) owner index transfer
+                                 (lambda (load-owner load-index failure box)
+                                   (funcall load-owner)
+                                   (emit-vector-access c :aref load-index failure
+                                                       :strings t :box box))))))
                ((eq op :function)
                 (funcall shuffle :function id c #'load-home #'store-home operands))
                ((eq op :read-special)

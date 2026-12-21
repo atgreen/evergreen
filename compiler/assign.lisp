@@ -1304,7 +1304,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                             (member (instruction-op inst) '(:poll :cons))
                             (or (member (instruction-op inst) '(:add :sub :logand :logior))
                                 (and (member (instruction-op inst)
-                                             '(:rational-product :branch-real-ge :read-special))
+                                             '(:rational-product :branch-real-ge :read-special :aref))
                                      (eq (machine-function-target machine) :x64))
                                 (and (eq (instruction-op inst) :ash-right)
                                      (eq (machine-function-target machine) :x64)
