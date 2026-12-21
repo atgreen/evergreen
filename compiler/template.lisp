@@ -8,6 +8,10 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
+  ;; PC just after a covered framed arity branch (see *COVERED-MISS-LABEL*).
+  (covered-fallthrough nil)
+  ;; (PC . LABEL) of rel8 branches resolved here, not by the loader.
+  (short-fixups nil)
   unary-failures svref-failures indexed-failures numeric-inputs numeric-errors
   (labels (make-hash-table :test #'eql))
   fixups calls resumes profile-stubs site-masks
@@ -133,6 +137,20 @@
   (let ((labels (body-code-labels code)))
     (assert (not (gethash label labels)))
     (setf (gethash label labels) (pc code))))
+(defun reference-short (code target)
+  ;; A forward rel8 local branch. RESOLVE-SHORT-FIXUPS patches it.
+  (push (cons (pc code) target) (body-code-short-fixups code))
+  (octets code 0))
+
+(defun resolve-short-fixups (code out-of-range)
+  (loop for (at . target) in (body-code-short-fixups code)
+        for delta = (- (or (gethash target (body-code-labels code))
+                           (error "Undefined label ~S" target))
+                       (1+ at))
+        do (if (typep delta '(signed-byte 8))
+               (setf (aref (body-code-bytes code) at) (ldb (byte 8 0) delta))
+               (funcall out-of-range))))
+
 (defun reference (code kind target)
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
@@ -984,13 +1002,34 @@
       (funcall load-source 0 src)
       (octets c #x50))))
 
+(defvar *terminal-jump-site* nil
+  "A final operation that ends in an unconditional jump instead of a return.")
+
+(defvar *covered-miss-label* nil
+  "With a covered frameless prefix, the framed arity check branches here on
+a matching count and falls through into the arity stub otherwise.")
+
+(defvar *covered-layout-failure* nil
+  "Called when the arity stub cannot directly follow that branch.")
+
+(defun emit-rsp-below-fp (c size)
+  ;; LEA RSP,[RBP-SIZE]. A small frame takes the disp8 form (see the
+  ;; loader's RSP_BELOW_FP).
+  (if (<= size 128)
+      (octets c #x48 #x8d #x65 (ldb (byte 8 0) (- size)))
+      (progn (octets c #x48 #x8d #xa5) (little c (- size) 4))))
+
+(defun emit-frame-reservation (c size)
+  ;; SUB RSP,SIZE, with imm8 below 128 (see FRAME_RESERVATION).
+  (if (< size 128)
+      (octets c #x48 #x83 #xec size)
+      (progn (octets c #x48 #x81 #xec) (little c size 4))))
+
 (defun emit-callable-dispatch (c transfer frame)
   (octets c #xff #x50 (- +entry-offset+ +callable-tag+))
   (push (pc c) (body-code-calls c))
   ;; Restore the fixed frame on both edges without destroying carry.
-  (when frame
-    (octets c #x48 #x8d #xa5)
-    (little c (- frame) 4))
+  (when frame (emit-rsp-below-fp c frame))
   (octets c #x0f #x82)
   (reference c 0 transfer))
 
@@ -1258,16 +1297,14 @@
         (funcall symbol-binding bad-call unbound-call)
         (funcall branch nil entry))
       (mark-label c unbound-call)
-      (octets c #x48 #x8d #xa5)
-      (little c (- frame) 4)
+      (emit-rsp-below-fp c frame)
       (octets c #x49 #x8b #x87)
       (little c +exec-undefined-function+ 4)
       (octets c #x49 #x89 #x47 +exec-pending+)
       (funcall branch nil transfer)
       (mark-label c bad-call)
       ;; Failed tag checks can still have outgoing arguments on stack.
-      (octets c #x48 #x8d #xa5)
-      (little c (- frame) 4)
+      (emit-rsp-below-fp c frame)
       (funcall branch nil bad-list))))
 
 (defun record-site-p (tail minimum id cold-polls)
@@ -2362,6 +2399,20 @@
 (defun finish-object (c definition revision frame homes arity &optional minimum rest-p)
   ;; Compact fixups and resumes together. Branch labels resolve to PCs
   ;; within the text, but IDs and pool indices can independently be wide.
+  (resolve-short-fixups c (lambda () (funcall *covered-layout-failure*)))
+  ;; Before-phase resumes are entry points (OSR, inline transfers). With a
+  ;; covered frameless prefix they were recorded where the arity stub now
+  ;; falls through. Entering the miss exit instead deoptimizes correctly.
+  (let ((at (body-code-covered-fallthrough c)))
+    (when at
+      (let ((miss (or (gethash *covered-miss-label* (body-code-labels c))
+                      (funcall *covered-layout-failure*))))
+        (dolist (row (body-code-resumes c))
+          (when (and (= (third row) at) (eql (second row) 0))
+            (setf (third row) miss)))
+        ;; Emission order is PC order. Keep it after moving those rows.
+        (setf (body-code-resumes c)
+              (reverse (stable-sort (reverse (body-code-resumes c)) #'< :key #'third))))))
   (let* ((fixups (length (body-code-fixups c)))
          (calls (length (body-code-calls c)))
          (resumes (length (body-code-resumes c)))
@@ -2929,8 +2980,8 @@
                   (setf entry-test (car proof)
                         deferred-literal (and *defer-entry-literal* (cdr proof)))))
               (assert (= end (pc c))))))
-        (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
-        (little c frame 4)
+        (emit #x55 #x48 #x89 #xe5)
+        (emit-frame-reservation c frame)
         (when (and drain (not keys) (or (not *profile-t1*) *inline-heap-rest*)
                    (not environment) (<= arity 7))
           (setf exact-rest (rest-entry-plan operations minimum (1- arity) drain
@@ -2942,7 +2993,14 @@
                                     (<= arity 7) (funcall shuffle :ranged-register-entry nil c nil nil)))
             (progn
               (emit-arity-check c arity)
-              (branch #x85 (entry-arity-label c))
+              (if *covered-miss-label*
+                  ;; The count matches: the framed operation can only miss.
+                  ;; Otherwise fall through into the arity stub.
+                  (progn (octets c #x74)
+                         (reference-short c *covered-miss-label*)
+                         (entry-arity-label c)
+                         (setf (body-code-covered-fallthrough c) (pc c)))
+                  (branch #x85 (entry-arity-label c)))
               (when (and early-return (not prefix))
                 (funcall (cdr early-return) c args #'branch #'epilogue))
               (spill-environment c environment #'store-home)
@@ -3660,7 +3718,9 @@
           (when *resident-read-slot*
             (setf previous-symbol (and (eq op :symbol) (first operands))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
-      (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
+      ;; A guard covered by a frameless prefix ends the body with a jump.
+      (assert (or (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure))
+                  (eql (first (car (last operations))) *terminal-jump-site*)))
       ;; Keep call maps and AfterPoll records in physical PC order.
       ;; Rejoin before the normal successor's edge moves.
       (loop for (id slow resume) in (nreverse cold-polls)
@@ -3719,6 +3779,9 @@
                  (unless (and (eq label bad-arity) (not (body-code-entry-arity c)))
                    (branch nil transfer)))
       (when (body-code-entry-arity c)
+        (when (and (body-code-covered-fallthrough c)
+                   (/= (body-code-covered-fallthrough c) (pc c)))
+          (funcall *covered-layout-failure*))
         (mark-label c (body-code-entry-arity c))
         (emit-arity-signal c))
       (mark-label c transfer)

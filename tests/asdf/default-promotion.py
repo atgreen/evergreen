@@ -882,7 +882,10 @@ def check_live_arithmetic(call, dump):
         f"(2 {2**62 - 1 + 64 + 2**30} {2**62 - 1 + 2**30})")
     assert call("(handler-case (live-sub 'bad) (type-error () :caught))") == ":CAUGHT"
     hot = installed_body(dump, "LIVE-SUB").split(bytes.fromhex("5dc3"), 1)[0]
-    assert bytes.fromhex("83ef80 0f80") in hot and bytes.fromhex("81ef00000080 0f80") in hot
+    # Both subtract their tagged literal as an immediate, in any register,
+    # including -2**31, whose negation would not fit imm32.
+    assert re.search(rb"\x83[\xe8-\xef]\x80\x0f\x80", hot), hot.hex()
+    assert re.search(rb"\x81[\xe8-\xef]\x00\x00\x00\x80\x0f\x80", hot), hot.hex()
 
 
 def check_live_pairs(work, call, dump):

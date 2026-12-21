@@ -242,8 +242,7 @@
   ;; OSR and recovery both move the raw count before any spill or
   ;; safepoint can touch its former address. Keep RAX intact for raw results.
   (when minimum (egcl.abi::octets c #x48 #x8b (if results #x34 #x04) #x24))
-  (egcl.abi::octets c #x48 #x8d #xa5)
-  (egcl.abi::little c (- (egcl.abi::entry-frame-size homes minimum)) 4)
+  (egcl.abi::emit-rsp-below-fp c (egcl.abi::entry-frame-size homes minimum))
   (when minimum (egcl.abi::octets c #x48 #x89 (if results #x34 #x04) #x24)))
 
 (defun emit-frame-exit (c homes minimum id phase &optional results)
@@ -279,6 +278,9 @@
         (and (eq :entry (ssa-name-origin owner))
              (= (ssa-name-variable owner) (first check)))))))
 
+(defvar *prefix-covered-site* nil
+  "The guarded operation a frameless prefix already tried, or NIL.")
+
 (defun encode-guarded-operation (machine op c load store &optional forward)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
@@ -287,6 +289,14 @@
          (at (frame-recipe-point recipe))
          (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))
          (result '(:reg 0)) (fail (gensym)) repair)
+    ;; Reached only after the frameless prefix missed with these same
+    ;; inputs, so this operation misses too. Go straight to its exit; it is
+    ;; the last operation emitted, so its resume record precedes the exit.
+    (when (eql (instruction-id (machine-op-source op)) *prefix-covered-site*)
+      ;; The framed arity check already branched to this exit (see
+      ;; *COVERED-MISS-LABEL*). Emit nothing here.
+      (return-from encode-guarded-operation
+        (list egcl.abi::*covered-miss-label* nil (third key) recipe)))
     (flet ((move (dst src)
              (encode-assigned-move c (core-function-homes core) load store dst src))
            (branch (cc target)
@@ -1542,7 +1552,8 @@
       (let* ((tagged (* 2 (fourth literal)))
              (short (typep tagged '(signed-byte 8))))
         (return-from x64-early-return
-          (cons (if short 23 25)
+          (values
+           (cons (if short 23 25)
                  (lambda (c args branch epilogue)
                    (x64-test-fixnum c (aref args 0))
                    (funcall branch #x85 nil)
@@ -1555,7 +1566,8 @@
                               (egcl.abi::little c tagged 4)))
                    (funcall branch #x80 nil)
                    (funcall epilogue #xf8)
-                   nil)))))
+                   nil))
+          (first test)))))
     (when (x64-early-compare-p ops arity)
       (cons (if (= arity 1) 23 28)
             (lambda (c args branch epilogue)
@@ -3644,6 +3656,22 @@
                     (moves pairs)
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 target)))))))
+      (multiple-value-bind (early covered)
+          (unless (or checks force-exit return-barriers inline-encoder osr-entries
+                      (core-function-minimum core) egcl.abi::*profile-t1*)
+            (multiple-value-bind (prefix site)
+                (x64-early-return ops (core-function-arity core) cfg schedule)
+              (if prefix
+                  (values prefix site)
+                  (unless (or recovery (cfg-origins cfg) (core-function-rest-p core))
+                    (x64-masked-return core)))))
+      ;; A frameless prefix that covers a guarded + or - makes the framed
+      ;; operation an unconditional miss. Nothing after it is reachable.
+      (let ((covered-op (and covered (gethash covered (machine-function-sites machine)))))
+        (unless (and covered-op (member (machine-op-opcode covered-op) '(:guard-add :guard-sub)))
+          (setf covered nil))
+        (when covered
+          (setf ops (loop for form in ops collect form until (eql (first form) covered)))))
       (let* ((regions (machine-function-regions machine))
              (ordinary (and regions (not (or force-exit return-barriers inline-encoder osr-entries
                                              recovery (cfg-origins cfg) egcl.abi::*profile-t1*))))
@@ -3663,11 +3691,13 @@
                             (x64-rotate-exits placed schedule regions))))
         (when (and inverted checks (not offsets))
           (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))
-        (let ((early (unless (or checks force-exit return-barriers inline-encoder osr-entries
-                                 (core-function-minimum core) egcl.abi::*profile-t1*)
-                       (or (x64-early-return ops (core-function-arity core) cfg schedule)
-                           (unless (or recovery (cfg-origins cfg) (core-function-rest-p core))
-                             (x64-masked-return core))))))
+        (let* ((*prefix-covered-site* covered)
+               (egcl.abi::*terminal-jump-site* covered)
+               (egcl.abi::*covered-miss-label* (and covered (gensym)))
+               (egcl.abi::*covered-layout-failure*
+                 (lambda ()
+                   (error 't2-decline :name (core-function-name core) :site covered
+                                      :operation :covered-arity))))
         (egcl.abi::emit-baseline
          (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
          frame-words
@@ -3681,7 +3711,7 @@
                      (cfg-origins cfg))
            (if (or return-roots stack-rest-site borrow-aggregate)
                t (x64-forwarding-mode core placed)))
-         helper-backoff reader-guard (machine-function-unused-store-results machine)))))))
+         helper-backoff reader-guard (machine-function-unused-store-results machine))))))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair
