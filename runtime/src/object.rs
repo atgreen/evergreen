@@ -743,7 +743,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         // (PUSH [RBP+8]; PUSH [RBP]) as the fall-through.
         let covered = condition == 0x84
             && prefix != 0
-            && rest.starts_with(&[0xff, 0x75, 0x08, 0xff, 0x75, 0x00]);
+            && (rest.starts_with(&[0xff, 0x75, 0x08, 0xff, 0x75, 0x00])
+                || rest.starts_with(&[0x41, 0xff, 0x67, EXEC_ARITY_STUB as u8]));
         if condition != 0x85 && !covered {
             return Err(LoadError::Format);
         }

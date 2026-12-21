@@ -4071,9 +4071,10 @@ fn check_stack_arguments(files: &HashMap<String, Vec<u8>>) {
     bad[42] = 0;
     assert!(verify(&bad).is_err());
     let mut bad = files["DIRECT-7"].clone();
+    // LEA RSP,[RBP-frame] in either width, not the epilogue's [RBP+0].
     let cleanup = bad
-        .windows(3)
-        .rposition(|v| v == [0x48, 0x8d, 0xa5])
+        .windows(4)
+        .rposition(|v| v[..3] == [0x48, 0x8d, 0xa5] || (v[..3] == [0x48, 0x8d, 0x65] && v[3] != 0))
         .unwrap();
     bad[cleanup + 3] ^= 16;
     assert!(verify(&bad).is_err());

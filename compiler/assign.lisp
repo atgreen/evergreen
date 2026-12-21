@@ -1421,6 +1421,12 @@ encoders.")
                      bank))
 
 (defun assign-helper-cfg (cfg regions observations)
+  ;; A failed guess in a loop retires a lot of warm-up. Guess unsampled
+  ;; sites only in loop-free bodies.
+  (let ((*speculate-unsampled* (and *speculate-unsampled* (null regions))))
+    (assign-helper-cfg-1 cfg regions observations)))
+
+(defun assign-helper-cfg-1 (cfg regions observations)
   ;; Unsampled + and - sites are guessed fixnum even without any rows.
   (when (or observations *speculate-unsampled*)
     (apply-operand-observations

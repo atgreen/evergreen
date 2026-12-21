@@ -3783,7 +3783,14 @@ a matching count and falls through into the arity stub otherwise.")
                    (/= (body-code-covered-fallthrough c) (pc c)))
           (funcall *covered-layout-failure*))
         (mark-label c (body-code-entry-arity c))
-        (emit-arity-signal c))
+        (if (or landings (find :bind-special operations :key #'second)
+                (find :bind-symbol operations :key #'second)
+                (find :bind-lists operations :key #'second)
+                (find :bind-progv operations :key #'second))
+            (emit-arity-signal c)
+            ;; No dynamic obligations: TRANSFER is the plain epilogue, which
+            ;; the shared exit repeats. JMP [R15+EXEC-ARITY-STUB].
+            (octets c #x41 #xff #x67 +exec-arity-stub+)))
       (mark-label c transfer)
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. Landing numbers never escape their owning body.

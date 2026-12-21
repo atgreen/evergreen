@@ -106,3 +106,26 @@ egcl_closure_entry:
     .cfi_endproc
 .size egcl_closure_entry,.-egcl_closure_entry
 .section .note.GNU-stack,"",@progbits
+
+// Shared wrong-argument-count exit for a T2 frame without dynamic
+// obligations, reached by JMP [R15+EXEC_ARITY_STUB] with RBP as that
+// frame. Identical to the inline stub: the key helper in arity mode signals
+// in the caller's context, given the caller's return PC and frame. The frame
+// is never resumed; return with carry set for the pending transfer.
+.text
+.global egcl_shared_arity
+.type egcl_shared_arity,@function
+egcl_shared_arity:
+    pushq 8(%rbp)
+    pushq (%rbp)
+    mov %rsp,%rdx
+    mov $2,%ecx
+    mov $4,%esi
+    mov %r15,%rdi
+    call *EGCL_EXEC_KEY(%r15)
+    add $16,%rsp
+    stc
+    lea (%rbp),%rsp
+    pop %rbp
+    ret
+.size egcl_shared_arity,.-egcl_shared_arity
