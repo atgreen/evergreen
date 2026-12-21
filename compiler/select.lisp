@@ -186,6 +186,10 @@
             (member op '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
        (assert (and (= 2 (length inputs)) (null outputs)))
        (make-machine-op :source inst :opcode :template :inputs inputs :clobbers '(:flags)))
+      ((and *select-leaves* (eq op :function) (eq target :x64) (or analysis guard-fixnums)
+            (null inputs) (= 1 (length outputs)))
+       ;; One RIP-relative load of the linked function cell.
+       (make-machine-op :source inst :opcode :leaf :outputs outputs :clobbers '(:rax)))
       ((and *select-leaves* *split-arithmetic* (eq op :read-special) (eq target :x64) analysis
             (instruction-before inst) (null inputs) (= 1 (length outputs)))
        ;; The global cache probe is inline. A bound or unbound variable

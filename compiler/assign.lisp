@@ -778,6 +778,13 @@ lets the overflow edge invert an in-place operation modulo word size."
         for name = (gethash src state)
         do (if name (setf (gethash dst state) name) (remhash dst state))))
 
+(defun home-writing-leaf-p (op)
+  ;; The loader requires a linked function-cell load to be followed by a
+  ;; store of RAX to the result's home. That leaf writes the home as well
+  ;; as the result's assigned location.
+  (and (eq :leaf (machine-op-opcode op))
+       (eq :function (instruction-op (machine-op-source op)))))
+
 (defun slow-path-survivors (state allocation inst op at)
   ;; A cold poll or arithmetic stub stores each register-resident
   ;; recovery input to its home, calls a helper that can relocate
@@ -840,9 +847,12 @@ lets the overflow edge invert an in-place operation modulo word size."
           ;; register result is certain.
           (dolist (name (machine-op-outputs op))
             (let ((loc (assigned-location allocation name (+ at 2))))
+              (when (home-writing-leaf-p op)
+                (setf (gethash (canonical-location name) state) name))
               (if (and (eq :reg (first loc)) (not (member :all (machine-op-clobbers op))))
                   (setf (gethash loc state) name)
-                  (remhash loc state))))))
+                  (unless (and (home-writing-leaf-p op) (equal loc (canonical-location name)))
+                    (remhash loc state)))))))
       (replay-facts state (gethash (live-block-exit block) splits))
       state))))
 
@@ -1324,7 +1334,10 @@ lets the overflow edge invert an in-place operation modulo word size."
                                (assert (member (first root) '(:slot :spill)))
                                (setf (gethash root roots) name)))
                   (setf state roots)))
-              (dolist (name (machine-op-outputs op)) (put name out))
+              (dolist (name (machine-op-outputs op))
+                (when (home-writing-leaf-p op)
+                  (setf (gethash (canonical-location name) state) name))
+                (put name out))
               (check-frame (instruction-after inst) out)))
           (let ((exit (live-block-exit block)))
             (shuffle exit)

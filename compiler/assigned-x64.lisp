@@ -3345,6 +3345,18 @@
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
                             (x64-rr c #x39 a b)))
                       t)))
+                 (:function
+                  ;; MOV RAX,[RIP+cell] and the wide store to the result's
+                  ;; home that the loader requires, as the template does.
+                  ;; Then copy to the assigned location.
+                  (destructuring-bind (home slot) detail
+                    (let ((dst (assigned-leaf-output (gethash id (move-schedule-leaves schedule)))))
+                      (egcl.abi::octets c #x48 #x8b #x05)
+                      (egcl.abi::reference c egcl.abi::+function-slot+ slot)
+                      (wide-store home 0)
+                      (when (and dst (not (equal dst (list :slot home))))
+                        (encode-assigned-move c homes load store dst '(:reg 0)))
+                      t)))
                  (:special
                   ;; READ-SPECIAL: probe the checked global cache inline,
                   ;; as the template does. Misses go to a cold stub.
