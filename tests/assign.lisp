@@ -951,7 +951,8 @@
     (let* ((ops `((1 ,kind 3 0 1 2) (2 :return ,@returns)))
            (m (build-assigned-machine (test-core 3 4 ops) 928 1 :target :x64))
            (op (live-site m 1)))
-      (assert (eq :template (machine-op-opcode op)))
+      ;; x64 SVSTORE is a register leaf. The other writers stay templates.
+      (assert (eq (if (eq kind :svstore) :leaf :template) (machine-op-opcode op)))
       (assert (= 3 (length (machine-op-inputs op))))
       (assert (= (if (member 3 returns) 1 0) (length (machine-op-outputs op))))
       (emit-assigned-x64 m))))
@@ -960,29 +961,31 @@
          (let* ((machine (build-assigned-machine (test-core 2 7 ops) 928 1 :target :x64))
                 (proofs (x64-access-proofs machine (schedule-assignment machine))))
            (and proofs (gethash 6 proofs)))))
-  ;; A dominating read covers lower slots of the same SSA vector only.
-  (dolist (case '((0 0 t) (0 2 t) (0 3 nil) (0 -1 nil) (1 1 nil)))
+  ;; A dominating read proves the layout of the same SSA vector, and
+  ;; the bounds of lower slots only. A proven literal index is direct.
+  (dolist (case '((0 0 0) (0 2 2) (0 3 :layout) (0 -1 :layout) (1 1 nil)))
     (destructuring-bind (owner index expected) case
       (let ((proof (store-proof
                     `((1 :constant 2 2) (2 :svref 3 0 2) (3 :copy 4 ,owner)
                       (4 :constant 5 ,index) (6 :svstore 6 4 5 3) (7 :return 6)))))
-        (assert (eql (not (null proof)) expected))
-        (when proof (assert (= (first proof) index))))))
+        (assert (eql proof expected)))))
   ;; The taken edge never checked the vector.
   (assert (not (store-proof '((1 :constant 2 1) (2 :branch-nil 1 join)
                               (3 :svref 3 0 2) (4 :label join)
                               (6 :svstore 6 0 2 1) (7 :return 6))))))
 
 (dolist (live '(nil t))
-  ;; All three copies can disappear only if none is read after the store.
+  ;; The SVSTORE leaf reads its operands where they are. It takes the
+  ;; index proof but never a store plan that omits the copies it reads.
   (let* ((ops `((1 :constant 2 1) (2 :svref 3 0 2)
                 (3 :copy 4 1) (4 :copy 5 0) (5 :copy 6 2)
                 (6 :svstore 7 5 6 4) (7 :return 7 ,(if live 4 3))))
          (machine (build-assigned-machine (test-core 2 8 ops) 928 1 :target :x64))
          (proofs (x64-access-proofs machine (schedule-assignment machine))))
-    (assert (= 1 (first (gethash 6 proofs))))
+    (assert (eql 1 (gethash 6 proofs)))
     (dolist (id '(3 4 5))
-      (assert (eq (gethash id proofs) (unless live :omit))))))
+      (assert (null (gethash id proofs))))
+    (emit-assigned-x64 machine)))
 
 ;; A preceding read proves slot one is in bounds. Only the private
 ;; result store is dead, even on the fast constant-displacement path.
@@ -990,8 +993,8 @@
               (3 :svstore 4 0 2 1) (4 :return 3)))
        (m (build-assigned-machine (test-core 2 5 ops) 928 1 :target :x64))
        (proofs (x64-access-proofs m (schedule-assignment m))))
-  (assert (= 1 (first (gethash 3 proofs))))
-  (assert (gethash 3 (machine-function-unused-store-results m)))
+  (assert (eql 1 (gethash 3 proofs)))
+  (assert (null (machine-op-outputs (live-site m 3))))
   (emit-assigned-x64 m))
 
 ;; A non-NIL predicate proves its original input, not the truth
@@ -2273,7 +2276,9 @@
           (assert (eq :leaf (machine-op-opcode op)))
           (assert (= 8 (machine-op-immediate op)))
           (save-assigned "SHIFT-LEFT-BOUNDED" machine))
-        (assert (eq :template (machine-op-opcode op))))))
+        ;; An unbounded product takes the checked fixnum path and the
+        ;; out-of-line numeric helper.
+        (assert (eq :generic-arithmetic (machine-op-opcode op))))))
 
 ;; A byte-store sample guards the write itself. Other layouts and
 ;; insufficient samples keep the ordinary checked array writer.
@@ -2560,11 +2565,12 @@
   (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x45 #x80) (store-slot 15)))
   (assert (search #(#x48 #x8b #x45 #xf8 #x48 #x89 #x85 #x78 #xff #xff #xff) (store-slot 16))))
 
-;; Assigned arithmetic still uses the template for unguarded operands.
-;; Check both sides of the disp8 boundary in the same body.
+;; Without split arithmetic, assigned arithmetic uses the template for
+;; unguarded operands. Check both sides of the disp8 boundary in the same body.
 (let* ((core (test-core 1 17 '((1 :rational-product 15 0 0)
                                (2 :rational-product 16 15 0) (3 :return 16))))
-       (code (emit-assigned-x64 (build-assigned-machine core 1 1))))
+       (code (let ((*split-arithmetic* nil))
+               (emit-assigned-x64 (build-assigned-machine core 1 1)))))
   (assert (search #(#x48 #x89 #x7d #xf8) code)) ; incoming RDI
   (assert (search #(#x48 #x89 #x45 #x80) code))
   (assert (search #(#x48 #x8b #x45 #x80) code))

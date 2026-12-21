@@ -540,7 +540,8 @@
                              forwarded t)))
                    (setf (machine-op-clobbers op) '(:flags)
                          (machine-op-fixnum-mask op) 3))
-                  ((and proof (member (machine-op-opcode op) '(:generic-arithmetic :guard-add)))
+                  ((and proof (member (machine-op-opcode op) '(:generic-arithmetic :guard-add))
+                        (member (instruction-op inst) '(:add :sub)))
                    (setf (machine-op-opcode op) :add
                          (machine-op-inputs op) (list (car proof))
                          (machine-op-immediate op) (cdr proof)
@@ -835,7 +836,7 @@
                 (:leaf
                  ;; Keep the checking operation, including its error
                  ;; edge. Only the field load and result store disappear.
-                 (when (member (instruction-op inst) '(:car :cdr :svref :schar-store))
+                 (when (member (instruction-op inst) '(:car :cdr :svref :svstore :schar-store))
                    (setf (machine-op-outputs op) nil)))))
             (keep (machine-op-inputs op))
             (keep (recovery-inputs (recovery-names (instruction-before inst)) op))))))))

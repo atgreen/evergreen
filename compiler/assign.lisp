@@ -1194,6 +1194,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                 (assert (if (member :slow-poll (machine-op-clobbers op))
                             (eq :poll (instruction-op inst))
                             (or (member (instruction-op inst) '(:add :sub :logand :logior))
+                                (and (eq (instruction-op inst) :rational-product)
+                                     (eq (machine-function-target machine) :x64))
                                 (and (eq (instruction-op inst) :ash-right)
                                      (eq (machine-function-target machine) :x64)
                                      (= (length (machine-op-inputs op)) 1)
