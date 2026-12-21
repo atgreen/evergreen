@@ -1,9 +1,9 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;; T2 runs closure construction, closed-over writes and double-float or
-;; complex construction as one noncollecting helper call each. Values in
-;; RBX and R12-R14 stay live across it. Promote, then compare results.
+;; T2 runs a closed-over write as one noncollecting helper call. Values in
+;; RBX and R12-R14 stay live across it. Closure, double-float and complex
+;; construction still use templates. Promote, then compare results.
 (progn (defun make-adders (n)
          ;; ACC and I stay live across every closure construction.
          (let ((acc nil))

@@ -1459,11 +1459,11 @@
                                    (3 :return 5) (4 :label slow) (5 :return 1)))
                   955 1)))
 
-;; A closure constructor is one noncollecting helper call. It clobbers only
+;; A closed-over store is one noncollecting helper call. It clobbers only
 ;; the volatile registers, so a value live across it can stay in RBX or
 ;; R12-R14 instead of its home.
-(let* ((ops '((1 :car 2 0 0) (2 :closure 3 1 0) (3 :cons 4 3 2) (4 :return 4 2)))
-       (m (build-assigned-machine (test-core 2 5 ops) 961 1 :target :x64))
+(let* ((ops '((1 :car 2 0 0) (2 :cell-store 1 0) (3 :cons 3 2 0) (4 :return 3 2)))
+       (m (build-assigned-machine (test-core 2 4 ops) 961 1 :target :x64))
        (op (live-site m 2))
        (plan (machine-function-assignment m))
        (at (gethash op (live-plan-positions (machine-function-liveness m))))

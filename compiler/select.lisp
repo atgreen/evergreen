@@ -113,9 +113,11 @@
 (defvar *split-arithmetic* t "Preserve registers on generic fixnum hits.")
 (defvar *select-leaves* t "Select noncalling operations with reserved scratch only.")
 
-(defparameter +home-io-operations+ '(:closure :cell-store :words-double :make-complex)
+(defparameter +home-io-operations+ '(:cell-store)
   "Templates whose body is one noncollecting SysV buffer call. Their T2
-leaf homes the inputs, runs the template body and keeps RBX and R12-R14.")
+leaf homes the inputs, runs the template body and keeps RBX and R12-R14.
+CLOSURE, WORDS-DOUBLE and MAKE-COMPLEX also qualify, but measured slower
+on CL-JSON as leaves (bliss-hndbd.6).")
 
 (defun leaf-operation-p (op target)
   (or (member op '(:nil :symbol :car :cdr :branch-nil :check-end
