@@ -3020,6 +3020,9 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (cond
+               ((eq op :read-special)
+                (funcall shuffle :special id c #'load-home #'store-home
+                         (list (second operands) transfer)))
                ((eq op :cons)
                 ;; Same bump and poll as the template. Operands come from
                 ;; their assigned locations and the cell goes to its own.

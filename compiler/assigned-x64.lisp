@@ -2899,7 +2899,7 @@
                             (x64-character-codes cfg schedule)))
          (scalar-stores (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
                           (x64-scalar-stores machine schedule)))
-         (numeric-stubs nil) (compare-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
+         (numeric-stubs nil) (compare-stubs nil) (special-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
          (checks (machine-function-entry-checks machine))
          (fused-entry nil)
          ;; An unsampled fixnum miss can use the same cold T1 frame
@@ -3345,6 +3345,30 @@
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
                             (x64-rr c #x39 a b)))
                       t)))
+                 (:special
+                  ;; READ-SPECIAL: probe the checked global cache inline,
+                  ;; as the template does. Misses go to a cold stub.
+                  (destructuring-bind (index transfer) detail
+                    (let ((dst (assigned-leaf-output (gethash id (move-schedule-leaves schedule))))
+                          (slow (gensym)) (done (gensym)))
+                      (if (< index #x7fffffff)
+                          (let ((slot (* (mod index egcl.abi::+global-read-slots+)
+                                         egcl.abi::+global-read-stride+)))
+                            (egcl.abi::octets c #x49 #x8b #x87)
+                            (egcl.abi::little c egcl.abi::+exec-chain+ 4)
+                            (egcl.abi::octets c #x48 #x81 #x78 slot)
+                            (egcl.abi::little c (1+ index) 4)
+                            (egcl.abi::octets c #x0f #x85)
+                            (egcl.abi::reference c 0 slow)
+                            (egcl.abi::octets c #x48 #x8b #x40 (+ slot egcl.abi::+global-read-address+)
+                                              #x48 #x8b #x00 #x48 #x83 #xf8 egcl.abi::+marker-tag+
+                                              #x0f #x84)
+                            (egcl.abi::reference c 0 slow))
+                          (progn (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 slow)))
+                      (egcl.abi::mark-label c done)
+                      (when dst (encode-assigned-move c homes load store dst '(:reg 0)))
+                      (push (list slow done id index transfer) special-stubs)
+                      t)))
                  (:cons
                   (let* ((leaf (gethash id (move-schedule-leaves schedule)))
                          (inputs (assigned-leaf-inputs leaf))
@@ -3478,6 +3502,23 @@
                     (egcl.abi::reference c 0 (or failure transfer))
                     (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     (unless (zerop a) (x64-rr c #x89 a 0))
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 done))
+                  (loop for (slow done site index transfer) in special-stubs
+                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    ;; The control helper reads the binding chain. It does not
+                    ;; collect, but clobbers the host's caller-saved registers.
+                    (egcl.abi::mark-label c slow)
+                    (moves saves)
+                    (egcl.abi::octets c #x48 #x89 #xee #xba)
+                    (egcl.abi::little c egcl.abi::+ctrl-read+ 4)
+                    (egcl.abi::octets c #xb9)
+                    (egcl.abi::little c index 4)
+                    (egcl.abi::octets c #x45 #x31 #xc0)
+                    (egcl.abi::emit-helper c egcl.abi::+exec-control+)
+                    (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                    (egcl.abi::reference c 0 transfer)
+                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))
                   (loop for (slow rejoin site a b transfer failure) in compare-stubs
