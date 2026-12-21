@@ -399,12 +399,16 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                      if op.startswith("sub ") and op.endswith(",%rsp") and "$" in op)
         assert frame <= 128, (tier, frame)
     [greater] = installed(dump, "COMMON-LISP-USER::ORDER-GREATER")
-    # The tag match must jump directly to a signed comparison, bypassing
-    # the arithmetic helper. No ordinary call to the variadic > remains.
+    # A fixnum tag test falls through to a signed register comparison.
+    # Only a tag miss reaches the out-of-line arithmetic helper. No
+    # ordinary call to the variadic > remains.
     rows = decode(greater, work)
-    compares = {pc for pc, op in rows if op.startswith("cmp ") and "%rdx,%rsi" in op}
-    assert any(op.startswith("je ") and int(op.split()[1], 16) in compares
-               for _, op in rows), rows
+    ops = [op for _, op in rows]
+    assert any(ops[i].startswith("test ") and "$0x1," in ops[i]
+               and ops[i + 1].startswith("jne ")
+               and re.fullmatch(r"cmp +%r\w+,%r\w+", ops[i + 2])
+               and ops[i + 3].startswith("jge ")
+               for i in range(len(ops) - 3)), rows
     # The resolver probe must actually reach the promoted caller. Look
     # for the closure environment and direct and indexed keys before the
     # first call, not the separate symbol fallback at the end of the body.

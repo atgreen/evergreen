@@ -656,6 +656,22 @@
                      (every (lambda (arg) (member arg facts)) (machine-op-inputs op)))
             (setf (machine-op-clobbers op) '(:flags)
                   (machine-op-fixnum-mask op) 3))
+          ;; Otherwise compare fixnums inline and reach the noncollecting
+          ;; numeric helper from a cold stub that saves live registers,
+          ;; as GENERIC-ARITHMETIC does, instead of clobbering everything.
+          (when (and (eq (machine-function-target machine) :x64)
+                     (eq (machine-op-opcode op) :template)
+                     (eq (instruction-op (machine-op-source op)) :branch-real-ge)
+                     (member :all (machine-op-clobbers op))
+                     (= 2 (length (machine-op-inputs op)))
+                     (instruction-before (machine-op-source op))
+                     (fourth (instruction-args (machine-op-source op)))
+                     (not (eql (instruction-id (machine-op-source op))
+                               (x64-entry-test-id (cfg-core (machine-function-cfg machine))))))
+            (setf (machine-op-clobbers op) '(:slow-arithmetic :flags)
+                  (machine-op-fixnum-mask op)
+                  (loop for arg in (machine-op-inputs op) for bit from 0
+                        sum (if (member arg facts) (ash 1 bit) 0))))
           ;; A tag fact alone cannot remove the unsigned bounds check.
           (when (checked-index-p op)
             (let ((bounded (and (svref-leaf-p op) (svref-bounds-proved-p machine block op))))

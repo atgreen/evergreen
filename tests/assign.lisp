@@ -1454,6 +1454,23 @@
                                    (3 :return 5) (4 :label slow) (5 :return 1)))
                   955 1)))
 
+;; A generic comparison keeps registers live across its cold helper.
+;; Only the comparison a frameless prefix enters keeps its template.
+(let* ((ops '((1 :constant 2 3) (2 :branch-real-ge 0 1 slow 0)
+              (3 :return 0) (4 :label slow) (5 :return 1)))
+       (m (build-assigned-machine (test-core 2 3 ops) 956 1 :target :x64))
+       (op (live-site m 2)))
+  (assert (not (member :all (machine-op-clobbers op))))
+  (assert (member :slow-arithmetic (machine-op-clobbers op)))
+  (emit-assigned-x64 m))
+(let* ((m (build-assigned-machine
+           (test-core 6 7 '((1 :constant 6 -2) (2 :branch-real-ge 4 6 slow 0)
+                            (3 :return 5) (4 :label slow) (5 :return 1)))
+           957 1 :target :x64))
+       (op (live-site m 2)))
+  (assert (eql 2 (x64-entry-test-id (cfg-core (machine-function-cfg m)))))
+  (assert (member :all (machine-op-clobbers op))))
+
 ;; The taken edge still needs its literal after a safepoint.
 (save-assigned "EARLY-LIVE"
                (build-assigned-machine
