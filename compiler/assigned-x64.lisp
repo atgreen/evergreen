@@ -327,9 +327,12 @@
                                    constants)
             (move dst result)
             (return-from encode-guarded-operation (list fail nil (third key) recipe)))))
-      (destructuring-bind (left right) (machine-op-inputs op)
-        (let* ((lhs (assigned-location plan left at)) (rhs (assigned-location plan right at))
-               (kind (machine-op-opcode op)))
+      (destructuring-bind (left &optional right) (machine-op-inputs op)
+        (let* ((kind (machine-op-opcode op))
+               (imm (and (member kind '(:guard-add :guard-sub)) (null right)
+                         (machine-op-immediate op)))
+               (lhs (assigned-location plan left at))
+               (rhs (if imm (list :immediate imm) (assigned-location plan right at))))
           (if (eq kind :guard-aref)
               (let ((layout (machine-op-immediate op)))
                 (move '(:reg 0) lhs)
@@ -344,23 +347,24 @@
                 (egcl.abi::emit-array-tag c layout))
               (multiple-value-bind (out undo) (guard-result-register :x64 kind dst lhs rhs recipe)
                 (let ((a (or (and *direct-operands* (x64-assigned-register lhs)) 0))
-                      (b (or (and *direct-operands* (x64-assigned-register rhs)) 11)))
+                      ;; A literal right operand is an immediate (see SELECT).
+                      (b (if imm rhs (or (and *direct-operands* (x64-assigned-register rhs)) 11))))
                   (setf result (list :reg out))
                   (move (list :reg a) lhs)
-                  (move (list :reg b) rhs)
+                  (unless imm (move (list :reg b) rhs))
                   (unless (logbitp 0 (machine-op-fixnum-mask op))
                     (x64-test-fixnum c a)
                     (branch #x85 fail))
-                  (unless (logbitp 1 (machine-op-fixnum-mask op))
+                  (unless (or imm (logbitp 1 (machine-op-fixnum-mask op)))
                     (x64-test-fixnum c b)
                     (branch #x85 fail))
                   ;; ADD can commute when the right input dies into DST.
-                  (when (eq undo :right) (rotatef a b))
+                  (when (eq undo :right) (assert (not imm)) (rotatef a b))
                   (move result (list :reg a))
-                  (x64-rr c (ecase kind (:guard-add #x01) (:guard-sub #x29)) out b)
+                  (x64-add-sub c (if (eq kind :guard-add) :add :sub) out b)
                   (unless (machine-op-no-overflow op)
                     (when undo
-                      (setf repair (list (gensym) (if (eq kind :guard-add) #x29 #x01) out b)))
+                      (setf repair (list (gensym) (if (eq kind :guard-add) :sub :add) out b)))
                     (branch #x80 (if repair (first repair) fail))))))))
       (if forward
           (assert (and (equal dst (list :slot forward)) (equal result '(:reg 0))))
@@ -450,9 +454,9 @@
     ;; Only overflow can have destroyed a live input. Tag misses
     ;; arrive with both originals intact and must skip this repair.
     (when repair
-      (destructuring-bind (label opcode out other) repair
+      (destructuring-bind (label kind out other) repair
         (egcl.abi::mark-label c label)
-        (x64-rr c opcode out other)))
+        (x64-add-sub c kind out other)))
     (egcl.abi::mark-label c fail)
     (let* ((core (cfg-core cfg)) (origins (cfg-origins cfg))
            (source (and origins (gethash id origins))))
@@ -1532,17 +1536,23 @@
                    (and (eq (second test) :add) (eql (fourth test) (third literal))
                         (eql (fifth test) 0)))
                (equal (rest ret) (list :return (third test))))
-      (return-from x64-early-return
-        (cons 25
-              (lambda (c args branch epilogue)
-                (x64-test-fixnum c (aref args 0))
-                (funcall branch #x85 nil)
-                (x64-rr c #x89 0 (aref args 0))
-                (egcl.abi::octets c #x48 (if (eq (second test) :add) #x05 #x2d))
-                (egcl.abi::little c (* 2 (fourth literal)) 4)
-                (funcall branch #x80 nil)
-                (funcall epilogue #xf8)
-                nil))))
+      (let* ((tagged (* 2 (fourth literal)))
+             (short (typep tagged '(signed-byte 8))))
+        (return-from x64-early-return
+          (cons (if short 23 25)
+                 (lambda (c args branch epilogue)
+                   (x64-test-fixnum c (aref args 0))
+                   (funcall branch #x85 nil)
+                   (x64-rr c #x89 0 (aref args 0))
+                   ;; ADD/SUB RAX,imm8 when the tagged literal fits.
+                   (if short
+                       (egcl.abi::octets c #x48 #x83 (if (eq (second test) :add) #xc0 #xe8)
+                                         (ldb (byte 8 0) tagged))
+                       (progn (egcl.abi::octets c #x48 (if (eq (second test) :add) #x05 #x2d))
+                              (egcl.abi::little c tagged 4)))
+                   (funcall branch #x80 nil)
+                   (funcall epilogue #xf8)
+                   nil)))))
     (when (x64-early-compare-p ops arity)
       (cons (if (= arity 1) 23 28)
             (lambda (c args branch epilogue)
@@ -1573,8 +1583,11 @@
           for id = (first producer)
           when (and (eq (second literal) :constant) (typep (fourth literal) '(signed-byte 32))
                     (member (second producer) '(:add :sub)) (eq (second call) :call)
-                    (gethash id forwards) (gethash (first literal) sites)) do
+                    (gethash id forwards) (gethash id sites)) do
       (let* ((op (gethash id sites)) (lit (gethash (first literal) sites))
+             ;; The guard may take the literal as an immediate instead.
+             (immediate (and (null (rest (machine-op-inputs op)))
+                             (eql (machine-op-immediate op) (fourth literal))))
              (inst (machine-op-source op))
              (args (machine-op-inputs op))
              (at (gethash op (live-plan-positions live)))
@@ -1582,15 +1595,17 @@
              (value (fourth literal)) (home (third literal))
              (delta (* (if (eq (second producer) :sub) -2 2) value)))
         (when (and base (typep delta '(signed-byte 32))
-                   (machine-op-no-overflow op) (logbitp 1 (machine-op-fixnum-mask op))
-                   (eq (machine-op-opcode lit) :literal)
-                   (eq (second args) (first (machine-op-outputs lit)))
-                   (not (eq (first args) (second args)))
+                   (machine-op-no-overflow op)
+                   (or immediate
+                       (and lit (logbitp 1 (machine-op-fixnum-mask op))
+                            (eq (machine-op-opcode lit) :literal)
+                            (eq (second args) (first (machine-op-outputs lit)))
+                            (not (eq (first args) (second args)))))
                    (not (mask-member-p home (instruction-live-after inst)))
                    (null (gethash (first literal) (move-schedule-after schedule)))
                    (null (gethash id (move-schedule-before schedule))))
-          (setf (gethash (first literal) offsets) :omit
-                (gethash id offsets) (list base home value)
+          (when lit (setf (gethash (first literal) offsets) :omit))
+          (setf (gethash id offsets) (list base home value)
                 (gethash (first call) offsets) (list base delta)))))
     offsets))
 
@@ -3645,24 +3660,25 @@
                             (x64-rotate-exits placed schedule regions))))
         (when (and inverted checks (not offsets))
           (setf pairs (x64-vector-pairs machine schedule predicate-branches inverted placed)))
+        (let ((early (unless (or checks force-exit return-barriers inline-encoder osr-entries
+                                 (core-function-minimum core) egcl.abi::*profile-t1*)
+                       (or (x64-early-return ops (core-function-arity core) cfg schedule)
+                           (unless (or recovery (cfg-origins cfg) (core-function-rest-p core))
+                             (x64-masked-return core))))))
         (egcl.abi::emit-baseline
          (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
          frame-words
          placed
          (core-function-minimum core) (core-function-rest-p core)
          (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
-         (unless (or checks force-exit return-barriers inline-encoder osr-entries
-                     (core-function-minimum core) egcl.abi::*profile-t1*)
-           (or (x64-early-return ops (core-function-arity core) cfg schedule)
-               (unless (or recovery (cfg-origins cfg) (core-function-rest-p core))
-                 (x64-masked-return core))))
+         early
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
          ordinary inverted
          (unless (or force-exit return-barriers inline-encoder osr-entries recovery
                      (cfg-origins cfg))
            (if (or return-roots stack-rest-site borrow-aggregate)
                t (x64-forwarding-mode core placed)))
-         helper-backoff reader-guard (machine-function-unused-store-results machine))))))
+         helper-backoff reader-guard (machine-function-unused-store-results machine)))))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair

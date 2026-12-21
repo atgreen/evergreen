@@ -285,8 +285,17 @@ A failed guess is logged, and the retry keeps that site generic.")
                   (:profile (equal (instruction-tag-hint inst) '((0 0)))))))
        ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
-       (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
-                        :inputs inputs :outputs outputs :clobbers '(:flags)))
+       (let ((step (and (eq target :x64) (= 2 (length inputs))
+                        (not (eq (first inputs) (second inputs)))
+                        (literal-step (second inputs)))))
+         (if (and (integerp step) (typep (ash step 1) '(signed-byte 32)))
+             ;; A literal fixnum right operand becomes an immediate. Its
+             ;; value is recovered as a literal, not loaded into a register.
+             (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
+                              :inputs (list (first inputs)) :immediate step
+                              :outputs outputs :clobbers '(:flags))
+             (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
+                              :inputs inputs :outputs outputs :clobbers '(:flags)))))
       ;; A product by a proven power of two whose result stays a fixnum.
       (left-shift
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))

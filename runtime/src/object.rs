@@ -533,6 +533,19 @@ fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
         }
         return Ok(25);
     }
+    // The same offset with a sign-extended imm8: ADD/SUB RAX,imm8.
+    if *arity == 1 && text.get(5) == Some(&17) && text.get(12..15) == Some(&[0x48, 0x89, 0xf8]) {
+        let code = text.get(..23).ok_or(LoadError::Format)?;
+        if code[4..15] != [0x75, 17, 0x40, 0xf6, 0xc7, 1, 0x75, 11, 0x48, 0x89, 0xf8]
+            || code[15..17] != [0x48, 0x83]
+            || !matches!(code[17], 0xc0 | 0xe8)
+            || code[18] & 1 != 0
+            || code[19..] != [0x70, 2, 0xf8, 0xc3]
+        {
+            return Err(LoadError::Format);
+        }
+        return Ok(23);
+    }
     let end = if *arity == 1 { 23 } else { 28 };
     let code = text.get(..end).ok_or(LoadError::Format)?;
     let regs = [

@@ -644,8 +644,9 @@
       (funcall branch #x85 transfer)
       (mark-label c skip))))
 
-(defun emit-entry-arity-stub (c branch transfer)
-  (when (body-code-entry-arity c)
+(defun emit-entry-arity-stub (c branch transfer &optional deferred)
+  ;; DEFERRED: the caller emits the stub just before TRANSFER instead.
+  (when (and (body-code-entry-arity c) (not deferred))
     (mark-label c (body-code-entry-arity c))
     (emit-arity-signal c)
     (funcall branch nil transfer))
@@ -3706,14 +3707,20 @@
                           (emit-vector-call c :elements (cddr operands) homes bad-list transfer)
                           (store-home (first operands) 0))
                          (:resume nil)))))))
-      (emit-entry-arity-stub c #'branch transfer)
+      ;; The entry arity stub goes last and falls through into TRANSFER,
+      ;; which saves a jump to the next instruction.
+      (emit-entry-arity-stub c #'branch transfer t)
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)
             when (find label (body-code-fixups c) :key #'third)
               do (mark-label c label)
                  (emit #x49 #x8b #x47 offset #x49 #x89 #x47 +exec-pending+)
-                 (unless (eq label bad-arity) (branch nil transfer)))
+                 (unless (and (eq label bad-arity) (not (body-code-entry-arity c)))
+                   (branch nil transfer)))
+      (when (body-code-entry-arity c)
+        (mark-label c (body-code-entry-arity c))
+        (emit-arity-signal c))
       (mark-label c transfer)
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. Landing numbers never escape their owning body.
