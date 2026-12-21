@@ -3020,6 +3020,8 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (cond
+               ((eq op :function)
+                (funcall shuffle :function id c #'load-home #'store-home operands))
                ((eq op :read-special)
                 (funcall shuffle :special id c #'load-home #'store-home
                          (list (second operands) transfer)))

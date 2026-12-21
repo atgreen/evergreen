@@ -1459,6 +1459,19 @@
                                    (3 :return 5) (4 :label slow) (5 :return 1)))
                   955 1)))
 
+;; A linked function-cell load is a leaf. It still stores RAX to the
+;; result's home first, as the loader requires, and clobbers only RAX.
+(let* ((ops '((1 :function 2 7) (2 :cons 3 2 0) (3 :return 3 2)))
+       (m (build-assigned-machine (test-core 1 4 ops) 959 1 :target :x64))
+       (op (live-site m 1))
+       (code (emit-assigned-x64 m)))
+  (assert (eq :leaf (machine-op-opcode op)))
+  (assert (equal '(:rax) (machine-op-clobbers op)))
+  ;; MOV RAX,[RIP+cell] then MOV [RBP-24],RAX with a 32-bit displacement.
+  (let ((at (search #(#x48 #x8b #x05) code)))
+    (assert at)
+    (assert (equalp (subseq code (+ at 7) (+ at 14)) #(#x48 #x89 #x85 #xe8 #xff #xff #xff)))))
+
 ;; CONS allocates inline with register operands. Only exhaustion polls,
 ;; saving the registers of its Before snapshot.
 (let* ((ops '((1 :car 2 0 0) (2 :cons 3 2 1) (3 :cons 4 3 0) (4 :return 4 2)))
