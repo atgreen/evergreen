@@ -587,8 +587,10 @@ lets the overflow edge invert an in-place operation modulo word size."
       ;; read. Reserve both input and execution positions. The output
       ;; can use that register as soon as the operation finishes.
       (dolist (reservation (live-plan-reservations live))
-        (let* ((start (car reservation))
-               (piece (make-fragment :start start :end (+ start 2))))
+        ;; A late reservation, (START) in the CAR, covers execution only.
+        (let* ((late (consp (car reservation)))
+               (start (if late (caar reservation) (car reservation)))
+               (piece (make-fragment :start start :end (+ start (if late 1 2)))))
           (dolist (r (cdr reservation))
             (place (list :reg r) piece))))
       ;; Terminal returns can consume existing homes directly. Give
@@ -778,6 +780,12 @@ lets the overflow edge invert an in-place operation modulo word size."
         for name = (gethash src state)
         do (if name (setf (gethash dst state) name) (remhash dst state))))
 
+(defun clobbered-registers (op)
+  ;; Allocatable registers an operation overwrites, early or late.
+  (let ((clobbers (machine-op-clobbers op)))
+    (append (cdr (member :fixed clobbers))
+            (loop for r in (cdr (member :late clobbers)) while (integerp r) collect r))))
+
 (defun home-io-leaf-p (op)
   (and (eq :leaf (machine-op-opcode op))
        (member (instruction-op (machine-op-source op)) +home-io-operations+)))
@@ -822,7 +830,7 @@ lets the overflow edge invert an in-place operation modulo word size."
           (setf previous op)
           (when before-splits (funcall before-splits at state))
           (replay-facts state (gethash at splits))
-          (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
+          (dolist (r (clobbered-registers op))
             (remhash (list :reg r) state))
           (when (or (member :slow-poll (machine-op-clobbers op))
                     (member :slow-arithmetic (machine-op-clobbers op)))
@@ -1299,10 +1307,13 @@ lets the overflow edge invert an in-place operation modulo word size."
               (shuffle at)
               ;; Invalidate early clobbers before verifying inputs. This
               ;; also catches an unrelated live value left in a scratch.
+              ;; Late clobbers follow the input reads.
               (dolist (r (cdr (member :fixed (machine-op-clobbers op))))
                 (remhash (list :reg r) state))
               (require-names (machine-op-inputs op) at)
               (check-frame (instruction-before inst) at op)
+              (dolist (r (clobbered-registers op))
+                (remhash (list :reg r) state))
               (verify-fixed-transfer (machine-function-target machine) inst state allocation at)
               (when (or (member :slow-poll (machine-op-clobbers op))
                         (member :slow-arithmetic (machine-op-clobbers op)))

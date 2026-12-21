@@ -206,7 +206,7 @@ leaf homes the inputs, runs the template body and keeps RBX and R12-R14.")
        ;; One noncollecting SysV helper call. It clobbers only the volatile
        ;; registers, so values in RBX and R12-R14 stay live across it.
        (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
-                        :clobbers '(:rax :rcx :r11 :flags :fixed 7 6 2 8 9 10)))
+                        :clobbers '(:rax :rcx :r11 :flags :late 7 6 2 8 9 10)))
       ((and *select-leaves* (eq op :function) (eq target :x64) (or analysis guard-fixnums)
             (null inputs) (= 1 (length outputs)))
        ;; One RIP-relative load of the linked function cell.

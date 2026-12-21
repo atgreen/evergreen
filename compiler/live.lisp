@@ -96,8 +96,12 @@
           (dolist (op (aref (machine-function-blocks machine) index))
             (let ((inst (machine-op-source op)))
               (setf (gethash op positions) point)
-              (let ((fixed (member :fixed (machine-op-clobbers op))))
-                (when fixed (push (cons point (cdr fixed)) reservations)))
+              (let ((fixed (member :fixed (machine-op-clobbers op)))
+                    (late (member :late (machine-op-clobbers op))))
+                ;; An early clobber also excludes the inputs. A late one
+                ;; covers only execution: inputs are read before it.
+                (when fixed (push (cons point (cdr fixed)) reservations))
+                (when late (push (cons (list (1+ point)) (cdr late)) reservations)))
               (recover (instruction-before inst) op)
               (dolist (name (machine-op-inputs op)) (use name :input op weight))
               (incf point)
