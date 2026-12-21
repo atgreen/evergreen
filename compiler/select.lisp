@@ -82,7 +82,9 @@
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
   no-overflow interval-proof in-bounds)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
-  osr-headers fixnum-entries reused-blocks unused-store-results scalar-edges)
+  osr-headers fixnum-entries reused-blocks unused-store-results scalar-edges
+  ;; :YES or :NO once allocation decides whether call results are free.
+  free-call-results)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))

@@ -1770,12 +1770,15 @@
   ;; At a normal call edge the verified assignment starts with the
   ;; result in its canonical home. Fuse that store with a unique load
   ;; when the whole edge is independent stack-to-register copies.
+  ;; A free result assigned to a register goes there directly.
   (let ((registers (make-hash-table)) (after (move-schedule-after schedule)))
     (maphash
      (lambda (id fixed)
        (let* ((result (fixed-transfer-result fixed))
               (slot (first result)) (moves (gethash id after))
               (load (find slot moves :key #'second :test #'equal)))
+         (when (and (eq (first slot) :reg) (equal (second result) '(:reg 0)))
+           (setf (gethash id registers) (second slot)))
          (when (and load (eq (first slot) :slot) (equal (second result) '(:reg 0))
                     (= 1 (count slot moves :key #'second :test #'equal))
                     (every (lambda (move) (and (eq (caar move) :reg)
@@ -2941,10 +2944,17 @@
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          ;; A rest list only changes the root map. Handing the primary
          ;; result to its register still needs every recovery home intact.
-         (result-registers (when (and *register-call-results*
-                                      (not (or checks force-exit return-barriers inline-encoder osr-entries
-                                               (cfg-origins cfg) egcl.abi::*profile-t1*)))
-                             (x64-result-registers plan schedule)))
+         (free-results (loop for fixed being the hash-values of (assignment-fixed plan)
+                             thereis (eq :reg (first (first (fixed-transfer-result fixed))))))
+         (result-registers (cond ((and *register-call-results*
+                                       (not (or checks force-exit return-barriers inline-encoder osr-entries
+                                                (cfg-origins cfg) egcl.abi::*profile-t1*)))
+                                  (x64-result-registers plan schedule))
+                                 ;; Only the result-register path publishes a
+                                 ;; call result straight into a register.
+                                 (free-results
+                                  (error 't2-decline :name (core-function-name core) :site 0
+                                                     :operation :free-call-result))))
          (reader-transfers
            (and reader-guard reader-sites return-roots result-registers prefixes
                 (x64-reader-transfers machine ops schedule reader-sites return-roots

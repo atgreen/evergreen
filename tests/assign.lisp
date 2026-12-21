@@ -161,6 +161,18 @@
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots '(2)))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops (make-hash-table) nil))))))
 
+;; Release bodies let a call result go straight to its assigned location.
+;; A result used twice gets a register. Without the binding it is
+;; committed to its home, as the call template does.
+(dolist (free '(nil t))
+  (let* ((ops '((1 :call 2 0 0) (2 :cons 3 2 2) (3 :return 3 2)))
+         (m (let ((*unpin-call-results* free))
+              (build-assigned-machine (test-core 1 4 ops) 962 1 :target :x64)))
+         (result (first (fixed-transfer-result
+                         (gethash 1 (assignment-fixed (machine-function-assignment m)))))))
+    (assert (eq (first result) (if free :reg :slot)))
+    (emit-assigned-x64 m)))
+
 ;; A wrapper must supply exactly the NIL default and the original
 ;; arguments. Even a single changed operand invalidates this shortcut.
 (let* ((ops '((1 :constant 4 3) (2 :branch-eq 4 3 supplied) (3 :nil 5)

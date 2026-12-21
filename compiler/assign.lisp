@@ -214,6 +214,24 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defconstant +call-spill-homes+ 48
   "Largest home count that still leaves sparse map bits for call spills.")
 
+(defvar *unpin-call-results* nil
+  "Let an x64 call result go straight to its assigned location. The
+emitter must then use the result-register path, so callers bind this
+only for bodies emitted without OSR entries, forced exits or inline
+encoders.")
+
+(defun unpinned-call-results-p (machine)
+  ;; The emitter's result-register path also requires these. Decide once
+  ;; at allocation, so that verification sees the same windows.
+  (unless (machine-function-free-call-results machine)
+    (setf (machine-function-free-call-results machine)
+          (if (and *unpin-call-results*
+                   (not (machine-function-entry-checks machine))
+                   (not (cfg-origins (machine-function-cfg machine)))
+                   (not egcl.abi::*profile-t1*))
+              :yes :no)))
+  (eq :yes (machine-function-free-call-results machine)))
+
 (defun call-home-pins (machine)
   ;; Spill slots follow the homes. Sparse root maps name only slots
   ;; below 64, so a large frame keeps its call-crossing values in homes.
@@ -221,7 +239,8 @@ lets the overflow edge invert an in-place operation modulo word size."
     (when (and *call-spill-slots* (eq (machine-function-target machine) :x64)
                (<= (core-function-homes (cfg-core (machine-function-cfg machine)))
                    +call-spill-homes+))
-      (let ((positions (live-plan-positions (machine-function-liveness machine))))
+      (let ((positions (live-plan-positions (machine-function-liveness machine)))
+            (unpinned (unpinned-call-results-p machine)))
         (loop for block across (machine-function-blocks machine) do
           (dolist (op block)
             (let ((kind (instruction-op (machine-op-source op))))
@@ -231,9 +250,15 @@ lets the overflow edge invert an in-place operation modulo word size."
                       (list (append (when (eq kind :invoke) (list (first (machine-op-inputs op))))
                                     (nthcdr (length (argument-registers :x64))
                                             (transfer-inputs kind (machine-op-inputs op)))
-                                    (machine-op-outputs op))
-                            (machine-op-inputs op)))))))))
+                                    (unless unpinned (machine-op-outputs op)))
+                            (machine-op-inputs op)
+                            ;; A free result starts after the clobber
+                            ;; and needs no window at all.
+                            (when unpinned (machine-op-outputs op))))))))))
     table))
+
+(defun free-call-result-p (pins name barrier)
+  (member name (third (gethash barrier pins))))
 
 (defun home-window-p (pins name barrier end)
   ;; True when NAME, whose segment ends at END, must sit in its canonical
@@ -283,11 +308,14 @@ lets the overflow edge invert an in-place operation modulo word size."
                      (setf cursor stop)))))
           (unless (live-segment-stay-home segment)
             (loop for barrier in (live-block-barriers block) while (< cursor end) do
-              (if (register-argument-p barriers name barrier end)
-                  (emit-until end nil)
+              (cond
+                ((free-call-result-p pins name barrier))
+                ((register-argument-p barriers name barrier end)
+                 (emit-until end nil))
+                (t
                   (progn (emit-until (1- barrier) nil)
                          (emit-until (+ barrier 2)
-                                     (if (home-window-p pins name barrier end) t :stack))))))
+                                     (if (home-window-p pins name barrier end) t :stack)))))))
           (emit-until end (live-segment-stay-home segment)))))
     (nreverse parts)))
 
@@ -1055,6 +1083,7 @@ lets the overflow edge invert an in-place operation modulo word size."
               (when (or (live-segment-stay-home segment)
                         (loop for p in (live-block-barriers block)
                               thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part))
+                                           (not (free-call-result-p pins name p))
                                            (not (register-argument-p barriers name p
                                                                      (live-segment-end segment)))
                                            (home-window-p pins name p
@@ -1063,6 +1092,7 @@ lets the overflow edge invert an in-place operation modulo word size."
               ;; Any other window across a call needs a traced stack slot.
               (when (loop for p in (live-block-barriers block)
                           thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part))
+                                       (not (free-call-result-p pins name p))
                                        (not (register-argument-p barriers name p
                                                                  (live-segment-end segment)))))
                 (assert (member (first location) '(:slot :spill))))
@@ -1106,10 +1136,15 @@ lets the overflow edge invert an in-place operation modulo word size."
         (replay-shuffle prefix (fixed-transfer-prefix plan))
         (loop for r in regs for name in args do
           (assert (eq (gethash (list :reg r) prefix) name)))
+        ;; The result goes from the primary register to its location after
+        ;; the call: its home, or wherever a free result was assigned.
         (assert (equal (fixed-transfer-result plan)
                        (when (member kind '(:call :invoke))
-                         (list (canonical-location (first (instruction-results inst)))
-                               (list :reg (first (result-registers target)))))))))))
+                         (let ((name (first (tagged-operands (instruction-results inst)))))
+                           (list (if (eq :slot (first (first (fixed-transfer-result plan))))
+                                     (canonical-location name)
+                                     (assigned-location allocation name (+ point 2)))
+                                 (list :reg (first (result-registers target))))))))))))
 
 (defun verify-fixnum-guards (machine)
   ;; Check an inductive invariant instead of trusting the optimizer's
