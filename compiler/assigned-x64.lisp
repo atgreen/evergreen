@@ -447,9 +447,7 @@
 (defun x64-helper-miss (c &optional site double)
   ;; Noncollecting compiler service. All tagged operands are back in
   ;; T1 homes. A PC in this code body identifies the exact version even
-  ;; after redefinition. There is no Lisp argument buffer in mode 3.
-  (egcl.abi::octets c #x4c #x89 #xff #xbe egcl.abi::+install-helper-miss+ 0 0 0
-                      #x48 #x8d #x15 0 0 0 0) ; LEA RDX,[RIP]
+  ;; after redefinition: the shared logger passes its return address.
   ;; Zero denotes an unsampled miss. A Core ID must still match a
   ;; sampled operation in the exact T1 owner to qualify for retry.
   ;; RCX carries the assumption above the unchanged 32-bit Core ID.
@@ -459,8 +457,7 @@
          (egcl.abi::little c 1 4))
         (site (egcl.abi::octets c #xb9) (egcl.abi::little c site 4))
         (t (egcl.abi::octets c #x31 #xc9)))
-  (egcl.abi::octets c #x41 #xff #x97)
-  (egcl.abi::little c egcl.abi::+exec-install-code+ 4))
+  (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-miss-stub+)) ; CALL [R15+disp8]
 
 (defun emit-guard-exit (stub cfg c load store inline-encoder exits return-roots &optional helper-backoff)
   (destructuring-bind (fail repair id recipe) stub

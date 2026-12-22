@@ -85,13 +85,26 @@ unsafe extern "C" {
 #[cfg(target_arch = "x86_64")]
 unsafe extern "C" {
     fn egcl_shared_arity();
+    fn egcl_shared_miss();
+}
+
+/// The shared speculation-miss logger, or 0 on targets without one.
+fn shared_miss_stub() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        egcl_shared_miss as *const () as usize
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        0
+    }
 }
 
 /// The shared wrong-argument-count exit, or 0 on targets without one.
 fn shared_arity_stub() -> usize {
     #[cfg(target_arch = "x86_64")]
     {
-        egcl_shared_arity as usize
+        egcl_shared_arity as *const () as usize
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -278,7 +291,8 @@ struct Execution {
     deopts: usize,
     // Shared wrong-argument-count exit (egcl_shared_arity on x86-64).
     arity_stub: usize,
-    context: *mut std::ffi::c_void,
+    // Shared speculation-miss logger (egcl_shared_miss on x86-64).
+    miss_stub: usize,
     prepare: unsafe extern "C" fn(*mut Execution, usize) -> usize,
     capture: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize),
     restore: unsafe extern "C" fn(*mut Execution) -> *const usize,
@@ -347,6 +361,7 @@ struct Execution {
     // first. Null unless a poll has re-entered Lisp.
     boundary: *const crate::walk::Boundary,
     numbers: *mut std::ffi::c_void,
+    context: *mut std::ffi::c_void,
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
     interrupted: AtomicBool,
@@ -395,6 +410,7 @@ const _: () = {
     assert!(offset_of!(Execution, arithmetic) == EXEC_ARITHMETIC as usize);
     assert!(offset_of!(Execution, deopts) == EXEC_DEOPTS as usize);
     assert!(offset_of!(Execution, arity_stub) == EXEC_ARITY_STUB as usize);
+    assert!(offset_of!(Execution, miss_stub) == EXEC_MISS_STUB as usize);
     assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
     assert!(offset_of!(Execution, poll_requested) == EXEC_POLL_REQUESTED as usize);
     assert!(offset_of!(Execution, host_fp) == EXEC_HOST_FP as usize);
@@ -3192,6 +3208,7 @@ impl Window {
             arithmetic,
             deopts: 0,
             arity_stub: shared_arity_stub(),
+            miss_stub: shared_miss_stub(),
             numbers: std::ptr::from_mut(&mut self.numbers).cast(),
             context: context
                 .as_mut()
