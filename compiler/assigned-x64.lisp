@@ -296,7 +296,9 @@
       ;; The framed arity check already branched to this exit (see
       ;; *COVERED-MISS-LABEL*). Emit nothing here.
       (return-from encode-guarded-operation
-        (list egcl.abi::*covered-miss-label* nil (third key) recipe)))
+        (let ((stub (literal-resume-stub core op (list egcl.abi::*covered-miss-label* nil (third key) recipe))))
+          (setf egcl.abi::*covered-exit-id* (if (fifth stub) (car (fifth stub)) (third key)))
+          stub)))
     (flet ((move (dst src)
              (encode-assigned-move c (core-function-homes core) load store dst src))
            (branch (cc target)
@@ -447,9 +449,7 @@
 (defun x64-helper-miss (c &optional site double)
   ;; Noncollecting compiler service. All tagged operands are back in
   ;; T1 homes. A PC in this code body identifies the exact version even
-  ;; after redefinition. There is no Lisp argument buffer in mode 3.
-  (egcl.abi::octets c #x4c #x89 #xff #xbe egcl.abi::+install-helper-miss+ 0 0 0
-                      #x48 #x8d #x15 0 0 0 0) ; LEA RDX,[RIP]
+  ;; after redefinition: the shared logger passes its return address.
   ;; Zero denotes an unsampled miss. A Core ID must still match a
   ;; sampled operation in the exact T1 owner to qualify for retry.
   ;; RCX carries the assumption above the unchanged 32-bit Core ID.
@@ -459,11 +459,45 @@
          (egcl.abi::little c 1 4))
         (site (egcl.abi::octets c #xb9) (egcl.abi::little c site 4))
         (t (egcl.abi::octets c #x31 #xc9)))
-  (egcl.abi::octets c #x41 #xff #x97)
-  (egcl.abi::little c egcl.abi::+exec-install-code+ 4))
+  (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-miss-stub+)) ; CALL [R15+disp8]
+
+(defvar *literal-resumes* t
+  "Let a guard whose literal comes from the preceding CONSTANT resume T1
+before that constant, which then reloads the literal itself.")
+
+(defun literal-resume-stub (core op stub)
+  ;; Only for the covered exit. An exit reached by a tag or overflow
+  ;; branch must resume the operation whose record precedes the branch.
+  ;; STUB is (fail repair id recipe). An immediate + or - guard whose
+  ;; literal is produced by the Core operation just before it can resume
+  ;; T1 at that CONSTANT instead: the state is the same except that the
+  ;; literal's home is not yet written, and T1 writes it. The exit then
+  ;; skips materializing the literal. ID still names the guard, for the
+  ;; miss log. The fifth element is (resume-id . recipe without the
+  ;; literal), used only by the ordinary exit; clones and inline exits
+  ;; join exits that resume at the guard and keep the full recipe.
+  (let* ((inst (machine-op-source op))
+         (literal (and *literal-resumes* (machine-op-immediate op)
+                       (null (rest (machine-op-inputs op)))
+                       (find-if (lambda (name)
+                                  (let ((origin (ssa-name-origin name)))
+                                    (and (instruction-p origin)
+                                         (eq :constant (instruction-op origin)))))
+                                (tagged-operands (instruction-inputs inst)))))
+         (constant (and literal (ssa-name-origin literal)))
+         (ids (mapcar #'first (core-function-operations core)))
+         (at (and constant (position (instruction-id constant) ids))))
+    (if (and at (eql (nth (1+ at) ids) (instruction-id inst)))
+        (destructuring-bind (fail repair id recipe) stub
+          (let ((home (ssa-name-variable literal))
+                (copy (copy-frame-recipe recipe)))
+            (setf (frame-recipe-sources copy)
+                  (remove home (frame-recipe-sources recipe) :key #'first))
+            (list fail repair id recipe (cons (instruction-id constant) copy))))
+        stub)))
 
 (defun emit-guard-exit (stub cfg c load store inline-encoder exits return-roots &optional helper-backoff)
-  (destructuring-bind (fail repair id recipe) stub
+  (destructuring-bind (fail repair id recipe &optional resume) stub
     ;; Only overflow can have destroyed a live input. Tag misses
     ;; arrive with both originals intact and must skip this repair.
     (when repair
@@ -480,14 +514,18 @@
              (egcl.abi::octets c #xe9)
              (egcl.abi::reference c 0 (gethash source exits)))
             (t
-             (restore-tagged-homes c core recipe load store)
-             ;; The T1 walker scans every home. Fill holes only after
-             ;; restoring all sources (including spills and registers).
-             (when return-roots
-               (x64-clear-recovery-holes c (core-function-homes core) recipe))
-             (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
-             (when helper-backoff (x64-helper-miss c id))
-             (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))))
+             ;; A shared exit label must resume at the guard itself.
+             (let* ((shared (gethash id exits))
+                    (recipe (if (and resume (not shared)) (cdr resume) recipe)))
+               (restore-tagged-homes c core recipe load store)
+               ;; The T1 walker scans every home. Fill holes only after
+               ;; restoring all sources (including spills and registers).
+               (when return-roots
+                 (x64-clear-recovery-holes c (core-function-homes core) recipe))
+               (when shared (egcl.abi::mark-label c shared))
+               (when helper-backoff (x64-helper-miss c id))
+               (emit-frame-exit c (core-function-homes core) (core-function-minimum core)
+                                (if (and resume (not shared)) (car resume) id) :before)))))))
 
 (defun emit-return-barrier (c core recipe id phase load store &optional results)
   ;; A successful poll or managed call may have invalidated this body.
@@ -3753,6 +3791,7 @@
         (let* ((*prefix-covered-site* covered)
                (egcl.abi::*terminal-jump-site* covered)
                (egcl.abi::*covered-miss-label* (and covered (gensym)))
+               (egcl.abi::*covered-exit-id* nil)
                (egcl.abi::*covered-layout-failure*
                  (lambda ()
                    (error 't2-decline :name (core-function-name core) :site covered

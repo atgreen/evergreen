@@ -129,3 +129,22 @@ egcl_shared_arity:
     pop %rbp
     ret
 .size egcl_shared_arity,.-egcl_shared_arity
+
+// Shared speculation-miss logger for T2 guard exits, reached by
+// CALL [R15+EXEC_MISS_STUB] with RCX = Core site (bit 32: double
+// assumption). The return address identifies the exact code body. The
+// install service is noncollecting; every caller-saved register may
+// change, as for the inline call it replaces. The caller's RSP is 16-byte
+// aligned at its CALL, as for that inline call.
+.text
+.global egcl_shared_miss
+.type egcl_shared_miss,@function
+egcl_shared_miss:
+    mov (%rsp),%rdx
+    mov %r15,%rdi
+    mov $EGCL_INSTALL_HELPER_MISS,%esi
+    sub $8,%rsp
+    call *EGCL_EXEC_INSTALL_CODE(%r15)
+    add $8,%rsp
+    ret
+.size egcl_shared_miss,.-egcl_shared_miss

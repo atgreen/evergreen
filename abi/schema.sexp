@@ -29,7 +29,7 @@
  (exec-nil 32) (exec-cons-next 40) (exec-cons-end 48)
  (exec-type-error 56) (exec-storage-error 64) (exec-number-error 72)
  (exec-poll 80) (exec-poll-requested 343) (exec-host-fp 88)
- (exec-arithmetic 96) (exec-deopts 104) (exec-arity-stub 112)
+ (exec-arithmetic 96) (exec-deopts 104) (exec-arity-stub 112) (exec-miss-stub 120)
  (exec-prepare 128) (exec-capture 136) (exec-restore 144)
  ;; Chain starts with direct-mapped pairs of symbol index + 1 and global address.
  (global-read-slots 8) (global-read-stride 16) (global-read-address 8)
