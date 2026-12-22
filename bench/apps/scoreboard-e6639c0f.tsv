@@ -1,0 +1,39 @@
+implementation	benchmark	status	seconds	runs	version	egcl_commit	platform	warmups	session
+egcl	idle	ok	0.20844360099999903	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	0	cold
+sbcl	idle	ok	0.004981294000572234	3	SBCL 2.6.11-2.fc44		Linux x86-64	0	cold
+egcl	fib	ok	0.016433832999609876	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	fib	ok	0.03374994499972672	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	tak	ok	0.03072458800033928	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	tak	ok	0.04505094799969811	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	sort	ok	0.36645769999995537	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	sort	ok	0.32275422899965633	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	hash	ok	0.14470009399974515	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	hash	ok	0.09593231600047147	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	babel	ok	0.12015798599986738	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	64	warm
+sbcl	babel	ok	0.05202021800050716	3	SBCL 2.6.11-2.fc44		Linux x86-64	64	warm
+egcl	compile-alexandria	ok	0.6450236890004817	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	0	cold
+sbcl	compile-alexandria	ok	0.5735493069996664	3	SBCL 2.6.11-2.fc44		Linux x86-64	0	cold
+egcl	compile-ironclad	ok	15.389174986999933	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	0	cold
+sbcl	compile-ironclad	ok	55.436155194000094	3	SBCL 2.6.11-2.fc44		Linux x86-64	0	cold
+egcl	ppcre	ok	0.6025469300002442	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	152	warm
+sbcl	ppcre	ok	0.1695095160002893	3	SBCL 2.6.11-2.fc44		Linux x86-64	152	warm
+egcl	json	ok	2.225886447999983	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	24	warm
+sbcl	json	ok	1.245963723999921	3	SBCL 2.6.11-2.fc44		Linux x86-64	24	warm
+egcl	brightness	ok	0.011440064999987953	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	30	warm
+sbcl	brightness	ok	0.3282399899999291	3	SBCL 2.6.11-2.fc44		Linux x86-64	30	warm
+egcl	mix	ok	0.029546206000304664	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	mix	ok	0.06944618499983335	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	floats	ok	0.004502224000134447	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	floats	ok	0.012809135999304999	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	compile-ppcre	ok	1.266345162000107	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	0	cold
+sbcl	compile-ppcre	ok	1.463826293999773	3	SBCL 2.6.11-2.fc44		Linux x86-64	0	cold
+egcl	log	ok	0.20246827400023903	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	160	warm
+sbcl	log	ok	0.05802700000003824	3	SBCL 2.6.11-2.fc44		Linux x86-64	160	warm
+egcl	compression	ok	0.3487664579997727	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	230	warm
+sbcl	compression	ok	0.08153561699964484	3	SBCL 2.6.11-2.fc44		Linux x86-64	230	warm
+egcl	filter	ok	0.0031333609995272127	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	12	warm
+sbcl	filter	ok	0.010514662999412394	3	SBCL 2.6.11-2.fc44		Linux x86-64	12	warm
+egcl	restarts	ok	0.004117699000744324	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	64	warm
+sbcl	restarts	ok	0.002489442999831226	3	SBCL 2.6.11-2.fc44		Linux x86-64	64	warm
+egcl	package-search	ok	0.13034296500063647	3	Evergreen Common Lisp 0.1.0 (R1 preview)	e6639c0f5a2be4623f497652338342fc05e4a9be	Linux x86-64	80	warm
+sbcl	package-search	ok	0.010753519999525452	3	SBCL 2.6.11-2.fc44		Linux x86-64	80	warm
