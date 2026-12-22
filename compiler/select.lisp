@@ -416,6 +416,13 @@ instead of a second input. Bound for helper compilations.")
                                         (lhs (list (second inputs)))
                                         (t inputs))
                           :immediate mask :outputs outputs :clobbers '(:slow-arithmetic :flags))))
+      ((and (eq target :x64) (member op '(:call :invoke :save-call :forward-call)))
+       ;; A Lisp call: register arguments by parallel move (the fixed
+       ;; transfer), stack arguments and INVOKE's callable from homes, the
+       ;; primary result in RAX. A collecting callee may move any object,
+       ;; and return maps name only stack slots, so every register dies.
+       (make-machine-op :source inst :opcode :call :inputs inputs :outputs outputs
+                        :clobbers '(:all)))
       (t
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.
@@ -610,7 +617,7 @@ instead of a second input. Bound for helper compilations.")
                   when (member :single-scratch (machine-op-clobbers selected))
                     do (unless singles (setf singles (make-hash-table)))
                        (setf (gethash (instruction-id inst) singles) selected)
-                  unless (member (machine-op-opcode selected) '(:template :leaf :generic-arithmetic))
+                  unless (member (machine-op-opcode selected) '(:template :call :leaf :generic-arithmetic))
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (demote-barrier-loop-stores blocks regions target analysis guard-fixnums)
