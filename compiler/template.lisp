@@ -1044,8 +1044,10 @@ a matching count and falls through into the arity stub otherwise.")
       fallback))
 
 (defvar *selected-call* nil
-  "While the optimizing tier encodes a plain named call: its transfer
-label, callable slot, destination home and argument homes.")
+  "While the optimizing tier encodes a plain call: its transfer label,
+callable slot (INVOKE: the callable's home), destination home, argument
+homes, a function loading the callable for INVOKE, and one recording a
+symbol-miss stub.")
 
 (defun emit-named-dispatch (c slot transfer &optional frame site selected)
   (octets c #x48 #x8b #x05)
@@ -3131,13 +3133,18 @@ label, callable slot, destination home and argument homes.")
             (:selected
              (assert (and (not *profile-t1*)
                           (member op '(:add :sub :rational-product :logand :aref :store :svref :copy :constant
-                                       :word-inline :call))))
-             (if (eq op :call)
-                 ;; A plain named call encoded by the optimizing tier. The
-                 ;; return map and after-call resume follow as for any call.
+                                       :word-inline :call :invoke))))
+             (if (member op '(:call :invoke))
+                 ;; A plain call encoded by the optimizing tier. The return
+                 ;; map and after-call resume follow as for any call. INVOKE
+                 ;; also gets the guarded callable load (at the width
+                 ;; INVOKE-GUARD checks) and the shared symbol-miss stubs.
                  (destructuring-bind (dst slot &rest inputs) operands
                    (check-type slot (unsigned-byte 32))
-                   (let ((*selected-call* (list transfer slot dst inputs)))
+                   (let ((*selected-call*
+                           (list transfer slot dst inputs
+                                 (lambda () (wide-home #x8b 0 slot))
+                                 (lambda (miss entry) (push (cons miss entry) symbol-calls)))))
                      (funcall encoder replacement c #'load-home #'store-home)))
                  (funcall encoder replacement c #'load-home #'store-home)))
             (:label
