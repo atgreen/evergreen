@@ -2948,8 +2948,8 @@ before that constant, which then reloads the literal itself.")
   "Encode plain named calls in the optimizing tier, not the shared template.")
 
 (defun plain-call-sites (machine excluded)
-  ;; Sites plus named calls and INVOKEs, including stack arguments. Self dispatch,
-  ;; reader guards, borrowed aggregates and resident reads keep the
+  ;; Sites plus named calls (including self calls) and INVOKEs, with stack
+  ;; arguments. Reader guards, borrowed aggregates and resident reads keep the
   ;; template's call paths, as do saved-packet and forward calls.
   (let ((sites (machine-function-sites machine)))
     (if (or excluded (not *direct-plain-calls*) egcl.abi::*profile-t1*)
@@ -3144,7 +3144,7 @@ before that constant, which then reloads the literal itself.")
            (encode-plain-call (op c load store)
              ;; Arguments by the fixed transfer, the argument count in
              ;; RCX, then the callable's entry through its binding.
-             (destructuring-bind (transfer slot dst inputs load-callable symbol-miss frame)
+             (destructuring-bind (transfer slot dst inputs load-callable symbol-miss frame self-call)
                  egcl.abi::*selected-call*
                (let* ((inst (machine-op-source op)) (id (instruction-id inst))
                       (invoke (eq :invoke (instruction-op inst)))
@@ -3166,7 +3166,7 @@ before that constant, which then reloads the literal itself.")
                        (funcall symbol-miss miss entry)
                        (egcl.abi::mark-label c entry)
                        (egcl.abi::emit-callable-dispatch c transfer cleanup))
-                     (progn
+                     (unless (funcall self-call)
                        ;; A promoted resident caller can be more than 2 GiB
                        ;; from the binding. Reserve the ten-byte load's bytes.
                        (when helper-backoff (egcl.abi::octets c #x0f #x1f #x00))
@@ -3801,7 +3801,7 @@ before that constant, which then reloads the literal itself.")
          frame-words
          placed
          (core-function-minimum core) (core-function-rest-p core)
-         (plain-call-sites machine (or direct reader-guard borrow-aggregate egcl.abi::*resident-read-slot*))
+         (plain-call-sites machine (or reader-guard borrow-aggregate egcl.abi::*resident-read-slot*))
          #'encode layout #'shuffle (move-schedule-leaves schedule)
          early
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
