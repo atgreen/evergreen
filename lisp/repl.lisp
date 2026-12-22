@@ -13,6 +13,7 @@
       (dolist (item (fourth row))
         (when (second item)
           (setf (gethash (cdddr item) (%registry-homes *registry*)) pkg))
+        (setf (%package-present-snapshot pkg) nil)
         (setf (gethash (first item) (%package-entries pkg)) (cddr item))))))
 
 (declaim (special * ** *** *standard-output* *transcript* *reader-package*))

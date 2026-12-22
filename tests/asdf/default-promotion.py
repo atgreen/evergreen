@@ -543,6 +543,23 @@ def check_saved_cells(work, call, dump, disabled, promoted):
     assert call("(catch 'out (bind-sample (list 43) (lambda () (egcl-ext:gc :full t) "
                 "(throw 'out (read-sample)))))") == "(43)"
     assert call("(list *print-base* *sample-cell*)") == "(10 7)"
+    # LET* can bind consecutive current values in one helper. Check the
+    # saved and promoted code across relocation and a nonlocal transfer.
+    assert call("(defvar *second-cell* 13)") == "*SECOND-CELL*"
+    (work / "current-scope.lisp").write_text(
+        "(declaim (special *sample-cell* *second-cell*))\n"
+        "(defun current-scope (fn) (let* ((*sample-cell* *sample-cell*) "
+        "(*second-cell* *second-cell*)) (funcall fn)))\n")
+    assert call('(load (compile-file "current-scope.lisp" :verbose nil))') == "T"
+    assert call("(dotimes (i 12000) (current-scope #'read-sample))") == "NIL"
+    if not disabled:
+        promoted("current-scope")
+    assert call("(let ((*sample-cell* (list 19))) (list (catch 'out (current-scope "
+                "(lambda () (incf *second-cell*) (egcl-ext:gc :full t) "
+                "(throw 'out (list *sample-cell* *second-cell*))))) "
+                "*sample-cell* *second-cell*))") == "(((19) 14) (19) 13)"
+    assert call("(progv '(*second-cell*) nil (handler-case (current-scope #'read-sample) "
+                "(unbound-variable (c) (cell-error-name c))))") == "*SECOND-CELL*"
     # Saved imports and live references both observe changes after
     # compilation, including unbound slots in an enclosing PROGV.
     (work / "saved-cell.lisp").write_text(

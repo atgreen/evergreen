@@ -1770,6 +1770,23 @@ false.")
     (reference c 0 transfer)
     (when done (mark-label c done))))
 
+(defun emit-bind-current (c symbols homes transfer)
+  ;; The helper is noncollecting. Keep the argument array on the native
+  ;; stack only until the ordinary, traced binding records take over.
+  (let ((count (length symbols)))
+    (assert (<= 2 count +progv-list-limit+))
+    (when (oddp count) (octets c #x48 #x83 #xec 8))
+    (dolist (home (reverse symbols))
+      (assert (<= 0 home (1- homes)))
+      (octets c #xff #xb5)
+      (little c (* -8 (1+ home)) 4))
+    (emit-control-call c +ctrl-bind-current+ count
+                       (lambda () (octets c #x49 #x89 #xe0))) ; mov r8,rsp
+    (octets c #x48 #x81 #xc4)
+    (little c (* 16 (ceiling count 2)) 4)
+    (octets c #x49 #x83 #x7f +exec-pending+ 0 #x0f #x85)
+    (reference c 0 transfer)))
+
 (defun emit-fixnum-hash (c)
   ;; RAX holds the tagged word. Mix high and low bits before taking
   ;; the upper half of the second product, as in runtime key_operation.
@@ -3400,6 +3417,24 @@ false.")
             ((:format :key-call :process-env :install-code :symbol-cell)
              (destructuring-bind (dst plan &rest inputs) operands
                (cond
+                 ((and (eq op :format) (eql plan 1) (= (length inputs) 2))
+                  ;; Unescaped heap symbols already own their name. Image
+                  ;; symbols have a shorter header and need the text helper.
+                  (let ((slow (fresh-label)) (done (fresh-label)))
+                    (load-home 0 (second inputs))
+                    (emit #x49 #x3b #x47 +exec-nil+)
+                    (branch #x85 slow)
+                    (load-home 0 (first inputs))
+                    (check-rax-tag c +heap-tag+ slow)
+                    (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +symbol-layout+)
+                    (branch #x85 slow)
+                    (emit #x83 #x78 (ldb (byte 8 0) (- 4 +heap-tag+)) 6)
+                    (branch #x85 slow)
+                    (emit #x48 #x8b #x40 (- 16 +heap-tag+))
+                    (branch nil done)
+                    (mark-label c slow)
+                    (emit-buffer-call c +exec-format+ plan inputs homes transfer)
+                    (mark-label c done)))
                  ((and (eq op :key-call) (eql plan 5) (= (length inputs) 2))
                   ;; Dividing tagged fixnums gives an already tagged remainder.
                   ;; The divisor is a nonzero even constant, so even MIN / -1
@@ -3568,6 +3603,10 @@ false.")
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
                (when (eq op :read-special) (store-home home 0))))
+            (:bind-current
+             (destructuring-bind (dst &rest symbols) operands
+               (emit-bind-current c symbols homes transfer)
+               (store-home dst 0)))
             (:try-rebind
              (destructuring-bind (dst vals names) operands
                (emit-control-call c +ctrl-try-rebind+ nil
@@ -3844,6 +3883,7 @@ false.")
         (mark-label c (body-code-entry-arity c))
         (if (or landings (find :bind-special operations :key #'second)
                 (find :bind-symbol operations :key #'second)
+                (find :bind-current operations :key #'second)
                 (find :bind-lists operations :key #'second)
                 (find :bind-progv operations :key #'second))
             (emit-arity-signal c)
@@ -3852,6 +3892,7 @@ false.")
             (octets c #x41 #xff #x67 +exec-arity-stub+)))
       (let* ((dynamic (or landings (find :bind-special operations :key #'second)
                           (find :bind-symbol operations :key #'second)
+                          (find :bind-current operations :key #'second)
                           (find :bind-lists operations :key #'second)
                           (find :bind-progv operations :key #'second)))
              ;; A body with no call, poll or other transfer branch needs

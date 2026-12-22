@@ -235,27 +235,21 @@
     (unless (and (symbolp name) types
                  (every (lambda (type) (member type '(:internal :external :inherited))) types))
       (error "Invalid WITH-PACKAGE-ITERATOR ~S" form))
-    (flet ((n (name) (standard-name s name)))
-      (let ((entries (gensym "ENTRIES")) (designators (gensym "PACKAGES"))
-            (package (gensym "PACKAGE")) (symbol (gensym "SYMBOL"))
-            (found (gensym "FOUND")) (status (gensym "STATUS")) (entry (gensym "ENTRY")))
-        `(let ((,entries nil) (,designators ,packages))
-           (,(n "DOLIST") (,package (if (,(n "LISTP") ,designators) ,designators
-                                         (list ,designators)))
-            (,(n "SETF") ,package (,(n "FIND-PACKAGE") ,package))
-            (,(n "DO-SYMBOLS") (,symbol ,package)
-             (,(n "MULTIPLE-VALUE-BIND") (,found ,status)
-              (,(n "FIND-SYMBOL") (,(n "SYMBOL-NAME") ,symbol) ,package)
-              (when (and (eq ,found ,symbol) (,(n "MEMBER") ,status ',types))
-                (,(n "PUSH") (list ,symbol ,status ,package) ,entries)))))
-           (,(n "SETF") ,entries (,(n "NREVERSE") ,entries))
-           (,(n "MACROLET")
-            ((,name ()
-              '(if ,entries
-                   (let ((,entry (,(n "POP") ,entries)))
-                     (,(n "VALUES") t (car ,entry) (car (cdr ,entry)) (car (cdr (cdr ,entry)))))
-                   (,(n "VALUES") nil nil nil nil))))
-            ,@body))))))
+    (let ((entries (gensym "ENTRIES")) (entry (gensym "ENTRY"))
+          (status (gensym "STATUS")) (package (gensym "PACKAGE"))
+          (snapshot (intern "%PACKAGE-ITERATOR" (world-package-library (session-world s))))
+          (values (standard-name s "VALUES")))
+      `(let ((,entries (,snapshot ,packages
+                         ,@(loop for type in '(:internal :external :inherited)
+                                 collect (not (null (member type types)))))))
+         (,(standard-name s "MACROLET")
+          ((,name ()
+            ;; One final VALUES lets MULTIPLE-VALUE-BIND consume the
+            ;; requested results directly. CAR and CDR of NIL stay NIL.
+            '(let* ((,entry ,entries) (,status (cdr ,entry)) (,package (cdr ,status)))
+               (setq ,entries (cdr ,package))
+               (,values (if ,entry t nil) (car ,entry) (car ,status) (car ,package)))))
+          ,@body)))))
 
 (defun expand-case (s form env)
   (destructuring-bind (op keyform &rest clauses) form

@@ -337,7 +337,7 @@
       (error 'file-error :pathname (pathname namestring))))
 
 (defstruct (%package (:constructor %new (canonical aliases uses index shadows)) (:copier nil))
-  canonical aliases uses index shadows users)
+  canonical aliases uses index shadows users present-snapshot)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
   names home-index packages docs pending macro-query standard-macros adopted-keyword-p
@@ -534,6 +534,7 @@
            (symbol (%new-symbol key (%package-canonical pkg)))
            (status (if (eq pkg (find-package "KEYWORD")) :external :internal)))
       (setf (gethash symbol (%registry-homes *registry*)) pkg)
+      (setf (%package-present-snapshot pkg) nil)
       (setf (gethash key (%package-entries pkg)) (cons status symbol))
       (values symbol nil))))
 
@@ -1027,6 +1028,7 @@
         (setf uses (cdr uses))))
     (%note-keyword-edit pkg)
     (%detach pkg symbol)
+    (setf (%package-present-snapshot pkg) nil)
     (remhash name (%package-entries pkg))))
 
 (defun %check-users (pkg name symbol)
@@ -1061,6 +1063,7 @@
     (when (and local (eq (cdr local) symbol) (eq (car local) :external))
       (setf status :external))
     (%adopt pkg symbol)
+    (setf (%package-present-snapshot pkg) nil)
     (setf (gethash (symbol-name symbol) entries) (cons status symbol))
     (when (or (eq mode :shadow) (eq mode :shadowing-import))
       (unless (member symbol (%package-shadows pkg))
@@ -1100,6 +1103,7 @@
           (when (eq status :external) (push (gethash name (%package-entries pkg)) pending)))))
     ;; A local entry stays present. Users consult its status on every lookup.
     (%note-keyword-edit pkg)
+    (setf (%package-present-snapshot pkg) nil)
     (dolist (entry pending) (%write-car entry :internal)))
   t)
 
@@ -1131,6 +1135,7 @@
           (when (eq pkg (symbol-package symbol))
             (%change-home symbol nil)
             (remhash symbol (%registry-homes *registry*))))))
+    (setf (%package-present-snapshot pkg) nil)
     (clrhash entries)
     (loop for alias in (%package-aliases pkg) do (remhash alias names))
     (remhash (%package-canonical pkg) names)
@@ -1229,16 +1234,39 @@
     pkg))
 
 (defun %package-symbols (designator external &optional present)
+  (%collect-symbols (%resolve designator) (not external) t (not (or external present)) nil nil))
+
+(defun %package-iterator (designators internal external inherited)
+  ;; Flat triples retain the status observed before the body runs.
+  ;; Each iterator owns its cursor. The list cells are never modified.
+  (let ((result nil))
+    (dolist (pkg (if (listp designators) (reverse designators) (list designators)) result)
+      (setf result (%iterator-entries (%resolve pkg) internal external inherited result)))))
+
+(defun %iterator-entries (pkg internal external inherited result)
+  (if (%thread-op 24)
+      (%call-with-registry-lock
+       (lambda () (%collect-symbols pkg internal external inherited t result)))
+      (%collect-symbols pkg internal external inherited t result)))
+
+(defun %collect-symbols (pkg internal external inherited triples result)
   ;; Iteration order is unspecified. Keep a private list so the loop body
   ;; can unintern the current symbol without disturbing the traversal.
-  (let* ((pkg (%resolve designator)) (entries (%package-entries pkg))
-         (local (%table-values entries)) (result nil))
+  (let* ((entries (%package-entries pkg))
+         ;; Reuse only an immutable tail containing all present entries.
+         ;; Inherited names always consult the live package graph.
+         (cache (and triples internal external (null result)))
+         (saved (and cache (%package-present-snapshot pkg)))
+         (local (when (and (not saved) (or internal external)) (%table-values entries))))
     ;; Each present name occurs exactly once, including imported symbols.
     (dotimes (i (length local))
       (let ((entry (svref local i)))
-        (when (or (not external) (eq (car entry) :external))
+        (when (if (eq (car entry) :external) external internal)
+          (when triples (push pkg result) (push (car entry) result))
           (push (cdr entry) result))))
-    (let ((uses (unless (or external present) (%package-uses pkg))))
+    (cond (saved (setf result saved))
+          (cache (setf (%package-present-snapshot pkg) result)))
+    (let ((uses (when inherited (%package-uses pkg))))
       ;; A present name masks every inherited binding of that name.
       ;; Multiple parents may re-export the same symbol.
       (when uses
@@ -1251,6 +1279,7 @@
                              (not (and seen (gethash symbol seen)))
                              (not (gethash (symbol-name symbol) entries)))
                     (when seen (setf (gethash symbol seen) t))
+                    (when triples (push pkg result) (push :inherited result))
                     (push symbol result)))))))))
     result))
 

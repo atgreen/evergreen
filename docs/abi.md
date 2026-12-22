@@ -1055,6 +1055,14 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 80 adds CTRL_BIND_CURRENT (20) on x86-64. R8 points
+to RCX live tagged symbol words on the native stack. The helper reads
+up to 32 current values without polling. Success returns a non-NIL
+value and installs one ordinary binding per symbol, in order. NIL
+requests the original LET* code with no bindings installed. The slow
+path handles unbound variables and keyword adoption. Rebuild images
+and FASLs.
+
 Primitive version 79 adds key helper mode 5 for MOD of two tagged
 fixnums with a nonzero divisor. The result is a tagged fixnum, zero
 or of the same sign as the divisor. x86-64 templates inline this

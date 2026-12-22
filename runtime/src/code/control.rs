@@ -289,7 +289,16 @@ impl<'a> Chain<'a> {
     }
 
     fn forget_fresh(&mut self, symbol: usize, previous: usize) {
-        self.movable_reads[(symbol / ALIGNMENT as usize) % MOVABLE_READ_SLOTS as usize] = [0; 2];
+        let slot = (symbol / ALIGNMENT as usize) % MOVABLE_READ_SLOTS as usize;
+        // An empty, valid bucket proves the next read can go directly
+        // to the atomic global cell. Never cache the global value itself.
+        if self.movable_reads[slot][0] == symbol {
+            self.movable_reads[slot] = if previous == 0 && self.fresh_heads.is_some() {
+                [symbol, RESERVED_TAG as usize]
+            } else {
+                [0; 2]
+            };
+        }
         if let Some(heads) = &mut self.fresh_heads {
             let head = &mut heads[Self::fresh_bucket(symbol)];
             debug_assert_eq!(*head, self.records.len() + 1);
@@ -299,7 +308,7 @@ impl<'a> Chain<'a> {
 
     /// BASE is the untagged address of a live heap object. Its header
     /// is immutable until the next safepoint, even in a thread team.
-    unsafe fn has_symbol_header(base: usize) -> bool {
+    pub(super) unsafe fn has_symbol_header(base: usize) -> bool {
         let header = unsafe { std::ptr::with_exposed_provenance::<usize>(base).read() };
         crate::verify::header(SYMBOL_LAYOUT, 6).ok() == Some(header as u64)
     }
@@ -473,6 +482,25 @@ impl<'a> Chain<'a> {
         self.records.last().is_some_and(|r| r.owner == owner)
     }
 
+    // No packet or landing work separates consecutive movable bindings
+    // with the same owner and saved depth.
+    #[inline]
+    fn pop_fresh(&mut self, owner: usize, depth: Option<usize>) -> bool {
+        let Some(Record { owner: frame, depth: saved, kind: Kind::Fresh { pair, previous }, .. }) =
+            self.records.last()
+        else {
+            return false;
+        };
+        if *frame != owner || depth.is_some_and(|d| d != *saved) {
+            return false;
+        }
+        let (symbol, previous) = (pair[0], *previous);
+        self.records.pop();
+        self.forget_fresh(symbol, previous);
+        true
+    }
+
+    #[inline(never)]
     fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
         while self.records.last().is_some_and(|r| r.owner == owner) {
             let mut r = self.records.pop().unwrap();
@@ -480,7 +508,10 @@ impl<'a> Chain<'a> {
             match r.kind {
                 Kind::Binding(undo) => self.bindings.restore(undo),
                 Kind::Progv => {}
-                Kind::Fresh { pair, previous } => self.forget_fresh(pair[0], previous),
+                Kind::Fresh { pair, previous } => {
+                    self.forget_fresh(pair[0], previous);
+                    while self.pop_fresh(owner, Some(r.depth)) {}
+                }
                 Kind::Lexical { tags, .. }
                     if *pending >= GO_BASE && self.target == self.records.len() =>
                 {
@@ -562,6 +593,30 @@ fn movable_bindings_skip_control_frames_and_restore_shadowed_values() {
     chain.unwind(1, &mut pending, &mut packets);
     assert_eq!(chain.fresh_heads, Some([0; FRESH_BUCKETS]));
     assert_eq!(chain.fresh_cell(name), None);
+}
+
+#[test]
+fn fresh_pop_only_caches_a_proven_global() {
+    let mut chain = Chain::default();
+    let name = HEAP_TAG as usize + ALIGNMENT as usize;
+    chain.index_fresh();
+    for depth in [0, 1, 1] {
+        let kind = chain.bind_fresh(name, 42);
+        chain.records.push(Record { owner: 1, depth, landing: 0, kind });
+    }
+    assert!(!chain.pop_fresh(2, None));
+    assert!(chain.pop_fresh(1, Some(1)));
+    assert_eq!(chain.movable_reads[1], [0; 2]);
+    assert!(chain.pop_fresh(1, Some(1)));
+    assert!(!chain.pop_fresh(1, Some(1)));
+    chain.remember_read(name, Some(42));
+    assert!(chain.pop_fresh(1, None));
+    assert_eq!(chain.movable_reads[1], [name, RESERVED_TAG as usize]);
+    chain.invalidate_reads();
+    let kind = chain.bind_fresh(name, 42);
+    chain.records.push(Record { owner: 1, depth: 0, landing: 0, kind });
+    assert!(chain.pop_fresh(1, None));
+    assert_eq!(chain.movable_reads[1], [0; 2]);
 }
 
 #[test]
@@ -948,12 +1003,81 @@ pub(super) unsafe extern "C" fn control(
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if matches!(
         op,
-        CTRL_TRY_REBIND | CTRL_PROGV | CTRL_PROGV_LISTS | CTRL_BIND | CTRL_BIND_SYMBOL | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
+        CTRL_BIND_CURRENT | CTRL_TRY_REBIND | CTRL_PROGV | CTRL_PROGV_LISTS | CTRL_BIND | CTRL_BIND_SYMBOL
+            | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
     ) && super::stack_guard::exhausted()
     {
         exec.pending = exec.storage_error;
         return usize::from(matches!(op, CTRL_CATCH | CTRL_PROTECT));
     }
+    match op {
+        // The record vector normally has spare capacity. In this case
+        // publishing a validated movable binding needs no allocation.
+        CTRL_BIND_SYMBOL if chain.records.len() < chain.records.capacity()
+            && landing & TAG_MASK as usize == HEAP_TAG as usize
+            && unsafe { Chain::has_symbol_header(landing - HEAP_TAG as usize) } =>
+        {
+            let kind = chain.bind_fresh(landing, key);
+            chain.records.push(Record { owner, depth: packets.depth(), landing: 0, kind });
+        }
+        CTRL_UNBIND if chain.pop_fresh(owner, None) => {}
+        CTRL_BIND_CURRENT => return unsafe { bind_current(exec, owner, landing, key) },
+        CTRL_UNWIND => return chain.unwind(owner, &mut exec.pending, packets),
+        _ => return unsafe { control_slow(exec, owner, op, landing, key) },
+    }
+    0
+}
+
+#[inline(never)]
+unsafe fn bind_current(exec: &mut Execution, owner: usize, landing: usize, key: usize) -> usize {
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    if !(2..=PROGV_LIST_LIMIT as usize).contains(&landing)
+        || chain.keyword_adoption.is_none_or(|a| a.load(Ordering::Acquire) != 0)
+    {
+        return exec.nil;
+    }
+    // SAFETY: the x86-64 template has pushed LANDING live Lisp
+    // words in source order. No safepoint occurs in this helper.
+    let names = unsafe {
+        std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<usize>(key), landing)
+    };
+    let mut values = [0; PROGV_LIST_LIMIT as usize];
+    for (&name, value) in names.iter().zip(&mut values) {
+        if name & TAG_MASK as usize != HEAP_TAG as usize
+            || !unsafe { Chain::has_symbol_header(name - HEAP_TAG as usize) }
+        {
+            return exec.nil;
+        }
+        let current = chain.fresh_cell(name).copied().unwrap_or_else(|| {
+            let address = name - HEAP_TAG as usize + SYMBOL_VALUE_OFFSET as usize;
+            let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(address);
+            unsafe { &*cell }.load(Ordering::Acquire)
+        });
+        if current == MARKER_TAG as usize {
+            return exec.nil;
+        }
+        *value = current;
+    }
+    // Fallback performs the original reads in their dynamic
+    // context, including any handlers for an unbound variable.
+    if chain.records.try_reserve(landing).is_err() {
+        return exec.nil;
+    }
+    let depth = packets.depth();
+    for (&symbol, value) in names.iter().zip(values.iter().copied()) {
+        let kind = chain.bind_fresh(symbol, value);
+        chain.records.push(Record { owner, depth, landing: 0, kind });
+    }
+    names[0]
+}
+
+// Keep the PROGV scratch space and transfer machinery off the stack
+// of the frequent single-binding operations.
+#[inline(never)]
+unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usize, key: usize) -> usize {
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     match op {
         CTRL_TRY_REBIND | CTRL_PROGV_LISTS if key & TAG_MASK as usize == LIST_TAG as usize => {
             let current = op == CTRL_TRY_REBIND;
@@ -1130,11 +1254,8 @@ pub(super) unsafe extern "C" fn control(
         CTRL_UNBIND => {
             let r = chain.records.pop().unwrap();
             assert_eq!(r.owner, owner);
-            match r.kind {
-                Kind::Binding(undo) => chain.bindings.restore(undo),
-                Kind::Fresh { pair, previous } => chain.forget_fresh(pair[0], previous),
-                _ => unreachable!(),
-            }
+            let Kind::Binding(undo) = r.kind else { unreachable!() };
+            chain.bindings.restore(undo);
         }
         CTRL_CATCH | CTRL_PROTECT => {
             if chain.records.try_reserve(1).is_err()
@@ -1227,7 +1348,6 @@ pub(super) unsafe extern "C" fn control(
             exec.pending = token;
             return token;
         }
-        CTRL_UNWIND => return chain.unwind(owner, &mut exec.pending, packets),
         _ => unreachable!(),
     }
     0

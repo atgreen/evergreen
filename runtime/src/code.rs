@@ -670,6 +670,17 @@ unsafe extern "C" fn key_operation(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     match (mode, args) {
         (0, &[key]) if key & 1 == 0 => crate::data::fixnum_hash(key),
+        (0, &[key])
+            if key & TAG_MASK as usize == HEAP_TAG as usize
+                && unsafe { control::Chain::has_symbol_header(key - HEAP_TAG as usize) } =>
+        {
+            // A symbol cannot be numeric or a newly allocated cons.
+            // Keep the same identity hash across GC and core restoration.
+            let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+            let mut hash = DefaultHasher::new();
+            heap.assign_hash(key).hash(&mut hash);
+            (hash.finish() as u32 as usize + 1) << 1
+        }
         (0, &[key]) => {
             let mut hash = DefaultHasher::new();
             if let Some(value) = unsafe { exact(key) } {

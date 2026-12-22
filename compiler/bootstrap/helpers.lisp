@@ -1048,6 +1048,13 @@
       (setf (gethash (intern "%PACKAGE-SYMBOLS" (world-package-library w)) (session-helpers s))
             (lambda (pkg external &optional present)
               (target-package-symbols w pkg external present)))
+      ;; Compile-time iteration must respect the target keyword registry.
+      (setf (gethash (intern "%PACKAGE-ITERATOR" (world-package-library w)) (session-helpers s))
+            (lambda (names internal external inherited)
+              (let ((result nil))
+                (dolist (name (if (listp names) (reverse names) (list names)) result)
+                  (setf result (target-package-entries w (required-target-package w name)
+                                                       internal external inherited result))))))
       (setf (gethash (intern "%STORE-DOCUMENTATION" (world-package-library w)) (session-helpers s))
             (lambda (object kind value) (store-target-documentation w object kind value)))
       (helper "GET" #'get)

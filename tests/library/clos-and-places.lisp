@@ -157,3 +157,10 @@
 (list (hist-pair 2 :other) (hist-pair 2 :x))
 (progn (defgeneric hist-fn (x y)) (defmethod hist-fn ((x function) y) :function) (defmethod hist-fn ((x generic-function) y) :generic) t)
 (list (hist-fn #'hist-fn nil) (hist-fn #'1+ nil) (hist-fn #'hist-pair nil))
+;;; Warm an ordinary function receiver, then vary the function and the method set.
+(progn (defgeneric warm-call (fn arg &key bias)) (defmethod warm-call ((fn t) arg &key bias) (declare (ignore bias)) :other) (defmethod warm-call ((fn function) arg &key (bias 0)) (+ bias (funcall fn arg))) (defmethod warm-call ((fn generic-function) arg &key bias) (declare (ignore bias)) :generic) t)
+(let* ((n 3) (f (lambda (x) (+ n x)))) (dotimes (i 80) (assert (= (+ i n) (warm-call f i)))) (list (warm-call f 2) (warm-call f 2 :bias 7) (warm-call #'1- 2) (warm-call #'hist-fn 2) (warm-call :x 2)))
+(progn (defmethod warm-call ((fn function) arg &key bias) (declare (ignore bias)) (list :replaced (call-next-method))) t)
+(let ((f (lambda (x) x))) (dotimes (i 80) (warm-call f i)) (warm-call f 2))
+(progn (defmethod warm-call ((fn function) (arg (eql :special)) &key bias) (declare (ignore bias)) :exact) t)
+(let ((f (lambda (x) x))) (dotimes (i 80) (warm-call f i)) (list (warm-call f 2) (warm-call f :special)))
