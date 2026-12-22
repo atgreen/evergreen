@@ -1010,6 +1010,9 @@
 (defvar *terminal-jump-site* nil
   "A final operation that ends in an unconditional jump instead of a return.")
 
+(defvar *covered-exit-id* nil
+  "The operation whose Before state the covered miss exit resumes.")
+
 (defvar *covered-miss-label* nil
   "With a covered frameless prefix, the framed arity check branches here on
 a matching count and falls through into the arity stub otherwise.")
@@ -2421,9 +2424,15 @@ symbol-miss stub, and the frame size that stack arguments restore.")
         (dolist (row (body-code-resumes c))
           (when (and (= (third row) at) (eql (second row) 0))
             (setf (third row) miss)))
-        ;; Emission order is PC order. Keep it after moving those rows.
+        ;; Emission order is PC order. Keep it after moving those rows, and
+        ;; put the exit's own resume last at the miss, as the loader requires.
         (setf (body-code-resumes c)
-              (reverse (stable-sort (reverse (body-code-resumes c)) #'< :key #'third))))))
+              (reverse (stable-sort (reverse (body-code-resumes c)) #'<
+                                    :key (lambda (row)
+                                           (+ (* 2 (third row))
+                                              (if (and (= (third row) miss)
+                                                       (eql (first row) *covered-exit-id*))
+                                                  1 0)))))))))
   (let* ((fixups (length (body-code-fixups c)))
          (calls (length (body-code-calls c)))
          (resumes (length (body-code-resumes c)))
