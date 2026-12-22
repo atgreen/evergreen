@@ -887,7 +887,7 @@
     (mark-label c normal)))
 
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
-                          &optional environment empty-rest exact-rest sparse register-entry)
+                          &optional environment empty-rest exact-rest sparse register-entry reader-ops)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -901,6 +901,7 @@
     (unless (zerop minimum) (compare-count minimum #x82 failure))
     (compare-count (if rest-p (1- +count-limit+) maximum) #x87 failure)
     (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
+    (when reader-ops (emit-reader-entry c reader-ops))
     (spill-environment c environment store)
     (when register-entry
       ;; Keep the incoming register for each supplied argument. Replace
@@ -1770,17 +1771,18 @@ false.")
     (reference c 0 transfer)
     (when done (mark-label c done))))
 
-(defun emit-bind-current (c symbols homes transfer)
+(defun emit-binding-group (c action inputs homes transfer)
   ;; The helper is noncollecting. Keep the argument array on the native
   ;; stack only until the ordinary, traced binding records take over.
-  (let ((count (length symbols)))
+  (let ((count (length inputs)))
     (assert (<= 2 count +progv-list-limit+))
+    (when (= action +ctrl-bind-symbols+) (assert (evenp count)))
     (when (oddp count) (octets c #x48 #x83 #xec 8))
-    (dolist (home (reverse symbols))
+    (dolist (home (reverse inputs))
       (assert (<= 0 home (1- homes)))
       (octets c #xff #xb5)
       (little c (* -8 (1+ home)) 4))
-    (emit-control-call c +ctrl-bind-current+ count
+    (emit-control-call c action count
                        (lambda () (octets c #x49 #x89 #xe0))) ; mov r8,rsp
     (octets c #x48 #x81 #xc4)
     (little c (* 16 (ceiling count 2)) 4)
@@ -2243,7 +2245,7 @@ false.")
 
 (defvar *structure-error-link* nil)
 
-(defun emit-primary-line (c load-input)
+(defun emit-primary-line (c load-input &optional reader)
   ;; Private live generic entry. Return the immutable line itself so a
   ;; reader cannot mix the validated class with another line's offset.
   (let ((next (fresh-label)) (hit (fresh-label)) (miss (fresh-label)) (done (fresh-label)))
@@ -2275,6 +2277,9 @@ false.")
           (octets c #x48 #x8d #x4a (field (+ 7 i))) ; RCX = count address
           (when (zerop i) (octets c #xe9) (reference c 0 hit))))
       (mark-label c hit)
+      ;; An early reader can still decline a hit. Validate the slot
+      ;; before either counter changes so the framed retry counts once.
+      (when reader (funcall reader miss))
       ;; One heap owner, no poll. Both old and new values must be
       ;; immediates, so neither a deletion nor a card barrier is needed.
       ;; On overflow leave both untouched for %OBSERVE-RECEIVER.
@@ -2285,11 +2290,56 @@ false.")
       (branch #x80 miss)
       (octets c #x48 #x83 #xc7 2)
       (branch #x80 miss)
-      (octets c #x48 #x89 #x72 (field 1) #x48 #x89 #x39 #xe9)
-      (reference c 0 done)
+      (octets c #x48 #x89 #x72 (field 1) #x48 #x89 #x39)
+      (if reader
+          (octets c #xb9 1 0 0 0 #xf8 #xc9 #xc3)
+          (progn (octets c #xe9) (reference c 0 done)))
       (mark-label c miss)
-      (octets c #x49 #x8b #x47 +exec-nil+)
+      (if reader
+          (octets c #x4c #x89 #xc7 #xb9 1 0 0 0) ; restore RDI and RCX
+          (octets c #x49 #x8b #x47 +exec-nil+))
       (mark-label c done))))
+
+(defun emit-reader-entry (c operations)
+  ;; Only COMPILE-GENERIC-ENTRY supplies the three pool indices.
+  (dolist (op operations)
+    (when (and (eq (second op) :structure) (eq (car (fourth op)) :primary-line)
+               (second (fourth op)))
+      (destructuring-bind (profile state unbound) (second (fourth op))
+        (let ((fallback (fresh-label)) (layout (caar (third (fourth op)))))
+          (emit-arity-check c 1)
+          (octets c #x0f #x85) (reference c 0 fallback)
+          (octets c #x48 #x89 #xf8)
+          (check-rax-tag c +instance-tag+ fallback)
+          (octets c #x81 #x78 (- 256 +instance-tag+)) (little c layout 4)
+          (octets c #x0f #x85) (reference c 0 fallback)
+          ;; Keep the single argument in R8 across the line probe.
+          (octets c #x49 #x89 #xf8)
+          (emit-primary-line
+           c (lambda (reg index)
+               (declare (ignore reg))
+               (ecase index
+                 ;; Literal relocations target allocatable tagged registers.
+                 (0 (octets c #x48 #x8b #x15) (reference c 10 profile)
+                    (octets c #x48 #x89 #xd0))
+                 (1 (octets c #x49 #x8b #x70 (- 8 +instance-tag+)))
+                 (2 (octets c #x48 #x8b #x3d) (reference c 10 state)
+                    (octets c #x48 #x8b #x7f (- 256 +list-tag+)))))
+           (lambda (miss)
+             ;; R10 holds the tagged offset and RAX the instance fields.
+             (octets c #x4c #x8b #x50 (- 32 +heap-tag+) #x41 #xf6 #xc2 1 #x0f #x85)
+             (reference c 0 miss)
+             (octets c #x49 #x8b #x40 (- 16 +instance-tag+))
+             (check-rax-tag c +heap-tag+ miss)
+             (octets c #x83 #x78 (- 256 +heap-tag+) +simple-vector-layout+ #x0f #x85)
+             (reference c 0 miss)
+             (octets c #x4c #x3b #x50 (- 8 +heap-tag+) #x0f #x83)
+             (reference c 0 miss)
+             (octets c #x4a #x8b #x44 #x90 (- 16 +heap-tag+))
+             (octets c #x48 #x8b #x35) (reference c 2 unbound)
+             (octets c #x48 #x39 #xf0 #x0f #x84) (reference c 0 miss)))
+          (mark-label c fallback)
+          (return))))))
 
 (defun emit-structure (c descriptor inputs homes failure transfer &optional deopt)
   ;; Both tiers place live inputs in tagged homes before a helper call.
@@ -3029,7 +3079,8 @@ false.")
             (emit-ranged-entry c minimum (1- arity) homes args #'store-home (entry-arity-label c) rest-p transfer environment
                                (when drain (fresh-label)) exact-rest return-roots
                                (and return-roots (not *profile-t1*) (not rest-p)
-                                    (<= arity 7) (funcall shuffle :ranged-register-entry nil c nil nil)))
+                                    (<= arity 7) (funcall shuffle :ranged-register-entry nil c nil nil))
+                               (and shuffle rest-p (zerop minimum) (not environment) operations))
             (progn
               (emit-arity-check c arity)
               (if *covered-miss-label*
@@ -3603,9 +3654,10 @@ false.")
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
                (when (eq op :read-special) (store-home home 0))))
+            (:bind-symbols (emit-binding-group c +ctrl-bind-symbols+ operands homes transfer))
             (:bind-current
              (destructuring-bind (dst &rest symbols) operands
-               (emit-bind-current c symbols homes transfer)
+               (emit-binding-group c +ctrl-bind-current+ symbols homes transfer)
                (store-home dst 0)))
             (:try-rebind
              (destructuring-bind (dst vals names) operands
@@ -3626,6 +3678,7 @@ false.")
              (branch #x85 transfer))
             (:end-progv (control +ctrl-end-progv+))
             (:unbind-special (control +ctrl-unbind+))
+            (:unbind-specials (control +ctrl-unbind-specials+ nil nil (first operands)))
             ((:push-block :push-tags)
              (destructuring-bind (dst &rest targets) operands
                (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
@@ -3883,6 +3936,7 @@ false.")
         (mark-label c (body-code-entry-arity c))
         (if (or landings (find :bind-special operations :key #'second)
                 (find :bind-symbol operations :key #'second)
+                (find :bind-symbols operations :key #'second)
                 (find :bind-current operations :key #'second)
                 (find :bind-lists operations :key #'second)
                 (find :bind-progv operations :key #'second))
@@ -3892,6 +3946,7 @@ false.")
             (octets c #x41 #xff #x67 +exec-arity-stub+)))
       (let* ((dynamic (or landings (find :bind-special operations :key #'second)
                           (find :bind-symbol operations :key #'second)
+                          (find :bind-symbols operations :key #'second)
                           (find :bind-current operations :key #'second)
                           (find :bind-lists operations :key #'second)
                           (find :bind-progv operations :key #'second)))

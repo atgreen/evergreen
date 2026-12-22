@@ -501,6 +501,14 @@ impl<'a> Chain<'a> {
     }
 
     #[inline(never)]
+    fn unbind_pinned(&mut self, owner: usize) {
+        let r = self.records.pop().unwrap();
+        assert_eq!(r.owner, owner);
+        let Kind::Binding(undo) = r.kind else { unreachable!() };
+        self.bindings.restore(undo);
+    }
+
+    #[inline(never)]
     fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
         while self.records.last().is_some_and(|r| r.owner == owner) {
             let mut r = self.records.pop().unwrap();
@@ -997,14 +1005,26 @@ pub(super) unsafe extern "C" fn control(
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    // Access to an existing special neither installs a record nor
+    // needs the transfer and PROGV scratch space in control_slow.
+    if matches!(op, CTRL_READ | CTRL_WRITE) {
+        let Some(value) = chain.special(landing, (op == CTRL_WRITE).then_some(key)) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        if value == MARKER_TAG as usize {
+            exec.pending = UNBOUND_VARIABLE;
+        }
+        return value;
+    }
     // Below the trip page the stack is exhausted: refuse new dynamic
     // records as if storage for them had run out, so the frame transfers
     // out instead of recursing further into the emergency area.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if matches!(
         op,
-        CTRL_BIND_CURRENT | CTRL_TRY_REBIND | CTRL_PROGV | CTRL_PROGV_LISTS | CTRL_BIND | CTRL_BIND_SYMBOL
-            | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
+        CTRL_BIND_CURRENT | CTRL_BIND_SYMBOLS | CTRL_TRY_REBIND | CTRL_PROGV | CTRL_PROGV_LISTS
+            | CTRL_BIND | CTRL_BIND_SYMBOL | CTRL_CATCH | CTRL_PROTECT | CTRL_TARGET
     ) && super::stack_guard::exhausted()
     {
         exec.pending = exec.storage_error;
@@ -1020,10 +1040,49 @@ pub(super) unsafe extern "C" fn control(
             let kind = chain.bind_fresh(landing, key);
             chain.records.push(Record { owner, depth: packets.depth(), landing: 0, kind });
         }
-        CTRL_UNBIND if chain.pop_fresh(owner, None) => {}
+        CTRL_CATCH if chain.records.len() < chain.records.capacity() => {
+            chain.records.push(Record { owner, depth: packets.depth(), landing, kind: Kind::Catch(key) });
+        }
+        CTRL_POP => {
+            let r = chain.records.pop().unwrap();
+            assert!(r.owner == owner && matches!(r.kind, Kind::Catch(_) | Kind::Lexical { .. }));
+        }
+        CTRL_UNBIND | CTRL_UNBIND_SPECIALS => {
+            let count = if op == CTRL_UNBIND { 1 } else { landing };
+            for _ in 0..count {
+                if !chain.pop_fresh(owner, None) {
+                    chain.unbind_pinned(owner);
+                }
+            }
+        }
+        CTRL_BIND_SYMBOLS => return unsafe { bind_symbols(exec, owner, landing, key) },
         CTRL_BIND_CURRENT => return unsafe { bind_current(exec, owner, landing, key) },
         CTRL_UNWIND => return chain.unwind(owner, &mut exec.pending, packets),
         _ => return unsafe { control_slow(exec, owner, op, landing, key) },
+    }
+    0
+}
+
+#[inline(never)]
+unsafe fn bind_symbols(exec: &mut Execution, owner: usize, count: usize, ptr: usize) -> usize {
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    let depth = unsafe { &*exec.packets.cast::<Packets>() }.depth();
+    assert!(count.is_multiple_of(2) && count <= PROGV_LIST_LIMIT as usize);
+    // The native frame holds alternating relocated names and tagged
+    // values. No poll or collection can move them during this call.
+    let words = unsafe {
+        std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<usize>(ptr), count)
+    };
+    if chain.records.try_reserve(count / 2).is_err() {
+        exec.pending = exec.storage_error;
+        return 0;
+    }
+    for &[symbol, value] in words.as_chunks::<2>().0 {
+        // A failure unwinds earlier bindings through their normal records.
+        let Some(kind) = (unsafe { chain.bind_symbol(exec, symbol, value) }) else {
+            return 0;
+        };
+        chain.records.push(Record { owner, depth, landing: 0, kind });
     }
     0
 }
@@ -1042,12 +1101,16 @@ unsafe fn bind_current(exec: &mut Execution, owner: usize, landing: usize, key: 
     let names = unsafe {
         std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<usize>(key), landing)
     };
-    let mut values = [0; PROGV_LIST_LIMIT as usize];
-    for (&name, value) in names.iter().zip(&mut values) {
+    if chain.records.try_reserve(landing).is_err() {
+        return exec.nil;
+    }
+    let start = chain.records.len();
+    let depth = packets.depth();
+    for &name in names {
         if name & TAG_MASK as usize != HEAP_TAG as usize
             || !unsafe { Chain::has_symbol_header(name - HEAP_TAG as usize) }
         {
-            return exec.nil;
+            break;
         }
         let current = chain.fresh_cell(name).copied().unwrap_or_else(|| {
             let address = name - HEAP_TAG as usize + SYMBOL_VALUE_OFFSET as usize;
@@ -1055,19 +1118,18 @@ unsafe fn bind_current(exec: &mut Execution, owner: usize, landing: usize, key: 
             unsafe { &*cell }.load(Ordering::Acquire)
         });
         if current == MARKER_TAG as usize {
-            return exec.nil;
+            break;
         }
-        *value = current;
-    }
-    // Fallback performs the original reads in their dynamic
-    // context, including any handlers for an unbound variable.
-    if chain.records.try_reserve(landing).is_err() {
-        return exec.nil;
-    }
-    let depth = packets.depth();
-    for (&symbol, value) in names.iter().zip(values.iter().copied()) {
-        let kind = chain.bind_fresh(symbol, value);
+        let kind = chain.bind_fresh(name, current);
         chain.records.push(Record { owner, depth, landing: 0, kind });
+    }
+    // No Lisp code can run during the probe. Roll back a partial run
+    // before retrying the original LET* with its unbound handlers.
+    if chain.records.len() != start + landing {
+        while chain.records.len() > start {
+            assert!(chain.pop_fresh(owner, None));
+        }
+        return exec.nil;
     }
     names[0]
 }
@@ -1241,22 +1303,6 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                 kind,
             });
         }
-        CTRL_WRITE | CTRL_READ => {
-            let Some(value) = chain.special(landing, (op == CTRL_WRITE).then_some(key)) else {
-                exec.pending = exec.type_error;
-                return 0;
-            };
-            if value == MARKER_TAG as usize {
-                exec.pending = UNBOUND_VARIABLE;
-            }
-            return value;
-        }
-        CTRL_UNBIND => {
-            let r = chain.records.pop().unwrap();
-            assert_eq!(r.owner, owner);
-            let Kind::Binding(undo) = r.kind else { unreachable!() };
-            chain.bindings.restore(undo);
-        }
         CTRL_CATCH | CTRL_PROTECT => {
             if chain.records.try_reserve(1).is_err()
                 || (op == CTRL_PROTECT && packets.reserve_packet().is_err())
@@ -1322,10 +1368,6 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
             } else {
                 exec.pending = CONTROL_ERROR;
             }
-        }
-        CTRL_POP => {
-            let r = chain.records.pop().unwrap();
-            assert!(r.owner == owner && matches!(r.kind, Kind::Catch(_) | Kind::Lexical { .. }));
         }
         CTRL_BEGIN => {
             let r = chain.records.last_mut().unwrap();

@@ -3,7 +3,7 @@
 
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 6) (call-version 5) (map-version 1)
- (primitive-version 80) (primitive-invalid 0) (install-helper-miss 3)
+ (primitive-version 81) (primitive-invalid 0) (install-helper-miss 3)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -45,7 +45,8 @@
  (ctrl-begin 5) (ctrl-end 6) (ctrl-unwind 7)
  (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)
  (ctrl-bind 11) (ctrl-unbind 12) (ctrl-read 13) (ctrl-write 14)
- (ctrl-progv 15) (ctrl-end-progv 16) (ctrl-bind-symbol 17) (ctrl-progv-lists 18) (ctrl-try-rebind 19) (ctrl-bind-current 20) (progv-list-limit 32)
+ (ctrl-progv 15) (ctrl-end-progv 16) (ctrl-bind-symbol 17) (ctrl-progv-lists 18) (ctrl-try-rebind 19) (ctrl-bind-current 20)
+ (ctrl-bind-symbols 21) (ctrl-unbind-specials 22) (progv-list-limit 32)
  (exec-slot-cards 416) (slot-card-shift 10) (slot-card-mask #xfffff)
  (exec-runtime-error 432) (exec-satb 424) (satb-limit 65536) (exec-peek-primary 440) (exec-fp-region 448) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
  (callable-layout 1) (symbol-layout 2)

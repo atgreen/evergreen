@@ -3,6 +3,17 @@
 
 (in-package #:egcl.xc)
 
+;; LET* may hoist the next private copy and symbol, but a special read
+;; must observe the preceding group. Restores cannot cross a label.
+(assert
+ (equal (group-special-bindings
+         '((1 :bind-symbol 1 0) (2 :copy 3 2) (3 :symbol 4 22) (4 :bind-symbol 4 3)
+           (5 :read-special 5 22) (6 :symbol 6 33) (7 :bind-symbol 6 5)
+           (8 :unbind-special) (9 :unbind-special) (10 :label done) (11 :unbind-special)))
+        '((2 :copy 3 2) (3 :symbol 4 22) (4 :bind-symbols 1 0 4 3)
+          (5 :read-special 5 22) (6 :symbol 6 33) (7 :bind-symbol 6 5)
+          (8 :unbind-specials 2) (10 :label done) (11 :unbind-special))))
+
 ;; A file shares stable operator identities across body sessions only.
 (let* ((s (new-session))
        (prim (lookup-package (session-world s) "EGCL-PRIM"))

@@ -473,6 +473,11 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert any(re.fullmatch(rf"mov +0x{offset:x}\(%r\w+\),%r\w+", op)
                        for op in reads), (tier, offset)
         if tier == "T2":
+            # The first cached reader hit returns before initializing
+            # the slow path's roots or calling into the runtime.
+            hit = reads[:reads.index("ret")]
+            assert hit[-2:] == ["clc", "leave"], hit
+            assert not any(op.startswith(("call", "movups")) for op in hit), hit
             [binary_entry] = installed(dump, "COMMON-LISP-USER::CACHE-ADD", tier)
             # This binary generic only needs the receiver's class.
             # There must be exactly one layout comparison before the load.
@@ -1821,13 +1826,21 @@ def check_reader_loads(call, work):
         assert time.monotonic() < deadline
         assert call("(dotimes (i 5000) (read-field *base*) (read-field *derived*))") == "NIL"
         time.sleep(.02)
-    assert call("(progn (egcl-ext:gc) nil)") == "NIL"
+    count = "(egcl-ext:generic-receiver-profile-count 'read-field)"
+    before = int(call(count))
+    assert call("(progn (egcl-ext:gc :full t) nil)") == "NIL"
     assert call("(list (read-field *base*) (read-field *derived*))") == "(3 4)"
+    assert call("(setf (slot-value *base* 'x) nil)") == "NIL"
+    assert call("(multiple-value-list (read-field *base*))") == "(NIL)"
+    assert call("(setf (slot-value *base* 'x) 3)") == "3"
+    assert int(call(count)) == before + 3
     assert call("(progn (change-class *base* 'field-child) (read-field *base*))") == "3"
     assert call("(setf (read-field *base*) 42)") == "42"
     assert call("(list (read-field *base*) (slot-value *base* 'extra))") == "(42 99)"
     assert call("(progn (change-class *base* 'field-base) (read-field *base*))") == "42"
+    before = int(call(count))
     assert call("(progn (slot-makunbound *base* 'x) (read-field *base*))") == "(:MISSING X)"
+    assert int(call(count)) == before + 1
     # Use distinct layouts beyond the two direct class checks. The
     # diagnostic API counts all hits but names only the first four keys.
     call("(defparameter *reader-ref* #'read-field)")
