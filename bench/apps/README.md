@@ -20,6 +20,9 @@ on a prebuilt vector.
 
 ### Focused T2 measurements
 
+- [EQUAL hash tables with fresh keys](equal-keys.md) took 88.07 ms after
+  the printer and hash changes, down from 167.27 ms. SBCL took 118.72 ms.
+  Prebuilt keys show how much of the gain came from formatting integers.
 - [Primitive receiver counts](../dispatch/README.md) compares CL-JSON,
   YASON and six receiver types after removing repeated registry lookups.
 - [Filter response after a change to doubles](response.md) follows the

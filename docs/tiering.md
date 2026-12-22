@@ -1624,7 +1624,7 @@ For displaced arrays the fact describes the original logical index.
 
 A successful `CHAR-CODE` produces an integer from 0 through #x10ffff.
 String hashing masks the initial length and each subsequent hash to
-32 bits. The compiler can therefore prove that nine times the hash plus
+32 bits. The compiler can therefore prove that 137 times the hash plus
 the next character code fits in a fixnum. An OSR entry after the
 conversion must establish its own bounds before using this proof.
 

@@ -219,15 +219,14 @@
           (%mix (%equal-hash (car key) (- depth 1))
                 (%equal-hash (cdr key) (- depth 1))))
       (if (stringp key)
-          ;; Same 32-bit recurrence as %MIX, without a call per character.
-          ;; Reduce the seed as well as each step. This preserves the
-          ;; low 32 bits and bounds the first iteration like the rest.
+          ;; Keep this in sync with HASH-CHARACTERS. A multiplier larger
+          ;; than the ASCII alphabet avoids adjacent digit collisions
+          ;; such as "19" and "20" under the old multiplier of nine.
           (let* ((n (length key)) (encoded (egcl-prim:hash-characters key n))
                  (hash (logand n 4294967295)))
             (when encoded (return-from %equal-hash (- encoded 1)))
             (dotimes (i n hash)
-              (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
-                (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
+              (setf hash (logand (+ (* hash 137) (char-code (char key i))) 4294967295))))
           ;; Package documentation keys contain both a package and a symbol.
           ;; Hash them without consulting the registry that owns the table.
           (if (or (symbolp key) (packagep key) (%atomic-key-p key))

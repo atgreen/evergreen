@@ -24,6 +24,13 @@
 (egcl-ext:gc :full t)
 (assert (= 1 *port-finalized*))
 (assert (null (egcl-ext:hash-table-weakness (make-hash-table))))
+
+;; Integer output is fresh mutable CHARACTER storage even for short ASCII.
+(let ((x (princ-to-string 123)) (y (princ-to-string 123)))
+  (egcl-ext:gc :full t)
+  (setf (char x 0) (code-char #x1f600))
+  (assert (and (= (char-code (char x 0)) #x1f600)
+               (equal (subseq x 1) "23") (equal y "123"))))
 (dolist (mode '(:key :value :key-and-value))
   (let ((table (make-hash-table :weakness mode)) (count 0))
     (assert (eq mode (egcl-ext:hash-table-weakness table)))
@@ -38,14 +45,15 @@
     (clrhash table)
     (assert (zerop (hash-table-count table)))))
 
-;; AA and B8 collide under the string hash (9 * first + second).
+;; The second characters differ by 137, cancelling the first character.
+(assert (= (sxhash "AÊ") (sxhash "BA")))
 (dolist (sync '(nil t))
   (dolist (weak '(nil :key :value :key-and-value))
     (let ((h (make-hash-table :test 'equal :weakness weak :synchronized sync))
-          (a (copy-seq "AA")) (b (copy-seq "B8")))
+          (a (copy-seq "AÊ")) (b (copy-seq "BA")))
       (setf (gethash a h) nil (gethash b h) 42)
-      (assert (equal (multiple-value-list (gethash (copy-seq "AA") h 99)) '(nil t)))
-      (assert (equal (multiple-value-list (gethash (copy-seq "B8") h)) '(42 t)))
+      (assert (equal (multiple-value-list (gethash (copy-seq "AÊ") h 99)) '(nil t)))
+      (assert (equal (multiple-value-list (gethash (copy-seq "BA") h)) '(42 t)))
       (assert (remhash a h))
       (assert (equal (multiple-value-list (gethash a h 99)) '(99 nil)))
       (assert (equal (multiple-value-list (gethash b h)) '(42 t)))

@@ -1055,6 +1055,11 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 78 changes the HASH-CHARACTERS multiplier from 9 to
+137. The length seed, 32-bit wraparound and result encoding are unchanged.
+The Lisp fallback must use the same recurrence as the native helper.
+EQUAL tables cache the hash of each key. Rebuild images and FASLs.
+
 Primitive version 77 adds CTRL_TRY_REBIND (19) on x86-64. R8 holds the
 PROGV names and RCX holds the input to MAPCAR of SYMBOL-VALUE. When
 both refer to the same nonempty list, the runtime can snapshot up to

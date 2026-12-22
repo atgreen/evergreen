@@ -830,7 +830,7 @@ unsafe fn integer_kernel(
             pos -= 1;
             buf[pos] = b'-';
         }
-        return out.string(std::str::from_utf8(&buf[pos..]).ok()?);
+        return out.digits(&buf[pos..]);
     }
     let a = int(x)?;
     let b = || rest.first().copied();
@@ -851,7 +851,7 @@ unsafe fn integer_kernel(
         9 => crate::data::fixnum(a.logcount() as i128)?,
         10 => {
             let radix = u32::try_from(small(b()?)?).ok().filter(|r| (2..=36).contains(r))?;
-            out.string(&a.to_radix(radix))?
+            out.digits(a.to_radix(radix).as_bytes())?
         }
         11 => integer_out(out, &a.gcd(&int(b()?)?))?,
         // Exact integer square root by Newton iteration from above.
