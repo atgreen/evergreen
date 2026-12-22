@@ -1046,8 +1046,8 @@ a matching count and falls through into the arity stub otherwise.")
 (defvar *selected-call* nil
   "While the optimizing tier encodes a plain call: its transfer label,
 callable slot (INVOKE: the callable's home), destination home, argument
-homes, a function loading the callable for INVOKE, and one recording a
-symbol-miss stub.")
+homes, a function loading the callable for INVOKE, one recording a
+symbol-miss stub, and the frame size that stack arguments restore.")
 
 (defun emit-named-dispatch (c slot transfer &optional frame site selected)
   (octets c #x48 #x8b #x05)
@@ -3144,7 +3144,8 @@ symbol-miss stub.")
                    (let ((*selected-call*
                            (list transfer slot dst inputs
                                  (lambda () (wide-home #x8b 0 slot))
-                                 (lambda (miss entry) (push (cons miss entry) symbol-calls)))))
+                                 (lambda (miss entry) (push (cons miss entry) symbol-calls))
+                                 frame)))
                      (funcall encoder replacement c #'load-home #'store-home)))
                  (funcall encoder replacement c #'load-home #'store-home)))
             (:label

@@ -2910,7 +2910,7 @@
   "Encode plain named calls in the optimizing tier, not the shared template.")
 
 (defun plain-call-sites (machine excluded)
-  ;; Sites plus named calls and INVOKEs with register arguments only. Self dispatch,
+  ;; Sites plus named calls and INVOKEs, including stack arguments. Self dispatch,
   ;; reader guards, borrowed aggregates and resident reads keep the
   ;; template's call paths, as do saved-packet and forward calls.
   (let ((sites (machine-function-sites machine)))
@@ -2924,7 +2924,7 @@
                 (when (and (eq (machine-op-opcode op) :call)
                            (member (instruction-op inst) '(:call :invoke))
                            (<= (length (transfer-inputs (instruction-op inst) (machine-op-inputs op)))
-                               (length (argument-registers :x64))))
+                               egcl.abi::+stack-argument-limit+))
                   (setf (gethash (instruction-id inst) copy) op)))))
           copy))))
 
@@ -3106,10 +3106,14 @@
            (encode-plain-call (op c load store)
              ;; Arguments by the fixed transfer, the argument count in
              ;; RCX, then the callable's entry through its binding.
-             (destructuring-bind (transfer slot dst inputs load-callable symbol-miss)
+             (destructuring-bind (transfer slot dst inputs load-callable symbol-miss frame)
                  egcl.abi::*selected-call*
                (let* ((inst (machine-op-source op)) (id (instruction-id inst))
-                      (invoke (eq :invoke (instruction-op inst))))
+                      (invoke (eq :invoke (instruction-op inst)))
+                      ;; Stack arguments are pushed from their homes before
+                      ;; the register shuffle and released by restoring RSP.
+                      (cleanup (and (> (length inputs) (length (argument-registers :x64))) frame)))
+                 (egcl.abi::emit-overflow c inputs load)
                  (unless (shuffle :prefix id c load store)
                    (loop for src in inputs for reg in (argument-registers :x64)
                          do (funcall load reg src)))
@@ -3123,12 +3127,12 @@
                        (egcl.abi::check-rax-tag c egcl.abi::+callable-tag+ miss egcl.abi::+invoke-guard+)
                        (funcall symbol-miss miss entry)
                        (egcl.abi::mark-label c entry)
-                       (egcl.abi::emit-callable-dispatch c transfer nil))
+                       (egcl.abi::emit-callable-dispatch c transfer cleanup))
                      (progn
                        ;; A promoted resident caller can be more than 2 GiB
                        ;; from the binding. Reserve the ten-byte load's bytes.
                        (when helper-backoff (egcl.abi::octets c #x0f #x1f #x00))
-                       (egcl.abi::emit-named-dispatch c slot transfer)))
+                       (egcl.abi::emit-named-dispatch c slot transfer cleanup)))
                  (unless (shuffle :result id c load store)
                    (funcall store dst 0)))))
            (shuffle (phase id c load store &optional detail)
