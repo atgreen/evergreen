@@ -2906,6 +2906,27 @@
                     (:capture 4)))))
       (if size (+ total (mod total 2) size) total))))
 
+(defvar *direct-plain-calls* t
+  "Encode plain named calls in the optimizing tier, not the shared template.")
+
+(defun plain-call-sites (machine excluded)
+  ;; Sites plus named calls with register arguments only. Self dispatch,
+  ;; reader guards, borrowed aggregates and resident reads keep the
+  ;; template's call paths, as do invocations and saved-packet calls.
+  (let ((sites (machine-function-sites machine)))
+    (if (or excluded (not *direct-plain-calls*) egcl.abi::*profile-t1*)
+        sites
+        (let ((copy (make-hash-table)))
+          (maphash (lambda (k v) (setf (gethash k copy) v)) sites)
+          (loop for ops across (machine-function-blocks machine) do
+            (dolist (op ops)
+              (let ((inst (machine-op-source op)))
+                (when (and (eq (machine-op-opcode op) :call)
+                           (eq :call (instruction-op inst))
+                           (<= (length (machine-op-inputs op)) (length (argument-registers :x64))))
+                  (setf (gethash (instruction-id inst) copy) op)))))
+          copy))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder inline-roots osr-entries borrow-aggregate stack-rest-site recovery helper-backoff reader-guard reader-layouts reader-sites)
   (assert (eq :x64 (machine-function-target machine)))
@@ -3044,6 +3065,8 @@
                      (push (list miss nil id state) guard-stubs)
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
+             (when (eq (machine-op-opcode op) :call)
+               (return-from encode (encode-plain-call op c load store)))
              ;; A checked, unused SVREF can still have its type check
              ;; hoisted to entry and its bounds proved by the loop.
              (when (and (null (machine-op-outputs op))
@@ -3079,6 +3102,22 @@
                  (let ((base (and bases (gethash op bases))))
                    (unless (eq base :omit)
                      (encode-assigned-operation machine op c load store base)))))
+           (encode-plain-call (op c load store)
+             ;; Arguments by the fixed transfer, the argument count in
+             ;; RCX, then the callable's entry through its binding.
+             (destructuring-bind (transfer slot dst inputs) egcl.abi::*selected-call*
+               (let ((id (instruction-id (machine-op-source op))))
+                 (unless (shuffle :prefix id c load store)
+                   (loop for src in inputs for reg in (argument-registers :x64)
+                         do (funcall load reg src)))
+                 (egcl.abi::octets c #xb9)
+                 (egcl.abi::little c (length inputs) 4)
+                 ;; A promoted resident caller can be more than 2 GiB from
+                 ;; the binding. Reserve the ten-byte load's extra bytes.
+                 (when helper-backoff (egcl.abi::octets c #x0f #x1f #x00))
+                 (egcl.abi::emit-named-dispatch c slot transfer)
+                 (unless (shuffle :result id c load store)
+                   (funcall store dst 0)))))
            (shuffle (phase id c load store &optional detail)
              ;; The loader checks seven-byte moves in poll save/reload
              ;; pairs, primary result stores and OSR imports.
@@ -3706,7 +3745,8 @@
          frame-words
          placed
          (core-function-minimum core) (core-function-rest-p core)
-         (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
+         (plain-call-sites machine (or direct reader-guard borrow-aggregate egcl.abi::*resident-read-slot*))
+         #'encode layout #'shuffle (move-schedule-leaves schedule)
          early
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
          ordinary inverted

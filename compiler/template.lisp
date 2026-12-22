@@ -1043,6 +1043,10 @@ a matching count and falls through into the arity stub otherwise.")
               label)))
       fallback))
 
+(defvar *selected-call* nil
+  "While the optimizing tier encodes a plain named call: its transfer
+label, callable slot, destination home and argument homes.")
+
 (defun emit-named-dispatch (c slot transfer &optional frame site selected)
   (octets c #x48 #x8b #x05)
   (reference c (if site +profile-slot+ 1) slot)
@@ -3127,8 +3131,15 @@ a matching count and falls through into the arity stub otherwise.")
             (:selected
              (assert (and (not *profile-t1*)
                           (member op '(:add :sub :rational-product :logand :aref :store :svref :copy :constant
-                                       :word-inline))))
-             (funcall encoder replacement c #'load-home #'store-home))
+                                       :word-inline :call))))
+             (if (eq op :call)
+                 ;; A plain named call encoded by the optimizing tier. The
+                 ;; return map and after-call resume follow as for any call.
+                 (destructuring-bind (dst slot &rest inputs) operands
+                   (check-type slot (unsigned-byte 32))
+                   (let ((*selected-call* (list transfer slot dst inputs)))
+                     (funcall encoder replacement c #'load-home #'store-home)))
+                 (funcall encoder replacement c #'load-home #'store-home)))
             (:label
              (destructuring-bind (name) operands
                ;; The prefix has set every key and supplied flag to NIL.
