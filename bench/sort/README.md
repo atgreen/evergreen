@@ -8,7 +8,7 @@ pinned to CPU 3. Other platforms were not measured.
 
 `bench/apps/run.py --lisp egcl --egcl IMAGE --runs 5 WORKLOAD`.
 These are medians of five fresh processes each. The baseline image is
-the release build of c4fcb0cb, before this series. The current image is
+the release build of c4fcb0cb, before this series. The comparison image is
 the release build of #1603. The comparison also includes the upstream
 commits merged in between (#1585 to #1600). Only SORT runs code that
 these changes target directly.
@@ -41,42 +41,45 @@ runs per case. Each comparison alternates images over three rounds.
 | c4fcb0cb | 8,823 | 162 | 190 |
 | after #1603 | 5,430 | 108 | 138 |
 | after #1609 | 4,942 | 103 | 134 |
-| allocator changes (eg2-xl8b, eg2-p9ik) | 4,813 | 95 | 123 |
+| after #1627 (`2b4f17ec`) | 4,768 | 93 | 128 |
+| allocator and inline jump moves (`e229216a`) | 4,753 | 93 | 128 |
 
 Counts are scalar `mov` stores and loads relative to RBP in
 `(disassemble 'sort)`, including cold paths. The last two rows use
-x86-64 release images with a 288-byte frame. The 3 KB goal remains open.
+x86-64 release images with a 304-byte frame. The 3 KB goal remains open.
 
-### Allocator comparison against #1609
+### Allocator and inline jump moves against #1627 (eg2-7sst)
 
-On an iteration with both runs active, no key, a fixnum winner and
-SATB logging inactive, the merge loop went from 10 frame stores and
-18 loads to 5 stores and 15 loads. Following the branches from one
-poll to the next gives 111 to 102 instructions when taking the right
-element and 108 to 99 when taking the left. These counts exclude
-the body of the predicate.
+This comparison measures eg2-xl8b and eg2-zyrl together after the
+rebase. Both builds include the [vector store selection and colored
+spill slots](../../docs/register-allocation.md) from #1611 and #1613.
 
-For the million-fixnum input from `bench/apps/workloads/sort`, warm
-both images, copy the same input before each timed sort, alternate
-the order on CPU 3 and check results after timing. Across 50 pairs,
-the median ratio of new time to old time was 1.010. In four separate
-`perf stat` runs per image, each covering three warmed sorts, median
-retired instructions fell 6.2%, branches rose 2.2% and cycles rose
-0.6%. The reduction in stack traffic did not speed up this case.
+With both runs active, no key, a fixnum winner and SATB logging
+inactive, both builds execute seven frame stores and sixteen loads
+per comparison. Following the branches between polls and excluding
+the predicate body gives 96 instructions (four unconditional jumps)
+for a right winner and 93 (three jumps) for a left winner in either
+build. The 15-byte reduction leaves these paths unchanged.
 
-### Inline jump moves (eg2-zyrl)
+For the million-fixnum input from `bench/apps/workloads/sort` (seed
+12345), pin both release images to CPU 3 on a shared Linux x86-64
+host (Core Ultra 7 255H). Check that SORT and `<` run at T2, warm
+each image with one sort and verify order and endpoints. Alternate
+which image runs first, copy the input before timing each REPL call
+to SORT and compare the result with the warmup vector afterwards.
 
-Both x86-64 release images include #1610 and the allocator changes
-above. Emitting two saves inline and threading the adjacent branch
-cut unconditional jumps from five to three per two-run comparison.
-The right and left paths fell from 95 and 93 instructions to 93 and
-91, respectively. Both still execute five frame stores and twelve
-loads. The full function shrank from 4,687 to 4,678 bytes.
+In the [paired timings](allocator-1627.tsv), group 0 uses the same
+two processes for 50 pairs. Median wall times were 258.978 ms on
+#1627 and 253.940 ms with the allocator changes. The median of the
+50 paired time ratios was 0.98445 (1.55% less time). Groups 1–10 each
+start two fresh processes for four pairs. Nine groups had a median
+ratio below one. The median of the ten group medians was 0.98652
+(1.35% less time). The 95% percentile bootstrap intervals were
+0.9820–0.9851 for pairs in group 0 and 0.9806–0.9915 for group
+medians, using 10,000 resamples of the respective units.
 
-Using the same million-fixnum input and timing procedure, the new
-image won 49 of 50 pairs. Median times were 149.69 and 145.68 ms,
-with a median paired reduction of 2.65%. Ten additional groups of
-four pairs, each starting fresh processes, all had lower median
-paired times (1.38–3.32%). Six separate counter runs per image,
-each covering three warmed sorts, measured 4.86% fewer branches,
-1.29% fewer instructions and 2.75% fewer cycles at the median.
+Six separate `perf stat` batches per image each covered three warmed
+sorts. Median user-mode counts fell 0.66% for retired instructions,
+0.33% for branches and 1.96% for cycles. The small timing improvement
+is specific to this workload and host. The counts give no evidence
+of fewer frame accesses on the two merge paths above.

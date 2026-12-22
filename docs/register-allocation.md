@@ -164,8 +164,9 @@ its parameter's value is dropped.
 The replay follows VERIFY-ASSIGNMENT with three deliberate
 differences:
 
-- A full clobber keeps only the canonical homes of names that span it,
-  exactly the call's return mask.
+- A full clobber keeps facts for values that span it at their assigned
+  stack locations. On x86-64 these can include colored spill slots
+  as well as canonical homes. The call's return mask traces those slots.
 - A slow poll or arithmetic stub keeps a slot fact only when that slot
   is a root of the op's recovery recipe and already holds the recipe's
   value. The stub saves the register inputs to those homes, the
@@ -182,11 +183,10 @@ still checks every use, recovery recipe and edge contract.
 
 Elision applies to unguided bodies, both release images and runtime
 promotion. Bodies with entry checks, OSR entries or inlined origins are
-excluded. Two more emitter shortcuts skip a home write the verifier
-models, so their values never become facts. An operation's output is
-trusted only when it lands in a register. A copy made just before a
-call is not a root after it, because X64-READER-TRANSFERS can skip its
-home store when a guarded reader hits. Before that rule, an
+excluded. The allocator trusts register outputs and the mandatory home
+store of a linked function-cell load. It discards facts for a copy made
+just before a call because X64-READER-TRANSFERS can skip the home store
+when a guarded reader hits. Before that rule, an
 automatically promoted %GETHASH-UNLOCKED read a stale home in
 tests/asdf/default-promotion.py (bliss-dxpnq.13).
 
@@ -203,9 +203,10 @@ forwarded primary call results to registers.
 
 ## Register preferences and definition spills (eg2-xl8b)
 
-The x86-64 release linker enables the same tie preferences used by
-the runtime compiler. Copies and two-address operations can share a
-register when their live ranges do not overlap. A copy feeding only
+The x86-64 release linker enables the same register preferences as the
+runtime compiler. These complement the copy coalescing pass from #1620.
+Remaining copies and two-address operations can share a register when
+their live ranges do not overlap. A copy feeding only
 a return has no register demand of its own. After coloring, it can
 reuse its input's register if that register is free for the result.
 
@@ -215,13 +216,20 @@ This runs in reverse postorder after coloring. Unassigned backedges,
 forced homes and interfering ranges prevent reuse. Extending this
 rule through a second branch can duplicate a store on both exits.
 
-When every outgoing edge needs the same register saved to its home,
-`spill-shared-homes` can save it immediately after its definition
-in that block. The register must remain live in the same fragment
-through the exit, and the next instruction must have a free move
-slot. Home facts then prove each edge store redundant. A store needed
-on only one arm stays conditional. The usual restrictions on home
-elision apply.
+When every outgoing edge needs the same register saved to the same
+stack slot, `spill-shared-homes` can save it immediately after its
+definition. The register must remain live in the same fragment through
+the block exit, and the next instruction must have a free move slot.
+Home facts then prove each edge store redundant. A store needed on
+only one arm stays conditional.
+
+Since #1613, a value live across a call can occupy a colored spill
+slot. Different SSA names can reuse that slot at different times.
+Before moving a store to the definition, `spill-slot-free-p` checks
+that no other name occupies the slot between the proposed store and
+the block exit. If the slot is busy, the allocator can still move a
+store to the value's canonical home if every edge needs that store.
+The usual restrictions on home elision apply.
 
 If a value occupies an entire block but loses its register, the
 allocator can use its canonical home as the spill slot. It first
@@ -251,16 +259,20 @@ moves on the bypassed label or jump, and no return barriers. The
 original label and jump remain out of line for other predecessors
 and retain their recovery site IDs.
 
-## Dynamic simple-vector stores (eg2-p9ik)
+## Simple-vector stores on x86-64
 
-On x86-64 a dynamic-index `SVSTORE` checks the owner and index in
-RAX and R11. A failure stub restores the original operands to their
-homes before dispatching the error. On success, RDX holds the value
-and the existing deletion and card barriers use RSI and RCX. RAX,
-R11 and RCX are outside the allocation bank. Reserving RDX and RSI
-for the operation lets unrelated registers survive the store. The
-result, if used, comes from RDX after the write. Literal indices keep
-the existing constant-displacement optimization.
+The `SVSTORE` leaf from #1611 supersedes the earlier eg2-p9ik
+experiment. It places the value in RDX before checking the vector in
+RAX and the index in R11. This preserves all three operands for the
+error helper. The write barriers use RCX and RSI. Other allocated
+registers can survive the store. A proven literal index allows a
+direct displacement.
+
+If the innermost loop containing the store also has an operation that
+clobbers every register, `demote-barrier-loop-stores` selects the
+template store. This applies to the [SORT merge loop](../bench/sort/README.md),
+where the predicate call clobbers all registers. Keeping extra values
+in registers until that call can add spills and reloads on every trip.
 
 ## Further decisions to test
 
