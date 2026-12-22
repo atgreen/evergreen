@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 360" role="img" aria-labelledby="title desc">
+<title id="title">Time for 500,000 EQUAL hash table operations with fresh strings</title>
+<desc id="desc">Each EGCL row adds one change to the row above. Bars show the median of six group medians. Dots show each group median. Shorter is faster.</desc>
+<rect width="880" height="360" rx="12" fill="#f7fafc"/>
+<g font-family="system-ui,sans-serif" fill="#152e42">
+<text x="24" y="34" font-weight="700" font-size="21">EQUAL hash tables with fresh string keys</text>
+<text x="24" y="60" font-size="15">Elapsed milliseconds for 500,000 operations · Lower is faster</text>
+<path stroke="#d7e0e8" d="M225.0 99V312"/><text x="225.0" y="90" font-size="13" text-anchor="middle">0</text>
+<path stroke="#d7e0e8" d="M331.6 99V312"/><text x="331.6" y="90" font-size="13" text-anchor="middle">40</text>
+<path stroke="#d7e0e8" d="M438.2 99V312"/><text x="438.2" y="90" font-size="13" text-anchor="middle">80</text>
+<path stroke="#d7e0e8" d="M544.8 99V312"/><text x="544.8" y="90" font-size="13" text-anchor="middle">120</text>
+<path stroke="#d7e0e8" d="M651.4 99V312"/><text x="651.4" y="90" font-size="13" text-anchor="middle">160</text>
+<path stroke="#d7e0e8" d="M758.0 99V312"/><text x="758.0" y="90" font-size="13" text-anchor="middle">200</text>
+<text x="24" y="125" font-size="16">EGCL at 74040810</text><rect x="225" y="109" width="445.8" height="22" fill="#416e96" rx="3"/>
+<circle cx="670.9" cy="112.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="659.5" cy="115.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="670.7" cy="118.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="660.1" cy="121.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="673.0" cy="124.4" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="676.6" cy="127.4" r="3.2" fill="#14293f" stroke="white"/>
+<text x="852" y="125" font-size="16" font-weight="600" text-anchor="end">167.27 ms</text>
+<text x="24" y="167" font-size="16">+ Decimal fixnum path</text><rect x="225" y="151" width="347.1" height="22" fill="#416e96" rx="3"/>
+<circle cx="573.3" cy="154.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="571.6" cy="157.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="572.5" cy="160.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="564.3" cy="163.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="573.1" cy="166.4" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="564.7" cy="169.4" r="3.2" fill="#14293f" stroke="white"/>
+<text x="852" y="167" font-size="16" font-weight="600" text-anchor="end">130.24 ms</text>
+<text x="24" y="209" font-size="16">+ Direct digit storage</text><rect x="225" y="193" width="251.2" height="22" fill="#416e96" rx="3"/>
+<circle cx="476.9" cy="196.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="473.7" cy="199.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="481.7" cy="202.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="475.6" cy="205.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="478.0" cy="208.4" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="475.0" cy="211.4" r="3.2" fill="#14293f" stroke="white"/>
+<text x="852" y="209" font-size="16" font-weight="600" text-anchor="end">94.28 ms</text>
+<text x="24" y="251" font-size="16">+ String hash ×137</text><rect x="225" y="235" width="234.7" height="22" fill="#0a7c70" rx="3"/>
+<circle cx="458.1" cy="238.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="458.6" cy="241.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="460.8" cy="244.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="467.5" cy="247.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="466.6" cy="250.4" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="456.8" cy="253.4" r="3.2" fill="#14293f" stroke="white"/>
+<text x="852" y="251" font-size="16" font-weight="600" text-anchor="end">88.07 ms</text>
+<text x="24" y="293" font-size="16">SBCL 2.6.11</text><rect x="225" y="277" width="316.4" height="22" fill="#986023" rx="3"/>
+<circle cx="538.0" cy="280.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="541.3" cy="283.6" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="542.4" cy="286.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="541.5" cy="289.5" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="542.3" cy="292.4" r="3.2" fill="#14293f" stroke="white"/>
+<circle cx="535.9" cy="295.4" r="3.2" fill="#14293f" stroke="white"/>
+<text x="852" y="293" font-size="16" font-weight="600" text-anchor="end">118.72 ms</text>
+<text x="24" y="340" font-size="14">Each dot shows one group median. Bars show the median across groups. Changes are cumulative.</text>
+</g>
+</svg>

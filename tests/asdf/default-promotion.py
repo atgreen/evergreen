@@ -411,13 +411,15 @@ def check_saved_hash(call, dump, disabled):
     assert call("(pending-add 41)") == "42"
     # Compare both tiers against the same 32-bit string recurrence.
     # Include wraparound, narrow literals, mutable strings and the largest scalar.
-    for size, scalar in [(0, 0), (63, 255), (64, 955), (65, 0x10FFFF)]:
+    for size, scalar in [(0, 0), (63, 255), (64, 955), (65, 0x10FFFF),
+                         (4096, 65), (4097, 65)]:
         expected = size
         for _ in range(size):
-            expected = (9 * expected + scalar) & 0xFFFFFFFF
+            expected = (137 * expected + scalar) & 0xFFFFFFFF
         form = f"(sxhash (make-string {size} :initial-element (code-char {scalar})))"
         assert call(form) == str(expected), form
         assert call(f'(sxhash "{chr(scalar) * size}")') == str(expected), scalar
+    assert call('(= (sxhash "key-19") (sxhash "key-20"))') == "NIL"
     # Retain the two return values on hits, misses and stored NIL. Exercise
     # recursive hashing and table growth after the string path is hot.
     call("(setf (gethash (list 1 2) *table*) nil)")

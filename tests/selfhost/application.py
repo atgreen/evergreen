@@ -105,6 +105,7 @@ for executable in (False, True):
         app = Path(work) / "saved"
         source.write_text("""
 (defparameter *state* (list 40))
+(defparameter *saved-keys* (make-hash-table :test 'equal))
 (defun removed () 99)
 (defun saved-delta () 99)
 (defun initialize () (egcl::%exit 98))
@@ -115,6 +116,8 @@ for executable in (False, True):
       (when (eq (cell-error-name c) 'removed) (incf (car *state*))))))
 (defun main ()
   (fmakunbound 'removed)
+  (setf (gethash (copy-seq "key-19") *saved-keys*) 19
+        (gethash (copy-seq "key-20") *saved-keys*) 20)
   (write-string "saving")
   (push 'initialize egcl-ext:*init-hooks*)
   ;; Replace an image binding with a closure, then restore it in a
@@ -124,6 +127,8 @@ for executable in (False, True):
     (unwind-protect
         (egcl-ext:save-lisp-and-die #P"saved" :executable EXEC-P :application t
           :toplevel (lambda ()
+                      (assert (= 19 (gethash (copy-seq "key-19") *saved-keys*)))
+                      (assert (= 20 (gethash (copy-seq "key-20") *saved-keys*)))
                       (write-string (car (last (egcl-ext:raw-command-line-arguments))))
                       (egcl::%exit (+ (funcall delta) (car *state*)))))
       (write-string "cleanup"))))

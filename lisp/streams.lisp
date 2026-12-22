@@ -347,9 +347,12 @@
       (%object-text object t *print-base* "~S" *print-radix*)))
 
 (defun %princ-to-string (object)
-  (if *print-pretty*
-      (%format-control nil "~A" (list object))
-      (%object-text object nil *print-base* "~A" *print-radix*)))
+  (cond (*print-pretty* (%format-control nil "~A" (list object)))
+        ;; The digits are already a fresh string. No object traversal or
+        ;; radix decoration is needed for ordinary decimal fixnums.
+        ((and (typep object 'fixnum) (eq *print-base* 10) (null *print-radix*))
+         (%integer-text object 10))
+        (t (%object-text object nil *print-base* "~A" *print-radix*))))
 
 ;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
 (defun %write (object &key (stream nil) (escape *print-escape*) (circle *print-circle*)

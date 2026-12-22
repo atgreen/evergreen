@@ -1357,7 +1357,7 @@ unsafe fn hash_characters(args: &[usize]) -> Option<usize> {
     let (ptr, layout) = unsafe { character_span(string, 0, n, false)? };
     fn hash<T: Copy + Into<u32>>(lanes: &[T]) -> u32 {
         lanes.iter().fold(lanes.len() as u32, |h, &c| {
-            h.wrapping_mul(9).wrapping_add(c.into())
+            h.wrapping_mul(137).wrapping_add(c.into())
         })
     }
     // The payload starts on a word boundary and contains at least n lanes.
@@ -1554,7 +1554,7 @@ mod tests {
                 for n in [0, 1, 11, 4096] {
                     let mut h = n;
                     for _ in 0..n {
-                        h = ((h << 3) + h + ch as usize) & 0xffff_ffff;
+                        h = (137 * h + ch as usize) & 0xffff_ffff;
                     }
                     assert_eq!(unsafe { hash_characters(&[s, n << 1]) }, Some((h + 1) << 1));
                 }

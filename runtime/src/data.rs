@@ -373,7 +373,7 @@ const C1_NAMES: [&str; 33] = [
 /// Bit position of string lane I within its native word. Lane I starts at
 /// payload byte I * BITS / 8 on either byte order, where compiled code
 /// loads it with a native BITS-wide access.
-const fn lane_shift<const BITS: usize>(i: usize) -> usize {
+pub(crate) const fn lane_shift<const BITS: usize>(i: usize) -> usize {
     let per_word = 64 / BITS;
     let lane = i % per_word;
     BITS * if cfg!(target_endian = "big") {
