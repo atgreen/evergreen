@@ -396,6 +396,23 @@ slots. Assign each ID before following any edge, including backedges."
                ;; restore. A cleanup may run user code and a list binding
                ;; may have skipped installation for an empty name list.
                (let ((start (local-target-push frame)))
+                 ;; A closure can still return through the token. Direct
+                 ;; exits at the block's packet depth can instead restore
+                 ;; their bindings and disarm the target themselves.
+                 (when (and (local-target-keep frame) (eq (second start) :push-block)
+                            (eq egcl.abi::*machine-target* :x64))
+                   (dolist (exit (local-target-exits frame))
+                     (destructuring-bind (op crossed) exit
+                       (when (and (member :unbind-special crossed)
+                                  (every (lambda (inner)
+                                           (or (eq inner :unbind-special)
+                                               (and (local-target-p inner)
+                                                    (null (second (local-target-push inner))))))
+                                         crossed))
+                         (unless pops (setf pops (make-hash-table)))
+                         (setf (gethash (first op) pops)
+                               (append (remove-if #'local-target-p crossed) '(:pop-target))
+                               (cdr op) (list :jump (fourth start)))))))
                  (unless (or (local-target-keep frame)
                              (loop for (nil crossed) in (local-target-exits frame)
                                    thereis (some (lambda (inner)
@@ -456,10 +473,22 @@ slots. Assign each ID before following any edge, including backedges."
       (assert (null stack))
       ;; Restore innermost first, only on the direct exit edge.
       (when pops
-        (let ((result nil))
+        (let ((result nil) (returns (make-hash-table)))
+          (loop for (label next) on ops
+                when (and (eq (second label) :label) (eq (second next) :return-saved))
+                  do (setf (gethash (third label) returns) t))
           (dolist (op ops)
-            (dolist (restore (gethash (first op) pops))
-              (push (list (funcall fresh-id) restore) result))
+            (let ((restores (gethash (first op) pops)))
+              ;; Only captured block exits above add :pop-target. Up to
+              ;; three evaluated values can return in registers without
+              ;; preparing a packet or allocating tail storage.
+              (when (and (member :pop-target restores)
+                         (eq (second (car result)) :save-values)
+                         (<= (length (cddr (car result))) 3)
+                         (gethash (third op) returns))
+                (setf (cdr op) (cons :return (cddr (pop result)))))
+              (dolist (restore restores)
+                (push (list (funcall fresh-id) restore) result)))
             (push op result))
           (setf ops (nreverse result))))
       (forward-local-results (delete-if-not #'second ops) fresh-id))))
@@ -925,6 +954,41 @@ slots. Assign each ID before following any edge, including backedges."
             homes
             (when (and local-rest root (not (gethash (car packet) edits)))
               (local-rest-site root packet reads)))))
+
+(defun group-special-bindings (ops)
+  ;; Run after direct exits have acquired their restores, before home
+  ;; reuse. The only instructions we can move ahead of a bind are the
+  ;; next binding's symbol load and optional copy into a fresh LET* home.
+  ;; In particular a special read, a checked initializer or a label ends
+  ;; the group. Keep the last bind's ID at the new transfer point.
+  (let ((out nil))
+    (loop while ops do
+      (let ((op (pop ops)))
+        (case (second op)
+          (:bind-symbol
+           (let ((inputs (list (fourth op) (third op))))
+             (loop repeat (1- (floor egcl.abi::+progv-list-limit+ 2)) do
+               (let* ((copy (when (eq (second (car ops)) :copy) (car ops)))
+                      (tail (if copy (cdr ops) ops))
+                      (symbol (car tail)) (bind (second tail)))
+                 (unless (and (eq (second symbol) :symbol)
+                              (eq (second bind) :bind-symbol)
+                              (eql (third symbol) (third bind))
+                              (or (not copy) (eql (third copy) (fourth bind))))
+                   (return))
+                 (when copy (push copy out))
+                 (push symbol out)
+                 (push (third bind) inputs)
+                 (push (fourth bind) inputs)
+                 (setf ops (cddr tail) op bind)))
+             (push (if (cddr inputs) (list* (first op) :bind-symbols (nreverse inputs)) op) out)))
+          (:unbind-special
+           (let ((n 1))
+             (loop while (eq (second (car ops)) :unbind-special) do
+               (pop ops) (incf n))
+             (push (if (= n 1) op (list (first op) :unbind-specials n)) out)))
+          (otherwise (push op out)))))
+    (nreverse out)))
 
 (defun current-binding-run (s env vars bindings decls)
   ;; Only plain, globally special references. A lexical variable or
@@ -3138,6 +3202,9 @@ slots. Assign each ID before following any edge, including backedges."
         ;; Resolve implicit DEFUN blocks before classifying terminal
         ;; uses. The resident compiler sees saved packets until this step.
         (when targets (setf ops (lower-local-exits ops (lambda () (incf id)))))
+        (when (and helper-slot (eq egcl.abi::*machine-target* :x64)
+                   (find :bind-symbol ops :key #'second))
+          (setf ops (group-special-bindings ops)))
         (when (or pairs vectors rest-home)
           (multiple-value-bind (rewritten size site peeled)
               (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors

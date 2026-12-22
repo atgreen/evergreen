@@ -1055,6 +1055,14 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 81 adds CTRL_BIND_SYMBOLS (21) and CTRL_UNBIND_SPECIALS
+(22) on x86-64. For a bind, RCX counts words in the R8 stack array of
+alternating tagged names and values (up to 16 pairs). The helper installs
+ordinary records in source order without polling. A pending error unwinds
+any installed prefix. For an unbind, RCX counts records to restore in
+reverse order. Image and movable names may appear in the same group.
+Rebuild images and FASLs.
+
 Primitive version 80 adds CTRL_BIND_CURRENT (20) on x86-64. R8 points
 to RCX live tagged symbol words on the native stack. The helper reads
 up to 32 current values without polling. Success returns a non-NIL

@@ -40,6 +40,8 @@
       (define '(:bind-special :write-special) '(:src :u32) :dynamic :none)
       (define '(:read-special) '(:dst :u32) :dynamic :one)
       (define '(:bind-symbol :bind-lists) '(:src :src) :dynamic :none :support :general)
+      (define '(:bind-symbols) '(:inputs) :dynamic :none :support :general)
+      (define '(:unbind-specials) '(:u32) :dynamic :none :support :general)
       (define '(:bind-current) '(:dst :inputs) :dynamic :one :support :general)
       (define '(:try-rebind) '(:dst :src :src) :dynamic :one :support :general)
       (define '(:bind-progv) '(:src) :dynamic :none :support :general)

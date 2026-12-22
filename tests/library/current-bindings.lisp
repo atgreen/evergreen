@@ -16,3 +16,11 @@
 (list (catch 'escaped (handler-bind ((unbound-variable (lambda (c) (declare (ignore c)) (setf *current-a* 999) (throw 'escaped *current-a*)))) (current-failure))) *current-a* (boundp '*current-missing*))
 ;;; A lexical initializer and a local SPECIAL declaration need the usual LET* rules.
 (let ((outer 77)) (let* ((outer outer) (*current-a* *current-a*)) (declare (special outer)) (list outer *current-a*)))
+;;; Dependent initializers must see earlier bindings, including repeated names.
+(defun current-chain (a b) (let* ((*current-a* a) (*current-b* b) (*current-c* (+ *current-a* *current-b*)) (*current-a* b)) (list *current-a* *current-b* *current-c*)))
+(list (current-chain 1 2) *current-a* *current-b* *current-c*)
+;;; The same captured block has a direct exit and one through the closure.
+(defun current-exit (a b path) (block done (let* ((*current-a* a) (*current-b* b)) (flet ((escape () (return-from done (values *current-b* *current-a*)))) (case path (0 (return-from done (values))) (1 (return-from done (values *current-a* *current-b* a))) (2 (return-from done (values a b *current-a* *current-b*))) (3 (funcall #'escape)) (4 (unwind-protect (return-from done *current-a*) (setf *current-c* *current-b*))) (5 (multiple-value-prog1 :ignored (return-from done *current-b*))))))))
+(loop for path below 6 collect (list (multiple-value-list (current-exit 7 8 path)) *current-a* *current-b* *current-c*))
+;;; Cross the 16-pair group boundary, then restore the entire scope.
+(let ((a 9) (b 8) (c 7)) (declare (special a b c)) (list (let ((a 1) (b 2) (c 3) (d 4) (e 5) (f 6) (g 7) (h 8) (i 9) (j 10) (k 11) (l 12) (m 13) (n 14) (o 15) (p 16) (q 17)) (declare (special a b c d e f g h i j k l m n o p q)) (+ a b c d e f g h i j k l m n o p q)) a b c))

@@ -1770,17 +1770,18 @@ false.")
     (reference c 0 transfer)
     (when done (mark-label c done))))
 
-(defun emit-bind-current (c symbols homes transfer)
+(defun emit-binding-group (c action inputs homes transfer)
   ;; The helper is noncollecting. Keep the argument array on the native
   ;; stack only until the ordinary, traced binding records take over.
-  (let ((count (length symbols)))
+  (let ((count (length inputs)))
     (assert (<= 2 count +progv-list-limit+))
+    (when (= action +ctrl-bind-symbols+) (assert (evenp count)))
     (when (oddp count) (octets c #x48 #x83 #xec 8))
-    (dolist (home (reverse symbols))
+    (dolist (home (reverse inputs))
       (assert (<= 0 home (1- homes)))
       (octets c #xff #xb5)
       (little c (* -8 (1+ home)) 4))
-    (emit-control-call c +ctrl-bind-current+ count
+    (emit-control-call c action count
                        (lambda () (octets c #x49 #x89 #xe0))) ; mov r8,rsp
     (octets c #x48 #x81 #xc4)
     (little c (* 16 (ceiling count 2)) 4)
@@ -3603,9 +3604,10 @@ false.")
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
                (when (eq op :read-special) (store-home home 0))))
+            (:bind-symbols (emit-binding-group c +ctrl-bind-symbols+ operands homes transfer))
             (:bind-current
              (destructuring-bind (dst &rest symbols) operands
-               (emit-bind-current c symbols homes transfer)
+               (emit-binding-group c +ctrl-bind-current+ symbols homes transfer)
                (store-home dst 0)))
             (:try-rebind
              (destructuring-bind (dst vals names) operands
@@ -3626,6 +3628,7 @@ false.")
              (branch #x85 transfer))
             (:end-progv (control +ctrl-end-progv+))
             (:unbind-special (control +ctrl-unbind+))
+            (:unbind-specials (control +ctrl-unbind-specials+ nil nil (first operands)))
             ((:push-block :push-tags)
              (destructuring-bind (dst &rest targets) operands
                (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
@@ -3883,6 +3886,7 @@ false.")
         (mark-label c (body-code-entry-arity c))
         (if (or landings (find :bind-special operations :key #'second)
                 (find :bind-symbol operations :key #'second)
+                (find :bind-symbols operations :key #'second)
                 (find :bind-current operations :key #'second)
                 (find :bind-lists operations :key #'second)
                 (find :bind-progv operations :key #'second))
@@ -3892,6 +3896,7 @@ false.")
             (octets c #x41 #xff #x67 +exec-arity-stub+)))
       (let* ((dynamic (or landings (find :bind-special operations :key #'second)
                           (find :bind-symbol operations :key #'second)
+                          (find :bind-symbols operations :key #'second)
                           (find :bind-current operations :key #'second)
                           (find :bind-lists operations :key #'second)
                           (find :bind-progv operations :key #'second)))

@@ -560,6 +560,24 @@ def check_saved_cells(work, call, dump, disabled, promoted):
                 "*sample-cell* *second-cell*))") == "(((19) 14) (19) 13)"
     assert call("(progv '(*second-cell*) nil (handler-case (current-scope #'read-sample) "
                 "(unbound-variable (c) (cell-error-name c))))") == "*SECOND-CELL*"
+    # A closure needs the target even when the usual exit is local. Keep
+    # both the returned values and outer bindings intact across a full GC.
+    (work / "binding-exit.lisp").write_text(
+        "(declaim (special *sample-cell* *second-cell*))\n"
+        "(defun binding-exit (x base y fn) (block done "
+        "(let* ((*sample-cell* x) (*print-base* base) (*second-cell* y)) "
+        "(funcall fn (lambda () (return-from done (values *second-cell* *sample-cell*)))) "
+        "(return-from done (values *sample-cell* *print-base* *second-cell*)))))\n"
+        "(defun ignore-exit (fn) (declare (ignore fn)) nil)\n")
+    assert call('(load (compile-file "binding-exit.lisp" :verbose nil))') == "T"
+    assert call("(dotimes (i 12000) (binding-exit i 8 i #'ignore-exit))") == "NIL"
+    if not disabled:
+        promoted("binding-exit")
+    for action, expected in (("nil", "((41) 8 (42))"), ("(funcall exit)", "((42) (41))")):
+        assert call("(multiple-value-list (binding-exit (list 41) 8 (list 42) "
+                    "(lambda (exit) (declare (ignorable exit)) (egcl-ext:gc :full t) "
+                    + action + ")))") == expected
+        assert call("(list *sample-cell* *print-base* *second-cell*)") == "(7 10 13)"
     # Saved imports and live references both observe changes after
     # compilation, including unbound slots in an enclosing PROGV.
     (work / "saved-cell.lisp").write_text(
