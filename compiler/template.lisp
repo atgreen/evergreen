@@ -151,6 +151,11 @@
                (setf (aref (body-code-bytes code) at) (ldb (byte 8 0) delta))
                (funcall out-of-range))))
 
+(defun label-referenced-p (code label)
+  ;; Any local rel32 or rel8 branch recorded so far.
+  (or (find label (body-code-fixups code) :key #'third)
+      (find label (body-code-short-fixups code) :key #'cdr)))
+
 (defun reference (code kind target)
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
@@ -3810,18 +3815,26 @@ symbol-miss stub, and the frame size that stack arguments restore.")
             ;; No dynamic obligations: TRANSFER is the plain epilogue, which
             ;; the shared exit repeats. JMP [R15+EXEC-ARITY-STUB].
             (octets c #x41 #xff #x67 +exec-arity-stub+)))
-      (mark-label c transfer)
-      ;; Only frames with dynamic obligations pay for dispatch, and only
-      ;; on transfer. Landing numbers never escape their owning body.
-      (when (or landings (find :bind-special operations :key #'second)
-                (find :bind-symbol operations :key #'second)
-                (find :bind-lists operations :key #'second)
-                (find :bind-progv operations :key #'second))
-        (emit-pending-conversion c #'branch transfer return-roots)
-        (control +ctrl-unwind+)
-        (loop for target in (reverse landings) for i from 1
-              do (emit #x3d) (little c i 4) (branch #x84 target)))
-      (epilogue #xf9)
-      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
-      (emit-profile-stubs c)
+      (let* ((dynamic (or landings (find :bind-special operations :key #'second)
+                          (find :bind-symbol operations :key #'second)
+                          (find :bind-lists operations :key #'second)
+                          (find :bind-progv operations :key #'second)))
+             ;; A body with no call, poll or other transfer branch needs
+             ;; no transfer epilogue. Stubs below may still branch to it.
+             (early (or dynamic (label-referenced-p c transfer))))
+        (when early
+          (mark-label c transfer)
+          ;; Only frames with dynamic obligations pay for dispatch, and only
+          ;; on transfer. Landing numbers never escape their owning body.
+          (when dynamic
+            (emit-pending-conversion c #'branch transfer return-roots)
+            (control +ctrl-unwind+)
+            (loop for target in (reverse landings) for i from 1
+                  do (emit #x3d) (little c i 4) (branch #x84 target)))
+          (epilogue #xf9))
+        (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
+        (emit-profile-stubs c)
+        (when (and (not early) (label-referenced-p c transfer))
+          (mark-label c transfer)
+          (epilogue #xf9)))
       (finish-object c definition revision frame homes arity minimum rest-p))))
