@@ -1055,7 +1055,9 @@ a matching count and falls through into the arity stub otherwise.")
   "While the optimizing tier encodes a plain call: its transfer label,
 callable slot (INVOKE: the callable's home), destination home, argument
 homes, a function loading the callable for INVOKE, one recording a
-symbol-miss stub, and the frame size that stack arguments restore.")
+symbol-miss stub, the frame size that stack arguments restore, and a
+function that emits a verified self call and returns true, or returns
+false.")
 
 (defun emit-named-dispatch (c slot transfer &optional frame site selected)
   (octets c #x48 #x8b #x05)
@@ -3159,7 +3161,13 @@ symbol-miss stub, and the frame size that stack arguments restore.")
                            (list transfer slot dst inputs
                                  (lambda () (wide-home #x8b 0 slot))
                                  (lambda (miss entry) (push (cons miss entry) symbol-calls))
-                                 frame)))
+                                 frame
+                                 ;; Self dispatch, under the template's own
+                                 ;; conditions. True when it emitted the call.
+                                 (lambda ()
+                                   (and self-dispatch (eq op :call)
+                                        (<= (length inputs) 6) (= arity (length inputs))
+                                        (funcall self-dispatch c id slot transfer prefix))))))
                      (funcall encoder replacement c #'load-home #'store-home)))
                  (funcall encoder replacement c #'load-home #'store-home)))
             (:label
