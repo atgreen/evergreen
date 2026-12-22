@@ -547,7 +547,8 @@ slots. Assign each ID before following any edge, including backedges."
                     (let ((numbers (world-number-package world)))
                       (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes)
                             (if numbers (intern "%INTEGER-OPERATION" numbers) (make-symbol "UNUSED"))
-                            (if streams (intern "%BIGNUM-TEXT" streams) (make-symbol "UNUSED"))))))
+                            (if streams (intern "%BIGNUM-TEXT" streams) (make-symbol "UNUSED"))
+                            (make-symbol "ARITY-ERROR") *fixnum-mod*))))
          (vector-functions (mapcar (lambda (name) (standard-name s name))
                                    '("VECTORP" "ARRAY-ELEMENT-TYPE" "UPGRADED-ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                      "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))

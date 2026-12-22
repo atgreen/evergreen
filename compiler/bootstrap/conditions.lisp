@@ -43,6 +43,38 @@
                    `(list ,@(loop for (name fn . options) in bindings
                                  collect (restart-object s name fn options nil))) body)))
 
+(defun restart-return-test (s env expression)
+  ;; Prove a direct lexical return without calling any user code. On a
+  ;; miss (including non-fixnums) run the original test with the restarts
+  ;; installed: even a comparison can signal and invoke a restart.
+  (when (and (consp expression) (eq (car expression) 'if)
+             (symbolp (third expression))
+             (eq (second (variable-entry env (third expression))) :lexical))
+    (let ((value (third expression)) (low -4611686018427387904) (high 4611686018427387903))
+      (labels ((bound (a b strict)
+                 (cond ((and (eq a value) (integerp b))
+                        (setf high (min high (- b strict))))
+                       ((and (integerp a) (eq b value))
+                        (setf low (max low (+ a strict))))))
+               (ordered (args strict)
+                 (and (cdr args)
+                      (loop for tail on args while (cdr tail)
+                            always (bound (car tail) (cadr tail) strict))))
+               (prove (test)
+                 (when (consp test)
+                   (let ((op (car test)) (args (cdr test)))
+                     (cond ((or (member op (environment-shadowed env))
+                                (member op (environment-notinline env))
+                                (assoc op (environment-macros env))) nil)
+                           ((eq op (standard-name s "AND")) (every #'prove args))
+                           ((eq op (standard-name s "INTEGERP")) (equal args (list value)))
+                           ((eq op '<) (ordered args 1))
+                           ((eq op '<=) (ordered args 0))
+                           ((eq op '>) (ordered (reverse args) 1))
+                           ((eq op '>=) (ordered (reverse args) 0)))))))
+        (when (and (prove (second expression)) (<= low high))
+          (list *fixnum-test* value low high))))))
+
 (defun expand-restart-case (s form env)
   ;; Capture the argument list, exit the protected scope, then bind
   ;; clause parameters. Cleanups and special restoration run first.
@@ -51,20 +83,27 @@
          (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
          (single (and (cddr form) (null (cdddr form))))
          (expression (expand-for-core (second form) env :compiler-macros nil))
-         (op (and (consp expression) (car expression))))
+         (op (and (consp expression) (car expression)))
+         (test (restart-return-test s env expression)))
     (loop for (name parameters . body) in (cddr form) for i from 0
           for options = (loop while (member (car body) '(:report :test :interactive))
                               collect (pop body) collect (pop body))
-          do (push (restart-object s name
+          do (when options (setf test nil))
+             (push (restart-object s name
                      (if single escape `(cons ,escape ,i))
                      options t) items)
-             (let ((apply (standard-name s "APPLY")))
-               (push (if parameters
-                         `(,apply (lambda ,parameters ,@body) ,args)
-                         ;; Check excess arguments after the transfer, just
-                         ;; as APPLY would, without capturing the clause body.
-                         `(if ,args (,apply (lambda () nil) ,args)
-                              (let () ,@(definition-body body))))
+             ;; Check arity after the transfer. For zero or one required
+             ;; argument the body needs neither a closure nor APPLY.
+             (let ((apply (standard-name s "APPLY")) (var (car parameters)))
+               (push (cond ((null parameters)
+                            `(if ,args (,apply (lambda () nil) ,args)
+                                 (let () ,@(definition-body body))))
+                           ((and (null (cdr parameters)) var (symbolp var)
+                                 (not (member var lambda-list-keywords)))
+                            `(if (if ,args (cdr ,args) t)
+                                 (,apply (lambda (,(gensym)) nil) ,args)
+                                 (let ((,var (car ,args))) ,@(definition-body body))))
+                           (t `(,apply (lambda ,parameters ,@body) ,args)))
                      cases)))
     (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
       ;; The cold dispatcher knows only conditions in the image. Resident
@@ -87,18 +126,20 @@
                  (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
     ;; %RUN-RESTART throws the argument list to a fresh private tag.
     ;; Multiple clauses also need an index to select the body after unwind.
-    (let ((protected
-            `(,(standard-name s "CATCH") ,escape
-               (let ((,group (list ,@(nreverse items))))
-                 ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
-                                 `((,exit ,done ,expression)))))))
-      `(let ((,escape (cons nil nil)))
-         (,block ,done
-           ,(if single
-                `(let ((,args ,protected)) ,(car cases))
-                `(,(standard-name s "MULTIPLE-VALUE-BIND") (,choice ,args) ,protected
-                   ,@(loop for clause in (nreverse cases) for i from 0
-                           collect `(if (eq ,choice ,i) (,exit ,done ,clause))))))))))
+    (let* ((protected
+             `(,(standard-name s "CATCH") ,escape
+                (let ((,group (list ,@(nreverse items))))
+                  ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
+                                  `((,exit ,done ,expression))))))
+           (ordinary
+             `(let ((,escape (cons nil nil)))
+                (,block ,done
+                  ,(if single
+                       `(let ((,args ,protected)) ,(car cases))
+                       `(,(standard-name s "MULTIPLE-VALUE-BIND") (,choice ,args) ,protected
+                          ,@(loop for clause in (nreverse cases) for i from 0
+                                  collect `(if (eq ,choice ,i) (,exit ,done ,clause)))))))))
+      (if test `(if ,test ,(third expression) ,ordinary) ordinary))))
 
 (defun expand-check-type (s form &key host)
   (destructuring-bind (op place type &optional description) form
@@ -180,6 +221,17 @@
                                                    ,@body))))))))))
 
 (defun install-condition-macros (s)
+  ;; Use the same entry as failed declarations. Preserve evaluation order
+  ;; and leave other initarg lists to the general condition constructor.
+  (setf (gethash (standard-name s "ERROR") (session-compiler-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (if (and (eq (car form) (standard-name s "ERROR"))
+                   (= (length form) 6)
+                   (equal (second form) (list 'quote (standard-name s "TYPE-ERROR")))
+                   (eq (third form) :datum) (eq (fifth form) :expected-type))
+              (list (condition-symbol s "%DECLARED-TYPE-ERROR") (fourth form) (sixth form))
+              form)))
   (flet ((install (name fn)
            (setf (gethash (standard-name s name) (session-macros s))
                  (lambda (form env) (declare (ignore env)) (funcall fn s form)))))

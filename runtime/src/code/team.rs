@@ -1508,7 +1508,7 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
 /// count (mode 4) signals in nested Lisp, which must not hold it. Integer
 /// operations allocate and stay locked.
 unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
-    if mode <= 1 || mode == 4 {
+    if matches!(mode, 0 | 1 | 4 | 5) {
         return unsafe { super::key_operation(exec, mode, args, len) };
     }
     // Fixnum division is pure: only its result pair needs a buffer.

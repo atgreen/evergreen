@@ -78,3 +78,12 @@
 (list (truncate most-negative-fixnum -1) (floor most-negative-fixnum -1)
       (multiple-value-list (round 5 2)) (multiple-value-list (round 7 2)) (multiple-value-list (round -5 2))
       (handler-case (mod 1 0) (division-by-zero () :division-by-zero)))
+;; Constant divisors, including exact multiples and the extreme tagged
+;; operands. A non-fixnum must reach generic MOD without re-evaluation.
+(defun constant-remainders (x)
+  (list (mod x 7) (mod x -7) (mod x -1) (mod x 8)
+        (mod x -4611686018427387904) (funcall #'mod x 4611686018427387903)))
+(mapcar #'constant-remainders '(-4611686018427387904 -15 -14 -1 0 1 14 15 4611686018427387903 4611686018427387904 -123456789012345678901234 7/2))
+(let ((n 0)) (list (mod (progn (incf n) 25) -6) (mod (progn (incf n) -25/2) 6) n))
+(let ((x -8.5d0)) (list (= (mod x 3) 0.5d0) (= (mod x -3) -2.5d0)))
+(handler-case (mod (identity :bad) 3) (type-error () :bad-input))

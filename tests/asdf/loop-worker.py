@@ -3087,13 +3087,16 @@ def check_pair_identity(call, work):
     call("(defun inspect-clear (p v q) (values p v q))")
     assert call("(multiple-value-bind (a v b) (construct-clear 4 5 6) "
                 "(list (eq a b) v a))") == "(T 6 (4 . 5))"
-    # Four writes exceed the path budget. Six writes in a dead arm
-    # exceed the scan budget even when the proven path is short.
+    # Four writes exceed the path budget. Keep the dead arm large
+    # enough to exceed the scan budget even with compact type errors.
     for name, body in (
             ("long-path", "(setf (car p) (eq p q)) " * 4 + "(car q)"),
             ("large-body", "(if (eq p q) (progn (setf (car p) t) (car q)) (progn "
-                           + "(setf (cdr p) v) " * 6 + "p))")):
+                           + "(setf (cdr p) v) " * 8 + "p))")):
         fn = promote(name, "p v q", body, "p v p")
+        if name == "large-body":
+            ops = "(egcl.xc::core-function-operations (egcl.xc::loaded-core #'inspect-large-body))"
+            assert int(call(f"(length {ops})")) > 128
         assert call(f"({fn} 1 2 3)") == "T"
         assert allocated(fn) == "16", name
     # Prove both arms, including private stores that differ across paths.

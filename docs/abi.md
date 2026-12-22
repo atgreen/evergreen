@@ -1055,6 +1055,12 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 79 adds key helper mode 5 for MOD of two tagged
+fixnums with a nonzero divisor. The result is a tagged fixnum, zero
+or of the same sign as the divisor. x86-64 templates inline this
+operation. Other targets use the nonallocating helper. Rebuild images
+and FASLs.
+
 Primitive version 78 changes the HASH-CHARACTERS multiplier from 9 to
 137. The length seed, 32-bit wraparound and result encoding are unchanged.
 The Lisp fallback must use the same recurrence as the native helper.
