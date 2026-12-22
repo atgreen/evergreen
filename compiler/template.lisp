@@ -3400,6 +3400,20 @@ false.")
             ((:format :key-call :process-env :install-code :symbol-cell)
              (destructuring-bind (dst plan &rest inputs) operands
                (cond
+                 ((and (eq op :key-call) (eql plan 5) (= (length inputs) 2))
+                  ;; Dividing tagged fixnums gives an already tagged remainder.
+                  ;; The divisor is a nonzero even constant, so even MIN / -1
+                  ;; (tagged -2) cannot overflow the machine quotient.
+                  (load-home 0 (first inputs))
+                  (load-home 1 (second inputs))
+                  (emit #x48 #x99 #x48 #xf7 #xf9) ; cqo / idiv rcx
+                  ;; MOD rounds down. Add the divisor only for a nonzero
+                  ;; remainder of the opposite sign.
+                  (emit #x48 #x8d #x04 #x0a       ; lea rax,[rdx+rcx]
+                        #x48 #x31 #xd1            ; xor rcx,rdx
+                        #x48 #x0f #x49 #xc2       ; cmovns rax,rdx
+                        #x48 #x85 #xd2            ; test rdx,rdx
+                        #x48 #x0f #x44 #xc2))     ; cmovz rax,rdx
                  ((and (eq op :key-call) (eql plan 0) (= (length inputs) 1))
                   (let ((slow (fresh-label)) (done (fresh-label)))
                     (load-home 0 (first inputs))

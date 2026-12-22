@@ -1312,18 +1312,26 @@
              (,op ,(if (zerop shift) value (list *ash-right* value shift)) ,mask)
              ,(funcall fallback value))))))
 
+(defvar *fixnum-mod* (make-symbol "FIXNUM-MOD"))
+
 (defun transform-mod (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
          (divisor (second args)))
     ;; MOD rounds down, so masking also works for negative dividends.
     ;; Quote the divisor in the generic call to prevent re-expansion.
-    (or (and (world-number-package (session-world s)) (= (length args) 2)
-             (typep divisor '(integer 1 4611686018427387903))
-             (zerop (logand divisor (1- divisor)))
-             (mask-fixnum env (first args) (1- divisor)
-                          (lambda (value) (list (standard-name s "MOD") value (list 'quote divisor)))))
-        form)))
+    (flet ((fallback (value) (list (standard-name s "MOD") value (list 'quote divisor))))
+      (or (and (world-number-package (session-world s)) (= (length args) 2)
+               (typep divisor '(signed-byte 63)) (not (zerop divisor))
+               (or (and (plusp divisor) (zerop (logand divisor (1- divisor)))
+                        (mask-fixnum env (first args) (1- divisor) #'fallback))
+                   (when (world-hash-package (session-world s))
+                     (let ((value (gensym)))
+                       `(let ((,value ,(first args)))
+                          (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                              (,*fixnum-mod* ,value ,divisor)
+                              ,(fallback value)))))))
+          form))))
 
 (defun transform-ldb (form env)
   ;; Target BYTE returns (size . position). Only LDB sees the literal

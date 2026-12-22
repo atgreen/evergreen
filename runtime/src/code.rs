@@ -636,6 +636,27 @@ unsafe extern "C" fn aggregate_instance_slow(
     allocation_result(exec, result, objects.due())
 }
 
+// Dividing tagged fixnums leaves the remainder tagged. A nonzero even
+// divisor excludes MIN % -1. MOD takes the sign of the divisor.
+fn fixnum_mod(x: i64, y: i64) -> i64 {
+    let r = x % y;
+    if r != 0 && (r ^ y) < 0 { r + y } else { r }
+}
+
+#[test]
+fn fixnum_mod_follows_the_divisor() {
+    // x86-64 normally bypasses this helper in generated code.
+    for x in [i64::MIN, -16, -14, -2, 0, 2, 14, 16, i64::MAX - 1] {
+        for y in [i64::MIN, -14, -2, 2, 14, i64::MAX - 1] {
+            let r = fixnum_mod(x, y);
+            assert_eq!(r & 1, 0);
+            assert!(r == 0 || r.signum() == y.signum());
+            assert!(r.unsigned_abs() < y.unsigned_abs());
+            assert_eq!((i128::from(x) - i128::from(r)) % i128::from(y), 0);
+        }
+    }
+}
+
 // Only tagged operands from native frames. No collection or Lisp calls.
 // The buffer ABI reserves zero for a pending transfer.
 unsafe extern "C" fn key_operation(
@@ -676,6 +697,7 @@ unsafe extern "C" fn key_operation(
             }
             (hash.finish() as u32 as usize + 1) << 1
         }
+        (5, &[x, y]) if (x | y) & 1 == 0 && y != 0 => fixnum_mod(x as i64, y as i64) as usize,
         // A body was entered with the wrong argument count. FP and PC are
         // the caller's frame and the return address of its call.
         (4, &[fp, pc]) => {

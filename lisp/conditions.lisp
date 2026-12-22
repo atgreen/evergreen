@@ -191,7 +191,14 @@
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
 (defun %declared-type-error (datum expected)
-  (error 'type-error :datum datum :expected-type expected))
+  ;; The built-in TYPE-ERROR has exactly these two initargs. Match the
+  ;; generated constructor, including its treatment of absent values.
+  (let ((condition (%new '(type-error error serious-condition condition)
+                         (vector :datum (unless (eq datum '%unbound) datum)
+                                 :expected-type (unless (eq expected '%unbound) expected))
+                         nil)))
+    (%dispatch condition)
+    (%invoke-debugger condition)))
 
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))

@@ -11,6 +11,24 @@
 (load "../../compiler/bootstrap/conditions.lisp")
 (in-package #:egcl.xc)
 
+;; A restart-free return requires a lexical read and standard predicates.
+(let* ((s (new-session)) (env (environment s))
+       (integerp (standard-name s "INTEGERP"))
+       (test `(if (,(standard-name s "AND") (,integerp x) (< -6 x) (>= 20 x)) x nil)))
+  (dolist (kind '(:special :symbol-macro))
+    (setf (environment-variables env) (list (list 'x kind)))
+    (assert (null (restart-return-test s env test))))
+  (setf (environment-variables env) '((x :lexical)))
+  (assert (equal (restart-return-test s env test) (list *fixnum-test* 'x -5 20)))
+  (assert (null (restart-return-test s env '(if (< (incf x) 3) x nil))))
+  (let ((local (copy-environment env)) (declared (copy-environment env)))
+    (setf (environment-shadowed local) (list integerp)
+          (environment-notinline declared) '(<))
+    (assert (null (restart-return-test s local test)))
+    (assert (null (restart-return-test s declared test))))
+  (setf (environment-macros env) (list (list integerp)))
+  (assert (null (restart-return-test s env test))))
+
 ;; Multiple eligible bases occur after the first branch in these graphs.
 ;; Use SBCL's MOP as an independent oracle for the complete order.
 (defclass root () ())

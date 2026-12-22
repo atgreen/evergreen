@@ -19,8 +19,10 @@ import run
 def warmups(name):
     # Counter and profile passes run additional requests after the first
     # timed request. Some libraries promote again during those passes.
+    # VALIDATE-ROWS can still be in T1 after 64 short requests, even
+    # when BOUNDED-FIELD is already in T2. Warm both engines equally.
     extra = {"compression": 230, "brightness": 30, "json": 24,
-             "ppcre": 152, "babel": 64, "log": 128}
+             "ppcre": 152, "babel": 64, "log": 128, "restarts": 256}
     return extra.get(name, run.warmups(name))
 
 
