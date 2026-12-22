@@ -2950,7 +2950,7 @@ before that constant, which then reloads the literal itself.")
 (defun plain-call-sites (machine excluded)
   ;; Sites plus named calls (including self calls) and INVOKEs, with stack
   ;; arguments. Reader guards, borrowed aggregates and resident reads keep the
-  ;; template's call paths, as do saved-packet and forward calls.
+  ;; template's call paths, as do saved-packet calls.
   (let ((sites (machine-function-sites machine)))
     (if (or excluded (not *direct-plain-calls*) egcl.abi::*profile-t1*)
         sites
@@ -2960,7 +2960,7 @@ before that constant, which then reloads the literal itself.")
             (dolist (op ops)
               (let ((inst (machine-op-source op)))
                 (when (and (eq (machine-op-opcode op) :call)
-                           (member (instruction-op inst) '(:call :invoke))
+                           (member (instruction-op inst) '(:call :invoke :forward-call))
                            (<= (length (transfer-inputs (instruction-op inst) (machine-op-inputs op)))
                                egcl.abi::+stack-argument-limit+))
                   (setf (gethash (instruction-id inst) copy) op)))))
@@ -3148,6 +3148,7 @@ before that constant, which then reloads the literal itself.")
                  egcl.abi::*selected-call*
                (let* ((inst (machine-op-source op)) (id (instruction-id inst))
                       (invoke (eq :invoke (instruction-op inst)))
+                      (forward (eq :forward-call (instruction-op inst)))
                       ;; Stack arguments are pushed from their homes before
                       ;; the register shuffle and released by restoring RSP.
                       (cleanup (and (> (length inputs) (length (argument-registers :x64))) frame)))
@@ -3171,8 +3172,12 @@ before that constant, which then reloads the literal itself.")
                        ;; from the binding. Reserve the ten-byte load's bytes.
                        (when helper-backoff (egcl.abi::octets c #x0f #x1f #x00))
                        (egcl.abi::emit-named-dispatch c slot transfer cleanup)))
-                 (unless (shuffle :result id c load store)
-                   (funcall store dst 0)))))
+                 (if forward
+                     ;; The callee owns its arguments and its results are
+                     ;; this body's results. Only the epilogue follows.
+                     (egcl.abi::octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)
+                     (unless (shuffle :result id c load store)
+                       (funcall store dst 0))))))
            (shuffle (phase id c load store &optional detail)
              ;; The loader checks seven-byte moves in poll save/reload
              ;; pairs, primary result stores and OSR imports.
