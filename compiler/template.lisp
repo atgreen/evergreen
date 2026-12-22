@@ -3759,9 +3759,13 @@ false.")
           (when *resident-read-slot*
             (setf previous-symbol (and (eq op :symbol) (first operands))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
-      ;; A guard covered by a frameless prefix ends the body with a jump.
-      (assert (or (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure))
-                  (eql (first (car (last operations))) *terminal-jump-site*)))
+      ;; Assigned layout can end in an outlined jump, and a guard covered
+      ;; by a frameless prefix ends the body with a jump. No path may
+      ;; fall through into the slow paths below.
+      (let ((end (car (last operations))))
+        (assert (or (member (second end) '(:return :return-saved :forward-call :numeric-failure))
+                    (eql (first end) *terminal-jump-site*)
+                    (and shuffle (eq (second end) :jump)))))
       ;; Keep call maps and AfterPoll records in physical PC order.
       ;; Rejoin before the normal successor's edge moves.
       (loop for (id slow resume) in (nreverse cold-polls)

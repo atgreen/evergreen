@@ -2641,7 +2641,7 @@ before that constant, which then reloads the literal itself.")
                  (cdr (member test ops))))
           body)))))
 
-(defun x64-layout-failures (ops schedule &optional regions)
+(defun x64-layout-failures (ops schedule &optional regions return-barriers)
   ;; Only outline normal returns when the preceding branch exits a loop.
   ;; The branch may already target an edge shuffle instead of the label.
   (let ((tail ops) previous cold exits)
@@ -2656,10 +2656,22 @@ before that constant, which then reloads the literal itself.")
           (let* ((count
                    (cond ((and (member (second a) '(:literal :symbol)) (eq (second b) :call)
                                (eq (second c) :numeric-failure)) 4)
-                         ((and (eq (second a) :return) (member previous exits))
+                         ((and (eq (second a) :return) (member (caar previous) exits))
                           ;; An unreachable packet consumer can follow a
                           ;; lowered RETURN-FROM. Keep it with the return.
-                          (if (eq (second b) :bind-values) 3 2))))
+                          (if (eq (second b) :bind-values) 3 2))
+                         ;; Branch to L, jump to B, L: jump to X, B:
+                         ;; Thread the branch to X only across a move-free
+                         ;; trampoline. Other predecessors still enter L.
+                         ((and (eq (second a) :jump) (not return-barriers)
+                               (case (second (car previous))
+                                 (:branch-eq (eq (third label) (fifth (car previous))))
+                                 (:branch-nil (eq (third label) (fourth (car previous)))))
+                               (null (gethash (first label) (move-schedule-before schedule)))
+                               (null (gethash (first label) (move-schedule-after schedule)))
+                               (null (gethash (first a) (move-schedule-before schedule)))
+                               (null (gethash (first a) (move-schedule-after schedule))))
+                          2)))
                  (done (and count (nth (1+ count) tail))))
             (when (and (eq (second label) :label)
                        (eq (second done) :label)
@@ -2669,13 +2681,15 @@ before that constant, which then reloads the literal itself.")
               ;; Preserve pre-jump moves and every original site ID.
               ;; Preserve the unlabeled dead consumer between two terminal
               ;; blocks. The writer requires a transfer as its last site.
+              (when (eq (second a) :jump)
+                (setf (car previous) (retarget-branch (car previous) (third a))))
               (when (= count 3) (push b cold))
               (push label cold)
               (push a cold)
               (when (= count 4) (push b cold) (push c cold))
               (setf (car tail) (list (first jump) :inline-keep)
                     (cdr tail) (nthcdr (1+ count) tail))))))
-      (setf previous (caar tail) tail (cdr tail)))
+      (setf previous tail tail (cdr tail)))
     (if cold (nconc ops (nreverse cold)) ops)))
 
 (defun x64-rotate-exits (ops schedule regions)
@@ -2980,7 +2994,11 @@ before that constant, which then reloads the literal itself.")
                           (error 't2-decline :name (core-function-name core) :site words
                                              :operation :frame-limit))
                         words))
-         (schedule (schedule-assignment machine)) (register-call nil)
+         ;; Forced Before exits consume the split locations, before any
+         ;; edge moves. Keep profiled backedges in their original form too.
+         (schedule (schedule-assignment machine :inline-jumps
+                                        (not (or force-exit egcl.abi::*profile-t1*))))
+         (register-call nil)
          (pending-reader nil)
          (access-proofs (unless (or osr-entries force-exit inline-encoder (cfg-origins cfg))
                           (x64-access-proofs machine schedule)))
@@ -3778,7 +3796,7 @@ before that constant, which then reloads the literal itself.")
              (ordinary (and regions (not (or force-exit return-barriers inline-encoder osr-entries
                                              recovery (cfg-origins cfg) egcl.abi::*profile-t1*))))
              (placed (if (or force-exit (cfg-origins cfg) egcl.abi::*profile-t1*)
-                         ops (x64-layout-failures ops schedule regions)))
+                         ops (x64-layout-failures ops schedule regions return-barriers)))
              ;; Entry guards must stay on the original first operation.
              (inverted (and ordinary
                             (or (not checks)

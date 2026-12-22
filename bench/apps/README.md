@@ -1,5 +1,37 @@
 # Application comparison with SBCL
 
+## All 19 programs after the T2 allocator changes · 22 December 2026 · e6639c0f
+
+![Warmed application speed, cold startup and compilation](scoreboard-e6639c0f.svg)
+
+[Report and allocator comparison](scoreboard-e6639c0f.md) · [228 scoreboard trials](scoreboard-e6639c0f-trials.csv) · [Speed data](scoreboard-e6639c0f.tsv) · [Allocator pairs](scoreboard-e6639c0f-pairs.csv)
+
+EGCL led SBCL on **6 of 15 warmed programs**. CL-JSON took 2.23 s
+against 1.25 s for SBCL. The 3.31% drop in EGCL instructions for
+CL-JSON since the previous scoreboard spans several changes.
+
+Comparing [PR #1628](https://github.com/atgreen/evergreen/pull/1628)
+directly with #1627, audio mix ran 0.95% faster on one core and 2.59%
+faster on another. The first CL-JSON comparison showed a 2.24%
+slowdown that did not repeat. Timing intervals included zero for
+13 of 15 programs on the first core, including SORT. The
+[all-T2 SORT test](../sort/README.md) measures a narrower operation
+on a prebuilt vector.
+
+### Focused T2 measurements
+
+- [Primitive receiver counts](../dispatch/README.md) compares CL-JSON,
+  YASON and six receiver types after removing repeated registry lookups.
+- [Filter response after a change to doubles](response.md) follows the
+  first eight exits through reoptimization and compares the active loop
+  with SBCL.
+- [Incrementing a checked index](index-increments.md) compares four warmed
+  programs on two cores and shows the removed instructions in Babel.
+- [Squared error between two images](frame-error.md) compares checked
+  multiplication in the caller with the previous named call and SBCL.
+- [Polygon coverage](polygon.md) measures re-optimization after integer
+  coordinates change to doubles.
+
 ## All 19 programs after checked index increments · 20 December 2026 · 3e091f1d
 
 ![Warmed application speed, cold startup and compilation](scoreboard-3e091f1d.svg)
@@ -16,20 +48,6 @@ recorded a deoptimization.
 This chart covers [PR #1598](https://github.com/atgreen/evergreen/pull/1598).
 The filter retry and receiver cache measurements below came later. The full-suite charts run from newest
 to oldest.
-
-### Focused T2 measurements
-
-- [Primitive receiver counts](../dispatch/README.md) compares CL-JSON,
-  YASON and six receiver types after removing repeated registry lookups.
-- [Filter response after a change to doubles](response.md) follows the
-  first eight exits through reoptimization and compares the active loop
-  with SBCL.
-- [Incrementing a checked index](index-increments.md) compares four warmed
-  programs on two cores and shows the removed instructions in Babel.
-- [Squared error between two images](frame-error.md) compares checked
-  multiplication in the caller with the previous named call and SBCL.
-- [Polygon coverage](polygon.md) measures re-optimization after integer
-  coordinates change to doubles.
 
 ## All 19 programs after counted-loop guards · 20 December 2026 · 805fd48b
 
