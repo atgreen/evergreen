@@ -926,6 +926,23 @@ slots. Assign each ID before following any edge, including backedges."
             (when (and local-rest root (not (gethash (car packet) edits)))
               (local-rest-site root packet reads)))))
 
+(defun current-binding-run (s env vars bindings decls)
+  ;; Only plain, globally special references. A lexical variable or
+  ;; symbol macro can supply a different value even with the same name.
+  (loop for binding in bindings
+        for name = (and (consp binding) (car binding))
+        for place = (cdr (assoc name vars))
+        with seen = nil
+        repeat egcl.abi::+progv-list-limit+
+        while (and name (symbolp name) (consp (cdr binding)) (null (cddr binding))
+                   (eq name (second binding)) (globally-special-p s name)
+                   (member (second (variable-entry env name)) '(nil :special))
+                   (or (not place) (and (consp place) (eq (first place) :special)))
+                   (not (some (lambda (decl) (member name (cdr decl))) decls))
+                   (not (member name seen)))
+        do (push name seen)
+        finally (return (nreverse seen))))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -952,7 +969,6 @@ slots. Assign each ID before following any edge, including backedges."
            (streams (world-stream-package (session-world s)))
            (diagnostic (when (world-condition-package (session-world s))
                          (condition-symbol s "%WRITE-DIAGNOSTIC")))
-           (text-op (when streams (intern "%TEXT-OP" streams)))
            (sequences (world-sequence-package (session-world s)))
            (packages (world-package-library (session-world s)))
            (primitives (lookup-package (session-world s) "EGCL-PRIM"))
@@ -972,6 +988,8 @@ slots. Assign each ID before following any edge, including backedges."
            (copy-characters (find-symbol "COPY-CHARACTERS" primitives))
            (hash-characters (find-symbol "HASH-CHARACTERS" primitives))
            (equal-characters (find-symbol "EQUAL-CHARACTERS" primitives))
+           (text-ops (remove nil (list (when streams (intern "%TEXT-OP" streams))
+                                       (when packages (intern "%TEXT-OP" packages)))))
            ;; The thread primitive is private to the package and hash
            ;; table libraries; synchronized tables lock through it.
            (thread-ops (remove nil (list (when packages (intern "%THREAD-OP" packages))
@@ -1542,16 +1560,36 @@ slots. Assign each ID before following any edge, including backedges."
                           (dolist (decl decls)
                             (when (member (car pair) (cdr decl))
                               (declare-variable (car pair) (car decl) pair t policy)))))
-                   (dolist (binding bindings)
-                     (destructuring-bind (name &optional init)
-                         (if (symbolp binding) (list binding) binding)
-                       (let ((pair (cons (check-var name)
-                                         (if homes
-                                             (let ((source (pop homes)))
-                                               (if (functionp source) (funcall source extended) source))
-                                             (new :copy (expr init extended))))))
-                         (push pair raw)
-                         (when (eq op 'let*) (install pair)))))
+                   (let ((batch (and helper-slot (not packet) (eq op 'let*) (not homes)
+                                     (cdr bindings)))
+                         (remaining nil) (done nil))
+                     (loop for tail on bindings for binding = (car tail) do
+                       ;; Keep the original initializers as a fallback. Both
+                       ;; paths install identical individual unwind records.
+                       (when (and batch (not remaining) (consp binding)
+                                  (eq (car binding) (second binding)))
+                         (let ((run (current-binding-run s env extended tail decls)))
+                           (when (cdr run)
+                             (let ((slow (gensym)))
+                               (setf remaining run done (gensym))
+                               (emit :branch-nil
+                                     (apply #'new :bind-current
+                                            (loop for sym in run collect (new :symbol (symbol-index s sym))))
+                                     slow)
+                               (emit :jump done)
+                               (emit :label slow)))))
+                       (destructuring-bind (name &optional init)
+                           (if (symbolp binding) (list binding) binding)
+                         (let ((pair (cons (check-var name)
+                                           (if homes
+                                               (let ((source (pop homes)))
+                                                 (if (functionp source) (funcall source extended) source))
+                                               (new :copy (expr init extended))))))
+                           (push pair raw)
+                           (when (eq op 'let*) (install pair))))
+                       (when remaining
+                         (pop remaining)
+                         (unless remaining (emit :label done)))))
                    ;; LET evaluates every initializer in the outer environment.
                    (when (eq op 'let) (mapc #'install (reverse raw))))
                  (setf env (apply-declarations env (declaration-specs body)))
@@ -2045,7 +2083,7 @@ slots. Assign each ID before following any edge, including backedges."
                ((and diagnostic (eq (car x) diagnostic))
                 (destructuring-bind (text) (cdr x)
                   (new :format 0 (constant 0) (expr text vars))))
-               ((and text-op (eq (car x) text-op))
+               ((member (car x) text-ops)
                 (let ((homes (inputs (cddr x) vars)))
                   (emit :poll)
                   (apply #'new :format (second x) homes)))
@@ -2517,7 +2555,7 @@ slots. Assign each ID before following any edge, including backedges."
                (slot-for form)))
            (slot-for (x)
              (let ((name (call-name s x)))
-               (when (or (eq name text-op) (eq name diagnostic))
+               (when (or (member name text-ops) (eq name diagnostic))
                  (return-from slot-for nil))
                (when (eq name (standard-name s "FMAKUNBOUND"))
                  (setf (session-function-removal-p s) t))

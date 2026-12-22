@@ -82,6 +82,18 @@
             (push sym items))))
     (sort (delete-duplicates items :test #'eq) #'string< :key #'symbol-name)))
 
+(defun target-package-entries (w pkg internal external inherited result)
+  ;; As for TARGET-PACKAGE-SYMBOLS, KEYWORD has a world-specific view.
+  #+egcl
+  (when (and (world-resident w) (not (eq pkg (world-keyword-package w))))
+    (return-from target-package-entries
+      (egcl-prim::library-helper "%ITERATOR-ENTRIES" pkg internal external inherited result)))
+  (dolist (sym (target-package-symbols w pkg nil) result)
+    (multiple-value-bind (found status) (find-in-target-package w (symbol-name sym) pkg)
+      (when (and (eq sym found)
+                 (case status (:internal internal) (:external external) (:inherited inherited)))
+        (setf result (list* sym status pkg result))))))
+
 (defun rename-target-package (w designator name &optional nicknames)
   ;; Cross-compiler packages retain private names. In a resident session
   ;; keep the live package and the compiler registry in sync.
@@ -329,7 +341,7 @@
                  (list (intern arg (world-mop-package w))))
                 ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
                                "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P"
-                               "%PACKAGE-SYMBOLS" "%RECORD-FUNCTION-SOURCES") :test #'equal)
+                               "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))

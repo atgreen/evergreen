@@ -1361,8 +1361,8 @@
 ;; 0 holds the method list, 1 and 2 the total and distinct counts,
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
 ;; 13 the method-list generation, 14 the unary method history and its
-;; EQL exclusions, 15 a bounded history of
-;; additional reader offsets. Native reader lines require exactly these
+;; EQL exclusions, 15 additional reader offsets for unary dispatch
+;; or a guarded primitive pair or weak function key for binary dispatch. Native reader lines require exactly these
 ;; 16 slots, so %PROFILE-EXTRA keeps standard combination plans by row
 ;; list and applicable methods by argument classes beside it. A line is an immutable #(class function offset
 ;; methods) published with one store, so a caller running in parallel
@@ -1653,6 +1653,18 @@
                  (return-from %dispatch (funcall (second row) nil (car args) (second args))))))))
     (let ((sorted (%cached-applicable methods args descriptor profile receiver-classes)))
       (if (not sorted) (return-from %dispatch (%no-method-applies name args)))
+      ;; An ordinary function has stable precedence, but FUNCTIONP alone
+      ;; would also admit generics and funcallable instances. Cache the
+      ;; exact callable weakly so its captured environment can die.
+      (when (and profile index (< index 2) (eq (car receiver-classes) 'function)
+                 (null (cdr receiver-classes)) (cdr args) (null (cddr args))
+                 (= (length (third (car sorted))) 2)
+                 (null (fourth (car descriptor))) (%receiver-only-methods methods)
+                 (or (null (cdr sorted)) (eighth (car sorted))))
+        (let ((key (egcl-prim:weak-reference (cons nil nil) (car args))))
+          (when key
+            (setf (svref profile 15)
+                  (vector methods :function key (second (car sorted)) index)))))
       ;; Applicability and keyword checks are complete. A lone primary
       ;; has no next method and no auxiliary lists to construct.
       (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
@@ -1820,6 +1832,14 @@
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch-two (%combined-dispatch name state (list a b))))
   (let ((methods (car state)) (pair (svref profile 15)))
+    (when (and pair (eq (svref pair 1) :function))
+      (when (and (eq methods (svref pair 0)) (eq methods (svref profile 0))
+                 (null (fourth (cadr state))) (functionp a)
+                 (eq a (egcl-prim:weak-reference (svref pair 2))))
+        (incf (svref profile 1))
+        (incf (svref profile (+ 7 (svref pair 4))))
+        (return-from %dispatch-two (funcall (svref pair 3) nil a b)))
+      (setf pair nil))
     (when (and pair (eq methods (svref pair 0))
                (null (fourth (cadr state)))
                (eql (svref pair 1) (%primitive-index a))

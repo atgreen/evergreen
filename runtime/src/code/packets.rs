@@ -64,7 +64,8 @@ impl Packets {
     pub fn unwind_to(&mut self, depth: usize, preserve: bool) {
         self.packing = None;
         assert!(depth + usize::from(preserve) <= self.depth);
-        if preserve {
+        // Consecutive bindings commonly have identical saved depths.
+        if preserve && depth != self.depth - 1 {
             self.slots.swap(depth, self.depth - 1);
         }
         self.depth = depth + usize::from(preserve);
