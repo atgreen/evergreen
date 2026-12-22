@@ -1522,6 +1522,12 @@ def check_store_results(call):
     call("(egcl-ext:gc)")
     assert call("(list (svref *store-out* 0) (svref *store-out* 2) (svref *store-out* 3))") == "((8 9) (8 9) 3)"
     assert call("(handler-case (store-walk (vector 1 2) 3 9) (type-error () :bounds))") == ":BOUNDS"
+    # Both checks must deliver the original operands even after the
+    # store has loaded the owner and subscript into scratch registers.
+    assert call("(handler-case (store-walk :bad 1 9) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    assert call("(handler-case (store-walk (vector 1 2) 3 9) "
+                "(type-error (c) (type-error-datum c)))") == "2"
     # A nonlocal exit must leave the successful prefix visible to cleanup.
     assert call("(let ((v (vector 1 2)) (seen nil)) "
                 "(handler-case (unwind-protect (store-walk v 3 9) "

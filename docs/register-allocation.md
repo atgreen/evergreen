@@ -197,14 +197,70 @@ function, edge, slot and source for each number. A release image built
 this way loaded ASDF and passed the library tests with about 45,000
 checks and no traps.
 
-On the host-built %SORT this removes 29 of 170 frame stores and
-212 code bytes. Two related limits remain:
+The original host-built %SORT experiment removed 29 of 170 frame
+stores and 212 code bytes. Later changes packed the frame and
+forwarded primary call results to registers.
 
-- KEY and PREDICATE funcalls are :INVOKE templates that commit their
-  result to its home, so the edge reloads it (bliss-dxpnq.12).
-- The prologue zeroes every home because %SORT has dense root maps.
-  Sparse masks are 64 bits wide and %SORT has 111 homes
-  (bliss-dxpnq.7).
+## Register preferences and definition spills (eg2-xl8b)
+
+The x86-64 release linker enables the same tie preferences used by
+the runtime compiler. Copies and two-address operations can share a
+register when their live ranges do not overlap. A copy feeding only
+a return has no register demand of its own. After coloring, it can
+reuse its input's register if that register is free for the result.
+
+Blocks containing only labels, jumps or returns can carry a register
+through a join when every incoming edge supplies the same register.
+This runs in reverse postorder after coloring. Unassigned backedges,
+forced homes and interfering ranges prevent reuse. Extending this
+rule through a second branch can duplicate a store on both exits.
+
+When every outgoing edge needs the same register saved to its home,
+`spill-shared-homes` can save it immediately after its definition
+in that block. The register must remain live in the same fragment
+through the exit, and the next instruction must have a free move
+slot. Home facts then prove each edge store redundant. A store needed
+on only one arm stays conditional. The usual restrictions on home
+elision apply.
+
+If a value occupies an entire block but loses its register, the
+allocator can use its canonical home as the spill slot. It first
+checks that no other definition in the block uses the same home.
+This lets the edge resolver reuse a value saved by a preceding call
+without copying it into the spill area. Shorter fragments retain
+the usual spill coloring.
+
+An x86-64 fixnum literal local to one segment can also be reconstructed
+at copies and register-only returns. Each use must accept an immediate
+or be a recovery use. Full clobbers and canonical segments still require
+homes. The verifier checks both the value and its defining site.
+
+## Unconditional edge moves on x86-64 (eg2-zyrl)
+
+An unconditional jump has one successor and reads no operands.
+`schedule-assignment` can therefore emit its edge moves at the jump
+site, after any input splits. Conditional transfers still use separate
+stubs for taken-edge moves. Profiled bodies and forced exits keep the
+original schedule so a forced Before exit sees the split locations.
+
+When a conditional branch targets a label that immediately jumps
+elsewhere, the layout pass can branch directly to that destination
+and let the other arm fall through after its moves. This requires
+the fall-through destination to follow the intervening jump, no
+moves on the bypassed label or jump, and no return barriers. The
+original label and jump remain out of line for other predecessors
+and retain their recovery site IDs.
+
+## Dynamic simple-vector stores (eg2-p9ik)
+
+On x86-64 a dynamic-index `SVSTORE` checks the owner and index in
+RAX and R11. A failure stub restores the original operands to their
+homes before dispatching the error. On success, RDX holds the value
+and the existing deletion and card barriers use RSI and RCX. RAX,
+R11 and RCX are outside the allocation bank. Reserving RDX and RSI
+for the operation lets unrelated registers survive the store. The
+result, if used, comes from RDX after the write. Literal indices keep
+the existing constant-displacement optimization.
 
 ## Further decisions to test
 

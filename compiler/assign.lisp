@@ -447,7 +447,15 @@ live ranges are disjoint, so both can share a register.")
                (null (rest segments)) (not (live-segment-stay-home part))
                (every (lambda (u)
                         (or (eq (live-use-kind u) :recovery)
-                            (immediate-arithmetic-use-p machine name u)))
+                            (immediate-arithmetic-use-p machine name u)
+                            ;; Both copies and register-only returns use
+                            ;; the x64 move encoder, which accepts literals.
+                            (and (eq :x64 (machine-function-target machine))
+                                 (eq :input (live-use-kind u))
+                                 (let ((op (live-use-owner u)))
+                                   (or (eq :copy (machine-op-opcode op))
+                                       (and (eq :return (instruction-op (machine-op-source op)))
+                                            (null (machine-op-clobbers op))))))))
                       (live-segment-uses part))
                (let* ((blocks (live-plan-blocks (machine-function-liveness machine)))
                       (block (aref blocks (bb-index (live-segment-block part)))))
@@ -481,7 +489,7 @@ live ranges are disjoint, so both can share a register.")
                  (a (gethash input owner)) (b (gethash result owner)))
             ;; A return-only output has no coloring group. Remember the
             ;; input fragment until real demand has been assigned.
-            (when (and a (null b) (eq (machine-op-opcode op) :generic-arithmetic))
+            (when (and a (null b) (member (machine-op-opcode op) '(:generic-arithmetic :copy)))
               (unless result-ties (setf result-ties (make-hash-table)))
               (setf (gethash (fragment-name result) result-ties) input))
             (when (and a b (not (eq a b))
@@ -493,6 +501,20 @@ live ranges are disjoint, so both can share a register.")
               (incf (car a) (car b))
               (setf (cdr a) (nconc (rest b) (rest a))))))))
     (values owner result-ties)))
+
+(defun live-through-home-p (piece blocks)
+  ;; A register lost to a fixed scratch may be carrying a value that
+  ;; the preceding call already saved. Prefer its canonical slot for
+  ;; the entire block, so edge resolution can reuse the earlier store.
+  ;; Never share that slot with a different SSA definition in the block.
+  (let* ((seg (fragment-segment piece))
+         (block (aref blocks (bb-index (live-segment-block seg))))
+         (name (fragment-name piece)))
+    (and (= (fragment-start piece) (live-block-start block))
+         (= (fragment-end piece) (1+ (live-block-exit block)))
+         (loop for (other) in (live-block-segments block)
+               always (or (eq other name)
+                          (/= (ssa-name-variable other) (ssa-name-variable name)))))))
 
 (defun color-spills (allocation blocks spills)
   ;; Process spills in start order. Only the latest end at each slot
@@ -552,21 +574,26 @@ live ranges are disjoint, so both can share a register.")
     (every (lambda (r) (member r allowed)) bank)))
 
 (defun retain-edge-registers (candidates allocation blocks available place)
-  ;; Snapshot-only inputs and terminal results carry no register demand.
-  ;; Keep an incoming register if still free after coloring real uses.
-  ;; Never displace a spill or a forced home.
+  ;; After coloring real uses, carry a register through a pass-through
+  ;; block or a join only if every predecessor already supplies it.
   (dolist (b candidates)
-    (let ((edge (first (bb-incoming b))))
-      (when (and edge (null (rest (bb-incoming b))))
-        (let ((start (live-block-start (aref blocks (bb-index b))))
-              (exit (live-block-exit (aref blocks (bb-index (arc-from edge))))))
-          (loop for name in (bb-parameters b) for arg in (arc-arguments edge)
-                when (eq :tagged (ssa-name-kind name)) do
-                  (let ((piece (fragment-at allocation name start)))
-                    (when (and (zerop (fragment-weight piece)) (null (fragment-location piece)))
-                      (let ((loc (assigned-location allocation arg exit)))
-                        (when (and (eq (first loc) :reg) (funcall available loc (list piece)))
-                          (funcall place loc piece)))))))))))
+    (let* ((edges (bb-incoming b))
+           (start (live-block-start (aref blocks (bb-index b)))))
+      (flet ((incoming (edge arg)
+               (assigned-location allocation arg
+                 (live-block-exit (aref blocks (bb-index (arc-from edge)))))))
+        (when edges
+          (loop for name in (bb-parameters b) for arg in (arc-arguments (first edges))
+                for i from 0 when (eq :tagged (ssa-name-kind name)) do
+            (let ((piece (fragment-at allocation name start)))
+              (when (and (zerop (fragment-weight piece)) (null (fragment-location piece))
+                         (= (fragment-end piece) (live-segment-end (fragment-segment piece))))
+                (let ((loc (incoming (first edges) arg)))
+                  (when (and (eq (first loc) :reg)
+                             (every (lambda (e) (equal loc (incoming e (nth i (arc-arguments e)))))
+                                    (rest edges))
+                             (funcall available loc (list piece)))
+                    (funcall place loc piece)))))))))))
 
 (defun fragment-free-p (bits piece)
   (or (null bits)
@@ -613,7 +640,7 @@ live ranges are disjoint, so both can share a register.")
                                    do (setf (gethash name table) r)))
                            barriers)
                   table))
-         groups spills returns)
+         groups spills returns forwarding)
     (assert (and (valid-register-bank-p machine bank)
                  (= (length bank) (length (remove-duplicates bank)))))
     ;; Priority order is unrelated to program order. Index each used
@@ -679,8 +706,12 @@ live ranges are disjoint, so both can share a register.")
             when (and op (eq :return (instruction-op (machine-op-source op)))
                       (null (machine-op-clobbers op)))
               do (push (machine-op-inputs op) returns)
-                 (when (and incoming (null (rest block)))
-                   (push b retain)))
+            ;; Do not push a store through another fork. Both arms
+            ;; could then need their own copy of the same root.
+            when (and incoming
+                      (every (lambda (x) (member (instruction-op (machine-op-source x))
+                                                 '(:label :jump :return))) block))
+              do (push b forwarding))
       (dolist (family (allocation-families machine))
         (let* ((parts (loop for range in family
                             for pieces = (split-interval range live barriers pins)
@@ -720,7 +751,10 @@ live ranges are disjoint, so both can share a register.")
                                    (and partial (fragment-free-p (aref occupied (second partial)) piece)
                                         partial)
                                    (choose (list piece)))))
-                      (if loc (place loc piece) (push piece spills))))))
+                      (cond (loc (place loc piece))
+                            ((and incoming (live-through-home-p piece blocks))
+                             (setf (fragment-location piece) (canonical-location (fragment-name piece))))
+                            (t (push piece spills)))))))
         (dolist (args returns)
           (loop for name in (rest args) for r in (rest results) do (try-result name r)))
         (when result-ties
@@ -729,8 +763,9 @@ live ranges are disjoint, so both can share a register.")
               (let* ((input (gethash name result-ties)) (loc (and input (fragment-location input))))
                 (when (eq (first loc) :reg) (try-result name (second loc)))))))
         (dolist (args returns) (mapc #'try-result args)))
-      (when retain
-        (retain-edge-registers retain allocation blocks #'available #'place))
+      (when (or forwarding retain)
+        (retain-edge-registers (nreconc forwarding retain)
+                               allocation blocks #'available #'place))
       ;; Visit names in interval order, independent of host hash order,
       ;; so that spill slots are reproducible.
       ;; A name that crosses a call in a spill slot keeps its other
@@ -841,9 +876,6 @@ live ranges are disjoint, so both can share a register.")
 ;;; BLOCK-FACTS replays a block exactly as VERIFY-ASSIGNMENT does, minus
 ;;; its checks. Facts flow across edges by renaming each argument to its
 ;;; parameter, so a home written in one iteration still counts in the next.
-;;; Bound to T for ahead-of-time release bodies (EMIT-RELEASE-BODY).
-;;; Runtime promotion still lost a home write in default-promotion.py
-;;; with elision on; see bliss-dxpnq.13.
 (defvar *elide-held-moves* t)
 (defvar *check-held-moves* nil)
 (defvar *held-check-count* 0)
@@ -1063,6 +1095,51 @@ live ranges are disjoint, so both can share a register.")
                          (when (< (length kept) (length pairs))
                            (setf (gethash at splits) (parallel-moves (reverse kept)))))))))))
 
+(defun spill-slot-free-p (allocation slot name from to)
+  ;; Colored spill slots are shared. No other name may occupy SLOT
+  ;; anywhere between FROM and TO.
+  (loop for other being the hash-keys of (assignment-fragments allocation)
+          using (hash-value parts)
+        never (and (not (eq other name))
+                   (some (lambda (part)
+                           (and (equal slot (fragment-location part))
+                                (<= (fragment-start part) to)
+                                (>= (fragment-end part) from)))
+                         parts))))
+
+(defun spill-shared-homes (machine allocation)
+  ;; Save a newly computed register once if every successor needs it in
+  ;; the same memory slot: its home, or a spill slot no other name holds
+  ;; until the fork. The same fragment must reach the fork without a
+  ;; barrier. Let the ordinary home facts prove each redundant edge store.
+  (let* ((live (machine-function-liveness machine))
+         (edges (assignment-edges allocation))
+         (splits (assignment-splits allocation)))
+    (dolist (b (cfg-blocks (machine-function-cfg machine)))
+      (let ((out (bb-outgoing b)))
+        (when (and (rest out) (every (lambda (e) (gethash e edges)) out))
+          (let* ((index (bb-index b))
+                 (exit (live-block-exit (aref (live-plan-blocks live) index))))
+            (loop for (op next) on (aref (machine-function-blocks machine) index)
+                  for name = (first (machine-op-outputs op))
+                  when (and next name (not (member (instruction-op (machine-op-source next))
+                                                   '(:label :commit)))) do
+              (let* ((at (gethash next (live-plan-positions live)))
+                     (part (fragment-at allocation name (1- at)))
+                     (loc (fragment-location part)))
+                (when (and (eq :reg (first loc)) (> (fragment-end part) exit)
+                           (not (gethash at splits)))
+                  (let* ((spill (find-if (lambda (pair)
+                                           (and (equal loc (second pair))
+                                                (eq :spill (first (first pair)))))
+                                         (gethash (first out) edges)))
+                         (move (if (and spill (spill-slot-free-p allocation (first spill)
+                                                                 name at exit))
+                                   spill
+                                   (list (canonical-location name) loc))))
+                    (when (every (lambda (e) (member move (gethash e edges) :test #'equal)) out)
+                      (setf (gethash at splits) (list move)))))))))))))
+
 (defun assign-moves (machine allocation)
   (let* ((live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
@@ -1097,6 +1174,8 @@ live ranges are disjoint, so both can share a register.")
                (null (machine-function-entry-checks machine))
                (null (machine-function-osr-headers machine))
                (null (cfg-origins (machine-function-cfg machine))))
+      (when (and *prefer-ties* (eq :x64 (machine-function-target machine)))
+        (spill-shared-homes machine allocation))
       (elide-held-edge-moves machine allocation raw)
       (elide-held-split-moves machine allocation raw-splits))
     (assign-fixed-transfers machine allocation)
@@ -1524,7 +1603,7 @@ live ranges are disjoint, so both can share a register.")
   (targets (make-hash-table)) (comparisons (make-hash-table))
   (poll-saves (make-hash-table)) (numeric-saves (make-hash-table)) stubs)
 
-(defun schedule-assignment (machine)
+(defun schedule-assignment (machine &key inline-jumps)
   (let* ((allocation (machine-function-assignment machine))
          (live (machine-function-liveness machine))
          (schedule (make-move-schedule))
@@ -1614,8 +1693,13 @@ live ranges are disjoint, so both can share a register.")
                   ((:next :success :after-call) (after id moves))
                   ((:eq :nil :exit :jump :miss)
                    (when moves
-                     (let ((stub (gensym)))
-                       (setf (gethash id (move-schedule-targets schedule)) stub)
-                       (push (list stub moves (instruction-immediate last))
-                             (move-schedule-stubs schedule))))))))))))
+                     (if (and inline-jumps (eq (arc-kind edge) :jump))
+                         ;; The jump has no operands or alternate successor.
+                         ;; Its edge reads the locations established by splits.
+                         (let ((before (move-schedule-before schedule)))
+                           (setf (gethash id before) (append (gethash id before) moves)))
+                         (let ((stub (gensym)))
+                           (setf (gethash id (move-schedule-targets schedule)) stub)
+                           (push (list stub moves (instruction-immediate last))
+                                 (move-schedule-stubs schedule)))))))))))))
     schedule))

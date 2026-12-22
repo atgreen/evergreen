@@ -40,9 +40,43 @@ runs per case. Each comparison alternates images over three rounds.
 |---|---:|---:|---:|
 | c4fcb0cb | 8,823 | 162 | 190 |
 | after #1603 | 5,430 | 108 | 138 |
+| after #1609 | 4,942 | 103 | 134 |
+| allocator changes (eg2-xl8b, eg2-p9ik) | 4,813 | 95 | 123 |
 
-Counts are `mov [rbp-…]` stores and loads in `(disassemble 'sort)`.
-OPTGOAL milestone 2 asks for under 3 KB. The remaining size is mostly
-the 800-byte prologue clear, the inline write barriers, keyword parsing
-and the generic copy back into a non-simple input. The prologue clear
-needs sparse root maps wider than 64 slots (bliss-dxpnq.7).
+Counts are scalar `mov` stores and loads relative to RBP in
+`(disassemble 'sort)`, including cold paths. The last two rows use
+x86-64 release images with a 288-byte frame. The 3 KB goal remains open.
+
+### Allocator comparison against #1609
+
+On an iteration with both runs active, no key, a fixnum winner and
+SATB logging inactive, the merge loop went from 10 frame stores and
+18 loads to 5 stores and 15 loads. Following the branches from one
+poll to the next gives 111 to 102 instructions when taking the right
+element and 108 to 99 when taking the left. These counts exclude
+the body of the predicate.
+
+For the million-fixnum input from `bench/apps/workloads/sort`, warm
+both images, copy the same input before each timed sort, alternate
+the order on CPU 3 and check results after timing. Across 50 pairs,
+the median ratio of new time to old time was 1.010. In four separate
+`perf stat` runs per image, each covering three warmed sorts, median
+retired instructions fell 6.2%, branches rose 2.2% and cycles rose
+0.6%. The reduction in stack traffic did not speed up this case.
+
+### Inline jump moves (eg2-zyrl)
+
+Both x86-64 release images include #1610 and the allocator changes
+above. Emitting two saves inline and threading the adjacent branch
+cut unconditional jumps from five to three per two-run comparison.
+The right and left paths fell from 95 and 93 instructions to 93 and
+91, respectively. Both still execute five frame stores and twelve
+loads. The full function shrank from 4,687 to 4,678 bytes.
+
+Using the same million-fixnum input and timing procedure, the new
+image won 49 of 50 pairs. Median times were 149.69 and 145.68 ms,
+with a median paired reduction of 2.65%. Ten additional groups of
+four pairs, each starting fresh processes, all had lower median
+paired times (1.38–3.32%). Six separate counter runs per image,
+each covering three warmed sorts, measured 4.86% fewer branches,
+1.29% fewer instructions and 2.75% fewer cycles at the median.

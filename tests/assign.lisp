@@ -539,6 +539,49 @@
       (setf (nth 8 placed) '(11 :jump stub))
       (assert (null (x64-rotate-exits (copy-list placed) schedule regions))))))
 
+;; The jump's edge reads the result of its input split. A forced Before
+;; exit must see only the split, and a conditional edge still needs a stub.
+(let* ((core (test-core 2 2 '((1 :branch-eq 0 1 done) (2 :jump done)
+                              (3 :label done) (4 :return 0))))
+       (m (build-assigned-machine core 11 1 :target :x64))
+       (cfg (machine-function-cfg m))
+       (plan (machine-function-assignment m))
+       (at (gethash (live-site m 2) (live-plan-positions (machine-function-liveness m))))
+       (split '(((:reg 3) (:reg 2))))
+       (save '(((:slot 0) (:reg 3)))))
+  (setf (gethash at (assignment-splits plan)) split
+        (gethash (first (bb-outgoing (at-site cfg 2))) (assignment-edges plan)) save
+        (gethash (find :eq (bb-outgoing (at-site cfg 1)) :key #'arc-kind)
+                 (assignment-edges plan)) save)
+  (let ((schedule (schedule-assignment m :inline-jumps t)))
+    (assert (equal (gethash 2 (move-schedule-before schedule)) (append split save)))
+    (assert (null (gethash 2 (move-schedule-targets schedule))))
+    (assert (equal (move-schedule-stubs schedule)
+                   (list (list (gethash 1 (move-schedule-targets schedule)) save 'done)))))
+  (assert (equal split (gethash 2 (move-schedule-before (schedule-assignment m))))))
+
+;; Keep the old trampoline for other predecessors and resume PCs. Only
+;; the adjacent conditional can bypass it, and only if it has no moves.
+(dolist (test '((1 :branch-eq 0 1 miss) (1 :branch-nil 0 miss)))
+  (let* ((ops (list test '(2 :jump body) '(3 :label miss) '(4 :jump exit)
+                    '(5 :label body) '(6 :return 1) '(7 :label exit) '(8 :return 0)))
+         (schedule (make-move-schedule)))
+    (setf (gethash 2 (move-schedule-before schedule)) '(:save))
+    (let ((layout (x64-layout-failures (copy-list ops) schedule)))
+      (assert (equal (first layout) (retarget-branch test 'exit)))
+      (assert (equal (second layout) '(2 :inline-keep)))
+      (assert (equal (mapcar #'first layout) '(1 2 5 6 7 8 3 4)))
+      ;; The outlined jump is the writer's final transfer.
+      (egcl.abi::emit-baseline 11 1 2 2 layout nil nil nil nil nil (constantly nil)))
+    (assert (equal ops (x64-layout-failures (copy-list ops) schedule nil t)))
+    (dolist (table (list (move-schedule-before schedule) (move-schedule-after schedule)))
+      (dolist (id '(3 4))
+        (setf (gethash id table) '(:move))
+        (assert (equal ops (x64-layout-failures (copy-list ops) schedule)))
+        (remhash id table)))
+    (setf (first ops) (retarget-branch test 'stub))
+    (assert (equal ops (x64-layout-failures (copy-list ops) schedule)))))
+
 (dolist (packet '(nil ((5 :bind-values 2))))
   (let* ((ops `((1 :branch-eq 0 1 exit) (2 :jump step) (3 :label exit)
                 (4 :return 0) ,@packet (6 :label step) (7 :return 1)))
@@ -979,6 +1022,38 @@
          (proofs (x64-access-proofs machine (schedule-assignment machine))))
     (assert (eql (gethash 4 proofs) (if (< index 268435455) index :bounds)))))
 
+;; A value live through the store has already been saved by the call.
+;; With only the barrier scratch registers available, use that home
+;; instead of copying it into a new spill slot and back.
+(let* ((*prefer-ties* t)
+       (ops '((1 :call 4 0 3) (2 :svstore 5 0 1 4 8)
+              (3 :add 6 2 4) (4 :return 6)))
+       (m (build-assigned-machine (test-core 4 7 ops) 928 1 :target :x64 :bank '(2 6)))
+       (plan (machine-function-assignment m))
+       (block (at-site (machine-function-cfg m) 2))
+       (edge (first (bb-incoming block))))
+  (assert (not (find '(:slot 2) (gethash edge (assignment-edges plan))
+                     :key #'second :test #'equal)))
+  (emit-assigned-x64 m))
+
+;; The dynamic simple-vector store uses RDX for the value and RSI
+;; for the barriers. Other live registers survive the checked write.
+(dolist (bank (list nil '(2 6) (register-bank :x64)))
+  (let* ((ops '((1 :svstore 4 0 1 2 8) (2 :add 5 3 4) (3 :return 5)))
+         (m (build-assigned-machine (test-core 4 6 ops) 928 1 :target :x64 :bank bank))
+         (plan (machine-function-assignment m))
+         (op (live-site m 1)))
+    (assert (eq :leaf (machine-op-opcode op)))
+    (assert (equal '(:fixed 2 6) (member :fixed (machine-op-clobbers op))))
+    (dolist (loc (allocated-inputs m plan 1))
+      (assert (not (member loc '((:reg 2) (:reg 6)) :test #'equal)))
+      (when (> (length bank) 2) (assert (eq :reg (first loc)))))
+    (when (> (length bank) 2)
+      (assert (eq :reg (first (first (allocated-inputs m plan 2)))))
+      (dolist (edge (bb-outgoing (at-site (machine-function-cfg m) 1)))
+        (assert (null (gethash edge (assignment-edges plan))))))
+    (emit-assigned-x64 m)))
+
 (dolist (kind '(:store :svstore :char-store :schar-store))
   (dolist (returns '((0) (3) (0 3)))
     (let* ((ops `((1 ,kind 3 0 1 2) (2 :return ,@returns)))
@@ -1223,6 +1298,99 @@
   (assert (equal '(:reg 2) (partial-family-register pieces bank occupied)))
   (setf (aref occupied 2) #*111111 (aref occupied 3) #*111111)
   (assert (null (partial-family-register pieces bank occupied))))
+
+;; A terminal copy has no demand of its own. Prefer its dying input.
+(let* ((*prefer-ties* t)
+       (core (test-core 3 6 '((1 :add 3 1 0) (2 :copy 4 3)
+                              (3 :sub 5 4 2) (4 :copy 4 5) (5 :return 4))))
+       (m (build-assigned-machine core 1 1 :target :x64))
+       (plan (machine-function-assignment m)))
+  (assert (equal (allocated-inputs m plan 4) (allocated-inputs m plan 5))))
+
+;; A fixnum needed only by copies can be reconstructed even with no
+;; registers. Its recovery recipe identifies the defining site.
+(let* ((core (test-core 2 5 '((1 :constant 2 17) (2 :copy 3 2)
+                              (3 :copy 4 2) (4 :return 3 4))))
+       (m (build-live-machine core 1 1 :target :x64))
+       (plan (assign-machine m :bank nil)))
+  (dolist (id '(2 3))
+    (assert (equal '((:immediate 17 1)) (allocated-inputs m plan id))))
+  (setf (machine-function-assignment m) plan)
+  (emit-assigned-x64 m)
+  (setf (second (first (allocated-inputs m plan 2))) 18)
+  (allocation-must-fail m plan))
+
+;; Reconstruct a constant in the ABI result register even when the
+;; allocator has no free registers. A fourth value still needs homes.
+(dolist (tail '(nil (0 0 0)))
+  (let* ((core (test-core 1 2 `((1 :constant 1 -9) (2 :return 1 ,@tail))))
+         (m (build-assigned-machine core 1 1 :target :x64 :bank nil))
+         (plan (machine-function-assignment m)))
+    (assert (equal (if tail '(:slot 1) '(:immediate -9 1))
+                   (first (allocated-inputs m plan 2))))
+    (emit-assigned-x64 m)))
+
+;; The same computed value reaches a return through either arm. Keep
+;; its register through the empty blocks and the join.
+(let* ((*prefer-ties* t)
+       (core (test-core 2 3 '((1 :copy 2 0) (2 :branch-eq 2 1 hit)
+                              (3 :jump done) (4 :label hit) (5 :jump done)
+                              (6 :label done) (7 :return 2))))
+       (m (build-assigned-machine core 1 1 :target :x64))
+       (plan (machine-function-assignment m))
+       (loc (first (allocated-inputs m plan 2))))
+  (assert (eq :reg (first loc)))
+  (assert (equal loc (first (allocated-inputs m plan 7))))
+  (dolist (b (rest (cfg-blocks (machine-function-cfg m))))
+    (dolist (e (bb-outgoing b)) (assert (null (gethash e (assignment-edges plan)))))))
+
+;; Both calls need the copy in the same memory slot across the call: its
+;; home, or a spill slot no other value holds. Save it at definition and
+;; keep its register for the branch. Losing that store must be caught.
+(let* ((*prefer-ties* t)
+       (core (test-core 2 5 '((1 :copy 2 0) (2 :branch-eq 2 1 hit)
+                              (3 :call 3 6 2) (4 :return 3 2) (5 :label hit)
+                              (6 :call 4 7 2) (7 :return 4 2))))
+       (m (build-assigned-machine core 1 1 :target :x64))
+       (plan (machine-function-assignment m))
+       (point (gethash (live-site m 2) (live-plan-positions (machine-function-liveness m))))
+       (source (first (allocated-inputs m plan 2)))
+       (saved (gethash point (assignment-splits plan))))
+  (assert (= 1 (length saved)))
+  (assert (equal source (second (first saved))))
+  (assert (member (first (first (first saved))) '(:slot :spill)))
+  (dolist (edge (bb-outgoing (at-site (machine-function-cfg m) 2)))
+    (assert (null (gethash edge (assignment-edges plan)))))
+  (remhash point (assignment-splits plan))
+  (allocation-must-fail m plan))
+
+;; A branch that only needs the root on one path should keep its
+;; store conditional.
+(let* ((*prefer-ties* t)
+       (core (test-core 2 4 '((1 :copy 2 0) (2 :branch-eq 2 1 hit)
+                              (3 :call 3 6 2) (4 :return 3 2)
+                              (5 :label hit) (6 :return 2))))
+       (m (build-assigned-machine core 1 1 :target :x64))
+       (plan (machine-function-assignment m))
+       (point (gethash (live-site m 2) (live-plan-positions (machine-function-liveness m)))))
+  (assert (null (gethash point (assignment-splits plan))))
+  (assert (= 1 (count-if (lambda (e)
+                           (find-if (lambda (pair) (member (first (first pair)) '(:slot :spill)))
+                                    (gethash e (assignment-edges plan))))
+                         (bb-outgoing (at-site (machine-function-cfg m) 2))))))
+
+;; Keeping the copy through a second test that does not use it would
+;; duplicate the store at that test's two exits.
+(let* ((*prefer-ties* t)
+       (core (test-core 2 5 '((1 :copy 2 0) (2 :branch-eq 2 1 skip)
+                              (3 :branch-eq 0 1 hit)
+                              (4 :call 3 6 2) (5 :return 3 2) (6 :label hit)
+                              (7 :call 4 7 2) (8 :return 4 2)
+                              (9 :label skip) (10 :return 0))))
+       (m (build-assigned-machine core 1 1 :target :x64))
+       (plan (machine-function-assignment m)))
+  (dolist (edge (bb-outgoing (at-site (machine-function-cfg m) 3)))
+    (assert (null (assoc '(:slot 2) (gethash edge (assignment-edges plan)) :test #'equal)))))
 
 ;; Copying each sum into the next accumulator must cost no moves.
 ;; If the old accumulator is also returned, its interval interferes.
