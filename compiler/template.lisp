@@ -3149,8 +3149,8 @@ false.")
             (:selected
              (assert (and (not *profile-t1*)
                           (member op '(:add :sub :rational-product :logand :aref :store :svref :copy :constant
-                                       :word-inline :call :invoke))))
-             (if (member op '(:call :invoke))
+                                       :word-inline :call :invoke :forward-call))))
+             (if (member op '(:call :invoke :forward-call))
                  ;; A plain call encoded by the optimizing tier. The return
                  ;; map and after-call resume follow as for any call. INVOKE
                  ;; also gets the guarded callable load (at the width
