@@ -460,7 +460,10 @@
          (name-index (position name (if writer roots (aref pools 1))))
          (state-index (position state roots)) (profile-index (position profile roots)))
     (assert (and name-index state-index profile-index))
-    (list code name-index state-index profile-index)))
+    (list code name-index state-index profile-index
+          (when (and (= arity 1) (eq egcl.abi::*machine-target* :x64))
+            (let ((unbound (position (egcl-prim::library-helper "%UNBOUND") (aref pools 1))))
+              (when unbound (list profile-index state-index unbound)))))))
 
 #+egcl
 (defun make-generic-installer ()
@@ -477,7 +480,7 @@
                      (if writer 3 0) (if (member arity '(1 2)) arity 0)))
              (recipe (or (aref cache key)
                          (setf (aref cache key) (compile-generic-entry s arity writer)))))
-        (destructuring-bind ((bytes template core) name-index state-index profile-index) recipe
+        (destructuring-bind ((bytes template core) name-index state-index profile-index reader) recipe
           (let* ((pools (copy-seq template)) (roots (copy-seq (aref pools 3))))
             (setf (aref pools 3) roots)
             (unless writer (setf (aref pools 1) (copy-seq (aref pools 1))))
@@ -490,7 +493,9 @@
                               (live-helper-pools pools core nil profile-index state-index)
                               pools))
                    (fn (egcl-prim:install-code bytes input 0 (length bytes))))
-              (retain-loaded-core fn name (vector pools core))
+              ;; Slot 2 is reserved for FASL structure relocations.
+              (retain-loaded-core fn name (if reader (vector pools core nil reader)
+                                              (vector pools core)))
               fn)))))))
 
 #+egcl

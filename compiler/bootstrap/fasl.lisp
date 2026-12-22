@@ -471,6 +471,20 @@
           (values (list (first call) slot results :pair) (cons slot fn)))))))
 
 #+egcl
+(defun mark-reader-entry (core record)
+  ;; A direct instance reader in either cache line justifies an early
+  ;; probe. Only literal indices cross to the worker. Replace the private
+  ;; descriptor rather than modifying the shared packed Core.
+  (let ((slots (and (= (length record) 4) (aref record 3))))
+    (when slots
+      (let ((profile (aref (aref (aref record 0) 3) (first slots))))
+        (when (loop for bin from 11 to 12 for line = (svref profile bin)
+                    thereis (and line (svref line 2)))
+          (dolist (op (core-function-operations core))
+            (when (and (eq (second op) :structure) (eq (car (fourth op)) :primary-line))
+              (setf (fourth op) (list :primary-line slots (third (fourth op)))))))))))
+
+#+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
   ;; The worker has a different heap. Send only Core, keeping the
   ;; actual relocation pools on the owner through the final check.
@@ -488,6 +502,7 @@
       (if samples
           (handler-case
               (let ((core (unpack-fasl-body name (cdr record))))
+                (mark-reader-entry core (cdr record))
                 (multiple-value-bind (readers pins)
                     (when (eq egcl.abi::*machine-target* :x64)
                       (helper-reader-imports core (aref (cdr record) 0)))
