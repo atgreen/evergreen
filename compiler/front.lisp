@@ -2143,6 +2143,9 @@ slots. Assign each ID before following any edge, including backedges."
                      (world-mop-package (session-world s))
                      (eq (car x) (standard-name s "DEFCLASS")))
                 (expr (nested-class-form s x) vars))
+               ((and (consp x) (world-resident (session-world s))
+                     (eq (car x) (standard-name s "DEFTYPE")))
+                (expr (runtime-type-form s x t) vars))
                ;; Other defining forms below top level run through EVAL,
                ;; which processes them as top-level forms. Their bodies
                ;; see the global environment, not enclosing lexicals.
