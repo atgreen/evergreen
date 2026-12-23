@@ -111,7 +111,8 @@
           (setf num (* r 10) lower (* lower 10) upper (* upper 10))
           (decf scale))))))
 
-(defun %float-text (x wide control)
+(declaim (special *print-readably*))
+(defun %float-text (x wide escape)
   (let* ((hi (if wide (egcl-prim:double-high x) (egcl-prim:single-bits x)))
          (width (if wide 20 23)) (bias (if wide 1023 127))
          (field (ldb (byte (if wide 11 8) width) hi))
@@ -123,7 +124,14 @@
          (default-wide (member *read-default-float-format* '(double-float long-float)))
          (marker (if wide (unless default-wide "d") (when default-wide "f")))
          (out (%open-buffered)))
-    (when (= field (1+ (* bias 2))) (%invalid-format control))
+    (when (= field (1+ (* bias 2)))
+      (when (and escape *print-readably*)
+        (error 'print-not-readable :object x))
+      (return-from %float-text
+        (concatenate 'string (if wide "#<DOUBLE-FLOAT " "#<SINGLE-FLOAT ")
+                     (cond ((plusp fraction) "NaN>")
+                           ((logbitp 31 hi) "-Infinity>")
+                           (t "+Infinity>")))))
     (when (logbitp 31 hi) (%write-char #\- out))
     (multiple-value-bind (digits scale)
         (if (zerop m) (values "0" 0)
@@ -145,7 +153,6 @@
 ;;; A namestring prints readably only when it parses back to the same
 ;;; components. A pathname with only a type, for example, rereads as a
 ;;; name that starts with a dot.
-(declaim (special *print-readably*))
 (defun %reparses-p (text path)
   (let ((back (pathname text)))
     (and (equal (pathname-directory back) (pathname-directory path))
@@ -285,8 +292,8 @@
                        ((char-name value))
                        (t (concatenate 'string "U" (%integer-text code 16))))))
              (string value)))
-        ((typep value 'single-float) (%float-text value nil control))
-        ((typep value 'double-float) (%float-text value t control))
+        ((typep value 'single-float) (%float-text value nil escape))
+        ((typep value 'double-float) (%float-text value t escape))
         ((typep value 'ratio)
          (let ((text (concatenate 'string (%integer-text (numerator value) base) "/"
                                   (%integer-text (denominator value) base))))

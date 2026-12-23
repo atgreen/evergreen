@@ -1291,6 +1291,18 @@ with tempfile.TemporaryDirectory() as directory:
         "*READY*", "WAITER", "*A*", "*B*", "NIL", "0", "1", "1", "(T T)",
         ":OWNER", ":NEGATIVE", ":WRONG-TYPE", "NIL", "1", "NIL", "T", "BUMP", "42"]
 
+    assert run("""
+(defparameter *inf* (egcl-prim:words-double 0 #x7ff00000))
+(defparameter *nan* (egcl-prim:bits-single #x7fc00001))
+(list *inf* (egcl-prim:bits-single #xff800000) *nan* (egcl-prim:words-double 1 #x7ff00000))
+(format nil "~S ~A" *inf* *nan*)
+(handler-case (write-to-string *inf* :readably t)
+  (print-not-readable (c) (eq (print-not-readable-object c) *inf*)))
+(let ((*print-readably* t)) (princ-to-string *nan*))
+""") == ["*INF*", "*NAN*",
+         "(#<DOUBLE-FLOAT +Infinity> #<SINGLE-FLOAT -Infinity> #<SINGLE-FLOAT NaN> #<DOUBLE-FLOAT NaN>)",
+         '"#<DOUBLE-FLOAT +Infinity> #<SINGLE-FLOAT NaN>"', "T", '"#<SINGLE-FLOAT NaN>"']
+
     # Stackful scheduling is initially Linux x86-64 only. Exercise
     # rejoining, carrier identity, protecting a shared cell across yields,
     # returning failures after draining the group, and explicit bindings.
