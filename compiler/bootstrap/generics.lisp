@@ -233,6 +233,14 @@
     (when (and early (session-function-publisher s)
                (not (handler-case (fdefinition name) (undefined-function () nil))))
       (install-helper-generic s plan))
+    ;; ENSURE-GENERIC-FUNCTION without :LAMBDA-LIST leaves the first
+    ;; method to determine the calling convention.
+    (when (and (not explicit) (eq (sixth (generic-plan-signature plan)) :unspecified))
+      (setf (generic-plan-arity plan) (length args)
+            (cdr (generic-plan-state plan))
+            (cons (list (first signature)
+                        (if (eq (second signature) :allow) :key (second signature)) nil)
+                  (loop for i below (length args) collect i))))
     ;; Only DEFGENERIC withdraws its previous inline methods. A later
     ;; DEFMETHOD on the same specializers has its own unmarked row.
     ;; Validate the survivors before publishing a fresh cache identity.
@@ -484,6 +492,13 @@ environment to lose. NIL for any other method."
 (defun install-method-row (s plan qualifier body specs signature early
                            &optional reader fields ignores-next)
   (check-combination-qualifier (generic-plan-name plan) (generic-plan-signature plan) qualifier)
+  ;; Standalone APPEND methods must not replace a working method with
+  ;; an invalid one. Inline descriptions are checked together at dispatch.
+  (let ((combination (fourth (generic-plan-signature plan))))
+    (when (and (consp combination) (eq (second combination) 'append)
+               (not (eq (sixth signature) :defgeneric))
+               (not (member qualifier '(:around append))))
+      (error "Incompatible method qualifier ~S for ~S" qualifier (generic-plan-name plan))))
   ;; Qualifiers and ordered specializers identify a method. Keep the
   ;; private body identity distinct even when replacing a prior method.
   (let ((method (when (and early (session-function-publisher s))
@@ -498,7 +513,11 @@ environment to lose. NIL for any other method."
                              (fields (list method reader fields))
                              (method (if reader (list method reader) (list method)))))
                 (remove-if (lambda (row) (and (equal qualifier (first row))
-                                              (equal specs (third row))))
+                                              (every (lambda (a b)
+                                                       (or (eq a b)
+                                                           (and (consp a) (consp b)
+                                                                (eql (second a) (second b)))))
+                                                     specs (third row))))
                            (generic-plan-methods plan))))
     ;; A method on SHARED-INITIALIZE or UPDATE-INSTANCE-FOR-REDEFINED-CLASS
     ;; retires reader offsets cached for redefined classes.
@@ -708,6 +727,29 @@ environment to lose. NIL for any other method."
       (dolist (option options)
         (when (eq (car option) :method)
           (register-method s name (cdr option) early nil t))))))
+
+(defun ensure-live-generic (name parameters supplied order order-p old)
+  ;; Unlike DEFGENERIC, an explicit ENSURE retains all existing methods,
+  ;; declarations and the method combination. Validate before publishing.
+  (let* ((s (resident-session))
+         (args (required-parameters parameters))
+         (prior (second old))
+         (signature (cond (supplied
+                           (append (generic-signature (nthcdr (length args) parameters))
+                                   (cdddr prior)))
+                          (prior prior)
+                          (t '(0 nil nil nil nil :unspecified))))
+         (names (check-generic-options s name args
+                                       (when order-p (list (cons :argument-precedence-order order)))))
+         (positions (if (and old (not order-p) (= (length args) (length (cddr old))))
+                        (cddr old)
+                        (mapcar (lambda (arg) (position arg args)) names)))
+         (plan (ensure-generic-plan s name args signature t t))
+         (state (generic-plan-state plan)))
+    (setf (cddr state) positions
+          (car state) (copy-list (car state)))
+    (when supplied (note-generic-lambda-list s plan parameters))
+    (fdefinition name)))
 
 (defun class-generic-plans (s &optional emit)
   ;; The cold registrar and the MOP entry must share the same state.
