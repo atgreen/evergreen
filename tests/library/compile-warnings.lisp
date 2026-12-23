@@ -16,3 +16,11 @@
 (multiple-value-bind (f w e) (compile nil '(lambda (x) (let ((y x)) (declare (special y)) (symbol-macrolet ((z y)) z)))) (list (functionp f) w e))
 (let ((path #p"/tmp/egcl-compile-warnings-test.lisp")) (with-open-file (out path :direction :output :if-exists :supersede) (write-string "(defun cw-file () 1) (eval-when (:compile-toplevel) (warn \"plain\"))" out)) (multiple-value-bind (fasl w e) (handler-bind ((warning #'muffle-warning)) (compile-file path :verbose nil :print nil)) (prog1 (list (not (null fasl)) w e) (delete-file path) (when fasl (delete-file fasl)))))
 (let ((path #p"/tmp/egcl-compile-warnings-test2.lisp")) (with-open-file (out path :direction :output :if-exists :supersede) (write-string "(defun cw-file2 () %cw-undefined-5)" out)) (multiple-value-bind (fasl w e) (let ((*error-output* (make-broadcast-stream))) (compile-file path :verbose nil :print nil)) (prog1 (list (not (null fasl)) w e) (delete-file path) (when fasl (delete-file fasl)))))
+(let ((path #p"egcl-style-warning-probe.lisp") (*error-output* (make-broadcast-stream)))
+  (with-open-file (out path :direction :output :if-exists :error)
+    (write-string "(eval-when (:compile-toplevel) (warn 'style-warning))" out))
+  (unwind-protect
+       (flet ((flags () (cdr (multiple-value-list (compile-file path :verbose nil :print nil)))))
+         (list (handler-bind ((style-warning #'muffle-warning)) (flags)) (flags)))
+    (delete-file path)
+    (let ((out (compile-file-pathname path))) (when (probe-file out) (delete-file out)))))
