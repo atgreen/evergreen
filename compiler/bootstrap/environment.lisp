@@ -105,13 +105,15 @@
     (let ((recursive (eq op (standard-name s "LABELS")))
           (names nil) (bindings nil) (stores nil))
       (loop for (name args . forms) in definitions do
-        (let* ((base (if (consp name)
-                         (and (eq (car name) (standard-name s "SETF"))
-                              (= (length name) 2) (second name))
-                         name))
+        (let* ((base (if (consp name) (second name) name))
                (home (gensym "LOCAL"))
                (fn (list* *local-lambda* home base args forms)))
-          (unless (and (symbolp base) base (not (keywordp base)) (not (eq base t))
+          ;; Constants can name functions. A malformed SETF name must
+          ;; still be distinguished from the valid name (SETF NIL).
+          (unless (and (symbolp base)
+                       (or (symbolp name)
+                           (and (consp name) (eq (car name) (standard-name s "SETF"))
+                                (= (length name) 2)))
                        (not (assoc name names :test #'equal)))
             (error "Invalid or duplicate local function name ~S" name))
           (push (list name home) names)
@@ -196,7 +198,7 @@
   (let* ((s (environment-session env))
          (name (call-name s form))
          (variable (and (symbolp form) (variable-entry env form)))
-         (macro (and name (eq name (car form))
+         (macro (and (consp form) (eq name (car form))
                      (or (cdr (assoc name (environment-macros env)))
                          (and (not (member name (environment-shadowed env) :test #'equal))
                               (gethash name (session-macros s))))))
@@ -640,7 +642,12 @@
                         (,(standard-name s "FUNCALL") ,writer ,value ,@temps))))
                  form)))
           (t
-           (let ((slot (second (assoc (call-name s form) functions :test #'equal))))
+           (let* ((name (call-name s form))
+                  ;; CALL-NAME also returns NIL for computed operators.
+                  (slot (and (or name (null op)
+                                 (and (eq op (standard-name s "FUNCALL"))
+                                      (equal (second form) '(function nil))))
+                             (second (assoc name functions :test #'equal)))))
              (if slot
                  (let ((call (standard-name s "FUNCALL")))
                    (list* call slot (if (eq op call) (cddr form) (cdr form))))

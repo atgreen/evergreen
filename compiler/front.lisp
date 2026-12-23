@@ -1447,9 +1447,9 @@ slots. Assign each ID before following any edge, including backedges."
                          (library-call "%WRAP" (list storage (or fill (constant nil))
                                                      (or adjustable (constant nil))))
                          storage))))))
-           (check-var (var)
+           (check-var (var &optional bindingp)
              (unless (and (symbolp var) (not (known-constant-p s var))
-                          (not (member var lambda-list-keywords)))
+                          (or bindingp (not (member var lambda-list-keywords))))
                (error "Invalid fixed argument or binding ~S" var))
              var)
            (patch-number (parent key value)
@@ -1798,7 +1798,7 @@ slots. Assign each ID before following any edge, including backedges."
                            (if (symbolp binding) (list binding) binding)
                          ;; FLET binds a fresh function home. LABELS instead
                          ;; initializes its recursive cells with SETQ.
-                         (let* ((var (check-var name))
+                         (let* ((var (check-var name t))
                                 (home (cond (homes
                                              (let ((source (pop homes)))
                                                (if (functionp source) (funcall source extended) source)))

@@ -587,27 +587,33 @@
   ;; lambda list is retained for the target compiler in the load action.
   ;; A named definition (DEFMACRO, DEFINE-COMPILER-MACRO, DEFTYPE,
   ;; MACROLET, DEFINE-SETF-EXPANDER) has an implicit block NAME.
-  (let ((whole (gensym)) (env (gensym)) (bindings nil)
+  (let ((whole (gensym)) (env (gensym)) (bindings nil) (whole-pattern nil)
         (pattern (copy-list lambda-list)))
     (when (eq (first pattern) '&whole)
       (pop pattern)
-      (push (list (pop pattern) whole) bindings))
+      (if (consp (car pattern))
+          (setf whole-pattern (pop pattern))
+          (push (list (pop pattern) whole) bindings)))
     (let ((tail (member '&environment pattern)))
       (when tail
         (unless (and (second tail) (symbolp (second tail)))
           (error "Missing &environment binding"))
         (push (list (second tail) env) bindings)
         (setf pattern (append (ldiff pattern tail) (cddr tail)))))
-    `(lambda (,whole ,env)
-       (let ,bindings
-         (destructuring-bind ,pattern
-             ,(if compiler-p
-                  `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
-                       (cddr ,whole) (cdr ,whole))
-                  `(cdr ,whole))
-           ,@(if namep
-                 (named-function-body name body 'block)
-                 (definition-body body)))))))
+    (let ((expansion
+            `(destructuring-bind ,pattern
+                 ,(if compiler-p
+                      `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
+                           (cddr ,whole) (cdr ,whole))
+                      `(cdr ,whole))
+               ,@(if namep
+                     (named-function-body name body 'block)
+                     (definition-body body)))))
+      `(lambda (,whole ,env)
+         (let ,bindings
+           ,(if whole-pattern
+                `(destructuring-bind ,whole-pattern ,whole ,expansion)
+                expansion))))))
 
 (defun build-expander (s lambda-list body compiler-p &optional env (name nil namep))
   ;; Extended LOOP binds LOOP-FINISH to a quoted jump to its own

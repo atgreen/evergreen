@@ -14,7 +14,8 @@
         `(let ((,key ,expression))
            (cond
              ,@(loop for ((type . body) . rest) on clauses
-                     for default = (and (not strict) (member type '(t otherwise)))
+                     for default = (and (not strict)
+                                        (or (eq type 'otherwise) (and (eq type t) (null rest))))
                      when (and default rest) do (error "Non-final TYPECASE default")
                      collect `(,(if default t (test type)) (progn ,@body)))
              ,@(when strict
@@ -342,7 +343,7 @@
                (unpack (parts tail)
                  (when (and (consp parts) (eq (car parts) '&whole))
                    (pop parts)
-                   (bind-name (pop parts) tail))
+                   (bind-part (pop parts) tail))
                  (loop while (and (consp parts) (not (member (car parts) lambda-list-keywords)))
                        do (let ((cell (check-tail tail)))
                             (bind-part (pop parts) `(car ,cell))

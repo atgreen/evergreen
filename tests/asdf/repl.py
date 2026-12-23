@@ -2094,6 +2094,10 @@ egcl-fiber:*pinned-blocking-action*
 (typep (make-condition '(or extra-error type-error)) '(or extra-error type-error))
 """)
     assert output == ["T", "EXTRA-ERROR", '(T 5 9 "Reason 5" T)', "T"], output
+    output = run("""(macrolet ((local (&whole (name x y) a b)
+                         (list 'quote (list name x y a b))))
+  (local 1 2))""")
+    assert output == ["(LOCAL 1 2 1 2)"], output
     # Defaults are computed at construction, including after a FASL
     # round trip. The subclass wins and explicit NIL suppresses a thunk.
     defaults = work / "defaults.lisp"
