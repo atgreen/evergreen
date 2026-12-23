@@ -223,6 +223,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('(load "situations.fasl")\n(legacy-result)\n') == ["T", "(42 NIL T)"]
     assert run('(eval-when (eval) 17)\n') == ["17"]
 
+    assert run("""(format nil "~2f ~2f ~0,0f" 1.1 1.9 0.01)
+(format nil "~4F ~10F" 123.456d0 1d10)
+(format nil "~5e ~,15,,0e ~,2,,0e" 1.0 3.3261985051274734d201 9.99)
+""") == ['"1.0 2.0 0."', '"123.0 10000000000.0"', '"1.e+0 0.332619850512747d+202 0.10e+2"']
+
     # EGCL specializes NIL vectors, including empty string stream results.
     assert run("""(let ((s (make-string-output-stream :element-type nil)))
   (list (stream-element-type s) (array-element-type (get-output-stream-string s))

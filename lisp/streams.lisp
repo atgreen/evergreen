@@ -474,15 +474,20 @@
       *print-pprint-dispatch*
       (setf *print-pprint-dispatch* (%new-pprint-table))))
 
+(defun %dispatch-table-p (object)
+  (%pprint-table-p object))
+
 (defun %copy-pprint-dispatch (&optional (table nil supplied))
   (let ((source (if supplied table (%current-pprint-table)))
         (copy (%new-pprint-table)))
     (when source
-      (%require (%pprint-table-p source))
+      (unless (%dispatch-table-p source)
+        (error 'type-error :datum source :expected-type '(or null (satisfies %dispatch-table-p))))
       (setf (%pprint-table-entries copy) (copy-alist (%pprint-table-entries source))))
     copy))
 
 (defun %set-pprint-dispatch (type function &optional (priority 0) (table nil supplied))
+  (unless (realp priority) (error 'type-error :datum priority :expected-type 'real))
   (let* ((target (if supplied table (%current-pprint-table)))
          (rest (remove type (%pprint-table-entries target) :key (lambda (e) (car e)) :test (lambda (a b) (equal a b)))))
     (setf (%pprint-table-entries target)

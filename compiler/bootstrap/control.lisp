@@ -415,7 +415,9 @@
 ;;; pretty stream and the list state; PPRINT-POP and
 ;;; PPRINT-EXIT-IF-LIST-EXHAUSTED leave its block when the block ends.
 (defun expand-logical-block (s form)
-  (destructuring-bind (op (stream object &key prefix per-line-prefix suffix) &body body) form
+  (destructuring-bind (op (stream object &key (prefix nil prefixp)
+                                              (per-line-prefix nil per-line-p)
+                                              (suffix nil suffixp)) &body body) form
     (declare (ignore op))
     (let* ((streams (world-stream-package (session-world s)))
            (var (cond ((null stream) (standard-name s "*STANDARD-OUTPUT*"))
@@ -423,6 +425,17 @@
                       (t stream)))
            (obj (gensym "OBJECT")) (param (gensym "STREAM")) (state (gensym "STATE"))
            (block-name (gensym "BLOCK")) (value (gensym "VALUE")) (done (gensym "DONE")))
+      ;; Omitted affixes use NIL internally. Explicit NIL is not a string.
+      (flet ((affix (value supplied)
+               (when supplied
+                 (let ((v (gensym "AFFIX")))
+                   `(let ((,v ,value))
+                      (if (,(standard-name s "STRINGP") ,v) ,v
+                          (,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+                           :datum ,v :expected-type ',(standard-name s "STRING"))))))))
+        (setf prefix (affix prefix prefixp)
+              per-line-prefix (affix per-line-prefix per-line-p)
+              suffix (affix suffix suffixp)))
       `(let ((,obj ,object))
          (,(intern "%PP-LOGICAL-BLOCK" streams) ,var ,obj ,prefix ,per-line-prefix ,suffix
           (lambda (,param ,state)
@@ -442,7 +455,7 @@
 (defun expand-unreadable (s form)
   (destructuring-bind (op (object stream &rest options) &body body) form
     (declare (ignore op))
-    (let ((obj (gensym)) (out (gensym)) (show-type (gensym)) (show-id (gensym))
+    (let ((obj (gensym)) (raw (gensym)) (out (gensym)) (show-type (gensym)) (show-id (gensym))
           (fmt (standard-name s "FORMAT"))
           (hash (intern "%KEY-HASH" (world-hash-package (session-world s)))))
       (let ((bindings nil) (seen nil))
@@ -454,17 +467,20 @@
             (push var seen)))
         (dolist (var (list show-type show-id))
           (unless (member var seen) (push (list var nil) bindings)))
-        `(let ((,obj ,object) (,out ,stream) ,@(nreverse bindings))
+        `(let* ((,obj ,object) (,raw ,stream)
+                (,out (if ,raw (if (eq ,raw t) ,(standard-name s "*TERMINAL-IO*") ,raw)
+                          ,(standard-name s "*STANDARD-OUTPUT*")))
+                ,@(nreverse bindings))
            (if ,(standard-name s "*PRINT-READABLY*")
                (,(standard-name s "ERROR") ',(standard-name s "PRINT-NOT-READABLE") :object ,obj))
            (,fmt ,out "#<")
            (if ,show-type
-               (,fmt ,out ,(if body "~A " "~A") (,(standard-name s "TYPE-OF") ,obj)))
+               (,fmt ,out "~A " (,(standard-name s "TYPE-OF") ,obj)))
            ,@body
            ;; An identity hash remains stable when a young object moves.
            (if ,show-id
                (progn
-                 (if ,(if body t show-type) (,fmt ,out " "))
+                 (if ,(if body t `(if ,show-type nil t)) (,fmt ,out " "))
                  (,fmt ,out "~X" (,hash ,obj))))
            (,fmt ,out ">")
            nil)))))
