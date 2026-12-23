@@ -379,12 +379,11 @@
         ;; Fitted to the width, rounding can leave trailing zeros: the
         ;; shortest digits are wanted, so drop them (#533).
         (when (and fit (plusp d))
-          (setf frac (string-right-trim "0" frac))
-          (when (zerop (length frac)) (setf frac "0")))
-        (when (and (null d) (zerop (length frac))) (setf frac "0"))
+          (setf frac (string-right-trim "0" frac)))
+        (when (and (or fit (null d)) (zerop (length frac))) (setf frac "0"))
         (let ((text (concatenate 'string sign (if (zerop (length int)) "0" int) "." frac)))
           ;; Drop the leading zero when the width requires it.
-          (when (and w (> (length text) w) (zerop (length int)))
+          (when (and w (> (length text) w) (zerop (length int)) (plusp (length frac)))
             (setf text (concatenate 'string sign "." frac)))
           text)))))
 
@@ -401,9 +400,24 @@
               (%fmt-pad out text (or w 0) 1 0 pad t))))))
 
 (defun %fmt-exponent-char (x)
-  (if (typep x (if (eq *read-default-float-format* 'double-float) 'double-float 'single-float))
+  (if (typep x (if (member *read-default-float-format* '(double-float long-float))
+                    'double-float 'single-float))
       #\e
       (if (typep x 'double-float) #\d #\f)))
+
+(defun %fmt-significant-digits (x point count)
+  ;; Round the binary value once. Rounding the shortest decimal a
+  ;; second time can move a value just below a midpoint onto the tie.
+  (multiple-value-bind (m e) (integer-decode-float x)
+    (let* ((scale (- count point))
+           (num (ash (* m (expt 10 (max 0 scale))) (max 0 e)))
+           (den (ash (expt 10 (max 0 (- scale))) (max 0 (- e)))))
+      (multiple-value-bind (q r) (truncate num den)
+        (when (>= (* 2 r) den) (incf q))
+        (let ((digits (%integer-text q 10)))
+          (if (> (length digits) count)
+              (values (subseq digits 0 count) 1)
+              (values digits 0)))))))
 
 (defun %fmt-exponential-text (x w d e k expchar at)
   (multiple-value-bind (digits point polarity) (%fmt-float-digits x)
@@ -412,19 +426,23 @@
            (exponent (if (zerop x) 0 (- point k)))
            (fraction (if d (if (plusp k) (+ (- d k) 1) d)
                          (max 1 (- (length digits) k)))))
+      (when (and w (null d))
+        (let ((places (- w (length sign) (max k 1) 3
+                         (max (or e 0) (length (%integer-text (abs exponent) 10))))))
+          (setf fraction (max 0 (- 1 k) (min places fraction)))))
+      (when (and (not (zerop x)) (plusp (+ k fraction))
+                 (or d (< (+ k fraction) (length digits))))
+        (multiple-value-bind (rounded carry) (%fmt-significant-digits x point (+ k fraction))
+          (setf digits rounded)
+          (incf exponent carry)))
       (multiple-value-bind (int frac) (%fmt-fixed digits k fraction)
-        ;; Rounding can carry into another integer digit.
-        (when (> (length int) (max k 1))
-          (setf exponent (+ exponent 1))
-          ;; The carried digits are a one and zeros: shift them right.
-          (let ((all (concatenate 'string int frac)))
-            (setf int (subseq all 0 (max k 1))
-                  frac (subseq all (max k 1) (+ (max k 1) (length frac))))))
+        (when (and (null d) (plusp fraction))
+          (setf frac (string-right-trim "0" frac))
+          (when (zerop (length frac)) (setf frac "0")))
         (let* ((etext (%integer-text (abs exponent) 10))
                (etext (if (and e (< (length etext) e))
                           (concatenate 'string (make-string (- e (length etext)) :initial-element #\0) etext)
                           etext)))
-          (declare (ignorable w))
           (concatenate 'string sign (if (zerop (length int)) "0" int) "." frac
                        (string (or expchar (%fmt-exponent-char x)))
                        (if (minusp exponent) "-" "+") etext))))))
@@ -501,13 +519,24 @@
 (defun %fmt-escape-p (fd args control)
   (let ((a (%fmt-param fd 0 nil args control)) (b (%fmt-param fd 1 nil args control))
         (c (%fmt-param fd 2 nil args control)))
-    (cond (c (<= a b c)) (b (eql a b)) (a (eql a 0)) (t nil))))
+    (cond (c (<= a b c)) (b (eql a b)) (a (eql a 0))
+          ;; A NIL argument to V omits the parameter. Test exhaustion
+          ;; after consuming that argument, as for parameterless ~^.
+          (t (zerop (%fmt-remaining
+                      (if (and (%fd-colon fd) (boundp '*fmt-sublists*) *fmt-sublists*)
+                          *fmt-sublists* args)))))))
 
 (defun %fmt-call-user (out fd args control)
   (let* ((name (%fd-name fd))
          (colon (position #\: name))
          (package (if colon (find-package (string-upcase (subseq name 0 colon))) (find-package "COMMON-LISP-USER")))
-         (symbol-name (string-upcase (subseq name (if colon (+ (or (position #\: name :from-end t) colon) 1) 0))))
+         ;; Only the package delimiter is syntax. Further colons belong
+         ;; to the name of the user-defined directive.
+         (start (if colon (1+ colon) 0))
+         (symbol-name (string-upcase
+                       (subseq name (if (and colon (< start (length name))
+                                              (eql (char name start) #\:))
+                                         (1+ start) start))))
          (symbol (and package (find-symbol symbol-name package)))
          (params (loop for k below (length (%fd-params fd)) collect (%fmt-param fd k nil args control)))
          (arg (%fmt-next args control)))

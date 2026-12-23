@@ -115,7 +115,7 @@
                (loop while (and (plusp (fill-pointer out))
                                 (eql (char out (1- (fill-pointer out))) #\Space))
                      do (setf (fill-pointer out) (1- (fill-pointer out)))))
-             (newline (indent)
+             (newline (indent &optional literal)
                (setf lines (+ lines 1))
                (when (and limit (>= lines limit))
                  ;; *PRINT-LINES*: end the last line with " ..", then close
@@ -125,7 +125,7 @@
                  (dolist (s suffixes) (emit s))
                  (throw '%pp-lines nil))
                ;; A line taken at a conditional newline loses its trailing blanks.
-               (trim)
+               (unless literal (trim))
                (emit (string #\Newline))
                (dolist (p (reverse prefixes))
                  (pad (car p))
@@ -146,8 +146,15 @@
                    (loop while items do
                      (let ((item (pop items)))
                        (cond ((stringp item)
-                              (emit item)
-                              (when (find #\Newline item) (setf broke t section-broke t)))
+                              ;; Literal newlines repeat per-line prefixes
+                              ;; without adding conditional indentation.
+                              (let ((start 0))
+                                (loop for end = (position #\Newline item :start start)
+                                      while end do
+                                        (emit (subseq item start end))
+                                        (newline 0 t)
+                                        (setf start (1+ end) broke t section-broke t))
+                                (emit (if (zerop start) item (subseq item start)))))
                              ((%pp-block-p item)
                               (when (render item (%pp-section-width items suffix after))
                                 (setf broke t section-broke t)))
@@ -169,7 +176,7 @@
                                                     target))
                                               (cond ((< here colnum) colnum)
                                                     ((and colinc (plusp colinc))
-                                                     (+ colnum (* colinc (ceiling (- here colnum) colinc))))
+                                                     (+ here (- colinc (mod (- here colnum) colinc))))
                                                     (t here))))))))
                              (t
                               (let ((kind (second item)))
@@ -307,7 +314,7 @@
 
 (defun %pprint-tabular (stream list &optional (colon-p t) at-sign-p (tabsize 16))
   (declare (ignore at-sign-p))
-  (%pprint-elements stream list colon-p :fill tabsize))
+  (%pprint-elements stream list colon-p :fill (or tabsize 16)))
 
 ;;; The standard pprint dispatch for conses (CLHS 22.2.1.4, 22.4).
 ;;; Special forms and standard macros have their own layouts; a call of an

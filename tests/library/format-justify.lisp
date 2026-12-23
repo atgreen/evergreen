@@ -18,12 +18,14 @@
       (format nil "~10@<~A~>" "abc")
       (format nil "~10:<~A~>" "abc")
       (format nil "~10,,,'*<~A~;~A~>" "a" "b"))
+;; For zero available fractional places SBCL omits the final zero.
+;; Compare the rounded values here and check exact EGCL text in repl.py.
 (list (format nil "~8F" -112.39999999999901d0) (format nil "~8F" -112.400000000001d0)
       (format nil "~8F" -81.1999999999999d0) (format nil "~8F" 97.400000000001d0)
       (format nil "~8F" 22.095000000000997d0) (format nil "~8F" -112.4d0)
-      (format nil "~4F" 123.456d0) (format nil "~5F" 123.456d0) (format nil "~8F" 100.0000001d0)
+      (= 123 (read-from-string (format nil "~4F" 123.456d0))) (format nil "~5F" 123.456d0) (format nil "~8F" 100.0000001d0)
       (format nil "~8F" 1d0) (format nil "~3F" 0.5d0) (format nil "~6F" 1/3)
-      (format nil "~8,2F" 3.14159d0) (format nil "~F" 2.5d0) (format nil "~10F" 1d10))
+      (format nil "~8,2F" 3.14159d0) (format nil "~F" 2.5d0) (= 10000000000 (read-from-string (format nil "~10F" 1d10))))
 (list (let ((*print-pretty* nil)) (format nil "XX~10:TYY"))
       (let ((*print-pretty* t)) (format nil "XX~10:TYY"))
       (let ((*print-pretty* nil)) (format nil "XX~10TYY"))
