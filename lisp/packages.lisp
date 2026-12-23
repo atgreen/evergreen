@@ -1123,7 +1123,9 @@
        (when (and local (not (eq (cdr local) symbol))) (%detach pkg (cdr local))))
       ((eq mode :import)
        (multiple-value-bind (visible found) (find-symbol name pkg)
-         (when (and found (not (eq visible symbol))) (%conflict pkg))))
+         (when (and found (not (eq visible symbol)))
+           (cerror "Import the new symbol as a shadowing symbol." 'package-error :package pkg)
+           (return-from %install (%install pkg :shadowing-import symbol)))))
       (t
        (multiple-value-bind (visible found) (find-symbol name pkg)
          (unless (and found (eq visible symbol)) (%conflict pkg)))

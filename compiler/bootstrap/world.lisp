@@ -114,7 +114,9 @@
 
 (defun lookup-package (world name)
   (or (registered-package world name)
-      (error "No target package ~S" name)))
+      (if (world-resident world)
+          (error 'package-error :package name)
+          (error "No target package ~S" name))))
 
 (defun select-package (world name)
   (setf (world-current world) (lookup-package world name)))
@@ -132,11 +134,11 @@
          (existing (and redefine (gethash name registry)))
          (packages (mapcar (lambda (n) (lookup-package world n)) use)))
     (when (and existing (not (equal name (gethash existing (world-names world)))))
-      (error "Duplicate target package name ~A" name))
+      (error 'package-error :package name))
     (dolist (alias (cons name nicknames))
       (let ((owner (gethash alias registry)))
         (when (and owner (not (eq owner existing)))
-          (error "Duplicate target package name ~A" alias))))
+          (error 'package-error :package alias))))
     (let ((pkg (or existing
                    (if (world-resident world) (make-package name :nicknames nicknames :use nil)
                        (make-private-package world)))))

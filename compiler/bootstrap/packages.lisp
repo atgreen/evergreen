@@ -120,8 +120,17 @@
                   do (error 'package-error :package designator)
                 collect pkg))
         (names (mapcar (lambda (key) (copy-seq (string key))) (cons name nicknames))))
-    (dolist (key names)
-      (when (target-find-package w key) (error 'package-error :package key)))
+    (let ((existing (target-find-package w (car names))))
+      (when existing
+        (cerror "Return the existing package." 'package-error :package existing)
+        (return-from make-target-package existing)))
+    (setf names
+          (cons (car names)
+                (loop for key in (cdr names)
+                      for owner = (target-find-package w key)
+                      if owner do (cerror "Omit the conflicting nickname."
+                                          'package-error :package owner)
+                      else collect key)))
     (let ((pkg (if (world-resident w)
                    (make-package (car names) :nicknames (cdr names) :use nil)
                    (make-private-package w)))
@@ -138,18 +147,19 @@
 
 (defun delete-target-package (w designator)
   (when (deleted-target-package-p w designator) (return-from delete-target-package nil))
+  (unless (target-find-package w designator)
+    (cerror "Ignore the missing package." 'package-error :package designator)
+    (return-from delete-target-package nil))
   (let* ((pkg (required-target-package w designator))
          (name (public-package-name w pkg))
          (aliases (target-nicknames w pkg)))
-    (when (or (member pkg (list (lookup-package w "CL") (find-package :keyword)))
-              (package-used-by-list pkg))
+    (when (member pkg (list (lookup-package w "CL") (find-package :keyword)))
       (error 'package-error :package pkg))
-    ;; Legacy EGCL hosts keep a deleted home package, so unintern owned
-    ;; symbols first. Packages that imported them keep them.
-    #-sbcl
-    (let ((owned nil))
-      (do-symbols (s pkg) (when (eq (symbol-package s) pkg) (pushnew s owned)))
-      (dolist (s owned) (unintern s pkg)))
+    (when (package-used-by-list pkg)
+      (cerror "Remove the package from its users and delete it." 'package-error :package pkg)
+      (dolist (user (package-used-by-list pkg)) (unuse-package pkg user)))
+    ;; DELETE-PACKAGE disconnects the use list before detaching symbols.
+    ;; Uninterning shadows first could expose conflicting inherited names.
     (delete-package pkg)
     (dolist (key (cons name aliases)) (remhash key (world-packages w)))
     (setf (gethash pkg (world-names w)) nil)
@@ -351,7 +361,7 @@
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
                 ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE" "%NAMED-HELPER" "%DESIGNATOR-RESOLVER" "%FORWARD-DESIGNATORS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
-                ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)
+                ((member arg '("%REPORT" "%READER-PACKAGE-ERROR" "%PROGRAM-ERROR") :test #'equal)
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))
                 ((member arg '("%RESIDENT-VALUE" "%USER-READER-MACRO" "%USER-TERMINATOR-P") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-package-library w))))
@@ -654,9 +664,10 @@
       (let ((fn op))
         (helper (symbol-name fn)
                 (lambda (designator)
-                  (sort (loop for pkg in (funcall fn (required-target-package w designator))
-                              when (public-package-name w pkg) collect pkg)
-                        #'string< :key (lambda (pkg) (public-package-name w pkg)))))))
+                  (unless (deleted-target-package-p w designator)
+                    (sort (loop for pkg in (funcall fn (required-target-package w designator))
+                                when (public-package-name w pkg) collect pkg)
+                          #'string< :key (lambda (pkg) (public-package-name w pkg))))))))
     (helper "PACKAGE-SHADOWING-SYMBOLS"
             (lambda (pkg) (package-shadowing-symbols (required-target-package w pkg))))
     (dolist (op '(export unexport import shadow shadowing-import unintern use-package unuse-package))

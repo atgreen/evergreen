@@ -234,7 +234,7 @@
     (declare (ignore op))
     (unless (and (symbolp name) types
                  (every (lambda (type) (member type '(:internal :external :inherited))) types))
-      (error "Invalid WITH-PACKAGE-ITERATOR ~S" form))
+      (error 'program-error))
     (let ((entries (gensym "ENTRIES")) (entry (gensym "ENTRY"))
           (status (gensym "STATUS")) (package (gensym "PACKAGE"))
           (snapshot (intern "%PACKAGE-ITERATOR" (world-package-library (session-world s))))

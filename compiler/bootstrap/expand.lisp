@@ -1161,6 +1161,42 @@
        (let ((note (definition-note s form (session-root s))))
          (when note (record-definition-note note t nil)))))))
 
+(defun invalid-package-option (option)
+  #+egcl
+  (funcall (egcl-prim::library-helper "%PROGRAM-ERROR")
+           (format nil "Invalid or conflicting DEFPACKAGE option ~S" option))
+  #-egcl
+  (locally (declare (ignore option)) (error 'program-error)))
+
+(defun check-package-options (options)
+  ;; Check names before resolving imports or changing a live package.
+  ;; EXPORT may overlap the shadow and import sets, but not INTERN.
+  (let ((owners (make-hash-table :test 'equal)) (size nil) (doc nil))
+    (dolist (option options)
+      (let ((key (car option)) (args (cdr option)))
+        (case key
+          (:documentation
+           (unless (and (not doc) (= (length args) 1) (stringp (car args)))
+             (invalid-package-option option))
+           (setf doc t))
+          (:size
+           (unless (and (not size) (= (length args) 1) (integerp (car args)) (>= (car args) 0))
+             (invalid-package-option option))
+           (setf size t))
+          ((:shadow :intern :import-from :shadowing-import-from)
+           (dolist (item (if (member key '(:import-from :shadowing-import-from)) (cdr args) args))
+             (let* ((name (string item)) (old (gethash name owners)))
+               (when (and old (not (eq old key))) (invalid-package-option option))
+               (setf (gethash name owners) key))))
+          ((:use :export :nicknames))
+          (otherwise (invalid-package-option option)))))
+    (when (assoc :intern options)
+      (dolist (option options)
+        (when (eq (car option) :export)
+          (dolist (item (cdr option))
+            (when (eq (gethash (string item) owners) :intern)
+              (invalid-package-option option))))))))
+
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
   (let ((*definition-note* (list nil)))
     (multiple-value-prog1 (process-top-level-form s input mode loadp env)
@@ -1339,9 +1375,7 @@
        (when loadp (record-action s form)))
       ((eq op (standard-name s "DEFPACKAGE"))
        (let ((options (cddr form)))
-         (dolist (option options)
-           (unless (member (car option) '(:documentation :use :export :nicknames :shadow :import-from :shadowing-import-from :intern))
-             (error "Unsupported package option ~S" option)))
+         (check-package-options options)
          (flet ((names (key)
                   (loop for (option . symbols) in options when (eq key option)
                         append (mapcar #'string symbols)))
@@ -1352,13 +1386,11 @@
                         (multiple-value-bind (symbol status) (find-symbol name source)
                           (unless (and status (or (not (eq source (find-package :keyword)))
                                                   (gethash name (world-keywords w))))
-                            (error "Missing target import ~A from ~A" name (first args)))
+                            (cerror "Intern the missing symbol in the source package." 'package-error
+                                    :package source)
+                            (setf symbol (target-intern w name source)))
                           symbol))))))
            (let ((doc (assoc :documentation options)))
-             (when doc
-               (unless (and (= (length doc) 2) (stringp (second doc))
-                            (= (count :documentation options :key #'car) 1))
-                 (error "Invalid package documentation ~S" options)))
              (let ((pkg (define-package w (string (second form)) :redefine t :use (names :use)
                            :shadowing-imports (imports :shadowing-import-from)
                            :imports (imports :import-from) :interns (names :intern)
