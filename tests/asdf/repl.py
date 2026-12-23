@@ -140,6 +140,34 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and p.stderr.splitlines() == list(warnings), p
         return p.stdout.splitlines()
 
+    # The compiler sees a condition before a caller can muffle it. The
+    # enclosing handler still suppresses output (run checks stderr).
+    assert run("""
+(multiple-value-bind (fn w e)
+    (handler-bind ((warning #'muffle-warning))
+      (compile nil '(lambda () (macrolet ((m () (warn "full") 1)) (m)))))
+  (list (funcall fn) w e))
+(multiple-value-bind (fn w e)
+    (handler-bind ((warning #'muffle-warning)) (compile nil '(lambda () %cw-undefined-4)))
+  (list (functionp fn) w e))
+(cdr (multiple-value-list
+       (compile nil '(lambda () (macrolet ((m () (signal 'style-warning) 1)) (m))))))
+(cdr (multiple-value-list
+       (handler-bind ((error (lambda (c) (continue c))))
+         (compile nil '(lambda () (macrolet ((m () (cerror "Continue" "error") 1)) (m)))))))
+""") == ["(1 T T)", "(T T T)", "(T NIL)", "(T T)"]
+    for diagnostic, expected in [
+        ("(warn 'style-warning)", "(T T NIL)"),
+        ('(warn "plain")', "(T T T)"),
+        ("(handler-bind ((warning #'muffle-warning)) (warn 'style-warning))", "(T NIL NIL)"),
+    ]:
+        (work / "diagnostic.lisp").write_text(f"(eval-when (:compile-toplevel) {diagnostic})")
+        assert run("""
+(multiple-value-bind (file w e)
+    (handler-bind ((warning #'muffle-warning)) (compile-file "diagnostic.lisp"))
+  (list (pathnamep file) w e))
+""") == [expected], diagnostic
+
     # Check the interactive and FASL paths, including zero values,
     # a dynamically redirected report, and an allocation across a GC.
     report = r"(\d+) us elapsed, (\d+) us CPU, (\d+) us GC, (\d+) bytes allocated"

@@ -258,23 +258,16 @@
                                      (literal-graph world value))))))
     (funcall fn)))
 
-;;; CL:COMPILE. Every function is already native code, so compiling an
-;;; existing definition only returns its name. A lambda expression is
-;;; compiled in the null lexical environment; with a name, the result
-;;; becomes its macro function if it names a macro, else its definition.
-;;; Returns the function or name, WARNINGS-P and FAILURE-P.
-(defun call-noting-warnings (fn)
-  ;; WARNINGS-P and FAILURE-P, then FN's primary value: whether FN
-  ;; signaled a warning that no handler muffled, and whether one was not
-  ;; a STYLE-WARNING. An enclosing observer still sees each warning.
-  (let* ((var (find-symbol "*WARNING-OBSERVER*" "EGCL"))
-         (outer (and (boundp var) (symbol-value var)))
-         (warnings-p nil) (failure-p nil)
-         (value (progv (list var)
-                    (list (lambda (c)
-                            (setf warnings-p t)
-                            (unless (typep c 'style-warning) (setf failure-p t))
-                            (when outer (funcall outer c))))
+;;; COMPILE and COMPILE-FILE report conditions detected by the compiler.
+;;; A source-local handler can consume a condition before it reaches us.
+;;; An enclosing handler may still muffle the diagnostic after we see it.
+(defun call-noting-diagnostics (fn)
+  (let* ((warnings-p nil) (failure-p nil)
+         (value (handler-bind
+                    (((or warning error)
+                      (lambda (c)
+                        (setf warnings-p t)
+                        (unless (typep c 'style-warning) (setf failure-p t)))))
                   (funcall fn))))
     (values warnings-p failure-p value)))
 
@@ -288,6 +281,11 @@
           (multiple-value-prog1 (progv (list var) (list unit) (funcall fn))
             (egcl-prim::library-helper "%FINISH-COMPILATION-UNIT" unit))))))
 
+;;; CL:COMPILE. Every function is already native code, so compiling an
+;;; existing definition only returns its name. A lambda expression is
+;;; compiled in the null lexical environment. With a name, the result
+;;; becomes its macro function if it names a macro, else its definition.
+;;; Returns the function or name, WARNINGS-P and FAILURE-P.
 (defun compile-function (name &optional (definition nil definitionp))
   (unless (or (null name) (symbolp name)
               (and (consp name) (eq (car name) 'setf) (consp (cdr name)) (symbolp (cadr name)) (null (cddr name))))
@@ -297,7 +295,7 @@
            (multiple-value-bind (warnings-p failure-p fn)
                (if (functionp definition)
                    (values nil nil definition)
-                   (call-noting-warnings
+                   (call-noting-diagnostics
                     (lambda ()
                       (call-in-compilation-unit
                        (lambda () (evaluate-source (list 'function definition)))))))

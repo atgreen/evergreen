@@ -1035,10 +1035,8 @@
     (maphash (lambda (name state)
                (when state (setf (gethash name (session-functions s)) t)))
              (session-functions parent))
-    ;; WARNINGS-P and FAILURE-P (CLHS COMPILE-FILE): any warning, and any
-    ;; warning other than a STYLE-WARNING, that no handler muffled.
     (multiple-value-setq (warnings-p failure-p)
-      (call-noting-warnings
+      (call-noting-diagnostics
        (lambda ()
          (call-in-compilation-unit
           (lambda ()
