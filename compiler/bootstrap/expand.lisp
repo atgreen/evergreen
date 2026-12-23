@@ -838,7 +838,7 @@
 (defun declare-target-special (s name)
   ;; Only dedicated target symbols may receive a host proclamation.
   (check-variable-lock s name "Proclaiming special")
-  (unless (and (symbolp name) (symbol-package name)
+  (unless (and (symbolp name) (or (symbol-package name) (world-resident (session-world s)))
                (not (known-constant-p s name))
                (not (member (symbol-home (session-world s) name)
                             '("COMMON-LISP" "KEYWORD") :test #'equal)))
