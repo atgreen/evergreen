@@ -362,8 +362,8 @@
              (specialize core 705 1 nil)))
 
 (let ((s (new-session)))
-  (dolist (args '("x &aux x" "x &aux (y 1 2)" "x &aux &aux" "&aux (t 3)"
-                  "x &optional x" "&optional (x 1 x)" "&optional (x 1 p) &aux p"
+  (dolist (args '("x &aux (y 1 2)" "x &aux &aux" "&aux (t 3)"
+                  "x &optional x" "&optional (x 1 x)" "&optional (x 1 p) &rest p"
                   "&optional (x 1 nil)" "&optional (x 1 p 3)" "&optional &optional"))
     (with-input-from-string (in (format nil "(defun invalid (~A) 0)" args))
       (let ((form (read-target (session-world s) in)))
