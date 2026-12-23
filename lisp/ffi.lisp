@@ -7,7 +7,7 @@
 ;;; moves bits between Lisp integers, C memory and C registers. Its
 ;;; operation codes are documented in runtime/src/code/ffi.rs.
 ;;;
-;;; Not yet supported: callbacks (eg2-6i0.4), which signal FFI-ERROR.
+;;; Callbacks need Linux x86-64; elsewhere MAKE-CALLBACK signals FFI-ERROR.
 
 (in-package :egcl-ffi)
 
@@ -343,9 +343,24 @@ starts with errno set to CODE."
   (let ((function (pointer-address pointer)))
     (when (zerop function) (%ffi-error "Foreign call through a null pointer"))
     (multiple-value-bind (code kind) (%type-code return-type)
-      (%bits-value kind (%native-result
-                         (egcl-prim:foreign-operation
-                          9 function (%descriptor code argument-types arguments fixed-count)))))))
+      (let ((bits (%native-result
+                   (%foreign-enter 9 function (%descriptor code argument-types arguments fixed-count)))))
+        (%check-callbacks)
+        (%bits-value kind bits)))))
+
+;;; Every foreign call is made from this body, which holds nothing it
+;;; needs after the call: a callback runs Lisp nested at its caller's
+;;; call site (runtime/src/code/callback.rs), so a collection there does
+;;; not update this frame.
+(declaim (notinline %foreign-enter))
+(defun %foreign-enter (operation function descriptor)
+  (egcl-prim:foreign-operation operation function descriptor))
+
+;;; A callback the last foreign call entered failed, so C saw a zero
+;;; result: report it in the calling Lisp code.
+(defun %check-callbacks ()
+  (let ((text (egcl-prim:foreign-operation 25)))
+    (when text (%ffi-error "A foreign callback failed: ~A" text))))
 
 ;;; While other threads run, the runtime defers a foreign call to this
 ;;; thread's next park and answers NIL. The thread then yields, so the
@@ -399,26 +414,105 @@ starts with errno set to CODE."
                         collect (let ((size (foreign-type-size type)))
                                   (when (zerop size) (%ffi-error "VOID is not an argument type"))
                                   (list type (%access buffer 0 size)))))))
-      (%native-result
-       (egcl-prim:foreign-operation 12 function (%buffered-descriptor fixed-count entries)))
+      (%native-result (%foreign-enter 12 function (%buffered-descriptor fixed-count entries)))
+      (%check-callbacks)
       (if (zerop result-size) nil result-buffer))))
 
 ;;; Callbacks
 
-(defstruct (foreign-callback (:constructor nil) (:copier nil)))
+;;; The runtime owns each callback's C entry and names it by a small
+;;; integer; this table keeps the Lisp side, and the function, alive
+;;; until FREE-CALLBACK. Entries are per process: a restored image makes
+;;; new ones for the callbacks it saved.
+(defstruct (foreign-callback (:constructor %make-foreign-callback
+                                 (function return-type argument-types))
+                             (:copier nil))
+  function return-type argument-types (id nil))
+
+(defvar *callbacks* (make-hash-table :test 'eql))
+
+(defun %callback-codes (return-type argument-types)
+  (flet ((scalar (type)
+           (when (consp type) (%ffi-error "Callbacks take and return scalar types only, not ~S" type))
+           (%type-code type)))
+    (let ((codes (make-array (length argument-types) :element-type '(unsigned-byte 8))))
+      (loop for type in argument-types for i from 0
+            do (let ((code (scalar type)))
+                 (when (zerop code) (%ffi-error "VOID is not an argument type"))
+                 (setf (aref codes i) code)))
+      (values (scalar return-type) codes))))
+
+(defun %register-callback (callback)
+  (multiple-value-bind (result codes)
+      (%callback-codes (foreign-callback-return-type callback)
+                       (foreign-callback-argument-types callback))
+    (let ((id (egcl-prim:foreign-operation 16 result codes)))
+      (unless id (%ffi-error "Foreign callbacks are not supported on this target"))
+      (setf (foreign-callback-id callback) id
+            (gethash id *callbacks*) callback))))
+
+(push (lambda ()
+        (let ((saved (loop for callback being the hash-values of *callbacks* collect callback)))
+          (clrhash *callbacks*)
+          (mapc #'%register-callback saved)))
+      egcl-ext:*init-hooks*)
 
 (defun make-callback (function return-type argument-types)
-  (declare (ignore return-type argument-types))
   (check-type function function)
-  (%ffi-error "Foreign callbacks are not supported yet"))
+  (unless (and (listp argument-types) (list-length argument-types))
+    (error 'type-error :datum argument-types :expected-type 'list))
+  (let ((callback (%make-foreign-callback function return-type (copy-list argument-types))))
+    (%register-callback callback)
+    callback))
+
+(defun %live-callback (callback)
+  (check-type callback foreign-callback)
+  (or (foreign-callback-id callback) (%ffi-error "~S has been freed" callback)))
 
 (defun callback-pointer (callback)
-  (error 'type-error :datum callback :expected-type 'foreign-callback))
+  (make-pointer (or (egcl-prim:foreign-operation 17 (%live-callback callback))
+                    (%ffi-error "~S has no C entry" callback))))
 
 (defun free-callback (callback)
-  (error 'type-error :datum callback :expected-type 'foreign-callback))
+  (let* ((id (%live-callback callback))
+         (reply (egcl-prim:foreign-operation 18 id)))
+    (when (eql reply 0) (%ffi-error "Cannot free ~S while it runs" callback))
+    (remhash id *callbacks*)
+    (setf (foreign-callback-id callback) nil)
+    nil))
 
 (defun callback-error (callback)
-  (error 'type-error :datum callback :expected-type 'foreign-callback))
+  "Return and clear the text of CALLBACK's latest failure, or NIL."
+  (egcl-prim:foreign-operation 19 (%live-callback callback)))
+
+(defun %condition-text (condition)
+  (or (ignore-errors (princ-to-string condition))
+      (ignore-errors (princ-to-string (type-of condition)))
+      "a Lisp error"))
+
+;;; The runtime enters this, nested, for each call of a callback. Word 0
+;;; at ADDRESS receives the result, words 1.. hold the C arguments as
+;;; raw bits. Answer 1 once the result is stored; anything else, including
+;;; an attempt to leave by THROW or RETURN-FROM (which cannot cross the C
+;;; frames and so signals here), records the failure and answers NIL, and
+;;; C gets a zero result.
+(defun %callback-dispatch (id address)
+  (let ((callback (gethash id *callbacks*)))
+    (handler-case
+        (let* ((buffer (make-pointer address))
+               (arguments (loop for type in (foreign-callback-argument-types callback)
+                                for offset from 8 by 8
+                                collect (mem-ref buffer type offset)))
+               (value (apply (foreign-callback-function callback) arguments))
+               (type (foreign-callback-return-type callback)))
+          (unless (eql (%type-code type) 0)
+            (mem-set value buffer type 0))
+          1)
+      (serious-condition (condition)
+        (egcl-prim:foreign-operation 19 id (%condition-text condition))
+        nil))))
+
+;;; Each invocation registers this with the runtime (%INSTALL-ARITY-SIGNALLER).
+(defvar *callback-dispatch* #'%callback-dispatch)
 
 (export '(foreign-last-error foreign-abi-info) :egcl-ffi)

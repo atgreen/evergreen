@@ -96,7 +96,7 @@ fn size_of(code: u8) -> Option<usize> {
 }
 
 /// Extend RAW to 64 bits by the type's width and signedness.
-fn extend(code: u8, raw: u64) -> u64 {
+pub(super) fn extend(code: u8, raw: u64) -> u64 {
     let bits = 8 * (code & 15) as u32;
     if bits == 0 || bits == 64 {
         return raw;
@@ -162,6 +162,11 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 13 | | the result of a call 9 or 12 deferred to the thread's park |
 /// | 14 | [errno] | errno after this thread's last call 9 or 12, set first if given |
 /// | 15 | | #(sizeof(long) sizeof(wchar_t) sizeof(size_t) char-signed-p) |
+/// | 16 | result code, argument code octets | callback identity, or NIL without callbacks |
+/// | 17 | callback identity | its C entry address, or NIL when freed |
+/// | 18 | callback identity | T when freed, 0 while it runs, NIL when not live |
+/// | 19 | callback identity [, text] | records TEXT, or takes the recorded failure text or NIL |
+/// | 25 | | failure text of this thread's last call 9 or 12, or NIL, clearing it |
 /// | 20 | EGCL-POSIX call (posix.rs) | |
 /// | 21 | Unicode names (unicode.rs) | |
 /// | 22 | EGCL-TERMINAL (terminal.rs) | |
@@ -366,7 +371,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             });
             match unsafe { super::team::defer_native(exec, job) } {
                 None => exec.nil,
-                Some(job) => called(exec, job()),
+                Some(job) => {
+                    let result = unsafe { super::callback::around(exec, job) };
+                    called(exec, result)
+                }
             }
         }
         // The result of a call deferred by operation 9 or 12.
@@ -442,7 +450,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 None => return exec.nil,
                 Some(job) => job,
             };
-            let Called(result, errno) = job();
+            let Called(result, errno) = unsafe { super::callback::around(exec, job) };
             exec.foreign_errno = errno;
             if result.is_none() {
                 exec.pending = exec.type_error;
@@ -450,6 +458,52 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             2
         }
+        // Callbacks (callback.rs): create from a result code and argument
+        // code octets, entry address, free, and failure text.
+        (Some(16), &[result, codes]) => {
+            let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+            let codes = heap.objects.octet_slice(codes).map(<[u8]>::to_vec);
+            match (fixnum(result).and_then(|r| u8::try_from(r).ok()), codes) {
+                (Some(result), Some(codes)) => match super::callback::create(result, &codes) {
+                    Some(id) => id << 1,
+                    None => exec.nil,
+                },
+                _ => {
+                    exec.pending = exec.type_error;
+                    0
+                }
+            }
+        }
+        (Some(17), &[id]) => match fixnum(id).and_then(|id| super::callback::pointer(id as usize)) {
+            Some(address) => result_integer(exec, 8, address as u64),
+            None => exec.nil,
+        },
+        (Some(18), &[id]) => match fixnum(id).and_then(|id| super::callback::free(id as usize)) {
+            Some(Ok(())) => 2,
+            Some(Err(())) => 0,
+            None => exec.nil,
+        },
+        (Some(19), &[id, ref text @ ..]) if text.len() <= 1 => {
+            let text = match text {
+                [] => None,
+                &[t] => match self::text(exec, t) {
+                    Some(t) => Some(t),
+                    None => {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    }
+                },
+                _ => unreachable!(),
+            };
+            match fixnum(id).and_then(|id| super::callback::error(id as usize, text)) {
+                Some(Some(message)) => reply(exec, Err(message)),
+                _ => exec.nil,
+            }
+        }
+        (Some(25), &[]) => match super::callback::take_failure() {
+            Some(message) => reply(exec, Err(message)),
+            None => exec.nil,
+        },
         _ => {
             exec.pending = exec.type_error;
             0

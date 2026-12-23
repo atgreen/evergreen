@@ -141,6 +141,37 @@ impl Window {
     }
 }
 
+/// The PROCESS-ENV helper compiled code calls. On Linux x86-64 a shim
+/// first records the calling body's frame in the execution, so a foreign
+/// call made through it can nest callbacks at that body's caller.
+pub(super) fn entry() -> unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        unsafe extern "C" {
+            fn egcl_access_shim(exec: *mut Execution, mode: u32, ptr: *const usize, len: usize) -> usize;
+        }
+        egcl_access_shim
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        access
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl egcl_access_shim",
+    ".type egcl_access_shim, @function",
+    ".p2align 4",
+    "egcl_access_shim:",
+    "mov qword ptr [rdi + {offset}], rbp",
+    "jmp {access}",
+    ".size egcl_access_shim, . - egcl_access_shim",
+    offset = const std::mem::offset_of!(Execution, helper_fp),
+    access = sym access,
+);
+
 // As with FORMAT, the caller spills live words and passes a borrowed
 // argument slice. No Lisp call or collection can occur inside the helper.
 pub(super) unsafe extern "C" fn access(

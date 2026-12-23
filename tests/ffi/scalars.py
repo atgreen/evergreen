@@ -138,7 +138,6 @@ CHECKS = r"""
 (fails (foreign-free (inc-pointer (foreign-alloc 4) 1)) ffi-error)
 (fails (mem-ref (null-pointer) :int) ffi-error)
 (fails (load-foreign-library "libegcl-no-such-library.so") ffi-error)
-(fails (make-callback (lambda () 0) :int nil) ffi-error)
 (fails (foreign-call-buffered (f "count") :int nil nil (null-pointer)) ffi-error)
 ;; errno is saved as each call returns: neither allocation, a collection
 ;; nor another thread's calls replace it.
