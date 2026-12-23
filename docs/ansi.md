@@ -50,6 +50,21 @@ Other checks include the following.
 
 Agreement with SBCL on these cases is not proof of conformance.
 
+### Interpreting the raw failures
+
+The runner keeps the following cases enabled and counts their failures.
+
+- `LOOP.1.40` through `LOOP.1.43` carry the suite's
+  `:loop-iteration-values-in-finally` and `:ansi-spec-problem` notes.
+  EGCL and SBCL expose the index that failed the arithmetic bound test.
+  For example, `(loop for i from 0 below 2 finally (return i))` returns
+  2. Babel uses this value as a count when sizing UTF-8 buffers.
+- `COMPILE-FILE.2` expects a true second return value for a style warning.
+  The suite's outer handler invokes `MUFFLE-WARNING`. EGCL and SBCL
+  both return false for both warning and failure flags in that case.
+  Without the handler, the warning flag is true and the failure flag
+  stays false.
+
 ## Implementation-defined values
 
 Values below are for Linux x86-64. Run the forms in a fresh REPL to
@@ -111,7 +126,6 @@ of them since.
 | Gap | Bead |
 |---|---|
 | `COMPILE` always returns `NIL` `NIL` for warnings-p and failure-p | eg2-zt7e.12 |
-| `COMPILE-FILE` counts warnings that an outer handler muffled | eg2-zt7e.13 |
 | No warning for undefined free variables | eg2-zt7e.14 |
 
 ### CLOS and conditions
