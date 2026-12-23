@@ -403,6 +403,14 @@
 
 (in-package :egcl-ports)
 
+(defvar *loop-final-index* :exhausted
+  "At LOOP expansion time, choose the value left by a bounded arithmetic
+driver on exhaustion. :EXHAUSTED leaves the first value outside the bound.
+:LAST keeps the last in-range value, or the initial value for an empty range.")
+
+(import '(*loop-final-index*) :egcl-ext)
+(export '(*loop-final-index*) :egcl-ext)
+
 ;;; Definitions. The compiler notes each DEFUN, DEFMACRO, DEFGENERIC,
 ;;; DEFMETHOD, DEFVAR, DEFPARAMETER, DEFCONSTANT, DEFCLASS, DEFSTRUCT,
 ;;; DEFINE-CONDITION, DEFTYPE, DEFINE-COMPILER-MACRO, DEFSETF,

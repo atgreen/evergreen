@@ -57,7 +57,16 @@
                ((eq op (standard-name s "WHEN")) `(if ,test (progn ,@body) nil))
                (t `(if ,test nil (progn ,@body)))))))))
 
-(defun expand-loop (s form &key host)
+(defun loop-last-index-p (s)
+  ;; The bootstrap and older hosts can lack the user-facing setting.
+  (let ((var (and (world-resident (session-world s))
+                  (find-symbol "*LOOP-FINAL-INDEX*" "EGCL-EXT"))))
+    (and var (boundp var)
+         (ecase (symbol-value var)
+           (:exhausted nil)
+           (:last t)))))
+
+(defun expand-loop (s form &key host &aux (last-index (loop-last-index-p s)))
   ;; Reduce FOR IN/ON to one cursor and the existing polled WHILE loop.
   ;; Bind the iteration variable once so closures see subsequent steps.
   (flet ((word (x names) (and (symbolp x) (member (symbol-name x) names :test #'equal)))
@@ -67,7 +76,7 @@
     (when (and (not host)
                (or (and (= (length form) 5) (word (second form) '("WHILE"))
                         (word (fourth form) '("DO")))
-                   (and (= (length form) 9) (word (second form) '("FOR"))
+                   (and (not last-index) (= (length form) 9) (word (second form) '("FOR"))
                         (word (fourth form) '("BELOW")) (word (sixth form) '("DO"))
                         (word (eighth form) '("FINALLY")) (consp (ninth form))
                         (eq (car (ninth form)) (op 'return)))))
@@ -75,7 +84,7 @@
     (unless (and (third form) (symbolp (third form))
                  (word (second form) '("FOR" "AS")) (word (fourth form) '("IN" "ON"))
                  (word (sixth form) '("DO" "DOING")) (every #'consp (nthcdr 6 form)))
-      (let ((expanded (%expand-loop (cdr form) s host)))
+      (let ((expanded (%expand-loop (cdr form) s host last-index)))
         (return-from expand-loop (if host expanded (target-loop-form s (cdr form) expanded)))))
     (destructuring-bind (loop for var how source action &rest body) form
       (declare (ignore loop for))

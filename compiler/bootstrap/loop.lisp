@@ -33,7 +33,7 @@
           (t `(,(intern "%PACKAGE-SYMBOLS" (world-package-library w))
                ,table ,(equal statuses '(:external)) ,(not (member :inherited statuses)))))))
 
-(defun %expand-loop (clauses s host)
+(defun %expand-loop (clauses s host last-index)
   (let ((top (gensym "LOOP-TOP")) (end (gensym "LOOP-END")))
     (if (or (null clauses) (consp (car clauses)))
         `(block nil (tagbody ,top ,@clauses (go ,top)))
@@ -41,7 +41,7 @@
               (initially nil) (finally nil) (block-name nil)
               (first (gensym "LOOP-FIRST")) (accumulators nil)
               (result nil) (boolean-result-p nil)
-              (pending nil) (checks nil) (parallel nil) (it nil)
+              (pending nil) (prechecks nil) (checks nil) (parallel nil) (it nil)
               (numeric-vars nil) (drivers 0) (leading-step nil)
               ;; MAIN is BODY as it was before the first action.
               (main nil) (main-started nil))
@@ -315,15 +315,23 @@
                         ;; A leading arithmetic driver already has its initial
                         ;; value. Step it on the back edge, before any other
                         ;; driver runs again. AND needs simultaneous stores.
-                        (let ((step `(,(if down '- '+) ,var ,stride)))
-                          (if (and (= drivers 1) (null body) (not (at "AND")))
-                              (setq leading-step `(setq ,var ,step))
-                              (assign var `(if ,first ,var ,step))))
-                        (when boundary
-                          (let ((comparison (cond ((equal boundary "BELOW") '>=)
-                                                  ((equal boundary "ABOVE") '<=)
-                                                  (down '<) (t '>))))
-                            (push `(when (,comparison ,var ,bound) (go ,end)) checks)))))
+                        (let* ((step `(,(if down '- '+) ,var ,stride))
+                               (comparison (cond ((equal boundary "BELOW") '>=)
+                                                 ((equal boundary "ABOVE") '<=)
+                                                 (down '<) (t '>))))
+                          (cond
+                            ((and last-index boundary)
+                             ;; Test the proposed index before committing any
+                             ;; of the parallel stores. Reversing a completed
+                             ;; step would lose precision for float strides.
+                             (let ((next (assign var `(if ,first ,var ,step))))
+                               (push `(when (,comparison ,next ,bound) (go ,end)) prechecks)))
+                            (t
+                             (if (and (= drivers 1) (null body) (not (at "AND")))
+                                 (setq leading-step `(setq ,var ,step))
+                                 (assign var `(if ,first ,var ,step)))
+                             (when boundary
+                               (push `(when (,comparison ,var ,bound) (go ,end)) checks)))))))
                      (t (error "Unsupported LOOP driver ~S" mode))))))
             (do () ((null remaining))
               (cond
@@ -333,7 +341,7 @@
                  ;; Buffer user-variable stores until the whole group has
                  ;; computed its next values. Driver-private state stays local.
                  (let ((prior-bindings bindings) (driver-count 1))
-                   (setq parallel t pending nil checks nil numeric-vars nil)
+                   (setq parallel t pending nil prechecks nil checks nil numeric-vars nil)
                    (driver)
                    (do () ((not (at "AND")))
                      (take) (incf driver-count) (driver))
@@ -354,6 +362,8 @@
                                               (nreverse private-bindings)
                                               prior-bindings))))
                    (setq parallel nil)
+                   (do ((tests (nreverse prechecks) (cdr tests))) ((null tests))
+                     (emit (car tests)))
                    (do ((stores (nreverse pending) (cdr stores))) ((null stores))
                      (emit (car stores)))
                    (do ((tests (nreverse checks) (cdr tests))) ((null tests))
