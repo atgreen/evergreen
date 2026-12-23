@@ -247,9 +247,16 @@
     (and pathnamep (fboundp pathnamep)
          (funcall pathnamep a) (funcall pathnamep b)
          (let ((part (lambda (name x) (funcall (find-symbol name "COMMON-LISP") x))))
-           (every (lambda (name) (equal (funcall part name a) (funcall part name b)))
-                  '("PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY"
-                    "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION")))
+           (and (every (lambda (name) (equal (funcall part name a) (funcall part name b)))
+                       '("PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY"
+                         "PATHNAME-NAME" "PATHNAME-TYPE"))
+                ;; On Unix, an omitted version and :NEWEST denote the
+                ;; same file. Logical namestrings can distinguish them.
+                (let ((x (funcall part "PATHNAME-VERSION" a))
+                      (y (funcall part "PATHNAME-VERSION" b)))
+                  (or (equal x y)
+                      (and (eq (funcall part "PATHNAME-HOST" a) :unspecific)
+                           (member x '(nil :newest)) (member y '(nil :newest)))))))
          t)))
 
 (defun %mix (a b)

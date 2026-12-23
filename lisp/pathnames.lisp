@@ -99,27 +99,41 @@
 
 (defun %pathname-device (path &key (case :local))
   (%require (member case '(:common :local)))
-  (%pathname path)
-  nil)
+  (when (%path-host (%pathname path)) :unspecific))
+
+;; Unix conventionally uses lowercase. Interchange uniform case in both
+;; directions, leaving mixed case and non-alphabetic characters alone.
+(defun %convert-part (part common)
+  (cond ((and common (stringp part))
+         (cond ((every (lambda (c) (not (lower-case-p c))) part) (string-downcase part))
+               ((every (lambda (c) (not (upper-case-p c))) part) (string-upcase part))
+               (t (copy-seq part))))
+        ((and common (%pattern-p part))
+         (%new-pattern (%convert-part (%pattern-text part) t)))
+        (t (%copy-part part))))
+
+(defun %common-case-p (path case)
+  (%require (member case '(:local :common)))
+  (and (eq case :common) (null (%path-host path))))
 
 (defun %pathname-directory (path &key (case :local))
-  (%require (eq case :local))
-  (mapcar #'%copy-part (%path-directory (%pathname path))))
+  (let* ((p (%pathname path)) (common (%common-case-p p case)))
+    (mapcar (lambda (part) (%convert-part part common)) (%path-directory p))))
 
 (defun %pathname-name (path &key (case :local))
-  (%require (eq case :local))
-  (%copy-part (%path-name (%pathname path))))
+  (let ((p (%pathname path)))
+    (%convert-part (%path-name p) (%common-case-p p case))))
 
 (defun %pathname-type (path &key (case :local))
-  (%require (eq case :local))
-  (%copy-part (%path-type (%pathname path))))
+  (let ((p (%pathname path)))
+    (%convert-part (%path-type p) (%common-case-p p case))))
 
 (defun %pathname-version (path)
   (%path-version (%pathname path)))
 
-(defun %directory-parts (directory)
+(defun %directory-parts (directory &optional common)
   (cond ((null directory) nil)
-        ((stringp directory) (list :absolute (copy-seq directory)))
+        ((stringp directory) (list :absolute (%convert-part directory common)))
         ((eq directory :wild) '(:absolute :wild-inferiors))
         (t
          (%require (and (consp directory) (member (car directory) '(:absolute :relative))))
@@ -129,7 +143,7 @@
                  (pop parts)
                  (progn
                    (%require (or (stringp part) (%pattern-p part) (member part '(:up :back :wild :wild-inferiors))))
-                   (push (%copy-part part) parts))))
+                   (push (%convert-part part common) parts))))
            (cons (car directory) (nreverse parts))))))
 
 (defun %write-part (part stream)
@@ -147,6 +161,7 @@
 
 (defun %make-pathname (&key host device (directory nil dirp) (name nil namep)
                             (type nil typep) (version nil versionp) defaults (case :local))
+  (%require (member case '(:common :local)))
   (let* ((base (when defaults (%pathname defaults)))
          (logical (cond ((%logical-host-p host) (string-upcase host))
                         ((and (null host) base) (%path-host base)))))
@@ -157,12 +172,15 @@
                        (if (or namep (null base)) name (%path-name base))
                        (if (or typep (null base)) type (%path-type base))
                        (if (or versionp (null base)) version (%path-version base))))))
-  (%require (and (member host '(nil :unspecific)) (member device '(nil :unspecific))
-                 (eq case :local)))
+  (%require (and (member host '(nil :unspecific)) (member device '(nil :unspecific))))
   (let* ((base (when defaults (%pathname defaults)))
-         (dir (%directory-parts (if (or dirp (null base)) directory (%path-directory base))))
-         (stem (%copy-part (if (or namep (null base)) name (%path-name base))))
-         (ext (%copy-part (if (or typep (null base)) type (%path-type base))))
+         (common (eq case :common))
+         (dir (if (and base (not dirp)) (%directory-parts (%path-directory base))
+                  (%directory-parts directory common)))
+         (stem (if (and base (not namep)) (%copy-part (%path-name base))
+                   (%convert-part name common)))
+         (ext (if (and base (not typep)) (%copy-part (%path-type base))
+                  (%convert-part type common)))
          (ver (if (or versionp (null base)) version (%path-version base)))
          ;; As in Evergreen lib/boot.lisp, an absolute root contributes
          ;; exactly one slash, followed by a slash after each component.
@@ -179,7 +197,13 @@
                    (%write-part ext out)))))
     (%require (or (null ver) (member ver '(:newest :wild :unspecific))
                   (and (integerp ver) (plusp ver))))
-    (%new-path text (length prefix) dir stem ext ver)))
+    (let ((path (%new-path text (length prefix) dir stem ext ver)))
+      ;; Validate after construction so FILE-ERROR retains the offending path.
+      (loop for tail on dir
+            when (and (member (car tail) '(:absolute :wild-inferiors))
+                      (member (cadr tail) '(:up :back)))
+              do (error 'file-error :pathname path))
+      path)))
 
 ;;; Keep directory runs separate from filename captures, as in
 ;;; Evergreen's pathnames.rs. A string passed to MAKE-PATHNAME is literal.
@@ -300,9 +324,11 @@
   (let* ((base (%pathname defaults))
          (source (%pathname input))
          (output (and supplied (%pathname output-file)))
+         (host (%path-host (or output source)))
          (dir (or (and output (%path-directory output)) (%path-directory source)))
-         (parent (%path-directory base)))
+         (parent (when (equal host (%path-host base)) (%path-directory base))))
     (%make-pathname
+     :host host
      :directory (cond ((null dir) parent)
                       ((and parent (eq (car dir) :relative)) (append parent (cdr dir)))
                       (t dir))
@@ -642,12 +668,12 @@
                     (t pdir)))
          (name (or (%path-name p) (%path-name d)))
          (version (cond ((%path-name p) (or (%path-version p) default-version))
-                        (t (or (%path-version p) (%path-version d))))))
+                        (t (or (%path-version p) (%path-version d) default-version)))))
     ;; A logical host comes from the pathname, or else from the defaults.
     (%make-pathname :host (or (%path-host p) (%path-host d))
                     :directory dir :name name
                     :type (or (%path-type p) (%path-type d))
-                    :version (if name version nil))))
+                    :version version)))
 
 (defun %enough-namestring (pathname &optional (defaults *default-pathname-defaults*))
   (let* ((text (%namestring pathname))
