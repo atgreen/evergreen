@@ -535,8 +535,10 @@
 (defun %file-write-date (path) (%resolve-file path :date))
 
 #+egcl
-(defun %matching-entries (base component pattern)
-  ;; A non-NIL directory component requests only subdirectories.
+(defun %matching-entries (base text component pattern)
+  ;; A non-NIL directory component requests only subdirectories. A name
+  ;; or type pattern matches files and subdirectories, as on SBCL, and a
+  ;; NIL type matches only names without one. Entries extend TEXT.
   (let ((entries (%directory-entries (%physical-filename base)))
         (start 0) (matches nil))
     (unless entries (error 'file-error :pathname base))
@@ -549,17 +551,19 @@
             (when (if component
                       (and dir (or (eq component :wild-inferiors)
                                    (%match-path-component name component)))
-                      (and (not dir)
-                           (let ((file (%pathname (%escaped-filename name))))
-                             (and (%match-path-component (%path-name file) (%path-name pattern))
-                                  (%match-path-component (%path-type file) (%path-type pattern))))))
-              (push (concatenate 'string (%path-text base) (%escaped-filename name)
+                      (let ((file (%pathname (%escaped-filename name)))
+                            (type (%path-type pattern)))
+                        (and (%match-path-component (%path-name file) (%path-name pattern))
+                             (if type
+                                 (%match-path-component (%path-type file) type)
+                                 (null (%path-type file))))))
+              (push (concatenate 'string text (%escaped-filename name)
                                  (if dir "/" ""))
                     matches))))))
     matches))
 
 #+egcl
-(defun %directory (designator)
+(defun %directory (designator &key (resolve-symlinks t))
   (let* ((pattern (%translate-logical-pathname designator))
          (parts (%path-directory pattern))
          (root (if (eq (car parts) :absolute) "/"
@@ -568,31 +572,39 @@
          (seen (make-hash-table :test 'equal))
          (found (make-hash-table :test 'equal))
          (results nil))
-    ;; A state pairs a physical directory with the unconsumed pattern.
-    ;; Canonicalize before expanding ** so a symlink cannot restart a walk.
-    (loop while pending do
-      (let* ((state (pop pending)) (prefix (car state)) (tail (cdr state)))
-        (loop while (and tail (not (%wild-part-p (car tail)))) do
-          (setf prefix (concatenate 'string prefix
-                                    (%directory-namestring
-                                     (%make-pathname :directory (list :relative (pop tail)))))))
-        (let* ((base (%probe-file prefix))
-               (key (and base (cons (%path-text base) tail))))
-          (when (and base (not (gethash key seen)))
-            (setf (gethash key seen) t)
-            (cond
-              (tail
-               (let ((recursive (eq (car tail) :wild-inferiors)))
-                 (when recursive (push (cons (%path-text base) (cdr tail)) pending))
-                 (dolist (child (%matching-entries base (car tail) pattern))
-                   (push (cons child (if recursive tail (cdr tail))) pending))))
-              ((or (%path-name pattern) (%path-type pattern))
-               (dolist (file (%matching-entries base nil pattern))
-                 (let ((path (%probe-file file)))
-                   (when (and path (not (gethash (%path-text path) found)))
-                     (setf (gethash (%path-text path) found) t)
-                     (push path results)))))
-              (t (push base results)))))))
+    ;; A state pairs a directory with the unconsumed pattern. Canonicalize
+    ;; before expanding ** so a symlink cannot restart a walk. Without
+    ;; RESOLVE-SYMLINKS, results keep the spelling of the walk instead of
+    ;; their truenames, and a dangling symlink is left out, as on SBCL.
+    (flet ((collect (path)
+             (let ((path (if resolve-symlinks
+                             (%probe-file path)
+                             (and (%modified-seconds (%physical-filename path))
+                                  (%pathname path)))))
+               (when (and path (not (gethash (%path-text path) found)))
+                 (setf (gethash (%path-text path) found) t)
+                 (push path results)))))
+      (loop while pending do
+        (let* ((state (pop pending)) (prefix (car state)) (tail (cdr state)))
+          (loop while (and tail (not (%wild-part-p (car tail)))) do
+            (setf prefix (concatenate 'string prefix
+                                      (%directory-namestring
+                                       (%make-pathname :directory (list :relative (pop tail)))))))
+          (let* ((base (%probe-file prefix))
+                 (text (and base (if resolve-symlinks (%path-text base) prefix)))
+                 (key (and base (cons (%path-text base) tail))))
+            (when (and base (not (gethash key seen)))
+              (setf (gethash key seen) t)
+              (cond
+                (tail
+                 (let ((recursive (eq (car tail) :wild-inferiors)))
+                   (when recursive (push (cons text (cdr tail)) pending))
+                   (dolist (child (%matching-entries base text (car tail) pattern))
+                     (push (cons child (if recursive tail (cdr tail))) pending))))
+                ((or (%path-name pattern) (%path-type pattern))
+                 (dolist (file (%matching-entries base text nil pattern))
+                   (collect file)))
+                (t (collect text))))))))
     (sort results #'string< :key #'%path-text)))
 
 #+egcl

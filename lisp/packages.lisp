@@ -329,12 +329,51 @@
       t
       (error 'file-error :pathname (pathname namestring))))
 
-(defun %delete-directory (namestring)
-  (unless (stringp namestring)
-    (error 'type-error :datum namestring :expected-type 'string))
-  (if (%remove-directory namestring)
-      t
-      (error 'file-error :pathname (pathname namestring))))
+(defun %real-directory (path)
+  ;; The canonical name of the directory PATH, or NIL when PATH names no
+  ;; directory or is itself a symlink.
+  (let* ((end (if (and (> (length path) 1) (eql (char path (1- (length path))) #\/))
+                  (1- (length path))
+                  (length path)))
+         (slash (position #\/ path :end end :from-end t))
+         (parent (cond ((null slash) ".") ((zerop slash) "/") (t (subseq path 0 slash))))
+         (above (%canonical-path parent))
+         (here (%canonical-path path)))
+    (and (stringp above) (stringp here)
+         (equal here (concatenate 'string above
+                                  (if (eql (char above (1- (length above))) #\/) "" "/")
+                                  (subseq path (if slash (1+ slash) 0) end) "/"))
+         here)))
+
+(defun %delete-contents (dir)
+  ;; DIR is canonical. An entry is a real subdirectory only when its
+  ;; canonical name is its own; any other entry, including a symlink to
+  ;; a directory, is unlinked and never followed.
+  (let ((entries (%directory-entries dir)) (start 0))
+    (and (stringp entries)
+         (dotimes (i (length entries) t)
+           (when (zerop (char-code (char entries i)))
+             (let* ((flagged (eql (char entries (1- i)) #\/))
+                    (child (concatenate 'string dir (subseq entries start (if flagged (1- i) i))))
+                    (subdirectory (concatenate 'string child "/")))
+               (setf start (1+ i))
+               (unless (if (and flagged (equal (%canonical-path child) subdirectory))
+                           (and (%delete-contents subdirectory) (%remove-directory child))
+                           (%unlink child))
+                 (return nil))))))))
+
+(defun %delete-directory (directory &key recursive)
+  ;; A string is a native namestring. A pathname is translated and merged.
+  (let ((name (cond ((stringp directory) directory)
+                    ((pathnamep directory) (%physical-filename directory))
+                    (t (error 'type-error :datum directory
+                                          :expected-type '(or string pathname))))))
+    (if (if recursive
+            (let ((dir (%real-directory name)))
+              (and dir (%delete-contents dir) (%remove-directory dir)))
+            (%remove-directory name))
+        t
+        (error 'file-error :pathname (pathname directory)))))
 
 (defstruct (%package (:constructor %new (canonical aliases uses index shadows)) (:copier nil))
   canonical aliases uses index shadows users present-snapshot)
