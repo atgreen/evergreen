@@ -86,3 +86,11 @@
 ;;; A top-level escape delivers the complete prefix, including empty fields.
 (let* ((text (copy-seq "abc")) (out (format nil "λ~A~D~^!" text 7))) (setf (char text 0) #\Z) (list text out))
 (let ((out (make-string-output-stream))) (list (format out "~A~D~^!" "" 42) (get-output-stream-string out)))
+
+;;; V and # parameters are evaluated before the directive's argument.
+(format nil "~vD ~v,v@D ~v,v,v,v,v:R" nil 100 5 #\0 12 16 9 #\_ #\: 2 65535)
+(format nil "~,,,#:D" 123456)
+(format nil "~v,v,v,v@A ~vS" 5 1 0 #\. 'abc nil "abc")
+(format nil "~v*~A" 1 :skip 'kept)
+(format nil "~v:*~A" 1 :ignored)
+(format nil (formatter "~{~v,vD~^,~}") '(3 #\0 42 nil nil 100))
