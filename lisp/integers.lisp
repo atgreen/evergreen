@@ -240,6 +240,23 @@
 (defstruct (%random-state (:constructor %wrap-random-state (words)) (:copier nil))
   words)
 
+;;; A readable #S form is ordinary input. Validate every word and the
+;;; cursor, and keep the generator independent of any shared reader data.
+(defun %restore-random-state (words)
+  (unless (and (simple-vector-p words) (= (length words) 56)
+               (typep (aref words 55) '(integer 0 54)))
+    (error "Invalid random state or cursor"))
+  (let ((copy (make-array 56)) (has-odd nil))
+    (dotimes (i 55)
+      (let ((word (aref words i)))
+        (unless (typep word '(integer 0 4611686018427387903))
+          (error "Invalid random state word ~D" i))
+        (when (oddp word) (setf has-odd t))
+        (setf (aref copy i) word)))
+    (unless has-odd (error "Random state needs an odd history word"))
+    (setf (aref copy 55) (aref words 55))
+    (%wrap-random-state copy)))
+
 
 ;;; The current *RANDOM-STATE*. Before the image binds it, as in a saved
 ;;; application resuming outside its entry, share one private generator.

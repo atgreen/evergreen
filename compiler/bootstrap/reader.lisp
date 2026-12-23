@@ -288,20 +288,25 @@
                             (subseq s (1+ (first colons))) (cdr colons)))
             (t (error "Invalid package marker in ~A" s))))))
 
-(defun lower-backquote (x)
+(defun lower-backquote (w x)
   (cond ((comma-p x)
          (unless (eq :plain (comma-kind x)) (error "Splice outside list elements"))
          (comma-value x))
+        ;; Vector elements participate in backquote just like list
+        ;; elements. Expand splices before constructing the vector.
+        ((simple-vector-p x)
+         (list (target-symbol w "COMMON-LISP" "COERCE")
+               (lower-backquote w (coerce x 'list)) '(quote simple-vector)))
         ((atom x) (list 'quote x))
         ((and (comma-p (car x)) (member (comma-kind (car x)) '(:splice :destructive)))
          (list (if (eq (comma-kind (car x)) :splice) 'append 'nconc)
-               (comma-value (car x)) (lower-backquote (cdr x))))
-        (t (let ((head (lower-backquote (car x))))
+               (comma-value (car x)) (lower-backquote w (cdr x))))
+        (t (let ((head (lower-backquote w (car x))))
              ;; In ``(,,@forms . tail) the outer expansion can insert
              ;; zero or more arguments before the final tail.
              (list (if (and (comma-p head) (not (eq (comma-kind head) :plain)))
                        'list* 'cons)
-                   head (lower-backquote (cdr x)))))))
+                   head (lower-backquote w (cdr x)))))))
 
 (defun enabled (expr features)
   (if (atom expr) (member expr features)
@@ -498,7 +503,7 @@
                (#\" (read-char stream) (read-string-literal w stream ch))
                (#\` (read-char stream)
                     (let ((*depth* (1+ *depth*)))
-                      (lower-backquote (required))))
+                      (lower-backquote w (required))))
                (#\, (read-char stream)
                     (unless (plusp *depth*) (error 'reader-error :stream stream))
                     (let ((*depth* (1- *depth*))

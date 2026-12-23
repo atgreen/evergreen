@@ -228,6 +228,17 @@ with tempfile.TemporaryDirectory() as directory:
 (format nil "~5e ~,15,,0e ~,2,,0e" 1.0 3.3261985051274734d201 9.99)
 """) == ['"1.0 2.0 0."', '"123.0 10000000000.0"', '"1.e+0 0.332619850512747d+202 0.10e+2"']
 
+    # #nA loses specialized element types and dimensions past a zero axis.
+    assert run("""(loop for a in (list (make-array '(2 2) :element-type 'bit)
+                     (make-array '(0 3)) (make-array '(2 0)))
+  collect (handler-case (array-dimensions (read-from-string (write-to-string a :readably t)))
+            (print-not-readable (c) (eq a (print-not-readable-object c)))))
+(loop for words in '("#(1)" "#56(1 55)" "#56(-1 1)" "#56(0)" "#56(1)")
+  collect (handler-case (random-state-p (read-from-string
+                          (format nil "#S(RANDOM-STATE :WORDS ~A)" words)))
+            (error () :rejected)))
+""") == ["(T T (2 0))", "(:REJECTED :REJECTED :REJECTED :REJECTED T)"]
+
     # EGCL specializes NIL vectors, including empty string stream results.
     assert run("""(let ((s (make-string-output-stream :element-type nil)))
   (list (stream-element-type s) (array-element-type (get-output-stream-string s))

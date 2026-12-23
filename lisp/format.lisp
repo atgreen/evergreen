@@ -277,10 +277,10 @@
         ((characterp value)
          (if escape
              (concatenate 'string "#\\"
-               ;; Name controls, spaces and characters with no visible
-               ;; glyph; other graphic characters print as themselves.
+               ;; Space is graphic. Prefer its name in readable output.
                (let ((code (char-code value)))
-                 (cond ((typep code '(integer 33 126)) (string value))
+                 (cond ((and (= code 32) (not *print-readably*)) (string value))
+                       ((typep code '(integer 33 126)) (string value))
                        ((and (> code 160) (graphic-char-p value)) (string value))
                        ((char-name value))
                        (t (concatenate 'string "U" (%integer-text code 16))))))
@@ -550,7 +550,8 @@
                     (setf (gethash v assigned) (car next))
                     (%send out "#") (%send out (%integer-text (car next) 10)) (%send out "="))
                   (cond ((and container level (>= depth level)) (%send out "#"))
-                        ((and (or (%container-vector-p v) (%array-p v)) (not *print-array*) (not *print-readably*))
+                        ((and (not *print-array*) (not *print-readably*)
+                              (or (and (vectorp v) (not (stringp v))) (%array-p v)))
                          (%send out (%unreadable-array-text v)))
                         ((consp v)
                          (enter v)
@@ -571,6 +572,12 @@
                         ((%array-p v)
                          (enter v)
                          (let ((dims (funcall '%md-dimensions v)) (storage (funcall '%md-storage v)))
+                           ;; #nA carries neither a specialized element
+                           ;; type nor dimensions following an empty axis.
+                           (when (and *print-readably*
+                                      (or (not (eq (array-element-type v) t))
+                                          (cdr (member 0 dims))))
+                             (error 'print-not-readable :object v))
                            (%send out "#")
                            (%send out (%integer-text (length dims) 10))
                            (%send out "A")
