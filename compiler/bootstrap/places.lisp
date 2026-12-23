@@ -98,8 +98,22 @@
 
 (defun expand-modification (s place env function args)
   (multiple-value-bind (vars inits stores writer reader) (target-place s place env)
-    `(let* ,(mapcar #'list vars inits)
-       ,(store-form s stores (list* function reader args) writer))))
+    ;; CLHS 5.1.3: evaluate the place subforms and the other arguments
+    ;; before reading the old value. Keep literal increments immediate.
+    ;; A single lexical argument and a lexical place can be read
+    ;; directly. Neither read can change the other binding.
+    (let ((bindings nil) (values nil))
+      (dolist (arg args)
+        (if (or (known-constant-p s arg)
+                (and (null (cdr args)) (symbolp reader) (symbolp arg)
+                     (eq (second (variable-entry env reader)) :lexical)
+                     (eq (second (variable-entry env arg)) :lexical)))
+            (push arg values)
+            (let ((tmp (gensym "ARG")))
+              (push (list tmp arg) bindings)
+              (push tmp values))))
+      `(let* (,@(mapcar #'list vars inits) ,@(nreverse bindings))
+         ,(store-form s stores (list* function reader (nreverse values)) writer)))))
 
 (defun install-place-helpers (s)
   (let ((counter (standard-name s "*GENSYM-COUNTER*")))
@@ -190,21 +204,23 @@
               do (setf body (store-form s names source body)))
         `(let* (,@bindings (,result ,(first readers))) ,body)))))
 
-(defun ldb-expansion (s form env)
+(defun byte-field-expansion (s form env)
   (destructuring-bind (op bytes place) form
     (multiple-value-bind (vars forms stores writer reader) (target-place s place env)
       ;; Evaluate the byte specifier first. Fetch the containing integer
       ;; after the new value, which may itself change the other bits.
-      (let ((spec (gensym "BYTE")) (new (gensym "NEW")))
+      (let ((spec (gensym "BYTE")) (new (gensym "NEW"))
+            (deposit (standard-name s (if (eq op (standard-name s "LDB")) "DPB" "DEPOSIT-FIELD"))))
         (values (cons spec vars) (cons bytes forms) (list new)
                 `(progn ,(store-form s stores
-                                     `(,(standard-name s "DPB") ,new ,spec ,reader) writer)
+                                     `(,deposit ,new ,spec ,reader) writer)
                         ,new)
                 `(,op ,spec ,reader))))))
 
 (defun install-place-macros (s)
-  (setf (gethash (standard-name s "LDB") (session-place-expanders s))
-        (lambda (form env) (ldb-expansion s form env)))
+  (dolist (name '("LDB" "MASK-FIELD"))
+    (setf (gethash (standard-name s name) (session-place-expanders s))
+          (lambda (form env) (byte-field-expansion s form env))))
   (setf (gethash (standard-name s "ROTATEF") (session-macros s))
         (lambda (form env) (expand-rotatef s (cdr form) env)))
   (dolist (name '("PSETF" "PSETQ"))

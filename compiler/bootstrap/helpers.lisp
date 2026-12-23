@@ -296,7 +296,7 @@
                    with word = (and (not named)
                                     (or (array-loop-call-site ops) (array-index-call-site ops)))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
-                   for (read next) on ops
+                   for (read next after) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (member (second read) '(:aref :store))
                             (and (or (and (or (and named (named-inline-call-p read))
                                               (eql word (first read)))
@@ -314,7 +314,16 @@
                             (and (member (second read) '(:svref :aref))
                                  (member (second next) '(:add :sub))
                                  (member (third read) (cdddr next))))
-                     collect (first next)))
+                     collect (first next)
+                   ;; INCF and DECF can save the delta in a temporary
+                   ;; before reading the place. Follow that single copy.
+                   when (and (member (second read) '(:svref :aref))
+                             (eq (second next) :copy)
+                             (eql (third read) (fourth next))
+                             (member (second after) '(:add :sub))
+                             (or (eql (third next) (fourth after))
+                                 (eql (third next) (fifth after))))
+                     collect (first after)))
         :heat)))
 
 #+egcl

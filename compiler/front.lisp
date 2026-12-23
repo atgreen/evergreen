@@ -2760,8 +2760,9 @@ slots. Assign each ID before following any edge, including backedges."
                 (let ((args (inputs (cdr x) vars))
                       (op (if (eq (car x) '+) :add :sub)))
                   (cond ((null args)
-                         (unless (eq op :add) (error "Missing operand to -"))
-                         (constant 0))
+                         ;; Let the ordinary arity check signal PROGRAM-ERROR
+                         ;; when a nullary subtraction actually runs.
+                         (if (eq op :add) (constant 0) (named-call x vars nil)))
                         ;; Adding to or subtracting from integer zero loses
                         ;; the sign of floating zero. Keep the numeric check.
                         ((null (cdr args))
@@ -3619,7 +3620,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (first-id egcl.abi::+first-instance-layout+) instance-id)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :logand :logior :logxor :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (reader-error (and lookup (eq egcl.abi::*machine-target* :x64)
@@ -3721,7 +3722,7 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :add :sub :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+            ((:car :cdr :char-code :code-char :add :sub :logand :logior :logxor :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
                  (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))

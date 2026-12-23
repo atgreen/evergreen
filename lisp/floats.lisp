@@ -145,24 +145,34 @@
              (if negative (- magnitude) magnitude))))
         (t (error 'type-error :datum x :expected-type 'real))))
 
-;;; The simplest continued-fraction convergent that rereads as X.
+;;; Find the simplest fraction in the interval whose endpoints are
+;;; lo/ld and hi/hd. An integer in the interval ends the continued
+;;; fraction. Otherwise remove the common integer part and invert,
+;;; exchanging the endpoints. An open upper endpoint with hd=0 is +inf.
+(defun %simplest-fraction (lo ld hi hd closed)
+  (let ((p0 0) (q0 1) (p1 1) (q1 0))
+    (loop
+      (multiple-value-bind (a remainder) (floor lo ld)
+        (let* ((k (if (and closed (zerop remainder)) a (1+ a)))
+               (top (* k hd)))
+          (when (or (< top hi) (and closed (= top hi)))
+            (return (/ (+ (* k p1) p0) (+ (* k q1) q0)))))
+        (psetf p0 p1 p1 (+ (* a p1) p0) q0 q1 q1 (+ (* a q1) q0)
+               lo hd ld (- hi (* a hd)) hi ld hd remainder)))))
+
 (defun %rationalize (x)
-  (cond ((rationalp x) x)
-        ((floatp x)
-         (when (zerop x) (return-from %rationalize 0))
-         (let ((p0 0) (q0 1) (p1 1) (q1 0) (y (abs x)))
-           (loop
-             (let* ((a (%float-truncate-integer y))
-                    (p (+ (* a p1) p0)) (q (+ (* a q1) q0)))
-               (setf p0 p1 q0 q1 p1 p q1 q)
-               (let ((value (/ p q)))
-                 (when (= (%float value x) (abs x))
-                   (return (if (minusp x) (- value) value))))
-               (let ((fraction (- y a)))
-                 (when (zerop fraction)
-                   (let ((value (/ p q))) (return (if (minusp x) (- value) value))))
-                 (setf y (/ 1 fraction)))))))
-        (t (error 'type-error :datum x :expected-type 'real))))
+  (when (rationalp x) (return-from %rationalize x))
+  (unless (floatp x) (error 'type-error :datum x :expected-type 'real))
+  (multiple-value-bind (m e negative) (%float-parts x)
+    (when (or (zerop m) (>= e 0)) (return-from %rationalize (%rational x)))
+    ;; Endpoints in quarter ulps. At a normal power of two the gap
+    ;; below is half as wide, except at the smallest normal. Ties round
+    ;; to this value exactly when its last significand bit is even.
+    (let* ((n (* 4 m)) (d (ash 1 (- 2 e)))
+           (narrow (and (> e (if (%double-p x) -1074 -149))
+                        (= m (ash 1 (1- (%float-digits x))))))
+           (value (%simplest-fraction (- n (if narrow 1 2)) d (+ n 2) d (evenp m))))
+      (if negative (- value) value))))
 
 ;;; The integer part of a float, toward zero.
 (defun %float-truncate-integer (f)

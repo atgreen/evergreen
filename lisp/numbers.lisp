@@ -240,7 +240,14 @@
     (%lognot inverse)))
 
 (defun %logbitp (index number)
-  (eq 1 (%ldb (%byte 1 index) number)))
+  ;; Shift down instead of constructing a byte with a bounded position.
+  ;; An arbitrarily large index reads the infinite sign extension.
+  #+egcl
+  (progn
+    (unless (and (%integerp index) (not (minusp index)))
+      (error 'type-error :datum index :expected-type '(integer 0 *)))
+    (eq 1 (logand 1 (%ash (%bit-operand number) (- index)))))
+  #-egcl (eq 1 (%ldb (%byte 1 index) number)))
 
 #+egcl
 (defun %ash (x count)
