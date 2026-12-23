@@ -1,8 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; Array functions for the target vector library. The runtime has
-;;; rank-one arrays only, so every array is a vector here. Like
+;;; Arrays of rank other than one wrap a row-major storage vector. Like
 ;;; vectors.lisp, use TYPEP ranges rather than generic comparisons: the
 ;;; preview linker loads the number library before this one.
 
@@ -231,17 +230,35 @@
                      (cdr head)))))
       (build (%md-dimensions array)))))
 
-;;; Bit-array operations. TABLE lists the result bit for the operand
-;;; pairs 00, 01, 10 and 11. A RESULT of T reuses BIT-ARRAY-1.
+(defun %bit-storage (array)
+  (let ((storage (if (%array-p array) (%md-storage array) array)))
+    (unless (bit-vector-p storage)
+      (error 'type-error :datum array :expected-type '(array bit)))
+    storage))
+
+(defun %matching-bit-storage (array model)
+  (let ((storage (%bit-storage array)))
+    (%require (if (%array-p model)
+                  (and (%array-p array) (%md-same-shape model array))
+                  (and (not (%array-p array))
+                       (eql (array-total-size model) (array-total-size array)))))
+    storage))
+
+;;; TABLE lists the result bit for the operand pairs 00, 01, 10 and 11.
+;;; Walk the full row-major storage, including cells beyond a fill pointer.
 (defun %bit-operation (table a b result)
-  (%require (and (bit-vector-p a) (bit-vector-p b) (eq (length a) (length b))))
-  (let ((out (cond ((eq result t) a)
-                   (result (%require (and (bit-vector-p result) (eq (length result) (length a))))
-                           result)
-                   (t (make-array (length a) :element-type 'bit)))))
-    (dotimes (i (length a))
-      (let ((x (aref a i)) (y (aref b i)))
-        (setf (aref out i)
+  (let* ((left (%bit-storage a))
+         (right (if (eq a b) left (%matching-bit-storage b a)))
+         (out (cond ((eq result t) a)
+                    (result result)
+                    ((%array-p a) (%make-md-array (%md-dimensions a) :element-type 'bit))
+                    (t (make-array (array-total-size a) :element-type 'bit))))
+         (dest (cond ((eq out a) left)
+                     ((eq out b) right)
+                     (t (%matching-bit-storage out a)))))
+    (dotimes (i (array-total-size left))
+      (let ((x (aref left i)) (y (aref right i)))
+        (setf (aref dest i)
               (if (eq x 0)
                   (if (eq y 0) (first table) (second table))
                   (if (eq y 0) (third table) (fourth table))))))
