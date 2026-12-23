@@ -188,26 +188,39 @@
 (defun %name-needs-bars-p (name base)
   (let ((mode (readtable-case *readtable*)))
     (or (zerop (length name))
+        (eql (char name 0) #\#)
+        ;; Readable output must also round-trip with a standard readtable.
+        ;; Protect case in both package and symbol names when modes differ.
+        (and *print-readably* (not (eq mode :upcase))
+             (loop for c across name thereis (both-case-p c)))
         (loop for c across name thereis (or (not (%plain-constituent-p c)) (%case-escape-p c mode)))
         (loop for c across name always (eql c #\.))
         (%potential-number-p name base))))
 
-;;; Apply *PRINT-CASE* to an unbarred name under an :UPCASE readtable.
+;;; *PRINT-CASE* only changes letters that the reader folds back to
+;;; their original case. :INVERT acts on the whole name instead.
 (defun %cased-name (name)
-  (if (not (eq (readtable-case *readtable*) :upcase))
-      name
-      (case *print-case*
-        (:downcase (string-downcase name))
-        (:capitalize
-         (let ((out (copy-seq name)) (start t))
-           (dotimes (i (length out))
-             (let ((c (char out i)))
-               (if (alphanumericp c)
-                   (progn (setf (char out i) (if start (char-upcase c) (char-downcase c)))
-                          (setf start nil))
-                   (setf start t))))
-           out))
-        (otherwise name))))
+  (let ((mode (readtable-case *readtable*)))
+    (cond ((or (eq mode :preserve) (eq mode *print-case*)) name)
+          ((eq mode :invert)
+           (let ((upper nil) (lower nil))
+             (loop for c across name do
+               (when (upper-case-p c) (setf upper t))
+               (when (lower-case-p c) (setf lower t))
+               (when (and upper lower) (return-from %cased-name name)))
+             (cond (upper (string-downcase name))
+                   (lower (string-upcase name))
+                   (t name))))
+          ((eq *print-case* :downcase) (string-downcase name))
+          ((eq *print-case* :upcase) (string-upcase name))
+          (t
+           (let ((out (copy-seq name)) (start t))
+             (dotimes (i (length out))
+               (let ((c (char out i)))
+                 (cond ((and start (eq mode :downcase)) (setf (char out i) (char-upcase c)))
+                       ((and (not start) (eq mode :upcase)) (setf (char out i) (char-downcase c))))
+                 (setf start (not (alphanumericp c)))))
+             out)))))
 
 (defun %name-text (name escape base)
   (if (and escape (%name-needs-bars-p name base))
@@ -224,7 +237,7 @@
          (text (%name-text name escape base)))
     (cond ((not escape) text)
           ((eq home (find-package "KEYWORD")) (concatenate 'string ":" text))
-          ((null home) (if *print-gensym* (concatenate 'string "#:" text) text))
+          ((null home) (if (or *print-gensym* *print-readably*) (concatenate 'string "#:" text) text))
           ((multiple-value-bind (found status) (find-symbol name *package*)
              (and status (eq found symbol)))
            text)

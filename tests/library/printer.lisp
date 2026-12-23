@@ -76,3 +76,8 @@
 (let ((*print-pretty* nil)) (with-output-to-string (*standard-output*) (princ 123) (prin1 456 nil)))
 (let ((*print-pretty* t) (*print-pprint-dispatch* (copy-pprint-dispatch))) (set-pprint-dispatch 'integer (lambda (s x) (declare (ignore x)) (write-string "number" s))) (with-output-to-string (s) (princ 17 s) (prin1 9 s)))
 (let ((s (make-string-output-stream))) (list (princ -22 s) (prin1 12 s) (get-output-stream-string s)))
+
+(let ((*readtable* (copy-readtable nil))) (loop for mode in '(:upcase :downcase :invert :preserve) do (setf (readtable-case *readtable*) mode) collect (loop for style in '(:upcase :downcase :capitalize) collect (let ((*print-case* style)) (mapcar (lambda (s) (princ-to-string (make-symbol s))) '("ABC" "xyz" "aBc" "Ab-Def" "X1Y" "abc-D"))))))
+(let ((*readtable* (copy-readtable nil))) (setf (readtable-case *readtable*) :invert) (mapcar (lambda (name) (prin1-to-string (make-symbol name))) '("ABC" "abc" "Abc" "XYZ-T" "hello world")))
+(write-to-string (make-symbol "ABC") :readably t :gensym nil :escape nil)
+(let ((*readtable* (copy-readtable nil))) (loop for mode in '(:upcase :invert :downcase :preserve) do (setf (readtable-case *readtable*) mode) collect (loop for s in '(:|a| :|xY| :abc :|#| :|#x|) for str = (write-to-string s :readably t) always (let ((*readtable* (copy-readtable nil))) (eq s (read-from-string str))))))

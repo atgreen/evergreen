@@ -427,7 +427,7 @@
 
 ;;; NAME, a miser break, then the lambda list and the body:
 ;;; (DEFUN NAME (ARGS) BODY...) and also DEFMACRO, DEFTYPE and the like.
-(defun %pp-defun (stream list &optional (qualifiers 0))
+(defun %pp-defun (stream list &optional method-p)
   (%pp-logical-block stream list "(" nil ")"
     (lambda (s state)
       (block form
@@ -438,16 +438,19 @@
           (more) (write (next) :stream s)
           (more) (write-char #\Space s) (%pprint-newline :miser s) (%pprint-indent :current 0 s)
           (write (next) :stream s)
-          (dotimes (i qualifiers) (more) (write-char #\Space s) (write (next) :stream s))
+          ;; Consume method qualifiers through PPRINT-POP. Looking ahead
+          ;; with a sequence operation assumes a proper, finite form.
+          (when method-p
+            (loop for tail = (%pp-state-rest state)
+                  while (and (consp tail) (not (listp (car tail))))
+                  do (write-char #\Space s) (write (next) :stream s)))
           (more) (write-char #\Space s) (%pprint-newline :fill s)
           (%pp-lambda-list s (next))
           (%pprint-indent :block 1 s)
           (%pp-elements s state :linear))))))
 
 (defun %pp-defmethod (stream list)
-  ;; Qualifiers sit between the name and the lambda list.
-  (let ((qualifiers (or (position-if #'listp (cddr list)) 0)))
-    (%pp-defun stream list qualifiers)))
+  (%pp-defun stream list t))
 
 ;;; (LAMBDA ARGS BODY...) and (DESTRUCTURING-BIND ARGS FORM BODY...).
 (defun %pp-lambda (stream list &optional (forms 0))
