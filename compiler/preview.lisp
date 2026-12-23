@@ -249,7 +249,7 @@
                   (intern "%REPORT" conditions) (intern "%RESTART-P" conditions)
                   (intern "%RESTART-TEXT" conditions))
             streams)
-    (import (intern "%WRITE-CDR" packages) sequences)
+    (import (list (intern "%WRITE-CDR" packages) (intern "%READ-FUNCTION" packages)) sequences)
     ;; The shared reader asks the current readtable for user macros.
     (import (list (intern "%USER-READER-MACRO" packages) (intern "%USER-TERMINATOR-P" packages))
             readers)

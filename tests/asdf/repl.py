@@ -223,6 +223,17 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('(load "situations.fasl")\n(legacy-result)\n') == ["T", "(42 NIL T)"]
     assert run('(eval-when (eval) 17)\n') == ["17"]
 
+    (work / "docs.lisp").write_text("""
+(defvar *doc-var* 1 "var")
+(defparameter *doc-param* 2 "param")
+(defconstant +doc-constant+ 3 "constant")
+""")
+    assert run("""(progn (compile-file "docs.lisp" :verbose nil)
+                          (documentation '*doc-var* 'variable))
+(load "docs.fasl")
+(mapcar (lambda (s) (documentation s 'variable)) '(*doc-var* *doc-param* +doc-constant+))
+""") == ["NIL", "T", '("var" "param" "constant")']
+
     # ASDF embeds live class objects in generated DEFSYSTEM forms.
     assert run("""(let* ((class (find-class 'standard-object))
                      (items (list class)))

@@ -634,6 +634,16 @@
                 (not (member op (environment-shadowed env)))
                 (not (assoc op functions)))
            (list (if (eq op (standard-name s "1+")) '+ '-) (second form) 1))
+          ;; Malformed calls still evaluate the supplied arguments and
+          ;; signal in the dynamic context of the call.
+          ((and (not (assoc op functions))
+                (or (and (eq op (standard-name s "FUNCALL")) (null (cdr form)))
+                    (and (eq op (standard-name s "APPLY")) (null (cddr form)))
+                    (and (eq op (standard-name s "FUNCALL"))
+                         (equal (second form) (list 'function (standard-name s "APPLY")))
+                         (not (assoc (standard-name s "APPLY") functions))
+                         (null (cdddr form)))))
+           `(progn ,@(cdr form) (,(standard-name s "ERROR") ',(standard-name s "PROGRAM-ERROR"))))
           ((null functions) form)
           ((eq op 'function)
            (or (second (assoc (second form) functions :test #'equal)) form))

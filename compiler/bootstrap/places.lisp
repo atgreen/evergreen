@@ -39,7 +39,7 @@
     (values temps inits (nreverse stores)
             (cons values (nreverse writers)) (cons values (nreverse readers)))))
 
-(defun resolved-expansion (s place expander env)
+(defun resolved-expansion (s place expander env &optional public)
   (cond (expander (invoke-expander expander place env))
         ((and (consp place) (eq (car place) (standard-name s "VALUES")))
          (values-place s (cdr place) env))
@@ -50,11 +50,19 @@
                 (vars (place-temps args)) (store (gensym "STORE"))
                 (saved (if (symbolp place) place (cons (car place) vars))))
            (values vars args (list store)
-                   (list (standard-name s "SETF") saved store) saved)))))
+                   ;; Keep specialized stores for standard places. For
+                   ;; user accessors expose the writer to code walkers.
+                   (if (and public (consp place)
+                            (not (eq (symbol-package (car place))
+                                     (world-cl-package (session-world s)))))
+                       `(,(standard-name s "FUNCALL")
+                         (function (,(standard-name s "SETF") ,(car place))) ,store ,@vars)
+                       (list (standard-name s "SETF") saved store))
+                   saved)))))
 
-(defun target-place (s place env)
+(defun target-place (s place env &optional public)
   (multiple-value-bind (resolved expander) (resolve-place s place env)
-    (resolved-expansion s resolved expander env)))
+    (resolved-expansion s resolved expander env public)))
 
 (defun store-form (s stores rhs writer)
   (if (and stores (null (cdr stores)))
@@ -132,7 +140,7 @@
   (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
         (lambda (place &optional env)
           (let ((view (checked-environment s env)))
-            (target-place (environment-session view) place view)))))
+            (target-place (environment-session view) place view t)))))
 
 (defun getf-expansion (s form env putf)
   (destructuring-bind (op place indicator &optional default) form
@@ -378,11 +386,33 @@
            (writer (funcall builder (list* (car place) (append news arguments)) env)))
       (values (nreverse vars) (nreverse forms) news writer (cons (car place) arguments)))))
 
+(defun check-place-name (s name)
+  (unless (and (symbolp name) (or (symbol-package name) (world-resident (session-world s)))
+               (not (equal (symbol-home (session-world s) name) "COMMON-LISP")) (not (keywordp name)))
+    (error "Invalid target SETF expander name ~S" name)))
+
+#+egcl
+(defun add-nested-place (name count builder)
+  (let ((s (resident-session)))
+    (check-place-name s name)
+    (setf (gethash name (session-place-expanders s))
+          (if count (long-defsetf-expander count builder) builder)))
+  name)
+
+(defun nested-place-form (s form)
+  ;; Compile the expander where it is defined so it closes over lexicals.
+  (destructuring-bind (op name parameters &rest body) form
+    (let ((count nil))
+      (when (eq op (standard-name s "DEFSETF"))
+        (let ((stores (pop body)))
+          (setf count (length stores)
+                parameters (long-defsetf-lambda-list parameters stores))))
+      `(,(intern "ADD-NESTED-PLACE" (lookup-package (session-world s) "EGCL.XC"))
+        ',name ,count (function ,(expander-lambda s parameters body nil name))))))
+
 (defun install-place-definition (s form loadp)
   (destructuring-bind (op name &rest args) form
-    (unless (and (symbolp name) (or (symbol-package name) (world-resident (session-world s)))
-                 (not (equal (symbol-home (session-world s) name) "COMMON-LISP")) (not (keywordp name)))
-      (error "Invalid target SETF expander name ~S" name))
+    (check-place-name s name)
     (setf (gethash name (session-place-expanders s))
           (if (eq op (standard-name s "DEFSETF"))
               (make-defsetf-expander s args name)
