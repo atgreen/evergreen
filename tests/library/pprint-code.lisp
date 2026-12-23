@@ -59,3 +59,4 @@
           (write-to-string 42 :pretty nil)
           (nth-value 1 (pprint-dispatch 42)) (nth-value 1 (pprint-dispatch "str"))
           (nth-value 1 (pprint-dispatch '(a b))))))
+(loop for form in '((defmethod . x) (defmethod frob . y) (defmethod frob :around . z)) collect (equal form (read-from-string (write-to-string form :pretty t :readably t))))
