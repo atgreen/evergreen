@@ -6,10 +6,10 @@ specific cases. Passing a chapter does not establish complete conformance.
 
 ## Results on Linux x86-64
 
-On 2026-12-23, both the isolated and combined runs passed **21,940 of
-21,945 tests (99.977%)** at [30a9f20a](https://github.com/atgreen/evergreen/commit/30a9f20a4ac9390fc86d0a821c5025baea452847).
-All 24 chapters completed and 22 passed every test.
-The same five tests failed in each mode. Both commands exited nonzero.
+On 2026-12-23, both the isolated and combined runs passed **21,941 of
+21,945 tests (99.982%)** at [32b9fdda](https://github.com/atgreen/evergreen/commit/32b9fddad23afc099153cd5f7a2adf448ba70567).
+All 24 chapters completed and 23 passed every test.
+The same four tests failed in each mode. Both commands exited nonzero.
 
 | Chapter | Passed | Failed |
 |---|---:|---:|
@@ -35,11 +35,11 @@ The same five tests failed in each mode. Both commands exited nonzero.
 | `strings` | 509 | 0 |
 | `structures` | 1,394 | 0 |
 | `symbols` | 1,145 | 0 |
-| `system-construction` | 76 | 1 |
+| `system-construction` | 77 | 0 |
 | `types-and-classes` | 627 | 0 |
-| **Total** | **21,940** | **5** |
+| **Total** | **21,941** | **4** |
 
-See [the five failures](#interpreting-the-raw-failures) for the specific
+See [the four failures](#interpreting-the-raw-failures) for the specific
 differences from the expected results.
 
 ## How conformance is checked
@@ -85,22 +85,34 @@ Agreement with SBCL on these cases is not proof of conformance.
 
 ### Interpreting the raw failures
 
-The runner keeps the following cases enabled and counts their failures.
+All four cases assume that `FINALLY` sees the last in-range value of an
+[arithmetic iteration variable](https://www.lispworks.com/documentation/HyperSpec/Body/06_abaa.htm).
+The suite marks them with `:loop-iteration-values-in-finally` and
+`:ansi-spec-problem`. The runner keeps all four enabled.
 
-- `LOOP.1.40` through `LOOP.1.43` carry the suite's
-  `:loop-iteration-values-in-finally` and `:ansi-spec-problem` notes.
-  EGCL and SBCL expose the index that failed the arithmetic bound test.
-  For example, `(loop for i from 0 below 2 finally (return i))` returns
-  2. Babel uses this value as a count when sizing UTF-8 buffers.
-  Using the last in-range index instead caused the original Evergreen
-  to omit the last character. See [arithmetic iteration](https://www.lispworks.com/documentation/HyperSpec/Body/06_abaa.htm).
-- `COMPILE-FILE.2` expects a true second return value for a style warning.
-  The suite's outer handler invokes `MUFFLE-WARNING`. EGCL and SBCL
-  return `NIL` for both warning and failure flags in that case.
-  Without the handler, the warning flag is true and the failure flag
-  stays false. The [COMPILE-FILE specification](https://www.lispworks.com/documentation/HyperSpec/Body/f_cmp_fi.htm)
-  describes conditions detected by the compiler. EGCL counts a warning
-  only if no handler muffles it. See [the paired checks](../tests/library/compile-warnings.lisp).
+| Test | Iteration clause | Suite expects | EGCL and SBCL |
+|---|---|---:|---:|
+| `LOOP.1.40` | `from 1 to 5` | 5 | 6 |
+| `LOOP.1.41` | `from 1 below 5` | 4 | 5 |
+| `LOOP.1.42` | `from 10 downto 0` | 0 | −1 |
+| `LOOP.1.43` | `from 10 above 0` | 1 | 0 |
+
+EGCL follows the original Evergreen and SBCL. The variable retains the
+value that failed the bound test. Babel uses this index as the exclusive
+end of a substring. For example, sizing `"Aλ🙂"` for a seven-byte UTF-8
+buffer returns seven bytes and index three. Index two would drop the
+last character when encoding the substring.
+
+### Compiler diagnostics
+
+`COMPILE-FILE.2` now passes. [COMPILE-FILE](https://www.lispworks.com/documentation/HyperSpec/Body/f_cmp_fi.htm)
+reports conditions detected by the compiler. When a caller muffles a
+style warning, EGCL suppresses the message and returns `T` for
+`warnings-p` and `NIL` for `failure-p`. SBCL returns `NIL` for both.
+A handler inside the compiled source can muffle the warning before
+the compiler sees it. Both flags then stay false in EGCL.
+See the [saved REPL checks](../tests/asdf/repl.py) and
+[library comparisons](../tests/library/compile-warnings.lisp).
 
 ## Implementation-defined values
 
