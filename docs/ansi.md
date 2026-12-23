@@ -16,21 +16,26 @@ with a local checkout and Python 3.12 or later.
 git clone https://gitlab.common-lisp.net/ansi-test/ansi-test.git ~/git/ansi-test
 make test-ansi
 make test-ansi ANSI_CHAPTERS="arrays sequences"
+make test-ansi-combined
 ```
 
 Set `ANSI_TEST` to use a different checkout. The runner uses `git archive`
-at revision `ca06bd919661af162c67407c9d994e881870bdb3`. Each of the 24
-chapters runs in a fresh EGCL process with a private copy of the suite.
+at revision `ca06bd919661af162c67407c9d994e881870bdb3`. With `make test-ansi`,
+each of the 24 chapters runs in a fresh EGCL process with a private copy of the suite.
 The runner leaves the checkout untouched and prints the location of the
 chapter logs under `build/`. Run `python3 tests/ansi.py -j 1 arrays` to
 use an existing bundle and one worker.
 
-A failed test, failed load, timeout (240 seconds per chapter), empty
-chapter or mismatch between registered and completed test counts makes
-the command exit nonzero. Totals cover only completed chapters. The
+Use `make test-ansi-combined` to check interactions between chapters.
+It loads `gclload2.lsp` in one process using a single private copy of the
+suite and writes `combined.log`. Definitions and files created by earlier
+chapters can affect later tests, so the two modes can give different results.
+
+A failed test, failed load, timeout (240 seconds per chapter or 900 seconds
+for the combined run), empty run or mismatch between registered and completed
+test counts makes the command exit nonzero. Totals cover only completed runs. The
 suite registers some tests conditionally, so counts can change between
-implementations and as EGCL gains features. Chapter runs do not check
-for interactions between chapters in a single Lisp image.
+implementations and as EGCL gains features.
 
 Other checks include the following.
 
