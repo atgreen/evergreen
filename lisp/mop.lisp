@@ -45,15 +45,15 @@
 ;;; Structures defined in a resident session register their name, their
 ;;; :INCLUDE chain (most specific first) and a compiled type test. Method
 ;;; dispatch and run-time TYPEP use these rows.
-(defun %register-structure (name lineage test slots &optional constructor)
-  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS CONSTRUCTOR). Car and cdr walks keep the MOP
+(defun %register-structure (name lineage test slots &optional constructor allocator)
+  ;; Rows are (NAME LINEAGE TEST DEPTH SLOTS CONSTRUCTOR ALLOCATOR). Car and cdr walks keep the MOP
   ;; library from linking sequence functions into every unit.
   (let ((rows (%read-cell '*structure-classes* nil)) (kept nil) (depth 0) (tail lineage))
     (loop while tail do (setf depth (+ depth 1) tail (cdr tail)))
     (loop while rows do
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
-    (setf *structure-classes* (cons (list name lineage test depth slots constructor) kept)))
+    (setf *structure-classes* (cons (list name lineage test depth slots constructor allocator) kept)))
   name)
 
 ;;; A structure's type and slot values, (NAME VALUE ...), for EQUALP; NIL
@@ -754,7 +754,10 @@
 (defun %allocate-instance (class &rest initargs)
   (declare (ignore initargs))
   (let* ((meta (if (%meta-p class) class (find-class class)))
-         (storage (%new-instance meta (%initialize-fields meta nil nil t))))
+         (allocator (and (eq (%meta-name (%meta-metaclass meta)) 'structure-class)
+                         (seventh (assoc (%meta-name meta) (%read-cell '*structure-classes* nil)))))
+         (storage (if allocator (return-from %allocate-instance (funcall allocator))
+                      (%new-instance meta (%initialize-fields meta nil nil t)))))
     (if (%funcallable-metaclass-p (%meta-metaclass meta))
         (%callable-wrapper (cons storage nil))
         storage)))

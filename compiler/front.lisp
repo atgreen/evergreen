@@ -2616,16 +2616,13 @@ slots. Assign each ID before following any edge, including backedges."
                                     vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "FIND-CLASS"))
                              (world-mop-package (session-world s)))
-                    ;; The optional ERRORP and ENVIRONMENT are ignored.
+                    ;; The writer ignores the optional arguments' values,
+                    ;; but their forms run between NAME and the new value.
                     (destructuring-bind (name &optional errorp environment) (cdr place)
-                      (declare (ignore errorp environment))
                       (return-from expanded-expr-1
-                        (named-call (list (mop-symbol s "%SET-FIND-CLASS") name rhs) vars nil))))
-                  (when (and (consp place) (eq (car place) (standard-name s "CLASS-NAME"))
-                             (world-mop-package (session-world s)))
-                    (destructuring-bind (class) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (mop-symbol s "%SET-CLASS-NAME") class rhs) vars nil))))
+                        (named-call (list (mop-symbol s "%SET-FIND-CLASS") name
+                                          (list (standard-name s "PROGN") errorp environment rhs))
+                                    vars nil))))
                   (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
                     (destructuring-bind (key table &optional default) (cdr place)
                       (return-from expanded-expr-1

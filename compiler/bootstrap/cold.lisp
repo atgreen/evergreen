@@ -189,6 +189,7 @@
                      ;; EVAL is supplied by a resident compiler. A file can
                      ;; refer to it even in a standalone load-only unit.
                      (when (or (eq name (standard-name s "EVAL"))
+                               (and (consp name) (eq base (standard-name s "CLASS-NAME")))
                                (not (member (symbol-home (session-world s) base)
                                             '("COMMON-LISP" "KEYWORD") :test #'equal)))
                        (vector-push-extend nil bodies)
