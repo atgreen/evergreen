@@ -104,3 +104,10 @@
 (format nil "~:{~}" (formatter "~A~A") '((1 2) (3 4)))
 (format nil "~@?~A" (lambda (s x &rest xs) (princ x s) xs) 1 2)
 (handler-case (format nil "~{~A~}" 'bad) (type-error (e) (type-error-datum e)))
+
+(loop for control in '("~<~A~;~A~:>" "~<a~;~A~;~S~:>" "~<a~;~A~;b~;c~:>") collect (handler-case (format nil control '(1 2 3)) (error () :bad)))
+(format nil "~<left~;~A~;right~:>" '(1))
+(format nil "aa~4<~%>~0,6:;xx~>")
+(format nil "aa~4<~%>~1,6:;xx~>")
+(format nil "abc~<~A~0,8:;~A~> ~A" :prefix "ok" :after)
+(format nil "abc~<~A~0,4:;~A~> ~A" :prefix "ok" :after)

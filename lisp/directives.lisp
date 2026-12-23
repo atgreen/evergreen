@@ -98,9 +98,15 @@
                        (setf (%fd-per-line fd) t))
                      (when (%fd-colon end)
                        (if (eql close #\]) (setf (%fd-default fd) (+ index 1))
-                           (when (eql index 0) (setf (%fd-overflow fd) t))))
+                           (when (eql index 0) (setf (%fd-overflow fd) end))))
                      (setf index (+ index 1))))
-                 (setf (%fd-clauses fd) (nreverse all))))
+                 (setf all (nreverse all))
+                 ;; Logical blocks allow directives only in the body.
+                 (when (and (eql close #\>) (%fd-end-colon fd) (cdr all))
+                   (when (cdddr all) (bad))
+                   (dolist (item (first all)) (unless (stringp item) (bad)))
+                   (dolist (item (third all)) (unless (stringp item) (bad))))
+                 (setf (%fd-clauses fd) all)))
              (seq (closers)
                (let ((items nil))
                  (loop
@@ -803,9 +809,18 @@
       (%fmt-logical-block fd args out control)
       (let* ((mincol (%fmt-param fd 0 0 args control)) (colinc (%fmt-param fd 1 1 args control))
              (minpad (%fmt-param fd 2 0 args control)) (padchar (%fmt-param fd 3 #\Space args control))
-             (clauses (if (%fd-overflow fd) (cdr (%fd-clauses fd)) (%fd-clauses fd)))
-             (segments nil))
+             (overflow (%fd-overflow fd))
+             (clauses (%fd-clauses fd))
+             (prefix nil) (spare 0) (line-width 72) (segments nil))
         (catch '%format-up
+          ;; ~:; consumes its arguments even if the result fits on this
+          ;; line. The first segment never contributes to the field width.
+          (when overflow
+            (let ((inner (%fmt-buffer)))
+              (%fmt-run (pop clauses) args inner control fresh)
+              (setf prefix (coerce inner 'simple-string)
+                    spare (%fmt-param overflow 0 0 args control)
+                    line-width (%fmt-param overflow 1 72 args control))))
           (dolist (clause clauses)
             (let ((inner (%fmt-buffer)))
               (%fmt-run clause args inner control fresh)
@@ -822,6 +837,8 @@
                           (+ mincol (* (ceiling (- chars mincol) (max colinc 1)) (max colinc 1)))
                           mincol))
                (padding (+ (- width chars) (* gaps minpad))))
+          (when (and prefix (> (+ (%fmt-column out) width spare) line-width))
+            (%fmt-write out prefix))
           (flet ((gap ()
                    (let ((n (if (zerop gaps) padding (truncate padding gaps))))
                      (setf padding (- padding n) gaps (- gaps 1))
