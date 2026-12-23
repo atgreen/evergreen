@@ -28,6 +28,7 @@
                  (class standard-class standard-object)
                  (standard-object standard-class t)
                  (method standard-class standard-object)
+                 (method-combination built-in-class t)
                  (standard-method standard-class method)
                  (generic-function standard-class function standard-object)
                  (standard-generic-function standard-class generic-function)
