@@ -23,7 +23,7 @@
       (sub '(unsigned-byte 8) '(unsigned-byte 16)) (sub '(unsigned-byte 16) '(unsigned-byte 8)) (sub '(signed-byte 8) '(integer -128 127)))
 (list (sub 'bit '(unsigned-byte 1)) (sub '(integer 3 5) 'integer) (sub 'integer '(integer 0)) (sub '(unsigned-byte 8) 'real)
       (sub '(eql 7) '(mod 8)) (sub '(integer 5 4) '(eql 0)) (sub '(unsigned-byte 8) 'character) (sub 'character '(unsigned-byte 8)))
-(list (sub 'base-char 'character) (sub 'character 'base-char) (sub 'standard-char 'base-char))
+(list (sub 'base-char 'character) (equal (sub 'character 'base-char) (sub 'extended-char nil)) (sub 'standard-char 'base-char))
 (list internal-time-units-per-second (integerp (get-internal-real-time)) (integerp (get-internal-run-time))
       (< 3900000000 (get-universal-time) 5000000000) (length (multiple-value-list (get-decoded-time))))
 (let ((start (get-internal-real-time)))

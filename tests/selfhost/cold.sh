@@ -213,13 +213,14 @@ cat >element.lisp <<'LISP'
          (s (make-string (progn (push 1 log) 2)
                          :element-type (progn (push 2 log) 'base-char)
                          :initial-element (progn (push 3 log) #\x))))
+    (setf (char s 1) #\😀)
     (values log s (array-element-type s) (array-element-type "α")
             (array-element-type (make-array 1 :element-type 'bit))
             (array-element-type (make-array 1 :element-type '(unsigned-byte 8) :fill-pointer 0))
             (array-element-type (vector 1 2)))))
 LISP
 file element.lisp >actual
-diff -u <(printf '(3 2 1)\n"xx"\nCHARACTER\nCHARACTER\nBIT\n(UNSIGNED-BYTE 8)\nT\n') actual
+diff -u <(printf '(3 2 1)\n"x😀"\nCHARACTER\nCHARACTER\nBIT\n(UNSIGNED-BYTE 8)\nT\n') actual
 cat >numeric-types.lisp <<'LISP'
 (defun main ()
   (let ((n 0))
