@@ -954,7 +954,7 @@
                        (list :layout
                              (if parent
                                  (vector name (structure-signature
-                                               (gethash parent (session-layouts s))))
+                                               (gethash parent (structure-plans s name))))
                                  name)
                              nil)))
                     ((eq op :generic) (list :generic name nil))
@@ -1013,6 +1013,7 @@
           (session-native-file-p s) t
           (session-operator-groups s) nil
           (session-layouts s) (fasl-table (session-layouts parent))
+          (session-typed-structures s) (fasl-table (session-typed-structures parent))
           (session-layout-order s) (make-array (length (session-layout-order parent)) :adjustable t
                                               :fill-pointer t :initial-contents (session-layout-order parent))
           (session-functions s) (make-hash-table :test #'equal)
@@ -1399,7 +1400,7 @@
        (let* ((plan (if (vectorp name) (aref name 0) name))
               (parent (getf plan :parent)))
          (when parent
-           (let ((base (gethash parent (session-layouts s))))
+           (let ((base (gethash parent (structure-plans s plan))))
              (unless base (error "Missing included structure ~S" parent))
              (unless (equal (structure-signature base) (aref name 1))
                (error "Incompatible included structure ~S" parent))))

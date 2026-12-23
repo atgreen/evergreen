@@ -78,7 +78,24 @@
                   (and (consp option) (member (car option) '(:print-function :print-object))))
                 (cdr head))))
 
-(defun structure-plan (world form layouts)
+(defun typed-structure-layout (world name storage parent named offset count)
+  ;; A :SLOT consumes one constructor argument. The remaining entries
+  ;; initialize padding and name tags, including those of ancestors.
+  (let* ((inherited (getf parent :elements))
+         (element (if (consp storage) (second storage) t))
+         (padding (cond ((eq element t) nil)
+                        ((eq element (target-symbol world "CL" "CHARACTER")) (code-char 0))
+                        ((eq element (target-symbol world "CL" "DOUBLE-FLOAT")) 0d0)
+                        (t 0))))
+    (when (and named (not (typep name element)))
+      (error "Structure name ~S is not of element type ~S" name element))
+    (list :storage storage
+          :name-index (and named (+ (length inherited) (or offset 0)))
+          :elements (append inherited (make-list (or offset 0) :initial-element padding)
+                            (when named (list (list 'quote name)))
+                            (make-list count :initial-element :slot)))))
+
+(defun structure-plan (world form layouts &optional typed)
   "Return an ordinary layout and constructor bindings. LAYOUTS maps
 target names to preceding plans. No defaults run at definition time."
   (destructuring-bind (op head &rest body) form
@@ -86,8 +103,7 @@ target names to preceding plans. No defaults run at definition time."
       (error "Expected DEFSTRUCT"))
     (destructuring-bind (name &rest options) (if (symbolp head) (list head) head)
       (unless (and name (symbolp name)
-                   (not (member (symbol-home world name) '("COMMON-LISP" "KEYWORD")
-                                :test #'equal)))
+                   (not (equal (symbol-home world name) "COMMON-LISP")))
         (error "Invalid structure name ~S" name))
       (let ((constructors nil) (settings nil) (doc (when (stringp (car body)) (pop body))))
         (dolist (option options)
@@ -102,9 +118,15 @@ target names to preceding plans. No defaults run at definition time."
                                          (= 2 (length (car args))))))
                      (error "Unsupported structure representation ~S" args))
                    (push (cons key args) settings))
+                  ((eq key :named)
+                   (when args (error "Invalid :NAMED option ~S" args))
+                   (push (list key t) settings))
+                  ((eq key :initial-offset)
+                   (unless (and (= (length args) 1) (typep (car args) '(integer 0 *)))
+                     (error "Invalid :INITIAL-OFFSET option ~S" args))
+                   (push (cons key args) settings))
                   ((eq key :include)
-                   (unless (and args (gethash (car args) layouts))
-                     (error "Unknown included structure ~S" (car args)))
+                   (unless args (error "Missing included structure"))
                    (push (cons key args) settings))
                   ((member key '(:conc-name :predicate :copier))
                    (unless (and (null (cdr args))
@@ -122,14 +144,25 @@ target names to preceding plans. No defaults run at definition time."
                        (second entry)
                        (funcall default)))))
           (let* ((text (symbol-name name))
-                 (storage (second (assoc :type settings)))
+                 (type (second (assoc :type settings)))
+                 (storage (if (and (consp type) (eq (second type) t)) (first type) type))
                  (include (cdr (assoc :include settings)))
-                 (parent (and include (gethash (car include) layouts)))
+                 (parent (and include
+                              (or (if storage
+                                      (and typed (gethash (car include) typed))
+                                      (gethash (car include) layouts))
+                                  (error "Unknown included structure ~S" (car include)))))
+                 (named (assoc :named settings))
+                 (offset (second (assoc :initial-offset settings)))
                  (slots (structure-slots parent (cdr include) body))
                  (prefix (setting :conc-name (lambda () (concatenate 'string text "-"))))
                  (ctors nil))
-            (when (and storage (or include (second (assoc :predicate settings))))
-              (error "Unnamed vector structures cannot include layouts or define predicates"))
+            (when (and (or offset named) (not storage))
+              (error ":INITIAL-OFFSET and :NAMED require :TYPE"))
+            (when (and storage (not named) (second (assoc :predicate settings)))
+              (error "Unnamed typed structures cannot define predicates"))
+            (when (and parent storage (not (equal storage (getf parent :storage))))
+              (error "Incompatible included structure representation ~S" (car include)))
             (when (and (cdr constructors) (member '(nil) constructors :test #'equal))
               (error "Cannot suppress and define constructors together"))
             (dolist (spec (if constructors (nreverse constructors) (list nil)))
@@ -143,30 +176,43 @@ target names to preceding plans. No defaults run at definition time."
                   (push (if boa-p (positional-constructor ctor args slots)
                             (keyword-constructor ctor slots))
                         ctors))))
-            ;; Ordinary layouts have a fixed metadata record. Vector
-            ;; plans only live until their DEFUNs have been generated.
-            (append (when storage (list :storage storage))
-                    (list :name name :documentation doc :parent (car include)
-                          :predicate (setting :predicate (lambda () (generated text "-P")))
-                          :copier (setting :copier (lambda () (generated "COPY-" text)))
-                          :constructors (nreverse ctors)
-                          :slots (loop for slot in slots for key = (getf slot :name)
-                                       for index from 0
-                                       for accessor = (if prefix
-                                                          (generated (string prefix) (symbol-name key))
-                                                          key)
-                                       collect (let ((entry (copy-list slot)))
-                                                 (setf (getf entry :index) index
-                                                       (getf entry :accessor) accessor)
-                                                 entry))))))))))
+            (let* ((layout (when storage
+                             (typed-structure-layout world name storage parent named offset (length body))))
+                   (indices (when storage
+                              (loop for item in (getf layout :elements) for i from 0
+                                    when (eq item :slot) collect i))))
+              (append layout
+                      (list :name name :documentation doc :parent (car include)
+                            :predicate (setting :predicate (lambda () (generated text "-P")))
+                            :copier (setting :copier (lambda () (generated "COPY-" text)))
+                            :constructors (nreverse ctors)
+                            :slots (loop for slot in slots for key = (getf slot :name)
+                                         for index from 0
+                                         for accessor = (if prefix
+                                                            (generated (string prefix) (symbol-name key))
+                                                            key)
+                                         collect (let ((entry (copy-list slot)))
+                                                   (setf (getf entry :index) (if storage (pop indices) index)
+                                                         (getf entry :accessor) accessor)
+                                                   entry)))))))))))
+
+(defun structure-plans (s plan)
+  ;; A typed structure may share a name with a DEFTYPE. Never give
+  ;; a list or vector structure a native layout or a class identity.
+  (if (getf plan :storage) (session-typed-structures s) (session-layouts s)))
 
 (defun structure-signature (plan)
-  (cons (getf plan :parent)
+  (cons (if (getf plan :storage)
+            (list (getf plan :parent) (getf plan :storage) (getf plan :elements))
+            (getf plan :parent))
         (loop for slot in (getf plan :slots)
               collect (list (getf slot :name) (getf slot :type)
                             (getf slot :read-only)))))
 
 (defun register-structure-plan (s plan resident)
+  (when (getf plan :storage)
+    (return-from register-structure-plan
+      (setf (gethash (getf plan :name) (session-typed-structures s)) plan)))
   ;; Layout positions are permanent for the life of the image. Reloading
   ;; may replace defaults, but existing instances retain their slot order.
   (let* ((name (getf plan :name)) (layouts (session-layouts s))
@@ -182,12 +228,14 @@ target names to preceding plans. No defaults run at definition time."
     (setf (gethash name layouts) plan)))
 
 (defun vector-structure-definitions (world plan)
-  ;; An unnamed vector or list structure defines functions only. In
-  ;; particular its name remains available for a separate DEFTYPE.
+  ;; The tag, if present, is part of the sequence, not a slot.
   (let* ((storage (getf plan :storage))
          (list-p (eq storage (target-symbol world "CL" "LIST")))
          (element (if (consp storage) (second storage) t))
          (slots (getf plan :slots))
+         (elements (getf plan :elements))
+         (tag (getf plan :name-index))
+         (predicate (getf plan :predicate))
          (object (make-symbol "OBJECT")) (value (make-symbol "VALUE"))
          (aref (target-symbol world "CL" (if list-p "NTH" "AREF")))
          (setf (target-symbol world "CL" "SETF"))
@@ -195,19 +243,26 @@ target names to preceding plans. No defaults run at definition time."
          (copier (getf plan :copier)))
     (append
      (loop for ctor in (getf plan :constructors)
+           for values = (getf ctor :values)
+           for contents = (loop for entry in elements
+                                collect (if (eq entry :slot) (pop values) entry))
            collect `(,defun ,(getf ctor :name) ,(getf ctor :lambda-list)
                       ,(if list-p
-                           `(list ,@(getf ctor :values))
-                           `(,(target-symbol world "CL" "MAKE-ARRAY") ,(length slots)
-                             :element-type ',element
-                             :initial-contents (list ,@(getf ctor :values))))))
+                           `(list ,@contents)
+                           `(,(target-symbol world "CL" "MAKE-ARRAY") ,(length elements)
+                             :element-type ',element :initial-contents (list ,@contents)))))
+     (when (and tag predicate)
+       (list `(,defun ,predicate (,object)
+                ,(if list-p
+                     `(and (listp ,object) (eq (,aref ,tag ,object) ',(getf plan :name)))
+                     `(and (vectorp ,object) (< ,tag (array-total-size ,object))
+                           (eq (,aref ,object ,tag) ',(getf plan :name)))))))
      (when copier
        (list `(,defun ,copier (,object)
                 (,(target-symbol world "CL" (if list-p "COPY-LIST" "COPY-SEQ")) ,object))))
      (loop for slot in slots for accessor = (getf slot :accessor)
-           for ref = (if list-p
-                         (list aref (getf slot :index) object)
-                         (list aref object (getf slot :index)))
+           for index = (getf slot :index)
+           for ref = (if list-p (list aref index object) (list aref object index))
            collect `(,defun ,accessor (,object) ,ref)
            unless (getf slot :read-only)
              collect `(,defun (,setf ,accessor) (,value ,object) (,setf ,ref ,value))))))
