@@ -87,7 +87,7 @@ target names to preceding plans. No defaults run at definition time."
     (unless (eq op (target-symbol world "CL" "DEFSTRUCT"))
       (error "Expected DEFSTRUCT"))
     (destructuring-bind (name &rest options) (if (symbolp head) (list head) head)
-      (unless (and name (symbolp name) (symbol-package name)
+      (unless (and name (symbolp name)
                    (not (member (symbol-home world name) '("COMMON-LISP" "KEYWORD")
                                 :test #'equal)))
         (error "Invalid structure name ~S" name))
