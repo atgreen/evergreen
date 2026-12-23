@@ -1348,7 +1348,9 @@
         ((%thread-type x))
         ;; Standard instances name their class, registered structures
         ;; their most specific type.
-        ((%array-p x) (list 'simple-array (array-element-type x) (array-dimensions x)))
+        ((%array-p x)
+         (list (if (or (adjustable-array-p x) (array-displacement x)) 'array 'simple-array)
+               (array-element-type x) (array-dimensions x)))
         ((%instance-p x) (class-name (class-of x)))
         ((%structure-lineage x) (car (%structure-lineage x)))
         ((typep x 'condition) (class-name (class-of x)))
