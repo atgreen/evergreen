@@ -241,6 +241,13 @@
     (character (return-from %coerce (character seq)))
     (complex (when (numberp seq)
                (return-from %coerce (if (complexp seq) seq (complex seq))))))
+  (when (and (consp spec) (eq (car spec) 'complex) (numberp seq))
+    (let ((part (if (cdr spec) (second spec) '*)))
+      (when (or (eq part '*) (typep (realpart seq) part))
+        (return-from %coerce (%coerce seq 'complex)))
+      (return-from %coerce
+        (complex (%coerce (realpart seq) part)
+                 (%coerce (if (complexp seq) (imagpart seq) 0) part)))))
   ;; Numeric targets convert reals. Sequence types copy below.
   (when (realp seq)
     (case spec
