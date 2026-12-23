@@ -93,6 +93,24 @@
 ;;; Decode the same storage policies as SEQUENCE-TYPE. A dimension
 ;;; constrains capacity on an identity conversion, active length on copy.
 (defun %result-type (spec)
+  ;; A union can specify alternative lengths, but allocation requires
+  ;; one unambiguous storage kind before calling the mapping function.
+  (when (and (consp spec) (eq (car spec) 'or))
+    (let ((storage nil) (lengths nil))
+      (dolist (choice (cdr spec))
+        (multiple-value-bind (kind dimension) (%result-type choice)
+          (%require (or (null storage) (eq storage kind)))
+          (setf storage kind)
+          (push (cond ((null dimension) t)
+                      ((integerp dimension) (list 'eql dimension))
+                      (t dimension))
+                lengths)))
+      (%require storage)
+      (return-from %result-type (values storage (cons 'or lengths)))))
+  (unless (or (symbolp spec) (consp spec)) (setf spec (class-name spec)))
+  (case spec
+    (null (return-from %result-type (values :list 0)))
+    (cons (return-from %result-type (values :list '(integer 1 *)))))
   (let ((name (if (consp spec) (car spec) spec))
         (options (if (consp spec) (cdr spec)))
         (element '*))
@@ -109,9 +127,7 @@
     (if (eq name 'vector)
         (if options
             (progn (setf element (car options)) (setf options (cdr options)))))
-    (when (and (consp element) (eq (car element) 'unsigned-byte)
-               (consp (cdr element)) (null (cddr element))
-               (integerp (second element)) (plusp (second element)))
+    (unless (eq element '*)
       (setf element (upgraded-array-element-type element)))
     (let ((kind (cond ((eq spec 'list) :list)
                       ((eq name 'simple-vector) :simple)
@@ -128,10 +144,10 @@
                              ((eq element '*) :vector)
                              ((eq element t) :general)
                              ((eq element 'character) :string)
-                             ((or (eq element 'bit) (equal element '(unsigned-byte 1))) :bits)
+                             ((eq element 'bit) :bits)
+                             ((eq element 'double-float) :doubles)
                              ((equal element '(unsigned-byte 8)) :octets)
-                             ((equal element '(unsigned-byte 16)) :u16s)
-                             ((eq (upgraded-array-element-type element) t) :general)))))
+                             ((equal element '(unsigned-byte 16)) :u16s)))))
           (dimension (if options (car options) '*)))
       (%require kind)
       (%require (null (cdr options)))
@@ -140,6 +156,7 @@
 (defun %vector-kind (seq)
   (cond ((stringp seq) :string)
         ((bit-vector-p seq) :bits)
+        ((typep seq '(vector double-float)) :doubles)
         ((typep seq '(vector (unsigned-byte 8))) :octets)
         ((typep seq '(vector (unsigned-byte 16))) :u16s)
         (t :general)))
@@ -153,10 +170,17 @@
         ((eq kind :vector) t)
         (t (eq kind (%vector-kind seq)))))
 
+(defun %check-result-length (dimension n)
+  (cond ((consp dimension)
+         (unless (typep n dimension)
+           (error 'type-error :datum n :expected-type dimension)))
+        (dimension (%require (eq dimension n)))))
+
 (defun %allocate (kind dimension n)
-  (if dimension (%require (eq n dimension)))
+  (%check-result-length dimension n)
   (cond ((eq kind :nil-vector) (make-array n :element-type nil))
         ((eq kind :string) (make-string n))
+        ((eq kind :doubles) (make-array n :element-type 'double-float))
         ((eq kind :octets) (make-array n :element-type '(unsigned-byte 8)))
         ((member kind '(:u16s :simple-u16s)) (make-array n :element-type '(unsigned-byte 16)))
         ((or (eq kind :bits) (eq kind :simple-bits)) (make-array n :element-type 'bit))
@@ -273,7 +297,10 @@
     (if (if (and (%matches seq kind)
                  (or (not (member (if (consp spec) (car spec) spec) '(simple-string simple-base-string)))
                      (simple-string-p seq)))
-            (if dimension (eq dimension (array-total-size seq)) t))
+            (cond ((not dimension) t)
+                  ((consp dimension) (typep seq spec))
+                  ((listp seq) (null seq))
+                  (t (eq dimension (array-total-size seq)))))
         seq (%join kind dimension (list seq)))))
 
 (defun %map-sequences (spec fn sources mode &optional dest)
@@ -331,6 +358,8 @@
   nil)
 
 (defun %map-into (dest fn &rest sources)
+  (unless (or (listp dest) (vectorp dest))
+    (error 'type-error :datum dest :expected-type 'sequence))
   (%map-sequences nil fn sources :into dest))
 
 (defun %map (spec fn first &rest more)
@@ -510,12 +539,14 @@
   (multiple-value-bind (kind dimension) (%result-type type)
     (%size size)
     (if (eq kind :list)
-        (%make-list size :initial-element initial-element)
+        (progn
+          (%check-result-length dimension size)
+          (%make-list size :initial-element initial-element))
         (let ((element (%general-element type)))
           (if element
               ;; MAKE-ARRAY zeroes and checks a vector of fixnums or floats.
               (progn
-                (if dimension (%require (eq size dimension)))
+                (%check-result-length dimension size)
                 (if supplied
                     (make-array size :element-type element :initial-element initial-element)
                     (make-array size :element-type element)))

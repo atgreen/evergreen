@@ -1597,8 +1597,9 @@ slots. Assign each ID before following any edge, including backedges."
                    else when (member (car decl) '(fixnum bit)) collect decl))
            (declare-variable (name spec var bound-p &optional (policy (environment-policy env)))
              (let ((fact (check-type-spec spec)))
-               (unless (or var (globally-special-p s name) (second (variable-entry env name)))
-                 (error "Unknown declared variable ~S" name))
+               ;; A free declaration may name a variable with no local
+               ;; binding. Validate its syntax without inventing a home.
+               (unless var (check-var name))
                ;; A free declaration must not change the enclosing home's facts.
                (when (and bound-p var (integerp (cdr var)))
                  (when (and (consp spec)
