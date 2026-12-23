@@ -9,7 +9,7 @@
 ;;;   (:NUM CLASS LOW HIGH)  CLASS is :INTEGER, :RATIO, :SINGLE or :DOUBLE;
 ;;;                          LOW and HIGH are NIL or (VALUE . EXCLUSIVE),
 ;;;                          VALUE an exact rational
-;;;   (:COMPLEX)             any complex
+;;;   (:COMPLEX MASK)        rational, single and double representations
 ;;;   (:CHAR MASK)           the character regions of %CHARACTER-TYPE-MASK
 ;;;   (:MEMBER . OBJECTS)
 ;;;   (:ARRAY ELEMENT DIMENSIONS SIMPLE) ELEMENT is an upgraded type or *,
@@ -71,6 +71,10 @@
 (defun %ctype-string (element simple)
   (%ctype-array (if (eq element 'base-char) 'character element) '(*) simple))
 
+(defun %complex-mask (part)
+  (case (if (eq part '*) 'real (upgraded-complex-part-type part))
+    ((nil) 0) (rational 1) (single-float 2) (double-float 4) (float 6) (real 7)))
+
 ;;; Parse SPEC into a union of terms.
 (defun %ctype (spec)
   ;; A standard class object names its type: (FIND-CLASS 'INTEGER) is INTEGER.
@@ -109,17 +113,18 @@
        (%ctype-num (%ctype-float-classes head) (%ctype-bound (car args)) (%ctype-bound (cadr args))))
       (real (%ctype-num '(:integer :ratio :single :double)
                         (%ctype-bound (car args)) (%ctype-bound (cadr args))))
-      (complex (%ctype-prim (list :complex)))
+      (complex (%ctype-prim (list :complex (%complex-mask (if args (car args) '*)))))
       (number (%ctype-union (%ctype-num '(:integer :ratio :single :double) nil nil)
-                            (%ctype-prim (list :complex))))
+                            (%ctype-prim (list :complex 7))))
       ((character base-char standard-char extended-char)
        (%ctype-prim (list :char (%character-type-mask head))))
-      (cons (%ctype-prim (list :cons (if args (car args) t) (if (cdr args) (cadr args) t))))
+      (cons (%ctype-prim (list :cons (if (or (null args) (eq (car args) '*)) t (car args))
+                                    (if (or (null (cdr args)) (eq (cadr args) '*)) t (cadr args)))))
       (list (%ctype-union (%ctype-prim (list :cons t t)) (%ctype-prim (list :member nil))))
       (atom (%ctype-not (%ctype-prim (list :cons t t))))
       (symbol (%ctype-union (%ctype-prim (list :class (find-class 'symbol)))
                             (%ctype-prim (list :member nil))))
-      (keyword (%ctype-prim (list :satisfies)))
+      (keyword (%ctype-prim (list :class (find-class 'symbol) :keyword)))
       (sequence (%ctype-union (%ctype 'list) (%ctype-array '* '(*) nil)))
       ((array simple-array)
        (%ctype-array (if args (car args) '*) (if (cdr args) (cadr args) '*) (eq head 'simple-array)))
@@ -205,6 +210,11 @@
         ((< (car a) (car b)) a) ((> (car a) (car b)) b)
         ((cdr a) a) (t b)))
 
+(defun %higher-bound-p (a b)
+  ;; NIL is positive infinity. An inclusive endpoint extends farther.
+  (and b (or (null a) (> (car a) (car b))
+             (and (= (car a) (car b)) (cdr b) (not (cdr a))))))
+
 ;;; Integer bounds as inclusive integers, so (0) and 1 compare equal.
 (defun %integer-low (low)
   (and low (cons (if (cdr low) (1+ (floor (car low))) (ceiling (car low))) nil)))
@@ -223,10 +233,12 @@
     ;; Find a cover that contains the current lower end.
     (let ((best nil))
       (dolist (c covers)
-        (when (and (not (%bound< low (first c)))
+        (when (and (or (not (%bound< low (first c)))
+                       ;; An excluded integer endpoint is no gap among ratios.
+                       (and (eq class :ratio) low (first c)
+                            (= (car low) (car (first c))) (integerp (car low))))
                    (not (%interval-empty-p class low (%min-high high (second c))))
-                   (or (null best) (%bound< (second best) (second c))
-                       (and (second best) (null (second c)))))
+                   (or (null best) (%higher-bound-p (second c) (second best))))
           ;; C reaches LOW: its lower bound is at or below LOW.
           (setf best c)))
       (unless best (return nil))
@@ -249,7 +261,11 @@
                (let ((x (rational object)) (low (third prim)) (high (fourth prim)))
                  (and (or (null low) (if (cdr low) (> x (car low)) (>= x (car low))))
                       (or (null high) (if (cdr high) (< x (car high)) (<= x (car high))))))))
-    (:complex (complexp object))
+    (:complex (and (complexp object)
+                   (logbitp (cond ((rationalp (realpart object)) 0)
+                                  ((typep (realpart object) 'single-float) 1)
+                                  (t 2))
+                            (second prim))))
     (:char (and (characterp object)
                 (let ((mask (second prim)))
                   (cond ((standard-char-p object) (logbitp 0 mask))
@@ -267,7 +283,7 @@
                               (setf i (1+ i))))))
                  (or (not (fourth prim)) (typep object 'simple-array))))
     (:cons (and (consp object) (typep (car object) (second prim)) (typep (cdr object) (third prim))))
-    (:class (typep object (second prim)))
+    (:class (if (eq (third prim) :keyword) (keywordp object) (typep object (second prim))))
     (t nil)))
 
 ;;; Array descriptor A is within B.
@@ -291,6 +307,53 @@
                   (loop for x in (third a) for y in (third b)
                         do (unless (or (eq x '*) (eq y '*) (eql x y)) (setf ok nil)))
                   ok)))))
+
+(defun %array-intersection (a b)
+  (when (%arrays-meet-p a b)
+    (list :array (if (eq (second a) '*) (second b) (second a))
+          (cond ((eq (third a) '*) (third b))
+                ((eq (third b) '*) (third a))
+                (t (mapcar (lambda (x y) (if (eq x '*) y x)) (third a) (third b))))
+          (or (fourth a) (fourth b)))))
+
+(defun %number-covers (class negatives)
+  ;; A numeric MEMBER contributes singleton intervals, including both
+  ;; signs of floating zero only when both EQL objects are excluded.
+  (let ((covers nil) (positive-zero nil) (negative-zero nil))
+    (dolist (n negatives)
+      (cond ((and (eq (car n) :num) (eq (second n) class))
+             (push (list (third n) (fourth n)) covers))
+            ((eq (car n) :member)
+             (dolist (value (cdr n))
+               (when (%prim-typep value (list :num class nil nil))
+                 (if (and (floatp value) (zerop value))
+                     (if (minusp (float-sign value)) (setf negative-zero t) (setf positive-zero t))
+                     (let ((point (cons (rational value) nil)))
+                       (push (list point point) covers))))))))
+    (when (and positive-zero negative-zero) (push '((0) (0)) covers))
+    covers))
+
+(defun %cons-covered-p (left right exclusions)
+  ;; Subtract C x D from A x B by splitting the remaining product
+  ;; into (A minus C) x B and (A intersect C) x (B minus D).
+  (let ((budget +ctype-term-limit+))
+    (labels ((covered (a b rest)
+               (when (minusp (decf budget)) (return-from %cons-covered-p (values nil nil)))
+               (multiple-value-bind (empty-a known-a) (%subtypep a nil)
+                 (when (and known-a empty-a) (return-from covered (values t t)))
+                 (multiple-value-bind (empty-b known-b) (%subtypep b nil)
+                   (when (and known-b empty-b) (return-from covered (values t t)))
+                   (unless rest (return-from covered (values nil (and known-a known-b))))))
+               (let ((c (second (car rest))) (d (third (car rest))))
+                 (multiple-value-bind (first known)
+                     (covered (list 'and a (list 'not c)) b (cdr rest))
+                   (when (and known (not first)) (return-from covered (values nil t)))
+                   (multiple-value-bind (second certain)
+                       (covered (list 'and a c) (list 'and b (list 'not d)) (cdr rest))
+                     (cond ((and certain (not second)) (values nil t))
+                           ((and known certain) (values t t))
+                           (t (values nil nil))))))))
+      (covered left right exclusions))))
 
 ;;; Is the conjunction TERM empty? Returns two values like SUBTYPEP.
 (defun %term-empty-p (term)
@@ -323,20 +386,17 @@
              (dolist (p positives)
                (unless (eq (second p) class) (return-from %term-empty-p (values t t)))
                (setf low (%max-low low (third p)) high (%min-high high (fourth p))))
-             (let ((covers nil))
-               (dolist (n relevant)
-                 (when (eq (second n) class) (push (list (third n) (fourth n)) covers)))
-               (values (%interval-covered-p class low high covers) t))))
-          (:complex (values (not (null relevant)) t))
-          (:char
-           (let ((mask 15))
+             (values (%interval-covered-p class low high (%number-covers class negatives)) t)))
+          ((:complex :char)
+           (let ((mask 7))
              (dolist (p positives) (setf mask (logand mask (second p))))
              (dolist (n relevant) (setf mask (logand mask (lognot (second n)))))
-             (values (zerop (logand mask 7)) t)))
+             (values (zerop mask) t)))
           (:array
            (let ((first (car positives)))
              (dolist (p (cdr positives))
-               (unless (%arrays-meet-p first p) (return-from %term-empty-p (values t t))))
+               (setf first (%array-intersection first p))
+               (unless first (return-from %term-empty-p (values t t))))
              (values (and (dolist (n relevant nil)
                             (when (%array-within-p first n) (return t)))
                           t)
@@ -345,28 +405,33 @@
            (let ((p (car positives)))
              (dolist (q (cdr positives))
                (setf p (list :cons (list 'and (second p) (second q)) (list 'and (third p) (third q)))))
-             (multiple-value-bind (car-empty k1) (%subtypep (second p) nil)
-               (multiple-value-bind (cdr-empty k2) (%subtypep (third p) nil)
-                 (when (or (and k1 car-empty) (and k2 cdr-empty)) (return-from %term-empty-p (values t t)))
-                 (dolist (n relevant (values nil (and k1 k2)))
-                   (multiple-value-bind (a ka) (%subtypep (second p) (second n))
-                     (multiple-value-bind (b kb) (%subtypep (third p) (third n))
-                       (when (and ka kb a b) (return-from %term-empty-p (values t t))))))))))
+             (%cons-covered-p (second p) (third p) relevant)))
           (:class
-           (let ((first (second (car positives))))
-             (dolist (p (cdr positives))
-               (let ((other (second p)))
-                 (unless (or (%subclass-p first other) (%subclass-p other first))
-                   ;; Unrelated classes may still share a subclass.
-                   (return-from %term-empty-p (values nil nil)))))
-             (values (and (dolist (n relevant nil)
-                            (when (%subclass-p first (second n)) (return t)))
-                          t)
-                     t))))))))
+           ;; Any positive class can prove containment, even when two
+           ;; unrelated classes may have a common subclass.
+           (dolist (p positives)
+             (dolist (n relevant)
+               (when (and (or (null (third n)) (eq (third p) (third n)))
+                          (%subclass-p (second p) (second n)))
+                 (return-from %term-empty-p (values t t)))))
+           (dolist (p positives (values nil nil))
+             (when (every (lambda (q) (%subclass-p (second p) (second q))) positives)
+               (return-from %term-empty-p (values nil t))))))))))
+
+
+(defun %specified-complex-p (type)
+  (and (consp type) (eq (car type) 'complex) (cdr type) (not (eq (cadr type) '*))))
 
 ;;; (SUBTYPEP LEFT RIGHT) through the algebra: two values, or NIL NIL NIL
 ;;; when a specifier is outside it.
 (defun %ctype-subtypep (left right)
+  ;; CLHS SUBTYPEP compares the original part types for inclusion,
+  ;; or their upgraded representations for equivalence. Inclusion of
+  ;; the upgraded types alone does not suffice for bounded float types.
+  (when (and (%specified-complex-p left) (%specified-complex-p right))
+    (if (= (%complex-mask (second left)) (%complex-mask (second right)))
+        (return-from %ctype-subtypep (values t t))
+        (return-from %ctype-subtypep (%subtypep (second left) (second right)))))
   (let ((*ctype-unknown* nil))
     (let ((terms (%ctype-and (%ctype left) (%ctype-not (%ctype right))))
           (certain t))

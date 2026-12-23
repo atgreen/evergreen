@@ -1,0 +1,22 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun subtype-result (left right) (multiple-value-list (subtypep left right)))
+(subtype-result '(integer 1 3) '(member 1 2 3))
+(subtype-result '(integer 1 4) '(member 1 2 3))
+(subtype-result '(and (array t (* 3)) (array * (2 *))) '(array t (2 3)))
+(subtype-result '(and (array * (2 *)) (array * (3 *))) nil)
+(subtype-result '(cons bit *) '(or (cons (eql 0) t) (cons (eql 1) t)))
+(subtype-result '(cons bit bit) '(or (cons (eql 0) t) (cons t (eql 1))))
+(subtype-result '(and function generic-function) 'generic-function)
+(subtype-result 'keyword 'atom)
+(subtype-result 'symbol 'keyword)
+(subtype-result (list 'eql (copy-seq "one")) (list 'eql (copy-seq "one")))
+(subtype-result '(complex single-float) '(complex double-float))
+(subtype-result '(complex (integer 1 3)) '(complex rational))
+(list (typep #c(1.0 2.0) '(complex double-float)) (typep #c(1.0 2.0) '(complex float)))
+(array-element-type (make-array 2 :element-type 'long-float))
+(subtype-result '(single-float -0.0 0.0) '(member -0.0 0.0))
+(subtype-result '(single-float -0.0 0.0) '(eql 0.0))
+(subtype-result '(complex single-float) '(complex float))
+(subtype-result '(complex (single-float 0.0 1.0)) '(complex (single-float 2.0 3.0)))
