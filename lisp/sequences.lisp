@@ -221,6 +221,26 @@
     (%join kind dimension sources)))
 
 (defun %coerce (seq spec)
+  ;; Preserve identity before converting. A class designator can also
+  ;; name a conversion target, such as the built-in class VECTOR.
+  (when (eq spec t) (return-from %coerce seq))
+  (unless (or (symbolp spec) (consp spec))
+    (when (typep seq spec) (return-from %coerce seq))
+    (setf spec (class-name spec)))
+  (case spec
+    (function
+     (return-from %coerce
+       (cond ((functionp seq) seq)
+             ((and (consp seq) (eq (car seq) 'lambda))
+              (values (funcall 'compile nil seq)))
+             ;; FDEFINITION reads the function cell and rejects names
+             ;; bound only as macros or special operators.
+             ((or (symbolp seq) (and (consp seq) (eq (car seq) 'setf)))
+              (fdefinition seq))
+             (t (error 'type-error :datum seq :expected-type 'function)))))
+    (character (return-from %coerce (character seq)))
+    (complex (when (numberp seq)
+               (return-from %coerce (if (complexp seq) seq (complex seq))))))
   ;; Numeric targets convert reals. Sequence types copy below.
   (when (realp seq)
     (case spec
@@ -229,6 +249,11 @@
       ((double-float long-float) (return-from %coerce (float seq 1d0)))
       ((real number t) (return-from %coerce seq))
       (rational (when (rationalp seq) (return-from %coerce seq)))))
+  ;; Common sequence targets already have a storage and dimension check.
+  (unless (member (if (consp spec) (car spec) spec)
+                  '(list vector simple-vector string simple-string
+                    base-string simple-base-string bit-vector simple-bit-vector))
+    (when (typep seq spec) (return-from %coerce seq)))
   (multiple-value-bind (kind dimension) (%result-type spec)
     (if (if (and (%matches seq kind)
                  (or (not (member (if (consp spec) (car spec) spec) '(simple-string simple-base-string)))
