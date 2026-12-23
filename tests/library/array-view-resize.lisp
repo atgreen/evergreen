@@ -1,0 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(let* ((a (make-array '(2 2) :adjustable t :initial-contents '((1 2) (3 4)))) (b (make-array 2 :displaced-to a :displaced-index-offset 1)) (c (make-array nil :displaced-to a :displaced-index-offset 1))) (adjust-array a '(3 3) :initial-element 0) (setf (aref a 0 1) 9) (list (eq a (array-displacement b)) (aref b 0) (aref c) (aref b 1)))
+(let* ((s (make-string 8 :element-type 'base-char :initial-element #\x)) (a (make-array '(2 2) :element-type 'base-char :adjustable t :displaced-to s)) (b (make-array 3 :element-type 'base-char :displaced-to a :displaced-index-offset 1))) (adjust-array a '(2 3) :initial-element #\y) (setf (char b 2) #\z) (list (coerce b 'string) (aref a 1 0) (char s 3) (array-displacement a)))
+(let* ((a (make-array '(2 2) :element-type 'bit :adjustable t :initial-element 0)) (b (make-array '(1 2) :element-type 'bit :displaced-to a :displaced-index-offset 1)) (c (make-array 1 :element-type 'bit :displaced-to b)) (s (copy-seq #*00000000))) (adjust-array a '(3 2) :displaced-to s :displaced-index-offset 2) (setf (bit c 0) 1) (list s (bit a 0 1) (bit b 0 0) (eq b (array-displacement c))))

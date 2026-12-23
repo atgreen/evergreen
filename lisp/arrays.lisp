@@ -86,6 +86,21 @@
         (setf (%md-checked array) checked)
         array))))
 
+;;; Preserve the header referenced by displaced children. Check the new
+;;; backing chain before mutating anything, including the dimensions.
+(defun %replace-vector-header (old new)
+  (loop for parent = new then (%vector-storage parent) while (%vector-p parent) do
+    (when (eq parent old) (error "Circular array displacement")))
+  (if (%vector-p new)
+      (setf (%vector-storage old) (%vector-storage new)
+            (%vector-capacity old) (%vector-capacity new)
+            (%vector-offset old) (%vector-offset new)
+            (%vector-adjustable old) (%vector-adjustable new)
+            (%vector-fill old) (%vector-fill new))
+      (setf (%vector-storage old) new (%vector-capacity old) (length new)
+            (%vector-offset old) nil (%vector-adjustable old) t (%vector-fill old) nil))
+  old)
+
 ;;; ADJUST-ARRAY for arrays of rank other than one (CLHS ADJUST-ARRAY). The
 ;;; elements whose subscripts are in both the old and new bounds keep
 ;;; their places; the rest come from INITIAL-ELEMENT. An adjustable array
@@ -107,10 +122,13 @@
     (unless (or contents-p displaced-to)
       (%copy-md-overlap array new))
     (if (%md-adjustable array)
-        (progn (setf (%md-dimensions array) (%md-dimensions new)
-                     (%md-storage array) (%md-storage new)
-                     (%md-checked array) (%md-checked new))
-               array)
+        (let ((storage (%md-storage array)))
+          (if (%vector-p storage)
+              (%replace-vector-header storage (%md-storage new))
+              (setf (%md-storage array) (%md-storage new)))
+          (setf (%md-dimensions array) (%md-dimensions new)
+                (%md-checked array) (%md-checked new))
+          array)
         new)))
 
 ;;; Copy the elements of FROM whose subscripts are within TO's bounds.
@@ -337,15 +355,7 @@
       (let ((new (%displaced size type displaced-to displaced-index-offset fill adjustable
                              initial-element initial-p initial-contents contents-p)))
         (return-from %adjust-array
-          (if adjustable
-              (progn
-                (setf (%vector-storage array) (%vector-storage new)
-                      (%vector-capacity array) size
-                      (%vector-offset array) (%vector-offset new)
-                      (%vector-adjustable array) (%vector-adjustable new)
-                      (%vector-fill array) (%vector-fill new))
-                array)
-              new))))
+          (if adjustable (%replace-vector-header array new) new))))
     (let ((storage (%typed-storage size type initial-element initial-p))
           (old (if (%array-has-fill-pointer-p array) (array-total-size array) (length array))))
       (if contents-p
