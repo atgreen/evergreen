@@ -4032,6 +4032,46 @@ slots. Assign each ID before following any edge, including backedges."
                                                   (or (first (aref origin h)) h)))
                             ins)))))
 
+(defun sink-frame-constants (core)
+  ;; A wide inlined call can keep every literal argument and its snapshot
+  ;; live until the first arithmetic operation. Propagate literal copies
+  ;; within one region, then delay single-use loads until their consumer.
+  (let* ((n (core-function-homes core)) (ops (core-function-operations core))
+         (defs (make-array n :initial-element nil))
+         (uses (make-array n :initial-element nil))
+         (region 0) (delayed (make-hash-table :test 'eq)))
+    (dotimes (i (min n (1+ (core-function-arity core)))) (setf (aref defs i) :fixed))
+    (dolist (fact (core-function-types core)) (setf (aref defs (car fact)) :fixed))
+    (dolist (op ops)
+      (when (eq (second op) :label) (incf region))
+      (when (eq (second op) :copy)
+        (let ((src (aref defs (fourth op))))
+          (when (and (consp src) (= region (car src)))
+            (setf (second op) (second (cdr src))
+                  (cdddr op) (copy-list (cdddr (cdr src)))))))
+      (multiple-value-bind (reads dst outputs)
+          (egcl.abi::decode-operands (egcl.abi::core-contract (second op)) (cddr op) n)
+        (dolist (h reads)
+          (let ((def (aref defs h)))
+            (setf (aref uses h)
+                  (if (and (consp def) (= region (car def)) (not (aref uses h)))
+                      op :fixed))))
+        (when dst
+          (setf (aref defs dst)
+                (if (and (null (aref defs dst)) (member (second op) '(:constant :nil :character)))
+                    (cons region op) :fixed)))
+        (dolist (h outputs) (setf (aref defs h) :fixed))))
+    (dotimes (h n)
+      (when (and (consp (aref defs h)) (consp (aref uses h)))
+        (push (cdr (aref defs h)) (gethash (aref uses h) delayed))))
+    (let ((ordered nil))
+      (dolist (op ops)
+        (dolist (load (gethash op delayed)) (push load ordered))
+        (unless (and (member (second op) '(:constant :nil :character))
+                     (consp (aref defs (third op))) (consp (aref uses (third op))))
+          (push op ordered)))
+      (setf (core-function-operations core) (nreverse ordered)))))
+
 (defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region
   ;; early, but cannot bypass a definition and resume within the region.
@@ -4039,6 +4079,8 @@ slots. Assign each ID before following any edge, including backedges."
   ;; mentions them. Such a home is dead at every label, so each region's
   ;; use is a separate value with its own slot. Keep arguments, the
   ;; environment and typed homes distinct.
+  (when (> (core-function-homes core) egcl.abi::+home-limit+)
+    (sink-frame-constants core))
   (let* ((n (core-function-homes core))
          (owner (make-array n :initial-element nil))
          (index (make-array n :initial-element nil))

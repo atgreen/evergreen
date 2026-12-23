@@ -610,7 +610,14 @@
                             (fboundp (if (consp name) (second name) name))))
                  (return-from lower-local-call
                    (package-lock-violation-form s (car binding) "Binding as a local function")))))
-           (or (and (eq op (standard-name s "FLET")) (direct-local-call s form env t))
+           (or (and (or (eq op (standard-name s "FLET"))
+                        ;; A single nonrecursive LABELS binding needs
+                        ;; neither the entry transfer nor parameter slots.
+                        (and (consp (second form)) (null (cdr (second form)))
+                             (consp (first (second form)))
+                             (every (lambda (x) (local-tail-value-p s env (second form) x))
+                                    (cddr (first (second form))))))
+                    (direct-local-call s form env t))
                (and (eq op (standard-name s "LABELS")) (local-tail-group s form env))
                (local-function-form s form)))
           ((eq op 'let)
