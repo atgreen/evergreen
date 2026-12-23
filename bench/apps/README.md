@@ -20,8 +20,9 @@ on a prebuilt vector.
 
 ### Focused T2 measurements
 
-- [Gzip round trips](gzip.md) took 40.28 ms against 43.53 ms for SBCL.
-  Batching byte updates in both checksum loops saved 6.61 ms per request.
+- [Gzip round trips](gzip.md) took 38.06 ms against 42.66 ms for SBCL.
+  Folding four checksum blocks in parallel saved another 5.3% over
+  the eight-lookup implementation.
 - [Row Validation](row-validation.md) took 2.501 ms for 11,000 fields
   against 2.878 ms for SBCL. EGCL won all eight process pairs and cut
   allocation by 88% compared with the previous build.

@@ -1,5 +1,45 @@
 # Gzip round trips on Linux x86-64
 
+EGCL took **38.06 ms** against **42.66 ms** for SBCL 2.6.11 in the
+latest comparison. EGCL used 11.2% less time in paired measurements
+(95% bootstrap interval 10.0% to 12.7%). Switching from eight table
+lookups to carry-less multiplication saved a further 5.3% within
+EGCL (3.8% to 6.6%). All four groups favored the new path.
+
+![Median times for the two checksum paths and SBCL](gzip-fold.svg)
+
+[Paired times](gzip-fold-times.csv) · [Separate counter and allocation trials](gzip-fold-counters.csv)
+
+## Folding four blocks in parallel
+
+On x86-64 with PCLMULQDQ, the runtime checks that the table implements
+a reflected CRC. It derives multipliers from the entries, processes
+four 16-byte blocks in parallel, then combines the partial results
+in order. Other XOR-linear tables and machines without the instruction
+keep the eight-lookup path. Both versions use the same T2 guards,
+bounded chunks and poll points.
+
+| CPU | Group | Eight lookups (ms) | Folding (ms) | SBCL (ms) | Folding / SBCL |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 1 | 40.186 | 37.712 | 43.410 | 0.874 |
+| 2 | 2 | 39.508 | 37.826 | 42.688 | 0.884 |
+| 3 | 1 | 40.068 | 38.372 | 42.641 | 0.894 |
+| 3 | 2 | 39.389 | 38.299 | 42.193 | 0.891 |
+
+| Per round trip | Eight lookups | Folding | SBCL |
+|---|---:|---:|---:|
+| Main thread CPU (ms) | 38.874 | 36.905 | 41.415 |
+| Bytes allocated | 10,379,664 | 10,379,664 | 10,187,376 |
+| Instructions (millions) | 988.2 | 974.1 | 805.5 |
+| Branches (millions) | 232.5 | 231.8 | 131.0 |
+
+This comparison repeated the 280-warmup, 31-round method below with
+fresh processes on the same two cores. All T2 maps remained stable.
+The eight-lookup build took 39.79 ms in this run. Compare builds
+within the same experiment because CPU frequency and scheduling vary.
+
+## Earlier comparison with scalar loops
+
 EGCL took **40.28 ms** per [round trip](workloads/compression/run.lisp)
 against **43.53 ms** for SBCL 2.6.11 on 22 December 2026. With scalar
 checksum loops EGCL took **46.89 ms**. Batching both loops cut **6.61 ms**
@@ -70,7 +110,7 @@ second group on each CPU reversed launch order. The harness used the
 [scoreboard](scoreboard.py) session and request protocol and shuffled
 the order of the three implementations each round.
 
-The CSV files include six additional groups of 51 rounds marked
+The scalar comparison CSV files include six additional groups of 51 rounds marked
 `stable_t2=False`. At 230 warmups a class lookup promoted during
 measurement. At 340 warmups two hash helpers promoted. Those runs
 also favored EGCL, but are excluded from the table and interval.

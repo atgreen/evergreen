@@ -1465,6 +1465,69 @@ unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
     Some(dst)
 }
 
+// A linear byte map need not be a reflected CRC. For the latter, each
+// successive bit towards the low end advances the previous basis vector
+// by one reflected step. Entry 128 is the feedback polynomial itself.
+#[cfg(target_arch = "x86_64")]
+fn reflected_table(table: &[u32; 256]) -> bool {
+    let polynomial = table[128];
+    (1..8).all(|i| {
+        let x = table[1 << i];
+        table[1 << (i - 1)] == (x >> 1) ^ if x & 1 == 0 { 0 } else { polynomial }
+    })
+}
+
+// The caller has verified all entries and checked PCLMULQDQ support.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "pclmulqdq")]
+unsafe fn fold_bytes(table: &[u32; 256], bytes: &[u8], state: u32) -> u32 {
+    use std::arch::x86_64::*;
+
+    // Let F advance one zero bit. Folding a little-endian block over
+    // D bits multiplies its halves by F^D(1) and F^(D-64)(1). A set
+    // bit j shifts that contribution left j places, so the final byte
+    // reduction advances it j fewer steps. Derive both multipliers
+    // directly from the table, without assuming a particular CRC.
+    let step = |x: u32| (x >> 8) ^ table[x as u8 as usize];
+    let advance = |x: u32, n: usize| (0..n).fold(x, |v, _| step(v));
+    let at8 = advance(1, 8);
+    let at16 = advance(at8, 8);
+    let at56 = advance(at16, 40);
+    let at64 = advance(at56, 8);
+    let far = _mm_set_epi64x(at56.into(), at64.into());
+    let near = _mm_set_epi64x(at8.into(), at16.into());
+    let fold = |x, k, next| {
+        let lo = _mm_clmulepi64_si128::<0x00>(x, k);
+        let hi = _mm_clmulepi64_si128::<0x11>(x, k);
+        _mm_xor_si128(_mm_xor_si128(lo, hi), next)
+    };
+    // Unaligned loads stay inside the exact 16-byte subarrays.
+    let load = |b: &[u8; 16]| unsafe { _mm_loadu_si128(b.as_ptr().cast()) };
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    let (groups, rest) = blocks.as_chunks::<4>();
+    let mut lanes = groups[0].each_ref().map(load);
+    lanes[0] = _mm_xor_si128(lanes[0], _mm_cvtsi32_si128(state as i32));
+    for group in &groups[1..] {
+        for i in 0..4 {
+            lanes[i] = fold(lanes[i], far, load(&group[i]));
+        }
+    }
+    let mut last = lanes[0];
+    for &lane in &lanes[1..] {
+        last = fold(last, near, lane);
+    }
+    for block in rest {
+        last = fold(last, near, load(block));
+    }
+    let mut final_bytes = [0u8; 16];
+    // The destination has exactly one full vector of writable space.
+    unsafe { _mm_storeu_si128(final_bytes.as_mut_ptr().cast(), last) };
+    final_bytes
+        .iter()
+        .chain(tail)
+        .fold(0, |x, &b| step(x ^ u32::from(b)))
+}
+
 // A reflected byte recurrence has the form
 //   state' = (state >> 8) ^ table[(state as u8) ^ byte].
 // If the table is linear over XOR, distribute eight updates over the
@@ -1487,6 +1550,10 @@ fn xor_bytes(words: &[u16], bytes: &[u8], mut state: u32) -> Option<u32> {
                 return None;
             }
         }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if bytes.len() >= 64 && std::is_x86_feature_detected!("pclmulqdq") && reflected_table(first) {
+        return Some(unsafe { fold_bytes(first, bytes, state) });
     }
     for i in 1..8 {
         for j in 0..256 {
@@ -1680,9 +1747,11 @@ mod tests {
     }
 
     #[test]
-    fn sliced_xor_matches_byte_updates_and_rejects_nonlinear_tables() {
+    fn batched_xor_matches_byte_updates_and_rejects_nonlinear_tables() {
         let mut words = [0u16; 512];
-        let bytes: Vec<u8> = (0..=255).cycle().take(32769).collect();
+        let bytes: Vec<u8> = (0..33000u32)
+            .map(|x| (x.wrapping_mul(0x9e3779b9) >> 19) as u8)
+            .collect();
         for polynomial in [0xedb88320, 0x82f63b78, 0x4567abcd] {
             for (i, pair) in words.chunks_exact_mut(2).enumerate() {
                 let mut x = i as u32;
@@ -1692,7 +1761,8 @@ mod tests {
                 pair[0] = (x >> 16) as u16;
                 pair[1] = x as u16;
             }
-            for n in [0, 1, 7, 8, 9, 1024, 32767, 32768, 32769] {
+            for n in (0..=192).chain([1024, 32767, 32768, 32769]) {
+                let bytes = &bytes[n % 16..];
                 let seed = 0x8123_abcd;
                 let expected = bytes[..n].iter().fold(seed, |x, &b| {
                     let i = 2 * (x as u8 ^ b) as usize;

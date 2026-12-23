@@ -3361,9 +3361,20 @@ prevents batching.
 
 INSTALL-CODE mode 8 checks that the mapped value of zero is zero and
 that adding each basis bit by XOR distributes over the previous span.
-This permits eight independent table lookups per step. The helper
-derives its eight slices in 8 KiB of stack storage from the current
-array. It assumes no particular polynomial or function binding.
+For a linear map the portable path derives eight slices in 8 KiB of
+stack storage from the current array. This permits eight independent
+table lookups per step.
+
+On x86-64 with PCLMULQDQ, the helper first tests whether those eight
+basis entries follow a reflected CRC recurrence. It uses entry 128 as
+the feedback polynomial and verifies each successive bit step. If they
+match, the helper derives the folding multipliers from the table and
+processes four independent 16-byte blocks per iteration. It combines
+the four lanes in byte order and finishes with the original table
+for the last block and any partial block. Other linear maps still use
+the portable path. Neither path assumes a particular polynomial or
+function binding.
+
 After each bounded block, generated code restores the tagged halves,
 subscript and counter before checking for a poll request. A pending
 poll or helper rejection enters the original loop at the first unread
