@@ -1113,6 +1113,12 @@ slots. Assign each ID before following any edge, including backedges."
                                                   (eql (fourth op) source))) body))))
       (values calls args))))
 
+(defun array-reader-helper (s name)
+  (let ((package (world-vector-package (session-world s))))
+    (when package
+      (cond ((eq name (standard-name s "ARRAY-TOTAL-SIZE")) (intern "%MD-TOTAL-SIZE" package))
+            ((eq name (standard-name s "ROW-MAJOR-AREF")) (intern "%MD-ROW-MAJOR-AREF" package))))))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -2195,14 +2201,6 @@ slots. Assign each ID before following any edge, including backedges."
                                     (md-array-library))
                             (cdr x))
                       vars))
-               ((and (consp x) (member (car x) (list (standard-name s "ARRAY-TOTAL-SIZE")
-                                                     (standard-name s "ROW-MAJOR-AREF")))
-                     (md-array-library))
-                (expr (cons (intern (if (eq (car x) (standard-name s "ROW-MAJOR-AREF"))
-                                        "%MD-ROW-MAJOR-AREF" "%MD-TOTAL-SIZE")
-                                    (md-array-library))
-                            (cdr x))
-                      vars))
                ((and (consp x) (eq (car x) (standard-name s "MAKE-ARRAY")) (cdr x)
                      (md-array-library) (md-dimensions-p (second x)))
                 (expr (md-make-array-form x) vars))
@@ -2259,14 +2257,6 @@ slots. Assign each ID before following any edge, including backedges."
                 (lift-lambda (second x) vars))
                ((eq (car x) 'function)
                 (destructuring-bind (name) (cdr x)
-                  ;; As function objects these must take arrays of any rank,
-                  ;; as their calls do (eg2-7cbo).
-                  (when (and (md-array-library)
-                             (member name (list (standard-name s "ARRAY-TOTAL-SIZE")
-                                                (standard-name s "ROW-MAJOR-AREF"))))
-                    (setf name (intern (if (eq name (standard-name s "ROW-MAJOR-AREF"))
-                                           "%MD-ROW-MAJOR-AREF" "%MD-TOTAL-SIZE")
-                                       (md-array-library))))
                   ;; Capture the current function, not a call-site forwarder.
                   (when (and helper-slot (world-resident (session-world s))
                              (or (source-function-name-p s name)
@@ -2576,9 +2566,11 @@ slots. Assign each ID before following any edge, including backedges."
                               (inputs (if (eq (car x) (standard-name s "FUNCALL"))
                                           (cddr x) (cdr x)) vars)))
                ((member (call-name s x) array-operators)
-                (let ((op (call-name s x))
-                      (args (if (eq (car x) (standard-name s "FUNCALL")) (cddr x) (cdr x))))
-                  (cond ((eq op (standard-name s "VECTOR")) (vector-call :elements args vars))
+                (let* ((op (call-name s x))
+                       (reader (and (md-array-library) (array-reader-helper s op)))
+                       (args (if (eq (car x) (standard-name s "FUNCALL")) (cddr x) (cdr x))))
+                  (cond (reader (expr (cons reader args) vars))
+                        ((eq op (standard-name s "VECTOR")) (vector-call :elements args vars))
                         ((eq op (standard-name s "MAKE-ARRAY")) (make-array-call args vars nil))
                         ((eq op (standard-name s "MAKE-STRING")) (make-array-call args vars t))
                         ((eq op (standard-name s "ROW-MAJOR-AREF"))
@@ -3608,7 +3600,7 @@ slots. Assign each ID before following any edge, including backedges."
   ;; lambda binding, error edges and multiple-value ABI as user DEFUNs.
   (unless (standard-function-name-p s name)
     (return-from primitive-adapter nil))
-  (let ((x (gensym)) (y (gensym)))
+  (let ((x (gensym)) (y (gensym)) (reader (and slots (array-reader-helper s name))))
     (flet ((body (args form &rest declarations)
              (lower-seed s (list* (standard-name s "DEFUN") name args
                                   (append declarations (list form)))
@@ -3640,6 +3632,11 @@ slots. Assign each ID before following any edge, including backedges."
                               0)
                          `(declare (dynamic-extent ,y)))
                    (body (list x '&rest y) `(if ,y ,fold (- ,x)) `(declare (dynamic-extent ,y))))))
+            ;; The global function cell also serves SYMBOL-FUNCTION,
+            ;; FDEFINITION and calls through a symbol designator.
+            (reader
+             (let ((args (if (eq name (standard-name s "ARRAY-TOTAL-SIZE")) (list x) (list x y))))
+               (lower-seed s (list (standard-name s "DEFUN") name args (cons reader args)) slots)))
             ((or (member name '(car cdr not))
                  (tag-kind s name #'second)
                  (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR"
