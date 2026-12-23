@@ -1530,7 +1530,10 @@
 ;;; A dispatching entry keeps its sub-characters, upcased, in TABLE.
 (defstruct (%macro-entry (:constructor %macro-entry (function non-terminating dispatching table))
                          (:copier nil))
-  function non-terminating dispatching table)
+  function non-terminating dispatching table
+  ;; The standard syntax copied by SET-SYNTAX-FROM-CHAR. Keep the
+  ;; function for GET-MACRO-CHARACTER, but parse it in the current reader.
+  syntax)
 
 (defun %readtablep (x) (%readtable-p x))
 
@@ -1549,8 +1552,10 @@
   (loop for (key . value) in alist collect (cons key value)))
 
 (defun %copy-macro-entry (entry)
-  (%macro-entry (%macro-entry-function entry) (%macro-entry-non-terminating entry)
-                (%macro-entry-dispatching entry) (%copy-alist-cells (%macro-entry-table entry))))
+  (let ((copy (%macro-entry (%macro-entry-function entry) (%macro-entry-non-terminating entry)
+                            (%macro-entry-dispatching entry) (%copy-alist-cells (%macro-entry-table entry)))))
+    (setf (%macro-entry-syntax copy) (%macro-entry-syntax entry))
+    copy))
 
 (defun %copy-readtable (&optional (source *readtable*) destination)
   (let ((result (or destination (%new-readtable))))
@@ -1720,7 +1725,9 @@
   (%check-character sub)
   (let ((table (%designated-readtable table)))
     (or (%dispatch-function char sub table)
-        (and (eq char #\#) (not (%macro-entry-of char table)) (not (digit-char-p sub))
+        (and (let ((entry (%macro-entry-of char table)))
+               (eq (if entry (%macro-entry-syntax entry) char) #\#))
+             (not (digit-char-p sub))
              (loop for c across "\\'(:|*+-.BCOXRP" thereis (eq c (char-upcase sub)))
              (%standard-dispatch-function)))))
 
@@ -1739,7 +1746,7 @@
                          (loop for pair in (if entry (%macro-entry-table entry) (%readtable-sharp table))
                                collect (car pair))))
                  (alist nil))
-            (when (and dispatch (null entry) (eq c #\#))
+            (when (and dispatch (eq (if entry (%macro-entry-syntax entry) c) #\#))
               (loop for sub across "\\'(:|*+-.BCOXRP" do
                 (unless (member sub subs) (push sub subs))))
             (dolist (sub (sort subs (lambda (a b) (< (char-code a) (char-code b)))))
@@ -1761,15 +1768,21 @@
 (defun %set-syntax-from-char (to from &optional (to-table *readtable*) from-table)
   (%check-character to)
   (%check-character from)
-  (let ((entry (%macro-entry-of from (%designated-readtable from-table)))
-        (to-table (%designated-readtable to-table)))
+  (let* ((source (%designated-readtable from-table))
+         (entry (%macro-entry-of from source)))
     (%set-macro-entry
      to
-     (cond (entry (%copy-macro-entry entry))
-           ((%standard-macro-character-p from)
-            (%macro-entry (%standard-macro-function from) (eq from #\#) nil nil))
-           ((%standard-macro-character-p to) (%macro-entry nil nil nil nil)))
-     to-table))
+     (if entry
+         (%copy-macro-entry entry)
+         (let* ((sharp (eq from #\#))
+                (macro (%standard-macro-character-p from))
+                (copy (%macro-entry (and macro (%standard-macro-function from))
+                                    sharp sharp (and sharp (%copy-alist-cells (%readtable-sharp source))))))
+           (setf (%macro-entry-syntax copy)
+                 (if (or macro (member from '(#\\ #\| #\Space #\Tab #\Page #\Return #\Newline)))
+                     from :constituent))
+           copy))
+     (%designated-readtable to-table)))
   t)
 
 ;;; Adapters for the shared reader. The empty case stays cheap because
@@ -1782,7 +1795,7 @@
                (%dispatch-function char sub table))
           (and (%readtable-macros table)
                (let ((entry (%macro-entry-of char table)))
-                 (and entry
+                 (and entry (not (%macro-entry-syntax entry))
                       ;; The shared reader dispatches sharp subcharacters itself.
                       ;; Calling %READ-DISPATCH here would re-enter a copied
                       ;; standard handler before its subcharacter bypass.
@@ -1794,5 +1807,7 @@
     (and (%readtable-p table) (%readtable-macros table)
          (let ((entry (%macro-entry-of char table)))
            (cond ((null entry) nil)
+                 ((%macro-entry-syntax entry))
                  ((null (%macro-entry-function entry)) :constituent)
-                 (t (not (%macro-entry-non-terminating entry))))))))
+                 ((%macro-entry-non-terminating entry) :non-terminating)
+                 (t t))))))

@@ -43,40 +43,41 @@
               ((and (eql ch #\|) (eql (peek-char nil stream nil) #\#))
                (read-char stream) (decf depth)))))))
 
-(defun constituent-override-p (w c)
-  (eq (reader-terminator-p w c) :constituent))
+(defun reader-syntax (w c)
+  ;; A copied character takes its source's syntax, but retains its own
+  ;; spelling and constituent traits. T denotes a user terminator.
+  (and c (or (reader-terminator-p w c) c)))
 
-(defun token-terminator-p (w c)
-  (let ((syntax (reader-terminator-p w c)))
-    (and (not (eq syntax :constituent)) (or syntax (find c "()'\";`,")))))
+(defun token-terminator-p (syntax)
+  (or (eq syntax t)
+      (and (characterp syntax) (or (whitespace syntax) (find syntax "()'\";`,")))))
 
 (defun next-char (w stream)
-  ;; A whitespace character given a macro, as by
-  ;; (SET-SYNTAX-FROM-CHAR #\Newline #\;), is that macro (#806).
   (loop for c = (peek-char nil stream nil nil)
-        do (cond ((and (whitespace c) (not (reader-macro w c))) (read-char stream))
-                 ((and (eql c #\;) (not (constituent-override-p w c))) (read-line stream nil nil))
-                 (t (return c)))))
+        for syntax = (reader-syntax w c)
+        do (cond ((whitespace syntax) (read-char stream))
+                 ((eql syntax #\;) (read-char stream) (read-line stream nil nil))
+                 (t (return (values c syntax))))))
 
-(defun read-string-literal (stream)
+(defun read-string-literal (w stream delimiter)
   ;; The opening quote is consumed. Keep the decoded prefix in a single
   ;; buffer so a long literal doesn't allocate a stream chunk per character.
   (let ((buffer (make-string 16)) (used 0))
     (loop for c = (read-char stream) do
-      (when (eql c #\")
+      (when (eql c delimiter)
         (return (if (= used (length buffer)) buffer (subseq buffer 0 used))))
       (when (= used (length buffer))
         (setf buffer (replace (make-string (+ used used)) buffer)))
-      (setf (char buffer used) (if (eql c #\\) (read-char stream) c))
+      (setf (char buffer used) (if (eql (reader-syntax w c) #\\) (read-char stream) c))
       (incf used))))
 
-(defun character-token (stream)
+(defun character-token (w stream)
   ;; The first character is literal, even when it terminates other tokens.
   (let* ((first (read-char stream))
          (name (with-output-to-string (out)
                  (write-char first out)
                  (loop for c = (peek-char nil stream nil nil)
-                       until (or (null c) (whitespace c) (find c "()'\";`,"))
+                       until (or (null c) (token-terminator-p (reader-syntax w c)))
                        do (write-char (read-char stream) out)))))
     (unless *suppress*
       (if (= 1 (length name)) first
@@ -222,15 +223,15 @@
         (mode (readtable-case *readtable*)) (upper nil) (lower nil) (letters nil)
         (buffer (make-array 12 :element-type 'character :adjustable t :fill-pointer 0)))
     (loop for c = (peek-char nil stream nil nil)
-          until (or (null c) (and (not bars)
-                                  (or (whitespace c) (token-terminator-p w c))))
+          for syntax = (reader-syntax w c)
+          until (or (null c) (and (not bars) (token-terminator-p syntax)))
           do (read-char stream)
-             (cond ((eql c #\\)
+             (cond ((eql syntax #\\)
                     (setf escaped t name-escaped t)
                     (vector-push-extend (read-char stream) buffer))
-                   ((eql c #\|) (setf bars (not bars) escaped t name-escaped t))
+                   ((eql syntax #\|) (setf bars (not bars) escaped t name-escaped t))
                    (bars (vector-push-extend c buffer))
-                   ((and (not *suppress*) (or (eql c #\Backspace) (eql c #\Rubout)))
+                   ((and (not *suppress*) (or (whitespace c) (eql c #\Backspace) (eql c #\Rubout)))
                     (error 'reader-error :stream stream))
                    (t (when (eql c #\:)
                         (push (length buffer) colons)
@@ -328,7 +329,7 @@
          (sequence-form (&optional vectorp)
            (loop with elements = nil for c = (next-char w stream)
                  do (cond ((null c) (incomplete-input stream "Unclosed list"))
-                          ((and (eql c #\)) (not (constituent-override-p w c))) (read-char stream) (return (nreverse elements)))
+                          ((and (eql c #\)) (eql (reader-syntax w c) #\))) (read-char stream) (return (nreverse elements)))
                           (t (let ((x (item)))
                                (cond ((or *suppress* (eq x +skip+)))
                                      ((eq x +dot+)
@@ -358,7 +359,7 @@
            (let ((bits (unless *suppress*
                          (make-array 16 :element-type 'bit :adjustable t :fill-pointer 0))))
              (loop for c = (peek-char nil stream nil nil)
-                   until (or (null c) (whitespace c) (token-terminator-p w c))
+                   until (or (null c) (token-terminator-p (reader-syntax w c)))
                    do (read-char stream)
                       (unless *suppress*
                         (vector-push-extend
@@ -384,14 +385,14 @@
                  (if (= size count)
                      (coerce items 'simple-vector)
                      (replace (make-array size :initial-element (car (last items))) items))))))
-         (dispatch ()
+         (dispatch (prefix)
            ;; CLHS *READ-SUPPRESS*: parse the decimal argument even when
            ;; skipping. User macros still receive it, standard macros ignore it.
            (let ((ch (read-char stream)) (n nil))
              (loop while (digit-char-p ch) do
                (setf n (+ (* 10 (or n 0)) (digit-char-p ch))
                      ch (read-char stream)))
-             (let ((user (reader-macro w #\# ch)))
+             (let ((user (reader-macro w prefix ch)))
                (when user (return-from dispatch (macro-result user stream ch n))))
              (unless *suppress*
                ;; Only #R, #A and the two label macros require an argument.
@@ -404,7 +405,7 @@
                ((#\x #\X) (read-token nil 16))
                ((#\o #\O) (read-token nil 8))
                ((#\b #\B) (read-token nil 2))
-               (#\\ (character-token stream))
+               (#\\ (character-token w stream))
                (#\' (list 'function (required)))
                (#\( (vector-token n))
                (#\: (read-token t))
@@ -470,14 +471,15 @@
                         (unless found (error "Undefined label ~D" n)) v)))
                (otherwise (error 'reader-error :stream stream)))))
          (item ()
-           (let ((ch (next-char w stream)))
+           (multiple-value-bind (ch syntax) (next-char w stream)
              (unless ch (return-from item +end+))
-             (when (constituent-override-p w ch) (return-from item (token w stream)))
              (let ((user (reader-macro w ch)))
                (when user
                  (read-char stream)
                  (return-from item (macro-result user stream ch))))
-             (case ch
+             ;; A user handler may delegate to the original standard
+             ;; function. Its one-shot bypass leaves the character itself.
+             (case (if (or (eq syntax t) (eq syntax :non-terminating)) ch syntax)
                (#\( (let ((offset (and *source-offsets* (not *suppress*)
                                        (file-position stream))))
                       (read-char stream)
@@ -488,7 +490,7 @@
                (#\) (if *reading-line* (error "Unmatched close")
                         (error 'reader-error :stream stream)))
                (#\' (read-char stream) (list 'quote (required)))
-               (#\" (read-char stream) (read-string-literal stream))
+               (#\" (read-char stream) (read-string-literal w stream ch))
                (#\` (read-char stream)
                     (let ((*depth* (1+ *depth*)))
                       (lower-backquote (required))))
@@ -500,7 +502,7 @@
                                   (#\. (read-char stream) :destructive)
                                   (t :plain))))
                       (make-comma :kind kind :value (required))))
-               (#\# (read-char stream) (dispatch))
+               (#\# (read-char stream) (dispatch ch))
                (otherwise (read-token)))))
          (resolve (x seen)
            (cond ((link-p x)
@@ -528,7 +530,7 @@
                     ((eq x +dot+) (error 'reader-error :stream stream))
                     (t
                      (when (and boundary (eql boundary (file-position stream))
-                                (whitespace (peek-char nil stream nil)))
+                                (whitespace (reader-syntax w (peek-char nil stream nil))))
                        (read-char stream))
                      (unless suppress
                        (if (zerop (hash-table-count *labels*)) x
