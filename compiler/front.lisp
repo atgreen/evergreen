@@ -2005,8 +2005,8 @@ slots. Assign each ID before following any edge, including backedges."
                  (push counter active-counters)
                  (in-scope scope
                    (lambda ()
-                     (dolist (form (declarations body bindings (list (car bindings))))
-                       (for-effect form bindings))))
+                     (tagbody-effects (declarations body bindings (list (car bindings)))
+                                      bindings)))
                  (pop active-counters)
                  (when (and (cdr counter) (not (assoc i cells)))
                    (push (cdr counter) trip-tests)))
@@ -2025,7 +2025,20 @@ slots. Assign each ID before following any edge, including backedges."
                (lambda ()
                  (if (eq (car x) (standard-name s "DOTIMES"))
                      (destructuring-bind ((i n &optional result) &rest body) (cdr x)
-                       (counted i n result body vars context))
+                       ;; Use the ordinary LET machinery for dynamic bindings.
+                       ;; The count stays outside the declaration scope and
+                       ;; the private counter also supplies the final binding.
+                       (if (binding-specials body (list i))
+                           (let ((index (gensym)) (decls nil))
+                             (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                                   do (push (pop body) decls))
+                             (setf decls (nreverse decls))
+                             (counted index n
+                                      `(let ((,i ,index)) ,@decls ,result)
+                                      (list `(let ((,i ,index)) ,@decls
+                                               (,(standard-name s "TAGBODY") ,@body)))
+                                      vars context))
+                           (counted i n result body vars context)))
                      (loop-form x vars context)))))
            (loop-form (x vars context)
              ;; LOOP WHILE test DO form, with a mapped poll at each header.
@@ -3102,7 +3115,7 @@ slots. Assign each ID before following any edge, including backedges."
                      ((or slot target) (dispatch-packets groups (cdr slot) target))
                      (t (emit :combine-values groups nil)))
                (when primary (emit :bind-values primary))))
-           (save-tagbody (xs vars)
+           (tagbody-effects (xs vars)
              (let* ((names (remove-if #'consp xs))
                     (labels (loop repeat (length names) collect (gensym)))
                     (outer tags))
@@ -3118,8 +3131,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (if (consp form) (for-effect form vars)
                      (progn (emit :label (fourth (assoc form tags))) (emit :poll))))
                (setf tags outer)
-               (when names (emit :pop-target))
-               (emit :save-values (constant nil))))
+               (when names (emit :pop-target))))
            (packet-list (groups)
              ;; Producers ran left to right. Draining each packet from
              ;; the end lets CONS restore that order without reversal.
@@ -3183,7 +3195,9 @@ slots. Assign each ID before following any edge, including backedges."
                       (unless target (error "Unknown block ~S" name))
                       (save-expanded (expand-source result env) vars)
                       (emit :return-from (resolve (cdr target))))))
-                 ((eq op (standard-name s "TAGBODY")) (save-tagbody (cdr x) vars))
+                 ((eq op (standard-name s "TAGBODY"))
+                  (tagbody-effects (cdr x) vars)
+                  (emit :save-values (constant nil)))
                  ((eq op (standard-name s "GO"))
                   (destructuring-bind (name) (cdr x)
                     (let ((target (assoc name tags)))
