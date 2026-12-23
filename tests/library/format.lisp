@@ -94,3 +94,13 @@
 (format nil "~v*~A" 1 :skip 'kept)
 (format nil "~v:*~A" 1 :ignored)
 (format nil (formatter "~{~v,vD~^,~}") '(3 #\0 42 nil nil 100))
+
+(format nil "~:S|~4@:S|~:@C|~@C" nil nil #\z #\z)
+(format nil (concatenate 'string "~1{~" (string #\Newline) "  ~}") '(1))
+(format nil "~? ~A" (formatter "<~A>") '(1 2) 3)
+(format nil "~@? ~A" (formatter "<~A>") 1 2)
+(format nil "~{~}" (formatter "~A") '(1 2 3))
+(format nil "~1@{~}~A" (formatter "X") 42)
+(format nil "~:{~}" (formatter "~A~A") '((1 2) (3 4)))
+(format nil "~@?~A" (lambda (s x &rest xs) (princ x s) xs) 1 2)
+(handler-case (format nil "~{~A~}" 'bad) (type-error (e) (type-error-datum e)))
