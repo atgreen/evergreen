@@ -65,7 +65,12 @@
   (let ((buffer (make-string 16)) (used 0))
     (loop for c = (read-char stream) do
       (when (eql c delimiter)
-        (return (if (= used (length buffer)) buffer (subseq buffer 0 used))))
+        (let ((text (if (= used (length buffer)) buffer (subseq buffer 0 used))))
+          #+egcl
+          (when (and (member (egcl-ext:readtable-base-char-preference *readtable*) '(:strings :both))
+                     (every (lambda (ch) (typep ch 'base-char)) text))
+            (return (coerce text 'simple-base-string)))
+          (return text)))
       (when (= used (length buffer))
         (setf buffer (replace (make-string (+ used used)) buffer)))
       (setf (char buffer used) (if (eql (reader-syntax w c) #\\) (read-char stream) c))

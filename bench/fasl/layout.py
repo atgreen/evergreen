@@ -46,7 +46,7 @@ def records(data):
                 pos += width
         elif kind in (4, 8, 9, 18):
             pos += 8 if kind == 9 else 4
-        elif kind in (5, 11, 12):
+        elif kind in (5, 11, 12, 25):
             length = word()
             pos += length * (4 if kind == 5 else 1)
         elif kind >= 128:

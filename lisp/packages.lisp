@@ -1532,7 +1532,8 @@
   (sharp nil)
   ;; The (CHAR . SUB) syntax a standard macro function is rereading.
   ;; Its next lookup answers standard syntax, then the bypass clears.
-  (bypass nil))
+  (bypass nil)
+  (base-preference :symbols))
 
 ;;; A dispatching entry keeps its sub-characters, upcased, in TABLE.
 (defstruct (%macro-entry (:constructor %macro-entry (function non-terminating dispatching table))
@@ -1555,6 +1556,16 @@
     (error 'type-error :datum mode :expected-type '(member :upcase :downcase :preserve :invert)))
   (setf (%readtable-mode table) mode))
 
+(defun %readtable-base-char-preference (table)
+  (%readtable-case table)
+  (%readtable-base-preference table))
+
+(defun (setf egcl-ext:readtable-base-char-preference) (preference table)
+  (%readtable-case table)
+  (unless (member preference '(:symbols :strings :both nil))
+    (error 'type-error :datum preference :expected-type '(member :symbols :strings :both nil)))
+  (setf (%readtable-base-preference table) preference))
+
 (defun %copy-alist-cells (alist)
   (loop for (key . value) in alist collect (cons key value)))
 
@@ -1567,7 +1578,9 @@
 (defun %copy-readtable (&optional (source *readtable*) destination)
   (let ((result (or destination (%new-readtable))))
     (%set-readtable-case result (if source (%readtable-case source) :upcase))
-    (setf (%readtable-macros result)
+    (setf (%readtable-base-preference result)
+          (if source (%readtable-base-preference source) :symbols)
+          (%readtable-macros result)
           (and source (loop for (char . entry) in (%readtable-macros source)
                             collect (cons char (%copy-macro-entry entry))))
           (%readtable-sharp result)
