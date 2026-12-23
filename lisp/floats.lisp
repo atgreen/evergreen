@@ -221,9 +221,12 @@
        (setf ,term ,next k (+ k 1))
        (when (= (+ first ,term) first) (return))
        (push ,term terms))
-     (let ((sum 0d0))
-       (dolist (v terms) (setf sum (+ sum v)))
-       (+ first sum))))
+     ;; With no correction, adding +0 would lose an initial negative zero.
+     (if terms
+         (let ((sum 0d0))
+           (dolist (v terms) (setf sum (+ sum v)))
+           (+ first sum))
+         first)))
 
 ;;; Veltkamp splitting and Dekker's exact product: A*B = P + ERR.
 (defun %two-product (a b)
@@ -427,9 +430,43 @@
     (let ((s (%sin-kernel r)) (c (%cos-kernel r)))
       (if (evenp q) (/ s c) (- (/ c s))))))
 
-(defun %sin (x) (%in-format (if (floatp x) x 1.0) (%sin-double (%real-double x))))
-(defun %cos (x) (%in-format (if (floatp x) x 1.0) (%cos-double (%real-double x))))
-(defun %tan (x) (%in-format (if (floatp x) x 1.0) (%tan-double (%real-double x))))
+(defun %complex-tan-parts (x y)
+  ;; Separate the circular and hyperbolic arguments. Near a pole the
+  ;; sum of squares avoids subtracting nearly equal cosines. For large
+  ;; |y| divide both parts by exp(2|y|) before evaluating the ratio.
+  (let ((s (%sin-double x)) (c (%cos-double x)) (a (abs y)))
+    (if (> a 20d0)
+        (let* ((u (if (> a 375d0) 0d0 (%exp-double (* -2d0 a))))
+               (den (+ 1d0 (* 2d0 u (- (* c c) (* s s))) (* u u))))
+          (values (/ (* 4d0 u s c) den) (%float-sign y (/ (- 1d0 (* u u)) den))))
+        (let* ((sh (%sinh-double y)) (den (+ (* c c) (* sh sh))))
+          (values (/ (* s c) den) (/ (* sh (%cosh-double y)) den))))))
+
+(defun %complex-trig (z function)
+  ;; SINH and TANH interchange the circular and hyperbolic arguments
+  ;; and swap the two results. COSH changes the sign of COS's imaginary part.
+  (let ((proto (realpart z)) (x (%real-double (realpart z))) (y (%real-double (imagpart z))))
+    (when (member function '(sinh cosh tanh)) (rotatef x y))
+    (case function
+      ((tan tanh)
+       (multiple-value-bind (a b) (%complex-tan-parts x y)
+         (if (eq function 'tan) (%complex-in-format proto a b) (%complex-in-format proto b a))))
+      ((sin sinh)
+       (let ((a (* (%sin-double x) (%cosh-double y))) (b (* (%cos-double x) (%sinh-double y))))
+         (if (eq function 'sin) (%complex-in-format proto a b) (%complex-in-format proto b a))))
+      ((cos cosh)
+       (let ((a (* (%cos-double x) (%cosh-double y))) (b (* (%sin-double x) (%sinh-double y))))
+         (%complex-in-format proto a (if (eq function 'cos) (- b) b)))))))
+
+(defun %sin (x)
+  (if (complexp x) (%complex-trig x 'sin) (%in-format x (%sin-double (%real-double x)))))
+
+(defun %cos (x)
+  (if (complexp x) (%complex-trig x 'cos) (%in-format x (%cos-double (%real-double x)))))
+
+(defun %tan (x)
+  (if (complexp x) (%complex-trig x 'tan) (%in-format x (%tan-double (%real-double x)))))
+
 
 ;;; atan for 0 <= T <= 1, reduced once more around pi/4.
 (defun %atan-unit (v)
@@ -479,23 +516,39 @@
     (%in-format (if (floatp x) x 1.0)
                 (%atan2-double (%sqrt-double (* (- 1d0 d) (+ 1d0 d))) d))))
 
+(defun %half-exp (a)
+  ;; Above 700 the reciprocal term in sinh and cosh is negligible.
+  ;; Include the factor 1/2 before the last multiplication to avoid
+  ;; overflowing exp(a) when the final result is representable.
+  (let ((e (%exp-double (* 0.5d0 a)))) (* (* 0.5d0 e) e)))
+
 (defun %sinh-double (x)
-  (if (< (abs x) 0.5d0)
-      (let ((x2 (* x x)))
-        (%series (term x) (/ (* term x2) (* (* 2 k) (+ (* 2 k) 1)))))
-      (let ((e (%exp-double x))) (* 0.5d0 (- e (/ 1d0 e))))))
+  (cond ((zerop x) x)
+        ((< (abs x) 0.5d0)
+         (let ((x2 (* x x)))
+           (%series (term x) (/ (* term x2) (* (* 2 k) (+ (* 2 k) 1))))))
+        ((> (abs x) 700d0) (%float-sign x (%half-exp (abs x))))
+        (t (let ((e (%exp-double (abs x))))
+             (%float-sign x (* 0.5d0 (- e (/ 1d0 e))))))))
 
 (defun %cosh-double (x)
-  (let ((e (%exp-double (abs x)))) (* 0.5d0 (+ e (/ 1d0 e)))))
+  (if (> (abs x) 700d0) (%half-exp (abs x))
+      (let ((e (%exp-double (abs x)))) (* 0.5d0 (+ e (/ 1d0 e))))))
 
 (defun %tanh-double (x)
   (cond ((> (abs x) 22d0) (if (minusp x) -1d0 1d0))
         ((< (abs x) 0.5d0) (/ (%sinh-double x) (%cosh-double x)))
         (t (let ((e (%exp-double (* 2d0 x)))) (/ (- e 1d0) (+ e 1d0))))))
 
-(defun %sinh (x) (%in-format (if (floatp x) x 1.0) (%sinh-double (%real-double x))))
-(defun %cosh (x) (%in-format (if (floatp x) x 1.0) (%cosh-double (%real-double x))))
-(defun %tanh (x) (%in-format (if (floatp x) x 1.0) (%tanh-double (%real-double x))))
+(defun %sinh (x)
+  (if (complexp x) (%complex-trig x 'sinh) (%in-format x (%sinh-double (%real-double x)))))
+
+(defun %cosh (x)
+  (if (complexp x) (%complex-trig x 'cosh) (%in-format x (%cosh-double (%real-double x)))))
+
+(defun %tanh (x)
+  (if (complexp x) (%complex-trig x 'tanh) (%in-format x (%tanh-double (%real-double x)))))
+
 
 (defun %asinh (x)
   (let* ((d (%real-double x)) (a (abs d))

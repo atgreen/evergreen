@@ -17,3 +17,20 @@
 (let ((root (expt -8 1/3))) (list (plusp (realpart root)) (plusp (imagpart root)) (< (abs (+ 8 (expt root 3))) 1e-5)))
 (let ((z (expt #c(3 4) #c(1d0 2d0)))) (list (type-of (realpart z)) (< (abs (- z (exp (* #c(1d0 2d0) (log #c(3d0 4d0)))))) 1d-12)))
 (mapcar (lambda (base) (let ((r (expt base 0.5d0))) (list (float-sign (imagpart r)) (< (abs (- r (sqrt base))) 1d-12)))) '(#c(-4d0 0d0) #c(-4d0 -0d0)))
+
+;;; Check component values against the exponential identities independently
+;;; of the real and imaginary formulas used by the trigonometric functions.
+(defun trig-near (x y) (< (abs (- x y)) (* 2d-13 (max 1d0 (abs y)))))
+(mapcar (lambda (z)
+          (let* ((u (* #c(0 1) z)) (a (exp u)) (b (exp (- u))) (c (exp z)) (d (exp (- z))))
+            (list (trig-near (sin z) (/ (- a b) #c(0 2)))
+                  (trig-near (cos z) (/ (+ a b) 2))
+                  (trig-near (tan z) (/ (sin z) (cos z)))
+                  (trig-near (sinh z) (/ (- c d) 2))
+                  (trig-near (cosh z) (/ (+ c d) 2))
+                  (trig-near (tanh z) (/ (sinh z) (cosh z))))))
+        '(#c(0.5d0 0.25d0) #c(-3d0 2d0) #c(2d0 -3d0) #c(-1d0 -4d0)))
+(mapcar (lambda (z) (mapcar (lambda (f) (funcall f z)) '(sin cos tan sinh cosh tanh)))
+        '(#c(0.0 0.0) #c(-0d0 -0d0) #c(-0.0 0.0) #c(0d0 -0d0)))
+(list (imagpart (tan #c(1d0 1000d0))) (realpart (tanh #c(-1000d0 1d0))) (plusp (sinh 710d0)) (minusp (sinh -710d0)))
+(mapcar (lambda (f) (type-of (imagpart (funcall f #c(1/3 1/4))))) '(sin cos tan sinh cosh tanh))
