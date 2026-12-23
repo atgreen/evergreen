@@ -12,11 +12,9 @@
     (destructuring-bind (&key (type (getf inherited :type t))
                           (read-only (getf inherited :read-only)))
         options
-      (unless (member read-only '(t nil))
-        (error "Expected a literal boolean for :READ-ONLY in ~S" spec))
       (when (and (not read-only) (getf inherited :read-only))
         (error "Cannot make inherited slot ~S writable" name))
-      (list :name name :init init :type type :read-only read-only))))
+      (list :name name :init init :type type :read-only (not (null read-only))))))
 
 (defun structure-slots (parent overrides local)
   ;; Each parent's slots remain a prefix, even with child overrides.
@@ -111,7 +109,8 @@ target names to preceding plans. No defaults run at definition time."
                   ((member key '(:conc-name :predicate :copier))
                    (unless (and (null (cdr args))
                                 (or (symbolp (car args))
-                                    (and (eq key :conc-name) (stringp (car args)))))
+                                    (and (eq key :conc-name)
+                                         (or (stringp (car args)) (characterp (car args))))))
                      (error "Invalid ~S option ~S" key args))
                    (push (cons key args) settings))
                   (t (error "Unsupported structure option ~S" key)))))
