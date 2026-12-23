@@ -523,7 +523,7 @@
   object)
 
 ;;; The standard SHARED-INITIALIZE method (CLHS 7.1.4): each slot takes
-;;; its leftmost initarg; otherwise a local slot in SLOT-NAMES (T for
+;;; its leftmost initarg; otherwise a local or shared slot in SLOT-NAMES (T for
 ;;; all) that is unbound takes its initform.
 (defun %standard-shared-initialize (next object slot-names &rest args)
   (declare (ignore next))
