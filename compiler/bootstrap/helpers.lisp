@@ -1310,6 +1310,7 @@
                 (world-input-package w))
         (import (list (intern "%INPUT-P" (world-input-package w)) (intern "%SEND-FILE" (world-input-package w)) (intern "%INPUT-BINARY" (world-input-package w)) (intern "%INPUT-MID-LINE" (world-input-package w))) (world-stream-package w))
         (import (intern "%STREAM-ENDPOINT" pkg) (world-stream-package w))
+        (import (intern "%BASE-OUTPUT-P" (world-stream-package w)) (world-input-package w))
         ;; Arrays of rank other than one belong to the vector library.
         (let ((vector (world-vector-package w)))
           (import (list (intern "%ARRAY-P" vector) (intern "%MD-TYPEP" vector)) (world-mop-package w))

@@ -230,6 +230,7 @@
                   (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages) (intern "%EMBEDDED-ENTRY" packages)) inputs)
     (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
+    (import (intern "%BASE-OUTPUT-P" streams) inputs)
     ;; Arrays of rank other than one belong to the vector library.
     (import (list (intern "%ARRAY-P" library) (intern "%MD-TYPEP" library)) mop)
     (import (intern "%ARRAY-P" library) packages)

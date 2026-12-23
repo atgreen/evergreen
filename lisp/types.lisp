@@ -50,7 +50,8 @@
   (cond ((eq type '*) '*)
         ((null type) nil)
         ((member type '(double-float long-float)) 'double-float)
-        ((member type '(character base-char standard-char extended-char)) 'character)
+        ((member type '(base-char standard-char)) 'base-char)
+        ((member type '(character extended-char)) 'character)
         ((%ctype-int-subtypep type 'bit) 'bit)
         ((%ctype-int-subtypep type '(unsigned-byte 8)) '(unsigned-byte 8))
         ((%ctype-int-subtypep type '(unsigned-byte 16)) '(unsigned-byte 16))
@@ -69,7 +70,7 @@
                      simple)))
 
 (defun %ctype-string (element simple)
-  (%ctype-array (if (eq element 'base-char) 'character element) '(*) simple))
+  (%ctype-array element '(*) simple))
 
 (defun %complex-mask (part)
   (case (if (eq part '*) 'real (upgraded-complex-part-type part))
@@ -138,6 +139,7 @@
        (let ((shape (list (if args (car args) '*)))
              (simple (eq head 'simple-string)))
          (%ctype-union (%ctype-array 'character shape simple)
+                       (%ctype-array 'base-char shape simple)
                        (%ctype-array nil shape simple))))
       (bit-vector (%ctype-array 'bit (list (if args (car args) '*)) nil))
       (simple-bit-vector (%ctype-array 'bit (list (if args (car args) '*)) t))

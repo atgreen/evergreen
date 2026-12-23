@@ -632,7 +632,8 @@
   (when (%gray-stream-p stream)
     (return-from %stream-element-type (%gray :element-type stream)))
   (let ((width (and (%input-p stream) (%input-binary stream))))
-    (cond ((null width) 'character)
+    (cond ((%base-output-p stream) 'base-char)
+          ((null width) 'character)
           ((eql width 1) '(unsigned-byte 8))
           (t (list (if (minusp width) 'signed-byte 'unsigned-byte) (* 8 (abs width)))))))
 

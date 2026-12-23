@@ -1476,6 +1476,21 @@ impl Objects {
         place_instance(self, layout, count, slots)
     }
 
+    pub(crate) fn base_string(&mut self, len: usize, byte: u8) -> Option<usize> {
+        let logical = u32::try_from(2 + len.div_ceil(8)).ok()?;
+        if logical & LITERAL_STRING_SIZE != 0 {
+            return None;
+        }
+        let head = header(LATIN1_STRING_LAYOUT, logical).ok()? as usize;
+        if let Some(value) = self.place((logical as usize).div_ceil(2), HEAP_TAG, |blocks| {
+            blocks[0] = Block([head, len << 1]);
+            blocks[1..].fill(Block([usize::from_ne_bytes([byte; 8]); 2]));
+        }) {
+            return Some(value);
+        }
+        self.insert(Object::String(PackedString::base(len, byte)?))
+    }
+
     pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
         if let Some(value) = place_filled_string(self, len, ch) {
             return Some(value);

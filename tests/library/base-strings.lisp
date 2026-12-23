@@ -1,0 +1,16 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(defun width-of (s) (array-element-type s))
+(defun as-base (s) (coerce s 'base-string))
+(defun try-base-store (s c) (handler-case (setf (char s 0) c) (type-error () :type-error)))
+(list (upgraded-array-element-type 'base-char) (upgraded-array-element-type 'standard-char) (upgraded-array-element-type 'extended-char))
+(let ((s (as-base "abcdef"))) (list (type-of s) (typep s 'simple-base-string) (typep s '(vector character)) (typep s '(vector base-char)) (try-base-store s #\λ) s))
+(let ((s (make-array 19 :element-type 'base-char :initial-element #\z))) (setf (schar s 15) #\a (char s 16) #\b (aref s 18) #\c) (list s (width-of s) (equal s "zzzzzzzzzzzzzzzabzc")))
+(let ((s (as-base "abcz"))) (mapcar #'width-of (list (subseq s 1) (subseq s 1 1) (copy-seq s) (reverse s) (remove #\b s) (substitute #\a #\z s) (remove-duplicates s) (map 'base-string #'identity s) (concatenate 'base-string s "a"))))
+(let ((s (make-array 1 :fill-pointer 0 :adjustable t :element-type 'base-char))) (dotimes (i 18) (vector-push-extend #\z s)) (list (length s) (width-of s) (width-of (adjust-array s 36)) (typep s 'base-string)))
+(let* ((s (as-base "abcd")) (d (make-array 2 :element-type 'base-char :displaced-to s :displaced-index-offset 1))) (setf (char d 1) #\z) (list s (width-of d) (try-base-store d #\λ)))
+(let ((s (as-base "0123456789abcde"))) (replace s s :start1 2 :end2 13) s)
+(list (typep (make-string 3) 'base-string) (width-of (copy-seq "abc")) (width-of (as-base "abc")) (width-of (coerce (as-base "abc") '(vector character))))
+(handler-case (make-string 2 :element-type 'base-char :initial-element #\λ) (type-error () :type-error))
+(let ((s (with-output-to-string (out nil :element-type 'base-char) (dotimes (i 100) (write-string "test" out))))) (list (width-of s) (length s) (char s 398)))
+(let ((s (make-string-output-stream :element-type 'base-char))) (write-char #\x s) (list (type-of (get-output-stream-string s)) (type-of (get-output-stream-string s))))

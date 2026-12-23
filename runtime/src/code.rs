@@ -978,6 +978,9 @@ unsafe extern "C" fn allocate_vector_slow(
         (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
             objects.octets(size >> 1, (initial >> 1) as u8)
         }
+        (7, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
+            objects.base_string(size >> 1, (initial >> 1) as u8)
+        }
         (6, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 131070 => {
             objects.u16s(size >> 1, (initial >> 1) as u16)
         }

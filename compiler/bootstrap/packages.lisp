@@ -502,7 +502,7 @@
               (lambda (dimensions &rest options &key element-type &allow-other-keys)
                 (dolist (type '(character base-char standard-char extended-char bit))
                   (when (eq element-type (standard-name s (symbol-name type)))
-                    (setf (getf options :element-type) (if (eq type 'bit) 'bit 'character))))
+                    (setf (getf options :element-type) type)))
                 (apply #'make-array dimensions options)))
       (helper "MAKE-STRING-OUTPUT-STREAM" #'make-string-output-stream)
       (helper "GET-OUTPUT-STREAM-STRING" #'get-output-stream-string)
