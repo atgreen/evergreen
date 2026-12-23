@@ -105,25 +105,33 @@
                                  (let ((,var (car ,args))) ,@(definition-body body))))
                            (t `(,apply (lambda ,parameters ,@body) ,args)))
                      cases)))
-    (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
+    (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")
+                           (standard-name s "WARN") (standard-name s "CERROR")))
       ;; The cold dispatcher knows only conditions in the image. Resident
       ;; MAKE-CONDITION also resolves classes installed by loaded files.
       ;; Evaluate the datum and arguments once, before associating restarts.
       (let* ((c (gensym)) (datum (gensym)) (initargs (gensym))
-             (default (if (eq op (standard-name s "ERROR"))
-                          "SIMPLE-ERROR" "SIMPLE-CONDITION"))
+             (control (when (eq op (standard-name s "CERROR")) (gensym)))
+             (actuals (if control (cddr expression) (cdr expression)))
+             (default (cond ((eq op (standard-name s "SIGNAL")) "SIMPLE-CONDITION")
+                            ((eq op (standard-name s "WARN")) "SIMPLE-WARNING")
+                            (t "SIMPLE-ERROR")))
              (coerce-form `(,(condition-symbol s "%COERCE-CONDITION")
                             ,datum ,initargs ',(standard-name s default))))
         (setf expression
-              `(let* ((,datum ,(second expression))
-                      (,initargs (list ,@(cddr expression)))
+              `(let* (,@(when control `((,control ,(second expression))))
+                      (,datum ,(car actuals))
+                      (,initargs (list ,@(cdr actuals)))
                       (,c ,(if (world-resident (session-world s))
                                `(if (symbolp ,datum)
                                     (apply (function ,(standard-name s "MAKE-CONDITION"))
                                            ,datum ,initargs)
                                     ,coerce-form)
                                coerce-form)))
-                 (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
+                 (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group
+                   ,(if control
+                        `(,(condition-symbol s "%CERROR-CONDITION") ,control ,c ,initargs)
+                        `(,op ,c)))))))
     ;; %RUN-RESTART throws the argument list to a fresh private tag.
     ;; Multiple clauses also need an index to select the body after unwind.
     (let* ((protected

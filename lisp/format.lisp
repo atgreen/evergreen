@@ -330,6 +330,7 @@
         ((%condition-p value)
          (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
            (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
+        ((and (not escape) (%restart-p value)) (%restart-text value))
         ((functionp value) (%function-text value))
         ((streamp value) "#<STREAM>")
         (t (%standard-object-text value escape base control radix))))

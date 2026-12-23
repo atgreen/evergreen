@@ -468,14 +468,8 @@
       (let ((out (symbol-value out)))
         (format out "~&~A~%Restarts:~%" text)
         (loop for r in restarts for i from 0
-              do (let ((report (%restart-report r)))
-                   (format out "  ~D: [~A] ~A~%" i (%restart-name r)
-                           (cond ((stringp report) report)
-                                 ((functionp report)
-                                  (let ((text (make-string-output-stream)))
-                                    (funcall report text)
-                                    (get-output-stream-string text)))
-                                 (t "")))))
+              do (format out "  ~D: [~A] ~A~%" i (%restart-name r)
+                         (if (%restart-report r) (%restart-text r) "")))
         (format out "Choose a restart, or press Enter to return to the top level: ")
         (finish-output out)
         (let* ((line (read-line (symbol-value in) nil ""))
@@ -497,6 +491,15 @@
 
 (defun %restarts () (%read-cell '*restarts* nil))
 (defun %associations () (%read-cell '*associations* nil))
+
+(defun %restart-text (restart)
+  (let ((report (%restart-report restart)))
+    (cond ((stringp report) report)
+          (report (let ((stream (make-string-output-stream)))
+                    (funcall report stream)
+                    (get-output-stream-string stream)))
+          ((%restart-name restart) (princ-to-string (%restart-name restart)))
+          (t "#<RESTART>"))))
 
 (defun %associated (restart condition)
   (let ((unrestricted t))
@@ -585,8 +588,10 @@
       (store-value (value) :report "Supply a replacement value." value))))
 
 (defun %cerror (continue-control datum &rest args)
-  (let ((condition (%coerce-condition datum args 'simple-error))
-        (text (apply #'format nil continue-control args)))
+  (%cerror-condition continue-control (%coerce-condition datum args 'simple-error) args))
+
+(defun %cerror-condition (continue-control condition args)
+  (let ((text (apply #'format nil continue-control args)))
     (restart-case (error condition)
       (continue () :report (lambda (stream) (write-string text stream)) nil))))
 

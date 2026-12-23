@@ -320,7 +320,7 @@
                 "%CHARACTER-TYPE-ERROR" "%CODE-TYPE-ERROR" "%SVREF-ERROR" "%AREF-ERROR" "%CHAR-ERROR" "%SCHAR-ERROR"
                 "%REAL-ERROR" "%LOGAND-ERROR" "%ADD-ERROR" "%SUB-ERROR" "%PRODUCT-ERROR" "%DIVIDE-ERROR" "%NUMERATOR-ERROR" "%DENOMINATOR-ERROR"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
-                "%NEW-RESTART" "%COERCE-CONDITION"
+                "%NEW-RESTART" "%COERCE-CONDITION" "%CERROR-CONDITION"
                 ;; Called from the MOP library.
                 "%RESTART-P" "%PROGRAM-ERROR"
                 ;; Called at the base of EGCL-PRIM::%CALL-ON-WORKER.

@@ -1239,7 +1239,8 @@
          (when loadp (register-method s (second form) (cddr form) nil))))
       ((and (world-condition-package w) (eq op (standard-name s "DEFINE-CONDITION")))
        (check-new-type-name s (second form))
-       (register-condition s form loadp (and mode (session-helper-installer s))))
+       (register-condition s form loadp (and mode (session-helper-installer s)))
+       (second form))
       ((and (eq op (standard-name s "DEFSTRUCT")) (structure-printer-option (second form)))
        ;; :PRINT-FUNCTION and :PRINT-OBJECT become a PRINT-OBJECT method
        ;; after the structure; without an argument, the default printer.

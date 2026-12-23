@@ -2084,6 +2084,16 @@ egcl-fiber:*pinned-blocking-action*
 (error-reason (make-condition 'child-error :reason 17))
 """)
     assert output == ["T", "T", "42", "17"], output
+    # Combine a loaded condition with one defined in this session. Both
+    # parents contribute slots, and repeated construction reuses the class.
+    output = run("""(load "parent.fasl")
+(define-condition extra-error (error) ((detail :initarg :detail :reader error-detail)))
+(let* ((spec '(and parent-error extra-error)) (c (make-condition spec :detail 9 :reason 5)))
+  (list (typep c spec) (error-reason c) (error-detail c) (princ-to-string c)
+        (eq (class-of c) (class-of (make-condition spec)))))
+(typep (make-condition '(or extra-error type-error)) '(or extra-error type-error))
+""")
+    assert output == ["T", "EXTRA-ERROR", '(T 5 9 "Reason 5" T)', "T"], output
     # Defaults are computed at construction, including after a FASL
     # round trip. The subclass wins and explicit NIL suppresses a thunk.
     defaults = work / "defaults.lisp"
