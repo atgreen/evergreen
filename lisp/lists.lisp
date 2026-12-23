@@ -21,20 +21,24 @@
     (cdr head)))
 
 (defun %map-tails (mode fn first more)
-  (let* ((lists (cons first more)) (head (cons nil nil)) (tail head))
+  (let* ((lists (cons first more)) (head (cons nil nil)) (tail head) (pending nil))
     (loop while (%all-consp lists) do
       (let ((value (apply fn lists)))
         (if (eq mode :collect)
             (setf tail (%write-cdr tail (list value)))
-            (if (and (eq mode :nconc) (consp value))
-                (progn (%write-cdr tail value)
-                       (setf tail (%last value))))))
+            (when (eq mode :nconc)
+              ;; NCONC leaves its last argument untouched, even an atom.
+              (when pending
+                (%write-cdr tail pending)
+                (setf tail (%last pending)))
+              (setf pending value))))
       (setf lists (%cdrs lists)))
     ;; A list argument ends in NIL: an atom or dotted tail is an error.
     (loop while lists do
       (unless (listp (car lists))
         (error 'type-error :datum (car lists) :expected-type 'list))
       (setf lists (cdr lists)))
+    (when (eq mode :nconc) (%write-cdr tail pending))
     (if (eq mode :side) first (cdr head))))
 
 (defun %maplist (fn first &rest more) (%map-tails :collect fn first more))
@@ -42,13 +46,7 @@
 (defun %mapcon (fn first &rest more) (%map-tails :nconc fn first more))
 
 (defun %mapcan (fn first &rest more)
-  (let* ((head (cons nil nil)) (tail head) (values (%map-lists t fn first more)))
-    (loop while values do
-      (when (consp (car values))
-        (%write-cdr tail (car values))
-        (setf tail (%last (car values))))
-      (setf values (cdr values)))
-    (cdr head)))
+  (%nconc-parts (%map-lists t fn first more)))
 
 ;;; Shared :TEST / :TEST-NOT protocol. KEY applies only to VALUE.
 (defun %test-match (item value key test negate)
@@ -76,6 +74,7 @@
   (loop while (consp list) do
     (setf tail (cons (car list) tail))
     (setf list (cdr list)))
+  (when list (error 'type-error :datum list :expected-type 'list))
   tail)
 
 (defun %tailp (object list)
@@ -85,7 +84,8 @@
   (eql object list))
 
 (defun %nbutlast (list &optional (n 1))
-  (%require (typep n '(integer 0 4611686018427387903)))
+  (%require (and (listp list) (typep n '(integer 0 *))))
+  (when (typep n 'bignum) (return-from %nbutlast nil))
   (let ((length 0) (cells list))
     (loop while (consp cells) do
       (setf length (+ length 1))
@@ -101,11 +101,13 @@
       (let ((entry (car alist)))
         (setf tail (%write-cdr tail (list (if (consp entry) (cons (car entry) (cdr entry)) entry)))))
       (setf alist (cdr alist)))
-    (%write-cdr tail alist)
+    (when alist (error 'type-error :datum alist :expected-type 'list))
     (cdr head)))
 
 (defun %get-properties (plist indicators)
-  (loop while (consp plist) do
+  (loop while plist do
+    (unless (and (consp plist) (consp (cdr plist)))
+      (error 'type-error :datum (if (consp plist) (cdr plist) plist) :expected-type 'cons))
     (when (%member (car plist) indicators :test (lambda (a b) (eq a b)))
       (return-from %get-properties (values (car plist) (car (cdr plist)) plist)))
     (setf plist (cdr (cdr plist))))
@@ -114,8 +116,10 @@
 ;;; Association lists. NIL entries are skipped.
 (defun %assoc-scan (pred alist key cdr-side negate)
   (loop while alist do
+    (unless (consp alist) (error 'type-error :datum alist :expected-type 'list))
     (let ((entry (car alist)))
-      (when (consp entry)
+      (when entry
+        (unless (consp entry) (error 'type-error :datum entry :expected-type 'list))
         (let* ((field (if cdr-side (cdr entry) (car entry)))
                (hit (funcall pred (if key (funcall key field) field))))
           (when (if negate (not hit) hit)
@@ -225,7 +229,7 @@
     (let ((v (if key (funcall key x) x)))
       (dolist (entry alist (values nil nil))
         (when (consp entry)
-          (let ((hit (funcall test (car entry) v)))
+          (let ((hit (funcall test v (car entry))))
             (when (if negate (not hit) hit)
               (return-from nil (values (cdr entry) t)))))))))
 
