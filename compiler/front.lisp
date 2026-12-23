@@ -3440,12 +3440,14 @@ slots. Assign each ID before following any edge, including backedges."
                    (when flag
                      (push flag bindings)
                      (push present sources))))
+               (unless (= (length bindings) (length (remove-duplicates bindings)))
+                 (error "Duplicate parameter in ~S" args))
+               ;; &AUX introduces sequential LET* bindings. Each one may
+               ;; shadow a parameter or an earlier auxiliary variable.
+               (dolist (spec (cdr aux))
+                 (check-var (if (consp spec) (car spec) spec)))
                (setf bindings (nreconc bindings (cdr aux)))
-               (let ((names (loop for spec in bindings
-                                  collect (check-var (if (consp spec) (car spec) spec))))
-                     (cleanup (binding-specials body bindings)))
-                 (unless (= (length names) (length (remove-duplicates names)))
-                   (error "Duplicate parameter in ~S" args))
+               (let ((cleanup (binding-specials body bindings)))
                  (binding-body (list* 'let* bindings body) outer-vars
                                (if cleanup :save :return) (nreverse sources) (or local-name (not nested)))
                  (when cleanup (emit :return-saved)))))

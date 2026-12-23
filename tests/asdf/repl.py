@@ -1072,6 +1072,14 @@ egcl-ext:*loop-final-index*
         "FB-M", "(T NIL)", "FB-M", "NIL", "NIL", ":MALFORMED",
     ]
 
+    # Each auxiliary initializer sees the previous binding of its name.
+    assert run("""
+((lambda (x &aux x) x) 42)
+((lambda (x &aux (y (1+ x)) (x (1+ y)) (x (+ x y))) (list x y)) 1)
+(defun aux-flag (&optional (x 0 p) &aux (p (if p (+ x 1) :absent))) p)
+(list (aux-flag) (aux-flag 41))
+""") == ["NIL", "(5 2)", "AUX-FLAG", "(:ABSENT 42)"]
+
     # Empty rest lists must not consume an outer values packet. Cover
     # both register and stack argument prefixes, and a separate key drain.
     assert run("""
