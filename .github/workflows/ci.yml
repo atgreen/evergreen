@@ -18,6 +18,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  ansi:
+    name: ANSI suite (Linux x86-64, LOOP final index last)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build EGCL and fetch the ANSI test repository
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl
+          cargo fetch --locked
+          make build
+          git clone --no-checkout https://gitlab.common-lisp.net/ansi-test/ansi-test.git ~/git/ansi-test
+
+      - name: Evaluate isolated chapters with RT argument expansion
+        run: python3 tests/ansi.py --expanded --loop-final-index last
+
+      - name: Compile all chapters together
+        run: python3 tests/ansi.py --compile --combined --loop-final-index last
+
+      - name: Save failing ANSI logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ansi-logs
+          path: build/ansi-*/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
   bootstrap:
     name: Bootstrap and native execution (Linux x86-64)
     runs-on: ubuntu-24.04
