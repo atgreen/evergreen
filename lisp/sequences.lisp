@@ -626,6 +626,7 @@
   (unless (listp xs)
     (error 'type-error :datum xs :expected-type 'list))
   (unless (typep n '(integer 0 4611686018427387903))
+    (when (typep n '(integer 0 *)) (return-from %last xs))
     (error 'type-error :datum n :expected-type '(integer 0)))
   (let ((lead xs))
     (loop while (and (consp lead) (not (eq n 0))) do
@@ -991,7 +992,9 @@
 
 ;;; As in Evergreen, only walk non-final arguments. The last one may
 ;;; be an atom, a shared tail or even a circular list.
-(defun %nconc (&rest parts)
+(defun %nconc (&rest parts) (%nconc-parts parts))
+
+(defun %nconc-parts (parts)
   (let ((head nil) (tail nil))
     (loop while (cdr parts) do
       (let ((part (car parts)))
@@ -1048,7 +1051,8 @@
     (dotimes (i (%size n) out) (push initial-element out))))
 
 (defun %butlast (xs &optional (n 1))
-  (%require (and (listp xs) (typep n '(unsigned-byte 62))))
+  (%require (and (listp xs) (typep n '(integer 0 *))))
+  (when (typep n 'bignum) (return-from %butlast nil))
   (let ((lead xs) (result nil))
     (loop while (not (eq n 0)) do
       (progn (unless (consp lead) (return-from %butlast nil))
