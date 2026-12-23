@@ -744,6 +744,8 @@ environment to lose. NIL for any other method."
      "%STANDARD-UPDATE-INSTANCE-METHOD" (t t t t))
     ;; Any initarg reaches it; its standard method takes &REST, so only
     ;; other methods' keywords become valid initargs (CLHS 7.1.2).
+    ("CHANGE-CLASS" (instance new-class) (0 :allow nil) "%CHANGE-CLASS-BY-NAME" (t symbol))
+    ("CHANGE-CLASS" (instance new-class) (0 :allow nil) "%CHANGE-CLASS-BY-CLASS" (standard-object standard-class))
     ("SHARED-INITIALIZE" (instance slot-names) (0 :allow nil) "%STANDARD-SHARED-INITIALIZE" (t t))
     ("UPDATE-INSTANCE-FOR-DIFFERENT-CLASS" (previous current) (0 :allow nil)
      "%STANDARD-UPDATE-FOR-DIFFERENT-CLASS" (t t))
@@ -758,16 +760,20 @@ environment to lose. NIL for any other method."
     ("PRINT-OBJECT" (object stream) (0 nil nil) "%STANDARD-PRINT-OBJECT" (t t))))
 
 (defun standard-generic-plans (s)
-  (loop for (name required signature method specs) in *standard-generic-rows*
-        collect (let ((plan (ensure-generic-plan s (standard-name s name) required signature t nil)))
-                  (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) specs)))
-                                (generic-plan-methods plan))
-                    (install-method-row s plan :primary (mop-symbol s method) specs
-                                        (if (eq (second signature) :allow)
-                                            (list (first signature) :rest nil)
-                                            signature)
-                                        nil))
-                  plan)))
+  (let ((plans nil))
+    (loop for (name required signature method types) in *standard-generic-rows*
+          for plan = (ensure-generic-plan s (standard-name s name) required signature t nil)
+          for specs = (mapcar (lambda (type) (standard-name s (symbol-name type))) types)
+          do (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) specs)))
+                           (generic-plan-methods plan))
+               (install-method-row s plan :primary (mop-symbol s method) specs
+                                   (if (eq (second signature) :allow)
+                                       (list (first signature) :rest nil)
+                                       signature)
+                                   nil))
+             ;; Multiple standard methods share one entry and dispatch state.
+             (pushnew plan plans))
+    (nreverse plans)))
 
 (defun emit-generic-entry (s plan)
   (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))

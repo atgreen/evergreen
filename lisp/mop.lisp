@@ -502,7 +502,7 @@
                           (loop for tail on args by #'cddr
                                 when (member (car tail) (second slot)) return (cdr tail)))))
       (cond (supplied (%write-slot object name (car supplied)))
-            ((and (third slot) (not (fourth slot))
+            ((and (third slot)
                   (or (eq slot-names t) (member name slot-names))
                   (not (%slot-boundp object name)))
              (%write-slot object name (funcall (third slot)))))))
@@ -679,7 +679,9 @@
                                  when (member (car tail) (second slot)) return (cdr tail))))
             (shared (fourth slot)))
         (if shared
-            (when supplied (setf (svref shared 1) (car supplied)))
+            (cond (supplied (setf (svref shared 1) (car supplied)))
+                  ((and (third slot) (eq (svref shared 1) '%unbound))
+                   (setf (svref shared 1) (funcall (third slot)))))
             (progn
               (setf (svref fields i) (car slot)
                     (svref fields (+ i 1)) (cond (supplied (car supplied))
@@ -732,8 +734,13 @@
         (%callable-wrapper (cons storage nil))
         storage)))
 
-(defun %change-class (object class &rest args)
-  (%change-instance-class object (if (%meta-p class) class (find-class class)) args))
+(defun %change-class-by-name (next object name &rest args)
+  (declare (ignore next))
+  (apply #'change-class object (find-class name) args))
+
+(defun %change-class-by-class (next object class &rest args)
+  (declare (ignore next))
+  (%change-instance-class object class args))
 
 (defun %typep (object type &optional environment)
   ;; A class object and a standard instance: test the instance's class.
@@ -1054,6 +1061,7 @@
         (loop while tail do
           (unless (cdr tail) (%program-error "Missing method keyword value"))
           (let ((key (car tail)))
+            (unless (symbolp key) (%program-error "Method keyword must be a symbol"))
             (cond ((eq key :allow-other-keys)
                    (unless override (setf override (cdr tail))))
                   ((not (or allow (member key (third signature))
@@ -1582,6 +1590,16 @@
          (name (if (and context (eq generic-function (car context)))
                    (cdr context)
                    (and names (gethash generic-function names)))))
+    ;; An early specializer mismatch can hide an arity error. Keep user
+    ;; NO-APPLICABLE-METHOD handlers in control, and distinguish the error
+    ;; when the standard method must report it.
+    (let ((state (%generic-state generic-function)))
+      (when state
+        (let ((required (length (cddr state))) (supplied (length arguments))
+              (signature (second state)))
+          (when (< supplied required) (%program-error "Too few method arguments"))
+          (when (and (null (second signature)) (> supplied (+ required (first signature))))
+            (%program-error "Too many method arguments")))))
     (error "No applicable method for ~S with arguments ~S" (or name generic-function) arguments)))
 
 ;;; No method applies to ARGS: call NO-APPLICABLE-METHOD, whose methods
