@@ -65,6 +65,19 @@
   (handler-case (find-symbol "ABC" :absent)
     (package-error (c) (package-error-package c))))
 
+(defun missing-designator ()
+  (let ((name (make-symbol "FOO")) (seen 0))
+    (values
+      (handler-case (funcall name (incf seen))
+        (undefined-function (c) (eq name (cell-error-name c))))
+      (handler-case (apply name (list (incf seen)))
+        (undefined-function (c) (eq name (cell-error-name c))))
+      (handler-case (multiple-value-call name (values (incf seen) 2))
+        (undefined-function (c) (eq name (cell-error-name c))))
+      (handler-case (apply 'no-such-callback (list (incf seen)))
+        (undefined-function (c) (eq 'no-such-callback (cell-error-name c))))
+      seen)))
+
 (defun intern-probe ()
   (let* ((name (make-string 2 :initial-element #\λ))
          (pkg (find-package :lp))

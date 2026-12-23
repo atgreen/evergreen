@@ -1119,7 +1119,7 @@ slots. Assign each ID before following any edge, including backedges."
       (cond ((eq name (standard-name s "ARRAY-TOTAL-SIZE")) (intern "%MD-TOTAL-SIZE" package))
             ((eq name (standard-name s "ROW-MAJOR-AREF")) (intern "%MD-ROW-MAJOR-AREF" package))))))
 
-(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot defer-pack local-links
+(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
@@ -1254,7 +1254,7 @@ slots. Assign each ID before following any edge, including backedges."
                                      (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
                                                 slots :primitive-slot primitive-slot :lift lift :nested t :local-name block-name
                                                 :defer-pack defer :local-links local-links
-                                                :helper-slot helper-slot :file-body file-body
+                                                :helper-slot helper-slot :resolve-symbols resolve-symbols :file-body file-body
                                                 :outer-vars bindings :outer-blocks blocks :outer-tags tags))
                                   (setf sources free child core internal labels)
                                   (values core (and defer free))))))
@@ -2895,6 +2895,16 @@ slots. Assign each ID before following any edge, including backedges."
                       (and (eq (car x) (standard-name s "FUNCALL"))
                            (cdr x) (not (call-name s x))))))
            (resolve-designator (target)
+             ;; Standalone user code has no resident resolver. Resolve a
+             ;; symbol after argument evaluation while its identity is still
+             ;; available to UNDEFINED-FUNCTION. The native miss code alone
+             ;; cannot supply CELL-ERROR-NAME to a handler.
+             (when resolve-symbols
+               (let ((done (gensym))
+                     (slot (slot-for (list (standard-name s "SYMBOL-FUNCTION")))))
+                 (emit :branch-nil (new :tag-test target (constant t) :symbol) done)
+                 (emit :copy target (new :call (cdr slot) target))
+                 (emit :label done)))
              ;; Both callers snapshot the designator in a private home.
              ;; A function is already callable. Preserve the helper lookup
              ;; and ordinary invocation errors for all other designators.
@@ -3094,6 +3104,10 @@ slots. Assign each ID before following any edge, including backedges."
                     (identity (eq name (standard-name s "VALUES")))
                     (build-list (eq name 'list))
                     (slot (and name (symbolp name) (not (or identity build-list))
+                               ;; A quoted symbol names a run-time binding.
+                               ;; An absent binding must not fail at link time.
+                               (not (and resolve-symbols (eq (car designator) 'quote)
+                                         (not (gethash name resolve-symbols))))
                                (slot-for (list name))))
                     (target (unless (or identity build-list slot)
                               (new :copy (expanded-expr designator vars))))
