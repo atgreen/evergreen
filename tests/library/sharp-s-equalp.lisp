@@ -24,3 +24,4 @@
   (list (gethash 1.0 h) (gethash 1d0 h) (gethash (list 2.0) h) (gethash 0.5 h)
         (gethash (expt 2.0d0 70) h) (gethash #c(1.0 0.0) h) (gethash 3 h) (gethash "KEY" h)
         (hash-table-count h)))
+(let ((p (read-from-string "#S(SS-PZ \"A\" 4 #\\B 8)"))) (list (ss-pz-a p) (ss-pz-b p)))

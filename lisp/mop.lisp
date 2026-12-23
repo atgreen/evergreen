@@ -77,9 +77,10 @@
       (error "#S: ~S is not a structure with a keyword constructor" name))
     (let ((args nil))
       (loop while plist do
-        (unless (and (cdr plist) (symbolp (car plist)))
+        (unless (and (consp plist) (consp (cdr plist))
+                     (or (symbolp (car plist)) (stringp (car plist)) (characterp (car plist))))
           (error "#S: malformed slot list for ~S" name))
-        (setf args (list* (second plist) (intern (symbol-name (car plist)) "KEYWORD") args)
+        (setf args (list* (second plist) (intern (string (car plist)) "KEYWORD") args)
               plist (cddr plist)))
       (apply (sixth row) (nreverse args)))))
 
