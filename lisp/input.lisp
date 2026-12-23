@@ -48,7 +48,7 @@
   (if (eq x :eof) (%eof stream errorp value) x))
 
 (defun %nonspace-p (ch)
-  (case ch
+  (case (or (%user-terminator-p ch) ch)
     ((#\Space #\Tab #\Newline #\Return #\Page) nil)
     (otherwise t)))
 
@@ -74,7 +74,9 @@
          (return-from %file-position (if last (%file-position last position) (if position t 0)))))
       (synonym-stream
        (return-from %file-position (%file-position (symbol-value (synonym-stream-symbol stream)) position)))
-      ((string-stream echo-stream concatenated-stream two-way-stream)
+      (string-stream
+       (return-from %file-position (unless position (%string-output-position stream))))
+      ((echo-stream concatenated-stream two-way-stream)
        (return-from %file-position nil))))
   (%check-open stream)
   (when (%input-standard stream) (return-from %file-position nil))
@@ -120,6 +122,14 @@
 
 ;;; Echo what was consumed. A peeked character is echoed when it is read.
 (defun %echo-element (stream operation kind errorp value)
+  ;; PEEK-CHAR consumes and echoes skipped characters only.
+  (when (and (eq operation :peek) kind)
+    (loop
+      (let ((ch (%peek-char nil (echo-stream-input-stream stream) nil)))
+        (unless ch (return-from %echo-element (%eof stream errorp value)))
+        (when (or (eq kind ch) (and (eq kind t) (%nonspace-p ch)))
+          (return-from %echo-element ch))
+        (%echo-element stream :char nil t nil))))
   (let* ((in (echo-stream-input-stream stream))
          (x (case operation
               (:peek (%peek-char kind in nil))
@@ -128,6 +138,7 @@
     (cond ((null x) (%eof stream errorp value))
           ((eq operation :peek) x)
           ((eq operation :byte) (write-byte x (echo-stream-output-stream stream)) x)
+          ((%echo-replay stream nil) x)
           (t (write-char x (echo-stream-output-stream stream)) x))))
 
 (defun %joined-element (stream operation kind errorp value)
@@ -272,13 +283,13 @@
 
 (defun %peek-nonspace-from (stream errorp value)
   (let ((ch (egcl-prim:try-stream-char :buffer-nonspace stream)))
-    (when ch (return-from %peek-nonspace-from ch)))
+    (when (and ch (%nonspace-p ch)) (return-from %peek-nonspace-from ch)))
   (%peek-char-from t stream errorp value))
 
 (defun %peek-char-from (kind stream errorp value)
   (let ((ch (egcl-prim:try-stream-char :buffer-peek stream)))
     (when (and ch (or (null kind) (eq kind ch)
-                      (and (eq kind t) (> (char-code ch) 32))))
+                      (and (eq kind t) (%nonspace-p ch))))
       (return-from %peek-char-from ch)))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t))
@@ -528,11 +539,12 @@
     (unless (and (integerp limit) (<= start limit) (<= limit n))
       (error 'type-error :datum limit :expected-type (list 'integer start n)))
     (when (and (not (%input-p stream)) (%echo-p stream))
-      (loop while (< i limit) do
-        (let ((x (%read-char stream nil)))
-          (unless x (return-from %read-sequence i))
-          (if (listp seq) (setf (nth i seq) x) (setf (aref seq i) x))
-          (setf i (+ i 1))))
+      (let ((binary (subtypep (stream-element-type (echo-stream-input-stream stream)) 'integer)))
+        (loop while (< i limit) do
+          (let ((x (if binary (%read-byte stream nil) (%read-char stream nil))))
+            (unless x (return-from %read-sequence i))
+            (if (listp seq) (setf (nth i seq) x) (setf (aref seq i) x))
+            (setf i (+ i 1)))))
       (return-from %read-sequence i))
     (unless (%input-p stream)
       (loop while (< i limit) for inputs = (concatenated-stream-streams stream)
@@ -570,8 +582,10 @@
       (return-from %unread-char
         (if (%gray-stream-p in)
             (progn (%gray :unread-char in ch) nil)
-            (%unread-char ch (if (%echo-p in) (echo-stream-input-stream in)
-                                 (car (concatenated-stream-streams in)))))))
+            (if (%echo-p in)
+                (prog1 (%unread-char ch (echo-stream-input-stream in))
+                  (%echo-replay in t))
+                (%unread-char ch (car (concatenated-stream-streams in)))))))
     (let ((source (%input-source in)))
       (%check-character-input in)
       (if (integerp source)
@@ -603,8 +617,14 @@
     (cond ((%gray-stream-p in) (if (%gray :listen in) t nil))
           ((and (not (%input-p in)) (%echo-p in)) (%listen (echo-stream-input-stream in)))
           ((not (%input-p in))
-           (let ((inputs (concatenated-stream-streams in)))
-             (and inputs (%listen (car inputs)))))
+           ;; Advance only past sources known to have reached EOF.
+           ;; A live terminal with no input ready still owns the next read.
+           (loop for inputs = (concatenated-stream-streams in)
+                 while inputs for first = (car inputs)
+                 do (when (%listen first) (return t))
+                    (unless (and (%input-p first) (not (%input-standard first)))
+                      (return nil))
+                    (%advance-input in)))
           ((%input-standard in) (eq (%stdin-ready in) :ready))
           ((integerp (%input-source in))
            (if (%file-char in t nil nil) t nil))
@@ -651,7 +671,8 @@
   (when (%gray-stream-p stream)
     (return-from %stream-element-type (%gray :element-type stream)))
   (let ((width (and (%input-p stream) (%input-binary stream))))
-    (cond ((%base-output-p stream) 'base-char)
+    (cond ((eq (%base-output-p stream) :empty) nil)
+          ((%base-output-p stream) 'base-char)
           ((null width) 'character)
           ((eql width 1) '(unsigned-byte 8))
           (t (list (if (minusp width) 'signed-byte 'unsigned-byte) (* 8 (abs width)))))))
