@@ -176,6 +176,7 @@
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil) (entry nil) (serial 0) (source-session s)
+        (seen-generics nil)
         (startup (public-package-names (session-world s)))
         (start-package (public-package-name (session-world s) (world-current (session-world s))))
         (world (session-world s)))
@@ -221,9 +222,26 @@
                (let ((name (private-name "INIT")))
                  (push (list name) initializers)
                  (list (standard-name s "DEFUN") name nil body)))
+             (register-plan (plan)
+               ;; The dispatch entry and MOP must share one literal root.
+               (let ((name (generic-plan-name plan)))
+                 (define (initializer
+                          `(,(mop-symbol s "%REGISTER-GENERIC")
+                            (function ,(or (library-binding s name) name))
+                            ',(generic-plan-state plan) ',name
+                            ',(generic-plan-lambda-list plan)) nil))))
              (accept (form id)
                ;; The file driver consumes each action immediately.
                (setf (aref (session-actions s) (1- id)) nil)
+               ;; Plans are pushed as the source is read. Keep their
+               ;; position relative to class definitions and load forms,
+               ;; but wait for all method rows before emitting the roots.
+               (when (eq s source-session)
+                 (loop for tail = (world-generics world) then (cdr tail)
+                       until (or (null tail) (eq tail seen-generics))
+                       unless (standard-generic-name-p s (generic-plan-name (car tail)))
+                         do (push (cons :register (car tail)) initializers))
+                 (setf seen-generics (world-generics world)))
                (cond ((eq (car form) (standard-name s "DEFUN")) (define form))
                      ((eq (car form) (standard-name s "DEFPACKAGE"))
                       (define (initializer
@@ -291,7 +309,12 @@
                           (loader (library-binding s (standard-name s "LOAD")))
                           (compiler (library-binding s (standard-name s "COMPILE-FILE"))))
                       (if (not (or (gethash repl slots) (gethash loader slots) (gethash compiler slots)))
-                          (setf initializers (remove (standard-name s "DEFMACRO") initializers :key #'car))
+                          (let ((actions (reverse initializers)))
+                            (setf initializers nil)
+                            (dolist (action actions)
+                              (cond ((eq (car action) :register) (register-plan (cdr action)))
+                                    ((not (eq (car action) (standard-name s "DEFMACRO")))
+                                     (push action initializers)))))
                         (let ((source s) (current (world-current world))
                               (user-actions initializers)
                               (key (intern "LIBRARY-HELPER" (lookup-package world "EGCL-PRIM"))))
@@ -313,14 +336,9 @@
                                  (with-input-from-string (input (cold-resident-source))
                                    (process-source s input))
                                  (initialization-plan s)
-                                 ;; The entry and registrar share one literal root.
                                  (dolist (plan (world-generics world))
-                                   (let ((name (generic-plan-name plan)))
-                                     (define (initializer
-                                              `(,(mop-symbol s "%REGISTER-GENERIC")
-                                                (function ,(or (library-binding s name) name))
-                                                ',(generic-plan-state plan) ',name
-                                                ',(generic-plan-lambda-list plan)) nil))))
+                                   (when (standard-generic-name-p s (generic-plan-name plan))
+                                     (register-plan plan)))
                                  ;; The new resident session needs declarations,
                                  ;; including DEFVARs without initializers. The
                                  ;; values themselves stay in the saved cells.
@@ -352,9 +370,10 @@
                                                       start-package)) nil))
                                  (let ((register (intern "REGISTER-SOURCE-MACRO" (lookup-package world "EGCL.XC"))))
                                    (dolist (action (reverse user-actions))
-                                     (if (eq (car action) (standard-name s "DEFMACRO"))
-                                         (define (initializer (list register (list 'quote action)) nil))
-                                         (push action initializers)))))
+                                     (cond ((eq (car action) :register) (register-plan (cdr action)))
+                                           ((eq (car action) (standard-name s "DEFMACRO"))
+                                            (define (initializer (list register (list 'quote action)) nil)))
+                                           (t (push action initializers))))))
                             (setf s source (world-current world) current)))))
                     (setf entry (find-symbol "MAIN" (world-current world)))
                     (let ((main (gethash entry slots)))
