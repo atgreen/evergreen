@@ -854,7 +854,15 @@ environment to lose. NIL for any other method."
   (class-precedence name bases
                     (lambda (base) (unless (eq base t) (funcall direct base)))))
 
-(defun register-class (s form now loadp env)
+;;; Preserve the diagnostic when the target condition library is available.
+(defun definition-error (s control &rest arguments)
+  (let ((report (and (world-condition-package (session-world s))
+                     (gethash (condition-symbol s "%PROGRAM-ERROR") (session-helpers s)))))
+    (if report
+        (funcall report (apply #'format nil control arguments))
+        (error 'program-error))))
+
+(defun class-definition-forms (s form nested)
   (destructuring-bind (op name parents slots &rest options) form
     (declare (ignore op))
     (let* ((w (session-world s))
@@ -865,20 +873,25 @@ environment to lose. NIL for any other method."
            (standard-metaclasses (list (standard-name s "STANDARD-CLASS")
                                        (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS")))
            ;; Options a user metaclass gives meaning to (AMOP 5.4.2).
-           (class-options nil) (user-metaclass nil))
+           (class-options nil) (class-keys nil) (user-metaclass nil))
       (unless (and name (symbolp name)
                    ;; A running image redefines a class (CLHS 4.3.6).
                    (or (not prior) (world-resident w))
                    (= (length bases) (length (remove-duplicates bases))))
-        (error "Invalid or duplicate class ~S" name))
+        (definition-error s "Invalid or duplicate class ~S" name))
       (dolist (option options)
+        (unless (and (consp option) (not (member (car option) class-keys)))
+          (definition-error s "Invalid or duplicate class option ~S" option))
+        (push (car option) class-keys)
         (case (car option)
-          (:documentation)
+          (:documentation
+           (unless (and (= (length option) 2) (stringp (second option)))
+             (definition-error s "Invalid class documentation ~S" option)))
           (:metaclass
            ;; A running image can use a user metaclass; it checks the class.
            (unless (and (= (length option) 2) (not metaclass) (symbolp (second option))
                         (or (member (second option) standard-metaclasses) (world-resident w)))
-             (error "Unsupported class option ~S" option))
+             (definition-error s "Unsupported class option ~S" option))
            (setf metaclass (second option)
                  user-metaclass (not (member (second option) standard-metaclasses))))
           (:default-initargs
@@ -889,25 +902,28 @@ environment to lose. NIL for any other method."
              (push key default-keys)
              (push `(cons ',key (function (lambda () ,(second tail)))) defaults)))
           (otherwise
-           (unless (and (consp option) (keywordp (car option)) (not (assoc (car option) class-options)))
-             (error "Unsupported class option ~S" option))
+           (unless (keywordp (car option))
+             (definition-error s "Unsupported class option ~S" option))
            (push option class-options))))
       (when (and class-options (not user-metaclass))
-        (error "Unsupported class option ~S" (first class-options)))
+        (definition-error s "Unsupported class option ~S" (first class-options)))
       (dolist (slot slots)
         (let* ((field (if (consp slot) (car slot) slot))
                (attrs (and (consp slot) (cdr slot)))
-               (keys nil) (init nil) (allocation nil)
+               (keys nil) (init nil) (allocation nil) (singletons nil)
                (initform nil) (type t) (readers nil) (writers nil) (documentation nil)
                (extra nil))
           (unless (and (symbolp field) (not (member field seen)) (evenp (length attrs)))
-            (error "Invalid slot ~S" slot))
+            (definition-error s "Invalid slot ~S" slot))
           (push field seen)
           (loop for (key value) on attrs by #'cddr do
+            (when (member key '(:initform :allocation :documentation :type))
+              (when (member key singletons)
+                (definition-error s "Duplicate ~S for slot ~S" key field))
+              (push key singletons))
             (case key
               (:initarg (push value keys))
               (:initform
-               (when init (error "Duplicate initform for ~S" field))
                (setf init `(function (lambda () ,value)) initform value))
               ((:accessor :reader :writer)
                (unless (eq key :writer) (push value readers))
@@ -924,15 +940,17 @@ environment to lose. NIL for any other method."
                                `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))
                                field) methods))))
               (:allocation
-               (when allocation (error "Duplicate allocation for ~S" field))
                (unless (member value '(:class :instance))
-                 (error "Unsupported slot allocation ~S" value))
+                 (definition-error s "Unsupported slot allocation ~S" value))
                (setf allocation value))
-              (:documentation (setf documentation value))
+              (:documentation
+               (unless (stringp value) (definition-error s "Invalid documentation for slot ~S" field))
+               (setf documentation value))
               (:type (setf type value))
               (otherwise
                ;; A user metaclass's slot definitions take other options.
-               (unless (and user-metaclass (keywordp key)) (error "Unsupported slot option ~S" key))
+               (unless (and user-metaclass (keywordp key))
+                 (definition-error s "Unsupported slot option ~S" key))
                (setf extra (append extra (list key value))))))
           ;; The fifth element is what the MOP's slot definitions report.
           (push `(list ',field ',(nreverse keys) ,init ,(eq allocation :class)
@@ -941,18 +959,19 @@ environment to lose. NIL for any other method."
                          :documentation ,documentation :extra ,extra))
                 rows)))
       (let* ((forward nil)
-             (order (class-precedence name bases
-                      (lambda (base)
-                        (cond ((eq base root) (list t))
-                              ;; Gray stream classes are streams.
-                              ((eq base (standard-name s "STREAM")) (list t))
-                              ((eq base t) nil)
-                              (t (cdr (or (assoc base (world-class-plans w))
-                                          (image-class-plan s base)
-                                          (when (world-resident w)
-                                            (setf forward t)
-                                            (list base))
-                                          (error "Unknown superclass ~S" base))))))))
+             (order (unless nested
+                      (class-precedence name bases
+                        (lambda (base)
+                          (cond ((eq base root) (list t))
+                                ;; Gray stream classes are streams.
+                                ((eq base (standard-name s "STREAM")) (list t))
+                                ((eq base t) nil)
+                                (t (cdr (or (assoc base (world-class-plans w))
+                                            (image-class-plan s base)
+                                            (when (world-resident w)
+                                              (setf forward t)
+                                              (list base))
+                                            (definition-error s "Unknown superclass ~S" base)))))))))
              (resolver (when (world-resident w)
                          (intern "RESOLVE-CLASS-ORDER" (lookup-package w "EGCL.XC"))))
              (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',(unless forward order)
@@ -967,14 +986,32 @@ environment to lose. NIL for any other method."
                         ,@(when class-options
                             (list `',(loop for (key . values) in (reverse class-options)
                                            append (list key values)))))))
-        (if prior
-            (setf (cdr prior) bases)
-            (push (cons name bases) (world-class-plans w)))
-        (process-top-level s install now loadp env)
-        (dolist (method (nreverse methods))
-          (when (and now (session-helper-installer s))
-            (register-method s (first method) (second method) t (third method)))
-          (when loadp (register-method s (first method) (second method) nil (third method))))))))
+        (values install (nreverse methods) bases)))))
+
+(defun register-class (s form now loadp env)
+  (multiple-value-bind (install methods bases) (class-definition-forms s form nil)
+    (let* ((w (session-world s)) (name (second form))
+           (prior (assoc name (world-class-plans w))))
+      (if prior
+          (setf (cdr prior) bases)
+          (push (cons name bases) (world-class-plans w))))
+    (process-top-level s install now loadp env)
+    (dolist (method methods)
+      (when (and now (session-helper-installer s))
+        (register-method s (first method) (second method) t (third method)))
+      (when loadp (register-method s (first method) (second method) nil (third method))))))
+
+(defun nested-class-form (s form)
+  ;; Compile the initializer closures in the surrounding lexical environment.
+  ;; Resolve the parents and install accessors only when the definition runs.
+  (check-new-type-name s (second form))
+  (multiple-value-bind (install methods) (class-definition-forms s form t)
+    (if methods
+        `(,(standard-name s "PROG1") ,install
+          ,@(loop for (name tail) in methods
+                  collect (nested-method-form s (list* (standard-name s "DEFMETHOD") name tail))))
+        install)))
+
 ;;; DEFINE-METHOD-COMBINATION. Both forms register a function that takes
 ;;; the generic function, its applicable methods most specific first and
 ;;; the :METHOD-COMBINATION options, and returns the effective method.
