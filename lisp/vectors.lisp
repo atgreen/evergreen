@@ -3,6 +3,9 @@
 
 ;;; Layout 9. STORAGE is the immediate backing array. A NIL offset means
 ;;; owned storage, while displaced arrays may start at offset zero.
+;;; Native indexing follows STORAGE through vector descriptors. For a
+;;; non-vector parent keep (adjustable . parent) in the Lisp-only flag
+;;; slot so ARRAY-DISPLACEMENT can return the original array as well.
 (defstruct (%vector (:constructor %make (storage fill adjustable capacity offset))
                     (:copier nil))
   storage fill adjustable capacity offset)
@@ -21,9 +24,10 @@
 
 (defun %array-displacement (v)
   (%check-array v)
-  (when (%array-p v) (return-from %array-displacement (values nil 0)))
+  (when (%array-p v) (setf v (%md-storage v)))
   (if (and (%vector-p v) (%vector-offset v))
-      (values (%vector-storage v) (%vector-offset v))
+      (let ((flag (%vector-adjustable v)))
+        (values (if (consp flag) (cdr flag) (%vector-storage v)) (%vector-offset v)))
       (progn (array-total-size v) (values nil 0))))
 
 ;; Rank-one dimensions include storage beyond an active fill pointer.
@@ -237,7 +241,9 @@
 (defun %adjustable-array-p (v)
   (%check-array v)
   (cond ((%array-p v) (%md-adjustable v))
-        ((%vector-p v) (%vector-adjustable v))
+        ((%vector-p v)
+         (let ((flag (%vector-adjustable v)))
+           (if (consp flag) (car flag) flag)))
         (t (array-total-size v) nil)))
 
 (defun %array-has-fill-pointer-p (v)
@@ -269,7 +275,7 @@
          (storage (%vector-storage v)))
     (if (eq index (array-total-size v))
         (progn
-          (%require (%vector-adjustable v))
+          (%require (%adjustable-array-p v))
           (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
                  (size (+ index delta))
                  (next (cond ((stringp storage) (make-string size))
@@ -282,7 +288,8 @@
             (dotimes (i index) (setf (aref next i) (aref v i)))
             ;; Check the element before publishing either change.
             (setf (aref next index) value)
-            (setf (%vector-storage v) next (%vector-capacity v) size (%vector-offset v) nil)
+            (setf (%vector-storage v) next (%vector-capacity v) size (%vector-offset v) nil
+                  (%vector-adjustable v) t)
             (setf (%vector-fill v) (+ index 1))
             index))
         (%append-at v index value))))
@@ -314,23 +321,21 @@
       (when contents-p (%typed-initialize storage contents type))
       (return-from %displaced (%wrap storage fill adjustable))))
   (%require (not (or initial-p contents-p)))
-  ;; Displacing to an array of another rank shares its row-major storage.
-  (when (%array-p base) (setf base (%md-storage base)))
-  (%require (typep (- (- (array-total-size base) offset) size) '(integer 0 4294967293)))
-  (let ((actual (%array-element-type base))
-        (width (%storage-width type)))
-    (%require (or (eq type actual)
-                  (and (consp actual) (eql width (second actual)))
-                  (and (eq actual 'bit) (eq width 1))
-                  (and (eq actual 'character)
-                       (or (eq type 'base-char) (eq type 'standard-char)
-                           (eq type 'extended-char))))))
-  (%make base (when fill (if (eq fill t) size (%checked-fill size fill)))
-         (if adjustable t nil) size offset))
+  (let* ((md (%array-p base))
+         (storage (if md (%md-storage base) base))
+         (actual (%array-element-type storage))
+         (wanted (%upgraded-array-element-type type))
+         (flag (if adjustable t nil)))
+    (%require (typep (- (- (array-total-size storage) offset) size) '(integer 0 4294967293)))
+    (%require (or (eq wanted actual)
+                  (and (consp actual) (consp wanted)
+                       (eql (second wanted) (second actual)))))
+    (%make storage (when fill (if (eq fill t) size (%checked-fill size fill)))
+           (if md (cons flag base) flag) size offset)))
 
 ;; Indirect calls receive their arguments at runtime. Share storage,
 ;; displacement, contents and fill checks with compiled MAKE-ARRAY.
-(defun %make-array (dimensions &key (element-type t)
+(defun %make-array (dimensions &rest options &key (element-type t)
                                     (initial-element nil initial-p)
                                     (initial-contents nil contents-p)
                                     adjustable fill-pointer displaced-to
@@ -339,15 +344,7 @@
   ;; A call that reaches this function at run time, such as through
   ;; FUNCALL or the reader, may still ask for rank zero or several.
   (when (and (listp dimensions) (or (null dimensions) (cdr dimensions)))
-    (return-from %make-array
-      (cond (initial-p
-             (%make-md-array dimensions :element-type element-type :initial-element initial-element
-                                        :fill-pointer fill-pointer :displaced-to displaced-to))
-            (contents-p
-             (%make-md-array dimensions :element-type element-type :initial-contents initial-contents
-                                        :fill-pointer fill-pointer :displaced-to displaced-to))
-            (t (%make-md-array dimensions :element-type element-type
-                                          :fill-pointer fill-pointer :displaced-to displaced-to)))))
+    (return-from %make-array (apply #'%make-md-array dimensions options)))
   (let ((size (if (consp dimensions)
                   (progn (%require (null (cdr dimensions))) (car dimensions))
                   dimensions)))
