@@ -390,3 +390,21 @@
                                 (egcl-thread:make-thread
                                  (lambda () (handler-bind ((error (lambda (c) (invoke-restart (find-restart 'use-value c) 9))))
                                               (restart-case (error "y") (use-value (v) v))))))))
+
+;; SBCL parity relied on by bordeaux-threads: run-time TYPEP of the
+;; thread classes, the initial thread's name and JOIN-THREAD :DEFAULT.
+(defun typep-at-run-time (object type) (typep object type))
+(check "run-time-typep" (list (typep-at-run-time (egcl-thread:make-mutex) 'egcl-thread:mutex)
+                              (typep-at-run-time (egcl-thread:make-condition-variable) 'egcl-thread:condition-variable)
+                              (typep-at-run-time (egcl-thread:current-thread) 'egcl-thread:thread)
+                              (typep-at-run-time (egcl-thread:make-mutex) 'egcl-thread:condition-variable)
+                              (typep-at-run-time 42 'egcl-thread:thread)))
+(check "main-thread-name" (egcl-thread:thread-name (first (egcl-thread:all-threads))))
+(check "join-default" (let ((thread (egcl-thread:make-thread (lambda () (sleep 5)))))
+                        (sleep 0.1)
+                        (egcl-thread:terminate-thread thread)
+                        (multiple-value-list (egcl-thread:join-thread thread :default :failed))))
+(check "join-no-default" (let ((thread (egcl-thread:make-thread (lambda () (sleep 5)))))
+                           (sleep 0.1)
+                           (egcl-thread:terminate-thread thread)
+                           (egcl-thread:join-thread thread)))
