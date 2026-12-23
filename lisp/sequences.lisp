@@ -268,10 +268,10 @@
        (cond ((functionp seq) seq)
              ((and (consp seq) (eq (car seq) 'lambda))
               (values (funcall 'compile nil seq)))
-             ;; FDEFINITION reads the function cell and rejects names
-             ;; bound only as macros or special operators.
-             ((or (symbolp seq) (and (consp seq) (eq (car seq) 'setf)))
-              (fdefinition seq))
+             ;; FDEFINITION also exposes non-callable operator bindings.
+             ((symbolp seq)
+              (or (%read-function seq nil) (error 'undefined-function :name seq)))
+             ((and (consp seq) (eq (car seq) 'setf)) (fdefinition seq))
              (t (error 'type-error :datum seq :expected-type 'function)))))
     ((character base-char standard-char extended-char)
      (let ((ch (character seq)))

@@ -674,11 +674,22 @@
   (when (session-function-publisher s) (set name value))
   (setf (gethash name (session-constants s)) value))
 
+(defun document-variable (s name doc now loadp)
+  ;; Publish with the binding. A COMPILE-FILE action must wait for LOAD.
+  (when doc
+    (let* ((w (session-world s)) (kind (standard-name s "VARIABLE")))
+      (when now (store-target-documentation w name kind doc))
+      (when (and loadp (world-resident w))
+        (record-action s
+          (list :initialize
+                `(,(intern "%STORE-DOCUMENTATION" (world-package-library w)) ',name ',kind ,doc))))))
+  name)
+
 ;; A guarded definition publishes only when its enclosing branch runs.
 #+egcl
-(defun add-nested-constant (name value)
+(defun add-nested-constant (name value &optional doc)
   (install-target-constant (resident-session) name value)
-  name)
+  (document-variable (resident-session) name doc t nil))
 
 (defun install-definition (s form now loadp &optional standard-writer)
   (setf form (self-tail-definition s form))
@@ -765,7 +776,9 @@
                                   (list restore (list 'quote (if (consp name) (second name) name))
                                         (consp name))
                                   (1+ (length (session-actions s)))))))
-    (when loadp (record-action s form))))
+    (when loadp (record-action s form))
+    (when (eq op (standard-name s "DEFCONSTANT"))
+      (document-variable s name (second tail) now loadp))))
 
 ;;; True while a file unit, such as the bundled REPL's libraries or a
 ;;; --cold-file application, is compiled: its structures register at
@@ -855,10 +868,10 @@
     (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
 
 #+egcl
-(defun add-nested-variable (name)
+(defun add-nested-variable (name &optional doc)
   ;; DEFVAR of a bound variable, or without a value, only proclaims.
   (declare-target-special (resident-session) name)
-  name)
+  (document-variable (resident-session) name doc t nil))
 
 ;;; Defining macros that the front end processes only as top-level forms.
 ;;; Elsewhere, in a LET or through EVAL, they need top-level processing.
@@ -907,10 +920,10 @@
           (t (second form)))))
 
 #+egcl
-(defun add-nested-parameter (name value)
+(defun add-nested-parameter (name value &optional doc)
   (declare-target-special (resident-session) name)
   (set name value)
-  name)
+  (document-variable (resident-session) name doc t nil))
 
 (defun process-special-definition (s form now loadp env)
   (destructuring-bind (op name &optional (init nil supplied) (doc nil docp)) form
@@ -927,7 +940,8 @@
               (setf (gethash name table) (funcall (compile-helper s nil (list init) env))))))
       (when loadp
         (pushnew name (session-load-specials s))
-        (record-action s form)))))
+        (record-action s form))
+      (document-variable s name doc now loadp))))
 
 ;;; MAKE-LOAD-FORM (CLHS 3.2.4.4, #769). COMPILE-FILE cannot write a standard
 ;;; object or structure into a FASL, so each one found in a top-level form

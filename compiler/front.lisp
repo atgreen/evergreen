@@ -2144,7 +2144,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (expr `(,(intern (if (eq op (standard-name s "DEFCONSTANT"))
                                        "ADD-NESTED-CONSTANT" "ADD-NESTED-PARAMETER")
                                    (lookup-package (session-world s) "EGCL.XC"))
-                          ',name ,init) vars)))
+                          ',name ,init ,doc) vars)))
                ((and (consp x) (world-mop-package (session-world s))
                      (eq (car x) (standard-name s "DEFMETHOD")))
                 (expr (nested-method-form s x) vars))
@@ -2159,9 +2159,9 @@ slots. Assign each ID before following any edge, including backedges."
                   (let ((xc (lookup-package (session-world s) "EGCL.XC")))
                     (expr (if initp
                               `(if (boundp ',name)
-                                   (,(intern "ADD-NESTED-VARIABLE" xc) ',name)
-                                   (,(intern "ADD-NESTED-PARAMETER" xc) ',name ,init))
-                              `(,(intern "ADD-NESTED-VARIABLE" xc) ',name))
+                                   (,(intern "ADD-NESTED-VARIABLE" xc) ',name ,doc)
+                                   (,(intern "ADD-NESTED-PARAMETER" xc) ',name ,init ,doc))
+                              `(,(intern "ADD-NESTED-VARIABLE" xc) ',name ,doc))
                           vars))))
                ((and (consp x) (world-resident (session-world s))
                      (eq (car x) (standard-name s "DEFSTRUCT")))
@@ -2173,6 +2173,11 @@ slots. Assign each ID before following any edge, including backedges."
                ((and (consp x) (world-resident (session-world s))
                      (eq (car x) (standard-name s "DEFTYPE")))
                 (expr (runtime-type-form s x t) vars))
+               ((and (consp x) (world-resident (session-world s))
+                     (or (eq (car x) (standard-name s "DEFINE-SETF-EXPANDER"))
+                         (and (eq (car x) (standard-name s "DEFSETF"))
+                              (listp (third x)))))
+                (expr (nested-place-form s x) vars))
                ;; Other defining forms below top level run through EVAL,
                ;; which processes them as top-level forms. Their bodies
                ;; see the global environment, not enclosing lexicals.

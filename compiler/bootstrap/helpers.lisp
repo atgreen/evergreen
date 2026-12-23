@@ -1376,7 +1376,9 @@
                       (condition-symbol s "%RESTART-TEXT"))
                 (world-stream-package w))
         (import (intern "%CLOSE-OUTPUT" (world-stream-package w)) pkg))
-      (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
+      (import (list (intern "%WRITE-CDR" (world-package-library w))
+                    (intern "%READ-FUNCTION" (world-package-library w)))
+              (world-sequence-package w))
       ;; The shared reader asks the current readtable for user macros.
       (import (list (intern "%USER-READER-MACRO" (world-package-library w))
                     (intern "%USER-TERMINATOR-P" (world-package-library w)))

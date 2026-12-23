@@ -821,8 +821,20 @@
       (%release-mutex *publish-lock*)))
   name)
 
+(defun %operator-definition-p (name)
+  (and (symbolp name)
+       (or (special-operator-p name)
+           (and (%registry-macro-query *registry*)
+                (funcall (%registry-macro-query *registry*) name)))))
+
 (defun %fdefinition (name)
   (or (%read-function (%function-base name) (consp name))
+      ;; FDEFINITION and SYMBOL-FUNCTION may inspect these bindings.
+      ;; Never expose a macro expander as an ordinary callable.
+      (and (%operator-definition-p name)
+           (lambda (&rest args)
+             (declare (ignore args))
+             (error 'undefined-function :name name)))
       (error 'undefined-function :name name)))
 
 (defun %publish-symbol-macro (name expansion)
@@ -837,11 +849,7 @@
 
 (defun %fboundp (name)
   (let ((base (%function-base name)) (writer (consp name)))
-    (if (or (%read-function base writer)
-            (and (not writer)
-                 (or (special-operator-p base)
-                     (and (%registry-macro-query *registry*)
-                          (funcall (%registry-macro-query *registry*) base)))))
+    (if (or (%read-function base writer) (%operator-definition-p name))
         t nil)))
 
 (defun %fmakunbound (name)
