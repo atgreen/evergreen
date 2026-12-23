@@ -318,15 +318,21 @@
            (dotimes (i (length value)) (%send out (if (eql (aref value i) 1) "1" "0")))
            (%get-output-stream-string out)))
         ((vectorp value) (%object-text value escape base control radix))
+        ;; A user PRINT-OBJECT method on a condition class comes first.
+        ((and (%condition-p value) (fboundp '%user-print-method-p)
+              (funcall '%user-print-method-p value))
+         (%standard-object-text value escape base control radix))
+        ;; The built-in presentations below all use #<...>, which has
+        ;; no reader syntax. Report the actual object even when nested.
+        ((and escape *print-readably*
+              (or (hash-table-p value) (packagep value) (%condition-p value)
+                  (functionp value) (streamp value)))
+         (error 'print-not-readable :object value))
         ((hash-table-p value)
          (concatenate 'string "#<HASH-TABLE :TEST " (%text-op 1 (hash-table-test value) nil)
                       " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
         ((packagep value)
          (concatenate 'string "#<PACKAGE " (%quoted-text (package-name value)) ">"))
-        ;; A user PRINT-OBJECT method on a condition class comes first.
-        ((and (%condition-p value) (fboundp '%user-print-method-p)
-              (funcall '%user-print-method-p value))
-         (%standard-object-text value escape base control radix))
         ((%condition-p value)
          (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
            (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
