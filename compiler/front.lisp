@@ -2624,10 +2624,11 @@ slots. Assign each ID before following any edge, including backedges."
                         (named-call (list (intern "%PUT" hashes) key table default rhs) vars nil))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "BIT") (standard-name s "SBIT"))))
-                    (destructuring-bind (v i) (cdr place)
+                    ;; Snapshot even the last subscript before evaluating RHS.
+                    (let ((args (inputs (append (cdr place) (list rhs)) vars)))
                       (return-from expanded-expr-1
                         (library-call (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
-                                      (inputs (list v i rhs) vars)))))
+                                      (cons (car (last args)) (butlast args))))))
                   (when (and sequences (consp place) (eq (car place) (standard-name s "ELT")))
                     (destructuring-bind (seq index) (cdr place)
                       (return-from expanded-expr-1
