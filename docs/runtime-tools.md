@@ -234,6 +234,15 @@ definitions with the same name share the diagnostic vector. Switching
 between their method lists resets the counters and clears old receiver
 classes. These observations alone do not authorize speculative inlining.
 
+For a generated writer with a single standard primary accepting any
+new value, the dispatcher can cache the exact class and instance slot
+offset. Shared slots and obsolete layouts are excluded. On x86-64, T2
+can probe this cache at a two-argument SETF entry for fixnum values.
+It checks the current method list, signature, class, layout and slot
+bounds before updating either counter or changing the slot. The
+collector still sees the old slot value through the deletion barrier.
+On a miss the ordinary dispatcher sees both original arguments.
+
 For one required argument, the dispatcher can reuse the ordered
 applicable methods for up to eight class precedence lists. Each entry
 belongs to a specific method list. An EQL specializer anywhere in that

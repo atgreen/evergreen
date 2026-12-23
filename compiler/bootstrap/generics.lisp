@@ -710,6 +710,11 @@ environment to lose. NIL for any other method."
 (defun emit-initialization-state (s)
   ;; Layouts are numbered in declaration order, including source structures
   ;; that preceded the MOP. The live compiler needs this image's exact ID.
+  ;; EMIT-WRITER-ENTRY checks the obsolescence token directly.
+  (let ((slots (getf (gethash (mop-symbol s "%META") (session-layouts s)) :slots)))
+    (unless (and (eq (getf (nth 13 slots) :name) (mop-symbol s "LAYOUT"))
+                 (every (lambda (slot) (eq (getf slot :type) t)) slots))
+      (error "Incompatible private class layout")))
   (let* ((name (mop-symbol s "%INSTANCE"))
          (index (position name (session-layout-order s)))
          (slots (getf (gethash name (session-layouts s)) :slots)))
@@ -834,8 +839,11 @@ environment to lose. NIL for any other method."
                  (unless (eq key :writer)
                    (push (list value `(((,object ,name)) (,read ,object ',field)) field) methods))
                  (unless (eq key :reader)
+                   ;; Carry the physical slot name through the same FASL
+                   ;; action as a reader. Arity distinguishes the access.
                    (push (list (if (eq key :writer) value (list store value))
-                               `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))) methods))))
+                               `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))
+                               field) methods))))
               (:allocation
                (when allocation (error "Duplicate allocation for ~S" field))
                (unless (member value '(:class :instance))

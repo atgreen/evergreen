@@ -6,7 +6,10 @@
 (in-package #:egcl.xc)
 
 (defstruct range-analysis
-  thresholds checked-counters
+  ;; When a loop first sees a positive value and later sees zero,
+  ;; widen to zero before dropping all sign information. A subsequent
+  ;; negative value will still force another widening.
+  (thresholds '(0)) checked-arithmetic
   (edges (make-hash-table)) (inputs (make-hash-table))
   (safe (make-hash-table)) (constants (make-hash-table)))
 
@@ -84,18 +87,87 @@
                 (ash +fix-high+ (- bits)))
         bits))))
 
+(defun field-write-bounds (immediate)
+  (let ((desc (second immediate)))
+    (when (eq (first desc) :write) (second (first (third desc))))))
+
+(defun checked-field-bounds (immediate)
+  ;; A writer checks its input. A specialized reader checks the actual
+  ;; loaded value before publishing it, even when the layout is known.
+  (second (first (third (second immediate)))))
+
+(defun bounded-product-factor (value factor)
+  ;; For either sign, |x| <= 2^INTEGER-LENGTH(x). Leave one bit
+  ;; spare for the case where both negative endpoints are powers of
+  ;; two. This also keeps the compiler's endpoint arithmetic in range.
+  (when (and (integer-fact-p value) (integer-fact-p factor)
+             (= (car factor) (cdr factor)) (typep (car factor) '(signed-byte 32))
+             (<= (+ (max (integer-length (car value)) (integer-length (cdr value)))
+                    (integer-length (car factor))) 61))
+    (car factor)))
+
+(defun profiled-product-factor (inst)
+  (when (and (member (instruction-op inst) '(:rational-product :integer-product))
+             (instruction-before inst) (equal (instruction-tag-hint inst) '((0 0))))
+    (let ((n (literal-step (second (instruction-inputs inst)))))
+      (when (typep n '(signed-byte 32)) n))))
+
+(defun checked-product-range (value factor)
+  ;; The normal edge excludes overflow. Clip the input before
+  ;; multiplying so even the compiler's endpoints fit in a fixnum.
+  (let ((input (if (integer-fact-p value) value (fix-range))))
+    (cond ((zerop factor) (cons 0 0))
+          ((plusp factor)
+           (let ((lo (max (car input) (ceiling +fix-low+ factor)))
+                 (hi (min (cdr input) (floor +fix-high+ factor))))
+             (if (<= lo hi) (cons (* lo factor) (* hi factor)) (fix-range))))
+          (t
+           ;; Negating the most negative fixnum would overflow.
+           (let ((lo (max (car input) (ceiling +fix-high+ factor)))
+                 (hi (min (cdr input) (if (= factor -1) +fix-high+ (floor +fix-low+ factor)))))
+             (if (<= lo hi) (cons (* hi factor) (* lo factor)) (fix-range)))))))
+
+(defun bounded-shift-proof (value count)
+  ;; TRY-ASH itself returns NIL outside [-62,62]. For a mixed count,
+  ;; shift left by the maximum first, then back by MAX - COUNT.
+  ;; The intermediate must fit and the hardware count must not wrap.
+  (when (and (integer-fact-p value) (integer-fact-p count)
+             (<= -62 (car count) (cdr count) 62))
+    (let ((bias (max 0 (cdr count))))
+      (when (<= (max (integer-length (car value)) (integer-length (cdr value)))
+                (- 62 bias))
+        (cond ((not (minusp (car count))) :left)
+              ((<= (- bias (car count)) 63) (list :right bias)))))))
+
 (defun instruction-range (inst inputs analysis &optional checked)
   (let ((op (instruction-op inst)) (imm (instruction-immediate inst)))
     (when analysis (setf (gethash inst (range-analysis-inputs analysis)) inputs))
     (case op
       (:constant (check-type imm (signed-byte 63)) (cons imm imm))
       (:copy (first inputs))
+      (:field-inline
+       (let ((bounds (checked-field-bounds imm)))
+         (when bounds (fix-range (first bounds) (second bounds)))))
+      (:try-ash
+       (let ((value (first inputs)) (count (second inputs)))
+         (when (bounded-shift-proof value count)
+           (cons (ash (car value) (if (minusp (car value)) (cdr count) (car count)))
+                 (ash (cdr value) (if (minusp (cdr value)) (car count) (cdr count)))))))
       ;; The guard exits to T1 before the original call on any miss.
-      ;; A product has a signed overflow check. Only a masked result
-      ;; is known to be nonnegative.
+      ;; A product has a signed overflow check. For a conditional
+      ;; subtraction the bounded operands already prove a fixnum.
       (:word-inline (ecase (first (second imm))
                       (:logand (cons 0 (third (second imm))))
-                      (:rational-product (fix-range))))
+                      (:rational-product (fix-range))
+                      (:conditional-sub
+                       ;; The inline plan checks one nonnegative argument.
+                       ;; Below LIMIT the sum is unchanged, otherwise one
+                       ;; subtraction is enough to bound the high endpoint.
+                       (destructuring-bind (kind shift mask limit) (second imm)
+                         (declare (ignore kind))
+                         (let* ((high (second (aref (third imm) 0)))
+                                (sum (+ (ash high (- shift)) mask)))
+                           (cons 0 (if (< sum limit) sum (max (1- limit) (- sum limit)))))))))
       (:commit (fix-range))
       ;; A non-character takes the failure exit. Only a character
       ;; scalar reaches the normal successor, including after OSR.
@@ -105,16 +177,24 @@
       (:array-size (cons 0 +fix-high+))
       ;; The selector must emit GUARD-AREF for this layout hint.
       ;; All misses resume T1 before the read and cannot reach this use.
-      (:aref (when (and (instruction-before inst)
-                        (eql (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
-               (cons 0 255)))
+      (:aref (when (instruction-before inst)
+               (let ((layout (instruction-layout-hint inst)))
+                 (cond ((eql layout egcl.abi::+octet-vector-layout+) (cons 0 255))
+                       ((eql layout egcl.abi::+u16-vector-layout+) (cons 0 65535))))))
       ;; Both the inline fixnum path and KEY_OPERATION return the
       ;; unsigned 32-bit hash plus one, including the upper endpoint.
       (:key-call (when (key-hash-instruction-p inst) (cons 1 #x100000000)))
       (:vector-call (when (eq imm :length) (cons 0 +fix-high+)))
-      (:rational-product
-       (let* ((value (first inputs)) (bits (product-left-shift value (second inputs))))
-         (when bits (cons (ash (car value) bits) (ash (cdr value) bits)))))
+      ((:rational-product :integer-product)
+       (let* ((value (first inputs)) (factor (second inputs))
+              (bits (product-left-shift value factor)))
+         (if bits
+             (cons (ash (car value) bits) (ash (cdr value) bits))
+             (let ((n (bounded-product-factor value factor)))
+               (cond (n (let ((a (* n (car value))) (b (* n (cdr value))))
+                          (cons (min a b) (max a b))))
+                     ((and checked (gethash inst checked))
+                      (checked-product-range value (gethash inst checked))))))))
       (:ash-right
        ;; Right shift is monotone in the dividend. A larger count
        ;; increases negative results and decreases positive ones.
@@ -122,6 +202,15 @@
          (when (and value count (<= 0 (car count) (cdr count) 62))
            (cons (ash (car value) (- (if (minusp (car value)) (car count) (cdr count))))
                  (ash (cdr value) (- (if (minusp (cdr value)) (cdr count) (car count))))))))
+      ((:logior :logxor)
+       ;; Neither operation can introduce a bit above both operands.
+       ;; Negative fixnums stay in the signed domain. An unknown operand
+       ;; might be a bignum, so require both tags even for a literal mask.
+       (let ((a (first inputs)) (b (second inputs)))
+         (when (and (integer-fact-p a) (integer-fact-p b))
+           (if (or (minusp (car a)) (minusp (car b)))
+               (fix-range)
+               (fix-range 0 (ash +fix-high+ (- (integer-length (max (cdr a) (cdr b))) 62)))))))
       ((:add :sub :logand)
        (multiple-value-bind (range safe)
            (arithmetic-proof op (first inputs) (second inputs))
@@ -260,6 +349,12 @@
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
           (let ((group (and last (full-group-edge-p block last kind))))
             (cond
+              ;; A proved integer, including zero, is true in Lisp. The
+              ;; fallback arm of a successful TRY-ASH cannot contribute
+              ;; an arbitrary integer to the subsequent merge.
+              ((and last (eq (instruction-op last) :branch-nil)
+                    (eq kind :nil) (integer-fact-p (fact (first (instruction-inputs last)))))
+               nil)
               ;; An indexed vector or string access returns
               ;; only for 0 <= index < length. Even the largest tagged
               ;; length leaves room to increment the index once.
@@ -284,7 +379,7 @@
                    (dolist (input (instruction-inputs last))
                      (let ((range (fact input)))
                        (when (and range (= (car range) (cdr range))
-                                  (< (length (range-analysis-thresholds hints)) 4))
+                                  (< (length (range-analysis-thresholds hints)) 5))
                          (pushnew (car range) (range-analysis-thresholds hints))))))
                  (multiple-value-bind (a b possible)
                      (equality-ranges kind (fact x) (fact y) (eq x y))
@@ -331,17 +426,23 @@
                                  (loop with range = (cons lo hi) for name in args
                                        collect (if (eq source (copy-source name boundary))
                                                    range (fact name))))))))
-              ((or group (and last (member (instruction-op last) '(:exit-ge :exit-lt))
-                              (member kind '(:next :exit))))
+              ;; A generic real comparison can return after comparing
+              ;; floats or bignums. Refine only two existing fixnum facts.
+              ((or group (and last (member kind '(:next :exit))
+                              (or (member (instruction-op last) '(:exit-ge :exit-lt))
+                                  (and (eq (instruction-op last) :branch-real-ge)
+                                       (integer-fact-p (fact (first (instruction-inputs last))))
+                                       (integer-fact-p (fact (second (instruction-inputs last))))))))
                 (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
-                  (multiple-value-bind (a b)
+                  (let ((left (copy-source x boundary)) (right (copy-source y boundary)))
+                    (multiple-value-bind (a b)
                       (comparison-ranges (if group :next (comparison-edge (instruction-op last) kind))
-                                         (fact x) (fact y) (eq x y) (if group 4 1))
-                    (when a
-                      (funcall emit edge
-                               (loop for name in args
-                                     collect (cond ((eq name x) a) ((eq name y) b)
-                                                   (t (fact name)))))))))
+                                         (fact x) (fact y) (eq left right) (if group 4 1))
+                      (when a
+                        (funcall emit edge
+                                 (loop for name in args for source = (copy-source name boundary)
+                                       collect (cond ((eq source left) a) ((eq source right) b)
+                                                     (t (fact name))))))))))
               (t (funcall emit edge (mapcar #'fact args))))))))))
 
 (defun checked-counter-updates (regions)
@@ -366,13 +467,101 @@
                 (setf (gethash update checked) t)))))))
     checked))
 
-(defun analyze-ranges (cfg &key unknown-entries regions guard-counters)
-  (let* ((checked (and guard-counters (not unknown-entries)
-                       (checked-counter-updates regions)))
-         (analysis (make-range-analysis :checked-counters checked))
+(defun loop-trip-limit (region latch entry)
+  ;; Count completed backedges. On every trip the same header phi
+  ;; must pass the ordered test, then return incremented by one.
+  (let ((head (natural-loop-header region)))
+    (dolist (edge (natural-loop-exits region))
+      (let* ((from (arc-from edge)) (test (car (last (bb-instructions from))))
+             (next (find :next (bb-outgoing from) :key #'arc-kind)))
+        (when (and (eq :exit (arc-kind edge)) next
+                   (member (instruction-op test) '(:exit-ge :branch-real-ge))
+                   (null (rest (bb-incoming (arc-to next))))
+                   (dominates-block-p (arc-to next) (arc-from latch)))
+          (let* ((args (instruction-inputs test))
+                 (counter (copy-source (first args)))
+                 (slot (position counter (bb-parameters head)))
+                 (start (and slot (literal-step (nth slot entry))))
+                 (limit (literal-step (second args))))
+            (when (and (eq :phi (ssa-name-origin counter))
+                       (eq head (ssa-name-block counter))
+                       start limit (<= 0 start) (< start limit)
+                       (<= (- limit start) 62)
+                       (eql 1 (latch-stride counter (nth slot (arc-arguments latch)))))
+              (return (- limit start)))))))))
+
+(defun shifted-loop-range (param initial next trips)
+  ;; Interpret only the small expression feeding the backedge. Unknown
+  ;; inputs are allowed under a bounding mask. Never recurse through
+  ;; another phi or rely on a guessed tag.
+  (let* ((seed (literal-step initial)) (update (ssa-name-origin (copy-source next))))
+    (when (and seed (instruction-p update)
+               (member (instruction-op update) '(:integer-product :rational-product)))
+      (let ((range (cons seed seed)) (budget 0))
+        (labels ((evaluate (name)
+                   (let* ((value (copy-source name)) (inst (ssa-name-origin value)))
+                     (cond ((eq value param) range)
+                           ;; A guarded packed read bounds each element independently.
+                           ;; Never assume a stable table value or follow its index.
+                           ((and (instruction-p inst) (eq (instruction-op inst) :aref)
+                                 (eq value (first (instruction-results inst))))
+                            (instruction-range inst nil nil))
+                           ((and (instruction-p inst) (eq value (first (instruction-results inst)))
+                                 (member (instruction-op inst)
+                                         '(:constant :logand :logior :logxor :add :sub
+                                           :integer-product :rational-product :ash-right))
+                                 (plusp (decf budget)))
+                            (let ((args (instruction-inputs inst)))
+                              (instruction-range inst
+                                                 (when (second args)
+                                                   (list (evaluate (first args))
+                                                         (evaluate (second args))))
+                                                 nil)))))))
+          (dotimes (i trips range)
+            (setf budget 16)
+            (let ((result (evaluate next)))
+              (unless result (return nil))
+              (let ((wider (merge-fact range result)))
+                (when (equal wider range) (return range))
+                (setf range wider)))))))))
+
+(defun shifted-loop-bounds (regions)
+  (let (proofs)
+    (dolist (region regions)
+      (let* ((head (natural-loop-header region))
+             (backs (natural-loop-backedges region))
+             (entry (arc-arguments (first (bb-outgoing (natural-loop-preheader region)))))
+             (trips (and backs (null (rest backs)) (= 2 (length (bb-incoming head)))
+                         (loop-trip-limit region (first backs) entry))))
+        (when trips
+          (loop for param in (bb-parameters head) for seed in entry
+                for next in (arc-arguments (first backs))
+                when (and (eq (ssa-name-kind param) :tagged)
+                          (eq (ssa-name-origin param) :phi) (eq head (ssa-name-block param))) do
+                  (let ((range (shifted-loop-range param seed next trips)))
+                    (when range (push (cons param range) proofs)))))))
+    proofs))
+
+(defun checked-arithmetic-sites (cfg regions counters products)
+  ;; Each entry commits selection to an exiting guard unless the
+  ;; operation is subsequently proved safe on every incoming path.
+  (let ((checked (and counters (checked-counter-updates regions))))
+    (when (and products (not (cfg-origins cfg)))
+      (dolist (block (cfg-blocks cfg))
+        (dolist (inst (bb-instructions block))
+          (let ((factor (profiled-product-factor inst)))
+            (when factor
+              (unless checked (setf checked (make-hash-table)))
+              (setf (gethash inst checked) factor))))))
+    checked))
+
+(defun analyze-ranges (cfg &key unknown-entries regions guard-counters guard-products)
+  (let* ((checked (unless unknown-entries
+                    (checked-arithmetic-sites cfg regions guard-counters guard-products)))
+         (analysis (make-range-analysis :checked-arithmetic checked))
          (edges (range-analysis-edges analysis))
          (imports (when unknown-entries (make-hash-table)))
-         (proofs nil)
+         (proofs nil) (shifts nil)
          (work (list (cfg-entry cfg)))
          (pending (make-hash-table)))
     ;; A T1 import makes this block reachable even when the ordinary
@@ -399,6 +588,16 @@
              (visit (block emit &optional results hints)
                (multiple-value-bind (params live) (block-ranges cfg block edges imports)
                  (when live
+                   (when shifts
+                     (setf params
+                           (loop for name in (bb-parameters block) for old in params
+                                 for bound = (and (eq block (ssa-name-block name))
+                                                  (cdr (assoc name shifts)))
+                                 collect (cond ((not bound) old)
+                                               ((not old) bound)
+                                               (t (let ((lo (max (car old) (car bound)))
+                                                        (hi (min (cdr old) (cdr bound))))
+                                                    (if (<= lo hi) (cons lo hi) old)))))))
                    (propagate-block-ranges block params emit results hints proofs checked imports))))
              (narrow (edge args)
                (multiple-value-bind (old live) (gethash edge edges)
@@ -408,7 +607,8 @@
         (remhash b pending)
         (visit b #'record nil analysis))
       (unless unknown-entries
-        (setf proofs (equality-loop-bounds regions edges)))
+        (setf proofs (equality-loop-bounds regions edges)
+              shifts (unless (cfg-origins cfg) (shifted-loop-bounds regions))))
       ;; Two descending sweeps feed bounded induction values back from
       ;; exit tests. Only publish proofs after all feedback has arrived.
       (loop repeat 2 do (dolist (b (cfg-blocks cfg)) (visit b #'narrow)))

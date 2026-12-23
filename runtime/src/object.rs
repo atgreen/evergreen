@@ -1373,7 +1373,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     // after publishing the result. The valid edge skips exactly one exit.
     let mut barriers = HashSet::new();
     let mut overflow_exits = HashSet::new();
-    let mut tag_exits = HashSet::new();
+    let mut guard_exits = HashSet::new();
     for (index, end) in self_calls {
         let Some(
             [
@@ -1400,15 +1400,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 r.phase != Phase::AfterCall || r.operation != *op || r.pc <= end + 28
             })
             || *miss <= resumes.last().unwrap().pc
-            || jump - miss < 21
-            || !tag_exits.insert(next)
+            || exit_span(&text[..*jump as usize], ranged)
+                .is_none_or(|span| jump - miss < span as u32)
+            || !guard_exits.insert(next)
         {
             return Err(LoadError::Resume);
         }
     }
     for (index, (pos, dest)) in patches.iter().enumerate() {
-        // A checked arithmetic site can have tag branches, an overflow
-        // branch, or both. Each must agree with the cold exit's owner.
+        // Tag, bounds and overflow branches must each agree with the
+        // cold exit's owner.
         // Repair and home moves contain no relocations.
         if let Destination::Local(target) = dest
             && resumes.last().is_some_and(|last| *target > last.pc)
@@ -1416,6 +1417,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 [.., 0x0f, 0x80] => Some((2, false)),
                 [.., 0xa8, 1, 0x0f, 0x85] => Some((4, false)),
                 [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some((6, false)),
+                // CHECK-ARRAY-INDEX emits CMP R11,[RAX+length-tag]
+                // and JAE. This can be the only remaining guard when
+                // the index and octet value are both proven fixnums.
+                [.., 0x4c, 0x3b, 0x58, d, 0x0f, 0x83] if *d == 8 - HEAP_TAG as u8 => {
+                    Some((6, false))
+                }
                 // A proven argument domain can leave only the binding
                 // guard at an inlined call. Expected already verifies
                 // the paired slot load and compare. Include the owner's
@@ -1444,13 +1451,14 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                     || resumes[i - 1].operation != *op
                     || *phase != Phase::Before
                     || resumes.get(i).is_none_or(|r| r.pc < pos + 4)
-                    || jump - target < if ranged { 29 } else { 21 }
+                    || exit_span(&text[..*jump as usize], ranged)
+                        .is_none_or(|span| jump - target < span as u32)
                     || (width == 2 && !overflow_exits.insert(next))
                 {
                     return Err(LoadError::Resume);
                 }
                 if width != 2 {
-                    tag_exits.insert(next);
+                    guard_exits.insert(next);
                 }
             }
         }
@@ -1477,7 +1485,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             if live && *phase != Phase::AfterCall {
                 return Err(LoadError::Resume);
             }
-            if overflow_exits.remove(&index) | tag_exits.remove(&index) {
+            if overflow_exits.remove(&index) | guard_exits.remove(&index) {
                 continue;
             }
             let i = resumes.partition_point(|r| r.pc <= *pos);

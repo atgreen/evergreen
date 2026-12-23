@@ -8,6 +8,31 @@
 (setf *speculate-unsampled* nil)
 (load "../tests/pressure.lisp")
 
+;; An empty jump can be bypassed, but never skip an edge shuffle.
+(dolist (move '(nil :before :after))
+  (let ((schedule (make-move-schedule))
+        (ops (copy-tree '((1 :branch-eq 0 1 a) (2 :jump b) (3 :label a)
+                          (4 :jump b) (5 :label b) (6 :jump done)
+                          (7 :label done) (8 :return 0)))))
+    (when move
+      (setf (gethash 4 (if (eq move :before) (move-schedule-before schedule)
+                           (move-schedule-after schedule)))
+            '(((:slot 1) (:reg 6)))))
+    (x64-thread-jumps ops schedule)
+    (assert (eq (fifth (first ops)) (if move 'a 'done)))
+    (assert (eq (third (second ops)) 'done))
+    (assert (equal (third ops) '(3 :label a)))))
+
+;; A captured value stays live across the poll. A terminal THROW
+;; has no continuation and establishes no landing in the caller.
+(dolist (op '(:rational-product :integer-product))
+  (let* ((ops `((1 :environment 1) (2 ,op 2 0 0) (3 :poll)
+                (4 :save-values 2) (5 :throw 1) (6 :return)))
+         (m (build-assigned-machine (test-core 1 3 ops) 1 1 :target :x64))
+         (total (+ 3 (assignment-spill-count (machine-function-assignment m))))
+         (roots (x64-return-roots m ops total nil)))
+    (assert (= 2 (logcount (gethash 3 roots))))))
+
 ;; A choice flag is a home number, even when it looks like step zero.
 ;; A result needed for boxing or a later RHS must retain its register.
 (let* ((a '(:add (:home 1) (:home 2)))
@@ -249,6 +274,52 @@
     (assert (null (x64-linked-reader c 1 (instance-reader-descriptor (test-core 1 2 ops)))))
     (assert (zerop (egcl.abi::pc c)))))
 
+;; The field's declared interval constrains a successful write, not
+;; its input. Only a prior range proof can remove the first check.
+(dolist (high '(255 127))
+  (let* ((core (test-core 2 6
+                 `((1 :constant 2 255) (2 :logand 3 0 2)
+                   (3 :field-inline 4 (0 (:write 1 ((7 (0 ,high))))) 3 1)
+                   (4 :field-inline 5 (0 (:write 1 ((7 (0 ,high))))) 4 1)
+                   (5 :return 5))))
+         (m (build-assigned-machine core 1 1 :target :x64)))
+    (assert (eq (machine-op-interval-proof (live-site m 3)) (if (= high 255) :range :tag)))
+    (assert (eq (machine-op-interval-proof (live-site m 4)) :range))
+    (emit-assigned-x64 m :helper-backoff t)))
+
+;; A sampled add can publish a fixnum only on the guarded path.
+;; Keep the input test if the numeric helper could return a bignum.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (hits '(0 400))
+    (let* ((core (test-core 3 6
+                   `((1 :add 3 0 1) (2 :copy 4 3)
+                     (3 :field-inline 5 (0 (:write 1 ((7 (,+fix-low+ ,+fix-high+))))) 4 2)
+                     (4 :return 5))))
+           (m (build-helper-machine core (vector 1 hits 400 0 0)))
+           (store (live-site m 3)))
+      (assert (eq :guard-field (machine-op-opcode store)))
+      (assert (eql (if (zerop hits) 0 1) (machine-op-fixnum-mask store)))
+      (emit-assigned-x64 m :helper-backoff t))))
+
+;; Size checks follow the same immutable argument as a shared
+;; layout proof. A different argument cannot increase its minimum.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (variant '(nil :copy :other :conflict))
+    (let* ((ops `((1 :field-inline 3 (0 (:write 3 ((7 (0 255))))) 2 0)
+                  (2 :copy 4 ,(if (eq variant :other) 1 0))
+                  (3 :field-inline 5 (1 (:write 128 ((,(if (eq variant :conflict) 8 7) (0 255)))))
+                     2 ,(if variant 4 0))
+                  (4 :return 5)))
+           (m (build-assigned-machine (test-core 3 6 ops) 1 1)))
+      (multiple-value-bind (sites layouts sizes) (x64-linked-reader-plan m nil)
+        (declare (ignore sites))
+        (if (member variant '(:other :conflict))
+            (assert (null sizes))
+            (progn
+              (assert (equal layouts '((0 . 7))))
+              (assert (equal sizes '((0 . 130))))
+              (emit-assigned-x64 m :reader-layouts layouts :reader-sizes sizes :helper-backoff t)))))))
+
 ;; Reader proofs follow the entry SSA name through copies. Distinct
 ;; arguments, a reassigned input or conflicting layouts cannot share one.
 (flet ((proofs (ops &optional excluded imports minimum)
@@ -272,6 +343,9 @@
   (let ((same '((1 :copy 2 0) (2 :call 3 6 0) (3 :poll)
                 (4 :call 4 6 2) (5 :return 3 4))))
     (assert (equal '((0 . 7)) (proofs same)))
+    (assert (equal '((0 . 7))
+                   (proofs '((1 :environment 2) (2 :call 3 6 0)
+                             (3 :call 4 6 0) (4 :return 2 3 4)))))
     (assert (equal '((0 . 7)) (proofs same nil nil 1)))
     (assert (null (proofs same nil nil 0)))
     (assert (equal '((0 . 3)) (proofs same nil #(0 0 0 0 0 0 3))))
@@ -562,15 +636,16 @@
 
 ;; Keep the old trampoline for other predecessors and resume PCs. Only
 ;; the adjacent conditional can bypass it, and only if it has no moves.
-(dolist (test '((1 :branch-eq 0 1 miss) (1 :branch-nil 0 miss)))
-  (let* ((ops (list test '(2 :jump body) '(3 :label miss) '(4 :jump exit)
-                    '(5 :label body) '(6 :return 1) '(7 :label exit) '(8 :return 0)))
+(dolist (test '((1 :branch-eq 0 1 miss) (1 :branch-nil 0 miss) (1 :branch-real-ge 0 1 miss 1)))
+  (let* ((consumer (when (eq :branch-real-ge (second test)) '((9 :bind-values 0))))
+         (ops (list* test '(2 :jump body) '(3 :label miss) '(4 :jump exit)
+                     (append consumer '((5 :label body) (6 :return 1) (7 :label exit) (8 :return 0)))))
          (schedule (make-move-schedule)))
     (setf (gethash 2 (move-schedule-before schedule)) '(:save))
     (let ((layout (x64-layout-failures (copy-list ops) schedule)))
       (assert (equal (first layout) (retarget-branch test 'exit)))
       (assert (equal (second layout) '(2 :inline-keep)))
-      (assert (equal (mapcar #'first layout) '(1 2 5 6 7 8 3 4)))
+      (assert (equal (mapcar #'first layout) (if consumer '(1 2 5 6 7 8 9 3 4) '(1 2 5 6 7 8 3 4))))
       ;; The outlined jump is the writer's final transfer.
       (egcl.abi::emit-baseline 11 1 2 2 layout nil nil nil nil nil (constantly nil)))
     (assert (equal ops (x64-layout-failures (copy-list ops) schedule nil t)))
@@ -658,6 +733,31 @@
       (assert (not (eq :add (machine-op-opcode (live-site m 3)))))))
   (setf (machine-op-fixnum-mask (live-site hot 1)) 2)
   (allocation-must-fail hot (machine-function-assignment hot)))
+
+;; A packed read proves an unsigned 16-bit value only after checking
+;; the layout. At the exact threshold, it can feed a second packed
+;; array without narrowing. The verifier must reject either lost proof.
+(let* ((egcl.abi::*machine-target* :x64)
+       (core (test-core 3 8 '((1 :constant 3 0) (2 :constant 4 1)
+                              (3 :label head) (4 :poll) (5 :exit-ge 3 2 done)
+                              (6 :constant 5 31) (7 :logand 6 3 5)
+                              (8 :aref 7 0 6) (9 :store 7 1 6 7)
+                              (10 :add 3 3 4) (11 :jump head)
+                              (12 :label done) (13 :return 3))))
+       (m (build-helper-machine core #(8 0 400 0 380 9 0 400 0 380)))
+       (store (live-site m 9))
+       (check (assoc 1 (machine-function-entry-checks m))))
+  (assert (eq :u16-read (machine-op-opcode (live-site m 8))))
+  (assert (eq :u16-write (machine-op-opcode store)))
+  (assert (equal check '(1 :u16s 32 9)))
+  (setf (second check) :octets)
+  (allocation-must-fail m (machine-function-assignment m))
+  (setf (second check) :u16s (third check) 31)
+  (allocation-must-fail m (machine-function-assignment m))
+  (setf (third check) 32 (machine-op-interval-proof store) nil)
+  (allocation-must-fail m (machine-function-assignment m))
+  (let ((cold (build-helper-machine core #(8 0 400 0 379 9 0 400 0 400))))
+    (assert (eq :guard-u16-store (machine-op-opcode (live-site cold 9))))))
 
 ;; A sampled simple-vector read must keep both its entry layout guard
 ;; and enough room for every possible successful masked subscript.
@@ -756,6 +856,28 @@
                      (walk '(1 :constant 2 #x40000000))))
       (assert (null (machine-function-entry-checks m)))
       (assert (eq :guard-aref (machine-op-opcode (live-site m 6)))))))
+
+;; A ring buffer index is bounded by both the seed and the mask.
+;; The backedge alone says nothing about a caller-supplied start.
+(let ((egcl.abi::*machine-target* :x64))
+  (flet ((ring (seed)
+           (build-helper-machine
+            (test-core 2 6
+                       `(,seed (2 :label head) (3 :poll)
+                         (4 :aref 3 0 2) (5 :branch-eq 3 1 done)
+                         (6 :constant 4 1) (7 :add 2 2 4)
+                         (8 :constant 5 31) (9 :logand 2 2 5) (10 :jump head)
+                         (11 :label done) (12 :return 2)))
+            #(4 400 400 0 0))))
+    (let* ((m (ring '(1 :constant 2 0))) (check (first (machine-function-entry-checks m))))
+      (assert (equal check '(0 :octets 32 4)))
+      (assert (eq :octet-read (machine-op-opcode (live-site m 4))))
+      (setf (third check) 31)
+      (allocation-must-fail m (machine-function-assignment m)))
+    (dolist (seed '((1 :copy 2 1) (1 :constant 2 -1)))
+      (let ((m (ring seed)))
+        (assert (null (machine-function-entry-checks m)))
+        (assert (eq :guard-aref (machine-op-opcode (live-site m 4))))))))
 
 ;; The next index may be computed eagerly, even on a zero-trip path.
 ;; Dominating the backedge does not mean the test dominates this ADD.
@@ -1139,19 +1261,29 @@
       (setf (machine-op-fixnum-mask read) 2)
       (allocation-must-fail machine (machine-function-assignment machine)))))
 
-;; OR can preserve arbitrarily high bits even with a small immediate.
+;; OR and XOR can preserve arbitrarily high bits even with a small immediate.
 ;; Two bounded operands give a fixnum, including after a register copy.
-(dolist (bounded '(nil t))
-  (let* ((core (test-core 2 6 `((1 :constant 2 255)
-                                (2 :logand 3 0 2)
-                                (3 ,@(if bounded '(:logand 4 1 2) '(:copy 4 1)))
-                                (4 :logior 5 3 4) (5 :logior 5 5 2) (6 :return 5))))
-         (machine (build-assigned-machine core 940 1 :target :x64))
-         (combine (live-site machine 4)) (mask (live-site machine 5)))
-    (assert (eq :generic-arithmetic (machine-op-opcode combine)))
-    (assert (= (if bounded 3 1) (machine-op-fixnum-mask combine)))
-    (assert (= 255 (machine-op-immediate mask)))
-    (assert (= (if bounded 1 0) (machine-op-fixnum-mask mask)))))
+(dolist (kind '(:logior :logxor))
+  (dolist (bounded '(nil t))
+    (let* ((core (test-core 2 6 `((1 :constant 2 255)
+                                  (2 :logand 3 0 2)
+                                  (3 ,@(if bounded '(:logand 4 1 2) '(:copy 4 1)))
+                                  (4 ,kind 5 3 4) (5 ,kind 5 5 2) (6 :return 5))))
+           (machine (build-assigned-machine core 940 1 :target :x64))
+           (combine (live-site machine 4)) (mask (live-site machine 5)))
+      (if bounded
+          (progn
+            (assert (eq kind (machine-op-opcode combine)))
+            (assert (eq kind (machine-op-opcode mask)))
+            (assert (= 510 (machine-op-immediate mask)))
+            (let ((saves (move-schedule-numeric-saves (schedule-assignment machine))))
+              (assert (not (nth-value 1 (gethash 4 saves)))))
+            (emit-assigned-x64 machine))
+          (progn
+            (assert (eq :generic-arithmetic (machine-op-opcode combine)))
+            (assert (= 1 (machine-op-fixnum-mask combine)))
+            (assert (= 255 (machine-op-immediate mask)))
+            (assert (zerop (machine-op-fixnum-mask mask))))))))
 
 ;; A right shift cannot grow a fixnum. With two register operands
 ;; LOGAND needs both facts unless a bounded mask is encoded directly.
@@ -1209,7 +1341,7 @@
          (imports (analyze-ranges cfg :regions loops :guard-counters t
                                   :unknown-entries (mapcar #'natural-loop-header loops))))
     (assert (equal (cons 0 +fix-high+) (second (gethash test (range-analysis-inputs ranges)))))
-    (assert (null (range-analysis-checked-counters imports)))
+    (assert (null (range-analysis-checked-arithmetic imports)))
     (assert (null (second (gethash test (range-analysis-inputs imports))))))
   (assert (= 1 (machine-op-fixnum-mask (live-site plain 16))))
   (assert (= 3 (machine-op-fixnum-mask (live-site guarded 16))))
@@ -1598,6 +1730,21 @@
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
+
+(let* ((core (test-core 1 3 '((1 :symbol 1 0) (2 :fixnum-test 2 0 1 0 4294967294)
+                              (3 :branch-nil 2 outside)
+                              (4 :symbol 1 0) (5 :fixnum-test 2 0 1 0 4294967293)
+                              (6 :branch-nil 2 top)
+                              (7 :symbol 1 0) (8 :fixnum-test 2 0 1 0 65535)
+                              (9 :branch-nil 2 wide)
+                              (10 :constant 1 1) (11 :return 1)
+                              (12 :label wide) (13 :constant 1 2) (14 :return 1)
+                              (15 :label top) (16 :constant 1 3) (17 :return 1)
+                              (18 :label outside) (19 :constant 1 4) (20 :return 1))))
+       (m (build-assigned-machine core 939 1 :target :x64))
+       (pairs (x64-predicate-branches (machine-function-cfg m) (schedule-assignment m))))
+  (assert (eq :tag (fourth (gethash 6 pairs))))
+  (save-assigned "WIDE-UNSIGNED" m))
 
 (let* ((ops '((1 :call 2 0 0) (2 :call 3 0 0) (3 :return 0 1 2 3)))
        (machine (build-assigned-machine (test-core 2 16 ops) 927 1)))
@@ -2035,6 +2182,13 @@
 (save-assigned "CLOSURE-HOT"
                (build-assigned-machine
                 (test-core 1 2 '((1 :environment 1) (2 :poll) (3 :return 0 1))) 541 1))
+
+;; An entry miss must preserve the environment for CLOSURE-541's T1 poll.
+(let ((m (build-assigned-machine
+          (test-core 1 2 '((1 :environment 1) (2 :poll) (3 :return 1 0))) 541 1)))
+  (with-open-file (out (merge-pathnames "CLOSURE-READER" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (emit-assigned-x64 m :reader-layouts '((0 . 7))) out)))
 
 ;; A critical edge into the arithmetic block must run its own reloads.
 ;; The third argument survives collection only through the native frame.
@@ -2553,6 +2707,213 @@
         ;; out-of-line numeric helper.
         (assert (eq :generic-arithmetic (machine-op-opcode op))))))
 
+(let* ((egcl.abi::*machine-target* :x64)
+       (core (test-core 4 6 '((1 :label head) (2 :poll) (3 :exit-ge 2 3 end)
+                              (4 :aref 4 0 2) (5 :store 5 1 2 4) (6 :store 5 0 2 3)
+                              (7 :jump head) (8 :label end) (9 :return 2))))
+       (m (build-helper-machine core #(4 0 400 400 0 5 0 400 400 0 6 0 400 400 0))))
+  ;; Two distinct layout guards still require all local index checks.
+  (assert (eq :guard-aref (machine-op-opcode (live-site m 4))))
+  (dolist (site '(5 6))
+    (let ((op (live-site m site)))
+      (assert (eq :guard-vector-store (machine-op-opcode op)))
+      (assert (entry-vector-layout-p m op :vector))
+      (assert (not (entry-vector-layout-p m op :octets)))))
+  (assert (= 2 (length (machine-function-entry-checks m))))
+  (emit-assigned-x64 m))
+
+(let* ((core (test-core 1 5 '((1 :constant 1 255) (2 :logand 2 0 1)
+                              (3 :constant 3 2) (4 :integer-product 4 2 3)
+                              (5 :return 4 2))))
+       (m (build-assigned-machine core 939 1 :target :x64 :bank '(13 12))))
+  ;; The masked input stays live. R13 as a base requires disp8 even
+  ;; for zero displacement and R12 as an index requires REX.X.
+  (save-assigned "SHIFT-LIVE" m))
+
+(let* ((core (test-core 2 5 '((1 :constant 2 255) (2 :logand 3 0 2)
+                              (3 :try-ash 4 3 1) (4 :return 4))))
+       (m (build-assigned-machine core 939 1 :target :x64)))
+  (assert (eql 54 (machine-op-interval-proof (live-site m 3))))
+  (save-assigned "SHIFT-BYTE" m))
+
+(let ((egcl.abi::*machine-target* :x64))
+  ;; A mutable field feeds a variable shift through a copy. Checking
+  ;; this load does not prove anything about a second load of the slot.
+  (dolist (variant '(nil :other :layout :wide :signed))
+    (let* ((ops `((1 :field-inline 2 (0 (:read 1 ((7 nil)))) 0)
+                  (2 :field-inline 3 (0 (:read 1 ((7 nil)))) 0)
+                  (3 :constant 4 ,(if (eq variant :wide) 63 31)) (4 :logand 5 1 4)
+                  (5 :constant 6 0) (6 :sub 7 6 5) (7 :copy 8 3)
+                  (8 :try-ash 9 8 7)
+                  (9 :field-inline 10 (1 (:write ,(if (eq variant :other) 2 1)
+                                                ((,(if (eq variant :layout) 8 7)
+                                                  (,(if (eq variant :signed) -1 0) 4294967295))))) 9 0)
+                  (10 :return 10 2)))
+           (m (build-helper-machine (test-core 2 11 ops) #())))
+      (assert (null (checked-field-bounds (machine-op-immediate (live-site m 1)))))
+      ;; A possible count of -63 retains the general probe. The
+      ;; dividend alone proves only 30 bits of left-shift headroom.
+      (assert (equal (machine-op-interval-proof (live-site m 8))
+                     (case variant ((nil) '(:right 0)) (:wide 30))))))
+  ;; A small field starts the induction. The comparison consumes a
+  ;; temporary, while the shift and update use the original counter.
+  (dolist (variant '(nil :different-field :different-layout :wide :negative :unknown :osr))
+    (let* ((ops `((1 :field-inline 2 (0 (:read 1 ((7 nil)))) 0)
+                  (2 :constant 3 255) (3 :logand 4 1 3)
+                  (4 :label head) (5 :poll) (6 :copy 5 2)
+                  (7 :constant 6 ,(if (eq variant :wide) 56 32))
+                  (8 :branch-real-ge 5 ,(if (eq variant :unknown) 1 6) done)
+                  (9 :try-ash 7 4 2) (10 :constant 8 ,(if (eq variant :negative) -1 8))
+                  (11 :add 2 2 8) (12 :jump head) (13 :label done)
+                  (14 :field-inline 7 (1 (:write ,(if (eq variant :different-field) 2 1)
+                                                 ((,(if (eq variant :different-layout) 8 7) (0 32))))) 2 0)
+                  (15 :return 7)))
+           (m (build-helper-machine (test-core 2 9 ops) #(11 400 400 0 0)))
+           (cfg (machine-function-cfg m))
+           (seed (live-site m 1))
+           (shift (live-site m 9)))
+      (assert (eq (null (checked-field-bounds (machine-op-immediate seed)))
+                  (not (null (member variant '(:different-field :different-layout))))))
+      (if (eq variant :osr)
+          (let* ((regions (machine-function-regions m))
+                 (analysis (analyze-ranges cfg :regions regions
+                                           :unknown-entries (list (natural-loop-header (first regions))))))
+            (assert (null (second (gethash (range-site cfg 9) (range-analysis-inputs analysis))))))
+          (assert (eql (if variant 54 :left) (machine-op-interval-proof shift)))))))
+
+;; A successful indexed access makes a unit increment safe. A checked
+;; field read also covers the zero-trip path to the final writer.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (variant '(nil :unsampled :different-slot :unrelated-update))
+    (let* ((ops `((1 :field-inline 3 (0 (:read 1 ((7 nil)))) 0)
+                  (2 :label head) (3 :poll) (4 :branch-nil 2 done)
+                  (5 :aref 4 1 3) (6 :constant 5 1)
+                  ,(if (eq variant :unrelated-update) '(7 :copy 3 2) '(7 :add 3 3 5))
+                  (8 :jump head) (9 :label done)
+                  (10 :field-inline 6 (1 (:write ,(if (eq variant :different-slot) 2 1)
+                                                 ((7 (0 ,+fix-high+))))) 3 0)
+                  (11 :return 6)))
+           (m (build-helper-machine (test-core 3 7 ops)
+                                    (unless (eq variant :unsampled) #(5 400 400 0 0))))
+           (seed (live-site m 1)))
+      (assert (equal (checked-field-bounds (machine-op-immediate seed))
+                     (unless (member variant '(:different-slot :unsampled)) (list 0 +fix-high+))))
+      (assert (eq (null variant) (eq :range (machine-op-interval-proof (live-site m 10))))))))
+
+(let* ((egcl.abi::*machine-target* :x64)
+       (m (build-helper-machine (shifted-loop-core nil) #(14 400 400 0 0)))
+       (shift (live-site m 14)))
+  (assert (eq (machine-op-opcode shift) :leaf))
+  (assert (eql 1 (machine-op-immediate shift)))
+  (save-assigned "SHIFT-LOOP" m))
+
+(let ((egcl.abi::*machine-target* :x64))
+  (flet ((scaled (n samples)
+           (build-helper-machine
+            (test-core 1 3 `((1 :constant 1 ,n)
+                             (2 :rational-product 2 0 1) (3 :return 2))) samples)))
+    (let* ((machine (scaled -3 #(2 380 400 0 0))) (op (live-site machine 2)))
+      (assert (eq :guard-product (machine-op-opcode op)))
+      (assert (= -3 (machine-op-immediate op)))
+      (emit-assigned-x64 machine))
+    (dolist (machine (list (scaled 3 #(2 379 400 0 0))
+                           (scaled 3 #(2 0 400 0 0))
+                           (scaled #x80000000 #(2 400 400 0 0))))
+      (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine 2)))))))
+
+;; Only a guarded product excludes bignums on the normal edge.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (hot '(nil t))
+    (let* ((ops `((1 :symbol 1 0) (2 :fixnum-test 2 0 1 0 ,+fix-high+)
+                  (3 :branch-nil 2 done) (4 :constant 3 2) (5 :integer-product 4 0 3)
+                  (6 :fixnum-test 2 4 1 0 ,+fix-high+) (7 :label done) (8 :return 2)))
+           (m (build-helper-machine (test-core 1 5 ops) (if hot #(5 400 400 0 0) #()))))
+      (assert (eq (if hot :guard-product :generic-arithmetic) (machine-op-opcode (live-site m 5))))
+      (assert (eq (if hot :range nil) (machine-op-interval-proof (live-site m 6)))))))
+
+;; A successful byte store proves its index and value. A general
+;; vector store proves only the index. Both still check the bounds.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (octets '(nil t))
+    (let* ((ops '((1 :label head) (2 :poll) (3 :copy 3 1) (4 :copy 4 2)
+                  (5 :store 5 0 3 4) (6 :store 6 0 1 2) (7 :add 7 1 2)
+                  (8 :branch-nil 7 head) (9 :return 7)))
+           (other (if octets 0 400))
+           (hits (- 400 other))
+           (m (build-helper-machine (test-core 3 8 ops)
+                                    (vector 5 hits 400 other 0 6 hits 400 other 0 7 400 400 0 0))))
+      (assert (eq (if octets :guard-octet-store :guard-vector-store)
+                  (machine-op-opcode (live-site m 5))))
+      (assert (zerop (machine-op-fixnum-mask (live-site m 5))))
+      (assert (= 2 (machine-op-fixnum-mask (live-site m 6))))
+      (assert (= (if octets 3 1) (machine-op-fixnum-mask (live-site m 7))))
+      (emit-assigned-x64 m)
+      (setf (machine-op-fixnum-mask (live-site m 5)) 2)
+      (allocation-must-fail m (machine-function-assignment m))))
+  ;; A guard on one snapshot proves a sibling copy made before
+  ;; the check, even when the original home has been overwritten.
+  (dolist (same '(nil t))
+    (let* ((ops `((1 :copy 3 0) (2 :copy 4 ,(if same 0 1)) (3 :copy 0 2)
+                  (4 :add 5 4 2) (5 :jump next) (6 :label next)
+                  (7 :sub 6 3 5) (8 :return 6)))
+           (m (build-assigned-machine (test-core 3 7 ops) 925 1 :target :x64 :guard-fixnums t)))
+      (assert (= (if same 3 2) (machine-op-fixnum-mask (live-site m 7))))
+      (unless same
+        (setf (machine-op-fixnum-mask (live-site m 7)) 3)
+        (allocation-must-fail m (machine-function-assignment m)))))
+  ;; Follow the copied predicate on the successful edge only. A
+  ;; fallthrough can establish fixnums even when the result is zero.
+  (let* ((ops '((1 :copy 2 0) (2 :try-ash 3 2 1) (3 :copy 4 3)
+                (4 :branch-nil 4 miss) (5 :add 5 0 1) (6 :add 6 5 4) (7 :return 6)
+                (8 :label miss) (9 :add 6 0 1) (10 :return 6)))
+         (m (build-assigned-machine (test-core 2 7 ops) 925 1 :target :x64 :guard-fixnums t)))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 5))))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 6))))
+    (assert (zerop (machine-op-fixnum-mask (live-site m 9))))
+    (setf (machine-op-fixnum-mask (live-site m 9)) 3)
+    (allocation-must-fail m (machine-function-assignment m))))
+
+;; Exercise the assigned vector barrier with an arbitrary incoming
+;; value and with a proved immediate replacing a possible pointer.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (known '(nil t))
+    (let* ((ops `((1 :constant 3 #xfffff) (2 :logand 4 1 3)
+                  ,@(when known '((3 :logand 2 2 3)))
+                  (4 :store 5 0 4 2) (5 :return 5)))
+           (name (if known "VECTOR-FIXNUM" "VECTOR-WRITE"))
+           (machine (build-helper-machine (test-core 3 6 ops) #(4 0 400 400 0)))
+           (op (live-site machine 4)))
+      (assert (eq :guard-vector-store (machine-op-opcode op)))
+      (assert (eq (and known :tag) (machine-op-interval-proof op)))
+      (assert (not (member :fixed (machine-op-clobbers op))))
+      (egcl.abi::save-test name 1 1 3 6 ops)
+      (save-assigned (concatenate 'string name "-T2") machine))))
+
+(let* ((egcl.abi::*machine-target* :x64)
+       (ops '((1 :constant 3 511) (2 :logand 4 1 3)
+              (3 :label head) (4 :poll) (5 :store 5 0 4 2)
+              (6 :logand 4 4 3) (7 :branch-nil 0 head) (8 :return 5)))
+       (m (build-helper-machine (test-core 3 6 ops) #(5 0 400 400 0))))
+  (assert (eq :vector-write (machine-op-opcode (live-site m 5))))
+  (assert (equal '((0 :vector 512 5)) (machine-function-entry-checks m)))
+  (egcl.abi::save-test "VECTOR-WRAPPED" 1 1 3 6 ops)
+  (save-assigned "VECTOR-WRAPPED-T2" m)
+  (setf (third (first (machine-function-entry-checks m))) 511)
+  (allocation-must-fail m (machine-function-assignment m)))
+
+;; A single conditional subtraction need not implement MOD. With a
+;; wide input the upper endpoint can exceed the subtracted constant.
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (case '((15 7) (39 8) (263 64)))
+    (let* ((ops `((1 :label head) (2 :poll)
+                  (3 :word-inline 3 (0 (:conditional-sub 2 7 8) #((0 ,(first case)))) 1)
+                  (4 :aref 4 0 3) (5 :copy 5 3) (6 :store 6 0 5 2)
+                  (7 :branch-nil 4 head) (8 :return 4)))
+           (m (build-helper-machine (test-core 3 7 ops) #(4 0 400 400 0 6 0 400 400 0))))
+      (assert (eq :vector-read (machine-op-opcode (live-site m 4))))
+      (assert (eq :vector-write (machine-op-opcode (live-site m 6))))
+      (assert (= (1+ (second case)) (third (first (machine-function-entry-checks m))))))))
+
 ;; A byte-store sample guards the write itself. Other layouts and
 ;; insufficient samples keep the ordinary checked array writer.
 (let* ((ops '((1 :store 3 0 1 2) (2 :return 3)))
@@ -2581,6 +2942,18 @@
       (when (= mask 255)
         (egcl.abi::save-test "BYTE-MASK" 1 1 3 6 ops)
         (save-assigned "BYTE-MASK-T2" m)))))
+
+;; With both tags known, only the unsigned length comparison links
+;; the store to its outlined recovery code. Keep a later resume site.
+(let* ((ops '((1 :constant 2 255) (2 :logand 3 1 2) (3 :constant 4 1)
+              (4 :store 5 0 4 3) (5 :constant 6 1) (6 :add 7 5 6) (7 :return 7)))
+       (m (build-helper-machine (test-core 2 8 ops) #(4 400 400 0 0 6 400 400 0 0)))
+       (store (live-site m 4)))
+  (assert (eq :guard-octet-store (machine-op-opcode store)))
+  (assert (eq :range (machine-op-interval-proof store)))
+  (assert (= 2 (machine-op-fixnum-mask store)))
+  (egcl.abi::save-test "BYTE-KNOWN" 1 1 2 8 ops)
+  (save-assigned "BYTE-KNOWN-T2" m))
 
 ;; The cold helper must preserve the dividend and a live neighbour.
 (loop for count in '(0 1 10 62 63 64 -1) for id from 1100
@@ -2926,11 +3299,192 @@
       (let* ((m (build-helper-machine core #(7 400 400 0 0)))
              (store (live-site m 7)))
         (assert (eq :guard-octet-store (machine-op-opcode store)))
-        (assert (eq (not replace) (entry-octet-layout-p m store)))
+        (assert (null (machine-op-outputs store)))
+        (assert (eq (not replace) (entry-vector-layout-p m store :octets)))
         (unless replace
           (assert (equal '((0 :octets 0 7) (1)) (machine-function-entry-checks m)))
           (egcl.abi::save-test "BYTE-LOOP" 1 1 3 7 ops)
           (save-assigned "BYTE-LOOP-T2" m))))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  ;; A local vector can change at a backedge. The entry check covers
+  ;; only an invariant owner and a proven nonnegative induction.
+  (dolist (variant '(nil :copy :replace :negative :jump :wide :unknown))
+    (let* ((ops `(,@(if (eq variant :copy)
+                         ;; Only the copy survives the reuse of home 2.
+                         '((1 :car 2 0) (18 :copy 1 2))
+                         '((1 :car 1 0)))
+                  ,(case variant (:unknown '(2 :car 2 0))
+                                              (:negative '(2 :constant 2 -1))
+                                              (otherwise '(2 :constant 2 0)))
+                  (3 :constant 3 0)
+                  ,@(when (eq variant :jump) '((4 :jump head)))
+                  (5 :label head) (6 :poll) (17 :copy 5 2)
+                  (7 :constant 4 ,(if (eq variant :wide) #x40000000 4))
+                  (8 :branch-real-ge 5 4 done) (9 :aref 5 1 2) (10 :add 3 3 5)
+                  ,@(when (eq variant :replace) '((11 :car 1 0)))
+                  (12 :constant 4 1) (13 :add 2 2 4) (14 :jump head)
+                  (15 :label done) (16 :return 3)))
+           (m (build-helper-machine (test-core 1 6 ops)
+                                    #(9 0 400 400 0 10 400 400 0 0 13 400 400 0 0)))
+           (site (x64-loop-vector-guard m (schedule-assignment m)
+                                        (first (machine-function-regions m)) ops)))
+      (assert (if (member variant '(nil :copy)) (eql 4 (fifth site)) (null site)))
+      (when (eq variant :copy)
+        (assert (equal (fourth site) (second (assoc 1 (frame-recipe-sources (third site)))))))
+      (let ((test (gethash 8 (move-schedule-comparisons (schedule-assignment m)))))
+        (case variant
+          ((nil)
+           (assert (equal (assigned-comparison-right test) '(:immediate 4 7)))
+           (assert (eq :dead (machine-op-opcode (live-site m 17)))))
+          ((:wide :unknown)
+           ;; A sign-extended imm32 cannot hold the tagged wide bound.
+           ;; A returning real helper still needs both operands.
+           (assert (not (and test (eq (first (assigned-comparison-right test)) :immediate)))))))
+      (unless variant
+        (egcl.abi::save-test "LOCAL-VECTOR" 1 1 1 6 ops)
+        (with-open-file (out (merge-pathnames "LOCAL-VECTOR-T2" (pathname (second sb-ext:*posix-argv*)))
+                             :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+          (write-sequence (emit-assigned-x64 m :helper-backoff t) out))))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  ;; Two computed indices share a single check of the local table.
+  ;; Only the access with the larger upper bound needs element 3.
+  (dolist (other '(nil t))
+    (let* ((ops `((1 :car 1 0) (2 :constant 2 0) (3 :constant 3 0)
+                  (4 :constant 4 4) (5 :label head) (6 :poll) (7 :exit-ge 2 4 done)
+                  (8 :constant 5 1) (9 :logand 6 2 5) (10 :add 7 6 6)
+                  (11 :add 8 7 5) (12 :aref 9 1 7)
+                  ,@(when other '((13 :cdr 1 0)))
+                  (14 :aref 10 1 8) (15 :add 3 3 9) (16 :add 3 3 10)
+                  (17 :add 2 2 5) (18 :jump head) (19 :label done) (20 :return 3)))
+           (m (build-helper-machine (test-core 1 11 ops)
+                                    #(12 0 400 400 0 14 0 400 400 0)))
+           (guard (x64-loop-vector-guard m (schedule-assignment m)
+                                         (first (machine-function-regions m)) ops)))
+      (if other
+          (assert (null guard))
+          (progn
+            (assert (eql (fifth guard) 4))
+            (assert (equal (second guard) (list (live-site m 14) (live-site m 12))))
+            (egcl.abi::save-test "TABLE-READS" 1 1 1 11 ops)
+            (with-open-file (out (merge-pathnames "TABLE-READS-T2" (pathname (second sb-ext:*posix-argv*)))
+                                 :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+              (write-sequence (emit-assigned-x64 m :helper-backoff t) out)))))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  ;; Changing the representation of the subscript is legal only until
+  ;; the last consuming load. A poll, local guard or later use needs
+  ;; the real product in its assigned location.
+  (dolist (variant '(nil :four :eight :live :poll :local :large :nonpower :layout))
+    (let* ((ops `((1 :car 1 0) (2 :constant 2 0) (3 :constant 3 0)
+                  (4 :constant 4 4) (5 :label head) (6 :poll) (7 :exit-ge 2 4 done)
+                  (8 :constant 5 1) (9 :logand 6 2 5)
+                  (10 :constant 11 ,(case variant (:nonpower 3) (:four 4) (:eight 8) (t 2)))
+                  (11 :integer-product 7 6 11) (12 :copy 8 7)
+                  (13 :constant 11 ,(if (eq variant :large) 64 1)) (14 :add 8 8 11)
+                  ,@(when (eq variant :poll) '((15 :poll)))
+                  (16 :aref 9 1 7) (17 :aref 10 1 8)
+                  (18 :add 3 3 9) (19 :add 3 3 10)
+                  ,@(when (eq variant :live) '((20 :add 3 3 8)))
+                  (21 :add 2 2 5) (22 :jump head) (23 :label done) (24 :return 3)))
+           (m (build-helper-machine (test-core 1 12 ops)
+                                    (if (eq variant :layout) #(16 0 400 400 0 17 0 400 400 0)
+                                        #(16 0 400 0 400 17 0 400 0 400))))
+           (s (schedule-assignment m))
+           (guard (x64-loop-vector-guard m s (first (machine-function-regions m)) ops))
+           (reads (if (eq variant :local) (last (second guard)) (second guard)))
+           (plan (x64-scaled-word-reads m nil reads ops))
+           (shift (case variant ((nil) 1) (:four 2) (:eight 3))))
+      (when (eq variant :layout)
+        (assert (= (length reads) 2))
+        (assert (eql (machine-op-immediate (first reads)) egcl.abi::+simple-vector-layout+)))
+      (if (null shift)
+          (assert (zerop (hash-table-count plan)))
+          (progn
+            (assert (eq :copy (gethash 11 plan)))
+            (assert (eq :copy (gethash 14 plan)))
+            (assert (equal (cons shift 0) (gethash 16 plan)))
+            (assert (equal (cons shift 2) (gethash 17 plan)))
+            (emit-assigned-x64 m :helper-backoff t))))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  ;; A slice can discharge a test on the updated index, but not a
+  ;; tighter lower bound or a similar test on a different SSA value.
+  (dolist (variant '(nil :low :other))
+    (let* ((ops `((1 :symbol 7 0) (2 :fixnum-test 8 1 7 0 63) (3 :branch-nil 8 miss)
+                  (4 :constant 3 0) (5 :constant 4 0)
+                  (6 :label head) (7 :poll) (8 :exit-ge 3 2 done)
+                  (9 :aref 5 0 1) (10 :add 4 4 5)
+                  (11 :constant 6 1) (12 :add 3 3 6) (13 :add 1 1 6)
+                  (14 :symbol 7 0)
+                  (15 :fixnum-test 8 ,(if (eq variant :other) 5 1) 7 ,(if (eq variant :low) 2 0) 63)
+                  (16 :branch-nil 8 miss) (17 :jump head)
+                  (18 :label done) (19 :return 4)
+                  (20 :label miss) (21 :constant 4 -1) (22 :return 4)))
+           (m (build-helper-machine (test-core 3 9 ops)
+                                    #(9 400 400 0 0 10 400 400 0 0 12 400 400 0 0 13 400 400 0 0)))
+           (s (schedule-assignment m))
+           (predicates (x64-predicate-branches (machine-function-cfg m) s))
+           (original (gethash 16 predicates))
+           (guard (x64-loop-vector-guard m s (first (machine-function-regions m)) ops predicates)))
+      (assert (sixth guard))
+      (assert (consp original))
+      (assert (eql (fifth (sixth guard)) (unless variant 63)))
+      (assert (eq (gethash 16 predicates) (if variant original :omit)))))
+
+  ;; The counter bounds a different, lockstep subscript. Changing
+  ;; either stride, the initial counter or the owner invalidates it.
+  (dolist (variant '(nil :counter :index :seed :owner :late))
+    (let* ((ops `((1 :constant 3 ,(if (eq variant :seed) -1 0)) (2 :constant 4 0)
+                  (3 :label head) (4 :poll)
+                  ,@(unless (eq variant :late) '((5 :exit-ge 3 2 done)))
+                  (6 :aref 5 0 1) (7 :add 4 4 5)
+                  ,@(when (eq variant :late) '((5 :exit-ge 3 2 done)))
+                  ,@(when (eq variant :owner) '((8 :copy 0 5)))
+                  (9 :constant 6 ,(if (eq variant :counter) 2 1)) (10 :add 3 3 6)
+                  (11 :constant 6 ,(if (eq variant :index) 2 1)) (12 :add 1 1 6)
+                  (13 :jump head) (14 :label done) (15 :return 4)))
+           (m (build-helper-machine (test-core 3 7 ops)
+                                    #(6 400 400 0 0 7 400 400 0 0 10 400 400 0 0 12 400 400 0 0)))
+           (guard (x64-loop-vector-guard m (schedule-assignment m)
+                                         (first (machine-function-regions m)) ops)))
+      (if variant
+          (assert (null guard))
+          (progn
+            ;; Under pressure the bound survives in its home across
+            ;; both the fast poll and the collecting path.
+            (let ((*prefer-ties* t))
+              (attach-assignment m '(2 3 6 7 8)))
+            (let ((test (gethash 5 (move-schedule-comparisons (schedule-assignment m)))))
+              (assert (equal (assigned-comparison-right test) '(:slot 2)))
+              (assert (= (assigned-comparison-fixnum-mask test) 3)))
+            (assert guard)
+            (assert (eq (first (sixth guard)) (live-site m 6)))
+            (egcl.abi::save-test "BYTE-SLICE" 1 1 3 7 ops)
+            (with-open-file (out (merge-pathnames "BYTE-SLICE-T2" (pathname (second sb-ext:*posix-argv*)))
+                                 :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+              (write-sequence (emit-assigned-x64 m :helper-backoff t) out)))))))
+
+(let ((egcl.abi::*machine-target* :x64))
+  (dolist (extra '(nil (16 :copy 1 0) (16 :store 10 1 3 9) (16 :copy 5 1)))
+    (let* ((ops `((1 :add 6 2 4) (2 :add 7 3 4) (3 :label head) (4 :poll)
+                  (5 :branch-real-ge 3 7 done) (6 :branch-nil 5 advance)
+                  (7 :jump check) (8 :label advance) (9 :constant 8 1)
+                  (10 :add 2 2 8) (11 :label check) (12 :branch-real-ge 2 6 done)
+                  (13 :aref 9 0 2) (14 :store 10 1 3 9) (15 :nil 5)
+                  ,@(when extra (list extra))
+                  (17 :constant 8 1) (18 :add 3 3 8) (19 :jump head)
+                  (20 :label done) (21 :return 3 2 5)))
+           (m (build-helper-machine (test-core 6 11 ops)
+                  #(1 400 400 0 0 2 400 400 0 0 10 400 400 0 0
+                    13 400 400 0 0 14 400 400 0 0 18 400 400 0 0)))
+           (region (first (machine-function-regions m)))
+           (copy (x64-copy-loop m (schedule-assignment m) region)))
+      (assert (eq (not extra) (not (null copy))))
+      (unless extra
+        (egcl.abi::save-test "BYTE-COPY" 1 1 6 11 ops)
+        (save-assigned "BYTE-COPY-T2" m)))))
 
 ;; A returned character must retain its tag, even when CHAR-CODE also
 ;; consumes it. Exercise both general and simple reads.

@@ -108,7 +108,7 @@
                               (= (length name) 2) (second name))
                          name))
                (home (gensym "LOCAL"))
-               (fn (list* *local-lambda* base args forms)))
+               (fn (list* *local-lambda* home base args forms)))
           (unless (and (symbolp base) base (not (keywordp base)) (not (eq base t))
                        (not (assoc name names :test #'equal)))
             (error "Invalid or duplicate local function name ~S" name))
@@ -706,6 +706,21 @@
                    ((and (consp bound) (null (cdr bound)) (integerp (car bound)))
                     (+ (car bound) step)))))
       (cond ((eq spec 'fixnum) (list low high))
+            ;; An explicit FIXNUM conjunct bounds even an open-ended
+            ;; INTEGER range. Every other conjunct must be accounted
+            ;; for because the resulting test replaces the whole type.
+            ((and (consp spec) (eq (car spec) 'and) (member 'fixnum (cdr spec)))
+             (let ((a low) (b high))
+               (dolist (part (cdr spec))
+                 (unless (eq part 'fixnum)
+                   (unless (and (consp part) (eq (first part) 'integer)
+                                (consp (cdr part)) (consp (cddr part)) (null (cdddr part)))
+                     (return-from target-fixnum-interval nil))
+                   (let ((left (if (eq (second part) '*) low (endpoint (second part) 1)))
+                         (right (if (eq (third part) '*) high (endpoint (third part) -1))))
+                     (unless (and left right) (return-from target-fixnum-interval nil))
+                     (setf a (max a left) b (min b right)))))
+               (when (<= a b) (list a b))))
             ((and (consp spec) (eq (car spec) 'integer)
                   (consp (cdr spec)) (consp (cddr spec)) (null (cdddr spec)))
              (let ((a (endpoint (second spec) 1)) (b (endpoint (third spec) -1)))
@@ -851,11 +866,14 @@
                               ((eq element (named "DOUBLE-FLOAT"))
                                (if host `(typep ,key '(vector double-float))
                                    (list *tag-test* key :double-vector)))
+                              ((equal element '(unsigned-byte 16))
+                               (if host `(typep ,key '(vector (unsigned-byte 16)))
+                                   (list *tag-test* key :u16-vector)))
                               ((equal element '(unsigned-byte 8))
                                (if host `(typep ,key '(vector (unsigned-byte 8)))
                                    (list *tag-test* key :octet-vector)))
                               (t (decline))))
-                      (plain (and simple (or (eq element (named "DOUBLE-FLOAT")) (eq element '*) (equal element '(unsigned-byte 8))))))
+                      (plain (and simple (or (eq element (named "DOUBLE-FLOAT")) (eq element '*) (equal element '(unsigned-byte 16)) (equal element '(unsigned-byte 8))))))
                  `(let ((,key ,value))
                     (and ,storage
                          ,@(when plain
@@ -950,6 +968,10 @@
                          (if ,(test 'cons key)
                              (if ,(part args 'car) ,(part (cdr args) 'cdr) nil)
                              nil)))))
+                 (bounds
+                  (if host
+                      `(typep ,value '(integer ,@bounds))
+                      (list* *fixnum-test* value bounds)))
                  ((and (consp type) (member (car type) (list 'and 'or (named "MEMBER"))))
                   (let ((key (gensym)))
                     `(let ((,key ,value))
@@ -972,6 +994,8 @@
                   (test (list 'or (named "LIST") (named "VECTOR")) value))
                  ((eq type (named "VECTOR")) (list (if host 'vectorp (named "VECTORP")) value))
                  ((eq type (named "BIT")) (test '(integer 0 1) value))
+                 ((and (not host) (equal type (list (named "VECTOR") '(unsigned-byte 16))))
+                  (list *tag-test* value :u16-vector))
                  ((and (not host) (octet-vector-type-p s type)) (list *tag-test* value :octet-vector))
                  ((member (if (consp type) (car type) type)
                           (list (named "ARRAY") (named "SIMPLE-ARRAY") (named "VECTOR")))
@@ -988,10 +1012,6 @@
                               (if ,(test (car type) key)
                                   (eql (,(if host 'array-total-size (named "ARRAY-TOTAL-SIZE")) ,key) ,size) nil)))
                           (t (decline)))))
-                 (bounds
-                  (if host
-                      `(typep ,value '(integer ,@bounds))
-                      (list* *fixnum-test* value bounds)))
                  ((or (eq type 'unsigned-byte) (equal type '(unsigned-byte))
                       (equal type '(unsigned-byte *)))
                   (test '(integer 0) value))
@@ -1252,6 +1272,8 @@
         form)))
 
 (defvar *ash-right* (make-symbol "ASH-RIGHT"))
+(defvar *integer-product* (make-symbol "INTEGER-PRODUCT"))
+(defvar *try-ash* (make-symbol "TRY-ASH"))
 
 (defun checked-bit-identity (numbers operand)
   ;; Evaluate once. Bignums and invalid operands use the same integer
@@ -1265,6 +1287,14 @@
 (defvar *ash-count* (make-symbol "ASH-COUNT"))
 (defvar *powers-of-two* (coerce (loop for i from 0 to 61 collect (ash 1 i)) 'simple-vector))
 
+(defun x64-ash-p ()
+  ;; Standalone host expanders can run before the ABI package exists.
+  ;; Only a configured x64 backend supplies the checked shift operations.
+  #+egcl (eq egcl.abi::*machine-target* :x64)
+  #-egcl (let* ((abi (find-package "EGCL.ABI"))
+                (target (and abi (find-symbol "*MACHINE-TARGET*" abi))))
+           (and target (boundp target) (eq (symbol-value target) :x64))))
+
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
@@ -1275,6 +1305,10 @@
       (cond ((and numbers (eql count 0)) (checked-bit-identity numbers (first args)))
             ((typep count '(integer -62 -1))
              (list *ash-right* (first args) (- count)))
+            ;; Keep the integer contract and the exact overflow path in
+            ;; one operation so a successful T2 guard proves the result.
+            ((and numbers (typep count '(integer 1 61)) (x64-ash-p))
+             (list *integer-product* (first args) (ash 1 count)))
             ;; The checked product promotes overflow. Keep ASH's integer
             ;; contract for other operands and quote the count on fallback
             ;; so that this transform does not expand its own call.
@@ -1284,21 +1318,26 @@
                   (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
                       (,(intern "%PRODUCT" numbers) ,value ,(ash 1 count))
                       (,(standard-name s "ASH") ,value ',count)))))
-            ;; A computed count. Fixnums shift inline: right through the
-            ;; Core shift, left as a checked product by a power of two.
+            ;; A computed count. The x64 probe returns NIL if either
+            ;; operand or the exact result needs the general operation.
             ;; The general call names *ASH-COUNT* so it stays a call.
-            ((and numbers (or (symbolp count) (consp count)) (not (eq count *ash-count*)))
+            ((and numbers (or (symbolp count) (and (consp count) (not (eq (car count) 'quote))))
+                  (not (eq count *ash-count*)))
              (let* ((value (gensym "VALUE"))
                     (fallback `(,(standard-name s "ASH") ,value ,*ash-count*)))
                `(let ((,value ,(first args)) (,*ash-count* ,count))
-                  (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
-                      (if (,*fixnum-test* ,*ash-count* -62 -1)
-                          (,*ash-right* ,value (- 0 ,*ash-count*))
-                          (if (,*fixnum-test* ,*ash-count* 0 61)
-                              (,(intern "%PRODUCT" numbers) ,value
-                               (,(standard-name s "SVREF") ',*powers-of-two* ,*ash-count*))
-                              ,fallback))
-                      ,fallback))))
+                  ,(if (x64-ash-p)
+                       (let ((result (gensym "SHIFT")))
+                         `(let ((,result (,*try-ash* ,value ,*ash-count*)))
+                            (if ,result ,result ,fallback)))
+                       `(if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                            (if (,*fixnum-test* ,*ash-count* -62 -1)
+                                (,*ash-right* ,value (- 0 ,*ash-count*))
+                                (if (,*fixnum-test* ,*ash-count* 0 61)
+                                    (,(intern "%PRODUCT" numbers) ,value
+                                     (,(standard-name s "SVREF") ',*powers-of-two* ,*ash-count*))
+                                    ,fallback))
+                            ,fallback)))))
             (t form)))))
 
 (defun mask-fixnum (env operand mask fallback &optional (shift 0))
@@ -1333,20 +1372,48 @@
                               ,(fallback value)))))))
           form))))
 
+(defvar *low-bit-masks*
+  (coerce (loop for width from 0 to 62 collect (ash 4611686018427387903 (- width 62)))
+          'simple-vector))
+
+(defun low-bit-extraction (s env spec operand)
+  ;; BYTE validates its width before LDB evaluates the integer. For
+  ;; short fields pass a mask instead of allocating a (size . position)
+  ;; pair. Larger widths and invalid inputs still go through BYTE.
+  (let ((mask (standard-name s "LOGAND")) (ref (standard-name s "SVREF"))
+        (width (gensym)) (field (gensym)) (value (gensym)))
+    (unless (some (lambda (op)
+                    (or (member op (environment-notinline env))
+                        (member op (environment-shadowed env))
+                        (assoc op (environment-macros env))))
+                  (list mask ref))
+      `(let* ((,width ,(second spec))
+              (,field (if (,*fixnum-test* ,width 0 62)
+                          (,ref ',*low-bit-masks* ,width)
+                          (,(car spec) ,width 0)))
+              (,value ,operand))
+         (if (,*fixnum-test* ,field 0 4611686018427387903)
+             (,mask ,value ,field)
+             (,(standard-name s "LDB") ,field ,value))))))
+
 (defun transform-ldb (form env)
   ;; Target BYTE returns (size . position). Only LDB sees the literal
-  ;; and never mutates it. Leave dynamic or invalid fields to BYTE.
+  ;; and never mutates it.
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
          (spec (first args)))
-    (if (and (world-number-package (session-world s)) (= (length args) 2)
-             (consp spec) (eq (car spec) (standard-name s "BYTE"))
-             (not (member (car spec) (environment-notinline env)))
-             (not (member (car spec) (environment-shadowed env)))
-             (not (assoc (car spec) (environment-macros env)))
-             (= (length spec) 3)
-             (typep (second spec) '(unsigned-byte 62))
-             (typep (third spec) '(unsigned-byte 62)))
+    (unless (and (world-number-package (session-world s)) (= (length args) 2)
+                 (consp spec) (eq (car spec) (standard-name s "BYTE"))
+                 (not (member (car spec) (environment-notinline env)))
+                 (not (member (car spec) (environment-shadowed env)))
+                 (not (assoc (car spec) (environment-macros env)))
+                 (= (length spec) 3)
+                 (typep (third spec) '(unsigned-byte 62)))
+      (return-from transform-ldb form))
+    (if (not (typep (second spec) '(unsigned-byte 62)))
+        (or (and (eql (third spec) 0) (not (numberp (second spec)))
+                 (low-bit-extraction s env spec (second args)))
+            form)
         (let ((width (second spec)) (pos (third spec))
               (field (list 'quote (cons (second spec) (third spec)))))
           ;; A fixnum shifted past its sign bit has only sign extension.
@@ -1355,30 +1422,11 @@
                    (mask-fixnum env (second args) (ash 4611686018427387903 (- width 62))
                                 (lambda (value) (list (standard-name s "LDB") field value))
                                 (min pos 62)))
-              (list (standard-name s "LDB") field (second args))))
-        form)))
+              (list (standard-name s "LDB") field (second args)))))))
 
 (defvar *binary-logior* (make-symbol "BINARY-LOGIOR"))
 
-(defun constant-logxor (env helper x y)
-  ;; The constant contributes only disjoint bits, so the sum cannot
-  ;; carry. Keep the library call for bignums and type errors.
-  (let* ((s (environment-session env))
-         (mask (standard-name s "LOGAND"))
-         (left (typep x '(signed-byte 63)))
-         (bits (if left x y))
-         (value (gensym)))
-    (when (and (typep bits '(signed-byte 63))
-               (not (some (lambda (name)
-                            (or (member name (environment-shadowed env))
-                                (member name (environment-notinline env))
-                                (assoc name (environment-macros env))))
-                          (list mask '+ '-))))
-      `(let ((,value ,(if left y x)))
-         (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
-             (+ (,mask ,value ,(lognot bits))
-                (,mask ,bits (- -1 ,value)))
-             ,(if left (list helper bits value) (list helper value bits)))))))
+(defvar *binary-logxor* (make-symbol "BINARY-LOGXOR"))
 
 (defun transform-binary-comparison (form env)
   (let* ((s (environment-session env))
@@ -1410,12 +1458,9 @@
       (return-from transform-binary-bit-operation (checked-bit-identity numbers (first args))))
     (unless (and numbers (<= 2 (length args) 6))
       (return-from transform-binary-bit-operation form))
-    (let ((helper (if (eq op (standard-name s "LOGIOR")) *binary-logior*
-                      (intern "%BINARY-LOGXOR" numbers))))
+    (let ((helper (if (eq op (standard-name s "LOGIOR")) *binary-logior* *binary-logxor*)))
       (if (null (cddr args))
-          (or (and (not (eq helper *binary-logior*))
-                   (constant-logxor env helper (first args) (second args)))
-              (cons helper args))
+          (cons helper args)
           ;; Evaluate every argument before the first type check.
           (let ((temps (loop repeat (length args) collect (gensym))))
             (list 'let (mapcar #'list temps args)
@@ -1505,6 +1550,7 @@
                   (consp (second options)) (null (cdr (second options))))
              (let ((element (expand-derived-type s (first options) env)))
                (cond ((equal element '(unsigned-byte 8)) (result :simple-octets (second options)))
+                     ((equal element '(unsigned-byte 16)) (result :simple-u16s (second options)))
                      ((member element (list t (standard-name s "FIXNUM")))
                       (result :simple (second options))))))
             ((eq name (standard-name s "VECTOR"))
@@ -1514,7 +1560,8 @@
                              ((eq element (standard-name s "CHARACTER")) :string)
                              ((or (eq element (standard-name s "BIT"))
                                   (equal element '(unsigned-byte 1))) :bits)
-                             ((equal element '(unsigned-byte 8)) :octets))
+                             ((equal element '(unsigned-byte 8)) :octets)
+                             ((equal element '(unsigned-byte 16)) :u16s))
                        (rest options))))))))
 
 (defun transform-character-io (form env)
@@ -1638,6 +1685,7 @@
                      (:string (list (standard-name s "MAKE-STRING") size))
                      ((:bits :simple-bits) `(,make-array ,size :element-type ',(standard-name s "BIT")))
                      ((:octets :simple-octets) `(,make-array ,size :element-type '(unsigned-byte 8)))
+                     ((:u16s :simple-u16s) `(,make-array ,size :element-type '(unsigned-byte 16)))
                      (t (list make-array size))))
                  (identity-test (seq listp)
                    (case kind
@@ -1655,10 +1703,13 @@
                      (:simple-octets
                       (list (standard-name s "TYPEP") seq
                             `(quote (,(standard-name s "SIMPLE-ARRAY") (unsigned-byte 8) (*)))))
-                     (:general `(if ,listp nil
-                                    (if ,(identity-string seq) nil
-                                        (if (,(standard-name s "BIT-VECTOR-P") ,seq) nil
-                                            (not ,(identity-octets seq))))))))
+                     ((:u16s :simple-u16s)
+                      (list (standard-name s "TYPEP") seq
+                            (if (eq kind :simple-u16s)
+                                `(quote (,(standard-name s "SIMPLE-ARRAY") (unsigned-byte 16) (*)))
+                                `(quote (,(standard-name s "VECTOR") (unsigned-byte 16))))))
+                     (:general `(and (not ,listp)
+                                     (eq (,(standard-name s "ARRAY-ELEMENT-TYPE") ,seq) t)))))
                  (identity-string (seq) (list (standard-name s "STRINGP") seq))
                  (identity-octets (seq)
                    (list (standard-name s "TYPEP") seq

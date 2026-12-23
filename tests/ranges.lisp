@@ -6,6 +6,56 @@
 (defun range-site (cfg id)
   (find id (bb-instructions (at-site cfg id)) :key #'instruction-id))
 
+(assert (equal (checked-product-range (fix-range 0) 2) (cons 0 (1- +fix-high+))))
+(assert (equal (checked-product-range (fix-range +fix-low+ -1) 2) (cons +fix-low+ -2)))
+(assert (equal (checked-product-range (fix-range) 3)
+               (cons (* 3 (ceiling +fix-low+ 3)) (* 3 (floor +fix-high+ 3)))))
+(assert (equal (checked-product-range (fix-range +fix-high+) 2) (fix-range)))
+(assert (equal (checked-product-range nil -1) (cons (- +fix-high+) +fix-high+)))
+(assert (equal (checked-product-range nil 0) '(0 . 0)))
+(assert (equal (checked-product-range (fix-range 1) -2) (cons +fix-low+ -2)))
+
+;; A safe probe returns a tagged integer, including when the result
+;; is zero. Wider counts still need the NIL arm and the exact helper.
+(dolist (count '(0 54 55 63 -1 -62 -63))
+  (multiple-value-bind (cfg loops analysis)
+      (build-analyzed-ssa
+       (test-core 1 6
+         `((1 :constant 1 255) (2 :logand 2 0 1) (3 :constant 3 ,count)
+           (4 :try-ash 4 2 3) (5 :copy 5 4) (6 :branch-nil 5 fallback)
+           (7 :jump done) (8 :label fallback) (9 :copy 5 0)
+           (10 :label done) (11 :return 5))) 11 1)
+    (declare (ignore loops))
+    (let ((result (first (gethash (range-site cfg 11) (range-analysis-inputs analysis)))))
+      (assert (equal result (and (<= -62 count 54) (cons 0 (ash 255 count))))))))
+
+(flet ((probe (value counts)
+         (instruction-range (make-instruction :op :try-ash) (list value counts) nil)))
+  (assert (equal (probe '(-21 . 17) '(-32 . 7)) '(-2688 . 2176)))
+  (assert (equal (probe '(-21 . -5) '(-3 . 3)) '(-168 . -1)))
+  (assert (equal (probe '(-1 . 0) '(-1 . 62)) (cons +fix-low+ 0)))
+  (assert (null (probe '(-1 . 0) '(-2 . 62)))) ; count difference would wrap
+  (assert (null (probe '(-2 . 0) '(-1 . 62))))
+  (assert (null (probe '(0 . 1) '(-1 . 62)))))
+
+(dolist (op '(:integer-product :rational-product))
+  (flet ((scaled (value factor)
+           (instruction-range (make-instruction :op op) (list value factor) nil)))
+    (assert (equal (scaled '(0 . 4) '(-8 . -8)) '(-32 . 0)))
+    (assert (equal (scaled '(-3 . 2) '(-5 . -5)) '(-10 . 15)))
+    (assert (null (scaled (fix-range) '(-1 . -1))))
+    (assert (null (scaled '(-2147483648 . 0) '(-2147483648 . -2147483648))))
+    (assert (null (scaled nil '(-8 . -8))))))
+
+(dolist (op '(:logior :logxor))
+  (flet ((bits (a b)
+           (instruction-range (make-instruction :op op) (list a b) nil)))
+    (assert (equal '(0 . 255) (bits '(0 . 80) '(0 . 128))))
+    (assert (equal '(0 . 0) (bits '(0 . 0) '(0 . 0))))
+    (assert (equal (fix-range 0 +fix-high+) (bits '(1 . 1) (fix-range 0 +fix-high+))))
+    (assert (equal (fix-range) (bits (fix-range +fix-low+ -1) '(0 . 255))))
+    (assert (null (bits nil '(0 . 255))))))
+
 ;; The strict bound proves room for one increment on the successful
 ;; path. Importing a frame after the access loses the proof.
 (dolist (access '((:svref 3 0 1) (:schar 3 0 1)
@@ -289,6 +339,55 @@
   (assert (gethash (range-site cfg 7) (range-analysis-safe analysis)))
   (assert (zerop (hash-table-count (range-analysis-constants analysis))))
   (verify-cfg-ssa cfg))
+
+(defun shifted-loop-core (variant)
+  (test-core 1 8
+    `((1 :constant 1 1) (2 :constant 2 ,(if (eq variant :overflow) +fix-high+ 0))
+      (3 :label head) (4 :poll)
+      ,@(when (eq variant :bypass) '((5 :branch-nil 0 body)))
+      (6 :copy 3 1) (7 :constant 4 ,(if (eq variant :long) 1000 16))
+      (8 :branch-real-ge 3 4 done) (9 :label body)
+      (10 :constant 4 1) (11 :logand 5 0 4) (12 :logior 6 2 ,(if (eq variant :unknown) 0 5))
+      (13 :constant 7 2) (14 :integer-product 2 6 7)
+      (15 :add 1 1 ,(if (eq variant :stride) 7 4))
+      (16 :jump head) (17 :label done) (18 :return 2))))
+
+;; Each trip appends one bit and shifts once. Counter and accumulator
+;; are separate phis. OSR can import an unrelated accumulator.
+(dolist (variant '(nil :long :bypass :stride :unknown :overflow :osr))
+  (multiple-value-bind (cfg regions) (build-loop-ssa (shifted-loop-core variant) 11 1)
+    (let* ((imports (when (eq variant :osr) (list (natural-loop-header (first regions)))))
+           (analysis (analyze-ranges cfg :regions regions :unknown-entries imports))
+           (args (gethash (range-site cfg 14) (range-analysis-inputs analysis))))
+      (assert (eql (product-left-shift (first args) (second args)) (unless variant 1))))))
+
+;; FIRST <- 2 * (FIRST + table[i]). Each checked read may produce
+;; a different word, even when the table itself is invariant.
+(dolist (variant '(:octet :word :boxed :unknown :osr :overflow))
+  (multiple-value-bind (cfg regions)
+      (build-loop-ssa
+       (test-core 1 8
+         `((1 :constant 1 1) (2 :constant 2 0) (3 :label head) (4 :poll)
+           (5 :constant 3 ,(if (eq variant :overflow) 60 16)) (6 :exit-ge 1 3 done)
+           (7 :aref 4 0 1) (8 :add 5 2 4) (9 :constant 6 2)
+           (10 :integer-product 2 5 6) (11 :constant 7 1) (12 :add 1 1 7)
+           (13 :jump head) (14 :label done) (15 :return 2))) 11 1)
+    (setf (instruction-layout-hint (range-site cfg 7))
+          (case variant
+            (:octet egcl.abi::+octet-vector-layout+)
+            (:boxed egcl.abi::+simple-vector-layout+)
+            (:unknown nil)
+            (t egcl.abi::+u16-vector-layout+)))
+    (let* ((imports (when (eq variant :osr) (list (natural-loop-header (first regions)))))
+           (analysis (analyze-ranges cfg :regions regions :unknown-entries imports))
+           (inputs (range-analysis-inputs analysis))
+           (args (gethash (range-site cfg 10) inputs))
+           (maximum (case variant (:octet 255) (:word 65535))))
+      (assert (eql (product-left-shift (first args) (second args)) (when maximum 1)))
+      (when maximum
+        (assert (gethash (range-site cfg 8) (range-analysis-safe analysis)))
+        (assert (equal (first (gethash (range-site cfg 8) inputs))
+                       (cons 0 (* maximum (- (ash 1 16) 2)))))))))
 
 ;; With stride two a near-limit trip can overflow even under i < limit.
 (multiple-value-bind (cfg loops analysis)

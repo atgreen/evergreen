@@ -447,8 +447,8 @@
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
         (:simple-string (check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector :double-vector)
-         (when (member kind '(:bit-vector :double-vector)) (unwrap-vector c))
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector :u16-vector :double-vector)
+         (when (member kind '(:bit-vector :u16-vector :double-vector)) (unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (check-rax-tag c +heap-tag+ miss)
          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+))
@@ -457,6 +457,7 @@
                      ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
                      (:complex +complex-layout+)
                      (:double-float +double-layout+)
+                     (:u16-vector +u16-vector-layout+)
                      (:double-vector +double-vector-layout+)
                      (:ratio +ratio-layout+)
                      (:bignum +bignum-layout+)
@@ -494,12 +495,12 @@
          (octets c #x49 #xd1 #xeb #x4c #x0f #xa3 #x58 (- 16 +heap-tag+)
                    #x0f #x92 #xc0 #x0f #xb6 #xc0))
         ((= layout +string-layout+) (octets c #x42 #x8b #x44 #x58 (- 16 +heap-tag+)))
-        ((= layout +bmp-string-layout+) (octets c #x42 #x0f #xb7 #x44 #x18 (- 16 +heap-tag+)))
+        ((or (= layout +bmp-string-layout+) (= layout +u16-vector-layout+)) (octets c #x42 #x0f #xb7 #x44 #x18 (- 16 +heap-tag+)))
         (t (assert (or (= layout +latin1-string-layout+) (= layout +octet-vector-layout+)))
            (octets c #x49 #xd1 #xeb #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+)))))
 
 (defun emit-array-tag (c layout)
-  (cond ((or (= layout +octet-vector-layout+) (= layout +bit-vector-layout+)) (octets c #x48 #xd1 #xe0))
+  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +bit-vector-layout+)) (octets c #x48 #xd1 #xe0))
         ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
 (defun emit-string-ref (c load-index failure &optional unwrapped known-fixnum code)
@@ -887,7 +888,7 @@
     (mark-label c normal)))
 
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
-                          &optional environment empty-rest exact-rest sparse register-entry reader-ops)
+                          &optional environment empty-rest exact-rest sparse register-entry accessor-ops)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -901,7 +902,7 @@
     (unless (zerop minimum) (compare-count minimum #x82 failure))
     (compare-count (if rest-p (1- +count-limit+) maximum) #x87 failure)
     (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
-    (when reader-ops (emit-reader-entry c reader-ops))
+    (when accessor-ops (emit-accessor-entry c accessor-ops))
     (spill-environment c environment store)
     (when register-entry
       ;; Keep the incoming register for each supplied argument. Replace
@@ -1858,13 +1859,15 @@ false.")
          (if-layout +double-vector-layout+ words)
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
+         (if-layout +u16-vector-layout+ words)
          (check-simple-string c failure))
         ((:svref :svstore) (jump failure))
         (otherwise
-         (let ((octets (fresh-label)) (bits (fresh-label)) (doubles (fresh-label)))
+         (let ((octets (fresh-label)) (u16s (fresh-label)) (bits (fresh-label)) (doubles (fresh-label)))
            (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
+           (if-layout +u16-vector-layout+ u16s)
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
                  (store-character
                   (check-writable-string c failure)
@@ -1903,6 +1906,19 @@ false.")
                (progn
                  (emit-array-payload c +bit-vector-layout+)
                  (emit-array-tag c +bit-vector-layout+)))
+           (jump done)
+           (mark-label c u16s)
+           (index)
+           (if load-byte
+               (progn
+                 (funcall load-byte)
+                 (octets c #x48 #xf7 #xc2) (little c #xfffe0001 4)
+                 (octets c #x0f #x85) (reference c 0 failure)
+                 ;; The tagged index in R11 is the byte offset.
+                 (octets c #x48 #xd1 #xea #x66 #x42 #x89 #x54 #x18 (- 16 +heap-tag+)))
+               (progn
+                 (emit-array-payload c +u16-vector-layout+)
+                 (emit-array-tag c +u16-vector-layout+)))
            (jump done)
            (mark-label c octets)
            (index)
@@ -2037,7 +2053,8 @@ false.")
 (defun emit-arithmetic (c id op operands load-home store-home branch transfer cold-arithmetic)
   (destructuring-bind (dst lhs rhs &optional slot) operands
     (let ((slow (fresh-label)) (done (fresh-label))
-          (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
+          (miss (numeric-miss c nil slot lhs rhs
+                              (if (eq op :integer-product) +exec-type-error+ +exec-number-error+))))
       (funcall load-home 0 lhs)
       (funcall load-home 2 rhs)
       (when (or (member *profile-t1* '(t :arithmetic))
@@ -2047,7 +2064,7 @@ false.")
       (funcall branch #x85 slow)
       ;; Remove one tag factor. IMUL overflow then tests
       ;; representability of the tagged product itself.
-      (if (eq op :rational-product)
+      (if (member op '(:rational-product :integer-product))
           (octets c #x48 #xd1 #xf8 #x48 #x0f #xaf #xc2)
           (octets c #x48 (if (eq op :add) #x01 #x29) #xd0))
       ;; Overflow keeps RDX and reloads LHS, so the helper
@@ -2065,7 +2082,7 @@ false.")
     (mark-label c slow)
     (funcall load-home 6 lhs)
     (octets c #x4c #x89 #xff #xb9)
-    (little c (ecase op (:add 0) (:sub 1) (:rational-product 5)) 4)
+    (little c (ecase op (:add 0) (:sub 1) (:rational-product 5) (:integer-product 11)) 4)
     (octets c #x41 #xff #x57 +exec-arithmetic+
           #x49 #x83 #x7f +exec-pending+ 0)
     (octets c #x0f #x85) (reference c 0 miss)
@@ -2166,6 +2183,14 @@ false.")
         (octets c #x4a #x89 #x54 #x98 displacement)
         (progn (octets c #x48 #x89 #x90) (little c displacement 4)))))
 
+(defun emit-checked-field-store (c offset fixnum)
+  ;; An immediate value needs no card mark. The old value still needs
+  ;; the deletion barrier, including on the first store into a field.
+  (if fixnum
+      (progn (emit-satb-deletion c offset nil)
+             (octets c #x48 #x89 #x90) (little c offset 4))
+      (emit-tagged-store c offset nil)))
+
 (defun emit-octet-probe (c load-index &optional known-fixnum)
   ;; ELT uses the active length. Only a plain vector has its
   ;; logical length in this header. Leave every descriptor to Lisp.
@@ -2201,21 +2226,21 @@ false.")
        (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
        (reference c 0 failure))
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :bits :string :doubles)
+      ((:fill :octets :u16s :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (emit-fixnum-guard c 0 (- #xffffffff 2)
                           (if runtime (runtime-failure-label c +runtime-size-error+) failure))
-       (when (member mode '(:octets :bits))
+       (when (member mode '(:octets :u16s :bits))
          (load-input 0 (second inputs))
-         (emit-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
+         (emit-fixnum-guard c 0 (ecase mode (:bits 1) (:octets 255) (:u16s 65535)) failure))
        (when (eq mode :doubles)
          (load-input 2 (second inputs))
          (unbox-rdx c failure))
        (when (eq mode :string)
          (load-input 0 (second inputs))
          (check-rax-tag c +character-tag+ failure))
-       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5))
+       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6))
                          inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -2245,21 +2270,22 @@ false.")
 
 (defvar *structure-error-link* nil)
 
+(defun check-primary-vector (c size failure)
+  (check-rax-tag c +heap-tag+ failure)
+  (octets c #x83 #x78 (- 256 +heap-tag+) +simple-vector-layout+ #x0f #x85)
+  (reference c 0 failure)
+  (octets c #x48 #x83 #x78 (- 8 +heap-tag+) (* 2 size) #x0f #x85)
+  (reference c 0 failure))
+
 (defun emit-primary-line (c load-input &optional reader)
   ;; Private live generic entry. Return the immutable line itself so a
   ;; reader cannot mix the validated class with another line's offset.
   (let ((next (fresh-label)) (hit (fresh-label)) (miss (fresh-label)) (done (fresh-label)))
     (flet ((branch (condition label)
              (octets c #x0f condition) (reference c 0 label))
-           (field (index) (+ (- 16 +heap-tag+) (* 8 index)))
-           (vector-check (size failure)
-             (check-rax-tag c +heap-tag+ failure)
-             (octets c #x83 #x78 (- 256 +heap-tag+) +simple-vector-layout+ #x0f #x85)
-             (reference c 0 failure)
-             (octets c #x48 #x83 #x78 (- 8 +heap-tag+) (* 2 size) #x0f #x85)
-             (reference c 0 failure)))
+           (field (index) (+ (- 16 +heap-tag+) (* 8 index))))
       (funcall load-input 0 0)
-      (vector-check 16 miss)
+      (check-primary-vector c 16 miss)
       (octets c #x48 #x89 #xc2) ; RDX = profile
       (funcall load-input 6 1)
       (octets c #x49 #x3b #x77 +exec-nil+)
@@ -2269,7 +2295,7 @@ false.")
         (let ((failure (if (zerop i) next miss)))
           (when (plusp i) (mark-label c next))
           (octets c #x48 #x8b #x42 (field (+ 11 i)))
-          (vector-check 4 failure)
+          (check-primary-vector c 4 failure)
           (octets c #x48 #x39 #x70 (field 0)) ; class
           (branch #x85 failure)
           (octets c #x48 #x39 #x78 (field 3)) ; method list
@@ -2300,11 +2326,77 @@ false.")
           (octets c #x49 #x8b #x47 +exec-nil+))
       (mark-label c done))))
 
-(defun emit-reader-entry (c operations)
-  ;; Only COMPILE-GENERIC-ENTRY supplies the three pool indices.
+(defun emit-writer-entry (c slots layout)
+  ;; A generated primary accepting any value can use its cached slot for
+  ;; fixnums. Keep RDI, RSI and RCX intact until every guard succeeds.
+  (destructuring-bind (profile state unused index) slots
+    (declare (ignore unused))
+    (assert (member index '(0 1)))
+    (let ((miss (fresh-label)))
+      (flet ((reject (&optional (condition #x85))
+               (octets c #x0f condition) (reference c 0 miss))
+             (field (slot) (+ (- 16 +heap-tag+) (* 8 slot))))
+        (emit-arity-check c 2)
+        (reject)
+        (octets c #x40 #xf6 #xc7 +fixnum-mask+) ; test dil,1
+        (reject)
+        (octets c #x48 #x89 #xf0)
+        (check-rax-tag c +instance-tag+ miss)
+        (octets c #x81 #x78 (- 256 +instance-tag+)) (little c layout 4)
+        (reject)
+        ;; RDX holds the profile. Read the immutable writer line once.
+        (octets c #x48 #x8b #x15) (reference c 10 profile)
+        (octets c #x48 #x89 #xd0)
+        (check-primary-vector c 16 miss)
+        (octets c #x48 #x8b #x82) (little c (field 15) 4)
+        (check-primary-vector c 6 miss)
+        (octets c #x48 #x83 #x78 (field 4) (* 2 index))
+        (reject)
+        ;; Both method list and signature must still match the live state.
+        (octets c #x4c #x8b #x05) (reference c 10 state)
+        (octets c #x4d #x8b #x48 (- 256 +list-tag+))
+        (octets c #x4c #x39 #x48 (field 0))
+        (reject)
+        (octets c #x4c #x39 #x4a (field 0))
+        (reject)
+        (octets c #x4d #x8b #x40 (- 8 +list-tag+) #x4d #x8b #x40 (- 256 +list-tag+))
+        (octets c #x4c #x39 #x40 (field 5))
+        (reject)
+        ;; Require the exact class and a NIL %META-LAYOUT token.
+        (octets c #x4c #x8b #x4e (- 8 +instance-tag+) #x4c #x39 #x48 (field 2))
+        (reject)
+        (octets c #x4d #x8b #x47 +exec-nil+ #x4d #x39 #x41 (- (* 14 8) +instance-tag+))
+        (reject)
+        (octets c #x4c #x8b #x50 (field 3) #x48 #x8b #x46 (- 16 +instance-tag+))
+        (check-rax-tag c +heap-tag+ miss)
+        (octets c #x83 #x78 (- 256 +heap-tag+) +simple-vector-layout+)
+        (reject)
+        (check-array-index c (lambda () (octets c #x4d #x89 #xd3)) miss)
+        ;; Check both counters before committing either. No poll or
+        ;; fallback between profiling, SATB deletion and the fixnum store.
+        (octets c #x4c #x8b #x42 (field 1) #x4c #x8b #x4a (field (+ 7 index)))
+        (octets c #x41 #xf6 #xc0 +fixnum-mask+)
+        (reject)
+        (octets c #x41 #xf6 #xc1 +fixnum-mask+)
+        (reject)
+        (octets c #x49 #x83 #xc0 2)
+        (reject #x80)
+        (octets c #x49 #x83 #xc1 2)
+        (reject #x80)
+        (octets c #x4c #x89 #x42 (field 1) #x4c #x89 #x4a (field (+ 7 index)))
+        (emit-satb-deletion c (- 16 +heap-tag+) t)
+        (octets c #x4a #x89 #x7c #x98 (- 16 +heap-tag+) #x48 #x89 #xf8)
+        (octets c #xb9 1 0 0 0 #xf8 #xc9 #xc3)
+        (mark-label c miss)))))
+
+(defun emit-accessor-entry (c operations)
+  ;; COMPILE-GENERIC-ENTRY supplies the pool indices. Only writers
+  ;; have a fourth operand, the counter index from MARK-ACCESSOR-ENTRY.
   (dolist (op operations)
     (when (and (eq (second op) :structure) (eq (car (fourth op)) :primary-line)
                (second (fourth op)))
+      (when (fourth (second (fourth op)))
+        (return (emit-writer-entry c (second (fourth op)) (caar (third (fourth op))))))
       (destructuring-bind (profile state unbound) (second (fourth op))
         (let ((fallback (fresh-label)) (layout (caar (third (fourth op)))))
           (emit-arity-check c 1)
@@ -2384,11 +2476,7 @@ false.")
                    (little c (+ 2 index) 4)
                    (octets c #x0f #x8c) (reference c 0 slow)
                    (emit-home-operand c #x8b 2 (second inputs) homes)
-                   ;; CHECK-FIELD has already proved a bounded integer is immediate.
-                   (if fixnum
-                       (progn (emit-satb-deletion c offset nil)
-                              (octets c #x48 #x89 #x90) (little c offset 4))
-                       (emit-tagged-store c offset nil))
+                   (emit-checked-field-store c offset fixnum)
                    (octets c #xe9) (reference c 0 stored)
                    (mark-label c slow)
                    (emit-buffer-call c +exec-store-slot+ index inputs homes transfer)
@@ -2594,6 +2682,54 @@ false.")
             (body-code-site-masks c)))
     (after-call-p contract point)))
 
+(defun bit-operation-code (op)
+  (ecase op (:logand 7) (:logior 9) (:logxor 10)))
+
+(defun emit-try-ash (c &optional (known 0) safe-left)
+  ;; Tagged RAX shifted by tagged RCX. The Lisp fallback retains both
+  ;; inputs, so the probe can use reserved scratch without saving roots.
+  (let ((right (fresh-label)) (miss (fresh-label)) (done (fresh-label))
+        (shift (when safe-left (fresh-label))))
+    (flet ((jump (opcode label)
+             (octets c opcode)
+             (reference-short c label)))
+      (unless (logbitp 0 known)
+        (octets c #xa8 1)                       ; test al,1
+        (jump #x75 miss))
+      (unless (logbitp 1 known)
+        (octets c #xf6 #xc1 1)                  ; test cl,1
+        (jump #x75 miss))
+      (octets c #x48 #xd1 #xf9)                 ; sar rcx,1
+      (jump #x78 right)
+      ;; A bounded dividend can have enough spare high bits to
+      ;; bypass both the count limit and the overflow round trip.
+      (when shift
+        (assert (<= 1 safe-left 62))
+        (octets c #x48 #x83 #xf9 safe-left)
+        (jump #x76 shift))
+      ;; CL shifts mask the count modulo 64. OF is undefined for
+      ;; multi-bit shifts, so check by undoing the shift with SAR.
+      (octets c #x48 #x83 #xf9 62)
+      (jump #x77 miss)
+      (octets c #x49 #x89 #xc3                  ; mov r11,rax
+                #x49 #xd3 #xe3                  ; shl r11,cl
+                #x49 #xd3 #xfb                  ; sar r11,cl
+                #x49 #x39 #xc3)                 ; cmp r11,rax
+      (jump #x75 miss)
+      (when shift (mark-label c shift))
+      (octets c #x48 #xd3 #xe0)                 ; shl rax,cl
+      (jump #xeb done)
+      (mark-label c right)
+      (octets c #x48 #xf7 #xd9                  ; neg rcx after untagging
+                #x48 #x83 #xf9 62)
+      (jump #x77 miss)
+      (octets c #x48 #xd3 #xf8                  ; sar rax,cl
+                #x48 #x83 #xe0 #xfe)            ; clear tag bit
+      (jump #xeb done)
+      (mark-label c miss)
+      (octets c #x49 #x8b #x47 +exec-nil+)
+      (mark-label c done))))
+
 (defun emit-integer-bits (c op operands transfer bad-number load-home store-home branch)
   (ecase op
     (:ash-right
@@ -2616,7 +2752,7 @@ false.")
          (emit-integer-helper c 8 value count load-home branch transfer)
          (mark-label c done)
          (funcall store-home dst 0))))
-    ((:logand :logior)
+    ((:logand :logior :logxor)
      (destructuring-bind (dst a b &optional slot) operands
        (let ((slow (gensym)) (done (gensym)))
          (funcall load-home 0 a)
@@ -2630,10 +2766,10 @@ false.")
              (progn
                (octets c #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                (funcall branch #x85 slow)
-               (octets c #x48 #x21 #xd0)))
+               (octets c #x48 (if (eq op :logxor) #x31 #x21) #xd0)))
          (funcall branch nil done)
          (mark-label c slow)
-         (emit-integer-helper c (if (eq op :logior) 9 7) a b load-home branch
+         (emit-integer-helper c (bit-operation-code op) a b load-home branch
                               (numeric-miss c transfer slot a b +exec-type-error+))
          (mark-label c done)
          (funcall store-home dst 0))))))
@@ -2725,14 +2861,15 @@ false.")
   ;; lanes. Round physical storage up to a pair of words. The checked
   ;; reader cannot poll, so raw payload words never enter a root map.
   (destructuring-bind (mode n value) shape
-    (let* ((lanes (ecase mode (:string 2) (:octets 8) (:bits 64)))
-           (layout (ecase mode (:string +string-layout+) (:octets +octet-vector-layout+)
+    (let* ((lanes (ecase mode (:string 2) (:octets 8) (:u16s 4) (:bits 64)))
+           (layout (ecase mode (:string +string-layout+) (:octets +octet-vector-layout+) (:u16s +u16-vector-layout+)
                                (:bits +bit-vector-layout+)))
            (words (ceiling n lanes)))
       (octets c #x48 #xb8)
       (ecase mode
         (:string (little c value 4) (little c value 4))
         (:octets (dotimes (i 8) (octets c value)))
+        (:u16s (dotimes (i 4) (little c value 2)))
         (:bits (little c (- value) 8)))
       (dotimes (i (+ words (mod words 2))) (octets c #x50))
       (octets c #x57 #x48 #xb8) ; tagged length in RDI
@@ -3195,12 +3332,12 @@ false.")
                                            load store))))
                ;; A proven left-shift product is an ordinary leaf.
                ((or (member op '(:add :sub))
-                     (and (member op '(:rational-product :logand :logior :ash-right))
+                     (and (member op '(:rational-product :integer-product :logand :logior :logxor :ash-right))
                           (funcall shuffle :slow-arithmetic-p id c #'load-home #'store-home)))
                  (funcall shuffle :numeric id c #'load-home #'store-home
                           (list op bad-number transfer
                                 (numeric-error-label c (fourth operands)
-                                                     (if (member op '(:logand :logior)) +exec-type-error+ +exec-number-error+)))))
+                                                     (if (member op '(:logand :logior :logxor :integer-product)) +exec-type-error+ +exec-number-error+)))))
                (t
                 (funcall shuffle :leaf id c #'load-home #'store-home
                          (list op operands bad-list bad-arity bad-number
@@ -3216,8 +3353,8 @@ false.")
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
              (assert (and (not *profile-t1*)
-                          (member op '(:add :sub :rational-product :logand :aref :store :svref :copy :constant
-                                       :word-inline :call :invoke :forward-call))))
+                          (member op '(:add :sub :rational-product :integer-product :logand :logior :logxor :aref :store :svref :copy :constant
+                                       :word-inline :field-inline :call :invoke :forward-call))))
              (if (member op '(:call :invoke :forward-call))
                  ;; A plain call encoded by the optimizing tier. The return
                  ;; map and after-call resume follow as for any call. INVOKE
@@ -3317,7 +3454,7 @@ false.")
             (:numeric-failure (branch nil bad-number))
             ((:real-compare :rational-divide :rational-numerator :rational-denominator)
              (emit-real-result c op operands transfer #'load-home #'store-home #'branch))
-            ((:add :sub :rational-product)
+            ((:add :sub :rational-product :integer-product)
              (setf cold-arithmetic
                    (emit-arithmetic c id op operands #'load-home #'store-home #'branch
                                     transfer cold-arithmetic)))
@@ -3348,7 +3485,13 @@ false.")
             ((:exit-ge :exit-lt)
              (emit-exit-compare c op operands id shuffle inverted-tests bad-number bad-list
                                 #'load-home #'store-home #'branch #'decision))
-            ((:ash-right :logand :logior)
+            (:try-ash
+             (destructuring-bind (dst value count) operands
+               (load-home 0 value)
+               (load-home 1 count)
+               (emit-try-ash c)
+               (store-home dst 0)))
+            ((:ash-right :logand :logior :logxor)
              (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))
             (:character
              (destructuring-bind (dst code) operands

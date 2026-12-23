@@ -149,7 +149,12 @@ for executable in (False, True):
                                 (start + 31, "invalid application header")]:
             damaged = bytearray(clean)
             damaged[offset] ^= 1
-            app.write_bytes(damaged)
+            # Linux can still deny writes to a recently executed inode
+            # with ETXTBSY. Give each corruption case its own inode.
+            replacement = app.with_suffix(".damaged")
+            replacement.write_bytes(damaged)
+            replacement.chmod(app.stat().st_mode)
+            replacement.replace(app)
             result = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
                                     capture_output=True, text=True, timeout=30)
             assert result.returncode == 1 and not result.stdout and message in result.stderr, result

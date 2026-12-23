@@ -417,7 +417,7 @@ impl Window {
 
     // Use the same named slot as the mapped fallback. Its address stays
     // fixed when the helper arena grows. A replacement during compilation
-    // must never be mistaken for the reader whose Core was exported.
+    // must never be mistaken for the accessor whose Core was exported.
     fn reader_import(
         &self,
         pools: usize,
@@ -436,12 +436,10 @@ impl Window {
         let heap = &self.conses;
         let import = heap.element(heap.element(pools, 0)?, index as usize)?;
         let symbol = heap.element(import, 0)?;
-        if heap.element(import, 1)? != heap.nil() {
-            return None;
-        }
+        let writer = heap.element(import, 1)? != heap.nil();
         let key = heap.objects.symbol_link_key(symbol).unwrap_or(symbol);
         let arena = self.helpers.as_ref()?;
-        let slot = *arena.named_slots.get(&(key, false))?;
+        let slot = *arena.named_slots.get(&(key, writer))?;
         let cell = arena.code.slot(slot).ok()?;
         (cell.load(Ordering::Acquire) == expected).then_some((0, cell.as_ptr().addr(), expected))
     }
@@ -640,8 +638,11 @@ pub enum HelperRetry {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Assumption {
     #[default]
-    FixnumOrLayout,
+    FixnumOrOctets,
     Double,
+    SimpleVector,
+    Structure,
+    U16Vector,
 }
 
 #[derive(Clone, Default)]
@@ -939,13 +940,20 @@ impl Arena {
         // retry request asks the compiler to guess nowhere unsampled
         // (operand_rows). Zero marks an exit that changing sample policy
         // cannot repair.
-        let repair = sampled || (operation != 0 && assumption == Assumption::FixnumOrLayout);
+        let repair = sampled
+            || assumption == Assumption::Structure
+            || (operation != 0 && assumption == Assumption::FixnumOrOctets);
         misses.operations[misses.count] = (if repair { operation } else { 0 }, assumption);
         misses.count += 1;
         if misses.count < misses.operations.len() {
             return;
         }
-        let repairable = misses.operations.iter().all(|&(site, _)| site != 0);
+        // A shared layout guard has no single Core site. The next
+        // compilation uses local accessor fallbacks for the entire body.
+        let repairable = misses
+            .operations
+            .iter()
+            .all(|&(site, kind)| site != 0 || kind == Assumption::Structure);
         // A stale frame must not reset a newer entry's heat or policy.
         if self.code.demote(id).is_err() || !repairable {
             return;
@@ -1294,6 +1302,22 @@ impl Arena {
     }
 }
 
+// EQUALP can compare whole blocks only when both logical elements are
+// octets. Views and mixed representations need ordinary Lisp comparison.
+fn equal_octets(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
+    let &[left, right, start, count] = args else {
+        return None;
+    };
+    if (start | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let (start, n) = (start >> 1, count >> 1);
+    let a = heap.objects.octet_slice(left)?.get(start..)?.get(..n)?;
+    let b = heap.objects.octet_slice(right)?.get(start..)?.get(..n)?;
+    // Same result convention as EQUAL-CHARACTERS.
+    Some(if a == b { 2 } else { 4 })
+}
+
 // Bound non-polling work. A small temporary keeps the two heap borrows
 // disjoint even when copying overlapping ranges of the same leaf object.
 fn copy_octets(heap: &mut ConsSpace, args: &[usize]) -> Option<usize> {
@@ -1441,6 +1465,79 @@ unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
     Some(dst)
 }
 
+// A reflected byte recurrence has the form
+//   state' = (state >> 8) ^ table[(state as u8) ^ byte].
+// If the table is linear over XOR, distribute eight updates over the
+// eight input bytes. Derive the slices from the actual table each time:
+// even a dynamically bound or modified table can be used if it passes.
+fn xor_bytes(words: &[u16], bytes: &[u8], mut state: u32) -> Option<u32> {
+    let mut slices = [[0u32; 256]; 8];
+    let first = &mut slices[0];
+    for (entry, pair) in first.iter_mut().zip(words.get(..512)?.chunks_exact(2)) {
+        *entry = (u32::from(pair[0]) << 16) | u32::from(pair[1]);
+    }
+    // Check each new basis vector against the span of earlier ones.
+    if first[0] != 0 {
+        return None;
+    }
+    for bit in 0..8 {
+        let n = 1 << bit;
+        for j in 1..n {
+            if first[n + j] != first[n] ^ first[j] {
+                return None;
+            }
+        }
+    }
+    for i in 1..8 {
+        for j in 0..256 {
+            let x = slices[i - 1][j];
+            slices[i][j] = (x >> 8) ^ slices[0][x as u8 as usize];
+        }
+    }
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let x = state ^ u32::from_le_bytes(chunk[..4].try_into().unwrap());
+        state = slices[7][x as u8 as usize]
+            ^ slices[6][(x >> 8) as u8 as usize]
+            ^ slices[5][(x >> 16) as u8 as usize]
+            ^ slices[4][(x >> 24) as usize]
+            ^ slices[3][chunk[4] as usize]
+            ^ slices[2][chunk[5] as usize]
+            ^ slices[1][chunk[6] as usize]
+            ^ slices[0][chunk[7] as usize];
+    }
+    for &byte in chunks.remainder() {
+        state = (state >> 8) ^ slices[0][(state as u8 ^ byte) as usize];
+    }
+    Some(state)
+}
+
+fn xor_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
+    let &[high, low, index, counter, end, vector, table] = args else {
+        return None;
+    };
+    if (high | low | index | counter | end) & 1 != 0
+        || high >> 1 > 65535
+        || low >> 1 > 65535
+        || (end as isize) < 0
+    {
+        return None;
+    }
+    let n = ((end.checked_sub(counter)?) >> 1).min(32768);
+    if n < 1024 {
+        return None;
+    }
+    let bytes = heap
+        .objects
+        .octet_slice(vector)?
+        .get(index >> 1..)?
+        .get(..n)?;
+    let words = heap.objects.u16_slice(table)?;
+    let state = xor_bytes(words, bytes, ((high << 15) | (low >> 1)) as u32)?;
+    // Tagged fixnum result packs the progress above the 32-bit state.
+    Some((n << 33) | ((state as usize) << 1))
+}
+
 fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
     let &[vector, start, end, state] = args else {
         return None;
@@ -1480,12 +1577,15 @@ pub(super) unsafe extern "C" fn install(
         if let Some(context) = unsafe { exec.context.cast::<PollContext>().as_mut() }
             && let Some(arena) = context.helpers.as_deref_mut()
         {
-            // Low 32 bits are the original Core site. Only the double
-            // arithmetic exit sets bit 32. Unknown kinds block retry.
+            // Low 32 bits are the original Core site. The high half
+            // identifies the failed assumption. Unknown kinds block retry.
             let (site, assumption) = match (len as u64) >> 32 {
-                0 => (len as u32, Assumption::FixnumOrLayout),
+                0 => (len as u32, Assumption::FixnumOrOctets),
                 1 => (len as u32, Assumption::Double),
-                _ => (0, Assumption::FixnumOrLayout),
+                2 => (len as u32, Assumption::SimpleVector),
+                3 => (len as u32, Assumption::Structure),
+                4 => (len as u32, Assumption::U16Vector),
+                _ => (0, Assumption::FixnumOrOctets),
             };
             arena.record_miss(ptr.addr(), site, assumption);
         }
@@ -1494,6 +1594,18 @@ pub(super) unsafe extern "C" fn install(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     // Bounded leaf operations also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
+    if mode == 8 {
+        // A concurrent writer could invalidate the table between reads.
+        if exec.parallel {
+            return exec.nil;
+        }
+        let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+        return xor_block(heap, args).unwrap_or(exec.nil);
+    }
+    if mode == 7 {
+        let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+        return equal_octets(heap, args).unwrap_or(exec.nil);
+    }
     if mode == 6 {
         return unsafe { hash_characters(args) }.unwrap_or(exec.nil);
     }
@@ -1565,6 +1677,75 @@ mod tests {
         let short = PackedString::literal("abc").unwrap();
         assert_eq!(unsafe { hash_characters(&[short.tagged(), 8]) }, None);
         assert_eq!(unsafe { hash_characters(&[0, 0]) }, None);
+    }
+
+    #[test]
+    fn sliced_xor_matches_byte_updates_and_rejects_nonlinear_tables() {
+        let mut words = [0u16; 512];
+        let bytes: Vec<u8> = (0..=255).cycle().take(32769).collect();
+        for polynomial in [0xedb88320, 0x82f63b78, 0x4567abcd] {
+            for (i, pair) in words.chunks_exact_mut(2).enumerate() {
+                let mut x = i as u32;
+                for _ in 0..8 {
+                    x = (x >> 1) ^ if x & 1 == 0 { 0 } else { polynomial };
+                }
+                pair[0] = (x >> 16) as u16;
+                pair[1] = x as u16;
+            }
+            for n in [0, 1, 7, 8, 9, 1024, 32767, 32768, 32769] {
+                let seed = 0x8123_abcd;
+                let expected = bytes[..n].iter().fold(seed, |x, &b| {
+                    let i = 2 * (x as u8 ^ b) as usize;
+                    (x >> 8) ^ (u32::from(words[i]) << 16) ^ u32::from(words[i + 1])
+                });
+                assert_eq!(xor_bytes(&words, &bytes[..n], seed), Some(expected));
+            }
+        }
+        for i in [0, 3, 256, 511] {
+            words[i] ^= 1;
+            assert_eq!(xor_bytes(&words, &bytes, 0), None);
+            words[i] ^= 1;
+        }
+        assert_eq!(xor_bytes(&words[..511], &bytes, 0), None);
+    }
+
+    #[test]
+    fn xor_blocks_bound_progress_and_check_tagged_inputs() {
+        let mut heap = ConsSpace::new(16);
+        let bytes = heap.octets(40000, 13).unwrap();
+        let words = heap.objects.u16s(512, 0).unwrap();
+        let args = [42, 256, 10, 8, 80000, bytes, words];
+        assert_eq!(xor_block(&heap, &args), Some(32768 << 33));
+        for (slot, value) in [
+            (0, 131072),
+            (1, 1),
+            (2, 20000),
+            (3, 80002),
+            (4, 0),
+            (4, 2054),
+            (4, usize::MAX - 1),
+            (5, words),
+            (6, bytes),
+        ] {
+            let mut bad = args;
+            bad[slot] = value;
+            assert_eq!(xor_block(&heap, &bad), None);
+        }
+    }
+
+    #[test]
+    fn octet_comparisons_require_matching_regions_and_bounded_work() {
+        let mut heap = ConsSpace::new(16);
+        let x = heap.octets(4097, 0).unwrap();
+        let y = heap.octets(4097, 0).unwrap();
+        heap.objects.octet_slice_mut(y).unwrap()[0] = 1;
+        assert_eq!(equal_octets(&heap, &[x, y, 0, 2]), Some(4));
+        assert_eq!(equal_octets(&heap, &[x, y, 2, 8192]), Some(2));
+        assert_eq!(equal_octets(&heap, &[x, y, 0, 8194]), None);
+        assert_eq!(equal_octets(&heap, &[x, y, 4, 8192]), None);
+        assert_eq!(equal_octets(&heap, &[x, y, 1, 2]), None);
+        assert_eq!(equal_octets(&heap, &[x, y, usize::MAX - 1, 2]), None);
+        assert_eq!(equal_octets(&heap, &[x, heap.nil(), 0, 2]), None);
     }
 
     #[test]
@@ -1749,6 +1930,29 @@ mod tests {
         cell.store(replacement, Ordering::Release);
         assert_eq!(w.reader_import(pools, 0, &ticket), None);
         assert_eq!(w.reader_import(pools, NESTED_HELPER_IMPORT, &ticket), None);
+
+        // The SETF binding has its own cell even for the same symbol.
+        let heap = &mut w.conses.objects;
+        let writer = heap.vector([symbol, symbol, nil].into_iter()).unwrap();
+        let imports = heap.vector([writer].into_iter()).unwrap();
+        let pools = heap.vector([imports].into_iter()).unwrap();
+        let arena = w.helpers.as_mut().unwrap();
+        arena.named_slots.insert((symbol, true), 1);
+        let cell = arena.code.slot(1).unwrap();
+        cell.store(original, Ordering::Release);
+        let address = cell.as_ptr().addr();
+        assert_eq!(
+            w.reader_import(pools, 0, &ticket),
+            Some((0, address, original))
+        );
+        w.helpers
+            .as_ref()
+            .unwrap()
+            .code
+            .slot(1)
+            .unwrap()
+            .store(replacement, Ordering::Release);
+        assert_eq!(w.reader_import(pools, 0, &ticket), None);
     }
 
     #[cfg(target_arch = "x86_64")]

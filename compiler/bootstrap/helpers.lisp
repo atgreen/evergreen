@@ -225,6 +225,23 @@
         (otherwise (return nil))))))
 
 #+egcl
+(defun array-index-call-site (ops)
+  ;; Setup and error arms can contain other calls. Prefer a unary
+  ;; call whose result directly indexes a read inside the backedge.
+  (let ((labels nil) before site index)
+    (dolist (op ops)
+      (case (second op)
+        (:label (push (third op) labels))
+        (:call (when (and (not site) (= (length op) 5))
+                 (setf before labels index (third op) site (first op))))
+        ((:aref :svref)
+         (when (and site (eql (fifth op) index)) (setf index nil)))
+        (:jump (when (and site (not index) (member (third op) before)) (return site)))
+        (t (when (and index (or (not (eq (second op) :copy)) (eql index (third op))))
+             (setf site nil index nil)))))))
+
+
+#+egcl
 (defun array-loop-call-site (ops)
   ;; Limit extra T1 sampling to one direct call inside a backedge.
   ;; In particular, leave calls in setup and cleanup alone.
@@ -254,11 +271,14 @@
                       (double-run-site ops))))
         (when site (return-from helper-profile-mode (list site)))))
     ;; Lifted loop bodies can reach T2 independently of their parent.
-    ;; Collect array layouts there without enabling named call inlining.
+    ;; Collect layouts and arithmetic tags there without enabling
+    ;; named call inlining. A retry filters each failed site separately.
     (or (and (not name) (eq egcl.abi::*machine-target* :x64)
              (or filep *sample-helper-operands*)
              (find :jump ops :key #'second)
-             (loop for op in ops when (member (second op) '(:aref :store)) collect (first op)))
+             (loop for op in ops
+                   when (member (second op) '(:aref :store :rational-product :integer-product :add :sub))
+                     collect (first op)))
         (and name (eq egcl.abi::*machine-target* :x64)
              (or (find :jump ops :key #'second)
                  ;; A short caller may use its own literals even when it
@@ -273,7 +293,8 @@
                                      (named-inline-core core nil t))
                    ;; A checked integer leaf can be substituted in an
                    ;; array loop even when the caller cannot be flattened.
-                   with word = (and (not named) (array-loop-call-site ops))
+                   with word = (and (not named)
+                                    (or (array-loop-call-site ops) (array-index-call-site ops)))
                    with consumer = (and named (null (core-function-notinline core)) (inline-double-site ops))
                    for (read next) on ops
                    when (or (eql choice (first read)) (eql consumer (first read)) (member (second read) '(:aref :store))
@@ -283,9 +304,16 @@
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
                      collect (first read)
-                   when (and (member (second read) '(:svref :aref))
-                             (member (second next) '(:add :sub))
-                             (member (third read) (cdddr next)))
+                   ;; Sample a literal scale at the multiply, where T1
+                   ;; sees both operands. SSA rechecks the reaching
+                   ;; definition before selecting an immediate.
+                   when (or (and (eq (second read) :constant)
+                                 (member (second next) '(:rational-product :integer-product))
+                                 (eql (third read) (fifth next))
+                                 (typep (fourth read) '(signed-byte 32)))
+                            (and (member (second read) '(:svref :aref))
+                                 (member (second next) '(:add :sub))
+                                 (member (third read) (cdddr next))))
                      collect (first next)))
         :heat)))
 
@@ -332,14 +360,17 @@
                        (redirect (egcl-prim::library-helper "*RESTARTS*"))
                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
                    pool))
-               (install (core &optional name)
+               (install (core &optional name (body-links links))
                  ;; Pack before T1 emission so retained Core and T2 agree on homes.
                  ;; Beyond 16 slots even a temporary needs a wide x64
                  ;; displacement. Use the same layout in compiled files
                  ;; regardless of the loading session's tiering policy.
-                 (when (or (and name (or (eq kind :generic)
-                                         (and (eq egcl.abi::*machine-target* :x64)
-                                              (> (core-function-homes core) 16))))
+                 ;; Nested bodies have no global name. Pack them after
+                 ;; capture lifting, while the parent still owns the links.
+                 (when (or (and name (eq kind :generic))
+                           (and (or name published-name collect-body)
+                                (eq egcl.abi::*machine-target* :x64)
+                                (> (core-function-homes core) 16))
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
                    (pack-local-homes core))
@@ -348,13 +379,13 @@
                                            when (eq (second op) :structure)
                                              collect (fourth op)))
                         (egcl.abi::*structure-error-link*
-                          (when descriptors (structure-error-links unit links collect-body)))
+                          (when descriptors (structure-error-links unit body-links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
                         (egcl.abi::*resident-read-slot*
                           (and (eq egcl.abi::*machine-target* :x64)
                                (position (if collect-body :read
                                              (egcl-prim::library-helper "%RESIDENT-VALUE"))
-                                         links)))
+                                         body-links)))
                         (egcl.abi::*profile-t1*
                           (or (and (eq kind :generic) *sample-helper-operands*
                                    (eq egcl.abi::*machine-target* :x64)
@@ -385,7 +416,7 @@
                                          (reduction (emit-core-t1 reduction 1 1 nil 'emit-double-reduction))
                                          (summed (emit-core-t1 summed 1 1 nil 'emit-octet-sum))
                                          (t (emit-seed core 1 1))))))
-                       (pools (vector (coerce links 'simple-vector)
+                       (pools (vector (coerce body-links 'simple-vector)
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)
                                       (coerce (session-literal-roots unit) 'simple-vector))))
@@ -413,16 +444,28 @@
                              (values fn fields (method-ignores-next-p core))
                              fn)))))
                (lift (compile-body)
-                 ;; A child numbers its own calls from zero. Only the
-                 ;; resulting callable goes into the parent's link table.
-                 ;; Lexical bindings can still refer to the unit's symbols.
-                 (let ((outer-links links) (outer-imports imports))
-                   (link (unwind-protect
-                             (progn
-                               (setf links (make-array 4 :adjustable t :fill-pointer 0)
-                                     imports (when collect-body (make-hash-table :test #'equal)))
-                               (install (funcall compile-body (gensym "LOCAL"))))
-                           (setf links outer-links imports outer-imports)))))
+                 ;; A child numbers its own calls from zero. Keep its link
+                 ;; table until the enclosing body decides whether the
+                 ;; child's captures can become arguments.
+                 (let ((outer-links links) (outer-imports imports)
+                       (child-links (make-array 4 :adjustable t :fill-pointer 0)))
+                   (multiple-value-bind (core defer)
+                       (unwind-protect
+                            (progn
+                              (setf links child-links
+                                    imports (when collect-body (make-hash-table :test #'equal)))
+                              (funcall compile-body (gensym "LOCAL")))
+                         (setf links outer-links imports outer-imports))
+                     (if defer
+                         (let ((index (vector-push-extend nil outer-links)))
+                           (values index (lambda ()
+                                           (setf (aref outer-links index)
+                                                 (install core nil child-links)))))
+                         ;; The caller and its later children have different
+                         ;; import tables. Link the same installed object (or
+                         ;; FASL local reference) in the current table.
+                         (let ((fn (install core nil child-links)))
+                           (values (link fn) nil (lambda () (link fn))))))))
                (slot (name)
                  ;; A fresh (:NAME name) list never matches POSITION's EQL
                  ;; test. Share its index within this body, including
@@ -461,9 +504,11 @@
          (state-index (position state roots)) (profile-index (position profile roots)))
     (assert (and name-index state-index profile-index))
     (list code name-index state-index profile-index
-          (when (and (= arity 1) (eq egcl.abi::*machine-target* :x64))
-            (let ((unbound (position (egcl-prim::library-helper "%UNBOUND") (aref pools 1))))
-              (when unbound (list profile-index state-index unbound)))))))
+          (when (eq egcl.abi::*machine-target* :x64)
+            (cond ((and writer (= arity 2)) (list profile-index state-index))
+                  ((= arity 1)
+                   (let ((unbound (position (egcl-prim::library-helper "%UNBOUND") (aref pools 1))))
+                     (when unbound (list profile-index state-index unbound)))))))))
 
 #+egcl
 (defun make-generic-installer ()
@@ -480,7 +525,7 @@
                      (if writer 3 0) (if (member arity '(1 2)) arity 0)))
              (recipe (or (aref cache key)
                          (setf (aref cache key) (compile-generic-entry s arity writer)))))
-        (destructuring-bind ((bytes template core) name-index state-index profile-index reader) recipe
+        (destructuring-bind ((bytes template core) name-index state-index profile-index accessor) recipe
           (let* ((pools (copy-seq template)) (roots (copy-seq (aref pools 3))))
             (setf (aref pools 3) roots)
             (unless writer (setf (aref pools 1) (copy-seq (aref pools 1))))
@@ -494,8 +539,8 @@
                               pools))
                    (fn (egcl-prim:install-code bytes input 0 (length bytes))))
               ;; Slot 2 is reserved for FASL structure relocations.
-              (retain-loaded-core fn name (if reader (vector pools core nil reader)
-                                              (vector pools core)))
+              (retain-loaded-core fn name (if accessor (vector pools core nil accessor)
+                                                (vector pools core)))
               fn)))))))
 
 #+egcl

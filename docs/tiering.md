@@ -302,10 +302,13 @@ Each selected body has at most 192 Core operations.
 A saved CLOS helper needs at least 65,536 events at one site. Other
 saved helpers need 1,048,576 to avoid starting the worker for routine
 package lookup, FASL loading or short bursts of output.
-For selected helpers and named x86-64 REPL and FASL functions with
-more than 16 frame slots, the compiler reuses slots for temporaries
-with disjoint lifetimes before emitting T1 and saving Core. T2 uses
-the same slot numbers for recovery. Arguments, the environment and
+For selected helpers and x86-64 REPL and FASL definitions with more
+than 16 frame slots, the compiler reuses slots for temporaries with
+disjoint lifetimes before emitting T1 and saving Core. This includes
+nested bodies once capture lifting has fixed their arguments. A smaller
+frame can put every live root within reach of a 64-bit return mask,
+avoiding a full frame clear at entry. T2 uses the same slot numbers
+for recovery. Arguments, the environment and
 typed locals keep separate slots. A temporary read before its first
 write in any label region also keeps its own slot.
 Unselected saved definitions retain their original slot numbers and share
@@ -951,6 +954,40 @@ valid when the reader promotes. Redefinition changes the binding and
 the fallback observes the replacement. This path uses no speculative
 frame reconstruction and keeps the ordinary call's register clobbers.
 
+### Speculative resident structure accesses on x86-64
+
+For resident helpers, the owner can pin generated readers and
+writers of the same structure layout. On the first compilation, T2
+can replace repeated accesses with checked field operations before
+register allocation. Each operation keeps the original call's site
+and arguments. A hit reads or writes the field directly and leaves
+other live registers intact. Each site checks its current binding.
+Accesses that trace back to the same entry value can share a guard
+on its exact layout. For repeated writers, the entry guard also checks
+the minimum word count needed for the highest slot. The signed size
+comparison rejects a mixed instance with a raw suffix. A collection
+can move the object while preserving its layout and size. Each writer
+uses the current receiver and checks the old field at the store.
+
+A writer checks that the slot is tagged and both the old and new
+values are fixnums. This rules out both a deleted pointer and a new
+pointer. A proven input range can discharge the new value's type and
+bounds checks. On success, the result inherits the writer's bounds.
+A subsequent field read still needs its own type evidence.
+
+For an unrestricted tagged slot, T2 tries this path when a sampled
+addition or subtraction feeds the writer directly or through copies.
+At least 95% of 256 or more operand pairs must be fixnums. Only a
+successful guard or a static proof can establish the result tag. Even
+when the new value is known, the old field still needs its tag check
+for the GC deletion barrier.
+
+Every miss occurs before mutation. T2 restores the frame and resumes
+T1 before the original call, so earlier writes stay committed. A shared
+entry miss resumes at entry. After eight misses the retry uses mapped
+accessor calls with local guards, allowing inherited layouts and
+redefined accessors to run without repeatedly leaving T2.
+
 ### Preloading a caller and checking loop guards
 
 Build an instrumented application with one additional trusted Lisp file.
@@ -1066,6 +1103,15 @@ and checks its full version. Lisp requires at least 256 samples and a
 95% majority including overflow. Only a lifted local body with at most
 five Core operations can cross to the worker. It receives the numeric
 identity and serialized Core. The original environment stays on the owner.
+
+For x86-64 resident code, a local function whose body captures nothing
+has a known identity as soon as the compiler installs it. Later siblings
+and nested bodies link that same function into their own import tables.
+Primary calls use CALL directly. Calls that pass on multiple values use
+SAVE-INVOKE so an eligible tail call keeps its poll and jump. A forward
+reference, recursive reference or captured environment still uses the
+lexical binding. Recompiling the enclosing definition creates new links
+without changing the ones held by older callers.
 
 Different helper compilations can both use object definition 1. The
 runtime sets bit 31 of the callable definition word for x86-64 helper
@@ -1655,7 +1701,7 @@ can skip the tag branch and compare the tagged value directly with
 10100. The unsigned comparison also rejects negative fixnums. Only
 a proof of the entire interval permits removing the range check.
 
-Guarded addition and subtraction also establish a fixnum on their
+Guarded addition, subtraction and multiplication establish a fixnum on their
 normal continuation. After dataflow converges, the allocator verifies
 the input tag fact at each affected FIXNUM-TEST. For a declaration
 covering the entire fixnum range this discharges the test. A narrower
@@ -1665,12 +1711,103 @@ checked. Generic arithmetic can return a bignum or float and supplies
 no such fact. Joins require evidence on every incoming path, including
 any alternate entry.
 
+After a guarded array access succeeds, the exact subscript is a
+fixnum. An octet store also proves the stored value and its returned
+value are fixnums. A general vector store gives no evidence about
+the value. A later access can reuse the subscript tag proof while
+checking its own bounds. Within a block, copies share the proof for
+their SSA source. A later assignment to the same home creates a
+different value.
+
+On x86-64 a positive constant ASH count from 1 through 61 lowers to
+an integer product by the corresponding power of two. A range proof
+can select an unchecked shift. Otherwise a sampled fixnum product
+with a signed 32-bit factor can use an overflow guard. Doubling a
+dying register in place uses ADD. On overflow, RCR restores the
+original high bit from carry before the T1 frame is reconstructed.
+
+For a profiled literal product, T2 can also infer an interval on the
+successful edge of the overflow guard. Intersect the input range with
+the fixnums that can be multiplied by the literal without overflow.
+Multiply the surviving endpoints, reversing their order for a negative
+factor. For example, doubling a nonnegative fixnum yields a nonnegative
+fixnum on that edge. A type test after the multiply can reuse this fact.
+If the product overflows, T1 computes the bignum and runs the original
+test. A returning generic multiply cannot supply this proof.
+
+For a short counted loop, T2 can also bound a shifted accumulator
+across iterations. The counter starts at a literal, advances by one
+on the sole backedge and passes an ordered test against a literal
+limit on every trip. For at most 62 trips, propagate the interval of
+the accumulator through its update expression and include the seed
+and every intermediate result. For example, appending a masked bit
+and doubling at most 15 times from zero gives a maximum of 65534.
+A guarded packed load contributes its full element range on each
+iteration. Starting from zero and doubling the sum of the accumulator
+and a fresh 16-bit word at most 15 times gives an upper bound of
+`65535 * (2^16 - 2)`. No assumption about the contents of the next
+element is needed. Unknown terms outside a bounding mask can prevent
+this proof. Independent OSR imports disable it.
+
 For ASH-RIGHT with a proven fixnum dividend and a count interval
 within 0 through 62, shift each endpoint by the count that makes
 its bound conservative. For example, shifting -101 through -5 right
 by one to three bits gives -51 through -1. A subsequent increment
 cannot overflow. An unknown dividend or a possible negative count
 leaves the result unbounded.
+
+For a computed ASH count, x86-64 uses the same TRY-ASH probe in T1
+and T2. The probe shifts tagged fixnums directly for counts from
+−62 through 62. It clears the tag bit after an arithmetic right shift.
+For a left shift it checks that shifting back recovers the original
+operand, since the overflow flag is undefined for multi-bit shifts.
+On failure the probe returns NIL and the caller runs the ordinary ASH
+on the two already evaluated operands. T2 can omit an input tag check
+when a dominating test proves that operand is a fixnum.
+T2 uses the integer lengths of both signed endpoints to prove that
+the largest possible left shift fits. An octet leaves 54 bits free.
+For counts spanning both directions, let B be the maximum left shift.
+Shift left by B, then arithmetic-shift right by B minus the actual
+count and clear the tag bit. This needs a proof that the intermediate
+fits and that the right shift never exceeds 63. For example, a 32-bit
+unsigned word and counts from −32 through 7 need at most 39 bits and
+a right shift of at most 39 places. Wider intervals retain the probe.
+
+Loop widening keeps zero as a threshold, so adding a zero predecessor
+to a positive interval can preserve its nonnegative lower bound.
+Multiplication by a signed 32-bit constant can propagate both signed
+endpoints and use an immediate IMUL when the operand and factor need
+at most 61 bits in total. This leaves room for the positive product of
+two negative powers of two.
+
+When a shift takes an operand directly from a structure field or
+from a loop variable initialized by that field, a writer for the same
+layout and slot can suggest a range starting at zero. For a shift
+count, T2 considers an upper bound of at most 62. A shifted value
+can use a wider bound. For example, a guarded unsigned 32-bit field
+and a count in [−32, 0] require only a right shift and retagging.
+T2 checks the actual read in a scratch register before committing
+the result. A second read requires its own evidence. A failed check resumes
+T1 at the original accessor. Every incoming edge, including the
+backedge, must support the interval used for a shift. An ordered real
+comparison can narrow two known fixnum ranges through SSA copies.
+An unknown real operand keeps the generic comparison semantics.
+
+For an indexed loop, a sampled array access can suggest a similar
+guard on the field that supplies the initial subscript. The type
+`(and fixnum (integer 0 *))` specifies the interval from zero through
+MOST-POSITIVE-FIXNUM. An unbounded INTEGER alone can include bignums.
+When the setter for the same layout and slot checks the interval,
+T2 can try it on the actual seed value. The guard covers the zero-trip
+path. A successful array access bounds its index below the length,
+so a unit increment still fits. A different backedge update has to
+establish its own range before T2 can omit the final setter's check.
+
+For example, if the count is nonnegative and less than a limit at
+most 32, shifting an octet left fits in a fixnum. T2 untags the count
+and shifts without an overflow probe. Even a zero result is true in
+Lisp, so the NIL fallback cannot widen the result at the join. The
+loop's final increment can still exceed the writer's declared range.
 
 For example, warm this definition in a plain x86-64 REPL.
 
@@ -2689,6 +2826,15 @@ loop even if the whole caller cannot be flattened. The worker replaces
 only that call with a private `:word-inline` operation and retains the
 other operand samples at their original sites. NOTINLINE still applies.
 
+When setup or error handling introduces other calls, T1 can sample a
+unary call that supplies an array index inside the loop. A bounded
+integer leaf can compute the sum of a right shift and a masked low
+part, then subtract a positive constant if the sum meets or exceeds
+it. The worker checks both return paths and the declaration bounds.
+The sum fits in a fixnum. A conditional move selects the original sum
+if the subtraction borrowed. The live binding and argument guards
+still precede the calculation.
+
 The code tests the binding and any unproven argument types or ranges.
 Multiplication by a signed 32-bit constant uses IMUL on a tagged value.
 For two variable operands, untag one copy before IMUL. In both cases
@@ -3047,6 +3193,27 @@ before polling. Each chunk covers at most 256 bytes. The original
 scalar loop handles short tails and guard failures, starting at the
 first unread element. No interior address crosses a poll.
 
+### Comparing bounded octet ranges with SSE2
+
+The x86-64 worker can recognize a loop that counts matching bytes at
+two positions in the same vector. Both reads must have octet layout
+evidence. The compiler traces one iteration through copies, tests and
+jumps. It checks that the indices and count advance by one and that
+each exit returns the count. The exits are a mismatch, a constant
+limit of at most 512 bytes and a stop position for the first index.
+
+The entry probe checks for a pending poll, verifies the actual vector
+and checks the declared index intervals. Both ranges must fit without
+wrap, including all 16 bytes of the last load and the scalar read at
+the limit. If any check fails, ordinary entry still has the original
+arguments. The scalar loop keeps its usual T1 resume points.
+
+MOVDQU loads the two ranges. PCMPEQB and PMOVMSKB give one equality
+bit per byte. Inverting those bits and finding the first set bit gives
+the first mismatch. The result is capped by the limit and the distance
+to the stop position. A stop behind the first index cannot be reached
+without wrapping.
+
 ### Operand profiles for named x86-64 vector loops
 
 For a named helper containing a jump, T1 samples the layout at each
@@ -3072,15 +3239,28 @@ At promotion the mutator copies five fields per helper site from
 the helper's code arena and revision. These are the Core operation ID,
 eligible hits, total samples, mixed fixnum/single-float pairs in
 either order, and pairs with two heap tags. Arithmetic counts fixnum
-pairs as eligible. For AREF, the second field counts plain octet
-vectors, the fourth counts simple vectors, and the fifth is zero.
-A retry suppresses both layout counts at a failed array site.
+pairs as eligible. For AREF and array stores, the second field counts
+plain octet vectors, the fourth counts simple vectors, and the fifth
+counts packed unsigned 16-bit vectors. The first retry suppresses only
+the failed layout at an array site. Fresh samples can qualify another
+layout. A second retry suppresses all three.
 Linked bodies still use the first three fields for arithmetic.
 The worker reconstructs a Lisp vector in its own heap.
 It discards observations if double reduction lowering replaces the
 Core body. With at least 256 samples and at least 95% fixnum pairs,
 the shared selector can choose guarded arithmetic. A profile alone
 never proves an operand type.
+
+T1 also samples addition, subtraction and multiplication in lifted
+local loops. In named loops T1 samples a product when the preceding
+instruction supplies a signed 32-bit constant as its right operand.
+On x86-64 a qualifying product with a signed 32-bit
+literal on the right can multiply the tagged left operand directly
+by the untagged constant. T2 checks the tag unless already proven
+and checks signed overflow before writing the destination. Either
+failure resumes in T1 at the multiplication with the original operands.
+Earlier effects in the iteration stay committed. After repeated exits
+the retry can keep this site generic and handle bignums in T2.
 
 The same threshold selects a guarded AREF for plain octet vectors.
 For a local guard, check
@@ -3093,17 +3273,116 @@ cannot overflow. For a running sum, retain overflow recovery unless
 the entire accumulator range is proved. Descriptors, including those
 with fill pointers, still use the original physical AREF semantics.
 
+For a packed unsigned 16-bit vector the same guard proves that the
+loaded element is a fixnum in [0, 65535]. On x86-64 the tagged index
+is already a byte offset. A store checks the new value before writing
+unless the SSA range is contained in [0, 65535]. A bounded index and
+an entry layout and length check can then remove all local tests.
+A failed guard resumes before the store with the original value.
+
+For a forward copy between two sampled octet vectors, the x86-64
+compiler traces the first and subsequent trips from poll to poll.
+It requires two unit-stride fixnum indices, invariant limits, a single
+byte read and write, and an exact account of every live value at the
+backedge. The first trip uses the initial source index. Each later
+trip increments it before reading.
+
+The fast path checks both array layouts and ranges before touching
+either payload. It copies bytes in increasing order, so overlapping
+ranges can read bytes written earlier in the same copy. A pending
+poll or a completed copy restores tagged indices and the first-trip
+flag before rejoining the original poll. A failed precondition takes
+the original scalar loop, preserving partial writes, error order and
+the individual T1 recovery sites. A guarded store with an unused
+result still performs the mutation and any required GC barriers.
+
 For a masked index such as `(aref v (logand i 8191))`, a dominant
 simple-vector profile also selects a guard. A successful LOGAND with
 a nonnegative literal mask M produces an index in [0, M], including
 when the other input is negative or a bignum. Require the tagged
 minimum length M+1 to fit a signed 32-bit immediate. When the owner
 traces to a fixed argument, check its exact layout and minimum length
-at entry. This applies to both sampled layouts. Reads continue to use
+at entry. This applies to all three sampled layouts. Reads continue to use
 the current owner after polls and fetch the current element on every
 iteration. A simple-vector element has no implied type. Keep arithmetic
 guards and overflow recovery. A miss resumes T1 before the first
 operation, so a short array can still complete a short loop.
+
+A simple vector or packed 16-bit vector computed locally can be checked
+on the fallthrough into a loop. The same SSA value must dominate the
+preheader and be available in the loop poll's recovery frame. A live
+copy suffices when both names trace through pure copies to the same
+SSA definition. Stop at phis and use the live copy's location. Each
+read needs a nonnegative index interval or a bounded induction. For
+example, if `i` is in [0, 255], reads at `2*i` and `2*i+1` share a
+single check for at least 512 elements. A miss counts against the
+read requiring the largest length. A simple vector can contain any
+value. A packed word load produces an integer in [0, 65535].
+
+On x86-64 the tagged index already includes the two-byte element
+stride. A proven shift by one, two or three can become the address
+scale. A constant offset can join the header displacement if the sum
+fits a signed byte. Keep the original intervals for the length guard.
+Carry the unscaled index through the assigned copies only when all
+uses of the changed values are covered loads or intermediate address
+calculations. Stop at a poll, a possible exit or a control-flow join.
+A live recovery home also requires the original value.
+
+A separate octet array can use the same loop entry. When a trip counter
+starts at zero and both it and the subscript advance by one on the sole
+backedge, the initial subscript and trip limit bound the entire slice.
+The continuing edge of the ordered test must dominate the read and the
+backedge. Check the layout, both nonnegative fixnums and the unsigned
+sum against the array length. Reload the current owner after collection.
+Only the backedge can skip these guards. A miss resumes T1 before the
+loop poll, so even an empty loop retains its original behavior.
+
+Within the continuing branch, the updated subscript lies between one
+and the exclusive slice endpoint, inclusive. For a range test on that
+exact SSA value, T2 can check the endpoint against the declared upper
+bound at loop entry if the lower bound admits one. The array length
+alone cannot justify removing the test. The last byte may be in bounds
+even when the increment after it violates the declaration.
+
+On x86-64, a loop with both guards can batch a reflected table update
+when its two 16-bit results implement the following 32-bit recurrence.
+
+```
+key = (state & 255) XOR octet
+state = (state >> 8) XOR table[key]
+```
+
+T2 traces a successful trip from poll to poll. It requires adjacent
+high and low table entries, unit increments for both indices and no
+other live changes. Every range test on the path must follow from the
+checked inputs, intermediate widths or guarded endpoint. An extra
+effect, a different shift or another live copy of a modified register
+prevents batching.
+
+INSTALL-CODE mode 8 checks that the mapped value of zero is zero and
+that adding each basis bit by XOR distributes over the previous span.
+This permits eight independent table lookups per step. The helper
+derives its eight slices in 8 KiB of stack storage from the current
+array. It assumes no particular polynomial or function binding.
+After each bounded block, generated code restores the tagged halves,
+subscript and counter before checking for a poll request. A pending
+poll or helper rejection enters the original loop at the first unread
+byte. The usual guard exits and T1 recovery remain available.
+
+In loops that also write simple vectors, each guarded argument has
+its own layout check and miss site. Reads and writes can share the
+largest required length for a wrapped induction or a bounded inline
+integer helper. For example, if a nonnegative sum is at most S and
+the helper subtracts L once for sums at least L, the result is at most
+max(L−1, S−L). When S is below L, keep S. The helper's input guard
+must succeed before that index reaches the access. An unbounded store
+still checks its subscript and preserves all three operands for a T1
+retry. A different owner needs its own layout evidence.
+
+The store computes the slot address once and uses it through the
+write without an intervening poll. It checks the old value for the
+deletion barrier even when the new value is a proven fixnum. That
+proof allows T2 to omit the card mark for the incoming value.
 
 For an ordinary fixed-arity x86-64 helper, T2 can move the byte guard
 to function entry. The owner must trace through copies to an argument.
@@ -3127,6 +3406,27 @@ T1 slots. Keep both destinations and read the current physical
 location of the same SSA value for each. Only prune the temporary
 when no other instruction, edge or snapshot needs it. The allocator
 verifier checks the copy chain and both reconstructed homes.
+
+When no register can hold a counted loop's invariant limit throughout
+its live range, the x86-64 allocator can leave it in its tagged home
+across blocks where the home is exclusive. A comparison of two proven
+fixnums can read a nearby frame slot directly. This avoids shuffling
+the bound through a series of temporary registers.
+
+On x86-64 a real comparison whose operands are both proven fixnums
+can also forward the left operand and compare against a tagged literal.
+The allocator keeps the literal's defining site for recovery and
+requires every use to support rematerialization. The tagged bound
+must fit a signed 32-bit immediate. A returning real helper still
+needs two registers. A conditional can bypass a jump to the exit
+only if the skipped label and jump have no scheduled moves.
+
+When every input to LOGAND, LOGIOR or LOGXOR is a fixnum, the
+result fits too. The same holds for a fixnum shifted right by a
+known nonnegative count. T2 can write into the assigned result
+register when that leaves the right operand intact and omit the
+numeric helper stub. A mask that only proves the result fits
+does not authorize skipping the input check.
 
 The continuing arm of the loop test must dominate the read and the
 latch. T2 accepts an exit on greater-than-or-equal or equality, with

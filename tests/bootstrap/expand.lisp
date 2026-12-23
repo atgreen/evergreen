@@ -228,6 +228,10 @@
 (let* ((s (new-session)) (w (session-world s)) (env (session-root s))
        (typep-name (standard-name s "TYPEP")))
   (flet ((parse (str) (with-input-from-string (in str) (read-target w in))))
+    (let ((form (parse "(typep x '(and fixnum (integer 0 *)))")))
+      (assert (equal (list *fixnum-test* (second form) 0
+                           (gethash (standard-name s "MOST-POSITIVE-FIXNUM") (session-constants s)))
+                     (expand-for-core form env))))
     (let ((form (parse "(typep x '(integer (-4) (4)))")))
       (multiple-value-bind (result origins) (expand-for-core form env)
         (assert (equal (list *fixnum-test* (second form) -3 3) result))
