@@ -404,7 +404,8 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (move-one dst '(:reg 0)))
             ((:vector-call :store :svstore :char-store :schar-store)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::emit-vector-call c (if (eq op :vector-call) imm op) (mapcar #'second args) homes (guard-target p) transfer)
+             (egcl.abi::emit-vector-call c (if (eq op :vector-call) (if (consp imm) (car imm) imm) op)
+                                         (mapcar #'second args) homes (guard-target p) transfer)
              (move-one dst '(:reg 0)))
             (:structure
              (assert (every (lambda (loc) (eq :slot (car loc))) args))

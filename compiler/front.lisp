@@ -340,6 +340,7 @@ slots. Assign each ID before following any edge, including backedges."
                         ((:logand :logior :logxor :integer-product) "%LOGAND-ERROR")
                         (:add "%ADD-ERROR") (:sub "%SUB-ERROR") (:rational-product "%PRODUCT-ERROR")
                         ((:car :cdr) "%LIST-TYPE-ERROR")
+                        (:length "%SEQUENCE-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
                         (:code-char "%CODE-TYPE-ERROR")
                         ((:svref :svstore) "%SVREF-ERROR")
@@ -877,7 +878,7 @@ slots. Assign each ID before following any edge, including backedges."
                (return-from local-rest-site nil)))
             (:vector-call
              ;; Alternate array arm of the built-in LENGTH lowering.
-             (unless (eq (fourth op) :length)
+             (unless (egcl.abi::vector-length-mode-p (fourth op))
                (return-from local-rest-site nil)))
             (otherwise (return-from local-rest-site nil))))))
     (first (find :cons packet :key #'second))))
@@ -1332,7 +1333,9 @@ slots. Assign each ID before following any edge, including backedges."
                (emit :add result result (constant 1))
                (emit :jump head)
                (emit :label array)
-               (emit :vector-call result :length cursor)
+               (let ((slot (and helper-slot diagnostic (eq egcl.abi::*machine-target* :x64)
+                                (slot-for (list (guard-error-name s :length))))))
+                 (emit :vector-call result (if slot (cons :length (cdr slot)) :length) cursor))
                (emit :label done)
                result))
            (vector-call (mode forms vars)
@@ -3689,6 +3692,8 @@ slots. Assign each ID before following any edge, including backedges."
                      (loop for op in '(:car :cdr :char-code :code-char :add :sub :logand :logior :logxor :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
+         (sequence-error (and lookup (eq egcl.abi::*machine-target* :x64)
+                              (funcall lookup (guard-error-name session :length))))
          (reader-error (and lookup (eq egcl.abi::*machine-target* :x64)
                             (funcall lookup (condition-symbol session "%DECLARED-TYPE-ERROR"))))
          (layouts (session-layouts session))
@@ -3786,6 +3791,9 @@ slots. Assign each ID before following any edge, including backedges."
         (dolist (op (core-function-operations core))
           (case (second op)
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
+            (:vector-call
+             (when (and sequence-error (eq (fourth op) :length))
+               (setf (fourth op) (cons :length sequence-error))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
             ((:car :cdr :char-code :code-char :add :sub :logand :logior :logxor :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)

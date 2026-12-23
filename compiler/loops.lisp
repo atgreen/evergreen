@@ -184,7 +184,7 @@ operand tags nor the absence of overflow."
           (let ((owner (fourth input)) (cursor (third input)) (limit (third size)))
             (when (and (< owner (core-function-arity (cfg-core cfg)))
                        (= 4 (length (remove-duplicates (list cursor limit (third truth) (third tag)))))
-                       (eq (fourth size) :length) (= (fifth size) cursor)
+                       (egcl.abi::vector-length-mode-p (fourth size)) (= (fifth size) cursor)
                        (= (fourth test) limit) (= (third zero) limit)
                        (eq (sixth tag) :list) (= (fourth tag) cursor)
                        (= (fifth tag) (third truth)) (= (third dispatch) (third tag))
