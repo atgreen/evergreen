@@ -55,7 +55,8 @@
         (when copy (return-from %convert-case copy))))
     (%size (- n (%size stop)))
     (%size (- stop (%size start)))
-    (let ((result (copy-seq text)))
+    ;; A case mapping can widen a Latin-1 character, e.g. ÿ to Ÿ.
+    (let ((result (replace (make-string n) text)))
       (loop while (not (eq start stop)) do
         (setf (char result start) (if upper (%char-upcase (char text start))
                                      (%char-downcase (char text start)))

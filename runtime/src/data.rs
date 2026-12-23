@@ -406,6 +406,14 @@ impl PackedString {
         Self::pack::<32>(s, STRING_LAYOUT)
     }
 
+    pub(crate) fn symbol_name(s: &str) -> Option<Self> {
+        if s.chars().all(|ch| ch <= '\u{ff}') {
+            Self::pack::<8>(s, LATIN1_STRING_LAYOUT)
+        } else {
+            Self::new(s)
+        }
+    }
+
     pub fn filled(len: usize, ch: char) -> Option<Self> {
         let lane = ch as usize;
         Self::filled_words(len, STRING_LAYOUT, 2, lane | (lane << 32))

@@ -1397,6 +1397,10 @@ impl Objects {
         self.insert(Object::PackedVector(words.into_boxed_slice().into()))
     }
 
+    pub(crate) fn symbol_name(&mut self, name: &str) -> Option<usize> {
+        self.insert(Object::String(PackedString::symbol_name(name)?))
+    }
+
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.insert(Object::String(PackedString::new(text)?))
     }
