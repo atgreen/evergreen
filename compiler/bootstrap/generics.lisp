@@ -320,7 +320,8 @@ environment to lose. NIL for any other method."
              (and (symbolp spec) (image-class-plan s spec))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
-                                     "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
+                                     "METHOD" "STANDARD-METHOD" "METHOD-COMBINATION"
+                                     "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
                                      "STREAM" "PATHNAME" "READTABLE" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"
                                      "RESTART"))))
          spec)
@@ -561,9 +562,13 @@ environment to lose. NIL for any other method."
 ;;; Attach a method closure to the live plan, as loading a FASL does.
 #+egcl
 (defun add-nested-method (name qualifier specs signature body)
-  (let* ((s (resident-session))
-         (plan (ensure-generic-plan s name specs signature nil t)))
-    (install-method-row s plan qualifier body specs signature t)))
+  (let ((s (resident-session)))
+    ;; A preceding DEFCLASS in the same body runs before this method,
+    ;; but its class need not exist while the body is being compiled.
+    (dolist (spec specs)
+      (when (symbolp spec) (method-specializer s spec)))
+    (let ((plan (ensure-generic-plan s name specs signature nil t)))
+      (install-method-row s plan qualifier body specs signature t))))
 
 (defun nested-method-form (s form)
   ;; A DEFMETHOD that is not a top-level form, such as one closing over
@@ -583,7 +588,8 @@ environment to lose. NIL for any other method."
                          extra))
            (args (loop for p in parameters collect (if (consp p) (first p) p)))
            (specs (loop for p in parameters
-                        collect (if (consp p) (method-specializer s (second p)) t)))
+                        for spec = (if (consp p) (second p) t)
+                        collect (if (symbolp spec) spec (method-specializer s spec))))
            (next (gensym "NEXT"))
            (originals (method-originals args extra tail)))
       ;; Adding the method checks QUALIFIER against the combination.

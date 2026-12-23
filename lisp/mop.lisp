@@ -724,8 +724,8 @@
         ((and (symbolp type) (find-class type nil)
               (or (%instance-p object) (%meta-p object)
                   (member type '(class standard-class built-in-class structure-class
-                                 method standard-method generic-function standard-generic-function
-                                 standard-object))
+                                 method standard-method method-combination generic-function
+                                 standard-generic-function standard-object))
                   (%meta-precedence (find-class type))))
          (%class-instance-p object type))
         ((and (symbolp type) (%structure-class-test type))
