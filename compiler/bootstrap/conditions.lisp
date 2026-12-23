@@ -152,9 +152,7 @@
 (defun expand-check-type (s form &key host)
   (destructuring-bind (op place type &optional description) form
     (declare (ignore op))
-    (let* ((temps (when (consp place) (loop for x in (cdr place) collect (gensym "ARG"))))
-           (saved (if (consp place) (cons (car place) temps) place))
-           (datum (gensym "VALUE")) (retry (gensym "RETRY"))
+    (let* ((datum (gensym "VALUE")) (retry (gensym "RETRY"))
            (test (if host (or (type-test-form s type datum :host t)
                               (error "Unsupported bootstrap CHECK-TYPE ~S" type))
                      `(,(standard-name s "TYPEP") ,datum ',type)))
@@ -163,15 +161,15 @@
                  `(restart-case (error 'type-error :datum ,datum :expected-type ',type)
                     (store-value (new) new))
                  `(,(condition-symbol s "%CHECK-TYPE-ERROR") ,datum ',type ,description))))
-      ;; Allocate no restart on the passing path. Re-read after the
-      ;; setter runs because it can normalize the supplied value.
+      ;; Read normally first. Each correction uses the lexical SETF
+      ;; expansion, then reads again since a writer can normalize values.
       (flet ((name (x) (if host x (standard-name s (symbol-name x)))))
-        `(let* (,@(when temps (mapcar #'list temps (cdr place))) (,datum ,saved))
+        `(let ((,datum ,place))
            (if ,test nil
                (,(name 'tagbody)
                   ,retry
-                  (,(name 'setf) ,saved ,correction)
-                  (,(name 'setf) ,datum ,saved)
+                  (,(name 'setf) ,place ,correction)
+                  (,(name 'setf) ,datum ,place)
                   (if ,test nil (,(name 'go) ,retry)))))))))
 
 (defun expand-assert (s form)

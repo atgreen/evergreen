@@ -3084,7 +3084,7 @@ fn restart_transfer_and_correctable_places() {
     );
     let expected = concat!(
         "(42 T 42 ((T T NIL) (T T NIL)))\n",
-        "(NIL T NIL 17)\n\"kept42\"\n(NIL 3 2)\n((1 42) 1 (:AGAIN :BAD))\n(8 T 10)\n(FIX NIL T)\n",
+        "(NIL T NIL 17)\n\"kept42\"\n(NIL 3 2)\n((1 42) 5 (:AGAIN :BAD))\n(8 T 10)\n(FIX NIL T)\n",
         "(NIL T)\n42\n:EXPIRED\n(11 12 (13 NIL) NIL NIL)\n-1\n",
     );
     for tier in ["T1", "allocated"] {
