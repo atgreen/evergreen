@@ -34,6 +34,11 @@ with tempfile.TemporaryDirectory() as work:
 """)
     check(["--cold-file", image, unit], 23)
     check(["--script", unit], 23, host=True)
+    for form in ("(defun main () (funcall #'egcl-ext:exit :code 45))",
+                 "(defmacro stop () (exit :code 45)) (defun main () (stop))"):
+        unit.write_text(form)
+        check(["--cold-file", image, unit], 45)
+        check(["--script", unit], 45, host=True)
     check(["--repl", image], 0, "42\n", "(+ 40 2)\n(egcl::%exit)\n99\n")
     check(["--repl", image], 255, "done",
           '(unwind-protect (egcl::%exit -1) (write-string "done"))\n99\n')

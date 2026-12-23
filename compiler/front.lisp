@@ -187,6 +187,10 @@ slots. Assign each ID before following any edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (let ((w (session-world s)))
     (when (and (symbolp name) (world-condition-package w)
+               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
+               (equal (symbol-name name) "EXIT"))
+      (return-from library-binding (condition-symbol s "%EXIT-WITH-CODE")))
+    (when (and (symbolp name) (world-condition-package w)
                (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
                (member (symbol-name name) '("%EXIT" "%SAVE-IMAGE") :test #'equal))
       (return-from library-binding (condition-symbol s (symbol-name name))))

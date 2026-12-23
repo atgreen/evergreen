@@ -877,6 +877,7 @@
                (setf (gethash sym (session-helpers s)) fn
                      (gethash (library-binding s sym) (session-helpers s)) fn)))
         (extension 'egcl::%exit #'egcl::%exit)
+        (extension 'egcl-ext:exit #'egcl-ext:exit)
         (extension 'egcl-ext:save-lisp-and-die #'egcl-ext:save-lisp-and-die)
         (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
         (extension 'egcl-ext:raw-command-line-arguments #'egcl-ext:raw-command-line-arguments)

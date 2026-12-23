@@ -383,6 +383,12 @@
 (defun %exit (&optional (code 0))
   (throw '%unhandled (values '%unhandled (if (typep code 'fixnum) code 0))))
 
+(defun %exit-with-code (&key (code 0))
+  "Unwind the main thread to the toplevel and exit with the low byte of CODE."
+  (unless (typep code 'fixnum)
+    (error 'type-error :datum code :expected-type 'fixnum))
+  (%exit code))
+
 ;;; The hook may transfer to a restart while the signaling context is
 ;;; still active. A normal return continues to the batch debugger.
 ;;; EGCL-EXT:*INVOKE-DEBUGGER-HOOK* runs first, as SBCL's does, even

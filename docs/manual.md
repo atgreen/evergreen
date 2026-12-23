@@ -37,7 +37,8 @@ CL-USER> (bump 41)
 42
 ```
 
-Type `:quit` on its own line, or press Ctrl-D, to exit.
+In `CL-USER`, type `(exit)` to leave the REPL. You can also type
+`:quit` on its own line or press Ctrl-D.
 `--noinform` hides the banner. With input from a pipe, EGCL prints no
 banner and no prompts, only the values:
 
@@ -78,7 +79,12 @@ as a list of strings, starting with the program name.
 |---|---|
 | 0 | Normal completion |
 | 1 | An unhandled error in `--load` or `--eval`, or a bad option |
-| N | `(uiop:quit N)` |
+| N | `(egcl-ext:exit :code N)` or `(uiop:quit N)` |
+
+Call `(egcl-ext:exit)` on the main thread to exit successfully. The
+optional `:code` argument takes a fixnum. The shell receives its low
+eight bits. EGCL runs `unwind-protect` cleanups before returning to the
+shell and skips later command-line forms.
 
 An unhandled error in batch mode prints its message on standard error
 and stops at once. Later options do not run.

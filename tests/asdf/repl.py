@@ -53,6 +53,14 @@ with tempfile.TemporaryDirectory() as directory:
                 '(list :directory (uiop:getcwd)) :ignore-inherited-configuration))')
     quit_result = cli("--no-init", "--eval", registry, "--eval", "(uiop:quit 17)")
     assert quit_result.returncode == 17 and not quit_result.stderr, quit_result
+    default_exit = cli("--no-init", stdin='(exit)\n(error "unreachable")\n')
+    assert (default_exit.returncode, default_exit.stdout, default_exit.stderr) == (0, "", ""), default_exit
+    explicit_exit = cli("--no-init", "--eval",
+                        '(unwind-protect (egcl-ext:exit :code 293) (write-string "cleanup"))',
+                        "--eval", '(error "unreachable")')
+    assert (explicit_exit.returncode, explicit_exit.stdout, explicit_exit.stderr) == (37, "cleanup", ""), explicit_exit
+    bad_exit = cli("--no-init", "--eval", "(handler-case (exit :code nil) (type-error () :caught))")
+    assert (bad_exit.returncode, bad_exit.stdout, bad_exit.stderr) == (0, ":CAUGHT\n", ""), bad_exit
     failed = cli("--eval", '(error "stop here")', "--eval", "(uiop:quit 42)")
     assert failed.returncode == 1 and "stop here" in failed.stderr, failed
     assert cli("--no-init", "--eval").returncode != 0

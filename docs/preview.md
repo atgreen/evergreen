@@ -752,7 +752,7 @@ The loader verifies and relinks the saved T1 file unit, maps its heap,
 and invokes a dedicated Lisp entry. Load forms and MAIN do not rerun.
 The entry calls each function designator in `EGCL-EXT:*INIT-HOOKS*` in
 list order and then the zero-argument toplevel. Normal return exits
-successfully. Use `EGCL::%EXIT` to return another status. Application
+successfully. Use `(egcl-ext:exit :code n)` to return another status. Application
 mode requires a toplevel. Without either option, only the hooks run.
 
 The executable contains the runtime followed by the application image
