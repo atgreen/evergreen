@@ -214,7 +214,21 @@
                   (member qualifier '(:primary :before :after))))
     (error "Incompatible method qualifier ~S for ~S" qualifier name)))
 
+;; The method class travels with the generic signature through native
+;; FASLs. Field six is reserved for :UNSPECIFIED on implicit generics.
+(defun signature-with-method-class (signature class)
+  (if class
+      (list (first signature) (second signature) (third signature)
+            (fourth signature) (fifth signature) (sixth signature) class)
+      signature))
+
 (defun ensure-generic-plan (s name args signature explicit early)
+  ;; Validate after preceding DEFCLASS actions have run, before publishing
+  ;; the generic or replacing any of its methods.
+  #+egcl
+  (when (and explicit early (session-function-publisher s) (seventh signature)
+             (not (subtypep (seventh signature) 'standard-method)))
+    (definition-error s "Not a STANDARD-METHOD subclass: ~S" (seventh signature)))
   (let* ((w (session-world s))
          (plan (if early (or (gethash name (session-helper-generics s))
                              (resident-generic-plan s name))
@@ -238,8 +252,9 @@
     (when (and (not explicit) (eq (sixth (generic-plan-signature plan)) :unspecified))
       (setf (generic-plan-arity plan) (length args)
             (cdr (generic-plan-state plan))
-            (cons (list (first signature)
-                        (if (eq (second signature) :allow) :key (second signature)) nil)
+            (cons (signature-with-method-class
+                   (list (first signature) (if (eq (second signature) :allow) :key (second signature)) nil)
+                   (seventh (generic-plan-signature plan)))
                   (loop for i below (length args) collect i))))
     ;; Only DEFGENERIC withdraws its previous inline methods. A later
     ;; DEFMETHOD on the same specializers has its own unmarked row.
@@ -254,6 +269,8 @@
             (dolist (row rows)
               (check-combination-qualifier name signature (first row))
               (check-method-signature name signature (fourth row)))
+            (when (and (not (seventh signature)) (seventh (generic-plan-signature plan)))
+              (setf signature (signature-with-method-class signature (seventh (generic-plan-signature plan)))))
             (setf (generic-plan-arity plan) (length args)
                   (second (generic-plan-state plan)) signature)
             (when (eq explicit :defgeneric)
@@ -505,7 +522,7 @@ environment to lose. NIL for any other method."
   ;; private body identity distinct even when replacing a prior method.
   (let ((method (when (and early (session-function-publisher s))
                   (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
-                           qualifier body specs signature))))
+                           qualifier body specs signature (seventh (generic-plan-signature plan))))))
     (setf (car (generic-plan-state plan))
           (cons (list* qualifier body specs signature
                        (cond (ignores-next
@@ -707,8 +724,8 @@ environment to lose. NIL for any other method."
            (unless (and (= (length option) 2) (stringp (second option)))
              (definition-error s "Invalid generic documentation ~S" option)))
           (:method-class
-           (unless (and (= (length option) 2) (eq (second option) (standard-name s "STANDARD-METHOD")))
-             (definition-error s "Unsupported method class ~S" option)))
+           (unless (and (= (length option) 2) (symbolp (second option)) (second option))
+             (definition-error s "Invalid method class ~S" option)))
           ((:method :method-combination :generic-function-class declare))
           (otherwise (definition-error s "Unsupported generic option ~S" option)))))
     (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
@@ -727,6 +744,7 @@ environment to lose. NIL for any other method."
            (signature (signature-with-metadata
                        signature (loop for option in options when (eq (car option) 'declare)
                                          append (cdr option))))
+           (signature (signature-with-method-class signature (second (assoc :method-class options))))
            (plan (ensure-generic-plan s name args signature :defgeneric early)))
       (setf (cdr (cdr (generic-plan-state plan)))
             (mapcar (lambda (arg) (position arg args)) order))
@@ -737,7 +755,7 @@ environment to lose. NIL for any other method."
         (when (eq (car option) :method)
           (register-method s name (cdr option) early nil t))))))
 
-(defun ensure-live-generic (name parameters supplied order order-p old)
+(defun ensure-live-generic (name parameters supplied order order-p old method-class)
   ;; Unlike DEFGENERIC, an explicit ENSURE retains all existing methods,
   ;; declarations and the method combination. Validate before publishing.
   (let* ((s (resident-session))
@@ -753,7 +771,7 @@ environment to lose. NIL for any other method."
          (positions (if (and old (not order-p) (= (length args) (length (cddr old))))
                         (cddr old)
                         (mapcar (lambda (arg) (position arg args)) names)))
-         (plan (ensure-generic-plan s name args signature t t))
+         (plan (ensure-generic-plan s name args (signature-with-method-class signature method-class) t t))
          (state (generic-plan-state plan)))
     (setf (cddr state) positions
           (car state) (copy-list (car state)))

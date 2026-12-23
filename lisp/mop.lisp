@@ -192,11 +192,14 @@
       (setf rows (cdr rows)))
     nil))
 
+(declaim (special *custom-method-data*))
+
 ;; The resident compiler installs one immutable callable per generic.
 ;; Look up by callable identity so saved functions survive FMAKUNBOUND.
 (defun %register-generic (fn state &optional name lambda-list)
   (unless (%read-cell '*generic-states* nil)
-    (setf *generic-states* (make-hash-table :test 'eq)))
+    (setf *custom-method-data* (make-hash-table :test 'eq :weakness :key :synchronized t)
+          *generic-states* (make-hash-table :test 'eq)))
   ;; The name and lambda list are what the MOP's readers report.
   (when name
     (unless (%read-cell '*generic-names* nil)
@@ -210,7 +213,7 @@
         unless (fifth row) do
           (setf (car cell)
                 (append row (list (%method-object (first row) (second row)
-                                                  (third row) (fourth row))))))
+                                                  (third row) (fourth row) (seventh (second state)))))))
   (setf (gethash fn *generic-states*) state)
   fn)
 
@@ -225,15 +228,32 @@
   (let ((table (%read-cell '*generic-states* nil)))
     (when table (gethash fn table))))
 
-(defun %method-object (qualifier body specs signature)
-  (%new-instance (find-class 'standard-method) (vector qualifier body specs signature nil)))
+;;; STANDARD-METHOD has a private field vector. A subclass needs its own
+;;; instance layout for slots, so keep its method data separately.
+(defun %method-fields (method)
+  (if (eq (%meta-name (%instance-class method)) 'standard-method)
+      (%instance-fields method)
+      (or (gethash method *custom-method-data*) (error "Uninitialized method ~S" method))))
+
+(defun %method-object (qualifier body specs signature &optional class)
+  (let ((fields (vector qualifier body specs signature nil)))
+    (if (or (not class) (eq class 'standard-method))
+        (%new-instance (find-class 'standard-method) fields)
+        (let ((meta (find-class class)))
+          (unless (%inherits-name meta 'standard-method)
+            (error "Not a STANDARD-METHOD subclass: ~S" class))
+          (let* ((args (%defaulted-initargs (%classes-table) meta nil))
+                 (method (apply #'allocate-instance meta args)))
+            (setf (gethash method *custom-method-data*) fields)
+            (apply #'%initialize-instance method args)
+            method)))))
 
 (defun %standard-method-qualifiers (next method)
   (declare (ignore next))
   (unless (%class-instance-p method 'standard-method)
     (error 'type-error :datum method :expected-type 'standard-method))
   ;; Several qualifiers are stored as a list, a single one as itself.
-  (let ((qualifier (svref (%instance-fields method) 0)))
+  (let ((qualifier (svref (%method-fields method) 0)))
     (cond ((eq qualifier :primary) nil)
           ((consp qualifier) qualifier)
           (t (list qualifier)))))
@@ -283,7 +303,7 @@
   (unless (%class-instance-p method 'standard-method)
     (error 'type-error :datum method :expected-type 'standard-method))
   (let* ((state (%checked-generic-state generic))
-         (fields (%instance-fields method))
+         (fields (%method-fields method))
          (qualifier (svref fields 0)) (specs (svref fields 2))
          (signature (svref fields 3)) (target (second state)))
     (when (%method-generic-function method)
@@ -2147,7 +2167,7 @@
                                             (walk (second m)))))
                    ((%class-instance-p m 'standard-method)
                     (let ((index (length (car fns-cell))))
-                      (setf (car fns-cell) (cons (cons :method (svref (%instance-fields m) 1)) (car fns-cell)))
+                      (setf (car fns-cell) (cons (cons :method (svref (%method-fields m) 1)) (car fns-cell)))
                       (list 'svref '%em-fns (1+ index))))
                    (t (error "Invalid method ~S in CALL-METHOD" m))))
            (walk (x)

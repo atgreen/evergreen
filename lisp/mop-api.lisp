@@ -309,18 +309,17 @@
           (t (%find-method-combination gf 'standard nil)))))
 
 (defun %generic-function-method-class (gf)
-  (%mop-generic gf)
-  (find-class 'standard-method))
+  (find-class (or (seventh (second (%mop-generic gf))) 'standard-method)))
 
 ;;; A method's specializers as metaobjects: classes, or EQL specializers.
 (defun %mop-specializer (spec)
   (if (consp spec) (%intern-eql-specializer (second spec)) (find-class spec)))
 
 (defun %method-specializers (method)
-  (mapcar #'%mop-specializer (svref (%instance-fields (%mop-method method)) 2)))
+  (mapcar #'%mop-specializer (svref (%method-fields (%mop-method method)) 2)))
 
 (defun %method-lambda-list (method)
-  (let* ((fields (%instance-fields (%mop-method method)))
+  (let* ((fields (%method-fields (%mop-method method)))
          (signature (svref fields 3)))
     ;; Bootstrap methods without a DEFMETHOD have only the generic's list.
     (or (copy-list (fifth signature))
@@ -328,12 +327,12 @@
           (when gf (%generic-function-lambda-list gf))))))
 
 (defun %method-callable (method)
-  (cons :method (svref (%instance-fields (%mop-method method)) 1)))
+  (cons :method (svref (%method-fields (%mop-method method)) 1)))
 
 (defun %method-function (method)
   ;; Adapt the spread arguments once per method. The same CALL-METHOD
   ;; chain handles replacement arguments and NEXT-METHOD-P.
-  (let ((fields (%instance-fields (%mop-method method))))
+  (let ((fields (%method-fields (%mop-method method))))
     (or (svref fields 4)
         (let ((callable (%method-callable method)))
           (setf (svref fields 4)
@@ -473,7 +472,7 @@
 ;;; has &ALLOW-OTHER-KEYS.
 (defun %standard-function-keywords (next method)
   (declare (ignore next))
-  (let ((signature (svref (%instance-fields (%mop-method method)) 3)))
+  (let ((signature (svref (%method-fields (%mop-method method)) 3)))
     (values (copy-list (third signature)) (eq (second signature) :allow))))
 
 ;;; The standard MAKE-LOAD-FORM methods (CLHS): a named class is found by
@@ -569,14 +568,15 @@
 
 (defun %ensure-generic-function (name &key (lambda-list nil supplied)
                                    (argument-precedence-order nil order-p)
-                                   generic-function-class &allow-other-keys)
+                                   generic-function-class method-class &allow-other-keys)
   (let* ((existing (and (fboundp name) (fdefinition name)))
          (state (and existing (%generic-state existing))))
     (when (and existing (not state)) (error 'program-error))
-    (when (or (not existing) supplied order-p)
+    (when (or (not existing) supplied order-p method-class)
       (funcall (find-symbol "ENSURE-LIVE-GENERIC" "EGCL.XC") name
                (if (or supplied (not existing)) lambda-list (%generic-function-lambda-list existing))
-               supplied argument-precedence-order order-p state)))
+               supplied argument-precedence-order order-p state
+               (if (%meta-p method-class) (%meta-name method-class) method-class))))
   (when generic-function-class
     (%set-generic-function-class name generic-function-class))
   (fdefinition name))

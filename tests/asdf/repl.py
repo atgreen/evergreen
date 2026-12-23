@@ -260,6 +260,22 @@ with tempfile.TemporaryDirectory() as directory:
 (list (documentation 'doc-file-function 'function) (documentation #'doc-file-function t))
 """) == ["NIL", "NIL", "T", '("var" "param" "constant")', '("file" "file")']
 
+    (work / "methods.lisp").write_text("""
+(defclass file-method (standard-method) ((tag :reader file-tag :initform 7)))
+(defgeneric file-gf (x) (:method-class file-method) (:method ((x t)) :base))
+(defmethod file-gf ((x integer)) (1+ x))
+""")
+    run('(compile-file "methods.lisp" :verbose nil)')
+    assert run("""(load "methods.fasl")
+(loop for m in (egcl-mop:generic-function-methods #'file-gf)
+  always (and (eq (class-of m) (egcl-mop:generic-function-method-class #'file-gf))
+              (eq (class-name (class-of m)) 'file-method) (= (file-tag m) 7)))
+(let ((m (find-method #'file-gf nil (list (find-class 'integer)))))
+  (list (egcl-mop:method-lambda-list m) (funcall (egcl-mop:method-function m) '(41) nil)))
+(handler-case (eval '(defgeneric bad-method-gf (x) (:method-class integer)))
+  (error () (fboundp 'bad-method-gf)))
+""") == ["T", "T", "((X) 42)", "NIL"]
+
     # ASDF embeds live class objects in generated DEFSYSTEM forms.
     assert run("""(let* ((class (find-class 'standard-object))
                      (items (list class)))
