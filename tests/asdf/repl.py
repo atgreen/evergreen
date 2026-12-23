@@ -1346,6 +1346,23 @@ with tempfile.TemporaryDirectory() as directory:
          ":EXACT", ":SINGLE", "(:INVALID *)", "(:ZERO /)", ":MIXED", "(2.5 0.4 -7.5d0)"]
 
         assert run("""
+(defparameter *inf* (egcl-prim:words-double 0 #x7ff00000))
+(defun component-words (x y)
+  (let ((z (/ x y)))
+    (list (egcl-prim:double-high (realpart z)) (egcl-prim:double-high (imagpart z)))))
+(handler-case (/ #c(1d0 2d0) #c(0d0 0d0)) (division-by-zero () :zero))
+(handler-case (/ 1 (complex *inf* *inf*)) (floating-point-invalid-operation () :invalid))
+(egcl-ext:set-float-traps nil)
+(component-words #c(1d0 -2d0) (complex *inf* 1d0))
+(component-words (complex *inf* 1d0) #c(1d0 1d0))
+(mapcar (lambda (d) (every (lambda (word) (> (logand #x7fffffff word) #x7ff00000))
+                            (component-words #c(1d0 2d0) d)))
+        (list #c(0d0 0d0) (complex *inf* *inf*) (complex (egcl-prim:words-double 1 #x7ff80000) 0d0)))
+(handler-case (/ #c(1 2) 0) (division-by-zero () :exact))
+""") == ["*INF*", "COMPONENT-WORDS", ":ZERO", ":INVALID", "NIL", "(0 2147483648)",
+         "(2146435072 4293918720)", "(T T T)", ":EXACT"]
+
+        assert run("""
 (egcl-fiber:current-fiber)
 (defparameter *a* (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-yield) (values 41 :extra)) :name "first"))
 (defparameter *b* (egcl-fiber:make-fiber (lambda () 42)))
