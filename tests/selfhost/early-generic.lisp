@@ -23,6 +23,16 @@
   (let ((b (make-instance 'box :item 2)))
     (setf (box-item b) 4)
     (list 'quote (list (funcall *saved-measure* "abc") (measure :x) (measure b)))))
+
+;;; Standalone cold files have no resident compiler. A load form can
+;;; already inspect methods, including a subclass declared in this file.
+(defclass tagged-method (standard-method) ((tag :initform :ready :reader method-tag)))
+(defgeneric tagged (x) (:method-class tagged-method) (:method ((x integer)) x))
+(defparameter *saved-method* (find-method #'tagged nil (list (find-class 'integer))))
+
 (defun main ()
   (values (preloaded) (lookup-item nil "uiop" :registered t) (snapshot)
+          (list (typep #'measure 'generic-function)
+                (eq *saved-method* (find-method #'tagged nil (list (find-class 'integer))))
+                (method-tag *saved-method*))
           (list (measure "abc") (measure :x) (measure (make-instance 'box :item 7)))))
