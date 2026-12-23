@@ -13,7 +13,8 @@ binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 name = "LOOP-WORKER::ACCUMULATE-STEP"
 trips = 100_000_000
 with tempfile.TemporaryDirectory() as home:
-    env = dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2="adaptive")
+    # Five million conses must force a collection even on large hosts.
+    env = dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2="adaptive", EGCL_HEAP_MAX="4G")
     with tempfile.TemporaryFile(mode="w+") as err, subprocess.Popen(
             [binary], cwd=home, env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=err, text=True) as p:

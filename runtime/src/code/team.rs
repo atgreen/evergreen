@@ -545,6 +545,7 @@ pub(super) unsafe fn refill(exec: &mut Execution) {
     } else {
         heap.allocation_range()
     };
+    exec.cons_start = exec.cons_next;
 }
 
 fn micros() -> u64 {
@@ -1797,6 +1798,7 @@ unsafe fn enter_parallel(exec: &mut Execution) {
         let (next, _) = heap.allocation_range();
         (next, next)
     });
+    exec.cons_start = exec.cons_next;
 }
 
 /// Leave parallel mode at a poll once every worker has finished.

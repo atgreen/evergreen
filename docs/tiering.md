@@ -343,6 +343,22 @@ nested guard selects the wrapper's import table, so identical local
 slot numbers in separate files still refer to independent bindings.
 Each guard reads its binding on every execution.
 
+On Linux x86-64 the live worker also gets the original image definition
+numbers for the caller's resolved imports. The owner keeps the addresses
+and checks the binding again when the compiled body arrives. This allows
+the same guarded library operations during a long invocation as between
+REPL inputs. An unknown import has definition number zero.
+
+A partial inline can avoid copying the cold part of a large callee.
+For example, the stream optimization requires the exact Core prefix
+that probes a character buffer and immediately returns on success.
+It skips NOTINLINE sites and expands at most three such sites per body.
+It depends on that checked shape and binding identity, so it needs no
+call histogram. The probe checks the stream, buffer, cursor and bounds
+before any mutation. On a miss, the original call gets its evaluated
+arguments and retains its return map. On a hit, saved and forwarded
+calls also receive the single-value count. Neither path replays I/O.
+
 A short caller with a single named call can collect a target profile
 even if it uses its own literal pool for an argument or type check.
 The inlined callee still has to pass the separate import and frame
@@ -2922,9 +2938,15 @@ Aliased inputs and other checked cases retain scratch until success.
 ### General T2 loop alignment
 
 The machine layout pass keys padding requests by the stable label IDs
-of innermost natural loops. The x86-64 stack path assumes a page-aligned
-entry by default. An alternate placement must supply the entry offset
-when planning layout. If the first operation after the header label
+of innermost natural loops. The x86-64 stack path assumes a cache-line
+aligned entry by default. For individually sealed helpers and T2 bodies,
+the loader spreads entries across cache sets in 64-byte increments,
+using only space left over from page rounding. Live linking includes
+the inline guard data when computing that space. PC maps and OSR
+landings are relative to the actual entry. The explicit placement API
+still honors its supplied offset, including zero. An experiment with
+a different alignment must supply the entry offset when planning
+layout. If the first operation after the header label
 is a poll, allow up to seven bytes of padding so its eight-byte compare
 can fit on one cache line. This is a layout heuristic. Inserted moves
 can still change the compare's position. Other natural headers retain
@@ -3235,15 +3257,22 @@ sampling call. This bounds writes, not the number of checks. Early
 observations may become stale if the input changes, so mispredictions
 must still recover through T1. Linked code retains continuous sampling.
 
-At promotion the mutator copies five fields per helper site from
-the helper's code arena and revision. These are the Core operation ID,
-eligible hits, total samples, mixed fixnum/single-float pairs in
-either order, and pairs with two heap tags. Arithmetic counts fixnum
-pairs as eligible. For AREF and array stores, the second field counts
-plain octet vectors, the fourth counts simple vectors, and the fifth
-counts packed unsigned 16-bit vectors. The first retry suppresses only
-the failed layout at an array site. Fresh samples can qualify another
-layout. A second retry suppresses all three.
+At promotion the mutator copies six fields per helper site from
+the helper's code arena and revision. The first field identifies the
+Core operation and the third counts all samples. For arithmetic the
+second, fourth and fifth fields count fixnum pairs, mixed fixnum and
+single-float pairs in either order, and pairs with two heap tags.
+The sixth field is zero. For array operations the same four counts
+describe plain octet vectors, simple vectors, packed unsigned 16-bit
+vectors and full-width strings.
+
+Only AREF uses the string observation. With at least 256 samples and
+95% agreement, x86-64 T2 checks the heap tag, layout and subscript
+before loading a 32-bit character. A miss resumes at the original
+AREF in T1, including on a compact string or displaced array. The
+first retry suppresses only the failed layout at an array site.
+Fresh samples can qualify another layout. A second retry suppresses
+all four.
 Linked bodies still use the first three fields for arithmetic.
 The worker reconstructs a Lisp vector in its own heap.
 It discards observations if double reduction lowering replaces the

@@ -198,7 +198,11 @@
 ;; closure used by direct calls to a possibly redefined source function.
 (defun target-fdefinition (s name)
   (check-target-function-name s name)
-  (or (gethash name (session-helpers s))
+  (or #+egcl
+      (if (and name (symbolp name))
+          (funcall (egcl-prim::library-helper "%NAMED-HELPER") (session-helpers s) name)
+          (gethash name (session-helpers s)))
+      #-egcl (gethash name (session-helpers s))
       ;; Shared primitives compile directly and need no helper binding.
       (case name
         (car #'car) (cdr #'cdr) (cons #'cons) (list #'list)

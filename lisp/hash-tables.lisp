@@ -44,8 +44,7 @@
           (return-from %designator-helper (svref page (+ at 2))))
         (setf entry (svref page (+ at 3)))))))
 
-(defun %lookup-designator (state fn ticket)
-  (unless (symbolp fn) (return-from %lookup-designator fn))
+(defun %cache-designator (state fn ticket)
   (unless ticket
     (let ((entries (make-array 25 :initial-element nil)))
       (setf (svref entries 24) 0
@@ -61,7 +60,28 @@
               (svref entries (+ i 12)) helper
               (svref entries i) fn
               (svref entries 24) (if (= i 11) 0 (1+ i)))))
-    (or helper (%callable-binding fn) (error 'undefined-function :name fn))))
+    helper))
+
+(defun %lookup-designator (state fn ticket)
+  (unless (symbolp fn) (return-from %lookup-designator fn))
+  (or (%cache-designator state fn ticket)
+      (%callable-binding fn) (error 'undefined-function :name fn)))
+
+;; FDEFINITION needs the actual binding. Reuse the session's helper
+;; overrides and negative lookups, leaving the live cell to the caller.
+(defun %named-helper (table fn)
+  (let* ((state (or (%table-symbol-miss table)
+                    (setf (%table-symbol-miss table) (cons nil table))))
+         (ticket (car state)))
+    (when (and ticket (eq table (cdr state)))
+      (when (eq (car ticket) fn) (return-from %named-helper nil))
+      (let ((entries (cdr ticket)))
+        (dotimes (i 12)
+          (when (eq fn (svref entries i))
+            (return-from %named-helper (svref entries (+ i 12)))))))
+    (if (eq table (cdr state))
+        (%cache-designator state fn ticket)
+        (gethash fn table))))
 
 (defun %designator-resolver (table)
   ;; Keep exactly one capture for the checked SYMBOL-CELL 14 probe.

@@ -68,6 +68,58 @@ def check_primary_inlining(work, call, promoted, during_input=False):
         assert call(f"(dotimes (i 40) ({name} *a* i))") == "NIL"
         assert call(f"(let ((n 0)) (list (multiple-value-list ({name} *a* (incf n))) n))") == "((3 :CHANGED) 1)"
 
+    if not during_input:
+        # A forwarding primary with a supplied argument can jump straight
+        # to the current target. Keep the numeric method cold so its entry
+        # counter records any visits, including an uncached fifth class.
+        call("(defun send-pair (x y) (values x y))")
+        (work / "forward-pair.lisp").write_text(
+            "(defmethod opt-route ((x t) &optional (y 77)) (send-pair x y))\n"
+            "(defmethod opt-route ((x number) &optional (y 77)) (send-pair x y))\n")
+        assert call('(load (compile-file "forward-pair.lisp" :verbose nil))') == "T"
+        assert call('(dotimes (i 10000) (opt-route "test" 3))') == "NIL"
+        promoted("opt-route")
+        assert call(r"""(dolist (x '(2 "s" sym #\c 3.5d0)) (opt-route x 1))""") == "NIL"
+        call("(egcl-ext:gc :full t)")
+        call("""(defparameter *numeric-body*
+                 (let* ((record (cdr (gethash #'opt-route egcl.xc::*loaded-core*)))
+                        (roots (aref (aref record 0) 3))
+                        (profile (aref roots (first (aref record 3)))))
+                   (svref (svref (third (svref profile 14)) 5) 0)))""")
+        assert call("(egcl-ext:function-tier *numeric-body*)") == "1"
+        counter = "(egcl-ext:function-invoke-count *numeric-body*)"
+        profile = "(egcl-ext:generic-receiver-profile-count 'opt-route)"
+        entries, calls = call(counter), int(call(profile))
+        assert call(r"""(dolist (x '(2 "s" sym #\c 3.5d0))
+                      (dotimes (i 100) (assert (equal (multiple-value-list (opt-route x i))
+                                                     (list x i)))))""") == "NIL"
+        assert int(call(profile)) == calls + 500
+        assert call(counter) == entries
+        assert call("(multiple-value-list (opt-route 3))") == "(3 77)"
+        call("(defun send-pair (x y) (values y x :new))")
+        assert call("(multiple-value-list (opt-route 3 2))") == "(2 3 :NEW)"
+        call("(fmakunbound 'send-pair)")
+        assert call("(handler-case (opt-route 3 2) (undefined-function () :missing))") == ":MISSING"
+        call("(defun send-pair (x y) (values :later x y))")
+        assert call("(multiple-value-list (opt-route 3 2))") == "(:LATER 3 2)"
+        call("(defmethod opt-route ((x (eql 3)) &optional y) (list :new x y))")
+        assert call("(opt-route 3 2)") == "(:NEW 3 2)"
+
+    # A live optional entry may dispatch directly to a primitive primary.
+    # Replacing the method or adding an EQL specializer invalidates it.
+    call("(defmethod optional-fast ((x integer) &optional (arg 5)) (+ x arg))")
+    call("(defmethod optional-fast ((x string) &optional (arg 4)) (list x arg))")
+    assert call("(dotimes (i 5000) (optional-fast i 3))") == "NIL"
+    promoted("optional-fast")
+    assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(8 10)"
+    call("(egcl-ext:gc :full t)")
+    assert call('(optional-fast "a" 6)') == '("a" 6)'
+    assert call("(handler-case (optional-fast 1 2 3) (error () :arity))") == ":ARITY"
+    call("(defmethod optional-fast ((x integer) &optional (arg 4)) (- x arg))")
+    assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(-1 -4)"
+    call("(defmethod optional-fast ((x (eql 3)) &optional arg) (list x arg))")
+    assert call("(list (optional-fast 3 7) (optional-fast 4 7))") == "((3 7) -3)"
+
     # Inlined RETURN-SAVED must publish all result registers and their
     # count. A zero-value return also supplies NIL in primary position.
     for target, body, expected in (
@@ -193,8 +245,9 @@ def check_saved_streams(call, dump, disabled):
         if not disabled:
             check_frame(dump, marker)
     if not disabled:
-        # The predicate and linked writer each check the layout once.
-        # The reads reuse the predicate. Keep the writer barrier.
+        # The buffer probe checks the layout independently. On a miss
+        # the predicate and linked writer each check it once. The reads
+        # reuse the predicate. Keep the writer barrier.
         code = installed_body(dump, "%WRITE-CHAR-TO", "EGCL-STREAMS")
         assert sum(code[i:i+3] == b"\x4c\x8b\x1d" and code[i+7:i+10] == b"\x4c\x3b\x1d"
                    for i in range(len(code) - 9)) == 1
@@ -203,9 +256,10 @@ def check_saved_streams(call, dump, disabled):
         # base while the linked writer uses RAX. R12 needs a SIB byte.
         guards = re.findall(rb"\x81(?:[\x78-\x7b\x7d-\x7f]|\x7c\x24)\xfb(.{4})(..)",
                             code, re.DOTALL)
-        assert len(guards) == 2, guards
+        assert len(guards) == 3, guards
         layout = guards[0][0]
-        assert guards == [(layout, b"\x0f\x85")] * 2, guards  # JNE on both misses
+        assert guards == [(layout, b"\x0f\x85")] * 3, guards
+        assert code.count(bytes.fromhex("89 4c 70 09")) == 1  # direct character store
     assert call(r'(let ((s (make-string-output-stream))) (write-char #\x s) '
                 r'(write-string "" s) (egcl-ext:gc :full t) '
                 r'(list (fresh-line s) (fresh-line s) (length (get-output-stream-string s)) '
@@ -330,9 +384,11 @@ def check_saved_input(call, dump, disabled):
     markers = [b"T2:EGCL-INPUT::%READ-CHAR-FROM\0", b"T2:EGCL-INPUT::%PEEK-CHAR-FROM\0"]
 
     def scan(n):
-        assert call(f"(let ((s (make-string-input-stream (make-string {n} "
+        # A dynamic peek kind exercises the general entry, even when
+        # literal T has a separate guarded nonspace probe.
+        assert call(f"(let ((kind t) (s (make-string-input-stream (make-string {n} "
                     r":initial-element #\λ)))) (loop repeat " + str(n) +
-                    r" count (char= (peek-char t s) (read-char s))))") == str(n)
+                    r" count (char= (peek-char kind s) (read-char s))))") == str(n)
 
     scan(256)
     assert not any(installed(dump, m) for m in markers)
@@ -392,6 +448,43 @@ def check_saved_list_scan(call, dump, disabled):
     assert call("(eq (second *pairs*) (custom-pair))") == "T"
     call("(defun pair-test (x y) (not (eql x y)))")
     assert call("(custom-pair)") == "NIL"
+    # A tenured alist can cache a negative ASCII lookup. Change both an
+    # entry and the spine, then check that a young replacement survives.
+    call(r"(setq *pairs* (list (cons 1 #\a) (cons 2 #\λ)))")
+    call("(egcl-ext:gc :full t)")
+    call("(egcl-ext:gc :full t)")
+    assert call(r"(loop for i below 128 for c = (code-char i) always "
+                r"(let ((p (first *pairs*))) (setf (cdr p) #\λ) "
+                r"(and (null (rassoc c *pairs*)) (eq p (rassoc #\λ *pairs*)) "
+                r"(eq c (setf (cdr p) c)) (eq p (rassoc c *pairs*)))))") == "T"
+    assert call(r"(rassoc #\Z *pairs*)") == "NIL"
+    call(r"(setf (cdr *pairs*) (list (cons 3 #\Z)))")
+    assert call(r"(eq (second *pairs*) (rassoc #\Z *pairs*))") == "T"
+    call("(egcl-ext:gc :full t)")
+    assert call(r"(eq (second *pairs*) (rassoc #\Z *pairs*))") == "T"
+
+
+def check_saved_radix_sort(call, dump, disabled):
+    markers = [b"T2:EGCL-SEQUENCE::%RADIX-SORT\0", b"T2:EGCL-SEQUENCE::%RADIX-PASS\0"]
+    call("(defparameter *digits* (make-array 65536))")
+    work = ("(progn (dotimes (i 65536) (setf (svref *digits* i) (- 65535 i))) "
+            "(sort *digits* #'<) (loop for i below 65536 always (= i (svref *digits* i))))")
+    assert call(work) == "T"
+    if not disabled:
+        deadline = time.monotonic() + 15
+        while not all(installed(dump, marker) for marker in markers):
+            assert time.monotonic() < deadline, markers
+            assert call(work) == "T"
+            time.sleep(.02)
+    for marker in markers:
+        assert installed(dump, marker) != disabled
+    # Exercise the sign byte and then miss the fixnum guard after warmup.
+    call("(egcl-ext:gc :full t)")
+    assert call("(progn (setf (svref *digits* 0) most-negative-fixnum) "
+                "(stable-sort *digits* #'>) (list (svref *digits* 0) "
+                "(eq (svref *digits* 65535) most-negative-fixnum)))") == "(65535 T)"
+    assert call("(progn (setf (svref *digits* 65535) 1/2) (sort *digits* #'<) "
+                "(list (svref *digits* 0) (svref *digits* 65535)))") == "(1/2 65535)"
 
 
 def check_saved_hash(call, dump, disabled):
@@ -464,6 +557,38 @@ def check_saved_dispatch(call, dump, disabled):
     call("(defmethod pick ((a owner) (b item-2)) 42)")
     assert call("(pick *owner* *item-2*)") == "42"
     assert installed(dump, marker) != disabled
+
+
+def check_string_layout(call, dump, promoted):
+    # The store must happen exactly once even when the load resumes in T1.
+    call("(defparameter *seen-string* (vector 0))")
+    call('(defparameter *flat-string* (copy-seq "aλ😀"))')
+    call("""(defun last-item (v index steps)
+              (let (item)
+                (dotimes (i 2 item)
+                  (incf (svref steps 0))
+                  (setf item (aref v index)))))""")
+    call("(dotimes (i 12000) (last-item *flat-string* 1 *seen-string*))")
+    promoted("last-item")
+    # High half of the miss site identifies the full-width string guard.
+    assert bytes.fromhex("05 00 00 00 41 ff 57 78") in installed_body(dump, "LAST-ITEM")
+    call("(egcl-ext:gc :full t)")
+    assert call("(char-code (last-item *flat-string* 2 *seen-string*))") == "128512"
+    call("(setf (svref *seen-string* 0) 0)")
+    assert call("(last-item #(42 53) 1 *seen-string*)") == "53"
+    assert call("(svref *seen-string* 0)") == "2"
+    assert call("(let ((view (make-array 2 :element-type 'character :displaced-to "
+                "*flat-string* :displaced-index-offset 1))) "
+                "(char-code (last-item view 0 *seen-string*)))") == "955"
+    assert call("(handler-case (last-item *flat-string* 3 *seen-string*) "
+                "(type-error (e) (type-error-datum e)))") == "3"
+    assert call("(svref *seen-string* 0)") == "5"
+    call("(dotimes (i 5) (last-item #(17) 0 *seen-string*))")
+    assert call("(egcl-ext:function-tier 'last-item)") == "1"
+    call("(dotimes (i 12000) (last-item *flat-string* 1 *seen-string*))")
+    promoted("last-item")
+    assert call("(loop repeat 10 always (= 17 (last-item #(17) 0 *seen-string*)))") == "T"
+    assert call("(egcl-ext:function-tier 'last-item)") == "2"
 
 
 def check_declared_sum(call, dump, promoted):
@@ -609,6 +734,42 @@ def check_saved_cells(work, call, dump, disabled, promoted):
                 "(read-sample) (catch 'exit (saved-rebind *scope-names* *scope-names* "
                 "(lambda () (setq *sample-cell* (list 9)) (egcl-ext:gc :full t) "
                 "(throw 'exit (read-sample))))) (read-sample))") == "((8) 7 (9) 7)"
+    # The callback may return zero values or spill beyond the register
+    # prefix. Neither conditional restore may disturb the count or tail.
+    call("(defparameter *two-names* (list '*sample-cell* '*second-cell*))")
+    for names in ("nil", "*scope-names*", "*two-names*"):
+        assert call(f"(multiple-value-list (saved-rebind {names} {names} "
+                    "(lambda () (values))))") == "NIL"
+        assert call(f"(multiple-value-list (saved-rebind {names} {names} "
+                    "(lambda () (values 1 2 3 4 (list 5)))))") == "(1 2 3 4 (5))"
+    # The short PROGV path must read both bindings before rebinding either.
+    for names in ("*two-names*", "(list '*sample-cell* '*sample-cell*)"):
+        assert call(f"(let ((*sample-cell* 11) (*second-cell* 22) (names {names})) "
+                    "(list (catch 'out (saved-rebind names names (lambda () "
+                    "(incf *sample-cell*) (egcl-ext:gc :full t) "
+                    "(throw 'out (list *sample-cell* *second-cell*))))) "
+                    "*sample-cell* *second-cell*))") == "((12 22) 11 22)"
+    assert call("(let ((*sample-cell* 11) (*second-cell* 22)) "
+                "(list (saved-rebind *two-names* *two-names* (lambda () "
+                "(incf *sample-cell*) (incf *second-cell*) (egcl-ext:gc :full t) "
+                "(list *sample-cell* *second-cell*))) "
+                "*sample-cell* *second-cell*))") == "((12 23) 11 22)"
+
+    # A scalar return remains a GC root during cleanup. On a transfer the
+    # landing owns the original packet, unless cleanup supersedes it.
+    (work / "cleanup-call.lisp").write_text(
+        "(defvar *cleanup-count* 0)\n"
+        "(defun finish-call (replace) (incf *cleanup-count*) "
+        "(when replace (throw 'leave :replacement)) (egcl-ext:gc :full t))\n"
+        "(defun maybe-leave (x) (if x (list x) (throw 'leave (values 1 2 3 4 5))))\n"
+        "(defun protect-one (x replace) (unwind-protect (values (maybe-leave x)) "
+        "(finish-call replace)))\n")
+    assert call('(load (compile-file "cleanup-call.lisp" :verbose nil))') == "T"
+    assert call("(protect-one 42 nil)") == "(42)"
+    assert call("(multiple-value-list (catch 'leave (protect-one nil nil)))") == "(1 2 3 4 5)"
+    assert call("(catch 'leave (protect-one 42 t))") == ":REPLACEMENT"
+    assert call("(catch 'leave (protect-one nil t))") == ":REPLACEMENT"
+    assert call("*cleanup-count*") == "4"
     # Both an image symbol and a movable symbol can have local bindings.
     for name in ("*print-base*", "*sample-cell*"):
         assert call(f"(progv '({name}) '(11) (egcl-ext:gc :full t) "
@@ -826,6 +987,45 @@ def binding_guard_count(dump, name, *, arithmetic=True):
                 assert b"\x0f\x57\xc0" not in code[:i], name
             guards += 1
     return guards
+
+
+def check_stream_calls(call, dump):
+    # Keep these promotions inside a single input. The boundary compiler
+    # already resolves image imports when the REPL regains control.
+    call("(defun emit-one (ch stream) (values (write-char ch stream)))")
+    call("(defun take-one (stream eofp fallback) (read-char stream eofp fallback))")
+    call("(defun peek-one (stream eofp fallback) (peek-char t stream eofp fallback))")
+    result = call("""(let ((text (make-string 100000 :initial-element #\\x)))
+      (dotimes (k 1000)
+        (let ((out (make-string-output-stream)) (in (make-string-input-stream text)))
+          (dotimes (i 100000)
+            (unless (eql (peek-one in t nil) #\\x) (error "bad peek"))
+            (emit-one (take-one in t nil) out))
+          (unless (string= text (get-output-stream-string out)) (error "stream copy failed")))
+        (when (and (= 2 (egcl-ext:function-tier 'emit-one))
+                   (= 2 (egcl-ext:function-tier 'peek-one))
+                   (= 2 (egcl-ext:function-tier 'take-one))) (return :ready))))""")
+    assert result == ":READY", result
+    for name in ("EMIT-ONE", "TAKE-ONE", "PEEK-ONE"):
+        assert binding_guard_count(dump, name, arithmetic=False) == 1, name
+    call("(egcl-ext:gc :full t)")
+    # Codes below space need the full whitespace test. Preserve the
+    # original arguments on every miss, including the EOF default.
+    assert call(r'(let ((s (make-string-input-stream (copy-seq "  λ")))) '
+                r'(list (char-code (peek-one s t nil)) (char-code (read-char s)) '
+                r'(peek-one s nil :end) (handler-case (peek-one s t nil) (end-of-file () :eof)) '
+                r'(progn (close s) (handler-case (peek-one s nil :x) (stream-error () :closed)))))'
+                ) == "(955 955 :END :EOF :CLOSED)"
+    assert call(r'(let ((s (make-string-input-stream (string (code-char 0))))) '
+                r'(list (char-code (peek-one s t nil)) (char-code (read-char s))))') == "(0 0)"
+    assert call(r'(multiple-value-list (take-one (make-string-input-stream "x") t nil))') == r"(#\x)"
+    assert call("(let ((s (make-string-input-stream (copy-seq \"aλ\") 1))) "
+                "(list (char-code (take-one s t nil)) (take-one s nil :done) "
+                "(handler-case (take-one s t nil) (end-of-file () :eof))))") == "(955 :DONE :EOF)"
+    assert call("(let ((s (make-string-output-stream))) "
+                "(dotimes (i 17) (emit-one #\\y s)) (get-output-stream-string s))") == '"yyyyyyyyyyyyyyyyy"'
+    assert call("(let ((s (make-string-output-stream))) (close s) "
+                "(handler-case (emit-one #\\x s) (stream-error () :closed)))") == ":CLOSED"
 
 
 def check_large_application(call):
@@ -1158,6 +1358,34 @@ def check_bounded_slice(call, dump, promoted):
                        (type-error () :range))""") == ":RANGE"
     assert call("(bounded-slice #(1 2 3) 1 2)") == "5"
     assert call("(bounded-slice #() 62 0)") == "0"
+
+
+def check_scan_interior(call, dump, promoted):
+    call("""(defun widen-bytes (v end out j)
+              (let ((i 0))
+                (loop (when (>= i end) (return j))
+                      (let ((x (aref v i)))
+                        (setf (schar out j) (code-char (if (< x 128) x (+ x 256))))
+                        (incf j)
+                        (incf i)))))""")
+    call("""(defparameter *lanes* (make-array 96 :element-type '(unsigned-byte 8)))""")
+    call("""(dotimes (i 96) (setf (aref *lanes* i) (mod (* i 31) 256)))""")
+    call("""(defparameter *wide* (make-string 100))""")
+    call("(dotimes (i 3000) (widen-bytes *lanes* 96 *wide* 2))")
+    promoted("widen-bytes")
+    code = installed_body(dump, "WIDEN-BYTES")
+    assert bytes.fromhex("49 83 eb 10") in code, code[:100].hex()
+    assert call("""(loop for n from 0 to 96 always
+                      (and (= (widen-bytes *lanes* n *wide* 2) (+ n 2))
+                           (loop for i below n for x = (aref *lanes* i)
+                                 always (= (char-code (schar *wide* (+ i 2)))
+                                           (if (< x 128) x (+ x 256))))))""") == "T"
+    assert call("""(let ((out (make-string 41)))
+                     (list (handler-case (widen-bytes *lanes* 96 out 0)
+                               (error () :short))
+                           (string= out (subseq *wide* 2 43))
+                           (widen-bytes #(65 66) 2 out 0) (subseq out 0 2)))""") == (
+        '(:SHORT T 2 "AB")')
 
 
 def check_byte_scan(call, dump, promoted):
@@ -1691,6 +1919,24 @@ def check_capture_arithmetic(work, call, dump, promoted):
 
 
 def check_live_application(work, call, disabled, dump):
+    # FUNCTION must capture the value at lookup time. A cached name may
+    # be removed and reinstalled while an older function is still live.
+    (work / "capture.lisp").write_text(
+        "(defun capture-target (x) (list :old x))\n"
+        "(defun capture-now () #'capture-target)\n")
+    assert call('(load (compile-file "capture.lisp" :verbose nil))') == "T"
+    assert call("(dotimes (i 20000) (capture-now))") == "NIL"
+    call("(defparameter *saved-target* (capture-now))")
+    call("(egcl-ext:gc :full t)")
+    assert call("(eq *saved-target* (capture-now))") == "T"
+    call("(defun capture-target (x) (list :new x))")
+    assert call("(list (funcall *saved-target* 1) (funcall (capture-now) 2))") == (
+        "((:OLD 1) (:NEW 2))")
+    call("(fmakunbound 'capture-target)")
+    assert call("(handler-case (capture-now) (undefined-function () :missing))") == ":MISSING"
+    call("(setf (symbol-function 'capture-target) *saved-target*)")
+    assert call("(eq *saved-target* (capture-now))") == "T"
+
     # Each definition uses the same local object number. Its entry counter
     # and snapshot must follow the pinned callable across redefinition.
     call("(defun live-step (x) (+ x 1))")
@@ -1803,13 +2049,17 @@ def check(work, disabled, dump=None):
                 check_initializer(work, call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
+                check_saved_radix_sort(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
+                    check_string_layout(call, dump, promoted)
                     check_declared_sum(call, dump, promoted)
+                    check_stream_calls(call, dump)
                     check_large_application(call)
                     check_literal_callers(call, dump)
                     check_structure_writers(call, dump)
                     check_slot_writer(call, dump)
+                    check_scan_interior(call, dump, promoted)
                     check_byte_scan(call, dump, promoted)
                     check_bounded_slice(call, dump, promoted)
                     check_scaled_words(call, dump, promoted)

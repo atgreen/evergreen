@@ -644,7 +644,9 @@
               `(let ((,stream ,open))
                  (,(standard-name s "UNWIND-PROTECT")
                   ,(if string-form run
-                       `(progn ,run (,(standard-name s "GET-OUTPUT-STREAM-STRING") ,stream)))
+                       `(progn ,run
+                               (,(standard-name s "VALUES")
+                                (,(standard-name s "GET-OUTPUT-STREAM-STRING") ,stream))))
                   (,(intern "%CLOSE-OUTPUT" package) ,stream)))))))
   ;; Preserve the original stream for cleanup even when VAR is reassigned.
   ;; As in Evergreen lib/boot.lisp, abort only on non-local departure.

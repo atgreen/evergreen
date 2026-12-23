@@ -21,14 +21,14 @@
 (defun %char-upcase (c)
   (let ((code (char-code c)))
     (cond ((typep code '(integer 97 122))
-           (char "ABCDEFGHIJKLMNOPQRSTUVWXYZ" (- code 97)))
+           (values (code-char (- code 32))))
           ((typep code '(integer 0 127)) c)
           (t (%lookup-case c (%uppercase-pairs))))))
 
 (defun %char-downcase (c)
   (let ((code (char-code c)))
     (cond ((typep code '(integer 65 90))
-           (char "abcdefghijklmnopqrstuvwxyz" (- code 65)))
+           (values (code-char (+ code 32))))
           ((typep code '(integer 0 127)) c)
           (t (%lookup-case c (%lowercase-pairs))))))
 
@@ -48,6 +48,11 @@
 
 (defun %convert-case (designator start end upper)
   (let* ((text (string designator)) (n (length text)) (stop (or end n)))
+    #+egcl
+    (when (and (eq start 0) (eq stop n))
+      (let ((copy (if upper (egcl-prim:try-string-slice :uppercase text 0 n)
+                           (egcl-prim:try-string-slice :lowercase text 0 n))))
+        (when copy (return-from %convert-case copy))))
     (%size (- n (%size stop)))
     (%size (- stop (%size start)))
     (let ((result (copy-seq text)))

@@ -13,7 +13,8 @@ cd "$out"
 for source in readtable.lisp terminal.lisp path-literal.lisp composite.lisp array-type.lisp sequence-output.lisp; do
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (main))))' >expected
-    env -i PATH=/nonexistent "$bin" --cold-file "$image" "$source" >actual
+    # Make the relocation loop in path-literal.lisp exhaust the nursery.
+    env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --cold-file "$image" "$source" >actual
     diff -u expected actual
     "$bin" --tier T1 --script "$source" >actual
     diff -u expected actual

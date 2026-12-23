@@ -190,7 +190,8 @@ pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
 pub(super) const SMALL_NURSERY: usize = 8 << 20;
-const LARGE_NURSERY: usize = 128 << 20;
+const MEDIUM_NURSERY: usize = 128 << 20;
+const LARGE_NURSERY: usize = 384 << 20;
 
 // The compiler and resident REPL allocate both conses and variable-sized
 // objects. Filling either space collects both. Reserve two object budgets
@@ -200,6 +201,8 @@ const LARGE_NURSERY: usize = 128 << 20;
 pub(super) fn nursery_budget(limit: usize) -> usize {
     if limit / 10 >= 3 * LARGE_NURSERY {
         LARGE_NURSERY
+    } else if limit / 10 >= 3 * MEDIUM_NURSERY {
+        MEDIUM_NURSERY
     } else {
         SMALL_NURSERY
     }
@@ -1409,7 +1412,35 @@ impl Objects {
         {
             return None;
         }
-        let value = place_filled_string(self, len, '\0')?;
+        // A private output stream starts with four payload blocks. A
+        // constant length lets the compiler clear them without a loop.
+        let value = if len == 16 {
+            place_filled_string(self, 16, '\0')
+        } else {
+            place_filled_string(self, len, '\0')
+        }?;
+        Some((value, self.nursery_due()))
+    }
+
+    #[inline(always)]
+    pub(crate) fn ready_string_copy(&mut self, chars: &[u32]) -> Option<(usize, bool)> {
+        if !self.compiler_heap() || self.eden.space.is_empty() || chars.len() > 64 {
+            return None;
+        }
+        let value = place_string(self, chars.len(), |payload| {
+            if !chars.len().is_multiple_of(4) {
+                *payload.last_mut().unwrap() = Block([0; 2]);
+            }
+            // Each block holds four native-endian character lanes. The
+            // caller supplied a separate stack buffer, disjoint from eden.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    chars.as_ptr(),
+                    payload.as_mut_ptr().cast::<u32>(),
+                    chars.len(),
+                );
+            }
+        })?;
         Some((value, self.nursery_due()))
     }
 
@@ -1429,8 +1460,20 @@ impl Objects {
         {
             return None;
         }
-        let value = place_instance(self, layout, count, slots)?;
+        // Short constructors with no padding need only straight-line
+        // stores. Keep the general copy loop out of the hot helper.
+        let value = match slots.len() {
+            3 => place_instance(self, layout, 4, &slots[..3]),
+            5 => place_instance(self, layout, 6, &slots[..5]),
+            7 => place_instance(self, layout, 8, &slots[..7]),
+            _ => self.place_variable_instance(layout, count, slots),
+        }?;
         Some((value, self.nursery_due()))
+    }
+
+    #[inline(never)]
+    fn place_variable_instance(&mut self, layout: u32, count: u32, slots: &[usize]) -> Option<usize> {
+        place_instance(self, layout, count, slots)
     }
 
     pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
@@ -2867,6 +2910,55 @@ mod tests {
     }
 
     #[test]
+    fn short_instance_constructors_match_the_general_allocator() {
+        use super::{Block, FIRST_INSTANCE_LAYOUT, Objects};
+        let mut objects = Objects::default();
+        objects.configure_compiler();
+        for len in 1..=9 {
+            let layout = FIRST_INSTANCE_LAYOUT + len as u32;
+            let slots = &[2, 4, 6, 8, 10, 12, 14, 16, 18][..len];
+            let first = objects.eden.next;
+            objects.instance(layout, slots).unwrap();
+            let start = objects.eden.next;
+            let blocks = start - first;
+            objects.eden.space[start..start + blocks].fill(Block([usize::MAX; 2]));
+            objects.nursery_budget = objects.allocated + blocks * size_of::<Block>();
+            let (value, due) = objects.ready_instance(layout, slots).unwrap();
+            assert!(due && objects.eden.contains(value));
+            assert_eq!(objects.allocated, objects.nursery_budget);
+            assert_eq!(objects.eden.next, start + blocks);
+            for i in 0..blocks {
+                assert_eq!(objects.eden.space[start + i].0, objects.eden.space[first + i].0);
+            }
+        }
+    }
+
+    #[test]
+    fn copied_strings_clear_unused_character_lanes() {
+        use super::{Block, FIRST_INSTANCE_LAYOUT, Objects};
+        let mut objects = Objects::default();
+        objects.configure_compiler();
+        assert!(objects.ready_string_copy(&[65]).is_none());
+        objects.instance(FIRST_INSTANCE_LAYOUT, &[2, 4, 6, 8]).unwrap();
+        for len in [0usize, 1, 2, 3, 4, 5, 63, 64] {
+            let start = objects.eden.next;
+            let blocks = 1 + len.div_ceil(4);
+            objects.eden.space[start..start + blocks].fill(Block([usize::MAX; 2]));
+            let (value, _) = objects.ready_string_copy(&[0x03bb; 64][..len]).unwrap();
+            assert!(objects.eden.contains(value));
+            assert_eq!(objects.eden.next, start + blocks);
+            let payload = &objects.eden.space[start + 1..start + blocks];
+            for (i, lane) in payload.iter().flat_map(|b| b.0).flat_map(usize::to_ne_bytes)
+                .collect::<Vec<_>>().chunks_exact(4).enumerate()
+            {
+                let expected: u32 = if i < len { 0x03bb } else { 0 };
+                assert_eq!(lane, expected.to_ne_bytes());
+            }
+        }
+        assert!(objects.ready_string_copy(&[65; 65]).is_none());
+    }
+
+    #[test]
     fn ready_allocation_misses_leave_the_nursery_unchanged() {
         use super::{EDEN_OBJECT_BLOCKS, FIRST_INSTANCE_LAYOUT, Objects};
         let mut objects = Objects::default();
@@ -3037,10 +3129,12 @@ mod tests {
 
     #[test]
     fn compiler_nursery_respects_small_and_unknown_limits() {
-        use super::{LARGE_NURSERY, SMALL_NURSERY, nursery_budget};
+        use super::{LARGE_NURSERY, MEDIUM_NURSERY, SMALL_NURSERY, nursery_budget};
         assert_eq!(nursery_budget(0), SMALL_NURSERY);
         assert_eq!(nursery_budget(256 << 20), SMALL_NURSERY);
-        assert_eq!(nursery_budget(30 * LARGE_NURSERY - 1), SMALL_NURSERY);
+        assert_eq!(nursery_budget(30 * MEDIUM_NURSERY - 1), SMALL_NURSERY);
+        assert_eq!(nursery_budget(30 * MEDIUM_NURSERY), MEDIUM_NURSERY);
+        assert_eq!(nursery_budget(30 * LARGE_NURSERY - 1), MEDIUM_NURSERY);
         assert_eq!(nursery_budget(30 * LARGE_NURSERY), LARGE_NURSERY);
         assert_eq!(nursery_budget(usize::MAX), LARGE_NURSERY);
     }

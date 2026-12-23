@@ -12,7 +12,7 @@
 (defun dominant-profile-p (hits samples &optional (minimum +minimum-profile-samples+))
   (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
-(defconstant +helper-sample-width+ 5)
+(defconstant +helper-sample-width+ 6)
 
 (defun helper-retry-p (observations)
   ;; Operation zero requests a compilation without unsampled guesses.
@@ -111,6 +111,8 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
                       (setf (gethash site sites) :secondary))
                      ((and helper-array-p (dominant-profile-p (aref observations (+ i 4)) samples))
                       (setf (gethash site sites) :tertiary))
+                     ((and helper-array-p (dominant-profile-p (aref observations (+ i 5)) samples))
+                      (setf (gethash site sites) :string))
                      ((and helper-array-p (>= samples 32)
                            (>= (* 4 (aref observations (+ i 3))) samples))
                       (setf (gethash site sites) :mixed-add))))
@@ -121,6 +123,9 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
               (:tertiary (setf (instruction-layout-hint inst) egcl.abi::+u16-vector-layout+))
+              (:string
+               (when (eq (instruction-op inst) :aref)
+                 (setf (instruction-layout-hint inst) egcl.abi::+string-layout+)))
               (:secondary
                (when (funcall helper-array-p block (instruction-inputs inst))
                  (setf (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+)))))
@@ -408,9 +413,11 @@ instead of a second input. Bound for helper compilations.")
        (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
                         :clobbers '(:rax :rcx :r11 :flags :fixed 2 6)))
       ((and *select-leaves* (or analysis guard-fixnums)
-            (eq target :x64) (eq op :structure)
-            (eq :primary-line (car (instruction-immediate inst))))
-       ;; The probe consumes its three operands in stages. Keep RDX,
+            (eq target :x64)
+            (or (and (eq op :structure)
+                     (member (car (instruction-immediate inst)) '(:primary-line :buffer-read :buffer-write :buffer-peek :buffer-nonspace)))
+                (and (eq op :vector-call) (member (instruction-immediate inst) '(:try-assoc :try-rassoc)))))
+       ;; These probes consume their operands in stages. Keep RDX,
        ;; RSI and RDI free until the result is available in RAX.
        (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
                         :clobbers '(:rax :rcx :r11 :flags :fixed 2 6 7)))

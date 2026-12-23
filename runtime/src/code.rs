@@ -346,6 +346,11 @@ struct Execution {
     // offset is the same on all targets.
     runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
     peek_primary: unsafe extern "C" fn(*const Execution) -> usize,
+    controls: [control::Action; control::NUM_ACTIONS],
+    // Lower bound for inline nursery stores since the last grant.
+    cons_start: usize,
+    exclude_char: unsafe extern "C" fn(*mut Execution, usize, usize) -> usize,
+    string_copy: unsafe extern "C" fn(*mut Execution, usize, usize, usize, u32) -> usize,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
@@ -380,6 +385,9 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
+    assert!(offset_of!(Execution, exclude_char) == EXEC_EXCLUDE_CHAR as usize);
+    assert!(offset_of!(Execution, string_copy) == EXEC_STRING_COPY as usize);
+    assert!(offset_of!(Execution, controls) == EXEC_CONTROLS as usize);
     assert!(offset_of!(Execution, peek_primary) == EXEC_PEEK_PRIMARY as usize);
     assert!(offset_of!(Execution, satb) == EXEC_SATB as usize);
     assert!(offset_of!(Execution, runtime_error) == EXEC_RUNTIME_ERROR as usize);
@@ -419,6 +427,7 @@ const _: () = {
     assert!(offset_of!(Execution, pending) == EXEC_PENDING as usize);
     assert!(offset_of!(Execution, arity_error) == EXEC_ARITY_ERROR as usize);
     assert!(offset_of!(Execution, nil) == EXEC_NIL as usize);
+    assert!(offset_of!(Execution, cons_start) == EXEC_CONS_START as usize);
     assert!(offset_of!(Execution, cons_next) == EXEC_CONS_NEXT as usize);
     assert!(offset_of!(Execution, cons_end) == EXEC_CONS_END as usize);
     assert!(offset_of!(Execution, type_error) == EXEC_TYPE_ERROR as usize);
@@ -914,6 +923,25 @@ fn integer_out(out: &mut impl crate::heap::objects::Results, n: &Int) -> Option<
     out.bignum(n)
 }
 
+// The two probes return NIL to request the Lisp fallback. Neither needs
+// the shared heap lock because parallel execution always takes that path.
+unsafe extern "C" fn exclude_char(exec: *mut Execution, item: usize, list: usize) -> usize {
+    let exec = unsafe { &mut *exec };
+    if !exec.parallel && item & TAG_MASK as usize == CHARACTER_TAG as usize
+        && unsafe { &mut *exec.heap.cast::<ConsSpace>() }.excludes_char(list, item >> 4)
+    {
+        return item;
+    }
+    exec.nil
+}
+
+unsafe extern "C" fn string_copy(
+    exec: *mut Execution, source: usize, start: usize, end: usize, mode: u32,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    unsafe { helpers::short_string_copy(exec, mode, source, start, end) }.unwrap_or(exec.nil)
+}
+
 unsafe extern "C" fn allocate_vector(
     exec: *mut Execution,
     mode: u32,
@@ -1071,6 +1099,19 @@ unsafe extern "C" fn arithmetic(
         };
         let result = integer_value(objects, &value);
         return allocation_result(ctx, result, objects.due());
+    }
+    // A fixnum or short ratio already contains the requested integer.
+    if matches!(operation, 3 | 4)
+        && let Some((n, d)) = unsafe { crate::data::small_parts(l) }
+    {
+        return ((if operation == 3 { n } else { d }) as usize) << 1;
+    }
+    if operation == 6
+        && let Some((a, b)) = unsafe { crate::data::small_parts(l) }
+        && let Some((c, d)) = unsafe { crate::data::small_parts(r) }
+    {
+        // Cross products of fixnum components fit in i128.
+        return ((a * d).cmp(&(b * c)) as isize * 2) as usize;
     }
     if matches!(operation, 0..=2 | 5)
         && let Some((num, den)) = unsafe { crate::data::small_ratio_op(l, r, operation) }
@@ -2534,6 +2575,11 @@ impl Window {
             self.next = self.next.next_multiple_of(PAGE);
         }
         let page = self.next;
+        let offset = if !batched && matches!(mode, LinkMode::Helper) && offset == 0 {
+            entry_padding(obj.text.len(), self.bodies.len())
+        } else {
+            offset
+        };
         let start = page + offset;
         let packed = matches!(mode, LinkMode::Packed { .. });
         let n = (offset + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { PAGE });
@@ -3194,6 +3240,7 @@ impl Window {
             },
             chain: std::ptr::from_mut(&mut chain).cast(),
             control: control::control,
+            controls: control::ACTIONS,
             scratch: self.packets.scratch.as_mut_ptr(),
             capacity: self.packets.scratch.len(),
             packets: std::ptr::from_mut(&mut self.packets).cast(),
@@ -3232,6 +3279,9 @@ impl Window {
             pending: 0,
             arity_error: 1,
             nil,
+            cons_start: cons_next,
+            exclude_char,
+            string_copy,
             cons_next,
             cons_end,
             type_error: 2,
@@ -3354,4 +3404,30 @@ fn packed_literal_nodes_validate_lengths_and_padding() {
     assert!(matches!(nodes[0], LiteralNode::Bits(0, [])));
     assert!(matches!(nodes[1], LiteralNode::Bits(65, [u64::MAX, 1])));
     assert!(matches!(nodes[2], LiteralNode::Vector([])));
+}
+
+// Independently sealed bodies otherwise enter at the same cache set.
+// Spread their first cache lines over the page padding that W^X already
+// requires. Neither the number of pages nor the sealed PC range grows.
+fn entry_padding(bytes: usize, ordinal: usize) -> usize {
+    if !cfg!(target_arch = "x86_64") {
+        return 0;
+    }
+    const LINE: usize = 64;
+    let lines = (bytes.next_multiple_of(PAGE) - bytes) / LINE + 1;
+    let hash = (ordinal as u32).wrapping_mul(0x9e37_79b9);
+    ((hash as usize * lines) >> 32) * LINE
+}
+
+#[test]
+fn entry_offsets_fit_the_existing_sealed_pages() {
+    for bytes in [1, PAGE - 64, PAGE - 1, PAGE, PAGE + 1, 2 * PAGE - 64] {
+        for ordinal in 0..128 {
+            let pad = entry_padding(bytes, ordinal);
+            assert!(pad.is_multiple_of(64));
+            assert!(bytes + pad <= bytes.next_multiple_of(PAGE));
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    assert_ne!(entry_padding(64, 0), entry_padding(64, 1));
 }

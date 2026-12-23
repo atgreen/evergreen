@@ -143,7 +143,10 @@ impl Window {
         job: &Compilation,
         obj: Verified<'_>,
     ) -> Result<usize, LoadError> {
-        self.install_compilation_at_offset(job, obj, 0)
+        // At a managed boundary the guard words live on a separate
+        // page. Only the text counts against the available padding.
+        let offset = super::entry_padding(obj.text.len(), job.owner);
+        self.install_compilation_at_offset(job, obj, offset)
     }
 
     /// Preserve stale-job and dependency checks in placement experiments.

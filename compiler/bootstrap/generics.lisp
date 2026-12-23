@@ -438,6 +438,32 @@ environment to lose. NIL for any other method."
                                      (egcl.abi::core-contract (second op))
                                      (cddr op) (core-function-homes core)))))))
 
+#+egcl
+(defun supplied-primary-forwarder (fn)
+  ;; With the optional argument supplied, the count branch must skip
+  ;; the entire default form and forward both inputs unchanged.
+  (multiple-value-bind (core pools) (loaded-core fn)
+    (when (and core (eql 2 (core-function-minimum core))
+               (= 4 (core-function-arity core)) (not (core-function-rest-p core)))
+      (let* ((ops (core-function-operations core))
+             (count (first ops)) (test (second ops))
+             (tail (member (fifth test) (cddr ops)
+                           :test (lambda (label op) (and (eq (second op) :label)
+                                                         (eq (third op) label)))))
+             (move (second tail)) (call (third tail)))
+        (when (and (eq (second count) :constant) (eql (fourth count) 3)
+                   (> (third count) 3) (eq (second test) :branch-eq)
+                   (eql (third test) (third count)) (eql (fourth test) 3)
+                   (eq (second move) :copy) (> (third move) 3) (eql (fourth move) 1)
+                   (eq (second call) :forward-call)
+                   (equal (cddddr call) (list (third move) 2))
+                   (not (member (first call) (core-function-notinline core))))
+          (let ((link (aref (aref pools 0) (fourth call))))
+            (when (and (simple-vector-p link) (= (length link) 3)
+                       (null (svref link 1)) (symbolp (svref link 0))
+                       (not (egcl-prim:pinned-symbol-index (svref link 0))))
+              (svref link 0))))))))
+
 (defun install-method-row (s plan qualifier body specs signature early
                            &optional reader fields ignores-next)
   (check-combination-qualifier (generic-plan-name plan) (generic-plan-signature plan) qualifier)
@@ -448,7 +474,10 @@ environment to lose. NIL for any other method."
                            qualifier body specs signature))))
     (setf (car (generic-plan-state plan))
           (cons (list* qualifier body specs signature
-                       (cond (ignores-next (list method reader fields t))
+                       (cond (ignores-next
+                              (list method reader fields t
+                                    #+egcl (when (and early (plusp (first signature)))
+                                             (supplied-primary-forwarder body))))
                              (fields (list method reader fields))
                              (method (if reader (list method reader) (list method)))))
                 (remove-if (lambda (row) (and (equal qualifier (first row))

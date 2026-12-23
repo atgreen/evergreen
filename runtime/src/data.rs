@@ -185,6 +185,15 @@ pub(crate) unsafe fn small_ratio_op(l: usize, r: usize, op: usize) -> Option<(us
         num = -num;
         den = -den;
     }
+    // Keep Euclid's loop and the two exact divisions at native width
+    // when the intermediate products fit. The denominator is positive.
+    if let (Ok(n), Ok(d)) = (i64::try_from(num), i64::try_from(den)) {
+        let (mut x, mut y) = (n.unsigned_abs(), d as u64);
+        while y != 0 {
+            (x, y) = (y, x % y);
+        }
+        return Some((fixnum((n / x as i64) as i128)?, fixnum((d / x as i64) as i128)?));
+    }
     let (mut x, mut y) = (num.abs(), den);
     while y != 0 {
         (x, y) = (y, x % y);
@@ -618,6 +627,27 @@ mod tests {
             assert_eq!(rhs.compare(&lhs), Some(expected.reverse()));
         }
         assert_eq!(Double(f64::NAN.to_bits()).compare(&Rational(0, 1)), None);
+    }
+
+    #[test]
+    fn small_ratios_reduce_before_checking_result_width() {
+        let mut numbers = Numbers::default();
+        let a = numbers.rational(FIXNUM_MAX, 2).unwrap();
+        let b = numbers.rational(2, FIXNUM_MAX).unwrap();
+        let low = numbers.rational(FIXNUM_MIN, 3).unwrap();
+        let one = fixnum(1).unwrap();
+        let two = fixnum(2).unwrap();
+        // Valid pinned operands stay live for every operation below.
+        unsafe {
+            assert_eq!(small_ratio_op(a, b, 5), Some((one, one)));
+            assert_eq!(small_ratio_op(a, a, 2), Some((one, one)));
+            assert_eq!(small_ratio_op(a, a, 1), Some((0, one)));
+            // The unreduced numerator is i64::MIN. Its absolute value
+            // is unsigned and the reduced result needs a bignum.
+            assert_eq!(small_ratio_op(low, two, 5), None);
+            assert_eq!(small_ratio_op(low, low, 2), Some((one, one)));
+            assert_eq!(small_ratio_op(one, 0, 2), None);
+        }
     }
 
     #[test]

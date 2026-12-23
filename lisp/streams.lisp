@@ -30,7 +30,9 @@
 
 (defun %close-output (stream)
   (setf (%output-target stream)
-        (if (eq (%output-stream-type stream) 'string-stream) :closed-string :closed-terminal))
+        (if (or (null (%output-target stream))
+                (eq (%output-stream-type stream) 'string-stream))
+            :closed-string :closed-terminal))
   t)
 
 (declaim (special *standard-output*))
@@ -108,10 +110,9 @@
 
 (defun %grow-buffer (stream needed)
   (let* ((used (%output-cursor stream))
-         ;; Bound growth after a long string by twice the current capacity.
-         (capacity (if (zerop used) (max needed 16)
-                       (max needed 16 (min 1024 (* 2 (%output-capacity stream))
-                                           (+ (%output-size stream) used)))))
+         (twice (* 2 (%output-capacity stream)))
+         (next (cond ((< twice 16) 16) ((> twice 1024) 1024) (t twice)))
+         (capacity (if (< next needed) needed next))
          (buffer (make-string capacity)))
     (unless (zerop used) (%save-chunk stream (%output-buffer stream) used))
     (setf (%output-buffer stream) buffer (%output-cursor stream) 0
@@ -203,8 +204,10 @@
         (setf (%output-buffer stream) nil (%output-capacity stream) 0
               (%output-cursor stream) 0)
         (return-from %get-output-stream-string buffer))
-      (let ((result (make-string used)))
-        (%copy-into-buffer result 0 buffer 0 used)
+      (let ((result (or (egcl-prim:try-string-slice :slice buffer 0 used)
+                        (let ((out (make-string used)))
+                          (%copy-into-buffer out 0 buffer 0 used)
+                          out))))
         (setf (%output-cursor stream) 0)
         (return-from %get-output-stream-string result)))
     (%drain-output-chunks stream chunks buffer used)))
@@ -251,6 +254,7 @@
   (%write-char-to ch stream))
 
 (defun %write-char-to (ch stream)
+  (when (egcl-prim:try-stream-char :buffer-write stream ch) (return-from %write-char-to ch))
   (if (and (%output-p stream) (null (%output-target stream))
            (characterp ch))
       (let ((pos (%output-cursor stream)))

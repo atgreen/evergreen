@@ -384,7 +384,35 @@ slots. Assign each ID before following any edge, including backedges."
          (setf returning nil))
         (otherwise (setf returning nil))))))
 
-(defun lower-local-exits (ops fresh-id)
+(defun split-scalar-cleanups (ops fresh-id notinline)
+  ;; A fresh primary result and a single cleanup call need no packet
+  ;; on normal completion. Disarm before calling the cleanup. Any new
+  ;; transfer must go to the outer owner. Preserve the original landing
+  ;; and suspended packet for nonlocal exits, including GO and THROW.
+  (flet ((fresh (&rest args) (cons (funcall fresh-id) args)))
+    (loop for tail on ops
+          when (eq (second (car tail)) :call) do
+            (let* ((body (car tail)) (rest (cdr tail)) (value (first rest))
+                   (begin (second rest)) (landing (third rest))
+                   (cleanup (fourth rest)) (end (fifth rest)))
+              (when (and (eq (second value) :save-values) (null (cdddr value))
+                         (eql (third body) (third value))
+                         (eq (second begin) :begin-cleanup)
+                         (eq (second landing) :label)
+                         (eq (second cleanup) :call)
+                         (not (member (first cleanup) notinline))
+                         (eq (second end) :end-cleanup))
+                (let ((join (gensym)))
+                  ;; END-CLEANUP on the exceptional edge resumes the
+                  ;; transfer. Balance its structural fallthrough for SSA.
+                  (setf (cdr tail)
+                        (list* begin (fresh :end-cleanup) (apply #'fresh (cdr cleanup))
+                               (fresh :jump join)
+                               landing cleanup end (fresh :bind-values (third value))
+                               (fresh :label join) value (nthcdr 5 rest))))))))
+  ops)
+
+(defun lower-local-exits (ops fresh-id notinline)
   ;; Only run on freshly lowered code, before home reuse. Each target has
   ;; a private home. LIFT-LAMBDA closes over it by consing the token into
   ;; an environment. Imported tokens have no target in this function.
@@ -495,7 +523,8 @@ slots. Assign each ID before following any edge, including backedges."
                 (push (list (funcall fresh-id) restore) result)))
             (push op result))
           (setf ops (nreverse result))))
-      (forward-local-results (delete-if-not #'second ops) fresh-id))))
+      (forward-local-results (split-scalar-cleanups (delete-if-not #'second ops) fresh-id notinline)
+                             fresh-id))))
 
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
@@ -1116,6 +1145,9 @@ slots. Assign each ID before following any edge, including backedges."
            (crypto-block (find-symbol "CRYPTO-BLOCK" primitives))
            (inflate (find-symbol "INFLATE" primitives))
            (clock (find-symbol "CLOCK" primitives))
+           (alist-op (and sequences (intern "%TRY-ALIST" sequences)))
+           (slice-op (find-symbol "TRY-STRING-SLICE" primitives))
+           (buffer-op (find-symbol "TRY-STREAM-CHAR" primitives))
            (copy-octets (find-symbol "COPY-OCTETS" primitives))
            (copy-characters (find-symbol "COPY-CHARACTERS" primitives))
            (hash-characters (find-symbol "HASH-CHARACTERS" primitives))
@@ -1807,11 +1839,14 @@ slots. Assign each ID before following any edge, including backedges."
                   (not (member name (environment-notinline env)))))
            (branch-eq-true (x vars yes)
              (destructuring-bind (left right) (cdr x)
-               ;; A lexical read cannot change the left operand. For
-               ;; effectful right operands, snapshot it before evaluation.
+               ;; Reading a lexical variable or an immediate literal
+               ;; cannot change the left operand. Save it before a
+               ;; potentially effectful RHS, including a lexical SETQ.
                (let* ((value (expr left vars))
                       (rhs (expand-source right env))
-                      (a (if (and (symbolp rhs) (integerp (cdr (assoc rhs vars))))
+                      (literal (if (and (consp rhs) (eq (car rhs) 'quote)) (second rhs) rhs))
+                      (a (if (or (and (symbolp rhs) (integerp (cdr (assoc rhs vars))))
+                                 (characterp literal) (typep literal '(signed-byte 63)))
                              value (new :copy value)))
                       (b (expanded-expr rhs vars)))
                  (emit :branch-eq a b yes))))
@@ -2184,9 +2219,24 @@ slots. Assign each ID before following any edge, including backedges."
                                  (eq name (standard-name s "SLOT-UNBOUND"))
                                  (eq name (standard-name s "NO-APPLICABLE-METHOD"))
                                  (eq name (standard-name s "PRINT-OBJECT"))))
-                    (return-from expanded-expr-1
-                      (new :call (cdr (slot-for (list (standard-name s "FDEFINITION"))))
-                           (constant name))))
+                    (let ((slot (cdr (slot-for (list (standard-name s "FDEFINITION")))))
+                          (symbol (constant name)))
+                      (return-from expanded-expr-1
+                        (if (and name (symbolp name) (source-function-name-p s name)
+                                 (eq egcl.abi::*machine-target* :x64))
+                            ;; The same resolver cache as FUNCALL certifies
+                            ;; helper overrides or an ordinary live linkage
+                            ;; cell. Leave every miss to FDEFINITION.
+                            (let ((miss (gensym)) (done (gensym))
+                                  (result (new :function (funcall helper-slot :resolve))))
+                              (emit :symbol-cell result 14 symbol result)
+                              (emit :branch-nil result miss)
+                              (emit :jump done)
+                              (emit :label miss)
+                              (emit :call result slot symbol)
+                              (emit :label done)
+                              result)
+                            (new :call slot symbol)))))
                   (let ((slot (or (slot-for (list name))
                                   (and primitive-slot (funcall primitive-slot name)))))
                     (cond (slot (new :function (cdr slot)))
@@ -2206,6 +2256,32 @@ slots. Assign each ID before following any edge, including backedges."
                     (emit :copy result (constant t))
                     (emit :label done)
                     result)))
+               ((and alist-op (eq (car x) alist-op))
+                (unless (and (= (length x) 4) (member (second x) '(:try-assoc :try-rassoc :exclude-char)))
+                  (error "Invalid alist probe"))
+                (let ((args (inputs (cddr x) vars)))
+                  (if (eq egcl.abi::*machine-target* :x64)
+                      (apply #'new :vector-call (second x) args)
+                      (constant nil))))
+               ((and slice-op (eq (car x) slice-op))
+                (unless (and (= (length x) 5) (member (second x) '(:slice :uppercase :lowercase)))
+                  (error "Invalid string slice"))
+                (let ((args (inputs (cddr x) vars)))
+                  (if (eq egcl.abi::*machine-target* :x64)
+                      (progn (emit :poll) (apply #'new :vector-call (second x) args))
+                      (constant nil))))
+               ((and buffer-op (eq (car x) buffer-op))
+                (let* ((kind (second x)) (out (eq kind :buffer-write))
+                       (args (inputs (cddr x) vars)))
+                  (unless (and (member kind '(:buffer-read :buffer-write :buffer-peek :buffer-nonspace))
+                               (= (length args) (if out 2 1)))
+                    (error "Invalid stream probe"))
+                  (if (eq egcl.abi::*machine-target* :x64)
+                      (apply #'new :structure
+                             (list kind (if out (intern "%OUTPUT" streams)
+                                            (intern "%INPUT" (world-input-package (session-world s)))) nil)
+                             args)
+                      (constant nil))))
                ((and new-symbol (eq (car x) new-symbol))
                 (destructuring-bind (name home) (inputs (cdr x) vars)
                   (emit :poll)
@@ -2736,7 +2812,7 @@ slots. Assign each ID before following any edge, including backedges."
                (slot-for form)))
            (slot-for (x)
              (let ((name (call-name s x)))
-               (when (or (member name text-ops) (eq name diagnostic))
+               (when (or (eq name slice-op) (eq name alist-op) (eq name buffer-op) (member name text-ops) (eq name diagnostic))
                  (return-from slot-for nil))
                (when (eq name (standard-name s "FMAKUNBOUND"))
                  (setf (session-function-removal-p s) t))
@@ -3093,7 +3169,13 @@ slots. Assign each ID before following any edge, including backedges."
                                 ;; Give the fallback a home for the saved second input.
                                 (when current
                                   (let ((slow (gensym)) (list-var (gensym)))
-                                    (emit :branch-nil names slow)
+                                    (let ((check (gensym)) (probe (gensym)))
+                                      (emit :branch-nil names check)
+                                      (emit :jump probe)
+                                      (emit :label check)
+                                      (emit :branch-nil vals start)
+                                      (emit :jump slow)
+                                      (emit :label probe))
                                     (emit :branch-nil (new :try-rebind vals names) slow)
                                     (emit :jump start)
                                     (emit :label slow)
@@ -3353,7 +3435,7 @@ slots. Assign each ID before following any edge, including backedges."
         (setf ops (nreverse ops))
         ;; Resolve implicit DEFUN blocks before classifying terminal
         ;; uses. The resident compiler sees saved packets until this step.
-        (when targets (setf ops (lower-local-exits ops (lambda () (incf id)))))
+        (when targets (setf ops (lower-local-exits ops (lambda () (incf id)) notinline)))
         (when (and helper-slot (eq egcl.abi::*machine-target* :x64)
                    (find :bind-symbol ops :key #'second))
           (setf ops (group-special-bindings ops)))
@@ -3568,6 +3650,17 @@ slots. Assign each ID before following any edge, including backedges."
                (when (and (eq name :symbol) (eq kind :allocate))
                  (return-from resolve (list kind egcl.abi::+symbol-layout+ '(nil nil))))
                (unless (gethash name ids) (error "Unknown layout ~S" name))
+               (when (member kind '(:buffer-read :buffer-write :buffer-peek :buffer-nonspace))
+                 ;; Keep the built-in stream layout in sync with the probe.
+                 (let ((slots (getf (gethash name layouts) :slots)))
+                   (assert (equal (mapcar (lambda (field) (symbol-name (getf field :name)))
+                                          (subseq slots 0 (if (eq kind :buffer-write) 7 5)))
+                                  (if (eq kind :buffer-write)
+                                      '("CHUNKS" "SIZE" "TARGET" "MID-LINE" "BUFFER" "CURSOR" "CAPACITY")
+                                      '("SOURCE" "START" "CURSOR" "END" "CLOSED"))))
+                   (assert (every (lambda (pair) (and (null (car pair)) (null (cdr pair))))
+                                  (gethash name fields)))
+                   (return-from resolve (list kind (1+ (length slots)) (list (list (gethash name ids) nil))))))
                (if (eq kind :allocate)
                    (list kind (gethash name ids) (map 'list #'cdr (gethash name fields)))
                    ;; Retain the declared type even for inherited readers.

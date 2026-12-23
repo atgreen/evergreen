@@ -636,11 +636,11 @@ impl LiveWorker for AutomaticHelpers {
         &mut self,
         request: LiveRequest,
         core: &[u8],
-        samples: &dyn Fn() -> (Vec<usize>, Vec<LiveCallee>),
+        samples: &dyn Fn() -> (Vec<usize>, Vec<usize>, Vec<LiveCallee>),
     ) -> Option<Vec<u8>> {
         self.exchange(request, (request.definition, Origin::Helper), || {
-            let (operands, path) = samples();
-            Request::Helper(core.to_vec(), operands, Vec::new(), path)
+            let (operands, imports, path) = samples();
+            Request::Helper(core.to_vec(), operands, imports, path)
         })
     }
 
