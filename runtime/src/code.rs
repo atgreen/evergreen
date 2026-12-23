@@ -1429,6 +1429,15 @@ unsafe extern "C" fn runtime_error(
         k if k >= 16 => k - 16,
         _ => exec.type_error,
     };
+    // EXTEND-VALUES kept the non-list tail in the suspended packet.
+    // Only consume it when converting a pending type error.
+    let (kind, datum) = if kind >> 1 == 16 + exec.type_error {
+        unsafe { &mut *exec.packets.cast::<Packets>() }
+            .take_dotted_tail()
+            .map_or((kind, datum), |tail| (4 << 1, tail))
+    } else {
+        (kind, datum)
+    };
     usize::from(unsafe { signal_runtime_error(exec, fp, pc, &[kind, datum], code, false) })
 }
 

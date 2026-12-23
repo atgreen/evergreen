@@ -6,11 +6,19 @@ use super::Execution;
 use crate::abi::{COUNT_LIMIT, STACK_ARGUMENT_LIMIT};
 use crate::data::ArgumentVector;
 
+// A failed traversal no longer needs its cycle anchor. Reuse that root
+// for the offending tail until pending-error conversion or packet unwind.
+#[derive(PartialEq)]
+enum ListRoot {
+    Anchor(usize),
+    Dotted(usize),
+}
+
 #[derive(Default)]
 struct Packet {
     prefix: [usize; 4], // count, primary, secondary, tertiary
     tail: Vec<usize>,
-    cycle_anchor: Option<usize>,
+    list_root: Option<ListRoot>,
     rest: Option<ArgumentVector>,
 }
 
@@ -29,7 +37,9 @@ impl Packet {
             .iter_mut()
             .chain(self.tail.iter_mut())
             .take(count)
-            .chain(&mut self.cycle_anchor)
+            .chain(self.list_root.iter_mut().map(|root| match root {
+                ListRoot::Anchor(word) | ListRoot::Dotted(word) => word,
+            }))
             .chain(self.rest.iter_mut().flat_map(ArgumentVector::roots))
     }
 }
@@ -61,6 +71,16 @@ impl Packets {
         self.depth
     }
 
+    pub(super) fn take_dotted_tail(&mut self) -> Option<usize> {
+        let packet = self.slots[..self.depth].last_mut()?;
+        if let Some(ListRoot::Dotted(tail)) = packet.list_root {
+            packet.list_root = None;
+            Some(tail)
+        } else {
+            None
+        }
+    }
+
     pub fn unwind_to(&mut self, depth: usize, preserve: bool) {
         self.packing = None;
         assert!(depth + usize::from(preserve) <= self.depth);
@@ -88,7 +108,7 @@ impl Packets {
         // The owning protect record reserved this slot before it was armed.
         assert!(self.depth < self.slots.len());
         self.slots[self.depth].prefix[0] = 0;
-        self.slots[self.depth].cycle_anchor = None;
+        self.slots[self.depth].list_root = None;
         self.slots[self.depth].rest = None;
         self.depth += 1;
     }
@@ -131,18 +151,21 @@ impl Packet {
             if cursor == nil {
                 break;
             }
-            let (item, next) = fields(cursor).ok_or(ListError::Type)?;
+            let Some((item, next)) = fields(cursor) else {
+                self.list_root = Some(ListRoot::Dotted(cursor));
+                return Err(ListError::Type);
+            };
             let n = self.prefix[0];
             if n >= COUNT_LIMIT as usize - 1 {
                 return Err(ListError::Storage);
             }
             // Brent's cycle check uses a single moving root. Compare
             // before replacing the anchor at positions 0, 1, 3, 7, ...
-            if self.cycle_anchor == Some(cursor) {
+            if self.list_root == Some(ListRoot::Anchor(cursor)) {
                 return Err(ListError::Type);
             }
             if (n + 1).is_power_of_two() {
-                self.cycle_anchor = Some(cursor);
+                self.list_root = Some(ListRoot::Anchor(cursor));
             }
             if n < 3 {
                 self.prefix[n + 1] = item;
@@ -156,9 +179,10 @@ impl Packet {
             cursor = next;
         }
         if cursor == nil {
-            self.cycle_anchor = None;
+            self.list_root = None;
         } else if cursor == 0 {
             // Fixnum zero as a dotted tail would alias the failure sentinel.
+            self.list_root = Some(ListRoot::Dotted(cursor));
             return Err(ListError::Type);
         }
         Ok(cursor)
@@ -549,6 +573,27 @@ pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dotted_tail_is_rooted_only_in_the_failing_packet() {
+        let mut packets = Packets::default();
+        packets.reserve_packet().unwrap();
+        packets.push_empty();
+        let bad = packets.slots[0].extend_list_with(1, |_| None, 42);
+        assert!(matches!(bad, Err(ListError::Type)));
+        *packets.roots().next().unwrap() = 44;
+        assert_eq!(packets.take_dotted_tail(), Some(44));
+        assert_eq!(packets.take_dotted_tail(), None);
+        // Exactly one traversal chunk followed by a zero fixnum tail.
+        let zero = packets.slots[0].extend_list_with(1, |n| Some((2, n - 2)), 64);
+        assert!(matches!(zero, Err(ListError::Type)));
+        assert_eq!(packets.take_dotted_tail(), Some(0));
+        let bad = packets.slots[0].extend_list_with(1, |_| None, 42);
+        assert!(matches!(bad, Err(ListError::Type)));
+        packets.unwind_to(0, false);
+        packets.push_empty();
+        assert_eq!(packets.take_dotted_tail(), None);
+    }
 
     #[test]
     fn reject_list_count_overflow_before_extending() {
