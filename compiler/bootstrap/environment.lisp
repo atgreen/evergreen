@@ -54,10 +54,12 @@
 
 (defun bind-variable (env name kind &optional expansion)
   (when (globally-special-p (environment-session env) name)
-    (when (eq kind :symbol-macro) (error "Cannot bind special ~S as a symbol macro" name))
+    (when (eq kind :symbol-macro) (error 'program-error))
     (setf kind :special))
   (when (known-constant-p (environment-session env) name)
-    (error "Cannot bind constant ~S" name))
+    (if (eq kind :symbol-macro)
+        (error 'program-error)
+        (error "Cannot bind constant ~S" name)))
   (let ((next (copy-environment env)))
     (when (assoc name (environment-integer-assertions next))
       (push (list name) (environment-integer-assertions next)))
@@ -85,7 +87,7 @@
                   (kind (if (eq (car spec) 'special) :special (second prior)))
                   (facts (fourth prior)))
              (when (and (eq kind :special) (eq (second prior) :symbol-macro))
-               (error "SPECIAL conflicts with symbol macro ~S" name))
+               (error 'program-error))
              (when (eq (car spec) 'type)
                (setf facts (acons 'type (second spec) (remove 'type facts :key #'car))))
              (push (list name kind (third prior) facts (fifth prior)) (environment-variables next)))))
@@ -149,7 +151,7 @@
               (destructuring-bind (name expansion) binding
                 (when (or (globally-special-p s name)
                           (eq :special (second (variable-entry env name))))
-                  (error "Cannot bind special ~S as a symbol macro" name))
+                  (error 'program-error))
                 (setf next (bind-variable next name :symbol-macro expansion)))))))
     (values (apply-declarations next (declaration-specs body)) body)))
 
