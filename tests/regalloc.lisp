@@ -131,7 +131,12 @@
                        (core-function-operations core))
   (save-body (pathname (second sb-ext:*posix-argv*)) "BOUNDED-SPEC"
              (specialize core 216 1 nil))
-  (dolist (source '("(defun invalid (a) (declare (type fixnum b)) a)"
+  ;; A free declaration for B must neither allocate a home nor constrain A.
+  (let ((free (with-input-from-string (in "(defun free (a) (declare (type fixnum b)) a)")
+                (lower-seed s (read-target w in) nil))))
+    (assert (= 1 (core-function-homes free)))
+    (assert (equalp #(nil) (entry-guards (build-ssa free 217 1)))))
+  (dolist (source '("(defun invalid (a) (declare (type fixnum 42)) a)"
                     "(defun invalid (a) (declare (type (integer 3 2) a)) a)"
                     "(defun invalid (a) (declare (type (simple-vector -1) a)) a)"))
     (assert (handler-case (with-input-from-string (in source)
