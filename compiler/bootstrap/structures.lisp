@@ -70,6 +70,22 @@
           :values (loop for slot in slots for var = (getf slot :name)
                         collect (if (member var bound) var (getf slot :init))))))
 
+(defun nested-structure-form (s form)
+  ;; EVAL installs the structure globally. Capture each slot initializer
+  ;; here, but invoke it in the constructor only when the slot is omitted.
+  (let ((list (standard-name s "LIST"))
+        (list* (standard-name s "LIST*"))
+        (call (standard-name s "FUNCALL")))
+    `(,(standard-name s "EVAL")
+      (,list ',(first form) ',(second form)
+             ,@(loop for slot in (cddr form)
+                     collect (if (and (consp slot) (cdr slot)
+                                      (not (known-constant-p s (second slot))))
+                                 `(,list* ',(first slot)
+                                          (,list ',call (function (lambda () ,(second slot))))
+                                          ',(cddr slot))
+                                 `',slot))))))
+
 (defun structure-printer-option (head)
   ;; DEFSTRUCT's (NAME option...) head: its (:PRINT-FUNCTION [printer]) or
   ;; (:PRINT-OBJECT [printer]) option, if any. A bare keyword is not one.
