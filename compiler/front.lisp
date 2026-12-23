@@ -1347,6 +1347,9 @@ slots. Assign each ID before following any edge, including backedges."
                (emit :label done)
                length))
            (make-array-call (args vars stringp)
+             (when (null args)
+               (return-from make-array-call
+                 (named-call (list (standard-name s (if stringp "MAKE-STRING" "MAKE-ARRAY"))) vars nil)))
              (destructuring-bind (size &rest options) args
                (let ((keys nil) (forms nil) (mode (if stringp :string :fill)))
                  ;; For dynamic, duplicate or unknown keys, let the ordinary
@@ -1354,21 +1357,19 @@ slots. Assign each ID before following any edge, including backedges."
                  ;; and errors at call time. No arguments have been emitted.
                  (loop for remaining on options by #'cddr
                        for key = (first remaining) for value = (second remaining) do
-                   (unless (and (cdr remaining) (not (member key keys)))
-                     (if stringp
-                         (error "Missing value or repeated MAKE-STRING option ~S" key)
-                         (return-from make-array-call
+                   (unless (and (cdr remaining) (not (member key keys))
+                                (or (not stringp) (member key '(:initial-element :element-type))))
+                     (return-from make-array-call
+                       (if stringp
+                           (named-call (cons (standard-name s "MAKE-STRING") args) vars nil)
                            (library-call "%MAKE-ARRAY" (inputs args vars)))))
                    (push key keys)
                    (case key
                      ((:initial-element :initial-contents)
-                      (when (and stringp (eq key :initial-contents))
-                        (error "Invalid MAKE-STRING option ~S" key))
                       (when (and (member :initial-element keys) (member :initial-contents keys))
                         (error "Conflicting MAKE-ARRAY initializers"))
                       (push (cons key value) forms))
                      ((:adjustable :fill-pointer)
-                      (when stringp (error "Invalid MAKE-STRING option ~S" key))
                       (when value (push (cons key value) forms)))
                      (:element-type
                       (when (and (consp value) (eq (first value) 'quote)
@@ -1376,7 +1377,6 @@ slots. Assign each ID before following any edge, including backedges."
                         (setf value (list 'quote (expand-derived-type s (second value) env))))
                       (cond ((equal value (list 'quote (standard-name s "CHARACTER")))
                              (setf mode :string))
-                            (stringp (push (cons key value) forms))
                             ((and (not stringp) (or (equal value (list 'quote (standard-name s "BIT")))
                                                     (equal value '(quote (unsigned-byte 1)))))
                              (setf mode :bits))
@@ -1390,13 +1390,10 @@ slots. Assign each ID before following any edge, including backedges."
                             (t (setf mode :dynamic)
                                (push (cons key value) forms))))
                      ((:displaced-to :displaced-index-offset)
-                      (when stringp (error "Invalid MAKE-STRING option ~S" key))
                       (push (cons key value) forms))
                      (otherwise
-                      (if stringp
-                          (error "Unsupported MAKE-STRING option ~S" key)
-                          (return-from make-array-call
-                            (library-call "%MAKE-ARRAY" (inputs args vars)))))))
+                      (return-from make-array-call
+                        (library-call "%MAKE-ARRAY" (inputs args vars))))))
                  ;; Snapshot every dynamic argument in source order before allocating.
                  (let* ((ordered (reverse forms))
                         (args (inputs (cons size (mapcar #'cdr ordered)) vars))
