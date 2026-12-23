@@ -320,8 +320,14 @@
         (%format destination control object)))
   object)
 
+(declaim (special *print-escape* *print-circle* *print-readably* *print-base* *print-radix*
+                  *print-length* *print-level* *print-array* *print-case* *print-gensym*
+                  *print-pretty* *print-right-margin* *print-lines* *print-miser-width*
+                  *print-pprint-dispatch*))
+
 (defun %princ (object &optional stream)
-  (%print-single object stream nil "~A"))
+  (let ((*print-escape* nil) (*print-readably* nil))
+    (%print-single object stream nil "~A")))
 
 (defun %string (designator)
   (if (stringp designator) designator
@@ -333,7 +339,6 @@
 (defun %print-destination (stream)
   (if (eq stream t) *terminal-io* (or stream t)))
 
-(declaim (special *print-escape*))
 (defun %prin1 (object &optional stream)
   (%print-single object stream t "~S"))
 
@@ -347,11 +352,6 @@
     (%format (%print-destination stream) "~%~S" object))
   (values))
 
-(declaim (special *print-circle* *print-readably* *print-base* *print-radix*
-                  *print-length* *print-level* *print-array* *print-case* *print-gensym*
-                  *print-pretty* *print-right-margin* *print-lines* *print-miser-width*
-                  *print-pprint-dispatch*))
-
 ;;; The object printer already returns a fresh string. Keep the control
 ;;; string for diagnostics without parsing it or copying through FORMAT.
 (defun %prin1-to-string (object)
@@ -360,12 +360,14 @@
       (%object-text object t *print-base* "~S" *print-radix*)))
 
 (defun %princ-to-string (object)
-  (cond (*print-pretty* (%format-control nil "~A" (list object)))
-        ;; The digits are already a fresh string. No object traversal or
-        ;; radix decoration is needed for ordinary decimal fixnums.
-        ((and (typep object 'fixnum) (eq *print-base* 10) (null *print-radix*))
-         (%integer-text object 10))
-        (t (%object-text object nil *print-base* "~A" *print-radix*))))
+  ;; Ordinary decimal fixnums need neither printer bindings nor traversal.
+  (if (and (not *print-pretty*) (typep object 'fixnum)
+           (eq *print-base* 10) (null *print-radix*))
+      (%integer-text object 10)
+      (let ((*print-escape* nil) (*print-readably* nil))
+        (if *print-pretty*
+            (%format-control nil "~A" (list object))
+            (%object-text object nil *print-base* "~A" *print-radix*)))))
 
 ;;; WRITE and WRITE-TO-STRING bind each printer variable from its keyword.
 (defun %write (object &key (stream nil) (escape *print-escape*) (circle *print-circle*)
@@ -374,8 +376,7 @@
                       (case *print-case*) (gensym *print-gensym*)
                       (pretty *print-pretty*) (right-margin *print-right-margin*)
                       (lines *print-lines*) (miser-width *print-miser-width*)
-                      (pprint-dispatch *print-pprint-dispatch*)
-                      &allow-other-keys)
+                      (pprint-dispatch *print-pprint-dispatch*))
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
         (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
@@ -391,7 +392,7 @@
                                 (case *print-case*) (gensym *print-gensym*)
                                 (pretty *print-pretty*) (right-margin *print-right-margin*)
                                 (lines *print-lines*) (miser-width *print-miser-width*)
-                                (pprint-dispatch *print-pprint-dispatch*) &allow-other-keys)
+                                (pprint-dispatch *print-pprint-dispatch*))
   (let ((*print-circle* circle) (*print-readably* readably)
         (*print-base* base) (*print-radix* radix) (*print-length* length)
         (*print-level* level) (*print-array* array) (*print-case* case) (*print-gensym* gensym)
