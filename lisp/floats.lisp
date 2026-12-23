@@ -311,7 +311,14 @@
                 (sum (%series (term 1d0) (/ (* term r) k))))
            (%scale-float sum k)))))
 
-(defun %exp (x) (%in-format (if (floatp x) x 1.0) (%exp-double (%real-double x))))
+(defun %complex-exp (proto x y)
+  (let ((magnitude (%exp-double x)))
+    (%complex-in-format proto (* magnitude (%cos-double y)) (* magnitude (%sin-double y)))))
+
+(defun %exp (x)
+  (if (complexp x)
+      (%complex-exp (realpart x) (%real-double (realpart x)) (%real-double (imagpart x)))
+      (%in-format x (%exp-double (%real-double x)))))
 
 ;;; 2 atanh S = log ((1 + S) / (1 - S)) for small S.
 (defun %atanh-series (s)
@@ -535,13 +542,24 @@
                              (if (>= re 0) (/ 1 (ash rm re)) (/ (ash 1 (- re)) rm)))))
                    (* (%float magnitude base) one))))))))
 
-;;; A floating zero power needs only the result format, even for a
-;;; zero or negative real base. Other real powers use EXP and LOG.
-(defun %real-expt (base power)
-  (let ((proto (if (or (typep base 'double-float) (typep power 'double-float)) 1d0 1.0)))
-    (cond ((and (floatp power) (zerop power) (realp base)) proto)
+;;; Principal value exp(power * log(base)) for noninteger exponents.
+;;; Keep the log and product in double precision even for rational inputs.
+(defun %principal-power (base power)
+  (let* ((a (realpart base)) (c (realpart power))
+         (proto (if (or (%double-p a) (%double-p c)) 1d0 1.0))
+         (complex-result (or (complexp base) (complexp power))))
+    (cond ((zerop power)
+           (if complex-result (complex proto (float 0 proto)) proto))
           ((zerop base)
-           (if (plusp power) (%in-format proto 0d0)
-               (error 'division-by-zero :operation 'expt :operands (list base power))))
-          ((minusp base) (error "EXPT of negative ~S to ~S needs a complex result" base power))
-          (t (%in-format proto (%exp-double (* (%real-double power) (%log-double (%real-double base)))))))))
+           (unless (plusp c)
+             (error 'division-by-zero :operation 'expt :operands (list base power)))
+           (if complex-result (* base power) (float 0 proto)))
+          ((and (not complex-result) (plusp a))
+           (%in-format proto (%exp-double (* (%real-double power) (%log-double (%real-double a))))))
+          (t
+           (let* ((x (%real-double a))
+                  ;; A negative real is on the upper lip of the cut.
+                  (y (if (complexp base) (%real-double (imagpart base)) 0d0))
+                  (u (%real-double c)) (v (%real-double (imagpart power)))
+                  (m (%log-magnitude x y)) (theta (%atan2-double y x)))
+             (%complex-exp proto (- (* u m) (* v theta)) (+ (* u theta) (* v m))))))))

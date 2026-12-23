@@ -441,8 +441,19 @@
       result))
 
   (defun %expt (base power)
-    (unless (typep power 'fixnum)
-      (return-from %expt (%real-expt base power)))
+    (unless (integerp power)
+      (return-from %expt (%principal-power base power)))
+    (when (complexp base)
+      ;; Rational components stay exact. Invert first for negative powers
+      ;; so a large floating base need not overflow before division.
+      (when (zerop power)
+        (let ((part (realpart base)))
+          (return-from %expt
+            (if (floatp part) (complex (float 1 part) (float 0 part)) 1))))
+      (return-from %expt
+        (if (minusp power)
+            (%integer-power (%rational-divide 1 base) power)
+            (%integer-power base (- power)))))
     ;; A finite float base rounds its exact power once. Zeros,
     ;; infinities and NaNs multiply in their format.
     (when (and (floatp base) (not (eq power 0)) (%finite-nonzero-float-p base))
@@ -455,7 +466,7 @@
           (setf n (%ash n -1))
           (unless (eq n 0) (setf square (* square square))))
         (return-from %expt (if (< power 0) (/ 1 result) result))))
-    (%require (and (typep power 'fixnum) (typep base '(or fixnum bignum ratio))))
+    (%require (typep base '(or fixnum bignum ratio)))
     (let* ((negative (< power 0))
            (n (if negative power (- 0 power)))
            (top (%integer-power (%rational-numerator base) n))
