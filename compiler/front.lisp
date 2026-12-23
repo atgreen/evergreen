@@ -75,7 +75,10 @@
 
 (defun string-index (s value)
   (let ((pool (session-string-pool s)))
-    (or (position value pool :test #'equal) (vector-push-extend value pool))))
+    ;; COMPILE retains the caller's objects. File literals can share
+    ;; equal contents, but distinct live strings must stay distinct.
+    (or (position value pool :test (if (live-literal-session-p s) #'eq #'equal))
+        (vector-push-extend value pool))))
 
 (defun literal-root (s value)
   (let ((indices (session-literal-indices s)))
