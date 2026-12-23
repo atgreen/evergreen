@@ -662,6 +662,34 @@ environment to lose. NIL for any other method."
             :generic-function-class))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
+(defun class-generic-plans (s &optional emit)
+  ;; The cold registrar and the MOP entry must share the same state.
+  ;; Adding, removing or replacing a method publishes a new method list.
+  (flet ((register (name state-name signature methods)
+           (let* ((plan (ensure-generic-plan s (standard-name s name) '(class) signature t nil))
+                  (state (generic-plan-state plan)))
+             (loop for (specializer method) in methods
+                   for specs = (list (standard-name s specializer))
+                   unless (some (lambda (row) (and (eq (first row) :primary)
+                                                  (equal (third row) specs))) (car state))
+                     do (install-method-row s plan :primary (mop-symbol s method) specs
+                                            (if (eq (second signature) :allow)
+                                                '(0 :rest nil) signature) nil))
+             (when emit
+               (let ((standard (and (= (length (car state)) (length methods))
+                                    (every (lambda (row)
+                                             (member (second row) methods
+                                                     :key (lambda (m) (mop-symbol s (second m)))))
+                                           (car state))
+                                    (car state))))
+                 (install-definition s
+                   `(,(standard-name s "DEFUN") ,(mop-symbol s state-name) ()
+                     (,(standard-name s "VALUES") ',state ',standard)) nil t))))))
+    (register "CLASS-NAME" "%CLASS-NAME-STATE" '(0 nil nil)
+              '(("CLASS" "%STANDARD-CLASS-NAME")))
+    (register "MAKE-INSTANCE" "%CREATION-STATE" '(0 :allow nil)
+              '(("SYMBOL" "%MAKE-INSTANCE-BY-NAME") ("CLASS" "%MAKE-INSTANCE-BY-CLASS")))))
+
 (defun initialization-plan (s &optional reinitialize)
   ;; The standard primary accepts the complete argument list. Its &REST
   ;; parameter does not make arbitrary keywords valid for MAKE-INSTANCE.
@@ -765,6 +793,7 @@ environment to lose. NIL for any other method."
       ',(loop for (name . plan) in (reverse (world-condition-plans (session-world s)))
               collect (list name (condition-plan-parents plan) (condition-plan-precedence plan))))
     nil t)
+  (class-generic-plans s t)
   (emit-generic-entry s (slot-unbound-plan s))
   (emit-generic-entry s (no-applicable-method-plan s))
   (dolist (plan (standard-generic-plans s))
@@ -784,6 +813,7 @@ environment to lose. NIL for any other method."
 (defun emit-generic-entries (s)
   ;; Register before the cold image enumerates generic functions. The
   ;; MOP unit emits the entry even for the incremental compiler.
+  (class-generic-plans s)
   (slot-unbound-plan s)
   (no-applicable-method-plan s)
   (standard-generic-plans s)
@@ -792,7 +822,8 @@ environment to lose. NIL for any other method."
   ;; method set with MAKE-INSTANCE for applicable keyword validation.
   (dolist (plan (reverse (world-generics (session-world s))))
     (unless (member (generic-plan-name plan)
-                    (list* (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
+                    (list* (standard-name s "CLASS-NAME") (standard-name s "MAKE-INSTANCE")
+                          (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
                           (standard-name s "SLOT-UNBOUND") (standard-name s "NO-APPLICABLE-METHOD")
                           (mapcar (lambda (row) (standard-name s (car row))) *standard-generic-rows*)))
       (emit-generic-entry s plan))))
