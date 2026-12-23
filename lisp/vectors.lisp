@@ -230,7 +230,7 @@
     (%initialize storage contents)))
 
 (defun %check-string-type (type)
-  (%require (%character-type-p type)))
+  (%require (or (null type) (%character-type-p type))))
 
 (defun %adjustable-array-p (v)
   (%check-array v)
