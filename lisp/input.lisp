@@ -331,14 +331,17 @@
 
 (defun %open (file &key (direction :input) (element-type :default)
                    (external-format :default) (if-exists :error)
-                   (if-does-not-exist (case direction (:input :error) (:probe nil) (t :create))))
+                   (if-does-not-exist
+                     (cond ((eq direction :probe) nil)
+                           ((or (eq direction :input) (member if-exists '(:append :overwrite))) :error)
+                           (t :create))))
   (when (eq direction :probe)
     ;; A closed stream naming the file (CLHS OPEN :PROBE).
     (let ((path (pathname file)))
       (unless (probe-file path)
         (case if-does-not-exist
           ((nil) (return-from %open nil))
-          (:create (%close (%open path :direction :output :if-exists :append)))
+          (:create (%close (%open path :direction :output :if-exists :append :if-does-not-exist :create)))
           (t (error 'file-error :pathname path))))
       (let ((stream (%input 0 0 0 nil)))
         (setf (%input-direction stream) :probe (%input-pathname stream) path
@@ -351,9 +354,9 @@
          (input (eq direction :input)))
     (unless (and (or binary (member element-type '(:default character base-char)))
                  (member external-format '(:default :utf-8))
-                 (if input (member if-does-not-exist '(nil :error))
+                 (member if-does-not-exist '(nil :error :create))
+                 (or input
                      (and (member direction '(:output :io))
-                          (eq if-does-not-exist :create)
                           (member if-exists '(nil :error :append :supersede :overwrite
                                               :rename :rename-and-delete :new-version)))))
       (error 'file-error :pathname path))
@@ -364,14 +367,28 @@
     ;; directory, renamed over the target only when the stream closes
     ;; normally. :APPEND and :OVERWRITE change the file in place.
     (let* ((existed (and (not input) (probe-file path) t))
+           (create (eq if-does-not-exist :create))
            (replace (and existed (member if-exists '(:supersede :rename :rename-and-delete :new-version))))
            (temp (and replace (format nil "~A.egcl-~D-~D" name (get-universal-time) (random 1000000000))))
-           (handle (if input (%open-input (or (second (%embedded-entry name)) name))
-                       (%open-output (or temp name)
-                          (cond (replace 2)
-                                (t (case if-exists (:append 1) (:supersede 2) (:overwrite 3) (t 0))))
-                          (if (eq direction :io) 1 0)))))
-      (when (and (eql handle -1) (null (if input if-does-not-exist if-exists)))
+           (handle
+             (cond (input (%open-input (or (second (%embedded-entry name)) name)))
+                   ((and (not existed) (not create)) -1)
+                   ((and existed (member if-exists '(nil :error)))
+                    (if if-exists (error 'file-error :pathname path) (return-from %open nil)))
+                   (t (%open-output (or temp name)
+                        (cond (replace 2)
+                              ((eq if-exists :append) (if create 1 4))
+                              ((eq if-exists :overwrite) (if create 3 5))
+                              (t 0))
+                        (if (eq direction :io) 1 0))))))
+      ;; Only create on an actual absence. Exclusive creation preserves a
+      ;; file that another process may have created between the two opens.
+      (when (and input create (eql handle -1))
+        (let ((new (%open-output name 0 0)))
+          (unless (and new (or (eql new -1) (%release-input new)))
+            (error 'file-error :pathname path)))
+        (setf handle (%open-input name)))
+      (when (and (eql handle -1) (null (if (or input (not create)) if-does-not-exist if-exists)))
         (return-from %open nil))
       (when (or (null handle) (eql handle -1)) (error 'file-error :pathname path))
       (let ((stream (%input handle 0 0 nil)))

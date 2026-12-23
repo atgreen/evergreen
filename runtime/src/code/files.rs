@@ -64,12 +64,14 @@ impl Inputs {
         if !matches!(direction, 0 | 2) {
             return None;
         }
-        options.write(true).read(direction == 2).create(true);
+        // Tagged policies 4 and 5 require an existing file. Do not
+        // recreate it if it disappears after Lisp's probe.
+        options.write(true).read(direction == 2).create(policy < 8);
         match policy {
             0 => options.create_new(true),
-            2 => options.append(true),
+            2 | 8 => options.append(true),
             4 => options.truncate(true),
-            6 => &mut options,
+            6 | 10 => &mut options,
             _ => return None,
         };
         #[cfg(unix)]
@@ -77,6 +79,9 @@ impl Inputs {
         match options.open(path) {
             Ok(file) => self.register(Source::Disk(file)),
             Err(e) if policy == 0 && e.kind() == ErrorKind::AlreadyExists => {
+                Some((-1isize as usize) << 1)
+            }
+            Err(e) if matches!(policy, 8 | 10) && e.kind() == ErrorKind::NotFound => {
                 Some((-1isize as usize) << 1)
             }
             Err(_) => None,
@@ -155,7 +160,9 @@ impl Inputs {
         if valid == 0 {
             return Err(true);
         }
-        let text = std::str::from_utf8(&bytes[..valid]).map_err(|_| false)?.to_owned();
+        let text = std::str::from_utf8(&bytes[..valid])
+            .map_err(|_| false)?
+            .to_owned();
         stream.consume(valid);
         Ok(Some(text))
     }
@@ -207,6 +214,21 @@ impl Inputs {
 mod tests {
     use super::super::Window;
     use std::fs::File;
+
+    #[test]
+    fn append_and_overwrite_can_require_an_existing_file() {
+        let mut inputs = super::Inputs::default();
+        let path = std::env::temp_dir().join(format!("egcl-open-{}", std::process::id()));
+        assert!(!path.exists());
+        for policy in [8, 10] {
+            assert_eq!(
+                inputs.output(path.to_str().unwrap().into(), policy, 0),
+                Some((-1isize as usize) << 1)
+            );
+            assert!(!path.exists());
+        }
+        assert!(inputs.empty());
+    }
 
     #[test]
     fn open_files_prevent_core_dump_and_old_handles_stay_closed() {
