@@ -4,6 +4,7 @@
 ;;; A cursor holds the string itself or a window-local octet file handle.
 ;;; Public string positions are relative to START.
 (defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))
+  ;; BINARY is NIL for text or the octets per element, negative for signed.
   source start cursor end closed standard (direction :input) binary mid-line
   ;; Output files only: what CLOSE completes, or undoes on :ABORT T.
   ;; (:CREATED name), (:REPLACE final temp) or (:RENAME final temp).
@@ -73,7 +74,7 @@
     (return-from %file-position nil))
   (%check-open stream)
   (when (%input-standard stream) (return-from %file-position nil))
-  (let ((source (%input-source stream)))
+  (let ((source (%input-source stream)) (width (abs (or (%input-binary stream) 1))))
     (when (integerp source)
       (return-from %file-position
         (if position
@@ -81,9 +82,9 @@
                            (otherwise
                             (%require (and (integerp position) (<= 0 position))) position))))
               (%unbuffer-chars stream)
-              (when (%seek-input source n) t))
+              (when (%seek-input source (if (minusp n) n (* n width))) t))
             (let ((here (%seek-input source)))
-              (and here (- here (%buffered-bytes stream))))))))
+              (and here (values (floor (- here (%buffered-bytes stream)) width))))))))
   (let ((start (%input-start stream)))
     (if position
         (let ((limit (- (%input-end stream) start)))
@@ -329,6 +330,27 @@
   (when (or (%input-binary stream) (eq (%input-direction stream) :output))
     (error 'stream-error :stream stream)))
 
+;;; File positions count elements. Upgrade integer elements to whole
+;;; octets and use little-endian order for multi-octet values.
+(defun %binary-width (type)
+  (cond ((member type '(:default character base-char)) nil)
+        ((or (eq type 'bit) (eq type 'unsigned-byte) (equal type '(unsigned-byte 8))) 1)
+        ((member type '((unsigned-byte) (unsigned-byte *)) :test #'equal) 1)
+        ((member type '(signed-byte (signed-byte) (signed-byte *)) :test #'equal) -1)
+        ((and (consp type) (member (car type) '(unsigned-byte signed-byte))
+              (consp (cdr type)) (null (cddr type))
+              (typep (second type) '(integer 1 *)))
+         (let ((width (ceiling (second type) 8)))
+           (if (eq (car type) 'signed-byte) (- width) width)))
+        ;; Other integer designators get the smallest supported storage
+        ;; class that covers the entire type, including disjoint ranges.
+        ((subtypep type '(unsigned-byte 8)) 1)
+        ((subtypep type '(signed-byte 8)) -1)
+        ((subtypep type 'integer)
+         (loop for width in '(2 4 8 16)
+               when (subtypep type (list 'unsigned-byte (* width 8))) return width
+               when (subtypep type (list 'signed-byte (* width 8))) return (- width)))))
+
 (defun %open (file &key (direction :input) (element-type :default)
                    (external-format :default) (if-exists :error)
                    (if-does-not-exist
@@ -348,9 +370,7 @@
               (%input-closed stream) t)
         (return-from %open stream))))
   (let* ((path (pathname file)) (name (%physical-filename path))
-         (binary (if (member element-type '((unsigned-byte 8) (mod 256) (integer 0 255))
-                             :test #'equal)
-                     t nil))
+         (binary (%binary-width element-type))
          (input (eq direction :input)))
     (unless (and (or binary (member element-type '(:default character base-char)))
                  (member external-format '(:default :utf-8))
@@ -409,7 +429,7 @@
 (defun %send-file (stream data binary)
   (%check-open stream)
   (unless (and (not (eq (%input-direction stream) :input))
-               (eq binary (%input-binary stream))
+               (eq (null binary) (null (%input-binary stream)))
                (%file-write (%input-source stream) data))
     (error 'stream-error :stream stream))
   (when (and (not binary) (plusp (length data)))
@@ -423,8 +443,19 @@
     (when (%gray-stream-p out)
       (%gray :write-byte out byte)
       (return-from %write-byte byte))
-    (%require (typep byte '(integer 0 255)))
-    (%send-file out byte t))
+    (let ((width (and (%input-p out) (%input-binary out))))
+      (unless width (error 'stream-error :stream out))
+      (cond ((eql width 1)
+             (%require (typep byte '(integer 0 255)))
+             (%send-file out byte t))
+            (t
+             (unless (and (integerp byte)
+                          (if (minusp width)
+                              (< (integer-length byte) (* 8 (- width)))
+                              (and (not (minusp byte)) (<= (integer-length byte) (* 8 width)))))
+               (error 'type-error :datum byte :expected-type (%stream-element-type out)))
+             (dotimes (i (abs width))
+               (%send-file out (ldb (byte 8 (* i 8)) byte) t))))))
   byte)
 
 (defun %close (stream &key abort)
@@ -461,11 +492,20 @@
   (unless (%input-p stream)
     (return-from %read-byte (%joined-element stream :byte nil errorp value)))
   (%check-open stream)
-  (let* ((source (%input-source stream))
-         (octet (and (%input-binary stream) (not (eq (%input-direction stream) :output)) (%next-octet source))))
+  (let* ((source (%input-source stream)) (width (%input-binary stream))
+         (octet (and width (not (eq (%input-direction stream) :output)) (%next-octet source))))
     (cond ((null octet) (error 'stream-error :stream stream))
           ((eql octet -1) (%eof stream errorp value))
-          (t octet))))
+          ((eql width 1) octet)
+          (t
+           (let ((result octet) (bits (* 8 (abs width))))
+             (loop for shift from 8 below bits by 8 do
+               (let ((next (%next-octet source)))
+                 (when (or (null next) (eql next -1)) (error 'stream-error :stream stream))
+                 (setf result (logior result (ash next shift)))))
+             (if (and (minusp width) (logbitp (1- bits) result))
+                 (- result (ash 1 bits))
+                 result))))))
 
 (defun %read-sequence (seq stream &key (start 0) end)
   (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
@@ -490,7 +530,7 @@
               (setf i (%read-sequence seq (car inputs) :start i :end limit))
               (when (< i limit) (%advance-input stream)))
       (return-from %read-sequence i))
-    (when (and octets (< start limit) (not (eq (%input-direction stream) :output))
+    (when (and (eql octets 1) (< start limit) (not (eq (%input-direction stream) :output))
                (typep seq '(simple-array (unsigned-byte 8) (*))))
       (return-from %read-sequence
         (or (%next-octet (%input-source stream) seq start limit)
@@ -586,13 +626,15 @@
     (let* ((source (%input-source in)) (here (%seek-input source))
            (end (%seek-input source -1)))
       (%seek-input source here)
-      end)))
+      (and end (values (floor end (abs (or (%input-binary in) 1))))))))
 
 (defun %stream-element-type (stream)
   (when (%gray-stream-p stream)
     (return-from %stream-element-type (%gray :element-type stream)))
-  (let ((in (if (%input-p stream) stream nil)))
-    (if (and (%input-p in) (%input-binary in)) '(unsigned-byte 8) 'character)))
+  (let ((width (and (%input-p stream) (%input-binary stream))))
+    (cond ((null width) 'character)
+          ((eql width 1) '(unsigned-byte 8))
+          (t (list (if (minusp width) 'signed-byte 'unsigned-byte) (* 8 (abs width)))))))
 
 (defun %interactive-stream-p (stream)
   (let ((in (if (%input-p stream) stream nil)))

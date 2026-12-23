@@ -288,7 +288,7 @@
     (%require (and (integerp start) (integerp limit) (<= 0 start)
                    (<= start limit) (<= limit (length seq))))
     (when (and (%input-p stream) (%input-binary stream))
-      (when (and (zerop start) (plusp limit) (= limit (length seq))
+      (when (and (eql (%input-binary stream) 1) (zerop start) (plusp limit) (= limit (length seq))
                  (typep seq '(simple-array (unsigned-byte 8) (*))))
         (%send-file stream seq t)
         (return-from %write-sequence seq))
