@@ -16,7 +16,9 @@
             (push (symbol-name s) names))
         (do-external-symbols (s :loop-owner)
           (push (symbol-name s) outside))
-        (list end count names outside shadow
+        ;; Host and target package tables can visit symbols in different
+        ;; orders. Retain every name so duplicates and omissions still fail.
+        (list end count (sort names #'string<) (sort outside #'string<) shadow
               (do-symbols (s :loop-parent) (when (eq s 'loop-parent:a) (return :found))))))))
 
 (defmacro host-visit () (list 'quote (visit-symbols)))

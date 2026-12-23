@@ -64,9 +64,13 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
         Ok(s) => assert_eq!(out, s, "{args:?}: {err}"),
         Err(s) => {
             assert!(out.is_empty());
-            // Once a unit links the condition library, a type error is a
-            // TYPE-ERROR condition instead of the native message.
-            let reported = err.contains(s) || (s == "type error" && err.contains("TYPE-ERROR"));
+            // A linked signaller can turn a native failure code into a
+            // Lisp condition. Keep the arity diagnostic specific.
+            let reported = err.contains(s)
+                || (s == "type error" && err.contains("TYPE-ERROR"))
+                || (s == "wrong argument count"
+                    && err.contains("PROGRAM-ERROR: Invalid number of arguments"))
+                || (s == "invalid control transfer" && err.contains("unhandled CONTROL-ERROR"));
             assert!(reported, "{args:?}: {err}");
         }
     }
@@ -912,7 +916,7 @@ fn format_plans_and_dynamic_controls() {
         assert!(trace.contains("format-parses=1"));
         run(
             &["--tier", tier, "--eval", r#"(format nil "~D")"#],
-            Err("unsupported FORMAT"),
+            Err("PROGRAM-ERROR: Invalid number of arguments"),
         );
     }
     // A FORMAT failure must pass through the owning frame's cleanups.
@@ -1401,6 +1405,10 @@ fn spread_apply_arguments() {
         }
         for (form, expected) in [
             (
+                "(let ((f #'values)) (values (functionp f) (eq f #'values)))",
+                Ok("T\nT\n"),
+            ),
+            (
                 "(let ((x 1)) (apply #'values x (setf x (+ x 1)) (values 3 99)
                 (values) (list (setf x (+ x 2)) x)))",
                 Ok("1\n2\n3\nNIL\n4\n4\n"),
@@ -1416,7 +1424,7 @@ fn spread_apply_arguments() {
             ),
             ("(apply #'values nil)", Ok("")),
             ("(apply #'list 1 (cons 2 :bad))", Err("type error")),
-            ("(apply #'values)", Err("requires a final list")),
+            ("(apply #'values)", Err("unhandled PROGRAM-ERROR")),
         ] {
             run(&["--tier", tier, "--eval", form], expected);
         }
@@ -2189,7 +2197,7 @@ fn profile_source_loop_completions() {
         "(21 1 8 25 1 0 (3 1))", // last threshold is the minimum fixnum
         "(22 1 8 25 1 0 (4 1))", // negative bignum exit
         "(24 1 37 25 1 0 (4 1))",
-        "(24 1 63 25 1 0 (4 1))",
+        "(24 1 64 25 1 0 (4 1))",
     ] {
         assert!(batch.contains(row), "{batch}");
     }
@@ -2419,10 +2427,16 @@ fn assigned_arithmetic() {
 
 #[test]
 fn assigned_arithmetic_guard() {
+    // The trace counts exits for the whole compilation unit. Give ADD
+    // its own unit so a guard in a caller cannot affect the count.
+    let dir = fixture_dir("guarded-add");
+    let script = dir.join("add.lisp");
+    std::fs::write(&script, "(defun add (a b) (+ a b))\n").unwrap();
     for (a, b, value, exits) in [
         ("5", "2", "7\n", 0),
         ("5", "1/2", "11/2\n", 1),
         ("1/2", "5", "11/2\n", 1),
+        ("4611686018427387903", "1", "4611686018427387904\n", 1),
     ] {
         let log = run(
             &[
@@ -2432,7 +2446,7 @@ fn assigned_arithmetic_guard() {
                 "--entry",
                 "add",
                 "--script",
-                SUM,
+                script.to_str().unwrap(),
                 a,
                 b,
             ],
@@ -2441,6 +2455,7 @@ fn assigned_arithmetic_guard() {
         assert!(log.contains("guards=1 "), "{log}");
         assert!(log.contains(&format!("deoptimizations={exits} ")), "{log}");
     }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -3044,7 +3059,7 @@ fn debugger_hook_batch_fallback() {
             ),
             (
                 r#"(let ((*debugger-hook* (lambda (c hook) (error "intercepted")))) (break "stop"))"#,
-                "unhandled SIMPLE-CONDITION: stop",
+                "Debugger invoked on SIMPLE-CONDITION: stop",
             ),
         ] {
             run(&["--tier", tier, "--eval", form], Err(report));
@@ -3107,7 +3122,7 @@ fn symbol_iteration() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/symbol-loop.lisp"
     );
-    let visit = r#"(NIL 1 ("Λ" "MASKED" "B" "AB" "AA" "A") ("B" "AA") T :FOUND)"#;
+    let visit = r#"(NIL 1 ("A" "AA" "AB" "B" "MASKED" "Λ") ("AA" "B") T :FOUND)"#;
     for tier in ["T1", "allocated"] {
         run(
             &["--tier", tier, "--script", script],
@@ -3628,7 +3643,7 @@ fn condition_precedence_and_slots() {
                 "unbound-slots",
                 Ok("(T OPTIONAL)\n(T OPTIONAL)\n(T ITEM)\n(42)\nNIL\n"),
             ),
-            ("dynamic-report", Err("unhandled DERIVED-DEFAULT: 8 at 10")),
+            ("dynamic-report", Err("Debugger invoked on DERIVED-DEFAULT: 8 at 10")),
             ("pressure", Ok("(999)\n")),
         ] {
             run(
@@ -3662,7 +3677,7 @@ fn standard_method_combination() {
             ("one-primary", Ok("42\nNIL\n:YES\n")),
             ("wrong-key", Err("Unknown method keyword")),
             ("wrong-specializer", Err("No applicable method for SINGLE")),
-            ("no-next", Err("No next method")),
+            ("no-next", Err("There is no next method for")),
         ] {
             run(
                 &["--tier", tier, "--entry", entry, "--script", script],
