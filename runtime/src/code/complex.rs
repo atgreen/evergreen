@@ -55,6 +55,32 @@ fn calculate(
     }
 }
 
+// Infinities and NaNs have no rational representation. Use Smith's
+// ratio form and the same trap-aware operations as scalar arithmetic.
+// A single infinite divisor component then gives a signed zero ratio.
+fn divide_special(parts: [&Real; 4], double: bool, traps: u32) -> Result<[Real; 2], u32> {
+    let [a, b, c, d] = parts.map(|v| {
+        if double {
+            Real::Double(v.widened(true))
+        } else {
+            Real::Single(v.widened(false) as u32)
+        }
+    });
+    let op = |x: &Real, y: &Real, k| real_arithmetic(x, y, k, traps);
+    let magnitude = |v: &Real| f64::from_bits(v.widened(true)).abs();
+    let real_larger = magnitude(&c) > magnitude(&d);
+    let (large, small) = if real_larger { (&c, &d) } else { (&d, &c) };
+    let ratio = op(small, large, 2)?;
+    let scaled = |v| op(v, &ratio, 5);
+    let denominator = op(large, &scaled(small)?, 0)?;
+    let (re, im) = if real_larger {
+        (op(&a, &scaled(&b)?, 0)?, op(&b, &scaled(&a)?, 1)?)
+    } else {
+        (op(&b, &scaled(&a)?, 0)?, op(&scaled(&b)?, &a, 1)?)
+    };
+    Ok([op(&re, &denominator, 2)?, op(&im, &denominator, 2)?])
+}
+
 // For finite floats, compute the products and sums as exact dyadics.
 // Squaring a large or tiny denominator in its input format can overflow
 // or underflow even when the result is 1. Round only the final components.
@@ -63,19 +89,55 @@ fn divide(a: Real, b: Option<Real>, c: Real, d: Real, traps: u32) -> Result<[Rea
     let parts = [&a, &b, &c, &d];
     let double = parts.iter().any(|v| matches!(v, Real::Double(_)));
     let floating = double || parts.iter().any(|v| matches!(v, Real::Single(_)));
+    if parts.iter().any(|v| match v {
+        Real::Rational(_) => false,
+        Real::Single(bits) => !f32::from_bits(*bits).is_finite(),
+        Real::Double(bits) => !f64::from_bits(*bits).is_finite(),
+    }) {
+        return divide_special(parts, double, traps);
+    }
+    let [sa, sb, sc, sd] = parts.map(|v| match v {
+        Real::Rational(r) => r.num.neg,
+        Real::Single(bits) => bits >> 31 != 0,
+        Real::Double(bits) => bits >> 63 != 0,
+    });
+    if floating
+        && traps & 4 == 0
+        && [&c, &d].iter().all(|v| match v {
+            Real::Rational(r) => r.num.is_zero(),
+            _ => f64::from_bits(v.widened(true)) == 0.0,
+        })
+    {
+        return divide_special(parts, double, traps);
+    }
     let exact = |v: Real| match v {
         Real::Rational(r) => Ok(r),
         Real::Single(bits) => Rat::from_float_bits(bits.into(), false).ok_or(1u32),
         Real::Double(bits) => Rat::from_float_bits(bits, true).ok_or(1u32),
     };
     let (a, b, c, d) = (exact(a)?, exact(b)?, exact(c)?, exact(d)?);
-    let norm = c.mul(&c).add(&d.mul(&d));
-    let component = |numerator: Rat| {
+    let (cc, dd) = (c.mul(&c), d.mul(&d));
+    let norm = cc.add(&dd);
+    let component = |numerator: Rat, left_sign, right_sign| {
         let q = numerator.div(&norm).ok_or(4u32)?;
         if !floating {
             return Ok(Real::Rational(q));
         }
-        let bits = q.to_float_bits(double);
+        // Exact arithmetic loses the sign of zero. Like the ratio form
+        // above, cancellation gives +0 divided by the dominant component.
+        // Two like-signed zero products preserve their common sign.
+        let bits = if q.num.is_zero() {
+            let negative = if left_sign == right_sign {
+                left_sign
+            } else if cc.cmp_value(&dd).is_gt() {
+                sc
+            } else {
+                sd
+            };
+            u64::from(negative) << if double { 63 } else { 31 }
+        } else {
+            q.to_float_bits(double)
+        };
         let value = if double {
             Real::Double(bits)
         } else {
@@ -87,8 +149,8 @@ fn divide(a: Real, b: Option<Real>, c: Real, d: Real, traps: u32) -> Result<[Rea
         Ok(value)
     };
     Ok([
-        component(a.mul(&c).add(&b.mul(&d)))?,
-        component(b.mul(&c).sub(&a.mul(&d)))?,
+        component(a.mul(&c).add(&b.mul(&d)), sa ^ sc, sb ^ sd)?,
+        component(b.mul(&c).sub(&a.mul(&d)), sb ^ sc, !(sa ^ sd))?,
     ])
 }
 
