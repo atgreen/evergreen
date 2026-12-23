@@ -1,0 +1,22 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun byte-round-trip (type values)
+  (with-open-file (s "wide.dat" :direction :output :element-type type :if-exists :supersede)
+    (write-sequence values s))
+  (with-open-file (s "wide.dat" :element-type type)
+    (let* ((n (length values)) (v (make-array n)) (read (read-sequence v s)))
+      (list (file-length s) read (file-position s) (equalp v values)
+            (read-byte s nil :eof) (file-position s 1) (read-byte s)))))
+(byte-round-trip 'bit #(0 1 0))
+(byte-round-trip '(unsigned-byte 12) #(0 4095 256 1))
+(byte-round-trip '(unsigned-byte 100) (vector 0 (1- (ash 1 100)) (ash 1 80)))
+(byte-round-trip '(signed-byte 8) #(-128 127 -1 0))
+(byte-round-trip '(signed-byte 16) #(-32768 -1 0 32767))
+(byte-round-trip '(signed-byte 64) (vector (- (ash 1 63)) (1- (ash 1 63)) -1))
+(byte-round-trip '(unsigned-byte 32) (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(40 50 60)))
+(with-open-file (s "wide.dat" :element-type '(unsigned-byte 32)) (let ((out (make-array 3 :element-type '(unsigned-byte 8)))) (read-sequence out s) (coerce out 'list)))
+(progn (delete-file "wide.dat") :done)
+(byte-round-trip 'signed-byte #(0 1 0))
+(byte-round-trip '(or (integer 0 1) (integer 100 200)) #(0 175 200))
+(progn (delete-file "wide.dat") :done)

@@ -43,7 +43,7 @@
                (if (or n (null args) (eq (car args) '*))
                    (values 0 (and n (- (ash 1 n) 1)))
                    (values nil nil :none))))
-            ((and (eq head 'signed-byte) (consp type))
+            ((eq head 'signed-byte)
              (let ((n (size (car args))))
                (cond (n (values (- (ash 1 (- n 1))) (- (ash 1 (- n 1)) 1)))
                      ((or (null args) (eq (car args) '*)) (values nil nil))
