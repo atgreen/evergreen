@@ -989,6 +989,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     if let &[70, callable] = args {
         return super::threads::set_arity_signaller(exec, callable);
     }
+    if let &[72, callable] = args {
+        return super::threads::set_callback_dispatcher(exec, callable);
+    }
     if args == [66] {
         return unsafe { record_suspended_frames(exec) };
     }
@@ -1838,7 +1841,7 @@ unsafe fn leave_parallel(exec: &mut Execution) {
     exec.key = super::key_operation;
     exec.symbol_cell = super::control::symbol_cell;
     exec.install_code = super::helpers::install;
-    exec.process_env = super::environment::access;
+    exec.process_env = super::environment::entry();
     // The entry adapter only runs a team with a poll context, whose
     // executions use the live recovery checkpoint.
     if exec.checkpoint.is_some() {

@@ -536,9 +536,11 @@ and the arguments:
 
 EGCL checks accesses to memory from `foreign-alloc`. A use after free
 signals `EGCL-FFI:FFI-ERROR`. It cannot check memory that C allocated.
-Callbacks from C into Lisp are not supported yet. A pinned CFFI fork
-loads on EGCL. See the [foreign interface](ffi.md) for structures by
-value and the CFFI status.
+On Linux x86-64, `egcl-ffi:make-callback` gives C a pointer to a Lisp
+function. An error in the callback gives C a zero result; the foreign
+call then signals `EGCL-FFI:FFI-ERROR`. A pinned CFFI fork loads on
+EGCL, and `cffi:defcallback` works. See the [foreign interface](ffi.md)
+for structures by value and the CFFI status.
 
 ## Delivering programs
 

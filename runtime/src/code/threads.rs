@@ -152,6 +152,21 @@ pub(super) fn set_arity_signaller(exec: &mut Execution, callable: usize) -> usiz
     exec.nil
 }
 
+/// Thread operation 36: the Lisp function foreign callbacks enter
+/// (callback.rs). Kept for this invocation and traced like the arity
+/// signaller.
+pub(super) fn set_callback_dispatcher(exec: &mut Execution, callable: usize) -> usize {
+    let Some(ctx) = (unsafe { exec.context.cast::<PollContext>().as_mut() }) else {
+        return exec.nil;
+    };
+    if !callable_value(exec, ctx, callable) {
+        exec.pending = exec.type_error;
+        return exec.nil;
+    }
+    ctx.callback_dispatcher = Some(callable);
+    exec.nil
+}
+
 /// Thread operation 30: run a callable on this thread at its next poll,
 /// nested below the interrupted code (INTERRUPT-THREAD). Returns NIL, or
 /// 0 when an interrupt is already queued. Stage 0 of eg2-ynwn.19: this
@@ -247,6 +262,7 @@ pub(super) unsafe fn dispatch(
         handoff: None,
         handshake: None,
         arity_signaller: None,
+        callback_dispatcher: None,
         live: None,
         closure_bindings: ctx.closure_bindings,
         bodies: ctx.bodies,

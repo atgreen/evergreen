@@ -8,6 +8,7 @@ mod complex;
 mod control;
 mod embedded;
 mod ffi;
+mod callback;
 #[cfg(unix)]
 mod posix;
 #[cfg(unix)]
@@ -377,6 +378,10 @@ struct Execution {
     // errno as the last EGCL-FFI call on this thread left it, captured
     // as the call returned (EGCL-FFI:FOREIGN-LAST-ERROR).
     foreign_errno: i32,
+    // The frame of the Lisp body whose PROCESS-ENV helper call is in
+    // progress, as egcl_access_shim saw it on entry. A foreign call reads
+    // it to nest callbacks at that body's caller (callback.rs).
+    helper_fp: usize,
 }
 
 
@@ -1290,6 +1295,8 @@ struct PollContext<'a> {
     handshake: Option<usize>,
     // The Lisp function that signals a wrong argument count.
     arity_signaller: Option<usize>,
+    // The Lisp function foreign callbacks enter (EGCL-FFI::%CALLBACK-DISPATCH).
+    callback_dispatcher: Option<usize>,
     live: Option<live::Live<'a>>,
     closure_bindings: &'a mut std::collections::BTreeMap<u32, ClosureBinding>,
     bodies: &'a [Body],
@@ -1366,6 +1373,43 @@ unsafe fn run_handshake(
         exec.pending = 0;
     }
     escaping
+}
+
+/// Run the registered callback dispatcher with ARGUMENTS, nested at the
+/// suspended call site (FP, PC) of a Lisp frame whose callee entered a
+/// foreign call. Unlike a handshake, the entry is a barrier: no THROW,
+/// RETURN-FROM or GO can leave it, since C frames lie between it and the
+/// suspended Lisp. Returns the dispatcher's primary value, or None when
+/// there is no dispatcher or the entry ended in a transfer or error.
+unsafe fn run_callback(exec: &mut Execution, fp: usize, pc: usize, arguments: &[usize]) -> Option<usize> {
+    let callable = unsafe { exec.context.cast::<PollContext>().as_ref() }?.callback_dispatcher?;
+    let boundary = crate::walk::Boundary {
+        prev: exec.boundary,
+        fp,
+        pc,
+        host_fp: exec.host_fp,
+        at_call: true,
+    };
+    let saved = (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault, exec.pending);
+    let floor = unsafe { &mut *exec.chain.cast::<control::Chain>() }.enter_nested(false);
+    let depth = unsafe { &*exec.packets.cast::<Packets>() }.depth();
+    exec.boundary = &raw const boundary;
+    exec.pending = 0;
+    let mut prefix = [0usize; 4];
+    let mut args = [0usize; 6];
+    args[..arguments.len()].copy_from_slice(arguments);
+    let count = arguments.len();
+    let entry = std::panic::AssertUnwindSafe(|| unsafe {
+        egcl_enter(exec, callable, count, args.as_ptr(), prefix.as_mut_ptr())
+    });
+    // A panic cannot unwind through the C and Lisp frames below.
+    let status = std::panic::catch_unwind(entry).unwrap_or_else(|_| std::process::abort());
+    exec.boundary = boundary.prev;
+    exec.host_fp = boundary.host_fp;
+    unsafe { &mut *exec.chain.cast::<control::Chain>() }.leave_nested(floor, false);
+    unsafe { &mut *exec.packets.cast::<Packets>() }.unwind_to(depth, false);
+    (exec.inline_entry, exec.deopts, exec.fp_traps, exec.fp_fault, exec.pending) = saved;
+    (status == 0 && prefix[0] >= 1).then_some(prefix[1])
 }
 
 /// The poll-shaped site of a T1 type-error stub or pending-code
@@ -1552,6 +1596,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     .map(threads::Handoff::root)
                     .chain(context.handshake.iter_mut())
                     .chain(context.arity_signaller.iter_mut())
+                    .chain(context.callback_dispatcher.iter_mut())
                     .map(|v| *v),
             );
             let team_start = roots.len();
@@ -1620,6 +1665,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     .into_iter()
                     .chain(context.handshake.as_mut())
                     .chain(context.arity_signaller.as_mut())
+                    .chain(context.callback_dispatcher.as_mut())
                 {
                     *value = *moved.next().unwrap();
                 }
@@ -3144,6 +3190,7 @@ impl Window {
             handoff: None,
             handshake: None,
             arity_signaller: None,
+            callback_dispatcher: None,
             live: worker.map(|worker| live::Live {
                 worker,
                 base: self.base,
@@ -3235,6 +3282,7 @@ impl Window {
             interrupted: AtomicBool::new(false),
             sample: AtomicUsize::new(0),
             foreign_errno: 0,
+            helper_fp: 0,
             runtime_error,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
@@ -3267,7 +3315,7 @@ impl Window {
             undefined_function: 9,
             symbol_cell: control::symbol_cell,
             install_code: helpers::install,
-            process_env: environment::access,
+            process_env: environment::entry(),
             environment_writable: self.environment_writable
                 && (self.before_env_write.is_none() || context.is_some()),
             directory_writable: self.directory_writable,

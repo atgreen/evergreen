@@ -1378,13 +1378,18 @@
         ((%echo-stream-p x) 'echo-stream)
         ((%synonym-stream-p x) 'synonym-stream)))
 
-;;; Register the wrong-argument-count signaller with the runtime for this
-;;; invocation. Program entries and the REPL call this first.
+;;; Register the wrong-argument-count signaller and the foreign callback
+;;; dispatcher with the runtime for this invocation. Program entries and
+;;; the REPL call this first.
+(declaim (special egcl-ffi::*callback-dispatch*))
 (defun %install-arity-signaller ()
   ;; Through the symbol: units without the conditions library keep the
   ;; runtime's fatal arity error.
   (when (fboundp '%signal-runtime-error)
-    (%thread-op 35 (fdefinition '%signal-runtime-error))))
+    (%thread-op 35 (fdefinition '%signal-runtime-error)))
+  ;; EGCL-FFI, loaded later, sets this to the function callbacks enter.
+  (let ((dispatch (%read-cell 'egcl-ffi::*callback-dispatch* nil)))
+    (when dispatch (%thread-op 36 dispatch))))
 
 (defun %user-homedir-pathname (&optional host)
   (%home-path (%getenv "HOME") host))

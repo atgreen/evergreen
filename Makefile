@@ -64,6 +64,7 @@ test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded librar
 	python3 tests/ffi/scalars.py
 	python3 tests/ffi/aggregates.py
 	python3 tests/ffi/embedded.py
+	python3 tests/ffi/callbacks.py
 
 test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
 	python3 tests/sockets/sockets.py
